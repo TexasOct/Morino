@@ -406,6 +406,15 @@ fn tiled_topology_rail_scrolls_and_keeps_branch_rows_inside_it() {
         .size
         .height
         .0;
+    let heading = ui.marker("git-topology-rail-heading");
+    let heading_height = ui
+        .core
+        .measure(heading)
+        .expect("rail heading layout")
+        .frame
+        .size
+        .height
+        .0;
     let viewport = ui
         .core
         .measure(branches)
@@ -413,9 +422,10 @@ fn tiled_topology_rail_scrolls_and_keeps_branch_rows_inside_it() {
         .frame
         .size;
     let content = ui.scroll_content[&branches];
+    assert!(heading_height > 0.0);
     assert!(
-        (viewport.height.0 - rail_height).abs() <= 1.0,
-        "the branch list viewport is the rail's height, not its content's"
+        (viewport.height.0 + heading_height - rail_height).abs() <= 1.0,
+        "the list scrolls within the space below the fixed heading"
     );
     assert!(
         content.height.0 > viewport.height.0,

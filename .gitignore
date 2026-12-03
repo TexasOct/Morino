@@ -7,11 +7,10 @@
 /.agents/*
 !/.agents/skills/
 /.agents/skills/*
-!/.agents/skills/gpui-kit/
-!/.agents/skills/gpui-kit-design-guides/
+!/.agents/skills/nsh/
+!/.agents/skills/nsh-design-guides/
 !/.agents/skills/README.md
 !/.agents/skills/LICENSE-APACHE
-!/.agents/skills/LICENSE-DOCS.md
 .pi/
 
 /.pi/teams/state/

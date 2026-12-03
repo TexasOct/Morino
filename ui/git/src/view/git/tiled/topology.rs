@@ -67,16 +67,34 @@ fn target(
     }
 }
 
-fn status(copy: GitCopy, node: &GitBranchNode) -> String {
-    tr(
-        copy,
-        match (node.ahead, node.behind) {
-            (None, _) => MessageId::GitTopologyUnrelated,
-            (Some(0), _) if node.parent.is_some() => MessageId::GitTopologyMerged,
-            (Some(_), Some(behind)) if behind > 0 => MessageId::GitTopologyDiverged,
-            _ => MessageId::GitTopologyActive,
-        },
-    )
+fn status(node: &GitBranchNode, baseline: bool) -> (MessageId, BadgeTone) {
+    match (baseline, node.branch.current, node.ahead, node.behind) {
+        (true, true, _, _) => (MessageId::GitTopologyBaselineHead, BadgeTone::Accent),
+        (true, false, _, _) => (MessageId::GitTopologyBaseline, BadgeTone::Accent),
+        (_, _, None, _) => (MessageId::GitTopologyUnrelated, BadgeTone::Neutral),
+        (_, _, Some(0), _) if node.parent.is_some() => {
+            (MessageId::GitTopologyMerged, BadgeTone::Success)
+        }
+        (_, _, _, Some(behind)) if behind > 0 => {
+            (MessageId::GitTopologyDiverged, BadgeTone::Warning)
+        }
+        _ => (MessageId::GitTopologyActive, BadgeTone::Neutral),
+    }
+}
+
+fn surface() -> View {
+    view()
+        .min_w(px(0.0))
+        .rounded(px(style::shape::CARD))
+        .border(px(dimension::BORDER))
+        .border_color(style::color(ColorRole::SoftBorder))
+        .bg(style::color(ColorRole::Chrome))
+}
+
+fn heading(copy: GitCopy, id: MessageId) -> impl IntoElement {
+    text(move || tr(copy, id))
+        .modern_type(style::typography::TAB)
+        .text_color(style::color(ColorRole::Text))
 }
 
 pub(super) fn panel<M: GitModel>(
@@ -89,6 +107,13 @@ pub(super) fn panel<M: GitModel>(
 ) -> impl IntoElement {
     let selected = signal(None::<String>);
     let entries = computed(move || model.with(|m| m.git().topology.clone()));
+    let active_branch = computed(move || {
+        let obs = entries.get()?;
+        selected
+            .get()
+            .filter(|name| obs.value.nodes.iter().any(|n| &n.branch.reference == name))
+            .or_else(|| obs.value.baseline.clone())
+    });
     // The branch rail and its detail form one resizable split; the ratio is the
     // reader's choice until the pane is too narrow to honour it.
     let rail_size = signal(Size::new(Points(0.0), Points(0.0)));
@@ -120,272 +145,55 @@ pub(super) fn panel<M: GitModel>(
             open(tile.scope, Some(target));
         }
     });
-    let list = dynamic(move || {
-        let obs = entries.get()?;
-        let mut rows = obs.value.nodes.iter().collect::<Vec<_>>();
-        rows.sort_by_key(|node| {
-            ancestry(&obs.value, node)
-                .iter()
-                .map(|n| &n.branch.reference)
-                .collect::<Vec<_>>()
-        });
-        let baseline = obs.value.baseline.clone();
-        let mut tree = view().flex_col().gap(px(space::XS)).p(px(space::SM));
-        for node in rows {
-            let reference = node.branch.reference.clone();
-            let role = labels::branch_role(&reference);
-            let label = branch_name(&reference);
-            let current = node.branch.current;
-            let state = status(copy, node);
-            let state_chip = state.clone();
-            let tone = status_tone(node);
-            let is_baseline = Some(&reference) == baseline.as_ref();
-            let depth = ancestry(&obs.value, node).len().saturating_sub(1);
-            let ahead = node.ahead.unwrap_or(0);
-            let behind = node.behind.unwrap_or(0);
-            let tip = head::short_oid(&node.tip.oid).to_owned();
-            let upstream = node
-                .branch
-                .upstream
-                .clone()
-                .map(|upstream| (labels::branch_role(&upstream), branch_name(&upstream)));
-            let worktree = obs
-                .value
-                .worktrees
-                .iter()
-                .find(|w| w.branch.as_deref() == Some(reference.as_str()) && !w.bare && !w.detached)
-                .map(|w| (w.path.to_string_lossy().into_owned(), w.main));
-            let chosen = {
-                let reference = reference.clone();
-                computed(move || match selected.get().as_deref() {
-                    Some(picked) => picked == reference.as_str(),
-                    None => is_baseline,
-                })
-            };
-            let mut card = view()
-                .flex_col()
-                .gap(px(space::XS))
-                .w_full()
-                .min_w(px(0.0))
-                .px(px(space::SM))
-                .py(px(space::XS))
-                .rounded(px(style::shape::CONTROL))
-                .border(px(dimension::BORDER))
-                .border_color(move || {
-                    if chosen.get() {
-                        style::tint(role, 0.40)
-                    } else {
-                        style::color(ColorRole::SoftBorder)
-                    }
-                })
-                .bg(move || {
-                    if chosen.get() {
-                        style::tint(role, 0.10)
-                    } else {
-                        style::color(ColorRole::Inset)
-                    }
-                })
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(space::XS))
-                        .min_w(px(0.0))
-                        .child(octarium_ui_component::badge::dot(move || role))
-                        .child(
-                            text(label)
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .modern_type(style::typography::TAB)
-                                .text_color(style::color(ColorRole::Text)),
-                        )
-                        .child(when(
-                            move || current,
-                            move || {
-                                labels::status_chip(
-                                    move || tr(copy, MessageId::GitHeadTag),
-                                    BadgeTone::Accent,
-                                )
-                            },
-                        )),
+    let list =
+        dynamic(move || {
+            let obs = entries.get()?;
+            let mut rows = obs.value.nodes.iter().collect::<Vec<_>>();
+            let baseline = obs.value.baseline.as_deref();
+            rows.sort_by_cached_key(|node| {
+                let path = ancestry(&obs.value, node);
+                (
+                    path.first().map(|n| n.branch.reference.as_str()) != baseline,
+                    path.iter().map(|n| &n.branch.reference).collect::<Vec<_>>(),
                 )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .flex_wrap()
-                        .gap(px(space::XS))
-                        .min_w(px(0.0))
-                        .child(text(move || state.clone()).flex_none().modern_secondary())
-                        .child(
-                            text(move || format!("↑{ahead} · ↓{behind}"))
-                                .flex_none()
-                                .tabular_nums()
-                                .modern_secondary(),
-                        )
-                        .child(divergence_bar(ahead, behind))
-                        .child(
-                            text(move || tip.clone())
-                                .flex_none()
-                                .tabular_nums()
-                                .modern_secondary()
-                                .text_color(style::color(ColorRole::Quiet)),
-                        ),
-                );
-            if let Some((upstream_role, upstream_label)) = upstream {
-                card = card.child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(space::XS))
-                        .min_w(px(0.0))
-                        .child(labels::branch_chip(
-                            move || upstream_label.clone(),
-                            move || upstream_role,
-                        )),
-                );
-            }
-            if let Some((path, main)) = worktree {
-                card = card.child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(space::XXS))
-                        .min_w(px(0.0))
-                        .child(
-                            style::icon("worktree")
-                                .size(px(dimension::FILE_TREE_ICON))
-                                .flex_none()
-                                .text_color(style::color(ColorRole::Quiet)),
-                        )
-                        .child(
-                            text(move || path.clone())
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .modern_secondary(),
-                        )
-                        .child(when(
-                            move || main,
-                            move || {
-                                labels::status_chip(
-                                    move || tr(copy, MessageId::GitMainWorktree),
-                                    BadgeTone::Neutral,
-                                )
-                            },
-                        ))
-                        .child(when(
-                            move || !main,
-                            move || {
-                                labels::status_chip(
-                                    move || tr(copy, MessageId::GitWorktrees),
-                                    BadgeTone::Neutral,
-                                )
-                            },
-                        )),
-                );
-            }
-            tree = tree.child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .min_w(px(0.0))
-                    .child(style::git_tree_guides(depth))
-                    .child(
-                        read_button()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .px(px(space::XXS))
-                            .justify_start()
-                            .on_press(move || selected.set(Some(reference.clone())))
-                            .child(card),
-                    )
-                    .child(
-                        view()
-                            .flex_none()
-                            .px(px(space::XXS))
-                            .child(labels::status_chip(move || state_chip.clone(), tone)),
-                    ),
-            );
-        }
-        Some(tree)
-    });
-    let details = dynamic(move || {
-        let obs = entries.get()?;
-        let reference = selected
-            .get()
-            .filter(|name| obs.value.nodes.iter().any(|n| &n.branch.reference == name))
-            .or_else(|| obs.value.baseline.clone())?;
-        let node = obs
-            .value
-            .nodes
-            .iter()
-            .find(|n| n.branch.reference == reference)?;
-        let name = branch_name(&reference);
-        let role = labels::branch_role(&reference);
-        let copy_name = name.clone();
-        let state = status(copy, node);
-        let tone = status_tone(node);
-        let ahead = node.ahead.unwrap_or(0);
-        let behind = node.behind.unwrap_or(0);
-        let tip_oid = node.tip.oid.clone();
-        let mut chain = view()
-            .flex_row()
-            .items_center()
-            .gap(px(space::XXS))
-            .flex_wrap();
-        for (index, entry) in ancestry(&obs.value, node).into_iter().enumerate() {
-            if index > 0 {
-                chain = chain.child(
-                    style::icon("chevron-right")
-                        .size(px(dimension::COMPACT_ICON))
-                        .text_color(style::color(ColorRole::Quiet)),
-                );
-            }
-            let entry_reference = entry.branch.reference.clone();
-            let entry_label = branch_name(&entry_reference);
-            let entry_role = labels::branch_role(&entry_reference);
-            chain = chain.child(
-                read_button()
-                    .flex_none()
-                    .px(px(space::XXS))
-                    .justify_start()
-                    .on_press(move || selected.set(Some(entry_reference.clone())))
-                    .child(labels::branch_chip(
-                        move || entry_label.clone(),
-                        move || entry_role,
-                    )),
-            );
-        }
-        let mut timeline = view().flex_col().gap(px(space::XXS));
-        let count = node.commits.len();
-        for (index, commit) in node.commits.iter().rev().enumerate() {
-            let is_tip = commit.oid == tip_oid;
-            timeline = timeline.child(timeline_row(
-                target(&obs, commit.clone(), None),
-                navigate.clone(),
-                copy,
-                is_tip,
-                index == 0,
-                index + 1 == count,
-            ));
-        }
-        let mut detail = view()
-            .flex_col()
-            .gap(px(space::SM))
-            .p(px(space::MD))
-            .min_w(px(0.0))
-            .child(
-                view()
+            });
+            let mut tree = view().flex_col().gap(px(space::SM)).p(px(space::MD));
+            for node in rows {
+                let reference = node.branch.reference.clone();
+                let role = labels::branch_role(&reference);
+                let is_baseline = baseline == Some(reference.as_str());
+                let chosen = {
+                    let reference = reference.clone();
+                    computed(move || active_branch.with(|name| name.as_ref() == Some(&reference)))
+                };
+                let (state, tone) = status(node, is_baseline);
+                let depth = ancestry(&obs.value, node).len().saturating_sub(1);
+                let (revision, oid) = node
+                    .base
+                    .as_ref()
+                    .map_or((MessageId::GitTopologyTip, node.tip.oid.as_str()), |base| {
+                        (MessageId::GitTopologyBase, base.oid.as_str())
+                    });
+                let oid = head::short_oid(oid).to_owned();
+                let mut card = surface()
                     .flex_col()
                     .gap(px(space::XS))
-                    .px(px(space::MD))
-                    .py(px(space::SM))
-                    .rounded(px(style::shape::CARD))
-                    .border(px(dimension::BORDER))
-                    .border_color(style::tint(role, 0.32))
-                    .bg(style::color(ColorRole::Inset))
+                    .w_full()
+                    .p(px(space::SM))
+                    .bg(move || {
+                        style::color(if chosen.get() {
+                            ColorRole::Raised
+                        } else {
+                            ColorRole::Chrome
+                        })
+                    })
+                    .border_color(move || {
+                        if chosen.get() {
+                            style::tint(role, 0.52)
+                        } else {
+                            style::color(ColorRole::SoftBorder)
+                        }
+                    })
                     .child(
                         view()
                             .flex_row()
@@ -394,77 +202,216 @@ pub(super) fn panel<M: GitModel>(
                             .min_w(px(0.0))
                             .child(octarium_ui_component::badge::dot(move || role))
                             .child(
-                                text(name)
+                                text(branch_name(&reference))
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .truncate()
-                                    .modern_type(style::typography::HEADING)
+                                    .modern_type(style::typography::CODE)
+                                    .font_family("monospace")
                                     .text_color(style::color(ColorRole::Text)),
                             )
-                            .child(labels::status_chip(move || state.clone(), tone))
-                            .child(
-                                icon_action("copy", copy, MessageId::GitCopyBranch).on_press(
-                                    move || {
-                                        drop(nsh_core::element::set_clipboard(copy_name.clone()));
-                                    },
-                                ),
-                            )
-                            .child(
-                                icon_action("git-branch", copy, MessageId::GitTopologyFilter)
-                                    .on_press(move || {
-                                        graph_branch.set(Some(reference.clone()));
-                                        visible.set(false);
-                                    }),
-                            ),
+                            .child(labels::status_chip(move || tr(copy, state), tone)),
                     )
                     .child(
                         view()
                             .flex_row()
                             .items_center()
-                            .gap(px(space::XS))
                             .flex_wrap()
+                            .justify_between()
+                            .gap(px(space::XS))
                             .child(
-                                text(move || format!("↑{ahead} · ↓{behind}"))
-                                    .tabular_nums()
-                                    .modern_secondary(),
-                            )
-                            .child(divergence_bar(ahead, behind))
-                            .child(
-                                text(move || head::short_oid(&tip_oid).to_owned())
+                                text(move || format!("{} {}", tr(copy, revision), oid))
                                     .modern_secondary()
                                     .tabular_nums(),
+                            )
+                            .child(
+                                node.ahead
+                                    .zip(node.behind)
+                                    .filter(|_| !is_baseline)
+                                    .map(|(ahead, behind)| divergence(ahead, behind)),
                             ),
-                    ),
-            )
-            .child(
-                view()
-                    .flex_col()
-                    .gap(px(space::XS))
-                    .child(text(move || tr(copy, MessageId::GitTopologyBase)).modern_secondary())
-                    .child(chain),
-            );
-        if let Some(base) = &node.base {
-            let cumulative = target(&obs, node.tip.clone(), Some(base.oid.clone()));
-            let open_range = navigate.clone();
-            detail = detail
-                .child(text(move || tr(copy, MessageId::GitTopologyBase)).modern_secondary())
-                .child(commit_row(
-                    target(&obs, base.clone(), None),
-                    navigate.clone(),
-                    copy,
-                ))
-                .child(
-                    read_button()
-                        .w_full()
-                        .justify_start()
-                        .px(px(space::SM))
-                        .py(px(space::XS))
-                        .on_press(move || open_range(cumulative.clone()))
+                    );
+                if let Some(upstream) = &node.branch.upstream {
+                    let role = labels::branch_role(upstream);
+                    let label = branch_name(upstream);
+                    card = card.child(
+                        view()
+                            .flex_row()
+                            .child(labels::branch_chip(move || label.clone(), move || role)),
+                    );
+                }
+                if let Some(worktree) = obs.value.worktrees.iter().find(|w| {
+                    w.branch.as_deref() == Some(reference.as_str()) && !w.bare && !w.detached
+                }) {
+                    let name = worktree
+                        .path
+                        .file_name()
+                        .unwrap_or(worktree.path.as_os_str());
+                    let label = name.to_string_lossy().into_owned();
+                    card = card.child(
+                        view().flex_row().min_w(px(0.0)).child(
+                            octarium_ui_component::badge::chip(BadgeTone::Neutral)
+                                .min_w(px(0.0))
+                                .child(
+                                    style::icon("worktree")
+                                        .size(px(dimension::COMPACT_ICON))
+                                        .flex_none(),
+                                )
+                                .child(text(label).min_w(px(0.0)).truncate().modern_secondary()),
+                        ),
+                    );
+                }
+                if node.branch.current && !is_baseline {
+                    card = card.child(view().flex_row().child(labels::status_chip(
+                        move || tr(copy, MessageId::GitHeadTag),
+                        BadgeTone::Accent,
+                    )));
+                }
+                tree = tree.child(
+                    view()
+                        .flex_row()
+                        .items_stretch()
+                        .min_w(px(0.0))
+                        .child(branch_elbow(depth, role))
                         .child(
-                            text(move || tr(copy, MessageId::GitTopologyCompare))
-                                .modern_secondary(),
+                            read_button()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .p(px(0.0))
+                                .justify_start()
+                                .on_press(move || selected.set(Some(reference.clone())))
+                                .child(card),
                         ),
                 );
+            }
+            Some(tree)
+        });
+    let details = dynamic(move || {
+        let obs = entries.get()?;
+        let reference = active_branch.get()?;
+        let node = obs
+            .value
+            .nodes
+            .iter()
+            .find(|n| n.branch.reference == reference)?;
+        let name = branch_name(&reference);
+        let role = labels::branch_role(&reference);
+        let copy_name = name.clone();
+        let is_baseline = obs.value.baseline.as_deref() == Some(reference.as_str());
+        let (state, tone) = status(node, is_baseline);
+        let mut chain = view()
+            .flex_row()
+            .items_center()
+            .gap(px(space::XS))
+            .flex_wrap()
+            .child(text(move || tr(copy, MessageId::GitTopologyPath)).modern_secondary());
+        for (index, entry) in ancestry(&obs.value, node).into_iter().enumerate() {
+            if index > 0 {
+                chain = chain.child(
+                    style::icon("arrow-right")
+                        .size(px(dimension::COMPACT_ICON))
+                        .text_color(style::color(ColorRole::Quiet)),
+                );
+            }
+            let entry_reference = entry.branch.reference.clone();
+            let entry_label = branch_name(&entry_reference);
+            chain = chain.child(
+                read_button()
+                    .min_w(px(0.0))
+                    .px(px(0.0))
+                    .on_press(move || selected.set(Some(entry_reference.clone())))
+                    .child(
+                        octarium_ui_component::badge::chip(BadgeTone::Neutral)
+                            .min_w(px(0.0))
+                            .child(
+                                text(entry_label)
+                                    .min_w(px(0.0))
+                                    .truncate()
+                                    .modern_type(style::typography::CODE),
+                            ),
+                    ),
+            );
+        }
+        let mut detail = view()
+            .flex_col()
+            .gap(px(space::LG))
+            .p(px(space::LG))
+            .min_w(px(0.0))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::SM))
+                    .min_w(px(0.0))
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(space::SM))
+                            .child(octarium_ui_component::badge::dot(move || role))
+                            .child(
+                                text(name)
+                                    .min_w(px(0.0))
+                                    .truncate()
+                                    .modern_type(style::typography::HEADING)
+                                    .text_color(style::color(ColorRole::Text)),
+                            )
+                            .child(labels::status_chip(move || tr(copy, state), tone)),
+                    )
+                    .child(
+                        icon_action("copy", copy, MessageId::GitCopyBranch).on_press(move || {
+                            drop(nsh_core::element::set_clipboard(copy_name.clone()));
+                        }),
+                    )
+                    .child(
+                        icon_action("git-branch", copy, MessageId::GitTopologyFilter)
+                            .bg(style::tint(ColorRole::Accent, 0.14))
+                            .on_press(move || {
+                                graph_branch.set(Some(reference.clone()));
+                                visible.set(false);
+                            }),
+                    ),
+            )
+            .child(chain);
+        if let Some(base) = &node.base {
+            let base_target = target(&obs, base.clone(), None);
+            let oid = head::short_oid(&base.oid).to_owned();
+            let open_base = navigate.clone();
+            detail = detail.child(
+                surface().child(
+                    jump_row()
+                        .w_full()
+                        .on_press(move || open_base(base_target.clone()))
+                        .child(
+                            view()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex_row()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(space::XS))
+                                .child(
+                                    text(move || tr(copy, MessageId::GitTopologyBase))
+                                        .modern_secondary(),
+                                )
+                                .child(
+                                    text(oid)
+                                        .modern_type(style::typography::CODE)
+                                        .text_color(style::color(ColorRole::Text)),
+                                )
+                                .child(
+                                    text(base.subject.clone())
+                                        .min_w(px(0.0))
+                                        .truncate()
+                                        .modern_secondary(),
+                                ),
+                        )
+                        .child(jump_icon()),
+                ),
+            );
         }
         for worktree in obs.value.worktrees.iter().filter(|w| {
             w.branch.as_deref() == Some(node.branch.reference.as_str()) && !w.bare && !w.detached
@@ -510,13 +457,73 @@ pub(super) fn panel<M: GitModel>(
                     )),
             );
         }
-        detail = detail.child(
-            view()
-                .flex_col()
-                .gap(px(space::XXS))
-                .child(text(move || tr(copy, MessageId::GitTileLinear)).modern_secondary())
-                .child(timeline),
-        );
+        let mut timeline = surface().flex_col().p(px(space::SM));
+        let count = node.commits.len();
+        if count == 0 && node.base.is_none() {
+            timeline = timeline.child(timeline_row(
+                target(&obs, node.tip.clone(), None),
+                navigate.clone(),
+                copy,
+                role,
+                TimelineMark::Tip,
+                true,
+                true,
+            ));
+        }
+        for (index, commit) in node.commits.iter().enumerate() {
+            let mark = if commit.oid == node.tip.oid {
+                TimelineMark::Tip
+            } else {
+                TimelineMark::Commit
+            };
+            timeline = timeline.child(timeline_row(
+                target(&obs, commit.clone(), None),
+                navigate.clone(),
+                copy,
+                role,
+                mark,
+                index == 0,
+                index + 1 == count && node.base.is_none(),
+            ));
+        }
+        if let Some(base) = &node.base {
+            timeline = timeline.child(timeline_row(
+                target(&obs, base.clone(), None),
+                navigate.clone(),
+                copy,
+                role,
+                TimelineMark::Fork,
+                count == 0,
+                true,
+            ));
+        }
+        detail = detail.child(section(copy, MessageId::GitTopologyTimeline, timeline));
+        if let Some(base) = &node.base {
+            let cumulative = target(&obs, node.tip.clone(), Some(base.oid.clone()));
+            let open_range = navigate.clone();
+            detail = detail.child(section(
+                copy,
+                MessageId::GitTopologyChanges,
+                surface().child(
+                    jump_row()
+                        .w_full()
+                        .on_press(move || open_range(cumulative.clone()))
+                        .child(
+                            style::icon("file")
+                                .size(px(dimension::COMPACT_ICON))
+                                .flex_none()
+                                .text_color(style::color(ColorRole::Quiet)),
+                        )
+                        .child(
+                            text(move || tr(copy, MessageId::GitTopologyCompare))
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .modern_secondary(),
+                        )
+                        .child(jump_icon()),
+                ),
+            ));
+        }
         Some(detail)
     });
     view()
@@ -524,45 +531,6 @@ pub(super) fn panel<M: GitModel>(
         .flex_1()
         .min_h(px(0.0))
         .style_when(move || !visible.get(), |s| s.hidden())
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .flex_none()
-                .gap(px(space::SM))
-                .px(px(space::SM))
-                .py(px(space::XS))
-                .bg(style::color(ColorRole::Chrome))
-                .border_b(px(dimension::BORDER))
-                .border_color(style::color(ColorRole::SoftBorder))
-                .child(
-                    text(move || tr(copy, MessageId::GitTopology))
-                        .flex_none()
-                        .modern_type(style::typography::TAB)
-                        .text_color(style::color(ColorRole::Text)),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(space::XXS))
-                        .child(
-                            style::icon("git-branch")
-                                .size(px(dimension::COMPACT_ICON))
-                                .text_color(style::color(ColorRole::Quiet)),
-                        )
-                        .child(
-                            text(move || {
-                                entries
-                                    .with(|obs| obs.as_ref().map_or(0, |obs| obs.value.nodes.len()))
-                                    .to_string()
-                            })
-                            .tabular_nums()
-                            .modern_secondary(),
-                        ),
-                )
-                .child(view().flex_1()),
-        )
         .child(when(
             move || model.with(|m| m.git().topology_error.is_some()),
             move || {
@@ -600,6 +568,9 @@ pub(super) fn panel<M: GitModel>(
                         .bottom(px(0.0))
                         .w(move || px(split.get().bounds[0]))
                         .overflow_hidden()
+                        .flex_col()
+                        .bg(style::color(ColorRole::Pane))
+                        .child(rail_heading(copy))
                         .child(
                             style::quiet_scroll()
                                 .test_id("git-topology-branches")
@@ -632,26 +603,105 @@ pub(super) fn panel<M: GitModel>(
         )
 }
 
-fn status_tone(node: &GitBranchNode) -> BadgeTone {
-    match (node.ahead, node.behind) {
-        (None, _) => BadgeTone::Neutral,
-        (Some(0), _) if node.parent.is_some() => BadgeTone::Success,
-        (Some(_), Some(behind)) if behind > 0 => BadgeTone::Warning,
-        _ => BadgeTone::Accent,
+fn rail_heading(copy: GitCopy) -> View {
+    view()
+        .test_id("git-topology-rail-heading")
+        .flex_col()
+        .flex_none()
+        .gap(px(space::XXS))
+        .p(px(space::MD))
+        .border_b(px(dimension::BORDER))
+        .border_color(style::color(ColorRole::SoftBorder))
+        .child(heading(copy, MessageId::GitTopologyTitle))
+        .child(text(move || tr(copy, MessageId::GitTopologyDescription)).modern_secondary())
+}
+
+fn section(copy: GitCopy, title: MessageId, body: View) -> View {
+    view()
+        .flex_col()
+        .min_w(px(0.0))
+        .gap(px(space::SM))
+        .child(heading(copy, title))
+        .child(body)
+}
+
+fn jump_row() -> nsh_base::ButtonElement {
+    read_button()
+        .min_w(px(0.0))
+        .justify_start()
+        .gap(px(space::SM))
+        .px(px(space::SM))
+        .py(px(space::SM))
+}
+
+fn jump_icon() -> impl IntoElement {
+    style::icon("external-link")
+        .size(px(dimension::COMPACT_ICON))
+        .flex_none()
+        .text_color(style::color(ColorRole::Quiet))
+}
+
+fn branch_elbow(depth: usize, role: ColorRole) -> View {
+    const INDENT: f32 = 18.0;
+    let depth = depth.min(3) as f32;
+    let guide = view().flex_none().relative().w(px(depth * INDENT));
+    if depth == 0.0 {
+        return guide;
     }
+    guide.child(
+        view()
+            .absolute()
+            .top(px(0.0))
+            .right(px(space::XXS))
+            .w(px(INDENT - space::XXS))
+            .h(px(space::XL))
+            .rounded(px(style::shape::CONTROL))
+            .border_l(px(dimension::BORDER))
+            .border_b(px(dimension::BORDER))
+            .border_color(style::tint(role, 0.72)),
+    )
+}
+
+fn divergence(ahead: u64, behind: u64) -> View {
+    view()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(px(space::XS))
+        .child(
+            text(format!("↑{ahead}"))
+                .modern_secondary()
+                .tabular_nums()
+                .text_color(style::color(ColorRole::Success)),
+        )
+        .child(
+            text(format!("↓{behind}"))
+                .modern_secondary()
+                .tabular_nums()
+                .text_color(style::color(ColorRole::Warning)),
+        )
+        .child(divergence_bar(ahead, behind))
 }
 
 fn divergence_bar(ahead: u64, behind: u64) -> View {
-    let total = ahead.saturating_add(behind).max(1) as f32;
-    const WIDTH: f32 = 72.0;
-    let ahead_width = (ahead as f32 / total * WIDTH).max(if ahead > 0 { 2.0 } else { 0.0 });
-    let behind_width = (behind as f32 / total * WIDTH).max(if behind > 0 { 2.0 } else { 0.0 });
+    const WIDTH: f32 = 34.0;
+    const MIN_SEGMENT: f32 = 2.0;
+    let ahead_width = match (ahead, behind) {
+        (0, _) => 0.0,
+        (_, 0) => WIDTH,
+        (ahead, behind) => (WIDTH * (ahead as f64 / (ahead as f64 + behind as f64)) as f32)
+            .clamp(MIN_SEGMENT, WIDTH - MIN_SEGMENT),
+    };
+    let behind_width = if behind == 0 {
+        0.0
+    } else {
+        WIDTH - ahead_width
+    };
     view()
         .flex_none()
-        .flex_shrink(1.0)
         .flex_row()
         .w(px(WIDTH))
-        .h(px(3.0))
+        .h(px(4.0))
         .rounded_full()
         .overflow_hidden()
         .bg(style::color(ColorRole::SoftBorder))
@@ -671,17 +721,26 @@ fn divergence_bar(ahead: u64, behind: u64) -> View {
         )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TimelineMark {
+    Tip,
+    Commit,
+    Fork,
+}
+
 fn timeline_row(
     target: GitCommitTarget,
     open: Rc<dyn Fn(GitCommitTarget)>,
     copy: GitCopy,
-    tip: bool,
+    role: ColorRole,
+    mark: TimelineMark,
     first: bool,
     last: bool,
 ) -> impl IntoElement {
     let title = target.commit.subject.clone();
     let meta = target.commit.clone();
-    let oid = head::short_oid(&target.commit.oid).to_owned();
+    let fork = mark == TimelineMark::Fork;
+    let line = style::tint(role, 0.50);
     view()
         .flex_row()
         .items_stretch()
@@ -691,17 +750,17 @@ fn timeline_row(
             view()
                 .relative()
                 .flex_none()
-                .w(px(14.0))
+                .w(px(space::LG))
                 .child(when(
                     move || !first,
                     move || {
                         view()
                             .absolute()
                             .top(px(0.0))
-                            .left(px(6.0))
+                            .left(px(7.0))
                             .w(px(dimension::BORDER))
-                            .h(px(14.0))
-                            .bg(style::color(ColorRole::SoftBorder))
+                            .h(px(15.0))
+                            .bg(line)
                     },
                 ))
                 .child(when(
@@ -709,44 +768,37 @@ fn timeline_row(
                     move || {
                         view()
                             .absolute()
-                            .top(px(14.0))
+                            .top(px(15.0))
                             .bottom(px(0.0))
-                            .left(px(6.0))
+                            .left(px(7.0))
                             .w(px(dimension::BORDER))
-                            .bg(style::color(ColorRole::SoftBorder))
+                            .bg(line)
                     },
                 ))
                 .child(
                     view()
                         .absolute()
-                        .top(px(10.0))
-                        .left(px(2.5))
+                        .top(px(11.0))
+                        .left(px(3.0))
                         .size(px(9.0))
                         .rounded_full()
-                        .bg(style::color(if tip {
-                            ColorRole::Accent
-                        } else {
-                            ColorRole::Chrome
+                        .bg(style::color(match mark {
+                            TimelineMark::Tip => role,
+                            _ => ColorRole::Chrome,
                         }))
-                        .border(px(1.5))
-                        .border_color(style::color(if tip {
-                            ColorRole::Accent
-                        } else {
-                            ColorRole::Quiet
-                        })),
+                        .border(px(if fork { 2.0 } else { dimension::BORDER }))
+                        .border_color(style::color(role)),
                 ),
         )
         .child(
-            read_button()
+            jump_row()
                 .flex_1()
-                .min_w(px(0.0))
-                .justify_start()
-                .px(px(space::XS))
-                .py(px(space::XS))
+                .style_when(move || fork, |s| s.bg(style::color(ColorRole::Raised)))
                 .on_press(move || open(target.clone()))
                 .child(
                     view()
                         .flex_col()
+                        .flex_1()
                         .min_w(px(0.0))
                         .gap(px(space::XXS))
                         .child(
@@ -754,75 +806,33 @@ fn timeline_row(
                                 .flex_row()
                                 .items_center()
                                 .gap(px(space::XS))
-                                .min_w(px(0.0))
-                                .child(
-                                    text(title)
-                                        .min_w(px(0.0))
-                                        .flex_1()
-                                        .truncate()
-                                        .text_color(style::color(ColorRole::Body)),
-                                )
                                 .child(when(
-                                    move || tip,
+                                    move || fork,
                                     move || {
                                         labels::status_chip(
-                                            move || tr(copy, MessageId::GitHeadTag),
-                                            BadgeTone::Accent,
+                                            move || tr(copy, MessageId::GitTopologyFork),
+                                            BadgeTone::Neutral,
                                         )
                                     },
-                                )),
+                                ))
+                                .child(
+                                    text(title)
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .truncate()
+                                        .text_color(style::color(ColorRole::Text)),
+                                ),
                         )
                         .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(space::XS))
-                                .child(text(move || oid.clone()).tabular_nums().modern_secondary())
-                                .child(
-                                    text(move || {
-                                        head::commit_meta(
-                                            copy,
-                                            &meta.oid,
-                                            &meta.author,
-                                            meta.committed_at,
-                                        )
-                                    })
-                                    .min_w(px(0.0))
-                                    .truncate()
-                                    .modern_secondary()
-                                    .tabular_nums(),
-                                ),
+                            text(move || {
+                                head::commit_meta(copy, &meta.oid, &meta.author, meta.committed_at)
+                            })
+                            .min_w(px(0.0))
+                            .truncate()
+                            .modern_secondary()
+                            .tabular_nums(),
                         ),
-                ),
-        )
-}
-
-fn commit_row(
-    target: GitCommitTarget,
-    open: Rc<dyn Fn(GitCommitTarget)>,
-    copy: GitCopy,
-) -> impl IntoElement {
-    let title = target.commit.subject.clone();
-    let meta = target.commit.clone();
-    read_button()
-        .w_full()
-        .justify_start()
-        .min_w(px(0.0))
-        .px(px(space::SM))
-        .py(px(space::XS))
-        .on_press(move || open(target.clone()))
-        .child(
-            view()
-                .flex_col()
-                .min_w(px(0.0))
-                .child(text(title).truncate())
-                .child(
-                    text(move || {
-                        head::commit_meta(copy, &meta.oid, &meta.author, meta.committed_at)
-                    })
-                    .modern_secondary()
-                    .tabular_nums()
-                    .truncate(),
-                ),
+                )
+                .child(when(move || fork, jump_icon)),
         )
 }

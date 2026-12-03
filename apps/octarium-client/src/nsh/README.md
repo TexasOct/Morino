@@ -26,6 +26,7 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 - 原生输入、终端与组合框走平台 surface；其余绘制走 NSH。
 - 首发送、面板归属与关闭准备的顺序由 `window/` 拥有，其他页面不复制这套状态。
 - 无头测试不构成原生交互或视觉验收；视觉以 [DESIGN.md](../../../../DESIGN.md) 的人工验收为准。
+- NSH 官方 agent 技能随仓库分发在 `.agents/skills/nsh` 与 `.agents/skills/nsh-design-guides`，版本与工作区锁定的 NSH 同步；没有明确说明时按技能里的 NSH 规则写作，不按 GPUI API 推断 NSH。
 - iOS 只跑客户端：`target_os = "ios"` 下不链接 `octarium-daemon-manager`，托盘、`Accessory`
   激活、本地停服与 `appkit`/`gpui` 宿主都在 macOS 分支里。iOS 使用 `desktop_window`
   的窄屏回退、`material::Host::Unsupported` 与 `nsh-platform-ios::Components`；原生

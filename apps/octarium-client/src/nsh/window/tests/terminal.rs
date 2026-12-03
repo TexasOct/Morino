@@ -13,7 +13,7 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     let root = root.canonicalize().unwrap();
     let data = directory.path().join("data");
     let socket = data.join("run/daemon.sock");
-    let daemon = crate::LocalDaemon::start_with_environment(
+    let daemon = crate::test_daemon::TestDaemon::start_with_environment(
         program,
         &socket,
         &data,

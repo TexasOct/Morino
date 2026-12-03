@@ -158,7 +158,7 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
     let root = root.canonicalize().unwrap();
     let data = dir.path().join("data");
     let socket = data.join("run/daemon.sock");
-    let daemon = crate::LocalDaemon::start_with_environment(
+    let daemon = crate::test_daemon::TestDaemon::start_with_environment(
         program,
         &socket,
         &data,

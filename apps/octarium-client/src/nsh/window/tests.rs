@@ -165,9 +165,10 @@ fn emit(
     ));
 }
 
+// The daemon drops first so its socket is still present while it stops.
 fn draft_round_trip_daemon() -> (
+    crate::test_daemon::TestDaemon,
     tempfile::TempDir,
-    crate::LocalDaemon,
     std::path::PathBuf,
     std::path::PathBuf,
 ) {
@@ -179,7 +180,7 @@ fn draft_round_trip_daemon() -> (
     let root = root.canonicalize().unwrap();
     let data = directory.path().join("data");
     let socket = data.join("run/daemon.sock");
-    let daemon = crate::LocalDaemon::start_with_environment(
+    let daemon = crate::test_daemon::TestDaemon::start_with_environment(
         program,
         &socket,
         &data,
@@ -190,12 +191,12 @@ fn draft_round_trip_daemon() -> (
     )
     .unwrap();
     assert!(daemon.pid().is_some());
-    (directory, daemon, root, socket)
+    (daemon, directory, root, socket)
 }
 
 #[test]
 fn draft_project_picker_survives_menu_owner_disposal() {
-    let (directory, daemon, root, socket) = draft_round_trip_daemon();
+    let (daemon, directory, root, socket) = draft_round_trip_daemon();
     let (mut core, driver) = mount_session_round_trip(socket, directory.path().join("client"));
     let mut host = None;
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -248,7 +249,7 @@ fn draft_project_picker_survives_menu_owner_disposal() {
 
 #[test]
 fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
-    let (directory, daemon, root, socket) = draft_round_trip_daemon();
+    let (daemon, directory, root, socket) = draft_round_trip_daemon();
     let (mut core, driver) = mount_session_round_trip(socket, directory.path().join("client"));
     let mut host = None;
     let deadline = Instant::now() + Duration::from_secs(30);

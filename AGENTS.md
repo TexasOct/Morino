@@ -36,6 +36,10 @@ cargo nextest run -p <crate> --lib
 cargo nextest run -p <crate> --lib -j num-cpus   # fast local pass
 ```
 
+测试会拉起真实 daemon，句柄 `Drop` 不杀进程。跑过带 `OCTARIUM_TEST_DAEMON` 的测试后
+用 `python3 scripts/daemon_gc.py --check` 确认没有残留（gate wrapper 会自动回收，原因与
+判定条件见[守护进程残留](docs/engineering.md#守护进程残留)）。
+
 Run the full workspace validation from
 [engineering conventions](docs/engineering.md#全量门禁) before hand-off or
 publishing, not after every edit. That page also owns release builds

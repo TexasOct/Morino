@@ -11,7 +11,7 @@ use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 use super::*;
 use crate::{
-    LocalDaemon, RemoteWorkspace,
+    RemoteWorkspace,
     nsh::{ui::pages::workspace::opening_inspector_space, window::model::Status},
     runtime::Connection,
 };
@@ -193,7 +193,7 @@ fn visible_tiles_park_readings_without_releasing_sessions() {
     std::fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let socket = directory.path().join("d.sock");
-    let daemon = LocalDaemon::start_with_environment(
+    let daemon = crate::test_daemon::TestDaemon::start_with_environment(
         std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
         &socket,
         directory.path().join("data"),
@@ -424,7 +424,7 @@ fn probe_realistic_large_split_workspace_timings() {
     }
     write_session("other-ws", 1052, 5600, 2_200_000); // ~8.1 MB
 
-    let daemon = LocalDaemon::start_with_environment(
+    let daemon = crate::test_daemon::TestDaemon::start_with_environment(
         std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
         &socket,
         directory.path().join("data"),
@@ -515,7 +515,7 @@ fn probe_realistic_large_split_workspace_timings() {
 
     // Restart daemon (cold daemon)
     daemon.shutdown();
-    let daemon = LocalDaemon::start_with_environment(
+    let daemon = crate::test_daemon::TestDaemon::start_with_environment(
         std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
         &socket,
         directory.path().join("data"),
@@ -660,7 +660,7 @@ fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_wa
         write_session(id, message_count, message_bytes);
     }
 
-    let daemon = LocalDaemon::start_with_environment(
+    let daemon = crate::test_daemon::TestDaemon::start_with_environment(
         std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
         &socket,
         directory.path().join("data"),
@@ -734,7 +734,7 @@ fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_wa
     drop(remote);
     daemon.shutdown();
 
-    let daemon = LocalDaemon::start_with_environment(
+    let daemon = crate::test_daemon::TestDaemon::start_with_environment(
         std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
         &socket,
         directory.path().join("data"),

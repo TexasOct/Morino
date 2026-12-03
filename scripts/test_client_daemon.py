@@ -4,6 +4,8 @@
 Arguments are forwarded to nextest, e.g. --features ui-tests --test client_ui.
 A leading -- instead executes the remaining command with the artifact environment.
 Uses Cargo's emitted executable paths, including custom target directories.
+Daemons spawned by tests that panic or time out outlive the test process; the
+sweep in scripts/daemon_gc.py reaps them before and after the run.
 """
 import json
 import os
@@ -12,6 +14,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import daemon_gc
 
 
 def main():
@@ -52,7 +56,10 @@ def main():
             "cargo", "nextest", "run", "-p", "octarium-client-daemon-tests",
             "--locked", "--offline", *arguments,
         ]
-    return subprocess.run(command, cwd=ROOT, env=environment, check=False).returncode
+    daemon_gc.reap()
+    status = subprocess.run(command, cwd=ROOT, env=environment, check=False).returncode
+    daemon_gc.reap()
+    return status
 
 
 if __name__ == "__main__":

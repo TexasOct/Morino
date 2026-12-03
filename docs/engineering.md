@@ -50,8 +50,24 @@ python3 scripts/test_client_daemon.py -- cargo test --workspace --all-targets --
 注意：wrapper 的**默认模式**仍指向已退役的 `octarium-client-daemon-tests` 包。不要用
 裸调用、`--features ui-tests` 或旧的 target 过滤当作当前验证。
 
-离线命令要求 Cargo 缓存里已有锁定依赖。SDK 发现类测试需要 Node（`PATH` 上或
+离线命令要求 Cargo 缓存里已有锁定版本。SDK 发现类测试需要 Node（`PATH` 上或
 `OCTARIUM_NODE_PATH`）。无头测试与历史 GPUI 虚拟窗口回执都不构成原生 OS 交互或视觉验收。
+
+### 守护进程残留
+
+测试用 `LocalDaemon` 拉起真实 daemon。句柄的 `Drop` 故意**不杀**进程（客户端句柄
+不拥有 daemon 生命周期，断开客户端不能停掉别人在用的 daemon），所以只有测试显式调用
+`shutdown()` 才会退出；断言失败、`?` 提前返回、nextest 超时或 Ctrl-C 都会把 daemon
+留成孤儿进程。
+
+wrapper 在测试命令前后各扫一次 `scripts/daemon_gc.py`：判定条件是「`--listen` 指向的
+socket 已不存在，且父进程已退出」。测试临时目录随 `TempDir` 删除，socket 随之消失，
+而成品应用与手工启动的 daemon 仍持有 socket，因此不会被误杀。手工跑测试后自查：
+
+```sh
+python3 scripts/daemon_gc.py --check   # 只报告，有残留时退出码 1
+python3 scripts/daemon_gc.py           # 回收
+```
 
 ## 结构性质量（rustqual）
 

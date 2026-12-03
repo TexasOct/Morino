@@ -273,8 +273,8 @@ fn partial_success(drift: bool) {
         );
         assert!(state.topology.get().contains(LeafId(0)));
         let jobs = state.close_jobs.borrow();
-        assert_eq!(jobs[0].completed.len(), 1);
-        assert!(jobs[0].active_identity.is_some());
+        assert_eq!(jobs[0].execution.completed().len(), 1);
+        assert!(jobs[0].execution.active().is_some());
         drop(jobs);
         pane.cancel_close(id);
         state.poll_close_jobs();
@@ -532,7 +532,7 @@ fn actual_unknown_keeps_window_capture_original_operation_and_blocks_second_subm
         }
         assert_eq!(state.closes.get().requests[0].capture, capture);
         assert_eq!(state.close_jobs.borrow().len(), 1);
-        assert!(state.close_jobs.borrow()[0].active.is_some());
+        assert!(state.close_jobs.borrow()[0].execution.active().is_some());
         assert_eq!(transport.commands.lock().unwrap().len(), 2);
         assert_eq!(pane.items().get().len(), 2);
     });

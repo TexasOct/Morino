@@ -4,6 +4,7 @@ use nsh_core::prelude::*;
 use octarium_ui_theme::style;
 
 pub mod close;
+pub mod close_execution;
 pub mod rename;
 pub mod resize;
 pub mod resource;

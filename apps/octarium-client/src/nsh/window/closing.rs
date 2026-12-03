@@ -12,7 +12,10 @@ use octarium_ui_files::editor::EditorAction;
 pub(crate) use octarium_ui_surface::window::close::{CloseKind, ClosePhase, ClosePrompt};
 use octarium_ui_surface::{
     dock::tiling::LeafId,
-    window::close::{CloseDecision, CloseHandle, CloseOrder, CloseProgress, ClosePromptItem},
+    window::{
+        close::{CloseDecision, CloseHandle, CloseOrder, ClosePromptItem},
+        close_execution::{CloseExecution, CloseHost},
+    },
 };
 
 use super::{
@@ -148,11 +151,7 @@ pub(super) type Jobs = Rc<RefCell<Vec<Job>>>;
 pub(super) struct Job {
     id: u64,
     capture: CloseCapture,
-    remaining: Vec<(WorkspaceKey, ResourceIdentity)>,
-    active: Option<CloseHandle>,
-    active_identity: Option<ResourcePlacementId>,
-    completed: Vec<ResourcePlacementId>,
-    terminal: bool,
+    execution: CloseExecution<ResourcePlacementId>,
 }
 #[cfg(test)]
 mod queue_tests;
@@ -169,32 +168,33 @@ impl ViewState {
                 capture
                     .resources
                     .iter()
-                    .map(|(_, resource)| (workspace.clone(), resource.clone())),
+                    .map(|(_, identity)| ResourcePlacementId {
+                        workspace: workspace.clone(),
+                        identity: identity.clone(),
+                    }),
             );
         }
         for resource in &capture.background {
-            let resource = (resource.workspace.clone(), resource.identity.clone());
-            if !remaining.contains(&resource) {
-                remaining.push(resource);
+            if !remaining.contains(resource) {
+                remaining.push(resource.clone());
             }
         }
-        remaining.sort_by_key(|(_, r)| close_order(r));
+        remaining.sort_by_key(|resource| close_order(&resource.identity));
         self.close_jobs.borrow_mut().push(Job {
             id,
             capture,
-            remaining,
-            active: None,
-            active_identity: None,
-            completed: Vec::new(),
-            terminal: false,
+            execution: CloseExecution::new(remaining),
         });
         self.poll_close_jobs();
     }
     pub(crate) fn close_needs_decision(&self, id: u64) -> bool {
-        self.close_jobs
-            .borrow()
-            .iter()
-            .any(|job| job.id == id && job.active.as_ref().is_some_and(CloseHandle::needs_decision))
+        self.close_jobs.borrow().iter().any(|job| {
+            job.id == id
+                && job
+                    .execution
+                    .active()
+                    .is_some_and(|(_, handle)| handle.needs_decision())
+        })
     }
     pub(crate) fn decide_file_close(&self, id: u64, action: EditorAction) {
         let decision = match action {
@@ -205,7 +205,7 @@ impl ViewState {
         };
         let mut failed = false;
         for job in self.close_jobs.borrow().iter().filter(|job| job.id == id) {
-            if let Some(active) = &job.active
+            if let Some((_, active)) = job.execution.active()
                 && active.needs_decision()
                 && let Err(error) = active.decide(decision)
             {
@@ -230,87 +230,14 @@ impl ViewState {
         };
         let mut jobs = self.close_jobs.take();
         jobs.retain_mut(|job| {
-            let pane = Pane::new(&self.for_leaf(job.capture.leaf.0));
-            if job.terminal {
-                return self
-                    .closes
-                    .with_untracked(|q| q.requests.iter().any(|r| r.id == job.id));
-            }
-            if let Some(active) = &job.active {
-                match active.poll() {
-                    CloseProgress::Pending => return true,
-                    CloseProgress::Cancelled => {
-                        if job.completed.is_empty()
-                            && pane.cancel_active_close(job.id, &job.capture)
-                        {
-                            return false;
-                        }
-                        pane.fail_close(job.id, &job.capture, "File kept open".into(), false);
-                        job.terminal = true;
-                        return true;
-                    }
-                    CloseProgress::Failed { error, unknown } => {
-                        pane.fail_close(job.id, &job.capture, error, unknown);
-                        // Keep the original active receipt and completed/not-yet
-                        // admitted ledger. Unknown is non-dismissible; definitive
-                        // failure releases custody only after explicit dismissal.
-                        job.terminal = true;
-                        return true;
-                    }
-                    CloseProgress::Closed => {
-                        let resource = job.active_identity.as_ref().expect("active close identity");
-                        if !pane.settle_close_resource(job.id, &job.capture, resource) {
-                            return true;
-                        }
-                        self.settle_session_host(resource);
-                        job.completed
-                            .push(job.active_identity.take().expect("active close identity"));
-                        job.active = None;
-                    }
-                }
-            }
-            let Some((workspace, identity)) = job.remaining.pop() else {
-                let resolved = pane.resolve_close(job.id, &job.capture);
-                if resolved
-                    && job.completed.iter().any(|resource| {
-                        tab_kinds::closer(resource.identity.kind())
-                            .is_some_and(|closer| closer.checkpoint)
-                    })
-                {
-                    self.checkpoint_layout();
-                }
-                return !resolved;
+            let host = CapturedCloseHost {
+                view: self,
+                pane: Pane::new(&self.for_leaf(job.capture.leaf.0)),
+                connection,
+                id: job.id,
+                capture: &job.capture,
             };
-            let resource = ResourcePlacementId {
-                workspace: workspace.clone(),
-                identity: identity.clone(),
-            };
-            let admitted: Result<Option<CloseHandle>, String> =
-                match tab_kinds::closer(identity.kind()) {
-                    Some(closer) => (closer.admit)(connection, job.id, &workspace, &identity),
-                    None => Err("Unsupported close kind".to_owned()),
-                };
-            match admitted {
-                Ok(Some(operation)) => {
-                    job.active = Some(operation);
-                    job.active_identity = Some(resource);
-                    true
-                }
-                Ok(None) => {
-                    if pane.settle_close_resource(job.id, &job.capture, &resource) {
-                        job.completed.push(resource);
-                    } else {
-                        job.remaining.push((resource.workspace, resource.identity));
-                    }
-                    true
-                }
-                Err(error) => {
-                    job.remaining.push((resource.workspace, resource.identity));
-                    pane.fail_close(job.id, &job.capture, error, false);
-                    job.terminal = true;
-                    true
-                }
-            }
+            job.execution.poll(&host)
         });
         *self.close_jobs.borrow_mut() = jobs;
         // Publish only the decision flag, not an entire operation on every tick.
@@ -376,6 +303,63 @@ impl ViewState {
             self.window_close.set(None);
             (request.on_confirm)();
         }
+    }
+}
+
+struct CapturedCloseHost<'a> {
+    view: &'a ViewState,
+    pane: Pane,
+    connection: &'a crate::runtime::Connection,
+    id: u64,
+    capture: &'a CloseCapture,
+}
+
+impl CloseHost<ResourcePlacementId> for CapturedCloseHost<'_> {
+    fn retained(&self) -> bool {
+        self.view
+            .closes
+            .with_untracked(|q| q.requests.iter().any(|r| r.id == self.id))
+    }
+
+    fn admit(&self, resource: &ResourcePlacementId) -> Result<Option<CloseHandle>, String> {
+        match tab_kinds::closer(resource.identity.kind()) {
+            Some(closer) => (closer.admit)(
+                self.connection,
+                self.id,
+                &resource.workspace,
+                &resource.identity,
+            ),
+            None => Err("Unsupported close kind".into()),
+        }
+    }
+
+    fn settle(&self, resource: &ResourcePlacementId) -> bool {
+        self.pane
+            .settle_close_resource(self.id, self.capture, resource)
+    }
+
+    fn settle_host(&self, resource: &ResourcePlacementId) {
+        self.view.settle_session_host(resource);
+    }
+
+    fn cancel(&self) -> bool {
+        self.pane.cancel_active_close(self.id, self.capture)
+    }
+
+    fn fail(&self, error: String, unknown: bool) {
+        self.pane.fail_close(self.id, self.capture, error, unknown);
+    }
+
+    fn resolve(&self, completed: &[ResourcePlacementId]) -> bool {
+        let resolved = self.pane.resolve_close(self.id, self.capture);
+        if resolved
+            && completed.iter().any(|resource| {
+                tab_kinds::closer(resource.identity.kind()).is_some_and(|closer| closer.checkpoint)
+            })
+        {
+            self.view.checkpoint_layout();
+        }
+        resolved
     }
 }
 

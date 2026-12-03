@@ -571,8 +571,13 @@ fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
         lane.acquire_workspace(&definition.workspace).unwrap(),
         service
     );
+    // Revocation while a detail frame is being queued can end the stream
+    // with a resync barrier. Neither terminal state carries an old grant.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !matches!(a.status(), Status::Closed(CloseReason::Revoked)) {
+    while !matches!(
+        a.status(),
+        Status::Closed(CloseReason::Revoked) | Status::ResyncRequired(_)
+    ) {
         a.poll().unwrap();
         assert!(
             Instant::now() < deadline,
@@ -582,7 +587,17 @@ fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
         thread::sleep(Duration::from_millis(2));
     }
     assert!(a.viewport_source().is_none());
-    drop((a, b));
+    let mut fresh = lane
+        .observe_session_detail(&service, a_key.clone(), limit)
+        .unwrap();
+    assert_ne!(fresh.id(), a.id());
+    rename(&a_key, "a-after-reacquire");
+    wait_for(&mut fresh, Some("a-after-reacquire"));
+    assert!(fresh.viewport_source().is_some());
+    a.poll().unwrap();
+    assert!(a.viewport_source().is_none());
+    let latest_a_source = fresh.viewport_source().unwrap();
+    drop((a, b, fresh));
     lane.release_workspace(&definition.workspace).unwrap();
     // A new client can check a stamp before opening any detail stream.
     let reopened = RemoteWorkspace::open_key(

@@ -3,9 +3,14 @@ use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::WireRegistrySnapshot,
     lifecycle::{OPERATION_REGISTRY_SNAPSHOT, WireRegistrySnapshotRequest},
+    registry::{OPERATION_REGISTRY_AUTHORITY, WireCapturedRegistryAuthority},
 };
 
 use crate::request::{RequestError, Requests};
+
+pub fn authority(requests: &Requests) -> Result<WireCapturedRegistryAuthority, RequestError> {
+    requests.call(OPERATION_REGISTRY_AUTHORITY, snapshot_arguments()?)
+}
 
 fn snapshot_arguments() -> Result<serde_json::Value, RequestError> {
     Ok(serde_json::to_value(WireRegistrySnapshotRequest {

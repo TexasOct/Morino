@@ -81,7 +81,7 @@ impl Requests {
     ) -> Result<T, RequestError> {
         let sequence = self.reserve_request()?.sequence;
         let receipt = self.start_call_at(sequence, operation, arguments, None)?;
-        std::future::poll_fn(|cx| receipt.poll_result(self, cx)).await
+        std::future::poll_fn(move |cx| receipt.poll_result(self, cx)).await
     }
 
     /// Reserve an original control identity without sending anything. The

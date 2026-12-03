@@ -389,6 +389,12 @@ impl RemoteClient {
             .map_err(RemoteError::from)
     }
 
+    pub(super) fn registry_authority(
+        &self,
+    ) -> Result<octarium_wire::registry::WireCapturedRegistryAuthority, RemoteError> {
+        octarium_client_ipc::registry::authority(&self.requests).map_err(RemoteError::from)
+    }
+
     pub(super) fn registry(
         &self,
     ) -> Result<octarium_wire::catalog::WireRegistrySnapshot, RemoteError> {

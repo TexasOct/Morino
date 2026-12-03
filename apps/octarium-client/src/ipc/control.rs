@@ -181,12 +181,7 @@ impl ClientControl {
     fn read_registry_authority(
         client: &RemoteClient,
     ) -> Result<octarium_api::commands::CapturedRegistryAuthority, RemoteError> {
-        let authority: octarium_wire::registry::WireCapturedRegistryAuthority = client.call(
-            octarium_wire::registry::OPERATION_REGISTRY_AUTHORITY,
-            serde_json::to_value(WireRegistrySnapshotRequest {
-                schema: WIRE_SCHEMA_VERSION,
-            })?,
-        )?;
+        let authority = client.registry_authority()?;
         Ok(authority.to_api()?)
     }
 

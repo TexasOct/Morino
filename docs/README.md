@@ -34,6 +34,7 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | [engineering.md](engineering.md) | 怎么改、怎么编译、怎么验证、怎么发布 |
 | [agent-adapters.md](agent-adapters.md) | 会话 Agent 与 Terminal Agent 的能力定义、接入验证与逐维报表要求 |
 | [plans/](plans/) | 尚有待办或仍需决策的计划；不是当前契约 |
+| [客户端 IPC 与窗口拆分](plans/client-ipc-window-extraction.md) | 本轮迁移范围、模块归属和验收条件 |
 | [previews/](previews/README.md) | 浏览器里的视觉参考；不替代行为契约 |
 
 每个 package 的 `README.md` 只写它自己的入口、边界与测试目标，不重复本文档集的

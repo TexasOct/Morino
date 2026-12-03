@@ -47,6 +47,11 @@ publishing, not after every edit. That page also owns release builds
 
 ## UI work
 
+For user-facing changes, including those made during IPC or window migrations,
+apply [操作习惯与设计依据](DESIGN.md#操作习惯与设计依据). Use familiar
+Agent-product and platform patterns by default. Document the user problem and
+evidence before implementing an exception.
+
 UI work targets NSH in `apps/octarium-client/src/nsh/`; read the
 [NSH implementation boundary](apps/octarium-client/src/nsh/README.md).
 For layout, styling, interaction states, or UI review, start with

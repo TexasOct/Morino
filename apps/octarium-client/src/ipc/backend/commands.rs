@@ -12,10 +12,10 @@ use octarium_api::{
     SessionKey,
     requests::{AdmittedRequest, Completion},
 };
+use octarium_client_ipc::session::{CommandReceipt, ExchangeError};
 use tokio::sync::Notify;
 
 use super::*;
-use crate::ipc::remote::RemoteReceipt;
 
 type Key = Option<SessionKey>;
 type Request = AdmittedRequest<QueuedCommand, CommandResult>;
@@ -107,7 +107,7 @@ impl Commands {
         sequence: RequestSequence,
         capacity: NonZeroUsize,
         client: Arc<RemoteClient>,
-        workspace: WireWorkspaceKey,
+        workspace: WorkspaceKey,
     ) -> Result<Self, RemoteError> {
         let (queue, receiver) = RequestQueue::bounded_with_sequence(sequence, capacity);
         let slots = Arc::new(Mutex::new(Slots::default()));
@@ -165,44 +165,31 @@ impl Wake for NotifyWaker {
     }
 }
 
-fn start(
-    client: &RemoteClient,
-    workspace: &WireWorkspaceKey,
-    sequence: u64,
-    queued: &QueuedCommand,
-) -> Result<RemoteReceipt, BackendError> {
-    let command = WireCommand::try_from(&queued.command).map_err(|error| error.to_api())?;
-    let mut payload = WireCommandRequest::new(workspace.clone(), command);
-    payload.permission_grant = queued.permission_grant;
-    payload.recovery_grant = queued.recovery_grant;
-    client
-        .start_call_at(
-            sequence,
-            OPERATION_COMMAND,
-            serde_json::to_value(payload).map_err(encoding_failed)?,
-            None,
-        )
-        .map_err(remote_failed)
+fn exchange_failed(error: ExchangeError) -> BackendError {
+    match error {
+        ExchangeError::Encode(error) | ExchangeError::Decode(error) => error,
+        ExchangeError::Request(error) => remote_failed(error.into()),
+    }
 }
 
 async fn run_async(
     client: Arc<RemoteClient>,
-    workspace: WireWorkspaceKey,
+    workspace: WorkspaceKey,
     receiver: RequestReceiver<QueuedCommand, CommandResult>,
     slots: Arc<Mutex<Slots>>,
     notify: Arc<Notify>,
 ) {
     let waker = Waker::from(Arc::new(NotifyWaker(notify.clone())));
     let mut waiting = VecDeque::<(Key, Request)>::new();
-    let mut active = HashMap::<Key, (RemoteReceipt, Completion<CommandResult>)>::new();
+    let mut active = HashMap::<Key, (CommandReceipt, Completion<CommandResult>)>::new();
     let mut disconnected = false;
     loop {
         active.retain(|key, (receipt, completion)| {
             receipt.register_waker(&waker);
-            let result = match receipt.try_result::<WireCommandResult>(&client) {
+            let result = match receipt.try_result(&client.requests) {
                 Ok(None) => return true,
-                Ok(Some(result)) => result.to_api().map_err(|e| e.to_api()),
-                Err(error) => Err(remote_failed(error)),
+                Ok(Some(result)) => Ok(result),
+                Err(error) => Err(exchange_failed(error)),
             };
             slots.lock_or_recover().release(key);
             let _ = completion.complete(result);
@@ -222,12 +209,16 @@ async fn run_async(
             }
             let (key, req) = waiting.remove(i).unwrap();
             if matches!(req.completion.begin_execution(), Ok(true)) {
-                match start(
-                    &client,
+                match CommandReceipt::start(
+                    &client.requests,
                     &workspace,
                     req.completion.id().sequence,
-                    &req.payload,
-                ) {
+                    &req.payload.command,
+                    req.payload.permission_grant,
+                    req.payload.recovery_grant,
+                )
+                .map_err(exchange_failed)
+                {
                     Ok(receipt) => {
                         receipt.register_waker(&waker);
                         active.insert(key, (receipt, req.completion));

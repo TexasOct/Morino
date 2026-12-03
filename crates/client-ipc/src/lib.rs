@@ -13,6 +13,7 @@ pub mod outbound;
 pub mod pty;
 pub mod registry;
 pub mod request;
+pub mod session;
 pub mod subscription;
 mod unix;
 pub mod workspace;

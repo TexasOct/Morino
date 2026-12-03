@@ -30,7 +30,9 @@ record. `files.rs` owns the typed editor, rename, delete and image exchanges.
 `files/tree.rs` opens directory streams and updates their watched directories.
 The app binds the editor, assembles images, and applies directory patches.
 `observe.rs` opens Members, Session Detail, and Git Overview streams and
-correlates their acknowledgements with local subscriptions.
+correlates their acknowledgements with local subscriptions. `session.rs` sends
+workspace commands and queries using the sequence reserved by the app's
+scheduler, which retains admission order and capability checks.
 
 `pty.rs` types PTY lookup, open, mapping, read, attach, resize and close on the
 original control lane. The app checks lease scope, serializes output grant

@@ -11,6 +11,7 @@ fn count_bounded_history_page_roundtrips_in_fragments() {
     use octarium_domain::session::history::{EntryMeta, SessionEntry, SessionEntryKind};
     use octarium_protocol::{ChannelId, HistoryData};
     use octarium_transport::Transport as _;
+    use octarium_wire::catalog::{OPERATION_QUERY, WireQueryRequest, WireQueryResult};
 
     use super::super::permissions::tests::{pair, request, workspace};
     let workspace = workspace();
@@ -74,7 +75,7 @@ fn count_bounded_history_page_roundtrips_in_fragments() {
     });
     let result = execute_query(
         &client,
-        &workspace,
+        &workspace.to_api().unwrap(),
         77,
         &Query::SessionHistoryPage {
             session: key.clone(),

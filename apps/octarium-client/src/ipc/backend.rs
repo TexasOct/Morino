@@ -37,10 +37,7 @@ use octarium_domain::{
 use octarium_sync::PoisonExt;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
-    catalog::{
-        OPERATION_COMMAND, OPERATION_QUERY, WireBootstrap, WireCommand, WireCommandRequest,
-        WireCommandResult, WireQuery, WireQueryRequest, WireQueryResult,
-    },
+    catalog::WireBootstrap,
     ids::WireWorkspaceKey,
     lifecycle::{
         OPERATION_REQUEST_CANCEL, WireCancelReply, WireCancellation, WireRequestCancelRequest,
@@ -730,18 +727,14 @@ impl RemoteBackend {
         let capabilities = bootstrap.capabilities.api_capabilities();
         let capacity = capabilities.request_capacity;
         let sequence = RequestSequence::with_counter(service.clone(), client.request_counter());
-        let commands = commands::Commands::start(
-            sequence.clone(),
-            capacity,
-            client.clone(),
-            WireWorkspaceKey::from(&key),
-        )?;
+        let commands =
+            commands::Commands::start(sequence.clone(), capacity, client.clone(), key.clone())?;
         let queries = queries::Queries::start_async(
             sequence,
             capacity,
             Arc::new({
                 let client = client.clone();
-                let workspace = WireWorkspaceKey::from(&key);
+                let workspace = key.clone();
                 move |sequence, query| {
                     let client = client.clone();
                     let workspace = workspace.clone();
@@ -1121,7 +1114,7 @@ struct QueuedCommand {
 #[cfg(test)]
 fn execute_query(
     client: &RemoteClient,
-    workspace: &WireWorkspaceKey,
+    workspace: &WorkspaceKey,
     sequence: u64,
     query: &Query,
 ) -> Result<QueryResult, BackendError> {
@@ -1131,40 +1124,34 @@ fn execute_query(
 
 async fn execute_query_async(
     client: &RemoteClient,
-    workspace: &WireWorkspaceKey,
+    workspace: &WorkspaceKey,
     sequence: u64,
     query: &Query,
 ) -> Result<QueryResult, BackendError> {
     let start = std::time::Instant::now();
-    let mut stage = "encode";
-    let result: Result<_, BackendError> = async {
-        let query = WireQuery::try_from(query).map_err(|error| error.to_api())?;
-        let payload = WireQueryRequest::new(workspace.clone(), query);
-        let arguments = serde_json::to_value(payload).map_err(encoding_failed)?;
-        let result = client
-            .call_at_async::<WireQueryResult>(sequence, OPERATION_QUERY, arguments)
-            .await
-            .map_err(|error| {
-                stage = match &error {
-                    RemoteError::Operation(_) => "daemon_reply",
-                    RemoteError::Decode(_) | RemoteError::Protocol(_) => "decode",
-                    RemoteError::Timeout => "timeout",
-                    _ => "transport",
-                };
-                remote_failed(error)
-            })?;
-        stage = "decode";
-        result
-            .try_into()
-            .map_err(|error: octarium_wire::error::WireBackendError| error.to_api())
-    }
-    .await;
+    use octarium_client_ipc::session::{self, ExchangeError};
+
+    let (result, stage) = match session::query(&client.requests, workspace, sequence, query).await {
+        Ok(result) => (Ok(result), "complete"),
+        Err(ExchangeError::Encode(error)) => (Err(error), "encode"),
+        Err(ExchangeError::Decode(error)) => (Err(error), "decode"),
+        Err(ExchangeError::Request(error)) => {
+            let error = RemoteError::from(error);
+            let stage = match &error {
+                RemoteError::Operation(_) => "daemon_reply",
+                RemoteError::Decode(_) | RemoteError::Protocol(_) => "decode",
+                RemoteError::Timeout => "timeout",
+                _ => "transport",
+            };
+            (Err(remote_failed(error)), stage)
+        }
+    };
     if let Query::SessionHistoryPage { before, anchor, .. } = query {
         crate::logging::history_query(
             sequence,
             before.is_some(),
             anchor.is_some(),
-            if result.is_ok() { "complete" } else { stage },
+            stage,
             result.as_ref().err().map(|error| error.code),
             start.elapsed(),
         );

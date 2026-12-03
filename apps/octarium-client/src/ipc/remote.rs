@@ -191,7 +191,7 @@ pub struct RemoteClient {
     pub(super) output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
     pub(super) output_sequence: Mutex<u64>,
     session: octarium_transport::Session,
-    requests: Requests,
+    pub(super) requests: Requests,
     control_lane: Arc<ControlLane>,
 }
 

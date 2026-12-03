@@ -854,7 +854,7 @@ enum HostAction {
 
 fn profile_action(row: &crate::nsh::window::model::DaemonRow) -> Option<HostAction> {
     row.id.as_ref()?;
-    if row.key == crate::runtime::snapshot::LOCAL_DAEMON_ROW || (row.primary && !row.connected) {
+    if row.key == crate::nsh::window::model::LOCAL_DAEMON_ROW || (row.primary && !row.connected) {
         return None;
     }
     if row.connected || row.connecting {
@@ -898,7 +898,7 @@ fn host_menu_entries(
         .iter()
         .enumerate()
         .map(|(idx, d)| {
-            let local = d.key == crate::runtime::snapshot::LOCAL_DAEMON_ROW;
+            let local = d.key == crate::nsh::window::model::LOCAL_DAEMON_ROW;
             let workspaces = if d.primary && d.workspaces.is_empty() {
                 m.workspaces.len()
             } else {
@@ -1238,7 +1238,7 @@ fn host_menu_pill(
                             MessageId::NavigatorHostConnecting
                         } else if entry.action.is_none()
                             && !entry.local
-                            && entry.key != crate::runtime::snapshot::ATTACHED_DAEMON_ROW
+                            && entry.key != crate::nsh::window::model::ATTACHED_DAEMON_ROW
                             && !entry.verified
                         {
                             MessageId::NavigatorHostUnsupported

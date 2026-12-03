@@ -3,6 +3,7 @@ use octarium_api::{ServiceId, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
 
 use super::*;
+use crate::nsh::window::model::DaemonEndpointSummary;
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct TargetProject {
@@ -44,7 +45,7 @@ fn capture(state: &ViewState, row: &Row) -> Option<TargetProject> {
 }
 
 pub(super) fn can_remove(state: &ViewState, row: &Row) -> bool {
-    state.connection.is_some() && !state.navigation_blocked() && capture(state, row).is_some()
+    state.has_host_connection() && !state.navigation_blocked() && capture(state, row).is_some()
 }
 
 pub(super) fn can_open(state: &ViewState, row: &Row) -> bool {
@@ -54,10 +55,7 @@ pub(super) fn can_open(state: &ViewState, row: &Row) -> bool {
                 model.daemons.iter().any(|host| {
                     host.connected
                         && host.service.as_ref() == Some(&target.service)
-                        && matches!(
-                            host.endpoint,
-                            crate::runtime::snapshot::DaemonEndpointSummary::Unix { .. }
-                        )
+                        && matches!(host.endpoint, DaemonEndpointSummary::Unix { .. })
                 })
             })
         })
@@ -132,15 +130,12 @@ pub(crate) fn modal(
                     if submit.navigation_blocked() {
                         return;
                     }
-                    if let Some(connection) = &submit.connection
-                        && let Err(error) =
-                            connection.remove_project(crate::runtime::archive::RemoveProject {
-                                request: target.request,
-                                service: target.service,
-                                project: target.project,
-                                version: target.version,
-                            })
-                    {
+                    if let Err(error) = submit.remove_project(
+                        target.request,
+                        target.service,
+                        target.project,
+                        target.version,
+                    ) {
                         submit.model.update(|m| m.error = Some(error));
                     }
                 },

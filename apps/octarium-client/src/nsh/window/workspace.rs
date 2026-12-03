@@ -1,5 +1,5 @@
 //! Window workspace selection and reconnect admission.
-use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
 
@@ -56,6 +56,24 @@ pub(super) enum Creation {
 use super::*;
 
 impl ViewState {
+    pub(in crate::nsh) fn remove_project(
+        &self,
+        request: u64,
+        service: ServiceId,
+        project: ProjectId,
+        version: RegistryVersion,
+    ) -> Result<(), String> {
+        let Some(connection) = &self.connection else {
+            return Ok(());
+        };
+        connection.remove_project(crate::runtime::archive::RemoveProject {
+            request,
+            service,
+            project,
+            version,
+        })
+    }
+
     /// App owns the selected workspace; the model supplies its current label.
     /// An admitted target can be shown while its observation is still opening.
     pub(crate) fn workspace(&self) -> Memo<Option<WorkspaceRow>> {

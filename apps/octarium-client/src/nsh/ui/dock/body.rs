@@ -25,18 +25,6 @@ pub(super) fn mount_for(kind: &str) -> Option<Body> {
         .find_map(|(tab, mount)| (tab.id() == kind).then_some(mount))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dock_mounts_only_kinds_with_local_factories() {
-        assert!(mount_for("browser").is_some());
-        assert!(mount_for("git").is_some());
-        assert!(mount_for("unknown").is_none());
-    }
-}
-
 /// Build the Git window body for `item`, mounting its registered Dock page.
 fn git(state: ViewState, item: PaneItem, copy: TabCopy, _interactive: Memo<bool>) -> AnyElement {
     use octarium_ui_git::view::git::{GIT_DOCK, GitDockProps, Submit, tiled::TileControls};
@@ -107,5 +95,17 @@ fn git(state: ViewState, item: PaneItem, copy: TabCopy, _interactive: Memo<bool>
             pages.0(GIT_DOCK.id).unwrap_or_else(|| props.mount())
         }
         None => props.mount(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dock_mounts_only_kinds_with_local_factories() {
+        assert!(mount_for("browser").is_some());
+        assert!(mount_for("git").is_some());
+        assert!(mount_for("unknown").is_none());
     }
 }

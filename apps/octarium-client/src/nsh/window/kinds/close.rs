@@ -64,7 +64,7 @@ pub(super) fn unopened_file(state: &ViewState, item: &PaneItem) -> bool {
         state
             .closed_tabs
             .update(|closed| closed.push((workspace, item.clone())));
-        state.collapse_empty_panes();
+        state.collapse_empty_panes(None);
     });
     true
 }

@@ -215,6 +215,36 @@ fn closing_browser_only_pane_does_not_close_other_panes() {
 }
 
 #[test]
+fn closing_last_browser_tab_collapses_its_split_and_focuses_the_surviving_pane() {
+    use octarium_domain::workspace::BrowserTabId;
+    use octarium_ui_surface::dock::tiling::Edge;
+
+    tests::run(|state, a, _| {
+        let browser = PaneItem::browser(BrowserTabId::new());
+        assert!(state.open_tab(browser.clone()));
+        let drag = state.capture_tab_drag(browser.clone()).unwrap();
+        let right = state.drop_tab_at(&drag, LeafId(0), Edge::Right).unwrap();
+        state.for_leaf(right.0).activate();
+        assert_eq!(state.topology.with_untracked(Tiling::active), right);
+
+        Pane::new(&state.for_leaf(right.0)).close(&browser);
+
+        assert_eq!(
+            state.topology.with_untracked(Tiling::leaves),
+            vec![LeafId(0)]
+        );
+        assert_eq!(state.topology.with_untracked(Tiling::active), LeafId(0));
+        assert!(
+            Pane::new(&state.for_leaf(0))
+                .items()
+                .get_untracked()
+                .contains(&PaneItem::session(a))
+        );
+        assert!(state.capture_tab_drag(browser).is_none());
+    });
+}
+
+#[test]
 fn startup_waits_for_saved_backends_live_registry_even_with_matching_ids() {
     use crate::runtime::snapshot::{DaemonEndpointSummary, DaemonRow, WorkspaceRow};
     use octarium_api::BackendId;

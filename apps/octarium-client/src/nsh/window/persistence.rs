@@ -725,13 +725,17 @@ impl ViewState {
         Ok(())
     }
 
-    pub(crate) fn collapse_empty_panes(&self) {
+    pub(crate) fn collapse_empty_panes(&self, only: Option<LeafId>) {
         let Some(workspace) = self.model.with_untracked(|m| m.selected.clone()) else {
             return;
         };
         let mut tree = self.topology.get_untracked();
         let mut placements = self.placements.get_untracked();
-        for id in tree.leaves() {
+        for id in tree
+            .leaves()
+            .into_iter()
+            .filter(|id| only.is_none_or(|leaf| leaf == *id))
+        {
             if tree.leaves().len() <= 1 {
                 break;
             }

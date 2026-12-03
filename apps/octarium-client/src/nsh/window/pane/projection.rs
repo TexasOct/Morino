@@ -499,39 +499,50 @@ impl Pane {
             return true;
         };
         let leaf = self.state.leaf_id();
-        self.state.placements.update(|placements| {
-            if let Some(destinations) = placements.destinations.get_mut(&(workspace.clone(), leaf))
-            {
-                destinations.items.retain(|known| known != item);
-                if destinations.selected.as_ref() == Some(item) {
-                    destinations.selected = destinations.items.last().cloned();
+        batch(|| {
+            self.state.placements.update(|placements| {
+                if let Some(destinations) =
+                    placements.destinations.get_mut(&(workspace.clone(), leaf))
+                {
+                    destinations.items.retain(|known| known != item);
+                    if destinations.selected.as_ref() == Some(item) {
+                        destinations.selected = destinations.items.last().cloned();
+                    }
                 }
-            }
-            if let Some(identity) = self
-                .state
-                .model
-                .with_untracked(|model| kinds::pane::identity(&self.state, model, item))
-            {
-                placements.resources.remove(&ResourcePlacementId {
-                    workspace: workspace.clone(),
-                    identity,
+                if let Some(identity) = self
+                    .state
+                    .model
+                    .with_untracked(|model| kinds::pane::identity(&self.state, model, item))
+                {
+                    placements.resources.remove(&ResourcePlacementId {
+                        workspace: workspace.clone(),
+                        identity,
+                    });
+                }
+            });
+            if let Some(id) = item.as_browser() {
+                self.state.browser_urls.update(|urls| {
+                    urls.remove(&(workspace.clone(), id.clone()));
                 });
             }
-        });
-        if let Some(id) = item.as_browser() {
-            self.state.browser_urls.update(|urls| {
-                urls.remove(&(workspace.clone(), id.clone()));
+            let empty = self.state.placements.with_untracked(|placements| {
+                placements
+                    .destinations
+                    .get(&(workspace, leaf))
+                    .is_none_or(|destinations| destinations.items.is_empty())
             });
-        }
-        let empty = self.state.placements.with_untracked(|placements| {
-            placements
-                .destinations
-                .get(&(workspace, leaf))
-                .is_none_or(|destinations| destinations.items.is_empty())
+            if empty {
+                let split = self
+                    .state
+                    .topology
+                    .with_untracked(|tree| tree.leaves().len() > 1);
+                if split {
+                    self.state.collapse_empty_panes(Some(leaf));
+                } else {
+                    self.state.primary_surface.set(true);
+                }
+            }
         });
-        if empty {
-            self.state.for_leaf(leaf.0).primary_surface.set(true);
-        }
         true
     }
 
@@ -922,7 +933,7 @@ impl Pane {
         }
         self.state.closes.set(queue);
         if !capture.whole_leaf {
-            self.state.collapse_empty_panes();
+            self.state.collapse_empty_panes(None);
         }
         if capture.whole_leaf
             && let Some(workspace) = capture.workspace.as_ref()

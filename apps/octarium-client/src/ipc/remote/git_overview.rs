@@ -28,11 +28,7 @@ impl RemoteClient {
         service: &ServiceId,
         workspace: WorkspaceKey,
     ) -> Result<Overview, RemoteError> {
-        let id = self
-            .next_subscription
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            .map_err(|_| RemoteError::Closed("subscription identity space exhausted".into()))?
-            + 1;
+        let id = self.control_lane.reserve_subscription_id();
         let nonce = NonZeroU64::new(id).expect("nonzero subscription");
         let request = self.reserve_request()?;
         let open = Open {
@@ -53,12 +49,9 @@ impl RemoteClient {
         };
         let args = serde_json::to_value(WireControl::try_from(&Control::Open(open.clone()))?)?;
         let receiver = Receiver::new(open)?;
-        let queue = self.control_lane.inbox.subscribe(id);
         let stream = RemoteSubscription {
             client: self.clone(),
-            id,
-            queue,
-            stopped: AtomicBool::new(false),
+            local: LocalSubscription::register(&self.control_lane, id, None),
         };
         stream.wake_current_thread();
         let receipt = self.start_call_at(

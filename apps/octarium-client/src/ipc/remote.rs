@@ -4,11 +4,7 @@
 //! even while another caller is waiting; every request is keyed by its protocol
 //! id and only the matching result releases the waiter.
 use std::{
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc,
-    },
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -16,7 +12,7 @@ use std::{
 use octarium_api::{BackendError, ErrorCode, requests::RequestCounter};
 use octarium_client_ipc::control_lane::ControlLane;
 use octarium_client_ipc::inbound::{
-    PendingReply, ReaderStartError, RegistrationError, Reply, SubscriptionQueue, spawn_reader,
+    PendingReply, ReaderStartError, RegistrationError, Reply, spawn_reader,
 };
 use octarium_client_ipc::{Connection, LaneHandshakeError, negotiate_lane};
 use octarium_protocol::{
@@ -32,10 +28,7 @@ use octarium_wire::{
     },
     error::{WireBackendError, WireErrorCode},
     ids::WireWorkspaceKey,
-    lifecycle::{
-        OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE, WireSubscribeReply, WireSubscribeResult,
-        WireSubscriptionResource, WireUnsubscribed,
-    },
+    lifecycle::{WireSubscribeReply, WireSubscriptionResource, WireUnsubscribed},
 };
 
 /// Longest a client waits for a single operation result.
@@ -53,6 +46,7 @@ pub use octarium_client_ipc::inbound::{
 };
 pub use octarium_client_ipc::outbound::{LinkHealth, LinkHealthSnapshot};
 use octarium_client_ipc::outbound::{Outbound, WriteError};
+use octarium_client_ipc::subscription::{LocalSubscription, SubscribeError, subscribe_workspace};
 pub use subscription::RemoteSubscription;
 
 #[cfg(test)]
@@ -243,7 +237,6 @@ pub struct RemoteClient {
     pub(super) output_sequence: Mutex<u64>,
     session: octarium_transport::Session,
     request_counter: RequestCounter,
-    next_subscription: AtomicU64,
     control_lane: Arc<ControlLane>,
 }
 
@@ -318,7 +311,6 @@ impl RemoteClient {
             output_sequence: Mutex::new(0),
             session,
             request_counter: RequestCounter::default(),
-            next_subscription: AtomicU64::new(0),
             control_lane,
         });
         let server = client.server().clone();
@@ -611,13 +603,10 @@ impl RemoteClient {
         use octarium_wire::files::{
             OPERATION_FILES_TREE, WireFilesTreeAction, WireFilesTreeRequest,
         };
-        let id = self.next_subscription.fetch_add(1, Ordering::Relaxed) + 1;
-        let queue = self.control_lane.inbox.subscribe(id);
+        let id = self.control_lane.reserve_subscription_id();
         let stream = RemoteSubscription {
             client: self.clone(),
-            id,
-            queue,
-            stopped: AtomicBool::new(false),
+            local: LocalSubscription::register(&self.control_lane, id, None),
         };
         let ack: u64 = self
             .call_async(
@@ -640,87 +629,34 @@ impl RemoteClient {
         Ok(stream)
     }
 
-    fn prepare_subscribe(
-        &self,
-        workspace: &WireWorkspaceKey,
-        resources: Vec<WireSubscriptionResource>,
-        mode: octarium_wire::lifecycle::WireSubscriptionMode,
-    ) -> (u64, Arc<SubscriptionQueue>, serde_json::Value) {
-        let id = self.next_subscription.fetch_add(1, Ordering::Relaxed) + 1;
-        let queue = self.control_lane.inbox.subscribe(id);
-        let arguments = serde_json::to_value(octarium_wire::lifecycle::WireSubscribeRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            workspace: workspace.clone(),
-            subscription: id,
-            resources,
-            mode,
-        })
-        .expect("subscribe request contains only serializable values");
-        (id, queue, arguments)
-    }
-
-    fn finish_subscribe(
-        self: &Arc<Self>,
-        id: u64,
-        queue: Arc<SubscriptionQueue>,
-        workspace: &WireWorkspaceKey,
-        mode: octarium_wire::lifecycle::WireSubscriptionMode,
-        reply: Result<WireSubscribeReply, RemoteError>,
-    ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
-        let reply = match reply {
-            Ok(reply) => reply,
-            Err(error) => {
-                self.control_lane.inbox.unsubscribe(id);
-                return Err(error);
-            }
-        };
-        if let WireSubscribeResult::Failed { error } = &reply.result {
-            self.control_lane.inbox.unsubscribe(id);
-            return Err(RemoteError::Operation(error.to_api()));
-        }
-        let valid = reply.subscription == id
-            && match &reply.result {
-                WireSubscribeResult::Snapshot { snapshot } => {
-                    matches!(
-                        mode,
-                        octarium_wire::lifecycle::WireSubscriptionMode::Full
-                            | octarium_wire::lifecycle::WireSubscriptionMode::WorkspaceControl
-                    ) && snapshot.subscription == id
-                        && &snapshot.workspace == workspace
-                }
-                WireSubscribeResult::MetadataSnapshot { snapshot } => {
-                    mode == octarium_wire::lifecycle::WireSubscriptionMode::Metadata
-                        && snapshot.subscription == id
-                        && &snapshot.workspace == workspace
-                }
-                WireSubscribeResult::Failed { .. } => false,
-            };
-        if !valid {
-            self.control_lane.inbox.unsubscribe(id);
-            return Err(RemoteError::Unsupported(
-                "the daemon answered a different subscription identity, scope, or mode".to_owned(),
-            ));
-        }
-        Ok((
-            reply,
-            RemoteSubscription {
-                client: self.clone(),
-                id,
-                queue,
-                stopped: AtomicBool::new(false),
-            },
-        ))
-    }
-
     async fn subscribe_mode_async(
         self: &Arc<Self>,
         workspace: &WireWorkspaceKey,
         resources: Vec<WireSubscriptionResource>,
         mode: octarium_wire::lifecycle::WireSubscriptionMode,
     ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
-        let (id, queue, arguments) = self.prepare_subscribe(workspace, resources, mode);
-        let reply = self.call_async(OPERATION_SUBSCRIBE, arguments).await;
-        self.finish_subscribe(id, queue, workspace, mode, reply)
+        let (reply, local) = subscribe_workspace(
+            &self.control_lane,
+            workspace,
+            resources,
+            mode,
+            |operation, arguments| self.call_async(operation, arguments),
+        )
+        .await
+        .map_err(|error| match error {
+            SubscribeError::Lane(error) => error,
+            SubscribeError::Daemon(error) => RemoteError::Operation(error.to_api()),
+            SubscribeError::IdentityMismatch => RemoteError::Unsupported(
+                "the daemon answered a different subscription identity, scope, or mode".to_owned(),
+            ),
+        })?;
+        Ok((
+            reply,
+            RemoteSubscription {
+                client: self.clone(),
+                local,
+            },
+        ))
     }
 
     fn subscribe_mode(
@@ -730,21 +666,6 @@ impl RemoteClient {
         mode: octarium_wire::lifecycle::WireSubscriptionMode,
     ) -> Result<(WireSubscribeReply, RemoteSubscription), RemoteError> {
         crate::async_runtime::block_on(self.subscribe_mode_async(workspace, resources, mode))
-    }
-
-    fn unsubscribe(&self, id: u64) -> Result<WireUnsubscribed, RemoteError> {
-        self.call(
-            OPERATION_UNSUBSCRIBE,
-            serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "subscription": id }),
-        )
-    }
-
-    async fn unsubscribe_async(&self, id: u64) -> Result<WireUnsubscribed, RemoteError> {
-        self.call_async(
-            OPERATION_UNSUBSCRIBE,
-            serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "subscription": id }),
-        )
-        .await
     }
 
     /// Send a request without registering a pending reply. Payloads that do

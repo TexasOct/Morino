@@ -1,3 +1,6 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use octarium_client_ipc::inbound::SubscriptionQueue;
 use octarium_protocol::{ChunkFrame, ChunkTarget, FrameKind, deserialize};
 use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent};
 
@@ -162,7 +165,6 @@ fn test_client_with_lane(
         output_sequence: Mutex::new(0),
         session,
         request_counter: RequestCounter::default(),
-        next_subscription: AtomicU64::new(0),
         control_lane,
     }
 }

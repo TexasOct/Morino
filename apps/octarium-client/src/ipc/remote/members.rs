@@ -34,7 +34,7 @@ impl Members {
                 "member observation requires the original daemon service".into(),
             ));
         }
-        let id = client.next_subscription.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = client.control_lane.reserve_subscription_id();
         let nonce = NonZeroU64::new(id).expect("subscription ids start at one");
         let call = client.reserve_request()?;
         // This nonce is echoed within the authenticated socket; it grants no
@@ -56,12 +56,9 @@ impl Members {
         };
         let args = serde_json::to_value(WireControl::try_from(&Control::Open(open.clone()))?)?;
         let receiver = Receiver::new(open)?;
-        let queue = client.control_lane.inbox.subscribe(id);
         let stream = RemoteSubscription {
             client: client.clone(),
-            id,
-            queue,
-            stopped: AtomicBool::new(false),
+            local: LocalSubscription::register(&client.control_lane, id, None),
         };
         let pending = client.start_call_at(
             call.sequence,

@@ -16,6 +16,10 @@ writer and runs shutdown afterward. `control_lane.rs` owns the first failure,
 settles pending replies and subscriptions, and cancels native I/O. The app
 supplies PTY revocation. The lane defers PTY callbacks until settlement.
 
+`subscription.rs` owns local stream registration and the typed workspace
+subscribe and unsubscribe exchanges. The app binds each stream to its original
+client and owns resource-specific stream interpretation.
+
 `file_create.rs` owns the production Capture, Execute and Inspect exchanges.
 Execute consumes its original capture on the same physical lane. Inspect takes
 a lane selected by the app, verifies the backend, and only observes the original

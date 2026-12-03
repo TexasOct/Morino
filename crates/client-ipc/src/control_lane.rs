@@ -1,5 +1,8 @@
 //! First failure, reply settlement, and native cancellation for one control lane.
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 
 use octarium_sync::PoisonExt;
 use octarium_transport::Transport;
@@ -12,6 +15,7 @@ type RevokeOutput = Box<dyn Fn(&str) -> Vec<Wake> + Send + Sync>;
 pub struct ControlLane {
     first_failure: Mutex<Option<Invalidation>>,
     pub inbox: Arc<LaneInbox>,
+    next_subscription: AtomicU64,
     cancel: Mutex<Box<dyn Transport>>,
     revoke_output: RevokeOutput,
 }
@@ -24,9 +28,14 @@ impl ControlLane {
         Self {
             first_failure: Mutex::default(),
             inbox: Arc::default(),
+            next_subscription: AtomicU64::new(0),
             cancel: Mutex::new(cancel),
             revoke_output: Box::new(revoke_output),
         }
+    }
+
+    pub fn reserve_subscription_id(&self) -> u64 {
+        self.next_subscription.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     pub fn first_failure(&self) -> Option<Invalidation> {

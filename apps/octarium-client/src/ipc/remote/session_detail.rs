@@ -59,11 +59,7 @@ impl SessionDetail {
         timeline_limit: NonZeroU64,
         waker: Option<&std::task::Waker>,
     ) -> Result<Self, RemoteError> {
-        let id = client
-            .next_subscription
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            .map_err(|_| RemoteError::Closed("subscription identity space exhausted".into()))?
-            + 1;
+        let id = client.control_lane.reserve_subscription_id();
         let nonce = NonZeroU64::new(id).expect("nonzero subscription");
         let request = client.reserve_request()?;
         // A stream uses the workspace service for its embedded runtime leases;
@@ -86,12 +82,9 @@ impl SessionDetail {
         };
         let args = serde_json::to_value(WireControl::try_from(&Control::Open(open.clone()))?)?;
         let receiver = Receiver::new(open)?;
-        let queue = client.control_lane.inbox.subscribe_with_waker(id, waker);
         let stream = RemoteSubscription {
             client: client.clone(),
-            id,
-            queue,
-            stopped: AtomicBool::new(false),
+            local: LocalSubscription::register(&client.control_lane, id, waker),
         };
         let pending = client.start_call_at(
             request.sequence,
@@ -137,7 +130,7 @@ impl SessionDetail {
 
     #[cfg(test)]
     pub(in crate::ipc) fn received_revision(&self) -> u64 {
-        self.stream.queue.received_revision()
+        self.stream.received_revision()
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]

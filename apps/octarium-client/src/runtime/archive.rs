@@ -430,6 +430,7 @@ impl Worker {
             workspace
                 .archive_client()
                 .set_workspace_archived(service, key, version, archived)?;
+            workspace.mark_archived();
         } else {
             control
                 .control_client()

@@ -1,6 +1,12 @@
 //! Per-origin workspace observations. The driver owns an acquisition until it
 //! can hand off the lease or settle it, even when selection no longer needs it.
-use std::{collections::HashMap, sync::Weak};
+use std::{
+    collections::HashMap,
+    sync::{
+        Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
@@ -17,16 +23,21 @@ pub(in crate::ipc) struct SharedObservations {
 #[derive(Default)]
 struct Slot {
     opening: AsyncMutex<Weak<RemoteWorkspace>>,
+    archived: AtomicBool,
     // Held until the last owner acknowledges release or invalidates the lane.
     lifetime: Arc<AsyncMutex<()>>,
 }
 
 pub(super) struct Lease {
-    _slot: Arc<Slot>,
+    slot: Arc<Slot>,
     _lifetime: OwnedMutexGuard<()>,
 }
 
 impl Lease {
+    pub(super) fn mark_archived(&self) {
+        self.slot.archived.store(true, Ordering::Release);
+    }
+
     pub(super) fn release(
         self,
         backend: Arc<RemoteBackend>,
@@ -35,7 +46,11 @@ impl Lease {
     ) {
         crate::async_runtime::spawn(async move {
             backend.shutdown_async().await;
-            release(&client, &WireWorkspaceKey::from(&key)).await;
+            // The daemon removed this lease during archive. A key-only release
+            // could withdraw an observation acquired after restore.
+            if !self.slot.archived.load(Ordering::Acquire) {
+                release(&client, &WireWorkspaceKey::from(&key)).await;
+            }
             drop(self);
         });
     }
@@ -67,11 +82,14 @@ impl SharedObservations {
             let mut slots = self.slots.lock_or_recover();
             slots.retain(|_, slot| slot.strong_count() > 0);
             let entry = slots.entry(key.clone()).or_default();
-            entry.upgrade().unwrap_or_else(|| {
-                let slot = Arc::new(Slot::default());
-                *entry = Arc::downgrade(&slot);
-                slot
-            })
+            entry
+                .upgrade()
+                .filter(|slot| !slot.archived.load(Ordering::Acquire))
+                .unwrap_or_else(|| {
+                    let slot = Arc::new(Slot::default());
+                    *entry = Arc::downgrade(&slot);
+                    slot
+                })
         };
         let (send, result) = tokio::sync::oneshot::channel();
         crate::async_runtime::spawn(async move {
@@ -128,6 +146,11 @@ async fn open(
     )
     .await
     .map_err(|_| RemoteError::Closed("workspace registry snapshot deadline expired".into()))??;
+    if slot.archived.load(Ordering::Acquire) {
+        return Err(RemoteError::Closed(
+            "workspace observation was archived".into(),
+        ));
+    }
     if let Some(workspace) = observed.upgrade() {
         if root == workspace.root && workspace.invalidation().is_none() {
             return Ok(workspace);
@@ -138,6 +161,11 @@ async fn open(
         ));
     }
     let lifetime = slot.lifetime.clone().lock_owned().await;
+    if slot.archived.load(Ordering::Acquire) {
+        return Err(RemoteError::Closed(
+            "workspace observation was archived".into(),
+        ));
+    }
     let wire_key = WireWorkspaceKey::from(&key);
     let mut may_have_interest = false;
     let started = Instant::now();
@@ -207,7 +235,7 @@ async fn open(
         }
     };
     workspace.shared = Some(Lease {
-        _slot: slot.clone(),
+        slot: slot.clone(),
         _lifetime: lifetime,
     });
     Ok(Arc::new(workspace))

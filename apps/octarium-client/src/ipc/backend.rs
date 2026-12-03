@@ -237,6 +237,13 @@ impl RemoteWorkspace {
             .revoke("workspace observation released locally");
     }
 
+    pub(crate) fn mark_archived(&self) {
+        if let Some(lease) = &self.shared {
+            lease.mark_archived();
+        }
+        self.revoke_pty_observation();
+    }
+
     /// Spawn a login shell in the daemon's authoritative workspace root.
     /// Call from a background executor; the daemon retains the process on drop.
     pub fn open_pty(&self, size: crate::PtySize) -> Result<crate::RemotePty, BackendError> {

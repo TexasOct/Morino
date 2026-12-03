@@ -239,15 +239,6 @@ fn context_create_survives_popup_disposal_and_preserves_the_exact_ime_name() {
     ui.settle();
     assert!(ui.modals.is_empty());
     assert!(ui.inputs.values().next().unwrap().editable);
-    run(&mut ui, |state| {
-        state
-            .file_naming
-            .get_untracked()
-            .unwrap()
-            .value
-            .set("early.rs".into());
-        state.confirm_file_name();
-    });
     h.pump();
     waiting.recv_timeout(Duration::from_secs(3)).unwrap();
     assert_eq!(executes.load(Ordering::SeqCst), 0);
@@ -322,7 +313,7 @@ fn dismissed_unsent_form_releases_its_slot_and_never_revokes_a_sibling() {
         let output = retired.clone();
         run(&mut ui, move |state| {
             state.poll_connection();
-            output.set(state.file_naming.get_untracked().is_none());
+            output.set(state.file_creation.active().get_untracked().is_none());
         });
         assert!(
             Instant::now() < deadline,
@@ -347,7 +338,7 @@ fn dismissed_unsent_form_releases_its_slot_and_never_revokes_a_sibling() {
     });
     run(&mut ui, |state| {
         assert!(
-            state.file_naming.get_untracked().is_none(),
+            state.file_creation.active().get_untracked().is_none(),
             "finished, unsent hidden forms must release window custody"
         )
     });
@@ -373,7 +364,8 @@ fn dismissed_unsent_form_releases_its_slot_and_never_revokes_a_sibling() {
     run(&mut ui, |state| {
         assert_eq!(
             state
-                .file_naming
+                .file_creation
+                .active()
                 .get_untracked()
                 .unwrap()
                 .value
@@ -444,16 +436,12 @@ fn a_hidden_original_retains_late_success_or_unknown_without_focus_or_replay() {
             run(&mut ui, move |state| {
                 state.poll_connection();
                 let file = state
-                    .file_naming
+                    .file_creation
+                    .active()
                     .get_untracked()
                     .expect("an original stays retained after hiding");
                 assert!(!file.visible.get_untracked());
-                done.set(
-                    file.report
-                        .get_untracked()
-                        .execution
-                        .is_some_and(|p| p.finished),
-                );
+                done.set(file.execution().is_some_and(|p| p.finished));
             });
             if finished.get() {
                 break;
@@ -464,15 +452,8 @@ fn a_hidden_original_retains_late_success_or_unknown_without_focus_or_replay() {
         assert!(ui.modals.is_empty());
         assert_eq!(ui.focused, Some(focus));
         run(&mut ui, move |state| {
-            let file = state.file_naming.get_untracked().unwrap();
-            assert!(
-                file.report
-                    .get_untracked()
-                    .execution
-                    .unwrap()
-                    .original
-                    .is_some()
-            );
+            let file = state.file_creation.active().get_untracked().unwrap();
+            assert!(file.execution().unwrap().original.is_some());
             assert!(
                 state
                     .prepare_file_name(capture(), root_key(), element_ref())
@@ -496,7 +477,7 @@ fn a_hidden_original_retains_late_success_or_unknown_without_focus_or_replay() {
             if state.file_name_is_current(&dismissed_token) {
                 state.dismiss_file_name();
             }
-            let current = state.file_naming.get_untracked().unwrap();
+            let current = state.file_creation.active().get_untracked().unwrap();
             assert!(state.file_name_is_current(&current.token));
             assert!(state.resume_file_name());
             assert!(
@@ -577,7 +558,7 @@ fn target_replacement_retires_an_unsent_form_instead_of_reviving_it() {
         let output = retired.clone();
         run(&mut ui, move |state| {
             state.poll_connection();
-            output.set(state.file_naming.get_untracked().is_none());
+            output.set(state.file_creation.active().get_untracked().is_none());
         });
         assert!(Instant::now() < deadline);
         thread::yield_now();

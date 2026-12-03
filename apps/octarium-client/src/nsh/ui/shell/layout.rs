@@ -475,7 +475,8 @@ impl Layout {
     pub(crate) fn show_auxiliary(&self, state: &ViewState, choice: AuxiliaryPage) {
         if state.navigation_blocked()
             || state
-                .file_naming
+                .file_creation
+                .active()
                 .with(|naming| naming.as_ref().is_some_and(|file| file.composing.get()))
         {
             return;

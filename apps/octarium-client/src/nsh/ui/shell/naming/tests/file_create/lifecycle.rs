@@ -29,7 +29,7 @@ fn lost_capture_authority_preserves_marked_text_until_native_composition_ends() 
         composing(&mut ui, true);
         let input = *ui.inputs.keys().next().unwrap();
         run(&mut ui, move |state| {
-            let file = state.file_naming.get_untracked().unwrap();
+            let file = state.file_creation.active().get_untracked().unwrap();
             if replace_target {
                 state
                     .model
@@ -49,7 +49,8 @@ fn lost_capture_authority_preserves_marked_text_until_native_composition_ends() 
                 state.poll_connection();
                 output.set(
                     !state
-                        .file_naming
+                        .file_creation
+                        .active()
                         .get_untracked()
                         .unwrap()
                         .ready()
@@ -74,7 +75,8 @@ fn lost_capture_authority_preserves_marked_text_until_native_composition_ends() 
         run(&mut ui, |state| {
             assert!(
                 !state
-                    .file_naming
+                    .file_creation
+                    .active()
                     .get_untracked()
                     .unwrap()
                     .composing
@@ -115,7 +117,8 @@ fn close_confirmation_waits_for_the_file_form_without_losing_its_capture() {
         super::super::arbitration::queue_close(&state);
         assert_eq!(
             state
-                .file_naming
+                .file_creation
+                .active()
                 .get_untracked()
                 .unwrap()
                 .value

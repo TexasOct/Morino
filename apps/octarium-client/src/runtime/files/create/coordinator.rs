@@ -359,14 +359,7 @@ const MAX_PREPARATIONS: usize = 8;
 const CAPTURE_LIFETIME: Duration = Duration::from_secs(25);
 const REVOCATION_POLL: Duration = Duration::from_millis(25);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PreparationPhase {
-    Capturing,
-    Ready,
-    Confirming,
-    Executing,
-    Finished,
-}
+pub use octarium_ui_files::create::PreparationPhase;
 #[derive(Clone)]
 pub struct PreparationProgress {
     pub phase: PreparationPhase,

@@ -167,7 +167,7 @@ pub(crate) fn inline_file_create(
 ) -> octarium_ui_files::view::files::InlineCreate {
     octarium_ui_files::view::files::InlineCreate(Rc::new(move |anchor| {
         use octarium_ui_files::{FilesTreePath, TreeProjectionKey};
-        let files = state.file_naming;
+        let files = state.file_creation.active();
         let create_state = state.clone();
         let model = state.model;
         let depth = anchor.as_ref().map_or(0, |(_, _, depth)| *depth);
@@ -220,7 +220,7 @@ pub(crate) fn inline_file_create(
 
 fn file_form(
     state: ViewState,
-    file: crate::nsh::window::files::create::Naming,
+    file: octarium_ui_files::create::Naming,
     depth: usize,
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {

@@ -92,7 +92,8 @@ fn original_check_is_single_flight_and_late_result_survives_hide_and_navigation(
             state.poll_connection();
             output.set(
                 state
-                    .file_naming
+                    .file_creation
+                    .active()
                     .get_untracked()
                     .unwrap()
                     .check_enabled()

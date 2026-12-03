@@ -79,7 +79,7 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
     let projection = state.terminal_projection;
     let decisions = state.close_decisions;
     let naming = state.naming;
-    let files = state.file_naming;
+    let files = state.file_creation.active();
     let naming_visible = computed(move || {
         naming.with(|n| n.as_ref().is_some_and(|n| n.visible.get()))
             || files.with(|f| f.as_ref().is_some_and(|f| f.visible.get()))

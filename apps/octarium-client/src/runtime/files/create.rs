@@ -1,6 +1,6 @@
 //! Runtime custody is independent of BackendOwner and foreground selection.
-//! The UI entry remains disabled; this owner only establishes admission/lifetime
-//! boundaries for the eventual captured directory command.
+//! The mounted Files controller uses a preparation ticket. Runtime owns the
+//! captured lease and the final admission fence, not the form or receipt policy.
 use octarium_api::{BackendError, files::operations::FileOperationIntent};
 use octarium_sync::PoisonExt;
 

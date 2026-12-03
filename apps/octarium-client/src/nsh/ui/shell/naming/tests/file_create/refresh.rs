@@ -88,16 +88,14 @@ fn completion_refreshes_only_the_original_parent_once_and_never_a_later_scope() 
             let output = completed.clone();
             run(&mut ui, move |state| {
                 state.poll_connection();
-                let file = state.file_naming.get_untracked().unwrap();
-                output.set(file.report.with_untracked(|report| {
-                    report.execution.as_ref().is_some_and(|progress| {
+                let file = state.file_creation.active().get_untracked().unwrap();
+                output.set(file.execution().is_some_and(|progress| {
                         progress.finished
                             && matches!(
                                 &progress.observation,
                                 Some(octarium_api::files::operations::FileCreateObservation::Record { record })
                                     if matches!(record.status, octarium_api::files::operations::FileOperationStatus::Completed { .. })
                             )
-                    })
                 }));
             });
             if completed.get() {

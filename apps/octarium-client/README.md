@@ -32,7 +32,9 @@ crate; its graph excludes the backend execution crates.
 - The client opens no backend store and constructs no agent runtime; toolkits and
   synchronous IO never cross into the native UI thread.
 - Feature owners keep their own state, originals and fences: session intents cross
-  through the `ui-sessions` mailbox pair, Files/Git intents go to their `ui-files` actors.
+  through the `ui-sessions` mailbox pair. The mounted New File / New Folder form and
+  receipt policy live in `ui-files`; the window adapts the runtime ticket and owns
+  placement and focus. The runtime keeps final admission on the captured lease.
 - Explicit connections (saved profiles, `--socket`) are attach-only: no start, no
   restart, no process takeover.
 - Registrations and leases are never persisted.

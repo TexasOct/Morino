@@ -12,6 +12,7 @@
 //! Localized tree copy is [`copy`].
 pub mod browser;
 pub mod copy;
+pub mod create;
 pub mod create_receipts;
 pub mod editor;
 pub mod navigator;

@@ -194,6 +194,8 @@ fn archive_reclaims_acquired_workspace_and_restore_opens_a_new_runtime() {
         backend: state.service.backend.clone(),
         workspace: snapshot.workspaces[0].to_api().unwrap().id,
     };
+    state.register_close_owner(1);
+    state.register_close_owner(2);
     let acquire = || {
         let deadline = Instant::now() + Duration::from_secs(4);
         let mut poll = state.acquire(1, &key);

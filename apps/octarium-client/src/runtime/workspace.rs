@@ -129,7 +129,7 @@ impl Observation {
             published_cursor: None,
             details: Default::default(),
             pending_hints: HashSet::new(),
-            join_barrier: None,
+            initial_hints: None,
             git_overview: Default::default(),
             workspace,
         })
@@ -394,6 +394,7 @@ impl Worker {
         if retain && self.retained_service.is_none() {
             self.retained_service = self.model.service.clone();
         }
+        let withdrawing = Instant::now();
         self.tasks
             .cancel_where(|group| matches!(group, tasks::TaskGroup::Select(_)));
         self.task_outcomes.lock_or_recover().clear();
@@ -411,6 +412,12 @@ impl Worker {
             self.snapshots.clear();
         }
         self.retire_sessions();
+        crate::logging::workspace_selection(
+            request,
+            "outgoing_observation",
+            "ready",
+            withdrawing.elapsed(),
+        );
         if self.retired_sessions.len() >= 32 {
             return Err(
                 "Original permission observers are still pending; workspace replacement deferred."
@@ -442,16 +449,6 @@ impl Worker {
             .daemons
             .control_for_backend(&self.backend, &key.backend)?
             .clone();
-        if self.backend.control().is_ok()
-            && let Some(local) = self
-                .local_preferences
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .clone()
-            && local.navigation().is_none()
-        {
-            local.retry_open();
-        }
         let expected_daemon = control.daemon_service_id()?;
         if expected
             .as_ref()
@@ -461,10 +458,10 @@ impl Worker {
         }
         let mut hints = ui_hints;
         if let Some(store) = self.presentation.get() {
-            // Every restored tab, not only the selected one per pane: a tab whose
-            // session was never prepared has no row, so the pane could only show
-            // a load that never finishes.
-            for session_key in controller::content::ContentLayout::read(store, &key).open_sessions()
+            // Hidden tabs stay in the saved layout. The dock requests their
+            // sessions when selected, so only visible tabs join workspace entry.
+            for session_key in
+                controller::content::ContentLayout::read(store, &key).selected_sessions()
             {
                 if !hints.contains(&session_key) {
                     hints.push(session_key);
@@ -504,6 +501,12 @@ impl Worker {
         // not against a retained lane’s checkout directory.
         let open = match selection.from_daemon(expected_daemon, expected.is_some())? {
             octarium_client_workspace::Acquisition::Retained(binding) => {
+                crate::logging::workspace_selection(
+                    request,
+                    "retained_lane",
+                    "ready",
+                    started.elapsed(),
+                );
                 return self.finish_workspace_acquired(request, key, hints, binding);
             }
             octarium_client_workspace::Acquisition::Fresh(open) => open,
@@ -514,20 +517,17 @@ impl Worker {
         self.tasks
             .spawn(tasks::TaskGroup::Select(request), async move {
                 let result = open
-                    .acquire(move |key| async move {
-                        match expected {
-                            Some(expected) => {
-                                control
-                                    .open_workspace_key_at_async(
-                                        key,
-                                        &expected.daemon,
-                                        &expected.project,
-                                        tasks::sleep,
-                                    )
-                                    .await
-                            }
-                            None => control.open_workspace_key_async(key, tasks::sleep).await,
-                        }
+                    .acquire_arc(move |key| async move {
+                        control
+                            .select_workspace_async(
+                                key,
+                                expected
+                                    .as_ref()
+                                    .map(|expected| (&expected.daemon, &expected.project)),
+                                request,
+                                tasks::sleep,
+                            )
+                            .await
                     })
                     .await
                     .map_err(Failure::from);
@@ -630,7 +630,7 @@ impl Worker {
             let store = crate::preferences::open_remote_preferences_with_seed(
                 control,
                 self.backend.client_directory(),
-                scope.workspace.backend.clone(),
+                &editor_workspace,
                 seed,
             )?;
             let draft_scope = match session_id {
@@ -688,7 +688,7 @@ impl Worker {
         &mut self,
         request: u64,
         key: WorkspaceKey,
-        mut hints: Vec<SessionKey>,
+        hints: Vec<SessionKey>,
         binding: Binding<RemoteWorkspace>,
     ) -> Result<(), Failure> {
         let (remote, expected_daemon) = binding.validate().map_err(|error| match error {
@@ -760,13 +760,6 @@ impl Worker {
         }
         self.model.service = Some(observation.service.clone());
         self.retained_service = None;
-        if hints.is_empty()
-            && let Some(store) = self.presentation.get()
-            && let Some(key) = controller::content::ContentLayout::read(store, &key)
-                .first_session_in_empty_dock(self.model.sessions.iter().map(|row| &row.key))
-        {
-            hints.push(key.clone());
-        }
         if retain {
             self.model.sessions_reset = service_changed;
         } else {
@@ -921,13 +914,34 @@ impl Worker {
         }
         self.retired_sessions
             .retain(|owner| owner.has_permission_receipts() || owner.has_custody());
-        self.prepare_workspace_details(&mut observation, request, hints);
+        if snapshot_sessions.is_some() {
+            self.reveal_workspace(&mut observation, hints);
+        } else {
+            observation.initial_hints = Some(hints);
+        }
         self.observation = Some(observation);
         // A validated workspace observation is the recovery success boundary;
         // a control-only reconnect must not reset the retry budget.
         self.reconnect.clear();
         self.model.reconnect = self.reconnect.snapshot();
         Ok(())
+    }
+
+    pub(super) fn reveal_workspace(
+        &mut self,
+        observation: &mut Observation,
+        mut hints: Vec<SessionKey>,
+    ) {
+        if hints.is_empty()
+            && let Some(store) = self.presentation.get()
+            && let Some(key) =
+                controller::content::ContentLayout::read(store, observation.workspace.key())
+                    .first_session_in_empty_dock(self.model.sessions.iter().map(|row| &row.key))
+        {
+            hints.push(key.clone());
+        }
+        self.prepare_workspace_details(observation, self.model.request, hints);
+        self.model.status = Status::Observing;
     }
 
     /// One chosen project root per turn: register it and publish the refreshed

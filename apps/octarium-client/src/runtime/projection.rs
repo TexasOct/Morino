@@ -332,6 +332,12 @@ impl Worker {
         }
         self.model.sessions_dirty.extend(dirty);
         observation.published_cursor = Some(snapshot.cursor.clone());
+        if let Some(hints) = observation.initial_hints.take()
+            && let Some(mut observation) = self.observation.take()
+        {
+            self.reveal_workspace(&mut observation, hints);
+            self.observation = Some(observation);
+        }
         Ok(true)
     }
 

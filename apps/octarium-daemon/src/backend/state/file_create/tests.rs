@@ -13,6 +13,7 @@ fn fixture() -> (tempfile::TempDir, DaemonState, WorkspaceKey) {
     super::super::tests::fixture_with_dependencies(dir, root, crate::agents::fixture_dependencies())
 }
 fn acquire(state: &DaemonState, origin: u64, workspace: &WorkspaceKey) {
+    state.register_close_owner(origin);
     state.files.register_origin(origin);
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut poll = state.acquire(origin, workspace);

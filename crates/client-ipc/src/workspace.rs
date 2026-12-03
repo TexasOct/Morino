@@ -28,11 +28,13 @@ pub async fn acquire<E, F, Nap>(
     mut exchange: impl FnMut(&'static str, serde_json::Value) -> F,
     is_busy: impl Fn(&E) -> bool,
     mut sleep: impl FnMut(Duration) -> Nap,
+    may_have_interest: &mut bool,
 ) -> Result<ServiceId, AcquireError<E>>
 where
     F: Future<Output = Result<serde_json::Value, E>>,
     Nap: Future<Output = ()>,
 {
+    *may_have_interest = true;
     let started = Instant::now();
     let timeout = || AcquireError::Timeout {
         workspace: workspace.workspace.clone(),
@@ -46,7 +48,11 @@ where
                 WireWorkspacePoll::Ready { service, .. } => {
                     return service.to_api().map_err(AcquireError::Daemon);
                 }
-                WireWorkspacePoll::Failed { error, .. } => return Err(AcquireError::Daemon(error)),
+                WireWorkspacePoll::Failed { ticket, error } => {
+                    *may_have_interest =
+                        ticket != 0 && error.code == octarium_wire::error::WireErrorCode::Busy;
+                    return Err(AcquireError::Daemon(error));
+                }
                 WireWorkspacePoll::Pending { ticket } => {
                     if started.elapsed() >= TIMEOUT {
                         return Err(timeout());

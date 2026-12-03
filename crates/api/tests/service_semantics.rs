@@ -171,6 +171,37 @@ fn shared_service_sequence_separates_interleaved_command_query_admissions_and_re
 }
 
 #[test]
+fn shared_counter_keeps_service_ids_distinct_and_allocates_for_direct_requests() {
+    use octarium_api::requests::{RequestCounter, RequestSequence};
+    let counter = RequestCounter::default();
+    let service_a = service(55);
+    let service_b = service(56);
+    let (a, _a_rx) = RequestQueue::<_, CommandResult>::bounded_with_sequence(
+        RequestSequence::with_counter(service_a.clone(), counter.clone()),
+        capacity(1),
+    );
+    let (b, _b_rx) = RequestQueue::<_, QueryResult>::bounded_with_sequence(
+        RequestSequence::with_counter(service_b.clone(), counter.clone()),
+        capacity(1),
+    );
+
+    let first = a.submit(Command::FlushPersistence).unwrap();
+    assert_eq!(
+        a.submit(Command::FlushPersistence).err().unwrap().code,
+        ErrorCode::QueueFull
+    );
+    let direct = counter.reserve().unwrap();
+    let third = b.submit(Query::Registry).unwrap();
+
+    assert_eq!(first.id().service, service_a);
+    assert_eq!(third.id().service, service_b);
+    assert_eq!(
+        [first.id().sequence, direct, third.id().sequence],
+        [1, 2, 3]
+    );
+}
+
+#[test]
 fn queue_receipts_keep_original_api_identity_and_partial_text_through_observer_drop() {
     use octarium_api::identity::{RuntimeLease, SessionKey, WorkspaceKey};
     let (queue, receiver) = RequestQueue::<_, CommandResult>::bounded(service(31), capacity(2));

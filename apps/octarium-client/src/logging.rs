@@ -257,7 +257,51 @@ pub(crate) fn history_query(
     }
 }
 
+static WORKSPACE_SELECTION: EventSpec = EventSpec::new(
+    "octarium::client::workspace",
+    Level::Info,
+    "client.workspace.selection",
+    "Workspace selection reached a measured stage",
+    &[
+        FieldSpec::new("selection_id", FieldKind::Unsigned),
+        FieldSpec::new(
+            "stage",
+            FieldKind::Label(&[
+                "layout_checkpoint",
+                "opening_model",
+                "outgoing_observation",
+                "retained_lane",
+                "connect_bootstrap",
+                "registry_snapshot",
+                "acquire",
+                "subscribe_snapshot",
+                "observing_model",
+            ]),
+        ),
+        FieldSpec::new("outcome", FieldKind::Label(&["ready", "error", "deadline"])),
+        FieldSpec::new("duration_us", FieldKind::Unsigned),
+    ],
+);
+
+pub(crate) fn workspace_selection(
+    selection_id: u64,
+    stage: &'static str,
+    outcome: &'static str,
+    duration: Duration,
+) {
+    if let Some(logger) = logger() {
+        logger.emit(&WORKSPACE_SELECTION, &LogContext::new(), |fields| {
+            fields
+                .unsigned("selection_id", selection_id)
+                .label("stage", stage)
+                .label("outcome", outcome)
+                .unsigned("duration_us", duration.as_micros() as u64);
+        });
+    }
+}
+
 static INVENTORY: &[&EventSpec] = &[
+    &WORKSPACE_SELECTION,
     &HISTORY_QUERY,
     &MESSAGE_WINDOW,
     &UI_FEEDBACK,
@@ -325,6 +369,14 @@ fn options() -> LoggingOptions {
 
 fn install(logger: Logger) {
     let _ = LOGGER.set(logger);
+}
+
+#[cfg(test)]
+pub(crate) fn start_workspace_probe() -> Option<LoggingGuard> {
+    std::env::var_os("OCTARIUM_WORKSPACE_PROBE_LOG")?;
+    let guard = start_logging(options().with_files(false)).expect("workspace probe logging");
+    install(guard.logger());
+    Some(guard)
 }
 
 /// The installed logger, when diagnostics were admitted at startup.

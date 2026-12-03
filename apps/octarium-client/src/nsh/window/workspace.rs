@@ -608,9 +608,11 @@ impl ViewState {
             self.abandon_first_send();
             return;
         }
+        let started = std::time::Instant::now();
         if let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref() {
             checkpoint();
         }
+        let checkpoint_duration = started.elapsed();
         if let Some(connection) = &self.connection {
             let hints = self.placements.with_untracked(|placements| {
                 let mut hints = Vec::new();
@@ -630,10 +632,25 @@ impl ViewState {
             });
             let mut selection = self.workspace_selection.get_untracked();
             match selection.select_workspace_with_hints(connection.as_ref(), key, hints) {
-                Ok(()) => batch(|| {
-                    self.abandon_first_send();
-                    self.present_workspace_selection(selection);
-                }),
+                Ok(()) => {
+                    let request = selection.request();
+                    batch(|| {
+                        self.abandon_first_send();
+                        self.present_workspace_selection(selection);
+                    });
+                    crate::logging::workspace_selection(
+                        request,
+                        "layout_checkpoint",
+                        "ready",
+                        checkpoint_duration,
+                    );
+                    crate::logging::workspace_selection(
+                        request,
+                        "opening_model",
+                        "ready",
+                        started.elapsed(),
+                    );
+                }
                 Err(error) => self.model.update(|model| model.error = Some(error)),
             }
         }

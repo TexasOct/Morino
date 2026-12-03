@@ -386,6 +386,7 @@ fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
     // Wait for each A frame to reach its client queue, but do not drain it.
     // This overflows only A on the client, not the daemon source or B.
     let updates = crate::ipc::remote::MAX_SUBSCRIPTION_EVENTS + 1;
+    let mut b_title = "b-start".to_owned();
     for i in 0..updates {
         let previous = a.received_revision();
         rename(&a_key, &format!("a-{i}"));
@@ -394,11 +395,15 @@ fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
             assert!(Instant::now() < deadline, "A frame did not reach its queue");
             thread::sleep(Duration::from_millis(2));
         }
-        assert!(b.poll().unwrap().is_none(), "A must not publish on B");
+        if let Some(view) = b.poll().unwrap() {
+            // B can publish independent settings updates while A is renamed.
+            assert_eq!(view.key, b_key);
+            assert_eq!(view.summary.name.as_deref(), Some(b_title.as_str()));
+        }
         if i % 8 == 0 || i + 1 == updates {
-            let name = format!("b-{i}");
-            rename(&b_key, &name);
-            wait_for(&mut b, Some(&name));
+            b_title = format!("b-{i}");
+            rename(&b_key, &b_title);
+            wait_for(&mut b, Some(&b_title));
         }
     }
     assert!(a.poll().unwrap().is_none());

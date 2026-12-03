@@ -448,7 +448,10 @@ impl MenuHarness {
                         }
                         // Match macOS command admission: Core accepts platform
                         // offsets as-is, but the platform clamps them to range.
-                        let (_, content, viewport, _) = self.core.scroll_listener(id).unwrap();
+                        let Some((_, content, viewport, _)) = self.core.scroll_listener(id) else {
+                            // The scroll target may have unmounted in this commit.
+                            continue;
+                        };
                         let offset = nsh_core::Point::new(
                             px(x.0.clamp(0.0, (content.width.0 - viewport.width.0).max(0.0))),
                             px(y.0.clamp(0.0, (content.height.0 - viewport.height.0).max(0.0))),

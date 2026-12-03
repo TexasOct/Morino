@@ -33,6 +33,30 @@ impl Connection {
         startup_profile: Option<crate::daemon::ProfileId>,
         local_ready: Arc<AtomicBool>,
     ) -> std::io::Result<Self> {
+        let backend = BackendOwner::new(profile, client_directory.clone());
+        Self::start_worker(backend, client_directory, startup_profile, local_ready)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_with_connector(
+        connector: Arc<dyn crate::ipc::BusinessConnector>,
+        client_directory: std::path::PathBuf,
+    ) -> std::io::Result<Self> {
+        let backend = BackendOwner::new_with_connector(connector, client_directory.clone());
+        Self::start_worker(
+            backend,
+            client_directory,
+            None,
+            Arc::new(AtomicBool::new(true)),
+        )
+    }
+
+    fn start_worker(
+        backend: BackendOwner,
+        client_directory: std::path::PathBuf,
+        startup_profile: Option<crate::daemon::ProfileId>,
+        local_ready: Arc<AtomicBool>,
+    ) -> std::io::Result<Self> {
         let file_creates = files::create::Owner::new();
         let worker_file_creates = file_creates.clone();
         let local_preferences = Arc::new(Mutex::new(None));
@@ -114,7 +138,7 @@ impl Connection {
                 },
                 bookmarks: viewport_cache::Cache::open_bookmarks(client_directory.clone()),
                 viewport_handoffs: Default::default(),
-                backend: BackendOwner::new(profile, client_directory),
+                backend,
                 daemons: daemons::DaemonPool::with_startup_profile(startup_profile),
                 actions: pending,
                 latest: mailbox,
@@ -520,33 +544,6 @@ impl Worker {
         }
     }
 
-    fn settle_workspace_join(&mut self) -> bool {
-        let Some(observation) = &mut self.observation else {
-            return false;
-        };
-        let Some(barrier) = &mut observation.join_barrier else {
-            return false;
-        };
-        barrier
-            .restoring
-            .retain(|key| !self.snapshots.contains_key(key));
-        let ready = Instant::now() >= barrier.deadline
-            || barrier.targets.iter().all(|key| {
-                if !self.snapshots.contains_key(key) {
-                    !barrier.restoring.contains(key)
-                } else {
-                    self.model.history.contains_key(key)
-                        && observation.details.initial_reading_ready(key)
-                }
-            });
-        if !ready {
-            return false;
-        }
-        observation.join_barrier = None;
-        self.model.status = Status::Observing;
-        true
-    }
-
     async fn run(mut self) {
         // The startup gate has already published the effective local locale.
         // Apply it before the first connect, projection or queued action.
@@ -707,30 +704,17 @@ impl Worker {
                 }
                 // Publish paging availability from the same snapshot as the reading.
                 changed |= self.project_history();
-                changed |= self.settle_workspace_join();
                 self.pending_files_changed |= files_changed;
-                if changed
-                    && self
-                        .observation
-                        .as_ref()
-                        .is_none_or(|observation| observation.join_barrier.is_none())
-                {
+                if changed {
                     let files_changed = std::mem::take(&mut self.pending_files_changed);
                     self.publish_with_files_hint(files_changed);
                 }
                 self.viewport_cache.flush(Instant::now());
                 self.bookmarks.flush(Instant::now());
-                let next_deadline = self.observation.as_ref().and_then(|observation| {
-                    let details = observation.details.next_deadline();
-                    let join = observation
-                        .join_barrier
-                        .as_ref()
-                        .map(|barrier| barrier.deadline);
-                    match (details, join) {
-                        (Some(a), Some(b)) => Some(a.min(b)),
-                        (a, b) => a.or(b),
-                    }
-                });
+                let next_deadline = self
+                    .observation
+                    .as_ref()
+                    .and_then(|observation| observation.details.next_deadline());
                 let next_deadline = match (next_deadline, self.reconnect.next_at) {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (a, b) => a.or(b),

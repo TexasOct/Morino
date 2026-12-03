@@ -104,13 +104,44 @@ pub(in crate::nsh) fn workspace_area(layout: &Layout, visible: Memo<bool>) -> Vi
 
 fn workspace_opening(
     opening: Memo<bool>,
+    state: ViewState,
+    size: Signal<(f32, f32)>,
+    gap: Memo<f32>,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) -> View {
     use octarium_i18n::message::MessageId;
-    octarium_ui_component::surface::loading_state(move || {
-        copy.with(|i18n| i18n.borrow_mut().tr(MessageId::StatusOpeningWorkspace, &[]))
-    })
-    .style_when(move || !opening.get(), |s| s.hidden())
+    view()
+        .absolute()
+        .inset_0()
+        .pointer_events(PointerEvents::None)
+        .style_when(move || !opening.get(), |s| s.hidden())
+        .child(each(
+            move || {
+                if !opening.get() {
+                    return Vec::new();
+                }
+                let (width, height) = size.get();
+                state.topology.with(|tree| {
+                    tree.display(width, height, gap.get(), dimension::SPLIT_PANE_MIN)
+                        .leaves
+                })
+            },
+            |(leaf, _)| *leaf,
+            move |leaf, _| {
+                view()
+                    .test_id("workspace-opening-pane")
+                    .absolute()
+                    .left(move || px(leaf.get().1.x))
+                    .top(move || px(leaf.get().1.y))
+                    .w(move || px(leaf.get().1.width))
+                    .h(move || px(leaf.get().1.height))
+                    .child(octarium_ui_component::surface::loading_state(move || {
+                        copy.with(|i18n| {
+                            i18n.borrow_mut().tr(MessageId::StatusOpeningWorkspace, &[])
+                        })
+                    }))
+            },
+        ))
 }
 
 /// One permanent relative parent; splitting never reparents a native editor.
@@ -157,6 +188,9 @@ pub(in crate::nsh) fn workspace_tiles(
         });
         let wanted = computed(move || {
             let (request, service, workspace) = scope.get();
+            if opening.get() {
+                return (request, None, Default::default(), None);
+            }
             let mut visible: std::collections::HashSet<_> =
                 if workspace_visible.get() && service.is_some() && workspace.is_some() {
                     state.topology.with(|topology| {
@@ -229,6 +263,7 @@ pub(in crate::nsh) fn workspace_tiles(
         .into_element()
     }));
     let compact_editor = layout.compact_editor();
+    let opening_state = state.clone();
     dock = dock.child(crate::nsh::ui::hosts::file::retained(
         state.clone(),
         projection,
@@ -353,11 +388,18 @@ pub(in crate::nsh) fn workspace_tiles(
     // visible frame can then use the final split rectangles and reading hosts.
     view()
         .flex_1()
+        .relative()
         .min_w(px(0.0))
         .min_h(px(0.0))
         .on_layout(move |bounds: &Bounds<Points>| {
             size.set((bounds.size.width.0, bounds.size.height.0))
         })
         .child(dock)
-        .child(workspace_opening(show_opening, copy))
+        .child(workspace_opening(
+            show_opening,
+            opening_state,
+            size,
+            gap,
+            copy,
+        ))
 }

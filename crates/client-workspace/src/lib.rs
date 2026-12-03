@@ -136,7 +136,19 @@ impl WorkspaceOpen {
         W: WorkspaceLease,
         F: Future<Output = Result<W, W::Error>>,
     {
-        let lease = Arc::new(open(self.key.clone()).await?);
+        self.acquire_arc(|key| async move { open(key).await.map(Arc::new) })
+            .await
+    }
+
+    pub async fn acquire_arc<W, F>(
+        self,
+        open: impl FnOnce(WorkspaceKey) -> F,
+    ) -> Result<Binding<W>, W::Error>
+    where
+        W: WorkspaceLease,
+        F: Future<Output = Result<Arc<W>, W::Error>>,
+    {
+        let lease = open(self.key.clone()).await?;
         Ok(Binding {
             source: self,
             lease,

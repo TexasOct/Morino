@@ -18,8 +18,6 @@ const VERIFY_BUDGET: Duration = Duration::from_millis(80);
 const PREVIEW_MOUNT_BUDGET: Duration = Duration::from_millis(160);
 const PREVIEW_LIFETIME: Duration = Duration::from_secs(1);
 const MAX_WARM_READINGS: usize = 32;
-const WORKSPACE_DETAIL_JOIN_BUDGET: Duration = Duration::from_millis(250);
-const WORKSPACE_RESTORE_JOIN_BUDGET: Duration = Duration::from_millis(750);
 pub(crate) const INITIAL_DETAIL_TIMELINE_LIMIT: u64 = 120;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -178,13 +176,6 @@ impl WarmReadings {
     }
 }
 
-pub(in crate::runtime) struct JoinBarrier {
-    pub(in crate::runtime) targets: HashSet<SessionKey>,
-    /// Selected tabs whose Open is admitted but which have no control row yet.
-    pub(in crate::runtime) restoring: HashSet<SessionKey>,
-    pub(in crate::runtime) deadline: Instant,
-}
-
 pub(in crate::runtime) struct WarmVerification {
     receipt: RemoteReceipt,
     reading: WarmReading,
@@ -334,19 +325,6 @@ impl Lane {
 }
 
 impl Details {
-    pub(in crate::runtime) fn initial_reading_ready(&self, key: &SessionKey) -> bool {
-        self.0.get(key).is_some_and(|lane| {
-            let detail = if lane.stream_projected {
-                lane.stream.as_ref().and_then(SessionDetail::snapshot_arc)
-            } else {
-                lane.warm_projected.as_ref()
-            };
-            // The daemon can publish an empty detail while it is still reading
-            // saved history. That detail acknowledges the opening only.
-            detail.is_some_and(|snapshot| !history_loading(snapshot))
-        })
-    }
-
     pub(in crate::runtime) fn clear(&mut self) {
         self.0.clear();
     }
@@ -450,7 +428,6 @@ impl Worker {
                 .find(|row| &row.key == workspace)
                 .map(|row| row.project_id.clone())
         };
-        let mut restoring = HashSet::new();
         for key in hints {
             if key.workspace != *observation.workspace.key()
                 || !observation.pending_hints.insert(key.clone())
@@ -458,8 +435,7 @@ impl Worker {
             {
                 continue;
             }
-            // The workspace lease is already acquired. Use the same fenced
-            // Open admission as the dock, before the window can paint it.
+            // Use the same fenced Open admission as the dock to prepare selected tabs.
             let admission = Admission {
                 request: self.request.load(Ordering::Acquire),
                 published: self.model.request,
@@ -468,34 +444,16 @@ impl Worker {
                 snapshots: &self.snapshots,
                 project: &project,
             };
-            match self.inbox.restore_session(
+            if let Err(error) = self.inbox.restore_session(
                 &mut self.session,
                 &admission,
                 request,
                 &observation.service,
                 key.clone(),
             ) {
-                Ok(true) => {
-                    restoring.insert(key);
-                }
-                Ok(false) => {}
-                Err(error) => self.model.error = Some(error),
+                self.model.error = Some(error);
             }
         }
-        if observation.pending_hints.is_empty() {
-            self.model.status = Status::Observing;
-            return;
-        }
-        let budget = if restoring.is_empty() {
-            WORKSPACE_DETAIL_JOIN_BUDGET
-        } else {
-            WORKSPACE_RESTORE_JOIN_BUDGET
-        };
-        observation.join_barrier = Some(JoinBarrier {
-            targets: observation.pending_hints.clone(),
-            restoring,
-            deadline: Instant::now() + budget,
-        });
     }
 
     pub(in crate::runtime) fn poll_details(&mut self) -> bool {

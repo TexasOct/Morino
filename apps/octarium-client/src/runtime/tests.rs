@@ -1762,7 +1762,7 @@ fn select_with_hints_loads_session_detail_without_waiting_for_reading_demand() {
 }
 
 #[test]
-fn warm_workspace_switch_publishes_all_split_panes_on_first_observing_frame() {
+fn warm_workspace_switch_restores_readings_after_observation() {
     use octarium_api::commands::SessionOpenSource;
 
     let (connection, daemon, workspace, directory) = observed_workspace_fixture();
@@ -1845,25 +1845,19 @@ fn warm_workspace_switch_publishes_all_split_panes_on_first_observing_frame() {
     let back = connection
         .select_with_hints(workspace, keys.clone())
         .unwrap();
-    // Capture the VERY FIRST Status::Observing snapshot for `back` without
-    // filtering on `model.history`: both split panes must arrive together with
-    // the workspace shell in that first observing frame.
-    let first_observing = wait_model(&connection, |model| {
+    wait_model(&connection, |model| {
         model.request == back && model.status == Status::Observing
     });
-    for key in &keys {
-        assert!(
-            first_observing.history.contains_key(key),
-            "expected {key:?} history on first Status::Observing frame"
-        );
-        assert!(
-            first_observing
-                .sessions
-                .iter()
-                .any(|row| &row.key == key && !row.transcript.is_empty()),
-            "expected {key:?} transcript on first Status::Observing frame"
-        );
-    }
+    wait_model(&connection, |model| {
+        model.request == back
+            && keys.iter().all(|key| {
+                model.history.contains_key(key)
+                    && model
+                        .sessions
+                        .iter()
+                        .any(|row| &row.key == key && !row.transcript.is_empty())
+            })
+    });
     connection.stop();
 }
 

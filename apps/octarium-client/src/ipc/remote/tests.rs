@@ -197,7 +197,7 @@ fn test_client_with_cancel(
         output_connector: None,
         output_sequence: Mutex::new(0),
         session,
-        next_sequence: AtomicU64::new(0),
+        request_counter: RequestCounter::default(),
         next_subscription: AtomicU64::new(0),
         control_lane: Arc::new(ControlLane::default()),
     }

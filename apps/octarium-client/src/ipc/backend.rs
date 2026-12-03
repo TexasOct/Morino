@@ -11,7 +11,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use octarium_api::{
@@ -62,6 +62,7 @@ pub use history::{HistoryDemand, HistoryLoad, HistoryStatus};
 mod permissions;
 mod queries;
 mod recovery;
+pub(super) mod shared_observation;
 
 /// A connection-scoped handle to one workspace served by a daemon.
 pub struct RemoteWorkspace {
@@ -71,6 +72,26 @@ pub struct RemoteWorkspace {
     root: PathBuf,
     connector: Arc<dyn BusinessConnector>,
     retired: bool,
+    shared: Option<shared_observation::Lease>,
+}
+
+#[derive(Clone, Copy)]
+struct KeyAcquisition<'a> {
+    project: Option<&'a ProjectId>,
+    retry_busy: bool,
+    selection_id: Option<u64>,
+}
+
+fn log_selection_result<T>(
+    selection_id: Option<u64>,
+    stage: &'static str,
+    started: Instant,
+    result: &Result<T, RemoteError>,
+) {
+    if let Some(selection_id) = selection_id {
+        let outcome = if result.is_ok() { "ready" } else { "error" };
+        crate::logging::workspace_selection(selection_id, stage, outcome, started.elapsed());
+    }
 }
 
 impl octarium_client_workspace::WorkspaceLease for RemoteWorkspace {
@@ -267,16 +288,23 @@ impl RemoteWorkspace {
     pub(crate) async fn open_key_with_connector_async<F: std::future::Future<Output = ()>>(
         connector: Arc<dyn BusinessConnector>,
         key: WorkspaceKey,
+        selection_id: Option<u64>,
         sleep: impl FnMut(Duration) -> F,
     ) -> Result<Self, RemoteError> {
-        let connection = connector.connect()?;
+        let started = Instant::now();
+        let connection = connector.connect();
+        log_selection_result(selection_id, "connect_bootstrap", started, &connection);
+        let connection = connection?;
         Self::acquire_key_async(
             connection.client,
             connection.bootstrap,
             key,
             connector,
-            None,
-            true,
+            KeyAcquisition {
+                project: None,
+                retry_busy: true,
+                selection_id,
+            },
             sleep,
         )
         .await
@@ -287,9 +315,18 @@ impl RemoteWorkspace {
         key: WorkspaceKey,
         expected: &ServiceId,
         project: &ProjectId,
+        selection_id: u64,
         sleep: impl FnMut(Duration) -> F,
     ) -> Result<Self, RemoteError> {
-        let connection = connector.connect()?;
+        let started = Instant::now();
+        let connection = connector.connect();
+        log_selection_result(
+            Some(selection_id),
+            "connect_bootstrap",
+            started,
+            &connection,
+        );
+        let connection = connection?;
         if connection.bootstrap.service.to_api()? != *expected
             || connection.client.server().epoch.0 != expected.epoch
             || connection.client.server().backend_id != expected.backend.as_str()
@@ -304,8 +341,11 @@ impl RemoteWorkspace {
             connection.bootstrap,
             key,
             connector,
-            Some(project),
-            true,
+            KeyAcquisition {
+                project: Some(project),
+                retry_busy: true,
+                selection_id: Some(selection_id),
+            },
             sleep,
         )
         .await
@@ -316,20 +356,40 @@ impl RemoteWorkspace {
         bootstrap: WireBootstrap,
         key: WorkspaceKey,
         connector: Arc<dyn BusinessConnector>,
-        project: Option<&ProjectId>,
-        retry_busy: bool,
+        options: KeyAcquisition<'_>,
         mut sleep: impl FnMut(Duration) -> F,
     ) -> Result<Self, RemoteError> {
+        let root = Self::resolve_key_async(&client, &bootstrap, &key, options, &mut sleep).await?;
+        Self::acquire_async(
+            client,
+            bootstrap,
+            key,
+            root,
+            connector,
+            options.selection_id,
+            sleep,
+        )
+        .await
+    }
+
+    async fn resolve_key_async<F: std::future::Future<Output = ()>>(
+        client: &RemoteClient,
+        bootstrap: &WireBootstrap,
+        key: &WorkspaceKey,
+        options: KeyAcquisition<'_>,
+        mut sleep: impl FnMut(Duration) -> F,
+    ) -> Result<PathBuf, RemoteError> {
         if key.backend != bootstrap.service.backend.to_api()? {
             return Err(RemoteError::Operation(BackendError::new(
                 ErrorCode::WrongBackend,
                 "workspace belongs to a different daemon backend",
             )));
         }
-        let registry_deadline = std::time::Instant::now() + Duration::from_secs(5);
-        let registry: octarium_wire::catalog::WireRegistrySnapshot = loop {
+        let started = Instant::now();
+        let registry_deadline = started + Duration::from_secs(5);
+        let root = loop {
             match client
-                .call_async(
+                .call_async::<octarium_wire::catalog::WireRegistrySnapshot>(
                     octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT,
                     serde_json::to_value(octarium_wire::lifecycle::WireRegistrySnapshotRequest {
                         schema: WIRE_SCHEMA_VERSION,
@@ -337,20 +397,27 @@ impl RemoteWorkspace {
                 )
                 .await
             {
-                Ok(snapshot) => break snapshot,
+                Ok(snapshot) => {
+                    break snapshot
+                        .to_api()
+                        .map_err(RemoteError::from)
+                        .and_then(|registry| {
+                            octarium_client_workspace::resolve_root(&registry, key, options.project)
+                                .map_err(RemoteError::Operation)
+                        });
+                }
                 Err(RemoteError::Operation(error))
-                    if retry_busy
+                    if options.retry_busy
                         && error.code == ErrorCode::Busy
-                        && std::time::Instant::now() < registry_deadline =>
+                        && Instant::now() < registry_deadline =>
                 {
                     sleep(Duration::from_millis(10)).await;
                 }
-                Err(error) => return Err(error),
+                Err(error) => break Err(error),
             }
         };
-        let root = octarium_client_workspace::resolve_root(&registry.to_api()?, &key, project)
-            .map_err(RemoteError::Operation)?;
-        Self::acquire_async(client, bootstrap, key, root, connector, sleep).await
+        log_selection_result(options.selection_id, "registry_snapshot", started, &root);
+        root
     }
 
     fn acquire_key(
@@ -365,8 +432,11 @@ impl RemoteWorkspace {
             bootstrap,
             key,
             connector,
-            project,
-            false,
+            KeyAcquisition {
+                project,
+                retry_busy: false,
+                selection_id: None,
+            },
             tokio::time::sleep,
         ))
     }
@@ -377,29 +447,39 @@ impl RemoteWorkspace {
         key: WorkspaceKey,
         root: PathBuf,
         connector: Arc<dyn BusinessConnector>,
+        selection_id: Option<u64>,
         sleep: impl FnMut(Duration) -> F,
     ) -> Result<Self, RemoteError> {
         let wire_key = WireWorkspaceKey::from(&key);
-        let service = client.acquire_workspace_async(&wire_key, sleep).await?;
-        let (reply, subscription) = match client
+        let started = Instant::now();
+        let service = client.acquire_workspace_async(&wire_key, sleep).await;
+        log_selection_result(selection_id, "acquire", started, &service);
+        let service = service?;
+        let started = Instant::now();
+        let subscribed = client
             .subscribe_workspace_control_async(&wire_key, all_subscription_resources(&wire_key))
-            .await
-        {
+            .await;
+        log_selection_result(selection_id, "subscribe_snapshot", started, &subscribed);
+        let (reply, subscription) = match subscribed {
             Ok(subscribed) => subscribed,
             Err(error) => {
                 let _ = client.release_workspace_async(&wire_key).await;
                 return Err(error);
             }
         };
-        Self::finish_acquire(
-            client,
+        let result = Self::finish_acquire(
+            client.clone(),
             bootstrap,
             key,
             root,
             connector,
             service,
             (reply, subscription),
-        )
+        );
+        if result.is_err() {
+            let _ = client.release_workspace_async(&wire_key).await;
+        }
+        result
     }
 
     fn acquire(
@@ -415,6 +495,7 @@ impl RemoteWorkspace {
             key,
             root,
             connector,
+            None,
             tokio::time::sleep,
         ))
     }
@@ -432,40 +513,27 @@ impl RemoteWorkspace {
         ),
     ) -> Result<Self, RemoteError> {
         let (reply, subscription) = subscribed;
-        let wire_key = WireWorkspaceKey::from(&key);
         let snapshot = match reply.result {
             WireSubscribeResult::MetadataSnapshot { .. } => {
-                let _ = client.release_workspace(&wire_key);
                 return Err(RemoteError::Unsupported(
                     "metadata is not a full workspace snapshot".into(),
                 ));
             }
-            WireSubscribeResult::Snapshot { snapshot } => match snapshot.to_api() {
-                Ok(snapshot) => snapshot,
-                Err(error) => {
-                    let _ = client.release_workspace(&wire_key);
-                    return Err(RemoteError::Operation(error.to_api()));
-                }
-            },
+            WireSubscribeResult::Snapshot { snapshot } => snapshot
+                .to_api()
+                .map_err(|error| RemoteError::Operation(error.to_api()))?,
             WireSubscribeResult::Failed { error } => {
-                let _ = client.release_workspace(&wire_key);
                 return Err(RemoteError::Operation(error.to_api()));
             }
         };
-        let backend = match RemoteBackend::start(
+        let backend = Arc::new(RemoteBackend::start(
             client.clone(),
             service,
             key.clone(),
             snapshot,
             subscription,
             &bootstrap,
-        ) {
-            Ok(backend) => Arc::new(backend),
-            Err(error) => {
-                let _ = client.release_workspace(&WireWorkspaceKey::from(&key));
-                return Err(error);
-            }
-        };
+        )?);
         Ok(Self {
             client,
             key,
@@ -473,6 +541,7 @@ impl RemoteWorkspace {
             root,
             connector,
             retired: false,
+            shared: None,
         })
     }
 
@@ -595,6 +664,10 @@ impl Drop for RemoteWorkspace {
             return;
         }
         self.retired = true;
+        if let Some(lease) = self.shared.take() {
+            lease.release(self.backend.clone(), self.client.clone(), self.key.clone());
+            return;
+        }
         self.backend.shutdown();
         let _ = self
             .client
@@ -644,7 +717,7 @@ impl RemoteBackend {
         }
         let capabilities = bootstrap.capabilities.api_capabilities();
         let capacity = capabilities.request_capacity;
-        let sequence = RequestSequence::new(service.clone());
+        let sequence = RequestSequence::with_counter(service.clone(), client.request_counter());
         let commands = commands::Commands::start(
             sequence.clone(),
             capacity,

@@ -69,7 +69,7 @@ pub(crate) fn open_remote_preferences(
             .map_err(|e| e.to_string())?;
         Some(decode_import(&bytes)?)
     };
-    build_remote_preference_store(control, document_path, backend_id, seed)
+    build_remote_preference_store(control, document_path, backend_id, seed, None)
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -94,11 +94,17 @@ pub(crate) async fn fetch_remote_preference_seed_async(
 pub(crate) fn open_remote_preferences_with_seed(
     control: &ClientControl,
     directory: &Path,
-    backend_id: BackendId,
+    workspace: &std::sync::Arc<crate::RemoteWorkspace>,
     seed: Option<ClientStateV4>,
 ) -> Result<ClientPreferenceStore, String> {
     let document_path = directory.join("client-state-v4.json");
-    build_remote_preference_store(control, document_path, backend_id, seed)
+    build_remote_preference_store(
+        control,
+        document_path,
+        workspace.key().backend.clone(),
+        seed,
+        Some(std::sync::Arc::downgrade(workspace)),
+    )
 }
 
 fn build_remote_preference_store(
@@ -106,12 +112,14 @@ fn build_remote_preference_store(
     document_path: std::path::PathBuf,
     backend_id: BackendId,
     seed: Option<ClientStateV4>,
+    observation: Option<std::sync::Weak<crate::RemoteWorkspace>>,
 ) -> Result<ClientPreferenceStore, String> {
     let registry_control = control.clone();
     let authority_control = control.clone();
     let file_control = control.clone();
     let file_backend = backend_id.clone();
     let validation_backend = backend_id.clone();
+    let pinned = observation.is_some();
     let store = ClientPreferenceStore::remote_with_full_registry(
         document_path,
         backend_id,
@@ -119,7 +127,7 @@ fn build_remote_preference_store(
         move || {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             loop {
-                match registry_control.preference_registry(&validation_backend) {
+                match registry_control.preference_registry(&validation_backend, pinned) {
                     Ok(snapshot) => return Ok(snapshot),
                     Err(crate::RemoteError::Operation(error))
                         if error.code == octarium_api::ErrorCode::Busy
@@ -143,6 +151,15 @@ fn build_remote_preference_store(
             backend: file_backend.clone(),
             workspace: workspace.clone(),
         };
+        if let Some(observation) = &observation {
+            let observation = observation
+                .upgrade()
+                .filter(|observation| {
+                    observation.key() == &key && observation.invalidation().is_none()
+                })
+                .ok_or_else(|| "The file workspace observation is unavailable".to_owned())?;
+            return observation.files().resolve_file(file);
+        }
         let observation = file_control
             .open_workspace_key(key)
             .map_err(|e| e.to_string())?;

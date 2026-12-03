@@ -284,25 +284,48 @@ pub struct AdmittedRequest<P, T> {
 /// block on the queue or touch a UI entity.
 pub type RequestWake = std::sync::Arc<dyn Fn() + Send + Sync>;
 
-/// One service lifetime's request namespace, shared across command/query queues.
-/// Identity and sequence travel together, so queues cannot mix service ownership.
+/// Sequence numbers for operations which share a request namespace.
+#[derive(Clone, Default)]
+pub struct RequestCounter(Arc<Mutex<u64>>);
+
+impl RequestCounter {
+    /// Allocate an identity for an operation that does not use a request queue.
+    pub fn reserve(&self) -> Result<u64, BackendError> {
+        let mut last = self.0.lock().map_err(|_| failed())?;
+        let sequence = next_sequence(*last)?;
+        *last = sequence;
+        Ok(sequence)
+    }
+}
+
+fn next_sequence(last: u64) -> Result<u64, BackendError> {
+    last.checked_add(1)
+        .ok_or_else(|| BackendError::new(ErrorCode::Closed, "request sequence exhausted"))
+}
+
+/// Binds request IDs and admission wakeups to one service lifetime.
 #[derive(Clone)]
 pub struct RequestSequence {
     inner: Arc<ServiceSequence>,
 }
 struct ServiceSequence {
     service: ServiceId,
-    next: Mutex<u64>,
+    counter: RequestCounter,
     /// Installed by the owning worker so an admission never waits for a poll
     /// interval before it is seen.
     wake: Mutex<Option<RequestWake>>,
 }
 impl RequestSequence {
     pub fn new(service: ServiceId) -> Self {
+        Self::with_counter(service, RequestCounter::default())
+    }
+
+    /// Share sequence numbers with other services while retaining this service's identity.
+    pub fn with_counter(service: ServiceId, counter: RequestCounter) -> Self {
         Self {
             inner: Arc::new(ServiceSequence {
                 service,
-                next: Mutex::new(0),
+                counter,
                 wake: Mutex::new(None),
             }),
         }
@@ -360,10 +383,14 @@ impl<P, T: Clone> RequestQueue<P, T> {
     }
     /// The backend retains control before exposing the observer handle to a client.
     pub fn admit(&self, payload: P) -> Result<(RequestHandle<T>, Completion<T>), BackendError> {
-        let mut next = self.sequence.inner.next.try_lock().map_err(lock_error)?;
-        let sequence = next
-            .checked_add(1)
-            .ok_or_else(|| BackendError::new(ErrorCode::Closed, "request sequence exhausted"))?;
+        let mut last = self
+            .sequence
+            .inner
+            .counter
+            .0
+            .try_lock()
+            .map_err(lock_error)?;
+        let sequence = next_sequence(*last)?;
         let completion = Completion {
             id: RequestId {
                 service: self.sequence.inner.service.clone(),
@@ -393,8 +420,8 @@ impl<P, T: Clone> RequestQueue<P, T> {
                     BackendError::new(ErrorCode::Closed, "service admission queue is closed")
                 }
             })?;
-        *next = sequence;
-        drop(next);
+        *last = sequence;
+        drop(last);
         // The request is already in the queue: the wake only ends the worker's
         // idle wait so it can drain it now instead of at the next poll tick.
         self.sequence.notified();

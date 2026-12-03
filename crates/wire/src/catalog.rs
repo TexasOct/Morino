@@ -46,6 +46,8 @@ use crate::{
 pub const OPERATION_QUERY: &str = "backend.query";
 pub const OPERATION_COMMAND: &str = "backend.command";
 pub const OPERATION_WORKSPACE_ACQUIRE: &str = "workspace.acquire";
+/// Acquire and release are fenced against stale jobs after origin teardown.
+pub const FEATURE_SHARED_WORKSPACE_OBSERVATION: &str = "workspace.observation.shared.v1";
 pub const OPERATION_WORKSPACE_POLL: &str = "workspace.poll";
 pub const OPERATION_WORKSPACE_RETIRE: &str = "workspace.retire";
 /// Drop one observation lease without stopping daemon-owned execution.

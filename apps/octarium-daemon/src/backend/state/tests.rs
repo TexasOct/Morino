@@ -64,8 +64,21 @@ pub(crate) fn fixture_with_dependencies(
 }
 
 #[test]
+fn a_queued_acquire_cannot_attach_after_its_origin_is_released() {
+    let (_dir, state, key) = fixture();
+    state.register_close_owner(1);
+    state.release_origin(1);
+
+    assert!(matches!(
+        state.acquire(1, &key),
+        WireWorkspacePoll::Failed { ticket: 0, error } if error.code == WireErrorCode::Closed
+    ));
+}
+
+#[test]
 fn archive_hides_and_refuses_acquisition_until_restored_without_composing() {
     let (_dir, state, key) = fixture();
+    state.register_close_owner(1);
     let change = |version, archived| octarium_wire::registry::WireSetWorkspaceArchived {
         schema: octarium_wire::WIRE_SCHEMA_VERSION,
         service: octarium_wire::ids::WireServiceId::from(&state.service),

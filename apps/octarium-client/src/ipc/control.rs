@@ -53,6 +53,7 @@ pub struct ClientControl {
     control_lane: Arc<Mutex<Arc<RemoteClient>>>,
     bootstrap: octarium_wire::catalog::WireBootstrap,
     connector: Arc<dyn BusinessConnector>,
+    observations: Arc<super::backend::shared_observation::SharedObservations>,
 }
 
 impl ClientControl {
@@ -66,6 +67,7 @@ impl ClientControl {
             client: connection.client,
             bootstrap: connection.bootstrap,
             connector,
+            observations: Arc::default(),
         })
     }
 
@@ -183,13 +185,19 @@ impl ClientControl {
     pub fn registry_authority(
         &self,
     ) -> Result<octarium_api::commands::CapturedRegistryAuthority, RemoteError> {
-        let authority: octarium_wire::registry::WireCapturedRegistryAuthority =
-            self.control_client()?.call(
-                octarium_wire::registry::OPERATION_REGISTRY_AUTHORITY,
-                serde_json::to_value(WireRegistrySnapshotRequest {
-                    schema: WIRE_SCHEMA_VERSION,
-                })?,
-            )?;
+        let client = self.control_client()?;
+        Self::read_registry_authority(&client)
+    }
+
+    fn read_registry_authority(
+        client: &RemoteClient,
+    ) -> Result<octarium_api::commands::CapturedRegistryAuthority, RemoteError> {
+        let authority: octarium_wire::registry::WireCapturedRegistryAuthority = client.call(
+            octarium_wire::registry::OPERATION_REGISTRY_AUTHORITY,
+            serde_json::to_value(WireRegistrySnapshotRequest {
+                schema: WIRE_SCHEMA_VERSION,
+            })?,
+        )?;
         Ok(authority.to_api()?)
     }
 
@@ -198,8 +206,13 @@ impl ClientControl {
     pub(crate) fn preference_registry(
         &self,
         backend: &octarium_api::BackendId,
+        pinned: bool,
     ) -> Result<octarium_api::snapshots::RegistrySnapshot, RemoteError> {
-        let authority = self.registry_authority()?;
+        let authority = if pinned {
+            Self::read_registry_authority(self.registry_client_at(&self.daemon_service_id()?)?)?
+        } else {
+            self.registry_authority()?
+        };
         if &authority.backend_id != backend
             || authority.projects.iter().any(|(id, row)| id != &row.id)
             || authority.workspaces.iter().any(|(id, row)| id != &row.id)
@@ -439,10 +452,16 @@ impl ClientControl {
     pub(crate) async fn open_workspace_key_async<F: std::future::Future<Output = ()>>(
         &self,
         key: octarium_api::WorkspaceKey,
+        selection_id: Option<u64>,
         sleep: impl FnMut(std::time::Duration) -> F,
     ) -> Result<crate::RemoteWorkspace, RemoteError> {
-        crate::RemoteWorkspace::open_key_with_connector_async(self.connector.clone(), key, sleep)
-            .await
+        crate::RemoteWorkspace::open_key_with_connector_async(
+            self.connector.clone(),
+            key,
+            selection_id,
+            sleep,
+        )
+        .await
     }
 
     pub(crate) async fn open_workspace_key_at_async<F: std::future::Future<Output = ()>>(
@@ -450,6 +469,7 @@ impl ClientControl {
         key: octarium_api::WorkspaceKey,
         expected: &octarium_api::ServiceId,
         project: &octarium_domain::workspace::ProjectId,
+        selection_id: u64,
         sleep: impl FnMut(std::time::Duration) -> F,
     ) -> Result<crate::RemoteWorkspace, RemoteError> {
         crate::RemoteWorkspace::open_key_at_async(
@@ -457,9 +477,59 @@ impl ClientControl {
             key,
             expected,
             project,
+            selection_id,
             sleep,
         )
         .await
+    }
+
+    pub(crate) async fn select_workspace_async<F: std::future::Future<Output = ()>>(
+        &self,
+        key: octarium_api::WorkspaceKey,
+        expected: Option<(
+            &octarium_api::ServiceId,
+            &octarium_domain::workspace::ProjectId,
+        )>,
+        selection_id: u64,
+        sleep: impl FnMut(std::time::Duration) -> F,
+    ) -> Result<Arc<crate::RemoteWorkspace>, RemoteError> {
+        if !self
+            .bootstrap
+            .capabilities
+            .features
+            .iter()
+            .any(|feature| feature == octarium_wire::catalog::FEATURE_SHARED_WORKSPACE_OBSERVATION)
+        {
+            return match expected {
+                Some((daemon, project)) => {
+                    self.open_workspace_key_at_async(key, daemon, project, selection_id, sleep)
+                        .await
+                }
+                None => {
+                    self.open_workspace_key_async(key, Some(selection_id), sleep)
+                        .await
+                }
+            }
+            .map(Arc::new);
+        }
+        if let Some((expected, _)) = expected
+            && self.daemon_service_id()? != *expected
+        {
+            return Err(RemoteError::Operation(octarium_api::BackendError::new(
+                octarium_api::ErrorCode::StaleService,
+                "workspace destination belongs to a different daemon service",
+            )));
+        }
+        self.observations
+            .open(
+                self.client.clone(),
+                self.bootstrap.clone(),
+                self.connector.clone(),
+                key,
+                expected.map(|(_, project)| project.clone()),
+                selection_id,
+            )
+            .await
     }
 
     /// Hold a permission consumer interest for this connection until released.

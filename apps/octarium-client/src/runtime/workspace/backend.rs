@@ -20,6 +20,8 @@ pub(in crate::runtime) enum MemberUpdate {
 
 enum BackendTarget {
     Local(crate::management::LocalProfile),
+    #[cfg(test)]
+    Connector(Arc<dyn crate::ipc::BusinessConnector>),
     Remote {
         host: String,
         port: u16,
@@ -41,8 +43,20 @@ impl BackendOwner {
         profile: crate::management::LocalProfile,
         client_directory: PathBuf,
     ) -> Self {
+        Self::with_target(BackendTarget::Local(profile), client_directory)
+    }
+
+    #[cfg(test)]
+    pub(in crate::runtime) fn new_with_connector(
+        connector: Arc<dyn crate::ipc::BusinessConnector>,
+        client_directory: PathBuf,
+    ) -> Self {
+        Self::with_target(BackendTarget::Connector(connector), client_directory)
+    }
+
+    fn with_target(target: BackendTarget, client_directory: PathBuf) -> Self {
         Self {
-            target: BackendTarget::Local(profile),
+            target,
             client_directory,
             control: None,
             members: None,
@@ -57,18 +71,14 @@ impl BackendOwner {
         expected_backend: Option<String>,
         client_directory: PathBuf,
     ) -> Self {
-        Self {
-            target: BackendTarget::Remote {
+        Self::with_target(
+            BackendTarget::Remote {
                 host,
                 port,
                 expected_backend,
             },
             client_directory,
-            control: None,
-            members: None,
-            next_members: None,
-            activity: Default::default(),
-        }
+        )
     }
 
     #[cfg(test)]
@@ -88,6 +98,10 @@ impl BackendOwner {
     ) -> Result<(octarium_api::snapshots::RegistrySnapshot, ServiceId), Failure> {
         self.disconnect();
         let control = match &self.target {
+            #[cfg(test)]
+            BackendTarget::Connector(connector) => {
+                ClientControl::connect_with_connector(connector.clone())?
+            }
             BackendTarget::Local(profile) => ClientControl::connect_profile(
                 profile.clone(),
                 "octarium-ui",
@@ -159,6 +173,8 @@ impl BackendOwner {
     pub(in crate::runtime) fn local_socket(&self) -> Option<&Path> {
         match &self.target {
             BackendTarget::Local(profile) => Some(profile.socket()),
+            #[cfg(test)]
+            BackendTarget::Connector(_) => None,
             BackendTarget::Remote { .. } => None,
         }
     }

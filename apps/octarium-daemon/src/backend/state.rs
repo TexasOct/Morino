@@ -272,6 +272,14 @@ impl DaemonState {
         // Acquisition lookup and ticket publication share the same lock order
         // as promotion. No caller can miss both sides of that transition.
         let mut workspaces = self.workspaces.lock_or_recover();
+        // Teardown unregisters the origin before taking the workspace lock.
+        // A queued request can reach this point after the connection closes.
+        if origin.is_some_and(|origin| !self.close_owners.lock_or_recover().contains_key(&origin)) {
+            return WireWorkspacePoll::Failed {
+                ticket: 0,
+                error: WireBackendError::new(WireErrorCode::Closed, "workspace connection closed"),
+            };
+        }
         if let Some(slot) = workspaces.get_mut(workspace) {
             if let Some(origin) = origin {
                 *slot.owners.entry(origin).or_insert(0) += 1;
@@ -1306,16 +1314,14 @@ impl DaemonState {
 
         {
             let mut workspaces = self.workspaces.lock_or_recover();
+            let mut tickets = self.tickets.lock_or_recover();
             self.outputs.release_origin(origin);
             for slot in workspaces.values_mut() {
                 slot.owners.remove(&origin);
             }
-        }
-        {
-            // In-progress composition survives a disconnected waiter too. A
-            // reconnect can acquire the existing bounded owner slot and finish
-            // polling it; shutdown remains the sole global retirement owner.
-            let mut tickets = self.tickets.lock_or_recover();
+            // Sweep both states together so promotion cannot move a pending
+            // owner into a ready slot after the ready sweep. Composition stays
+            // available for a new observer.
             for ticket in tickets.values_mut() {
                 ticket.owners.remove(&origin);
             }

@@ -246,9 +246,8 @@ struct Observation {
     /// Selected sessions pre-opened from saved layout hints before the UI
     /// publishes its restored reading demand.
     pending_hints: HashSet<SessionKey>,
-    /// Bounded join window so hinted split-pane transcripts land in the same
-    /// `Status::Observing` publication as the workspace shell.
-    join_barrier: Option<session::details::JoinBarrier>,
+    /// Restore hints waiting for an accepted initial workspace snapshot.
+    initial_hints: Option<Vec<SessionKey>>,
     git_overview: files::git::Observation,
     // Last field to drop: acquired transport lifetime stays on the worker.
     workspace: Arc<RemoteWorkspace>,

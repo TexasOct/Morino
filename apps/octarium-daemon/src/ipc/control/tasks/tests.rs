@@ -78,6 +78,7 @@ fn acquired_workspace() -> (tempfile::TempDir, DaemonState, WorkspaceKey) {
     let (dir, state, workspace) =
         fixture_with_dependencies(dir, root, crate::agents::fixture_dependencies());
     let deadline = Instant::now() + WAIT;
+    state.register_close_owner(ORIGIN);
     let mut poll = state.acquire(ORIGIN, &workspace);
     loop {
         match poll {

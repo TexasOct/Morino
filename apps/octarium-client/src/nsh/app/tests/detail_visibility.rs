@@ -126,9 +126,34 @@ fn wait_for(
     }
 }
 
-/// Inspect the first Core commit exposing any selected pane. A fully settled
-/// harness alone misses a frame where tab bars have arrived before the transcript.
-fn switch_with_complete_first_frame(app: &mut MenuHarness, key: WorkspaceKey, markers: &[String]) {
+#[derive(Clone, Copy)]
+struct SwitchFrames {
+    layout: Duration,
+    dock: Duration,
+    first_history: Duration,
+    all_histories: Duration,
+}
+
+impl SwitchFrames {
+    fn report(self, selection: &str) {
+        let Self {
+            layout,
+            dock,
+            first_history,
+            all_histories,
+        } = self;
+        eprintln!(
+            "PROBE {selection} layout {layout:?}, dock {dock:?}, first history {first_history:?}, all histories {all_histories:?}"
+        );
+    }
+}
+
+/// Track target geometry, authorized Dock, and rendered history separately.
+fn switch_with_progressive_frames(
+    app: &mut MenuHarness,
+    key: WorkspaceKey,
+    markers: &[String],
+) -> SwitchFrames {
     let pane = run(app, |state, _, _| {
         state.leaf_focus.with(|refs| {
             refs[&octarium_ui_surface::dock::tiling::LeafId(0)]
@@ -137,54 +162,90 @@ fn switch_with_complete_first_frame(app: &mut MenuHarness, key: WorkspaceKey, ma
         })
     });
     let started = Instant::now();
-    let mut first_frame = None;
+    let frames = std::cell::Cell::new(None);
+    let observing_target = Rc::new(std::cell::Cell::new(false));
+    let mut dock = None;
+    let mut layout = None;
+    let mut first_history = None;
+    let mut opening_panes = 0;
     let mut capture = |app: &MenuHarness| {
         let drawn = |node| {
             app.frames
                 .get(&node)
                 .is_some_and(|frame| frame.size.width.0 > 0.0 && frame.size.height.0 > 0.0)
         };
-        if first_frame.is_none() && drawn(pane) {
-            let missing: Vec<_> = markers
+        opening_panes = opening_panes.max(
+            app.texts
                 .iter()
-                .filter(|marker| {
-                    !app.texts
-                        .iter()
-                        .any(|(&node, text)| text.contains(marker.as_str()) && drawn(node))
-                })
-                .collect();
-            first_frame = Some((started.elapsed(), missing));
+                .filter(|(node, text)| text.as_str() == "Opening workspace…" && drawn(**node))
+                .count(),
+        );
+        if opening_panes == markers.len() {
+            layout.get_or_insert_with(|| started.elapsed());
+        }
+        if !observing_target.get() || !drawn(pane) {
+            return;
+        }
+        let dock = *dock.get_or_insert_with(|| started.elapsed());
+        if frames.get().is_some() {
+            return;
+        }
+        let ready = markers
+            .iter()
+            .filter(|marker| {
+                app.texts
+                    .iter()
+                    .any(|(&node, text)| text.contains(marker.as_str()) && drawn(node))
+            })
+            .count();
+        if ready > 0 {
+            let first_history = *first_history.get_or_insert_with(|| started.elapsed());
+            if ready == markers.len() {
+                frames.set(Some(SwitchFrames {
+                    layout: layout.unwrap_or(dock),
+                    dock,
+                    first_history,
+                    all_histories: started.elapsed(),
+                }));
+            }
         }
     };
     let target = key.clone();
     run_in_frames(app, move |s, _, _| s.select_workspace(target), &mut capture);
-    while !run_in_frames(
-        app,
-        {
-            let key = key.clone();
-            move |s, _, _| {
-                batch(|| s.poll_connection());
-                s.model
-                    .with(|m| m.status == Status::Observing && m.selected.as_ref() == Some(&key))
+    loop {
+        let target = key.clone();
+        let observing = observing_target.clone();
+        run_in_frames(
+            app,
+            move |state, _, _| {
+                batch(|| state.poll_connection());
+                observing.set(state.model.with(|m| {
+                    m.status == Status::Observing && m.selected.as_ref() == Some(&target)
+                }));
+            },
+            &mut capture,
+        );
+        if let Some(frames) = frames.take() {
+            if opening_panes != 0 {
+                assert_eq!(
+                    opening_panes,
+                    markers.len(),
+                    "opening must use the target layout"
+                );
             }
-        },
-        &mut capture,
-    ) {
+            return frames;
+        }
         assert!(
             started.elapsed() < Duration::from_secs(10),
-            "{key:?} was never observed"
+            "{key:?} did not render all selected histories"
         );
         thread::sleep(Duration::from_millis(5));
     }
-    let (elapsed, missing) = first_frame.expect("workspace was never mounted");
-    assert!(
-        missing.is_empty(),
-        "first dock frame at {elapsed:?} is missing {missing:?}"
-    );
 }
 
 #[test]
 fn visible_tiles_park_readings_without_releasing_sessions() {
+    let _runtime = crate::async_runtime::runtime().enter();
     let directory = tempfile::Builder::new()
         .prefix("tiles-")
         .tempdir_in("/tmp")
@@ -354,7 +415,7 @@ fn multiple_large_split_panes_cold_restore_and_load_together() {
 }
 
 #[test]
-fn cold_and_warm_workspace_reveal_all_readings_in_the_first_dock_frame() {
+fn cold_and_warm_workspaces_restore_all_selected_readings() {
     cold_restore_split_panes(4, 16, true);
 }
 
@@ -365,6 +426,7 @@ fn probe_realistic_large_split_workspace_timings() {
     use octarium_domain::workspace::{
         DesktopLayout, LayoutAxis, LayoutNode, WorkspacePanelPayload, encode_panel_snapshot,
     };
+    let _logging = crate::logging::start_workspace_probe();
 
     let directory = tempfile::Builder::new()
         .prefix("probe-real-")
@@ -461,7 +523,15 @@ fn probe_realistic_large_split_workspace_timings() {
         .to_api()
         .unwrap();
 
-    let remote = control.open_workspace_key(key.clone()).unwrap();
+    let seed_workspace = |key: &WorkspaceKey| {
+        crate::async_runtime::block_on(control.open_workspace_key_async(
+            key.clone(),
+            None,
+            tokio::time::sleep,
+        ))
+        .unwrap_or_else(|error| panic!("acquire seed workspace {key:?}: {error:?}"))
+    };
+    let remote = seed_workspace(&key);
     let mut keys = Vec::new();
     for (name, _, _, _) in specs {
         let sk = SessionKey {
@@ -483,22 +553,23 @@ fn probe_realistic_large_split_workspace_timings() {
             .unwrap()
             .wait_timeout(Duration::from_secs(20))
             .unwrap();
-        assert!(matches!(
-            result,
-            RequestPoll::Ready(Ok(CommandResult::SessionOpened(_)))
-        ));
+        assert!(
+            matches!(&result, RequestPoll::Ready(Ok(CommandResult::SessionOpened(opened))) if opened == &sk),
+            "seed session {sk:?}: {result:?}"
+        );
         keys.push(sk);
     }
     drop(remote);
 
-    let other_remote = control.open_workspace_key(other_ws.clone()).unwrap();
+    let other_remote = seed_workspace(&other_ws);
+    let other_session = SessionKey {
+        workspace: other_ws.clone(),
+        session: octarium_domain::SessionId::new("other-ws"),
+    };
     let result = other_remote
         .backend()
         .command(Command::OpenSessionAt {
-            session: SessionKey {
-                workspace: other_ws.clone(),
-                session: octarium_domain::SessionId::new("other-ws"),
-            },
+            session: other_session.clone(),
             source: octarium_api::commands::SessionOpenSource::SavedFile(
                 sessions_dir.join("other-ws.jsonl").canonicalize().unwrap(),
             ),
@@ -507,10 +578,10 @@ fn probe_realistic_large_split_workspace_timings() {
         .unwrap()
         .wait_timeout(Duration::from_secs(20))
         .unwrap();
-    assert!(matches!(
-        result,
-        RequestPoll::Ready(Ok(CommandResult::SessionOpened(_)))
-    ));
+    assert!(
+        matches!(&result, RequestPoll::Ready(Ok(CommandResult::SessionOpened(opened))) if opened == &other_session),
+        "seed session {other_session:?}: {result:?}"
+    );
     drop(other_remote);
 
     // Restart daemon (cold daemon)
@@ -561,14 +632,24 @@ fn probe_realistic_large_split_workspace_timings() {
     ContentLayout::read(&store, &key)
         .commit(&mut WorkspaceController::default(), &store, &layout)
         .unwrap();
-    drop(store);
+    let other_layout = DesktopLayout {
+        active_leaf: 0,
+        root: LayoutNode::Leaf {
+            id: 0,
+            tabs: vec![mk_tab(&other_session)],
+            selected: Some(0),
+        },
+        ..layout
+    };
+    ContentLayout::read(&store, &other_ws)
+        .commit(&mut WorkspaceController::default(), &store, &other_layout)
+        .unwrap();
 
     CONNECTION.with(|slot| {
-        *slot.borrow_mut() = Some(Connection::start_isolated(socket, client_dir.clone()).unwrap())
+        *slot.borrow_mut() = Some(Connection::start_isolated(socket, client_dir).unwrap())
     });
     let mut app = MenuHarness::new(&Root::new::<DetailTiles>(|| ()), 1500.0, 800.0);
     run(&mut app, move |state, _, _| {
-        let store = ClientStore::open(&client_dir).unwrap();
         state.install_local_topology(None, store);
     });
     wait_for(&mut app, "connected", |s| s.model.with(|m| m.connected));
@@ -577,30 +658,16 @@ fn probe_realistic_large_split_workspace_timings() {
         "left-sel message ".to_owned(),
         "right-sel message ".to_owned(),
     ];
-    let t0 = Instant::now();
-    switch_with_complete_first_frame(&mut app, key.clone(), &markers);
-    eprintln!(
-        "PROBE cold ws-main complete first frame in {:?}",
-        t0.elapsed()
-    );
+    switch_with_progressive_frames(&mut app, key.clone(), &markers).report("cold ws-main");
 
-    let t1 = Instant::now();
-    switch_with_complete_first_frame(
+    switch_with_progressive_frames(
         &mut app,
         other_ws.clone(),
         &["other-ws message ".to_owned()],
-    );
-    eprintln!(
-        "PROBE switch to ws-other complete first frame in {:?}",
-        t1.elapsed()
-    );
+    )
+    .report("cold neighbor");
 
-    let t2 = Instant::now();
-    switch_with_complete_first_frame(&mut app, key.clone(), &markers);
-    eprintln!(
-        "PROBE warm return ws-main complete first frame in {:?}",
-        t2.elapsed()
-    );
+    switch_with_progressive_frames(&mut app, key, &markers).report("warm return ws-main");
 
     WINDOW.with(|slot| slot.borrow_mut().take());
     drop(app);
@@ -802,19 +869,17 @@ fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_wa
     ContentLayout::read(&store, &key)
         .commit(&mut WorkspaceController::default(), &store, &layout)
         .unwrap();
-    drop(store);
 
     CONNECTION.with(|slot| {
-        *slot.borrow_mut() = Some(Connection::start_isolated(socket, client_dir.clone()).unwrap())
+        *slot.borrow_mut() = Some(Connection::start_isolated(socket, client_dir).unwrap())
     });
     let mut app = MenuHarness::new(&Root::new::<DetailTiles>(|| ()), 1500.0, 800.0);
     run(&mut app, move |state, _, _| {
-        let store = ClientStore::open(&client_dir).unwrap();
         state.install_local_topology(None, store);
     });
     wait_for(&mut app, "connected", |s| s.model.with(|m| m.connected));
     let markers = ids.map(|id| format!("{id} message "));
-    switch_with_complete_first_frame(&mut app, key.clone(), &markers);
+    switch_with_progressive_frames(&mut app, key.clone(), &markers);
 
     let expected = keys.clone();
     let expected_len =
@@ -832,8 +897,8 @@ fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_wa
         })
     });
     if let Some(neighbor) = neighbor {
-        switch_with_complete_first_frame(&mut app, neighbor, &["neighbor-session message ".into()]);
-        switch_with_complete_first_frame(&mut app, key, &markers);
+        switch_with_progressive_frames(&mut app, neighbor, &["neighbor-session message ".into()]);
+        switch_with_progressive_frames(&mut app, key, &markers);
     }
 
     WINDOW.with(|slot| slot.borrow_mut().take());

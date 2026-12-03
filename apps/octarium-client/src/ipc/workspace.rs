@@ -173,7 +173,7 @@ impl WorkspaceClient {
         let (done, connecting) = oneshot::channel();
         crate::async_runtime::spawn(async move {
             let result = control
-                .open_workspace_key_async(key, tokio::time::sleep)
+                .open_workspace_key_async(key, None, tokio::time::sleep)
                 .await;
             if let Err(Ok(remote)) = done.send(result) {
                 let _ = remote.shutdown_async().await;

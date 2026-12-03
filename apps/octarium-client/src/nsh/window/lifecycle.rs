@@ -283,7 +283,19 @@ impl ViewState {
             // edit success proofs travel independently of observation.
             let mut next = Model::from(next);
             next.active_file = active_file(&next, poller);
+            let observed = next.status == Status::Observing
+                && model.with_untracked(|current| current.status == Status::OpeningWorkspace);
+            let request = next.request;
+            let started = std::time::Instant::now();
             self.publish_accepted_model(next);
+            if observed {
+                crate::logging::workspace_selection(
+                    request,
+                    "observing_model",
+                    "ready",
+                    started.elapsed(),
+                );
+            }
         }
         self.poll_file_name();
         self.poll_file_navigation();

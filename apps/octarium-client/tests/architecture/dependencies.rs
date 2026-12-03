@@ -387,14 +387,29 @@ fn declares_flat_ui_package(line: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(" =") || rest.starts_with(".workspace"))
 }
 
-// This is a declaration check, not a Cargo resolver. Keep it fail-closed for
-// aliases and multiline values: a manifest syntax expansion needs an explicit
-// test update, rather than silently hiding a new dependency edge.
+// Inspect declarations and allow continued feature lists. Reject aliases and
+// other multiline syntax until the scanner can account for their edges.
 fn production_dependencies(manifest: &str) -> BTreeSet<String> {
     let mut section = "";
     let mut dependencies = BTreeSet::new();
+    let mut features_open = false;
     for line in manifest.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if features_open {
+            if matches!(line, "] }" | "]}") {
+                features_open = false;
+            } else {
+                let feature = line.trim_end_matches(',');
+                assert!(
+                    feature
+                        .strip_prefix('"')
+                        .and_then(|s| s.strip_suffix('"'))
+                        .is_some_and(|name| !name.is_empty() && !name.contains(['"', '='])),
+                    "unreviewed multiline dependency declaration: {line}"
+                );
+            }
             continue;
         }
         if line.starts_with('[') {
@@ -413,8 +428,11 @@ fn production_dependencies(manifest: &str) -> BTreeSet<String> {
             continue;
         }
         let (key, value) = line.split_once('=').expect("dependency declaration");
+        features_open = value.trim_start().starts_with('{') && value.ends_with("features = [");
         assert!(
-            !value.contains("package") && !value.trim_end().ends_with(['{', ',']),
+            !value.contains("package")
+                && !value.ends_with(['{', ','])
+                && (!value.ends_with('[') || features_open),
             "aliased/multiline dependency needs reviewed parsing: {line}"
         );
         dependencies.insert(
@@ -426,6 +444,7 @@ fn production_dependencies(manifest: &str) -> BTreeSet<String> {
                 .into(),
         );
     }
+    assert!(!features_open, "unclosed dependency feature list");
     dependencies
 }
 
@@ -442,10 +461,10 @@ fn shared_production_paths_cannot_point_back_to_features() {
             "octarium-ui-component",
             &["nsh-base", "nsh-core", "octarium-ui-theme"],
         ),
-        // Ropey shares immutable UTF-8 prefixes across published stream drafts.
+        // Ropey shares UTF-8 prefixes across stream drafts; url validates persisted browser URLs.
         (
             "octarium-domain",
-            &["flate2", "ropey", "serde", "serde_json"],
+            &["flate2", "ropey", "serde", "serde_json", "url"],
         ),
         // `nsh-base` only adapts the editor highlighter; `octarium-sync`
         // supplies neutral lock-poison recovery for accepted registry snapshots.

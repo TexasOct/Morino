@@ -67,7 +67,7 @@ fn reviewed_feature_hierarchy_exists() {
         ("octarium-ui-files", "browser.rs"),
         ("octarium-ui-files", "editor.rs"),
         ("octarium-ui-files", "editor/source.rs"),
-        ("octarium-ui-files", "git/reader.rs"),
+        ("octarium-ui-git", "reader.rs"),
         ("octarium-ui-files", "view.rs"),
         ("octarium-ui-files", "copy.rs"),
         ("octarium-ui-settings", "state.rs"),

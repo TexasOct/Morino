@@ -13,10 +13,7 @@ use octarium_wire::{
     catalog::{
         OPERATION_REGISTRY_COMMAND, WireCommand, WireCommandResult, WireRegistryCommandRequest,
     },
-    lifecycle::{
-        OPERATION_REQUEST_OUTCOME, WireCommandOutcome, WireRequestOutcomeRequest,
-        WireRetainedOutcome,
-    },
+    lifecycle::{WireCommandOutcome, WireRetainedOutcome},
 };
 
 use super::{ClientControl, RemoteClient, RemoteError};
@@ -131,29 +128,21 @@ impl RegistryCommandObservation {
     /// Blocking observation only. Expiry, EOF and foreign authority never cause
     /// this handle to select another lane or resend the original arguments.
     pub fn observe(&self) -> RegistryCommandOutcome {
-        let result = self.lane.call::<WireRetainedOutcome>(
-            OPERATION_REQUEST_OUTCOME,
-            serde_json::to_value(WireRequestOutcomeRequest {
-                schema: WIRE_SCHEMA_VERSION,
-                sequence: self.id.sequence,
-            })
-            .expect("request outcome serializes"),
-        );
+        let result = self
+            .lane
+            .requests
+            .retained_outcome(self.id.sequence)
+            .map_err(RemoteError::from);
         decode_observe_outcome(result)
     }
 
     pub(crate) async fn observe_async(&self) -> RegistryCommandOutcome {
         let result = self
             .lane
-            .call_async::<WireRetainedOutcome>(
-                OPERATION_REQUEST_OUTCOME,
-                serde_json::to_value(WireRequestOutcomeRequest {
-                    schema: WIRE_SCHEMA_VERSION,
-                    sequence: self.id.sequence,
-                })
-                .expect("request outcome serializes"),
-            )
-            .await;
+            .requests
+            .retained_outcome_async(self.id.sequence)
+            .await
+            .map_err(RemoteError::from);
         decode_observe_outcome(result)
     }
 }

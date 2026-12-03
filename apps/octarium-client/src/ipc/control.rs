@@ -19,12 +19,11 @@ use octarium_wire::{
     ids::{WirePath, WireWorkspaceKey},
     lifecycle::{
         OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_PROJECT_SELECT_AGENT,
-        OPERATION_PROJECT_SETTINGS, OPERATION_REQUEST_CANCEL, OPERATION_REQUEST_OUTCOME,
-        WireCancelReply, WirePermissionAcquireRequest, WirePermissionGrant,
-        WirePermissionReleaseRequest, WirePermissionReleased, WireProjectAgentSelected,
-        WireProjectAgentSelectionRequest, WireProjectAgentSettings, WireProjectSettingsRequest,
-        WireRequestCancelRequest, WireRequestOutcomeRequest, WireRetainedOutcome,
-        WireSubscribeReply, WireSubscriptionResource, WireUnsubscribed,
+        OPERATION_PROJECT_SETTINGS, WireCancelReply, WirePermissionAcquireRequest,
+        WirePermissionGrant, WirePermissionReleaseRequest, WirePermissionReleased,
+        WireProjectAgentSelected, WireProjectAgentSelectionRequest, WireProjectAgentSettings,
+        WireProjectSettingsRequest, WireRetainedOutcome, WireSubscribeReply,
+        WireSubscriptionResource, WireUnsubscribed,
     },
 };
 
@@ -538,22 +537,18 @@ impl ClientControl {
 
     /// Retained outcome of an operation this connection sent earlier.
     pub fn request_outcome(&self, sequence: u64) -> Result<WireRetainedOutcome, RemoteError> {
-        let request = WireRequestOutcomeRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            sequence,
-        };
         self.client
-            .call(OPERATION_REQUEST_OUTCOME, serde_json::to_value(request)?)
+            .requests
+            .retained_outcome(sequence)
+            .map_err(RemoteError::from)
     }
 
     /// Ask the daemon to cancel an operation this connection sent earlier.
     pub fn cancel(&self, sequence: u64) -> Result<WireCancelReply, RemoteError> {
-        let request = WireRequestCancelRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            sequence,
-        };
         self.client
-            .call(OPERATION_REQUEST_CANCEL, serde_json::to_value(request)?)
+            .requests
+            .cancel(sequence)
+            .map_err(RemoteError::from)
     }
 
     /// Stream the registry, terminal-agent and queue-recovery resources.

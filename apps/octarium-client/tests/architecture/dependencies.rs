@@ -150,6 +150,29 @@ fn production_pty_control_wire_exchange_stays_in_client_ipc() {
 }
 
 #[test]
+fn production_backend_and_receipt_exchanges_stay_in_client_ipc() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for path in rust_files(&app).into_iter().filter(|path| {
+        !is_test_module_file(path) && path.file_name().is_none_or(|name| name != "fixtures.rs")
+    }) {
+        for word in tokens(&source(&path)) {
+            assert!(
+                !matches!(
+                    word.as_str(),
+                    "OPERATION_COMMAND"
+                        | "OPERATION_QUERY"
+                        | "OPERATION_VERIFY_VIEWPORT_SOURCE"
+                        | "OPERATION_REQUEST_CANCEL"
+                        | "OPERATION_REQUEST_OUTCOME"
+                ),
+                "{} must use typed client IPC for {word}",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
 fn ipc_does_not_own_app_preference_documents_or_native_runtime() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut paths = rust_files(&root.join("ipc"));

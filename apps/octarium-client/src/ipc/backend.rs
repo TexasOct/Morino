@@ -37,12 +37,10 @@ use octarium_domain::{
 };
 use octarium_sync::PoisonExt;
 use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
     catalog::WireBootstrap,
     ids::WireWorkspaceKey,
     lifecycle::{
-        OPERATION_REQUEST_CANCEL, WireCancelReply, WireCancellation, WireRequestCancelRequest,
-        WireSubscribeResult, WireSubscriptionEventBody, WireSubscriptionResource,
+        WireCancellation, WireSubscribeResult, WireSubscriptionEventBody, WireSubscriptionResource,
     },
 };
 
@@ -1079,15 +1077,11 @@ impl Backend for RemoteBackend {
 
     fn cancel(&self, id: &octarium_api::RequestId) -> Result<Cancellation, BackendError> {
         self.service.validate_request(id)?;
-        let request = WireRequestCancelRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            sequence: id.sequence,
-        };
-        let arguments = serde_json::to_value(request).map_err(encoding_failed)?;
         let reply = self
             .client
-            .call::<WireCancelReply>(OPERATION_REQUEST_CANCEL, arguments)
-            .map_err(remote_failed)?;
+            .requests
+            .cancel(id.sequence)
+            .map_err(|error| remote_failed(error.into()))?;
         Ok(match reply.cancellation {
             WireCancellation::CancelledBeforeExecution => Cancellation::CancelledBeforeExecution,
             WireCancellation::TooLate => Cancellation::TooLate,
@@ -1519,13 +1513,6 @@ fn all_subscription_resources(workspace: &WireWorkspaceKey) -> Vec<WireSubscript
         WireSubscriptionResource::QueueRecoveries,
         WireSubscriptionResource::Workspace(workspace.clone()),
     ]
-}
-
-fn encoding_failed(error: serde_json::Error) -> BackendError {
-    BackendError::new(
-        ErrorCode::InvalidInput,
-        format!("the request could not be encoded: {error}"),
-    )
 }
 
 pub(crate) fn remote_failed(error: RemoteError) -> BackendError {

@@ -9,7 +9,14 @@ use octarium_api::{BackendError, ErrorCode, requests::RequestCounter};
 use octarium_protocol::{
     ErrorBody, OperationName, OperationRequest, OperationResult, Outcome, RequestId, ServerIdentity,
 };
-use octarium_wire::error::{WireBackendError, WireErrorCode};
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    error::{WireBackendError, WireErrorCode},
+    lifecycle::{
+        OPERATION_REQUEST_CANCEL, OPERATION_REQUEST_OUTCOME, WireCancelReply,
+        WireRequestCancelRequest, WireRequestOutcomeRequest, WireRetainedOutcome,
+    },
+};
 
 use crate::{
     control_lane::ControlLane,
@@ -19,6 +26,13 @@ use crate::{
 
 /// Longest a client waits for a single operation result.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(130);
+
+fn outcome_arguments(sequence: u64) -> Result<serde_json::Value, RequestError> {
+    Ok(serde_json::to_value(WireRequestOutcomeRequest {
+        schema: WIRE_SCHEMA_VERSION,
+        sequence,
+    })?)
+}
 
 #[derive(Debug)]
 pub enum RequestError {
@@ -86,6 +100,28 @@ impl Requests {
         let sequence = self.reserve_request()?.sequence;
         let receipt = self.start_call_at(sequence, operation, arguments, None)?;
         std::future::poll_fn(move |cx| receipt.poll_result(self, cx)).await
+    }
+
+    /// Send a cancellation request for an operation on this lane.
+    pub fn cancel(&self, sequence: u64) -> Result<WireCancelReply, RequestError> {
+        let args = serde_json::to_value(WireRequestCancelRequest {
+            schema: WIRE_SCHEMA_VERSION,
+            sequence,
+        })?;
+        self.call(OPERATION_REQUEST_CANCEL, args)
+    }
+
+    /// Inspect the retained outcome on the original lane without replaying the operation.
+    pub fn retained_outcome(&self, sequence: u64) -> Result<WireRetainedOutcome, RequestError> {
+        self.call(OPERATION_REQUEST_OUTCOME, outcome_arguments(sequence)?)
+    }
+
+    pub async fn retained_outcome_async(
+        &self,
+        sequence: u64,
+    ) -> Result<WireRetainedOutcome, RequestError> {
+        self.call_async(OPERATION_REQUEST_OUTCOME, outcome_arguments(sequence)?)
+            .await
     }
 
     /// Reserve an original control identity without sending anything. The

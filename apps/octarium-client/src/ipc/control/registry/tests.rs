@@ -5,7 +5,10 @@ use octarium_api::{Command, CommandResult, ErrorCode, WorkspaceKey};
 use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
     catalog::WireCommandResult,
-    lifecycle::{WireCommandOutcome, WireRetainedOutcome},
+    lifecycle::{
+        OPERATION_REQUEST_OUTCOME, WireCommandOutcome, WireRequestOutcomeRequest,
+        WireRetainedOutcome,
+    },
 };
 
 use super::*;

@@ -1,20 +1,16 @@
 //! Resources tied to one IPC control connection and their shared shutdown order.
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
-use octarium_protocol::{OperationResult, Outcome};
+use octarium_client_ipc::inbound::LaneInbox;
 use octarium_sync::PoisonExt;
 
-use super::{Invalidation, PendingCalls, Reply, SubscriptionFrame, SubscriptionQueue};
+use super::Invalidation;
 use crate::ipc::pty::output::OutputScopes;
 
 #[derive(Default)]
 pub(super) struct ControlLane {
     first_failure: Mutex<Option<Invalidation>>,
-    pub(super) pending_calls: Mutex<PendingCalls>,
-    pub(super) subscriptions: Mutex<HashMap<u64, Arc<SubscriptionQueue>>>,
+    pub(super) inbox: Arc<LaneInbox>,
     pub(super) output_scopes: OutputScopes,
 }
 
@@ -35,24 +31,9 @@ impl ControlLane {
         let failure = self.record_first_failure(failure);
         // Serialize reader and writer teardown. All inboxes must be revoked and
         // pending calls settled before a PTY callback can observe the failure.
-        let mut pending = self.pending_calls.lock_or_recover();
-        let wakes = self.output_scopes.revoke_all_deferred(&failure.detail);
-        for (id, call) in pending.drain() {
-            call.deliver(Reply::Result(OperationResult::new(
-                id,
-                Outcome::unknown(failure.detail.clone()),
-            )));
-        }
-        let queues: Vec<_> = self
-            .subscriptions
-            .lock_or_recover()
-            .drain()
-            .map(|(_, queue)| queue)
-            .collect();
-        for queue in queues {
-            queue.push(SubscriptionFrame::Closed(failure.detail.clone()));
-        }
-        drop(pending);
+        let wakes = self.inbox.close(&failure.detail, || {
+            self.output_scopes.revoke_all_deferred(&failure.detail)
+        });
         for wake in wakes {
             wake();
         }

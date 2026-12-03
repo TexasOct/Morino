@@ -53,11 +53,7 @@ impl RemoteClient {
         };
         let args = serde_json::to_value(WireControl::try_from(&Control::Open(open.clone()))?)?;
         let receiver = Receiver::new(open)?;
-        let queue = Arc::new(SubscriptionQueue::new(id));
-        self.control_lane
-            .subscriptions
-            .lock_or_recover()
-            .insert(id, queue.clone());
+        let queue = self.control_lane.inbox.subscribe(id);
         let stream = RemoteSubscription {
             client: self.clone(),
             id,

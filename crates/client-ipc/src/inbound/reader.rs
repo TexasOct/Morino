@@ -1,12 +1,69 @@
 //! Reader dispatch, stream demultiplexing and lane invalidation.
-use octarium_protocol::Limits;
+use std::{thread, time::Instant};
+
+use octarium_api::ErrorCode;
+use octarium_protocol::{
+    CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, ChunkTarget, FrameKind, HistoryData, Limits,
+    ServerIdentity, deserialize,
+};
+use octarium_transport::{Transport, TransportError};
+use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent};
 
 use super::*;
+use crate::{Connection, ConnectionError, UnixHalf};
+
+/// Why a live daemon connection stopped being usable.
+///
+/// This is deliberately neutral: desktop code can choose to reconnect, show
+/// the reason, or keep an uncertain in-flight result unresolved. The client
+/// never replays a command on its behalf.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InvalidationReason {
+    /// The daemon closed the socket or the operating system reported EOF.
+    EndOfStream,
+    /// The daemon sent bytes this client could not accept.
+    Protocol,
+    /// The daemon epoch changed; the old service identity is no longer valid.
+    StaleEpoch,
+    /// The transport failed for a reason other than an orderly EOF.
+    Transport,
+    /// A workspace observation bridge failed while the transport may be live.
+    ObservationFailed,
+}
+
+impl InvalidationReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::EndOfStream => "end-of-stream",
+            Self::Protocol => "protocol",
+            Self::StaleEpoch => "stale-epoch",
+            Self::Transport => "transport",
+            Self::ObservationFailed => "observation-failed",
+        }
+    }
+}
+
+/// A surfaced invalidation with the reason and the daemon's detail text.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Invalidation {
+    pub reason: InvalidationReason,
+    /// Typed API cause when an observation or operation supplied one. Detail
+    /// remains presentation-only and must never be parsed or durably logged.
+    pub error_code: Option<ErrorCode>,
+    pub detail: String,
+}
+
+/// Lane owner hooks. Failure is reported before shutting down its transport.
+pub trait ReadObserver: Send + Sync + 'static {
+    fn received(&self, now: Instant);
+    fn pong(&self, bytes: &[u8], now: Instant);
+    fn failed(&self, failure: Invalidation);
+}
 
 #[cfg(test)]
 mod tests;
 
-fn deliver_result(result: OperationResult, pending: &Mutex<PendingCalls>) {
+pub(super) fn deliver_result(result: OperationResult, pending: &Mutex<PendingCalls>) {
     if let Some(call) = pending.lock_or_recover().remove(&result.id) {
         call.deliver(Reply::Result(result));
     }
@@ -98,22 +155,39 @@ fn malformed_payload(kind: FrameKind) -> Invalidation {
     }
 }
 
-pub(super) struct ReaderState {
-    pub control_lane: Arc<ControlLane>,
-    pub server: ServerIdentity,
-    pub heartbeat: Arc<Mutex<heartbeat::Heartbeat>>,
-    pub cancel: Arc<Mutex<Box<dyn Transport>>>,
+struct ReaderState {
+    inbox: Arc<LaneInbox>,
+    server: ServerIdentity,
+    observer: Arc<dyn ReadObserver>,
+    cancel: Arc<Mutex<Box<dyn Transport>>>,
 }
 
 // Chunk assembly bounds partial objects while decoding directly on the reader.
 const READ_POLL: Duration = Duration::from_millis(200);
 
-pub(super) fn spawn_reader(connection: Connection, state: ReaderState) -> Result<(), RemoteError> {
+#[derive(Debug)]
+pub enum ReaderStartError {
+    Transport(TransportError),
+    Thread(std::io::Error),
+}
+
+pub fn spawn_reader(
+    connection: Connection,
+    inbox: Arc<LaneInbox>,
+    observer: Arc<dyn ReadObserver>,
+    cancel: Arc<Mutex<Box<dyn Transport>>>,
+) -> Result<(), ReaderStartError> {
+    let state = ReaderState {
+        server: connection.session().server.clone(),
+        inbox,
+        observer,
+        cancel,
+    };
     if connection.has_unix_fd() {
         let limits = *connection.limits();
         let reader = connection
             .into_unix_reader()
-            .map_err(TransportError::from)?;
+            .map_err(|error| ReaderStartError::Transport(error.into()))?;
         crate::async_runtime::io_runtime().spawn(read_unix(reader, limits, state));
         return Ok(());
     }
@@ -122,17 +196,17 @@ pub(super) fn spawn_reader(connection: Connection, state: ReaderState) -> Result
         .name("octarium-client-reader".to_owned())
         .spawn(move || reader_loop(connection, state))
         .map(|_| ())
-        .map_err(|error| RemoteError::Closed(format!("starting the reader failed: {error}")))
+        .map_err(ReaderStartError::Thread)
 }
 
-pub(super) fn reader_loop(mut connection: Connection, state: ReaderState) {
+fn reader_loop(mut connection: Connection, state: ReaderState) {
     let limits = *connection.limits();
     let failure = decode_frames(&mut connection, &limits, &state);
-    state.control_lane.invalidate(failure);
+    state.observer.failed(failure);
     let _ = state.cancel.lock_or_recover().shutdown();
 }
 
-async fn read_unix(mut reader: octarium_client_ipc::UnixHalf, limits: Limits, state: ReaderState) {
+async fn read_unix(mut reader: UnixHalf, limits: Limits, state: ReaderState) {
     let mut chunks = ChunkAssembler::for_connection(32, CHUNK_REASSEMBLY_TIMEOUT, &limits);
     let failure = loop {
         let received = tokio::time::timeout(READ_POLL, reader.receive()).await;
@@ -165,7 +239,7 @@ async fn read_unix(mut reader: octarium_client_ipc::UnixHalf, limits: Limits, st
             }
         }
     };
-    state.control_lane.invalidate(failure);
+    state.observer.failed(failure);
     let _ = state.cancel.lock_or_recover().shutdown();
 }
 
@@ -174,8 +248,8 @@ fn expire_chunks(chunks: &mut ChunkAssembler, now: Instant, state: &ReaderState)
         fail_chunked_target(
             &target,
             "chunked object exceeded its reassembly deadline".to_owned(),
-            &state.control_lane.pending_calls,
-            &state.control_lane.subscriptions,
+            &state.inbox.pending_calls,
+            &state.inbox.subscriptions,
         );
     }
 }
@@ -218,16 +292,16 @@ fn dispatch_frame(
     chunks: &mut ChunkAssembler,
     now: Instant,
 ) -> Result<(), Invalidation> {
-    let pending = &state.control_lane.pending_calls;
-    let subscriptions = &state.control_lane.subscriptions;
-    let heartbeat = &state.heartbeat;
+    let pending = &state.inbox.pending_calls;
+    let subscriptions = &state.inbox.subscriptions;
+    let observer = &state.observer;
     match kind {
         FrameKind::Result => match deserialize::<OperationResult>(payload) {
             Ok(result) => {
                 // A terminal result supersedes any partially assembled chunked
                 // result, including the daemon's targeted backpressure abort.
                 chunks.discard_target(&ChunkTarget::Result(result.id.clone()));
-                heartbeat.lock_or_recover().received(Instant::now());
+                observer.received(Instant::now());
                 deliver_result(result, pending);
             }
             Err(_) => return Err(malformed_payload(FrameKind::Result)),
@@ -236,7 +310,7 @@ fn dispatch_frame(
             if receive_history(payload, &state.server, pending).is_none() {
                 return Err(malformed_payload(FrameKind::HistoryData));
             }
-            heartbeat.lock_or_recover().received(Instant::now());
+            observer.received(Instant::now());
         }
         FrameKind::Chunk => match octarium_protocol::decode_chunk(payload, limits) {
             Ok(frame) => {
@@ -246,7 +320,7 @@ fn dispatch_frame(
                         ChunkTarget::Result(_) => match deserialize::<OperationResult>(&done.bytes)
                         {
                             Ok(result) => {
-                                heartbeat.lock_or_recover().received(Instant::now());
+                                observer.received(Instant::now());
                                 deliver_result(result, pending);
                             }
                             Err(error) => fail_chunked_target(
@@ -262,7 +336,7 @@ fn dispatch_frame(
                         ChunkTarget::Event(_) => {
                             match deserialize::<WireSubscriptionEvent>(&done.bytes) {
                                 Ok(event) => {
-                                    heartbeat.lock_or_recover().received(Instant::now());
+                                    observer.received(Instant::now());
                                     deliver_event(event, subscriptions);
                                 }
                                 Err(error) => fail_chunked_target(
@@ -275,7 +349,7 @@ fn dispatch_frame(
                         }
                     },
                     Ok(None) => {
-                        heartbeat.lock_or_recover().received(Instant::now());
+                        observer.received(Instant::now());
                     }
                     Err(error) => fail_chunked_target(
                         &target,
@@ -289,7 +363,7 @@ fn dispatch_frame(
         },
         FrameKind::Event => match deserialize::<WireSubscriptionEvent>(payload) {
             Ok(event) => {
-                heartbeat.lock_or_recover().received(Instant::now());
+                observer.received(Instant::now());
                 deliver_event(event, subscriptions);
             }
             Err(_) => return Err(malformed_payload(FrameKind::Event)),
@@ -297,7 +371,7 @@ fn dispatch_frame(
         FrameKind::Resync => match deserialize::<WireResync>(payload) {
             Ok(resync) => {
                 chunks.discard_target(&ChunkTarget::Event(resync.subscription));
-                heartbeat.lock_or_recover().received(Instant::now());
+                observer.received(Instant::now());
                 if let Some(queue) = subscriptions.lock_or_recover().get(&resync.subscription) {
                     queue.push(SubscriptionFrame::Resync(resync));
                 }
@@ -305,7 +379,7 @@ fn dispatch_frame(
             Err(_) => return Err(malformed_payload(FrameKind::Resync)),
         },
         FrameKind::Pong => {
-            heartbeat.lock_or_recover().pong(payload, Instant::now());
+            observer.pong(payload, Instant::now());
         }
         FrameKind::Snapshot => {
             // Subscription snapshots arrive inside the subscribe reply.

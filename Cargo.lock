@@ -5169,6 +5169,7 @@ version = "0.1.0"
 dependencies = [
  "octarium-api",
  "octarium-protocol",
+ "octarium-sync",
  "octarium-transport",
  "octarium-wire",
  "serde",

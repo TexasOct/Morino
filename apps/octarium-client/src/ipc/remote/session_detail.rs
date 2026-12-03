@@ -86,15 +86,7 @@ impl SessionDetail {
         };
         let args = serde_json::to_value(WireControl::try_from(&Control::Open(open.clone()))?)?;
         let receiver = Receiver::new(open)?;
-        let queue = Arc::new(SubscriptionQueue::new(id));
-        if let Some(waker) = waker {
-            queue.register_waker(waker);
-        }
-        client
-            .control_lane
-            .subscriptions
-            .lock_or_recover()
-            .insert(id, queue.clone());
+        let queue = client.control_lane.inbox.subscribe_with_waker(id, waker);
         let stream = RemoteSubscription {
             client: client.clone(),
             id,

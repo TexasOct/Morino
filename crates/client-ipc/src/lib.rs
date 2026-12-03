@@ -3,6 +3,7 @@
 pub mod async_runtime;
 mod framed_connection;
 mod handshake;
+pub mod inbound;
 mod unix;
 
 pub use framed_connection::{Connection, ConnectionError};

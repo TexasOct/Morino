@@ -8,6 +8,8 @@ and decides which backend to connect to and whether to start a managed daemon.
 - `framed_connection.rs` handles framed requests and raw reads.
 - `async_runtime.rs` and `unix.rs` provide shared task and socket I/O mechanisms.
 
-The app still owns multiplexed dispatch and typed resource adapters.
+`inbound.rs` owns request matching, chunk and history reassembly, and bounded
+subscription delivery. The app still owns writes, heartbeat scheduling, typed
+resource adapters, and the ordering of output-stream cleanup relative to replies.
 
 Run `cargo nextest run -p octarium-client-ipc --lib --locked --offline`.

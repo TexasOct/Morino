@@ -107,6 +107,7 @@ fn client_ipc_depends_only_on_daemon_contracts_and_io() {
     let allowed = [
         "octarium-api",
         "octarium-protocol",
+        "octarium-sync",
         "octarium-transport",
         "octarium-wire",
         "serde",
@@ -129,7 +130,6 @@ fn business_ipc_and_protocol_drivers_do_not_construct_native_carriers() {
         "control.rs",
         "connect.rs",
         "remote.rs",
-        "remote/reader.rs",
         "pty/output.rs",
         "pty/output/input.rs",
     ] {

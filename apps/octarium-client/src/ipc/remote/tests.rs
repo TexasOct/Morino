@@ -1,4 +1,5 @@
-use octarium_protocol::ChunkFrame;
+use octarium_protocol::{ChunkFrame, deserialize};
+use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent};
 
 use super::*;
 
@@ -301,21 +302,12 @@ fn assert_write_failure_is_terminal(wait: bool) {
     };
     let client = test_client_with_cancel(failure.clone(), failure);
     let other = RequestId::new("capture", octarium_protocol::Epoch(1), 500);
-    let (sender, receiver) = mpsc::channel();
-    client.control_lane.pending_calls.lock_or_recover().insert(
-        other,
-        PendingCall {
-            registration: Arc::default(),
-            sender,
-            history: None,
-        },
-    );
-    let subscription = Arc::new(SubscriptionQueue::new(1));
-    client
+    let receiver = client
         .control_lane
-        .subscriptions
-        .lock_or_recover()
-        .insert(1, subscription.clone());
+        .inbox
+        .register(other, None, false)
+        .unwrap();
+    let subscription = client.control_lane.inbox.subscribe(1);
     let result = if wait {
         client
             .call_value(
@@ -342,7 +334,7 @@ fn assert_write_failure_is_terminal(wait: bool) {
     );
     assert!(shutdowns.load(Ordering::Relaxed) > 0);
     assert!(matches!(
-        receiver.recv_timeout(Duration::from_millis(100)).unwrap(),
+        receiver.wait(Duration::from_millis(100)).unwrap(),
         Reply::Result(OperationResult {
             outcome: Outcome::Unknown { .. },
             ..
@@ -352,13 +344,10 @@ fn assert_write_failure_is_terminal(wait: bool) {
         subscription.pop(),
         Some(SubscriptionFrame::Closed(_))
     ));
-    assert!(
-        client
-            .control_lane
-            .pending_calls
-            .lock_or_recover()
-            .is_empty()
-    );
+    assert!(matches!(
+        receiver.try_recv(),
+        Err(mpsc::TryRecvError::Disconnected)
+    ));
     assert!(matches!(
         client.send_without_wait(
             octarium_wire::catalog::OPERATION_QUERY,
@@ -407,15 +396,11 @@ fn terminal_output_wakes_see_all_inboxes_revoked_and_original_outcomes_settled()
         OutputFixture::new(&scopes[1]),
     ];
     let original = RequestId::new("capture", octarium_protocol::Epoch(1), 99);
-    let (sender, receiver) = mpsc::channel();
-    client.control_lane.pending_calls.lock_or_recover().insert(
-        original,
-        PendingCall {
-            registration: Arc::default(),
-            sender,
-            history: None,
-        },
-    );
+    let receiver = client
+        .control_lane
+        .inbox
+        .register(original, None, false)
+        .unwrap();
     let receiver = Arc::new(Mutex::new(receiver));
     let wakes = Arc::new(AtomicU64::new(0));
     for fixture in &fixtures {
@@ -451,34 +436,6 @@ fn unknown_wire_error_codes_are_protocol_incompatibility() {
     let error = operation_error(ErrorBody::new("future_error", "new daemon"));
     assert_eq!(error.code, ErrorCode::SynchronizationFailed);
     assert!(error.detail.contains("future_error"));
-}
-
-#[test]
-fn connection_failures_classify_into_typed_invalidation_reasons() {
-    use octarium_protocol::CodecError;
-
-    assert_eq!(
-        invalidation_reason(&ConnectionError::Transport(TransportError::Closed)),
-        InvalidationReason::EndOfStream
-    );
-    assert_eq!(
-        invalidation_reason(&ConnectionError::Protocol(CodecError::ShortHeader {
-            received: 0
-        })),
-        InvalidationReason::Protocol
-    );
-    assert_eq!(
-        invalidation_reason(&ConnectionError::UnexpectedFrame {
-            expected: FrameKind::Result,
-            received: FrameKind::Event,
-        }),
-        InvalidationReason::Protocol
-    );
-    assert_eq!(
-        invalidation_reason(&ConnectionError::Transport(TransportError::Backpressure)),
-        InvalidationReason::Transport
-    );
-    assert_eq!(InvalidationReason::StaleEpoch.as_str(), "stale-epoch");
 }
 
 #[test]
@@ -518,28 +475,23 @@ fn a_stale_epoch_refusal_cancels_the_native_lane_without_waiting_for_eof() {
         )
     });
     let until = Instant::now() + Duration::from_secs(1);
-    let (id, reply) = loop {
-        if let Some(pending) = client
-            .control_lane
-            .pending_calls
-            .lock()
-            .unwrap()
-            .iter()
-            .next()
-        {
-            break (pending.0.clone(), pending.1.sender.clone());
+    let id = loop {
+        if let Some(frame) = frames.lock().unwrap().first() {
+            let (_, bytes) =
+                octarium_protocol::decode_payload(frame, &client.session.limits).unwrap();
+            break octarium_protocol::deserialize::<OperationRequest>(bytes)
+                .unwrap()
+                .id;
         }
-        assert!(Instant::now() < until, "request was not admitted");
+        assert!(Instant::now() < until, "request was not written");
         thread::sleep(Duration::from_millis(1));
     };
-    reply
-        .send(Reply::Result(OperationResult {
-            id,
-            outcome: Outcome::Failed {
-                error: ErrorBody::new("stale_epoch", "restarted"),
-            },
-        }))
-        .unwrap();
+    client.control_lane.inbox.deliver_result(OperationResult {
+        id,
+        outcome: Outcome::Failed {
+            error: ErrorBody::new("stale_epoch", "restarted"),
+        },
+    });
     assert!(matches!(
         request.join().unwrap(),
         Err(RemoteError::Closed(_))

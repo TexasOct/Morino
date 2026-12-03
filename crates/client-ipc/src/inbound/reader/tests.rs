@@ -1,5 +1,5 @@
 use super::*;
-use octarium_client_ipc::hello;
+use crate::hello;
 
 #[test]
 fn history_fragments_require_a_contiguous_matching_reply() {
@@ -44,10 +44,11 @@ fn history_fragments_require_a_contiguous_matching_reply() {
 fn malformed_control_payloads_fail_closed_before_followup_eof() {
     use std::os::unix::net::UnixStream;
 
-    use octarium_protocol::{Epoch, Limits, WireSchemaRange, encode_payload};
+    use octarium_protocol::{ChannelId, Epoch, Limits, WireSchemaRange, encode_payload};
     use octarium_transport::{
         DuplexTransport, FrameLane, UnixTransport, accept_with, connect_with,
     };
+    use octarium_wire::WIRE_SCHEMA_VERSION;
 
     for kind in [
         FrameKind::Result,
@@ -81,38 +82,42 @@ fn malformed_control_payloads_fail_closed_before_followup_eof() {
         let FrameLane { reader, cancel, .. } = lane;
         let server_identity = session.server.clone();
         let connection = Connection::from_parts(reader, session);
-        let control_lane = Arc::new(ControlLane::default());
-        let (sender, receiver) = mpsc::channel();
-        control_lane.pending_calls.lock_or_recover().insert(
-            RequestId::new("malformed-test", Epoch(1), 1),
-            PendingCall {
-                sender,
-                registration: Arc::default(),
-                history: None,
-            },
-        );
-        let queue = Arc::new(SubscriptionQueue::new(1));
-        control_lane
-            .subscriptions
-            .lock_or_recover()
-            .insert(1, queue.clone());
+        #[derive(Default)]
+        struct Observer {
+            inbox: Arc<LaneInbox>,
+            failure: Mutex<Option<Invalidation>>,
+        }
+        impl ReadObserver for Observer {
+            fn received(&self, _: Instant) {}
+            fn pong(&self, _: &[u8], _: Instant) {}
+            fn failed(&self, failure: Invalidation) {
+                self.inbox.close(&failure.detail, || ());
+                *self.failure.lock_or_recover() = Some(failure);
+            }
+        }
+        let observer = Arc::new(Observer::default());
+        let inbox = observer.inbox.clone();
+        let receiver = inbox
+            .register(RequestId::new("malformed-test", Epoch(1), 1), None, false)
+            .unwrap();
+        let queue = inbox.subscribe(1);
         reader_loop(
             connection,
             ReaderState {
-                control_lane: control_lane.clone(),
+                inbox,
                 server: server_identity,
-                heartbeat: Arc::new(Mutex::new(heartbeat::Heartbeat::new(Instant::now()))),
+                observer: observer.clone(),
                 cancel: Arc::new(Mutex::new(cancel)),
             },
         );
         server.join().unwrap();
         assert_eq!(
-            control_lane.first_failure().unwrap().reason,
+            observer.failure.lock_or_recover().as_ref().unwrap().reason,
             InvalidationReason::Protocol,
             "{kind:?}"
         );
         assert!(matches!(
-            receiver.recv_timeout(Duration::from_millis(100)).unwrap(),
+            receiver.wait(Duration::from_millis(100)).unwrap(),
             Reply::Result(OperationResult {
                 outcome: Outcome::Unknown { .. },
                 ..
@@ -120,4 +125,32 @@ fn malformed_control_payloads_fail_closed_before_followup_eof() {
         ));
         assert!(matches!(queue.pop(), Some(SubscriptionFrame::Closed(_))));
     }
+}
+
+#[test]
+fn connection_failures_classify_into_typed_invalidation_reasons() {
+    use octarium_protocol::CodecError;
+
+    assert_eq!(
+        invalidation_reason(&ConnectionError::Transport(TransportError::Closed)),
+        InvalidationReason::EndOfStream
+    );
+    assert_eq!(
+        invalidation_reason(&ConnectionError::Protocol(CodecError::ShortHeader {
+            received: 0
+        })),
+        InvalidationReason::Protocol
+    );
+    assert_eq!(
+        invalidation_reason(&ConnectionError::UnexpectedFrame {
+            expected: FrameKind::Result,
+            received: FrameKind::Event,
+        }),
+        InvalidationReason::Protocol
+    );
+    assert_eq!(
+        invalidation_reason(&ConnectionError::Transport(TransportError::Backpressure)),
+        InvalidationReason::Transport
+    );
+    assert_eq!(InvalidationReason::StaleEpoch.as_str(), "stale-epoch");
 }

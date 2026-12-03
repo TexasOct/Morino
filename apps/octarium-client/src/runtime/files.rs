@@ -86,7 +86,35 @@ impl Connection {
             .map_err(|_| "Git command mailbox busy or unavailable".into())
     }
 
+    #[cfg(test)]
+    pub(crate) fn files_lease(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> Option<std::sync::Weak<RemoteWorkspace>> {
+        self.workspace_lanes
+            .try_live(workspace)
+            .map(|lease| Arc::downgrade(&lease))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_files_refresh_attempts(&self) -> Vec<FilesIntent> {
+        self.file_creates
+            .refresh_attempts
+            .lock()
+            .unwrap()
+            .replace(Vec::new())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn files(&self, intent: FilesIntent) -> Result<(), String> {
+        #[cfg(test)]
+        if matches!(
+            intent.action,
+            octarium_ui_files::browser::FilesAction::Refresh
+        ) && let Some(attempts) = self.file_creates.refresh_attempts.lock().unwrap().as_mut()
+        {
+            attempts.push(intent.clone());
+        }
         if self.stop.load(Ordering::Acquire)
             || self.request.load(Ordering::Acquire) != intent.scope.request
         {

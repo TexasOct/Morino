@@ -163,6 +163,8 @@ impl Ticket {
 struct Inner {
     active: Mutex<HashSet<BackendId>>,
     preparations: Mutex<Option<Pool>>,
+    #[cfg(test)]
+    execute_reply: Mutex<Option<ExecuteReplyProbe>>,
 }
 /// At most eight running jobs, one per backend. No hidden queue or retry.
 #[derive(Clone)]
@@ -172,7 +174,21 @@ impl Coordinator {
         Self(Arc::new(Inner {
             active: Mutex::default(),
             preparations: Mutex::new(None),
+            #[cfg(test)]
+            execute_reply: Mutex::new(None),
         }))
+    }
+
+    #[cfg(test)]
+    pub(super) fn probe_execute_reply(&self, probe: ExecuteReplyProbe) {
+        assert!(
+            self.0
+                .execute_reply
+                .lock()
+                .unwrap()
+                .replace(probe)
+                .is_none()
+        );
     }
 
     /// The exact acquired workspace stays alive through capture, Execute and
@@ -233,7 +249,15 @@ impl Coordinator {
             admission.check()?;
             let (prepared, _workspace) = prepare()?;
             admission.check()?;
-            execute_prepared(ticket, &backend, &admission, prepared, || Ok(()))
+            execute_prepared(
+                ticket,
+                &backend,
+                &admission,
+                prepared,
+                || Ok(()),
+                #[cfg(test)]
+                None,
+            )
         })
     }
 
@@ -298,6 +322,9 @@ impl Drop for Completion {
         }
     }
 }
+#[cfg(test)]
+pub(super) type ExecuteReplyProbe = Box<dyn FnOnce(&FileCreateObservation) + Send>;
+
 /// Both creation entry points consume the prepared grant on this single path.
 fn execute_prepared(
     ticket: &Ticket,
@@ -305,6 +332,7 @@ fn execute_prepared(
     admission: &Admission,
     prepared: PreparedFileCreate,
     before_admit: impl FnOnce() -> Result<(), BackendError>,
+    #[cfg(test)] probe: Option<ExecuteReplyProbe>,
 ) -> Result<(), BackendError> {
     let intent = prepared.original().intent().clone();
     if &intent.key.backend != backend {
@@ -316,7 +344,12 @@ fn execute_prepared(
     before_admit()?;
     admission.admit()?;
     ticket.remember(intent);
-    ticket.received(observation(prepared.execute()));
+    let observation = observation(prepared.execute());
+    #[cfg(test)]
+    if let Some(probe) = probe {
+        probe(&observation);
+    }
+    ticket.received(observation);
     Ok(())
 }
 
@@ -755,12 +788,16 @@ impl Job {
                 state.progress.error = None;
                 state.progress.execution = Some(execution.clone());
             }
+            #[cfg(test)]
+            let probe = self.coordinator.0.execute_reply.lock().unwrap().take();
             let result = execute_prepared(
                 &execution,
                 &self.expected.backend,
                 &self.ticket.0.admission,
                 prepared,
                 || check_deadline(deadline),
+                #[cfg(test)]
+                probe,
             );
             drop(permit);
             execution.complete(result.as_ref().err().cloned());

@@ -21,6 +21,8 @@ pub(in crate::runtime) struct Owner {
     // Only atomics live here. Never hold this gate over IO, thread spawning,
     // workspace destruction or the action-slot lock.
     waiting: Arc<Mutex<Vec<Admission>>>,
+    #[cfg(test)]
+    pub(super) refresh_attempts: Arc<Mutex<Option<Vec<FilesIntent>>>>,
 }
 
 impl Owner {
@@ -29,6 +31,8 @@ impl Owner {
             coordinator: Coordinator::new(),
             fence: AdmissionFence::default(),
             waiting: Arc::default(),
+            #[cfg(test)]
+            refresh_attempts: Arc::default(),
         }
     }
 
@@ -135,6 +139,19 @@ impl Drop for Queued {
             *ticket.0.lock_or_recover() =
                 State::Refused(refused("The connection closed before file-create dispatch"));
         }
+    }
+}
+
+#[cfg(test)]
+impl Connection {
+    /// Delay the real authenticated Execute result at the UI-facing ticket boundary.
+    pub(crate) fn probe_file_create_reply(
+        &self,
+        probe: impl FnOnce(&octarium_api::files::operations::FileCreateObservation) + Send + 'static,
+    ) {
+        self.file_creates
+            .coordinator
+            .probe_execute_reply(Box::new(probe));
     }
 }
 

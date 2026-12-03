@@ -4,7 +4,9 @@ use std::{cell::RefCell, rc::Rc};
 
 pub(in crate::nsh) use inspector::workspace_inspector_for_handoff;
 #[cfg(test)]
-pub(in crate::nsh) use inspector::{opening_inspector_space, workspace_inspector};
+pub(in crate::nsh) use inspector::{
+    opening_inspector_space, register_files_for_test, workspace_inspector,
+};
 use nsh_core::prelude::*;
 use octarium_ui_theme::style::{ModernStyled, dimension, space, typography};
 

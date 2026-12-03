@@ -1,6 +1,7 @@
 //! Mounted public toolbar and shared form over authenticated captured-lane IPC; native paint, focus
 //! and IME remain separate gates.
 mod lifecycle;
+mod navigation;
 mod receipts;
 mod refresh;
 

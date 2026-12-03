@@ -4,7 +4,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::ServiceId;
+use octarium_api::{
+    ServiceId, WorkspaceKey,
+    workspace::{BrowserLinksAction, SharedBrowserLink},
+};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
@@ -17,6 +20,41 @@ use octarium_wire::{
 };
 
 use crate::request::{RequestError, Requests};
+
+pub async fn browser_links(
+    requests: &Requests,
+    workspace: &WorkspaceKey,
+    action: BrowserLinksAction,
+) -> Result<Vec<SharedBrowserLink>, RequestError> {
+    use octarium_wire::workspace::browser_links::{
+        BrowserLinksAction as WireAction, BrowserLinksRequest, OPERATION,
+    };
+
+    let action = match action {
+        BrowserLinksAction::List => WireAction::List,
+        BrowserLinksAction::Share {
+            id,
+            url,
+            expected_revision,
+        } => WireAction::Share {
+            id,
+            url,
+            expected_revision,
+        },
+        BrowserLinksAction::Remove {
+            id,
+            expected_revision,
+        } => WireAction::Remove {
+            id,
+            expected_revision,
+        },
+    };
+    let args = serde_json::to_value(BrowserLinksRequest {
+        workspace: workspace.into(),
+        action,
+    })?;
+    requests.call_async(OPERATION, args).await
+}
 
 pub fn resolve(
     requests: &Requests,

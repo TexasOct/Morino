@@ -935,7 +935,7 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
     let links = crate::async_runtime::block_on(async {
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            lane.browser_links(octarium_wire::workspace::browser_links::BrowserLinksAction::List),
+            lane.browser_links(octarium_api::workspace::BrowserLinksAction::List),
         )
         .await
         .expect("workspace links reply")

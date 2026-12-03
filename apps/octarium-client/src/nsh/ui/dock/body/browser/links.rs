@@ -2,6 +2,7 @@
 use std::time::Duration;
 
 use nsh_core::{keymap::When, prelude::*};
+use octarium_api::workspace::BrowserLinksAction as Action;
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink};
 use octarium_i18n::message::{MessageId as M, UiText};
@@ -10,7 +11,6 @@ use octarium_ui_theme::{
     design::FeedbackLevel,
     style::{self, ColorRole, dimension, space},
 };
-use octarium_wire::workspace::browser_links::BrowserLinksAction as Action;
 
 use crate::nsh::{
     ui::notifications::Notifications,

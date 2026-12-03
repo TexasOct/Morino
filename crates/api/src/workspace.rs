@@ -3,3 +3,20 @@
 //! Neither side implies a daemon resource by itself.
 pub mod drafts;
 pub mod provisioning;
+
+pub use octarium_domain::workspace::SharedBrowserLink;
+use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
+
+/// List or edit explicitly shared links in the currently acquired workspace.
+pub enum BrowserLinksAction {
+    List,
+    Share {
+        id: BrowserTabId,
+        url: BrowserUrl,
+        expected_revision: Option<u64>,
+    },
+    Remove {
+        id: BrowserTabId,
+        expected_revision: u64,
+    },
+}

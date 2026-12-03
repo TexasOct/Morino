@@ -9,8 +9,8 @@ struct Daemon(Option<LocalDaemon>);
 
 #[test]
 fn unix_daemon_browser_links_sync_and_survive_restart() {
+    use octarium_api::workspace::BrowserLinksAction as Action;
     use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
-    use octarium_wire::workspace::browser_links::BrowserLinksAction as Action;
 
     let dir = tempfile::Builder::new()
         .prefix("browser-")

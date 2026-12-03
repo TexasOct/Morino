@@ -2,25 +2,20 @@
 //! this owner only confirms the already-captured lexical parent, never a replacement path.
 pub(super) mod receipts;
 
-use octarium_api::{
-    BackendError, ErrorCode,
-    files::operations::{FileCreateObservation, FileOperationAuthority, FileOperationStatus},
-};
+use octarium_api::{BackendError, ErrorCode, files::operations::FileOperationAuthority};
 use octarium_ui_files::{
     TreeProjectionKey,
     browser::FilesScope,
+    create_receipts::{CreateReceipts, Progress, ReceiptFields},
     view::{
         files::{CreateTarget, FileCreateKind, form::CreateFields},
-        new_file::{NewFilePhase, RefreshCreatedDirectory, can_edit},
+        new_file::{NewFilePhase, can_edit},
     },
 };
 use octarium_ui_theme::style::ColorRole;
 
 use super::super::*;
-use crate::runtime::files::create::{
-    Capture, RootTicket,
-    coordinator::{PreparationPhase, Progress},
-};
+use crate::runtime::files::create::{Capture, RootTicket, coordinator::PreparationPhase};
 
 #[derive(Clone, PartialEq, Eq, Default)]
 pub(crate) struct Report {
@@ -34,8 +29,7 @@ pub(crate) struct Report {
 pub(in crate::nsh::window) struct Fields {
     form: CreateFields,
     report: Signal<Report>,
-    receipts: Signal<receipts::Receipts>,
-    query: receipts::Query,
+    receipt_fields: ReceiptFields,
     /// Cleanup must not read signals after their reactive owner is disposed.
     custody: Rc<std::cell::RefCell<Option<RootTicket>>>,
 }
@@ -51,8 +45,7 @@ impl Fields {
         Self {
             form: CreateFields::default(),
             report: signal(Report::default()),
-            receipts: signal(receipts::Receipts::default()),
-            query: Rc::new(std::cell::RefCell::new(None)),
+            receipt_fields: ReceiptFields::default(),
             custody,
         }
     }
@@ -66,15 +59,12 @@ impl Fields {
     ) -> Naming {
         self.form.reset();
         self.report.set(Report::default());
-        self.receipts.set(receipts::Receipts::default());
-        self.query.borrow_mut().take();
         *self.custody.borrow_mut() = Some(ticket.clone());
         Naming {
             token: Rc::new(()),
-            refresh: Rc::new(RefreshCreatedDirectory::new(
-                capture.scope.clone(),
-                parent_key.clone(),
-            )),
+            receipts: self
+                .receipt_fields
+                .start(capture.scope.clone(), parent_key.clone()),
             capture,
             target,
             parent_key,
@@ -87,8 +77,6 @@ impl Fields {
             visible: self.form.visible,
             form: self.form,
             report: self.report,
-            receipts: self.receipts,
-            query: self.query.clone(),
         }
     }
 }
@@ -98,15 +86,13 @@ pub(crate) struct Naming {
     capture: Capture,
     target: CreateTarget,
     parent_key: TreeProjectionKey,
-    refresh: Rc<RefreshCreatedDirectory>,
     restore_focus: Rc<dyn Fn()>,
     ticket: RootTicket,
     pub(crate) value: Signal<String>,
     pub(crate) composing: Signal<bool>,
     pub(crate) visible: Signal<bool>,
     pub(crate) report: Signal<Report>,
-    receipts: Signal<receipts::Receipts>,
-    query: receipts::Query,
+    receipts: CreateReceipts,
     form: CreateFields,
 }
 impl Naming {
@@ -149,18 +135,20 @@ impl Naming {
     }
     pub(crate) fn status(&self, copy: ShellCopy) -> (String, ColorRole) {
         self.report.with(|report| {
-            self.receipt_status(copy, report).unwrap_or_else(|| {
-                let phase = match report.phase {
-                    Some(PreparationPhase::Ready) => NewFilePhase::Ready,
-                    Some(PreparationPhase::Confirming | PreparationPhase::Executing) => {
-                        NewFilePhase::Pending
-                    }
-                    Some(PreparationPhase::Finished) => NewFilePhase::Finished,
-                    Some(PreparationPhase::Capturing) | None => NewFilePhase::Capturing,
-                };
-                self.value
-                    .with(|name| phase.status(copy, name, report.error.as_ref()))
-            })
+            self.receipts
+                .status(copy, report.execution.as_ref())
+                .unwrap_or_else(|| {
+                    let phase = match report.phase {
+                        Some(PreparationPhase::Ready) => NewFilePhase::Ready,
+                        Some(PreparationPhase::Confirming | PreparationPhase::Executing) => {
+                            NewFilePhase::Pending
+                        }
+                        Some(PreparationPhase::Finished) => NewFilePhase::Finished,
+                        Some(PreparationPhase::Capturing) | None => NewFilePhase::Capturing,
+                    };
+                    self.value
+                        .with(|name| phase.status(copy, name, report.error.as_ref()))
+                })
         })
     }
 }
@@ -231,7 +219,7 @@ impl ViewState {
             || self.naming.with(|n| n.is_some())
             || self
                 .file_naming
-                .with(|f| f.as_ref().is_some_and(|f| !f.completed()))
+                .with(|f| f.as_ref().is_some_and(|f| !f.receipts.completed()))
             || !self.file_target_current(&capture, &target)
         {
             return Err(BackendError::new(
@@ -356,7 +344,7 @@ impl ViewState {
         };
         // An original may still be inspected after navigation. An unsent stale
         // preparation may not reappear over a different foreground target.
-        let has_original = file.has_original();
+        let has_original = file.receipts.has_original();
         if !has_original && !self.file_target_current(&file.capture, &file.target) {
             return false;
         }
@@ -413,9 +401,10 @@ impl ViewState {
                 Some(PreparationPhase::Ready | PreparationPhase::Finished)
             ),
         );
-        file.poll_receipts(next.execution.as_ref());
-        file.refresh.after_completion(
-            file.completed(),
+        let previous = file.report.with_untracked(|r| r.execution.clone());
+        file.receipts.poll(
+            next.execution.as_ref(),
+            previous.as_ref(),
             |scope| {
                 self.model.with_untracked(|m| {
                     m.connected
@@ -432,7 +421,7 @@ impl ViewState {
         );
         let release_unsent = !file.visible.get_untracked()
             && next.phase == Some(PreparationPhase::Finished)
-            && !file.has_original();
+            && !file.receipts.has_original();
         if file.report.get_untracked() != next {
             file.report.set(next);
         }

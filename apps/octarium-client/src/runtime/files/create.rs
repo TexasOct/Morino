@@ -376,12 +376,7 @@ enum RecoveryState {
     Inspecting(coordinator::Ticket),
     Refused(BackendError),
 }
-#[derive(Clone, Debug)]
-pub(crate) enum RecoveryProgress {
-    Queued,
-    Inspecting(Box<coordinator::Progress>),
-    Refused(BackendError),
-}
+pub(crate) use octarium_ui_files::create_receipts::InspectProgress as RecoveryProgress;
 impl RecoveryTicket {
     pub(crate) fn progress(&self) -> RecoveryProgress {
         match &*self.state.lock_or_recover() {

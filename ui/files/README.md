@@ -13,6 +13,7 @@ Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 | `browser/` | browse/preview surface |
 | `editor/` | retained editors; canonical buffers and `FileResource`, drafts, save |
 | `copy.rs` | copy/move/reveal actions |
+| `create_receipts.rs` | original create receipts, single-flight inspection and one-shot refresh of the captured parent |
 | `ports.rs` | the seams the client implements (source files, drafts, Git) |
 | `view/` | NSH file panes |
 

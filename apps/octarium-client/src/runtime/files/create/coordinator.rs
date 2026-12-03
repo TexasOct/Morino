@@ -132,14 +132,7 @@ impl Drop for WithdrawOnExit {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Progress {
-    pub finished: bool,
-    /// True means executor completion, not successful file creation. The exact
-    pub original: Option<FileOperationIntent>,
-    pub observation: Option<FileCreateObservation>,
-    pub error: Option<BackendError>,
-}
+pub use octarium_ui_files::create_receipts::Progress;
 #[derive(Clone)]
 pub struct Ticket(Arc<Mutex<Progress>>);
 impl Ticket {

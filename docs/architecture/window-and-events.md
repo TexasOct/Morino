@@ -51,6 +51,8 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 
 **业务订阅不走 UI 路由。** 点击「刷新」是组件事件；刷新成功后的工作区状态是业务结果。组件把意图交给所属 controller/actor，后者通过 client 注入的端口执行；IPC 订阅由 client 收到后投影成快照，视图再观察状态。[`octarium_api::Event`](../../crates/api/src/events.rs) 与 [`WireSubscriptionEvent`](../../crates/wire/src/lifecycle.rs) 没有 NSH 节点目标，不参与命中、焦点或冒泡。视图不直接处理 socket 帧，也不在 UI 回调里执行阻塞 IO。
 
+文件创建的回执由 [`ui/files`](../../ui/files/src/create_receipts.rs) 核对。显式查验和原父目录的一次性刷新由该模块负责；关闭弹层不会丢弃已受理的原操作。Shell 提供当前 scope、弹层和焦点，运行时负责最终准入及原连接上的执行。
+
 ## 通用行为契约与代码归属
 
 共用 trait 由 `ui/surface` 定义，功能 crate 提供该资源独有的事实与动作，client Shell 负责注册、路由和跨资源协调。窗口事件和部分 Tab 行为通过回调或描述符接入，**没有一个包揽所有行为的 `Window` / `Tab` trait**。

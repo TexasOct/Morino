@@ -175,6 +175,8 @@ impl Connection {
                 presentation: worker_presentation,
                 files: None,
                 git,
+                git_status_cache: Default::default(),
+                files_tree_cache: Default::default(),
                 files_incarnation: 0,
                 files_admission_error: None,
                 projected_rows: 0,

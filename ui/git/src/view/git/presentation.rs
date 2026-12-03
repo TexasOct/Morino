@@ -3,12 +3,6 @@ use status::Group;
 
 use super::*;
 
-fn overview_status(view: &GitView) -> Option<&octarium_api::git::GitStatus> {
-    view.overview
-        .as_ref()
-        .and_then(|overview| overview.status())
-}
-
 pub(super) fn status<M: GitModel>(model: Signal<M>, copy: GitCopy) -> impl IntoElement {
     // One fold set for the whole pane: a directory the reader collapsed stays
     // collapsed in every group it appears in.
@@ -38,7 +32,8 @@ pub(super) fn status<M: GitModel>(model: Signal<M>, copy: GitCopy) -> impl IntoE
             let expanded = signal(true);
             let paths = computed(move || {
                 model.with(|m| {
-                    overview_status(m.git())
+                    m.git()
+                        .displayed_status()
                         .map(|status| status::rows(&status.paths, group))
                         .unwrap_or_default()
                 })

@@ -72,6 +72,7 @@ impl ResourceTarget {
             && model.request() == self.scope.request
             && model.selected() == Some(&self.scope.workspace)
             && model.files().scope.as_ref() == Some(&self.scope)
+            && model.files().cached_tree.is_none()
             && matches!(
                 self.kind,
                 TreeProjectionKind::File | TreeProjectionKind::Directory

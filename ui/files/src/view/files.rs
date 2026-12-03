@@ -307,7 +307,7 @@ fn tree_source<M: FilesModel>(model: Signal<M>) -> Memo<Option<TreeSource>> {
                 .filter(|scope| {
                     model.request() == scope.request && model.selected() == Some(&scope.workspace)
                 })
-                .zip(files.tree.as_ref());
+                .zip(files.cached_tree.as_deref().or(files.tree.as_ref()));
             let mut previous = previous.borrow_mut();
             match source {
                 Some((scope, tree)) => {
@@ -453,6 +453,7 @@ fn tree_row<M: FilesModel>(
                 model.request() == scope.request
                     && model.selected() == Some(&scope.workspace)
                     && model.files().scope.as_ref() == Some(&scope)
+                    && model.files().cached_tree.is_none()
                     && model.connected()
                     && !model.files_composing()
                     && model.files().tree.as_ref().is_some_and(|root| {

@@ -121,6 +121,8 @@ pub(in crate::runtime) fn worker() -> Worker {
         presentation: Arc::default(),
         files: None,
         git: GitReader::start().unwrap(),
+        git_status_cache: Default::default(),
+        files_tree_cache: Default::default(),
         files_incarnation: 0,
         files_admission_error: None,
         projected_rows: 0,

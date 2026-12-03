@@ -1447,6 +1447,33 @@ fn mounted_group_title_sits_next_to_its_disclosure_icon() {
 }
 
 #[test]
+fn history_of_git_status_renders_before_a_fresh_overview() {
+    let mut ui = Mounted::new();
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.cached_overview = m.git.overview.take();
+                m.git.presence = GitPresence::Unknown;
+                m.git.overview_pending = true;
+            })
+        })
+    });
+    assert!(ui.has("Unstaged (2)"));
+    assert!(ui.has("a.rs"));
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.cached_overview = None;
+                m.git.presence = GitPresence::Absent;
+                m.git.overview_pending = false;
+            })
+        })
+    });
+    assert!(!ui.has("a.rs"));
+    assert!(!ui.has("Unstaged (2)"));
+}
+
+#[test]
 fn overview_loading_only_appears_before_the_first_status() {
     let mut ui = Mounted::new();
     ui.update(|| {

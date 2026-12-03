@@ -47,6 +47,18 @@ impl Overview {
         self.stream.received_revision()
     }
 
+    pub(crate) fn poll_woken(
+        &mut self,
+        waker: &std::task::Waker,
+    ) -> Result<Option<&GitOverview>, RemoteError> {
+        if let Some(receipt) = &self.receipt {
+            receipt.register_waker(waker);
+        }
+        // Registration is consumed on delivery. Rearm before each poll.
+        self.stream.register_waker(waker);
+        self.poll()
+    }
+
     pub(crate) fn poll(&mut self) -> Result<Option<&GitOverview>, RemoteError> {
         if let Some(receipt) = &self.receipt {
             match receipt.try_ack(&self.stream.client.requests)? {

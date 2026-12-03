@@ -621,7 +621,7 @@ pub fn git_panel_localized<M: GitModel>(
                 // Presence without a repository needs guidance,
                 // and so does a repository that has none of its
                 // own commits yet.
-                !repository(&model)
+                (model.with(|m| m.git().cached_overview.is_none()) && !repository(&model))
                     || model.with(|m| m.git().setup_step().is_some())
                     || requested.get().is_some()
             },
@@ -637,7 +637,7 @@ pub fn git_panel_localized<M: GitModel>(
             },
         ))
         .child(when(
-            move || repository(&model) && model.with(|m| m.git().status().is_some()),
+            move || model.with(|m| m.git().displayed_status().is_some()),
             move || presentation::status(model, copy),
         ));
     let history_rows = computed(move || {

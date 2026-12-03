@@ -457,6 +457,18 @@ impl Worker {
             .as_ref()
             .and_then(|files| files.take())
             .unwrap_or_else(|| self.model.files.clone());
+        if view.error.is_none()
+            && view.scope == previous.scope
+            && (view.tree.is_none()
+                || view.loading.as_ref() == Some(&octarium_ui_files::FilesTreePath::Root))
+        {
+            view.cached_tree = previous
+                .cached_tree
+                .clone()
+                .or_else(|| previous.tree.as_ref().cloned().map(Arc::new));
+        } else {
+            view.cached_tree = None;
+        }
         view.workspace_root = self.observation.as_ref().and_then(|observation| {
             view.scope
                 .as_ref()

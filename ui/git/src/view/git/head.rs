@@ -11,7 +11,7 @@ const SHORT_OID: usize = 8;
 
 /// The live overview wins; the last observation stands in until it arrives.
 pub(super) fn head_of(view: &GitView) -> Option<&GitHead> {
-    view.status()
+    view.displayed_status()
         .map(|status| &status.head)
         .or_else(|| view.snapshot.as_ref().map(|s| &s.value.status.head))
 }
@@ -95,7 +95,7 @@ pub(super) fn commit_time(copy: GitCopy, committed_at: i64) -> String {
 pub(super) fn clean<M: GitModel>(model: Signal<M>) -> bool {
     model.with(|m| {
         m.git()
-            .status()
+            .displayed_status()
             .is_some_and(octarium_api::git::GitStatus::is_clean)
     })
 }

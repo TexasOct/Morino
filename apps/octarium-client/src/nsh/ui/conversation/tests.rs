@@ -314,8 +314,11 @@ fn verified_preview_occupies_the_body_until_live_detail_without_moving_composer(
     assert_eq!(reading_scrolls(&app), 1);
     assert!(
         app.texts
-            .values()
-            .any(|text| text == "Verified cached prose")
+            .iter()
+            .any(|(&id, text)| text == "Verified cached prose"
+                && app.core.measure(id).is_some_and(|bounds| {
+                    bounds.frame.size.width.0 > 0.0 && bounds.frame.size.height.0 > 0.0
+                }))
     );
     assert!(
         !app.texts

@@ -224,6 +224,49 @@ fn files_tree_release_fences_old_interest_and_preserves_the_other_client() {
 }
 
 #[test]
+fn git_overview_wakes_reader_when_repository_changes() {
+    use std::{
+        sync::{Arc, mpsc},
+        task::{Wake, Waker},
+    };
+
+    struct WakeReader(mpsc::Sender<()>);
+    impl Wake for WakeReader {
+        fn wake(self: Arc<Self>) {
+            let _ = self.0.send(());
+        }
+    }
+
+    let fixture = fixture();
+    fixture.git(&["init", "-b", "main"]);
+    let workspace = fixture.open("git-overview-waker");
+    let mut overview = workspace.observe_git_overview().unwrap();
+    let (send, receive) = mpsc::channel();
+    let waker = Waker::from(Arc::new(WakeReader(send)));
+    wait_git(&mut overview, |view| {
+        view.status().unwrap().paths.is_empty()
+    });
+    overview.poll_woken(&waker).unwrap();
+
+    for count in 1..=2 {
+        fs::write(fixture.root.join(format!("new-{count}.txt")), "new").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            receive
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("Git overview delivery did not wake its reader");
+            if let Some(view) = overview.poll_woken(&waker).unwrap()
+                && view
+                    .status()
+                    .is_some_and(|status| status.paths.len() == count)
+            {
+                break;
+            }
+        }
+    }
+}
+
+#[test]
 fn files_and_git_slow_consumers_lose_only_their_own_streams() {
     use crate::ipc::remote::MAX_SUBSCRIPTION_EVENTS;
 

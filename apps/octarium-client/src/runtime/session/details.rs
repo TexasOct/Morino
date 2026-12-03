@@ -662,14 +662,20 @@ impl Worker {
                 }
             }
             let has_live_detail = lane.stream_projected || lane.warm_projected.is_some();
-            if !has_live_detail && lane.warm_check.is_none() {
-                let has_preview_candidate = self.viewport_cache.get(key).is_some()
-                    && self.bookmarks.matches_preview(key, &self.viewport_cache)
-                    && !self
-                        .model
-                        .sessions
-                        .iter()
-                        .any(|row| row.key == *key && !row.transcript.is_empty());
+            if !has_live_detail {
+                // A warm check already covers the same source. An excerpt
+                // from a different publication can be verified independently.
+                let has_preview_candidate =
+                    self.viewport_cache.get(key).is_some_and(|entry| {
+                        lane.warm_check
+                            .as_ref()
+                            .is_none_or(|warm| warm.reading.source != entry.source)
+                    }) && self.bookmarks.matches_preview(key, &self.viewport_cache)
+                        && !self
+                            .model
+                            .sessions
+                            .iter()
+                            .any(|row| row.key == *key && !row.transcript.is_empty());
                 let _ = lane.stage_preview(
                     &observation.workspace,
                     key,

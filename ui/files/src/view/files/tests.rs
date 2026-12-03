@@ -507,6 +507,30 @@ fn same_identity_directory_updates_expanded_semantics_without_remounting() {
 }
 
 #[test]
+fn cached_rows_are_visible_before_live_tree_and_cannot_dispatch() {
+    let mut ui = Mounted::new();
+    ui.update(|model| {
+        model.update(|model| {
+            model.files.cached_tree = model.files.tree.take().map(std::sync::Arc::new);
+            model.files.loading = Some(FilesTreePath::Root);
+        });
+    });
+    assert!(ui.has("src"));
+    ui.press(ui.target("Toggle directory src"));
+    INTENTS.with(|slot| assert!(slot.borrow().is_empty()));
+    ui.update(|model| {
+        model.update(|model| {
+            let mut tree = (*model.files.cached_tree.take().unwrap()).clone();
+            tree.children[0].name = "fresh".into();
+            model.files.tree = Some(tree);
+            model.files.loading = None;
+        });
+    });
+    assert!(!ui.has("src"));
+    assert!(ui.has("fresh"));
+}
+
+#[test]
 fn actual_current_contents_updates_rows_errors_loading_and_exact_refresh_intents() {
     let mut ui = Mounted::new();
     assert!(ui.has("src"));

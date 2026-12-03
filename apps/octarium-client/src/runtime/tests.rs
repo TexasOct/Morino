@@ -839,6 +839,59 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
 }
 
 #[test]
+fn returning_workspace_displays_git_cache_before_live_demand() {
+    let (client, daemon, key, directory) = registered_workspace_fixture(|root| {
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-b", "main"])
+                .current_dir(root)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        std::fs::write(root.join("cached.txt"), "change").unwrap();
+    });
+    let same_root = directory.path().join("project").canonicalize().unwrap();
+    let neighbor = daemon
+        .0
+        .as_ref()
+        .unwrap()
+        .control()
+        .register_workspace(WireWorkspaceDefinition {
+            id: "worker-git-cache-neighbor".into(),
+            project: WirePath::from_path(&same_root).unwrap(),
+            checkout: None,
+            name: "Neighbor".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    let select = |key| {
+        let request = client.select(key).unwrap();
+        wait_model(&client, |model| {
+            model.request == request && model.status == Status::Observing
+        })
+    };
+    let first = select(key.clone());
+    client.set_git_demand(first.request, first.service);
+    let live = wait_model(&client, |model| model.git.status().is_some());
+    assert_eq!(live.git.status().unwrap().paths.len(), 1);
+    assert!(select(neighbor).git.displayed_status().is_none());
+
+    // No demand has been issued for the returning request, so a live Git
+    // baseline cannot account for the status on its first observed frame.
+    let returned = select(key);
+    assert!(returned.git.status().is_none());
+    assert_eq!(returned.git.displayed_status(), live.git.status());
+    client.set_git_demand(returned.request, returned.service);
+    let fresh = wait_model(&client, |model| model.git.status().is_some());
+    assert!(fresh.git.cached_overview.is_none());
+}
+
+#[test]
 fn git_overview_drives_visible_clients_without_fetching_history() {
     let (client, _daemon, key, directory) = observed_workspace_fixture();
     let root = directory.path().join("project");

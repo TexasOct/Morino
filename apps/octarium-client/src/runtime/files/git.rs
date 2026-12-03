@@ -4,6 +4,8 @@ use octarium_sync::PoisonExt;
 use super::*;
 use crate::ipc::remote::git_overview::Overview;
 
+pub(in crate::runtime) type StatusCache = ReadCache<octarium_api::observe::resources::GitOverview>;
+
 #[derive(Clone, Default)]
 pub(in crate::runtime) struct DemandSlot(Arc<Mutex<Demand>>);
 
@@ -47,6 +49,18 @@ impl Worker {
         })
     }
 
+    pub(in crate::runtime) fn reveal_cached_git_status(
+        &mut self,
+        observation: &super::super::Observation,
+    ) {
+        self.git.view.cached_overview = self
+            .git_status_cache
+            .restore(&ReadKey::from_observation(observation));
+        if self.git.view.cached_overview.is_some() {
+            self.git.view.overview_pending = true;
+        }
+    }
+
     pub(in crate::runtime) fn poll_git_overview(&mut self) {
         let Some(observation) = &mut self.observation else {
             return;
@@ -60,7 +74,7 @@ impl Worker {
                     .then_some(slot.generation)
             })
         };
-        let (hide, open, failure, polled, root, key) = {
+        let (hide, open, failure, polled) = {
             let tracked = &mut observation.git_overview;
             let mut hide = false;
             let mut open = false;
@@ -79,31 +93,32 @@ impl Worker {
                         Err(error) => failure = Some(error.to_string()),
                     }
                 }
-            } else if let Some(stream) = &mut tracked.stream {
+            }
+            // Register and poll on open as well as on subsequent wakeups.
+            if let Some(stream) = &mut tracked.stream {
                 polled = Some(
                     stream
-                        .poll()
+                        .poll_woken(self.tasks.waker())
                         .map(|next| next.cloned())
                         .map_err(|error| error.to_string()),
                 );
             }
-            (
-                hide,
-                open,
-                failure,
-                polled,
-                observation.workspace.workspace_root().to_path_buf(),
-                observation.workspace.key().clone(),
-            )
+            (hide, open, failure, polled)
         };
         if hide {
             self.git.hide();
         }
+        if !open && failure.is_none() && matches!(polled, None | Some(Ok(None))) {
+            return;
+        }
+        let cache_key = ReadKey::from_observation(observation);
         if let Some(detail) = failure {
+            self.git_status_cache.replace(cache_key, None);
             self.fail_git_presence(&detail);
             return;
         }
         if open {
+            self.git.view.cached_overview = self.git_status_cache.restore(&cache_key);
             self.git.view.overview_pending = true;
         }
         let Some(result) = polled else {
@@ -120,9 +135,16 @@ impl Worker {
             }
         }
         match result {
-            Ok(Some(overview)) => self.accept_git_overview(&overview, &key, &root),
+            Ok(Some(overview)) => {
+                self.accept_git_overview(&overview, &cache_key.workspace, &cache_key.root);
+                self.git_status_cache
+                    .replace(cache_key, self.git.view.overview.clone());
+            }
             Ok(None) => {}
-            Err(detail) => self.fail_git_presence(&detail),
+            Err(detail) => {
+                self.git_status_cache.replace(cache_key, None);
+                self.fail_git_presence(&detail);
+            }
         }
     }
 
@@ -135,6 +157,7 @@ impl Worker {
         root: &std::path::Path,
     ) {
         use octarium_api::{git::GitTool, observe::resources::GitOverview};
+        self.git.view.cached_overview = None;
         self.git.view.overview_pending = false;
         self.git.reconcile_repository(match overview {
             GitOverview::Repository { repository, .. } if repository.workspace_root == root => {

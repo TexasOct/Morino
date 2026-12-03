@@ -939,6 +939,10 @@ impl Worker {
             hints.push(key.clone());
         }
         self.prepare_workspace_details(observation, self.model.request, hints);
+        self.reveal_cached_git_status(observation);
+        self.model.files.cached_tree = self
+            .files_tree_cache
+            .restore(&files::ReadKey::from_observation(observation));
         self.model.status = Status::Observing;
     }
 

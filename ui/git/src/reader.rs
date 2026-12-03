@@ -111,6 +111,8 @@ pub struct GitView {
     pub setup: GitSetup,
     /// Live status for a repository; `None` for every other presence.
     pub overview: Option<Arc<GitOverview>>,
+    /// Last accepted status for display while the current stream opens.
+    pub cached_overview: Option<Arc<GitOverview>>,
     /// The status stream is waiting for its first value, independently of history reads.
     pub overview_pending: bool,
     pub snapshot: Option<Arc<GitObservation<GitSnapshot>>>,
@@ -191,6 +193,14 @@ impl GitView {
         self.overview
             .as_ref()
             .and_then(|overview| overview.status())
+    }
+
+    pub fn displayed_status(&self) -> Option<&GitStatus> {
+        self.status().or_else(|| {
+            self.cached_overview
+                .as_deref()
+                .and_then(GitOverview::status)
+        })
     }
 
     /// A repository with no commit yet. The last observation stands in until

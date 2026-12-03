@@ -36,6 +36,8 @@ pub struct FilesScope {
 pub struct FilesView {
     pub scope: Option<FilesScope>,
     pub tree: Option<TreeProjectionItem>,
+    /// Display-only copy while waiting for the authoritative root.
+    pub cached_tree: Option<Arc<TreeProjectionItem>>,
     /// Exact host observation, never reconstructed from a display label.
     pub workspace_root: Option<std::path::PathBuf>,
     pub error: Option<String>,
@@ -146,6 +148,7 @@ impl FileBrowser {
                             *actor_latest.lock_or_recover() = Some(FilesView {
                                 scope: Some(actor_scope.clone()),
                                 tree: model.projection(),
+                                cached_tree: None,
                                 workspace_root: None,
                                 error: combine_errors(error, watch_error),
                                 preferences_error: None,

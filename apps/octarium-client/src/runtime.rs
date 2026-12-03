@@ -390,6 +390,8 @@ struct Worker {
     local_preferences: Arc<Mutex<Option<octarium_ui_settings::preferences::LocalStateHandle>>>,
     files: Option<FileBrowser>,
     git: GitReader,
+    git_status_cache: files::git::StatusCache,
+    files_tree_cache: files::ReadCache<octarium_ui_files::TreeProjectionItem>,
     files_incarnation: u64,
     files_admission_error: Option<(FilesScope, String)>,
     /// Rows whose controller views the last projection actually rebuilt.

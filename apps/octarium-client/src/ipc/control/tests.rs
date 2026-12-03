@@ -41,6 +41,25 @@ fn typed_control_decodes_registry_identity_and_registration() {
         name: "First workspace".into(),
         session_ids: vec![],
     };
+    let stale = octarium_api::ServiceId {
+        epoch: service.epoch + 1,
+        ..service
+    };
+    let error = peer
+        .control
+        .register_workspace_at(&stale, &definition, None)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        super::RemoteError::Operation(error) if error.code == octarium_api::ErrorCode::StaleService
+    ));
+    assert!(
+        peer.control
+            .registry_snapshot()
+            .unwrap()
+            .workspaces
+            .is_empty()
+    );
     let key = peer
         .control
         .register_workspace_definition(&definition)

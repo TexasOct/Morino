@@ -2,7 +2,10 @@
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
-    catalog::{WireRegistrySnapshot, WireRegistryVersion},
+    catalog::{
+        OPERATION_REGISTRY_REGISTER_WORKSPACE, WireRegisterWorkspaceRequest, WireRegistrySnapshot,
+        WireRegistryVersion, WireWorkspaceDefinition, WireWorkspaceRegistered,
+    },
     ids::WirePath,
     lifecycle::{OPERATION_REGISTRY_SNAPSHOT, WireRegistrySnapshotRequest},
     registry::{
@@ -14,6 +17,20 @@ use octarium_wire::{
 };
 
 use crate::request::{RequestError, Requests};
+
+/// Send on the lane selected by the caller. A lost reply leaves the result uncertain.
+pub fn register_workspace(
+    requests: &Requests,
+    definition: WireWorkspaceDefinition,
+    worktree_base: Option<String>,
+) -> Result<WireWorkspaceRegistered, RequestError> {
+    let mut request = WireRegisterWorkspaceRequest::new(definition);
+    request.worktree_base = worktree_base;
+    requests.call(
+        OPERATION_REGISTRY_REGISTER_WORKSPACE,
+        serde_json::to_value(request)?,
+    )
+}
 
 pub fn authority(requests: &Requests) -> Result<WireCapturedRegistryAuthority, RequestError> {
     requests.call(OPERATION_REGISTRY_AUTHORITY, snapshot_arguments()?)

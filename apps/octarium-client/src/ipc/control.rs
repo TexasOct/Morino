@@ -12,8 +12,7 @@ use std::{
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
-        OPERATION_REGISTRY_REGISTER_PROJECT, OPERATION_REGISTRY_REGISTER_WORKSPACE,
-        WireProjectRegistered, WireRegisterProjectRequest, WireRegisterWorkspaceRequest,
+        OPERATION_REGISTRY_REGISTER_PROJECT, WireProjectRegistered, WireRegisterProjectRequest,
         WireRegistrySnapshot, WireWorkspaceDefinition, WireWorkspaceRegistered,
     },
     ids::{WirePath, WireWorkspaceKey},
@@ -298,11 +297,9 @@ impl ClientControl {
         &self,
         definition: WireWorkspaceDefinition,
     ) -> Result<WireWorkspaceRegistered, RemoteError> {
-        let request = WireRegisterWorkspaceRequest::new(definition);
-        self.control_client()?.call(
-            OPERATION_REGISTRY_REGISTER_WORKSPACE,
-            serde_json::to_value(request)?,
-        )
+        let client = self.control_client()?;
+        octarium_client_ipc::registry::register_workspace(&client.requests, definition, None)
+            .map_err(RemoteError::from)
     }
 
     /// Register a project and decode its authoritative metadata at the IPC seam.
@@ -361,11 +358,10 @@ impl ClientControl {
                 "workspace registry belongs to a different daemon service",
             )));
         }
-        let mut request = WireRegisterWorkspaceRequest::new(definition.into());
-        request.worktree_base = worktree_base;
-        let registered: WireWorkspaceRegistered = self.client.call(
-            OPERATION_REGISTRY_REGISTER_WORKSPACE,
-            serde_json::to_value(request)?,
+        let registered = octarium_client_ipc::registry::register_workspace(
+            &self.client.requests,
+            definition.into(),
+            worktree_base,
         )?;
         Ok(registered.workspace.to_api()?)
     }

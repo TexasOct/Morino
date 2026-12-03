@@ -2,6 +2,8 @@
 
 状态：客户端已实现签名检查和可取消的 DMG 下载，GitHub Releases 正式渠道待配置公钥、发布清单并联调。macOS 一键安装未开放；目前仅在隔离测试中执行应用包交换和恢复。Cloudflare R2 和 iOS 真机分发暂未接入。这里的 OTA 只负责客户端应用分发。macOS 以整个 `Octarium.app` 为替换单位，但不升级、停止或重启 daemon 或 supervisor；本地与远端 daemon 升级另行设计。也不包含 NSH 的 JS 热更新或插件、SDK、Node、Pi 更新。
 
+私下分发阶段的 [私有 Nightly OTA 方案](ota-private-nightly.md) 定义构建标识、私有 Release 认证和发布顺序。
+
 ## 1. NSH 官方能力与项目现状
 
 以项目 `Cargo.lock` 中的 NSH 0.8.0 为准，发布源码对应 [`9a8afffa`](https://github.com/longbridge/nsh/tree/9a8afffa70042b74600217e0862ae7e364635e61)。上游有两套机制：

@@ -11,6 +11,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tempfile
 import time
 import tomllib
 import urllib.request
@@ -40,14 +41,19 @@ def js(p, obj):
 
 
 def download(url, digest, name):
-    p = OUT / "downloads" / name
-    p.parent.mkdir(parents=True, exist_ok=True)
     if not url.startswith("https://github.com/AppImage/"):
         raise ValueError("Only the fixed AppImage tool origin is permitted")
-    if not p.exists():
-        urllib.request.urlretrieve(url, p)
-    if sha(p) != digest:
-        raise RuntimeError(f"Integrity mismatch: {p}")
+    p = OUT / "downloads" / digest / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if p.exists() and sha(p) == digest:
+        return p
+    with tempfile.TemporaryDirectory(dir=p.parent) as tmp:
+        candidate = Path(tmp) / name
+        urllib.request.urlretrieve(url, candidate)
+        actual = sha(candidate)
+        if actual != digest:
+            raise RuntimeError(f"Integrity mismatch: {url}: expected {digest}, got {actual}")
+        candidate.replace(p)
     return p
 
 
@@ -452,14 +458,15 @@ def linux(stage, binary, daemon, supervisor):
     )
     deb = stage / f"Octarium-{VERSION}-linux-x86_64.deb"
     run("dpkg-deb", "--root-owner-group", "--build", debroot, deb)
+    # Numbered upstream releases keep the SHA-256 pins meaningful across CI runs.
     tool = download(
-        "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage",
-        "95cbe7cce9717fce90c484e34052ee7c7f1d7635b33c12525b4776826a7d29b6",
+        "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage",
+        "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0",
         "appimagetool",
     )
     engine = download(
-        "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64",
-        "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46",
+        "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64",
+        "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
         "runtime-x86_64",
     )
     tool.chmod(0o755)

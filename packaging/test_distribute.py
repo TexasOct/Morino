@@ -13,6 +13,48 @@ from unittest.mock import patch
 import distribute
 
 
+class DownloadTests(unittest.TestCase):
+    URL = "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        expected = self.root / "expected"
+        expected.write_bytes(b"verified release bytes")
+        self.digest = distribute.sha(expected)
+
+    def test_bad_download_is_not_cached_and_retry_can_succeed(self):
+        def fetch(_url, path):
+            content = (
+                b"unexpected release bytes" if retrieve.call_count == 1 else b"verified release bytes"
+            )
+            path.write_bytes(content)
+
+        with patch.object(distribute, "OUT", self.root), patch.object(
+            distribute.urllib.request, "urlretrieve", side_effect=fetch
+        ) as retrieve:
+            with self.assertRaisesRegex(RuntimeError, "Integrity mismatch"):
+                distribute.download(self.URL, self.digest, "appimagetool")
+            cached = distribute.download(self.URL, self.digest, "appimagetool")
+            self.assertEqual(distribute.sha(cached), self.digest)
+            self.assertEqual(distribute.download(self.URL, self.digest, "appimagetool"), cached)
+            self.assertEqual(retrieve.call_count, 2)
+
+    def test_old_cache_is_not_reused_for_new_pin(self):
+        old = self.root / "downloads/appimagetool"
+        old.parent.mkdir()
+        old.write_bytes(b"old version")
+        with patch.object(distribute, "OUT", self.root), patch.object(
+            distribute.urllib.request,
+            "urlretrieve",
+            side_effect=lambda _url, path: path.write_bytes(b"verified release bytes"),
+        ):
+            cached = distribute.download(self.URL, self.digest, "appimagetool")
+        self.assertEqual(distribute.sha(cached), self.digest)
+        self.assertEqual(old.read_bytes(), b"old version")
+
+
 class LayoutTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="Octarium layout ")

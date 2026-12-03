@@ -3,6 +3,54 @@ use super::*;
 use crate::ipc::fixtures::ScriptedControl;
 
 #[test]
+fn superseded_workspace_acquisition_releases_without_indexing_or_publishing() {
+    use octarium_client_workspace::Acquisition;
+    use std::sync::atomic::AtomicUsize;
+
+    let mut worker = session::closing::tests::worker();
+    let releases = Arc::new(AtomicUsize::new(0));
+    let peer = files::create::tests::peer(releases.clone(), |_| None);
+    let key = files::create::tests::capture().scope.workspace;
+    let daemon = peer.control.daemon_service_id().unwrap();
+    let Acquisition::Fresh(open) = worker
+        .workspace_lanes
+        .select(key.clone())
+        .from_daemon(daemon, false)
+        .unwrap()
+    else {
+        panic!("first selection requires a fresh lease");
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let binding = crate::async_runtime::block_on(open.acquire(|key| {
+        std::future::ready(RemoteWorkspace::acquire_for_test(
+            &peer.control,
+            key,
+            directory.path().to_path_buf(),
+        ))
+    }))
+    .unwrap();
+    worker.model.request = 2;
+    worker.request.store(2, Ordering::Release);
+    worker.model.status = Status::OpeningWorkspace;
+    worker
+        .task_outcomes
+        .lock_or_recover()
+        .push_back(TaskOutcome::WorkspaceAcquired {
+            request: 1,
+            key: key.clone(),
+            hints: Vec::new(),
+            started: Instant::now(),
+            result: Ok(binding),
+        });
+
+    assert!(!worker.drain_task_outcomes());
+    assert!(worker.workspace_lanes.try_live(&key).is_none());
+    assert!(worker.observation.is_none());
+    assert_eq!(worker.model.request, 2);
+    assert_eq!(releases.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn hostname_refresh_tracks_replaced_control_and_unknown_without_mutating_authority() {
     let mut worker = session::closing::tests::worker();
     let backend = octarium_api::BackendId::parse("settings-import").unwrap();

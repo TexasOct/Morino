@@ -429,11 +429,7 @@ impl Worker {
         self.model.error = None;
         self.model.status = Status::OpeningWorkspace;
         self.publish();
-        let retained = {
-            let mut lanes = self.workspace_lanes.lock_or_recover();
-            lanes.retain(|_, lane| lane.strong_count() > 0);
-            lanes.get(&key).and_then(std::sync::Weak::upgrade)
-        };
+        let selection = self.workspace_lanes.select(key.clone());
         self.retain_content = retain;
         self.close_workspaces.clear();
         if self.daemons.owns_backend(&key.backend) {
@@ -506,42 +502,40 @@ impl Worker {
         let started = Instant::now();
         // A provisioned selection must validate its parent against the registry,
         // not against a retained lane’s checkout directory.
-        if expected.is_none()
-            && let Some(lane) = retained
-            && lane.invalidation().is_none()
-            && lane.daemon_service_id()? == expected_daemon
-        {
-            return self.finish_workspace_acquired(request, key, expected_daemon, hints, lane);
-        }
+        let open = match selection.from_daemon(expected_daemon, expected.is_some())? {
+            octarium_client_workspace::Acquisition::Retained(binding) => {
+                return self.finish_workspace_acquired(request, key, hints, binding);
+            }
+            octarium_client_workspace::Acquisition::Fresh(open) => open,
+        };
 
         let acq_outcomes = self.task_outcomes.clone();
         let acq_key = key.clone();
         self.tasks
             .spawn(tasks::TaskGroup::Select(request), async move {
-                let opened = match expected {
-                    Some(expected) => {
-                        control
-                            .open_workspace_key_at_async(
-                                acq_key.clone(),
-                                &expected.daemon,
-                                &expected.project,
-                                tasks::sleep,
-                            )
-                            .await
-                    }
-                    None => {
-                        control
-                            .open_workspace_key_async(acq_key.clone(), tasks::sleep)
-                            .await
-                    }
-                };
-                let result = opened.map(Arc::new).map_err(Failure::from);
+                let result = open
+                    .acquire(move |key| async move {
+                        match expected {
+                            Some(expected) => {
+                                control
+                                    .open_workspace_key_at_async(
+                                        key,
+                                        &expected.daemon,
+                                        &expected.project,
+                                        tasks::sleep,
+                                    )
+                                    .await
+                            }
+                            None => control.open_workspace_key_async(key, tasks::sleep).await,
+                        }
+                    })
+                    .await
+                    .map_err(Failure::from);
                 acq_outcomes
                     .lock_or_recover()
                     .push_back(TaskOutcome::WorkspaceAcquired {
                         request,
                         key: acq_key,
-                        expected_daemon,
                         hints,
                         started,
                         result,
@@ -561,7 +555,6 @@ impl Worker {
                 TaskOutcome::WorkspaceAcquired {
                     request,
                     key,
-                    expected_daemon,
                     hints,
                     started,
                     result,
@@ -575,7 +568,7 @@ impl Worker {
                         continue;
                     }
                     match result.and_then(|remote| {
-                        self.finish_workspace_acquired(request, key, expected_daemon, hints, remote)
+                        self.finish_workspace_acquired(request, key, hints, remote)
                     }) {
                         Ok(()) => changed = true,
                         Err(error) => {
@@ -695,27 +688,24 @@ impl Worker {
         &mut self,
         request: u64,
         key: WorkspaceKey,
-        expected_daemon: ServiceId,
         mut hints: Vec<SessionKey>,
-        remote: Arc<RemoteWorkspace>,
+        binding: Binding<RemoteWorkspace>,
     ) -> Result<(), Failure> {
-        let workspace_lane_daemon = remote.daemon_service_id()?;
-        if workspace_lane_daemon != expected_daemon {
-            return Err(Failure::new(
+        let (remote, expected_daemon) = binding.validate().map_err(|error| match error {
+            octarium_client_workspace::SourceError::Lease(error) => Failure::from(error),
+            octarium_client_workspace::SourceError::Changed => Failure::new(
                 crate::logging::FailureCause::Link(
                     crate::InvalidationReason::StaleEpoch,
                     Some(octarium_api::ErrorCode::StaleService),
                 ),
                 "Daemon service changed. Reconnect explicitly.",
-            ));
-        }
+            ),
+        })?;
         // The acquired workspace owns a distinct service epoch. Its full
         // identity is validated against its own snapshot, not the daemon's
         // control-lane bootstrap identity.
         let mut observation = Observation::subscribe(remote)?;
-        self.workspace_lanes
-            .lock_or_recover()
-            .insert(key.clone(), Arc::downgrade(&observation.workspace));
+        self.workspace_lanes.remember(&observation.workspace);
         self.close_workspaces.insert(
             request,
             session::closing::CloseAuthority {

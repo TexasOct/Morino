@@ -1,7 +1,6 @@
 //! Background archive management for the authenticated daemon registry.
 use octarium_api::snapshots::RegistryVersion;
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
-use octarium_sync::PoisonExt;
 
 use super::*;
 
@@ -198,19 +197,7 @@ impl Worker {
         let selected = self.model.selected.clone().filter(|key| keys.contains(key));
         let lane = selected
             .as_ref()
-            .and_then(|key| {
-                self.workspace_lanes
-                    .lock_or_recover()
-                    .get(key)
-                    .and_then(std::sync::Weak::upgrade)
-            })
-            .filter(|lane| {
-                lane.invalidation().is_none()
-                    && lane
-                        .daemon_service_id()
-                        .as_ref()
-                        .is_ok_and(|id| id == service)
-            });
+            .and_then(|key| self.workspace_lanes.live_for_daemon(key, service));
         if let Some(lane) = lane {
             lane.archive_client()
                 .remove_project(service, project, version)?;
@@ -224,7 +211,7 @@ impl Worker {
             guard.commit();
         }
         for key in &keys {
-            self.workspace_lanes.lock_or_recover().remove(key);
+            self.workspace_lanes.forget(key);
             self.retire_close_workspace(key);
         }
         if let Some(key) = selected {
@@ -437,19 +424,7 @@ impl Worker {
             None
         };
         let lane = archived
-            .then(|| {
-                self.workspace_lanes
-                    .lock_or_recover()
-                    .get(key)
-                    .and_then(std::sync::Weak::upgrade)
-                    .filter(|lane| {
-                        lane.invalidation().is_none()
-                            && lane
-                                .daemon_service_id()
-                                .as_ref()
-                                .is_ok_and(|id| id == service)
-                    })
-            })
+            .then(|| self.workspace_lanes.live_for_daemon(key, service))
             .flatten();
         if let Some(workspace) = lane {
             workspace
@@ -465,7 +440,7 @@ impl Worker {
             guard.commit();
         }
         if archived {
-            self.workspace_lanes.lock_or_recover().remove(key);
+            self.workspace_lanes.forget(key);
             self.retire_close_workspace(key);
         }
         if archived && self.model.selected.as_ref() == Some(key) {

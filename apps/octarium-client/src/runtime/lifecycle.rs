@@ -60,7 +60,7 @@ impl Connection {
         let worker_locale = locale.clone();
         let editors = Arc::new(Mutex::new(HashMap::new()));
         let worker_editors = editors.clone();
-        let workspace_lanes = Arc::new(Mutex::new(HashMap::new()));
+        let workspace_lanes = Arc::new(WorkspaceOwner::default());
         let worker_workspace_lanes = workspace_lanes.clone();
         let (panes, pane_intents) = mpsc::sync_channel(16);
         let reading_demand = session::details::DemandSlot::default();
@@ -264,9 +264,7 @@ impl Worker {
         self.pending_files_changed = false;
         self.retain_content = false;
         self.withdraw_files();
-        self.workspace_lanes
-            .lock_or_recover()
-            .retain(|_, lane| lane.strong_count() > 0);
+        self.workspace_lanes.prune();
         self.session.withdraw();
         self.withdraw_sessions();
     }

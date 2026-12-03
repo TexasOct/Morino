@@ -31,9 +31,8 @@ use octarium_transport::{
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
-        OPERATION_BOOTSTRAP, OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_POLL,
-        OPERATION_WORKSPACE_RESOLVE, OPERATION_WORKSPACE_RETIRE, WireBootstrap,
-        WireWorkspaceDefinition, WireWorkspacePoll,
+        OPERATION_BOOTSTRAP, OPERATION_WORKSPACE_RESOLVE, OPERATION_WORKSPACE_RETIRE,
+        WireBootstrap, WireWorkspaceDefinition,
     },
     error::{WireBackendError, WireErrorCode},
     ids::WireWorkspaceKey,
@@ -45,10 +44,6 @@ use octarium_wire::{
 
 /// Longest a client waits for a single operation result.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(130);
-/// How often workspace composition is polled while the client waits.
-const ACQUIRE_POLL: Duration = Duration::from_millis(10);
-/// Longest a client waits for a workspace slot to compose.
-const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Control traffic starts above this base so its connection-scoped sequence
 /// space stays disjoint from `Backend` request ids, which are sent verbatim and
 /// therefore must be addressable by `request.cancel` / `request.outcome`.
@@ -550,82 +545,33 @@ impl RemoteClient {
         self.call(OPERATION_WORKSPACE_RESOLVE, arguments)
     }
 
-    async fn call_retry_busy_async<
-        T: serde::de::DeserializeOwned,
-        F: std::future::Future<Output = ()>,
-    >(
-        &self,
-        workspace: &WireWorkspaceKey,
-        started: std::time::Instant,
-        operation: &str,
-        arguments: serde_json::Value,
-        sleep: &mut impl FnMut(Duration) -> F,
-    ) -> Result<T, RemoteError> {
-        loop {
-            match self.call_async(operation, arguments.clone()).await {
-                Ok(value) => return Ok(value),
-                Err(RemoteError::Operation(error)) if error.code == ErrorCode::Busy => {
-                    if started.elapsed() >= ACQUIRE_TIMEOUT {
-                        return Err(RemoteError::ComposeTimeout {
-                            workspace: workspace.workspace.clone(),
-                            seconds: ACQUIRE_TIMEOUT.as_secs(),
-                        });
-                    }
-                    sleep(ACQUIRE_POLL).await;
-                }
-                Err(error) => return Err(error),
-            }
-        }
-    }
-
-    /// Retain a workspace slot asynchronously without blocking the caller's thread.
+    /// Retain a workspace slot on this lane and enable its output scope.
     pub(crate) async fn acquire_workspace_async<F: std::future::Future<Output = ()>>(
         &self,
         workspace: &WireWorkspaceKey,
-        mut sleep: impl FnMut(Duration) -> F,
+        sleep: impl FnMut(Duration) -> F,
     ) -> Result<octarium_api::ServiceId, RemoteError> {
-        let started = std::time::Instant::now();
-        let mut poll: WireWorkspacePoll = self
-            .call_retry_busy_async(
-                workspace,
-                started,
-                OPERATION_WORKSPACE_ACQUIRE,
-                serde_json::json!({ "workspace": workspace }),
-                &mut sleep,
-            )
-            .await?;
-        loop {
-            match poll {
-                WireWorkspacePoll::Ready { service, .. } => {
-                    let service = service.to_api()?;
-                    self.control_lane
-                        .output_scopes
-                        .acquired(workspace.to_api().map_err(RemoteError::from)?);
-                    return Ok(service);
-                }
-                WireWorkspacePoll::Pending { ticket } => {
-                    if started.elapsed() >= ACQUIRE_TIMEOUT {
-                        return Err(RemoteError::ComposeTimeout {
-                            workspace: workspace.workspace.clone(),
-                            seconds: ACQUIRE_TIMEOUT.as_secs(),
-                        });
-                    }
-                    sleep(ACQUIRE_POLL).await;
-                    poll = self
-                        .call_retry_busy_async(
-                            workspace,
-                            started,
-                            OPERATION_WORKSPACE_POLL,
-                            serde_json::json!({ "ticket": ticket }),
-                            &mut sleep,
-                        )
-                        .await?;
-                }
-                WireWorkspacePoll::Failed { error, .. } => {
-                    return Err(RemoteError::Operation(error.to_api()));
-                }
+        use octarium_client_ipc::workspace::{AcquireError, acquire};
+
+        let service = acquire(
+            workspace,
+            |operation, arguments| self.call_async(operation, arguments),
+            |error| matches!(error, RemoteError::Operation(error) if error.code == ErrorCode::Busy),
+            sleep,
+        )
+        .await
+        .map_err(|error| match error {
+            AcquireError::Lane(error) => error,
+            AcquireError::Codec(error) => error.into(),
+            AcquireError::Daemon(error) => error.into(),
+            AcquireError::Timeout { workspace, seconds } => {
+                RemoteError::ComposeTimeout { workspace, seconds }
             }
-        }
+        })?;
+        self.control_lane
+            .output_scopes
+            .acquired(workspace.to_api()?);
+        Ok(service)
     }
 
     /// Retain a workspace slot and return the identity that owns its service.

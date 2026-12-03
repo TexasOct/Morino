@@ -149,6 +149,18 @@ fn client_ipc_depends_only_on_daemon_contracts_and_io() {
 }
 
 #[test]
+fn client_workspace_depends_only_on_client_lease_contracts() {
+    let manifest = workspace_root().join("crates/client-workspace/Cargo.toml");
+    let allowed = ["octarium-api", "octarium-domain", "octarium-sync"];
+    for dependency in production_dependencies(&source(&manifest)) {
+        assert!(
+            allowed.contains(&dependency.as_str()),
+            "client Workspace must not depend on {dependency}"
+        );
+    }
+}
+
+#[test]
 fn business_ipc_and_protocol_drivers_do_not_construct_native_carriers() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ipc");
     for relative in [

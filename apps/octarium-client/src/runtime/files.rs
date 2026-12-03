@@ -12,13 +12,9 @@ impl Connection {
     }
 
     pub(crate) fn workspace_files(&self, workspace: &WorkspaceKey) -> Option<crate::RemoteFiles> {
-        let lane = self
-            .workspace_lanes
-            .try_lock()
-            .ok()?
-            .get(workspace)
-            .and_then(std::sync::Weak::upgrade)?;
-        (lane.invalidation().is_none()).then(|| lane.files())
+        self.workspace_lanes
+            .try_live(workspace)
+            .map(|lane| lane.files())
     }
 
     pub(crate) async fn load_workspace_image(

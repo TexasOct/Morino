@@ -6,6 +6,7 @@ mod framed_connection;
 mod handshake;
 pub mod inbound;
 mod unix;
+pub mod workspace;
 
 pub use framed_connection::{Connection, ConnectionError};
 pub use handshake::{LaneHandshakeError, hello, negotiate_lane};

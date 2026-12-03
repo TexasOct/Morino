@@ -118,6 +118,11 @@ octarium-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
 
 ## 工作区获取与租约
 
+- `Worker::begin_select` 从已选 daemon 打开真实工作区句柄，或者复用同一来源的有效句柄。
+  [`Client Workspace`](../../crates/client-workspace/README.md) 按完整工作区键保留弱索引，
+  并核对取得结果的来源。Worker 检查选择请求后附加观察，最后一个持有者离开时释放原租约。
+- [`Client IPC`](../../crates/client-ipc/README.md) 负责工作区取得的请求与票据轮询，
+  以及文件创建的目录捕获、执行和原始回执查验。
 - 客户端"获取工作区"得到一组租约（`RuntimeLease`：service + session + generation）。
   租约是内存对象，不写进持久化文档；重新连接会重新获取。
 - 业务失败不会自动重放。`Busy` 在 admission 阶段是明确的"未被接受"，可以安全重试；

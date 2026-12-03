@@ -1,0 +1,9 @@
+[package]
+edition.workspace = true
+name              = "octarium-client-workspace"
+version.workspace = true
+
+[dependencies]
+octarium-api.workspace  = true
+octarium-domain.workspace = true
+octarium-sync.workspace = true

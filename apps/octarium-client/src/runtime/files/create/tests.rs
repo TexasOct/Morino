@@ -251,11 +251,7 @@ impl Harness {
         let observation = Observation::subscribe(remote)
             .unwrap_or_else(|_| panic!("fixture workspace observation should subscribe"));
         let weak = Arc::downgrade(&observation.workspace);
-        self.worker
-            .workspace_lanes
-            .lock()
-            .unwrap()
-            .insert(workspace(), weak.clone());
+        self.worker.workspace_lanes.remember(&observation.workspace);
         self.worker.model.connected = true;
         self.worker.model.selected = Some(workspace());
         self.worker.model.service = Some(service(41));

@@ -73,6 +73,20 @@ pub struct RemoteWorkspace {
     retired: bool,
 }
 
+impl octarium_client_workspace::WorkspaceLease for RemoteWorkspace {
+    type Error = RemoteError;
+
+    fn key(&self) -> &WorkspaceKey {
+        self.key()
+    }
+    fn daemon_service(&self) -> Result<ServiceId, RemoteError> {
+        self.daemon_service_id()
+    }
+    fn is_invalidated(&self) -> bool {
+        self.invalidation().is_some()
+    }
+}
+
 impl RemoteWorkspace {
     pub(crate) fn archive_client(&self) -> &RemoteClient {
         &self.client
@@ -297,31 +311,6 @@ impl RemoteWorkspace {
         .await
     }
 
-    fn resolve_acquire_root(
-        registry: octarium_wire::catalog::WireRegistrySnapshot,
-        key: &WorkspaceKey,
-        project: Option<&ProjectId>,
-    ) -> Result<PathBuf, RemoteError> {
-        let registry = registry.to_api()?;
-        let definition = registry
-            .workspaces
-            .iter()
-            .find(|definition| definition.id == key.workspace)
-            .ok_or_else(|| {
-                RemoteError::Operation(BackendError::new(
-                    ErrorCode::NotFound,
-                    "workspace is not registered on this daemon",
-                ))
-            })?;
-        if project.is_some_and(|project| project != &definition.project_id) {
-            return Err(RemoteError::Operation(BackendError::new(
-                ErrorCode::Conflict,
-                "workspace destination project changed",
-            )));
-        }
-        Ok(definition.root().to_path_buf())
-    }
-
     async fn acquire_key_async<F: std::future::Future<Output = ()>>(
         client: Arc<RemoteClient>,
         bootstrap: WireBootstrap,
@@ -359,7 +348,8 @@ impl RemoteWorkspace {
                 Err(error) => return Err(error),
             }
         };
-        let root = Self::resolve_acquire_root(registry, &key, project)?;
+        let root = octarium_client_workspace::resolve_root(&registry.to_api()?, &key, project)
+            .map_err(RemoteError::Operation)?;
         Self::acquire_async(client, bootstrap, key, root, connector, sleep).await
     }
 

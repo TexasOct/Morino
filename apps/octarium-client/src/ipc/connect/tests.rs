@@ -51,6 +51,7 @@ struct MemoryConnector {
     connections: AtomicUsize,
     registry_busy: Arc<AtomicUsize>,
     acquisitions: Arc<AtomicUsize>,
+    releases: Arc<AtomicUsize>,
     clients: Mutex<Vec<Weak<RemoteClient>>>,
     servers: Mutex<Vec<thread::JoinHandle<()>>>,
 }
@@ -75,6 +76,7 @@ impl BusinessConnector for MemoryConnector {
         let registry = self.registry.clone();
         let registry_busy = self.registry_busy.clone();
         let acquisitions = self.acquisitions.clone();
+        let releases = self.releases.clone();
         let server = thread::spawn(move || {
             let (session, mut lane) = accept_with(
                 server,
@@ -110,7 +112,10 @@ impl BusinessConnector for MemoryConnector {
                         acquisitions.fetch_add(1, Ordering::SeqCst);
                         serde_json::json!({"state": "ready", "ticket": 1, "service": service(23), "workspace": workspace()})
                     }
-                    "workspace.release" => serde_json::json!({"workspace": workspace()}),
+                    "workspace.release" => {
+                        releases.fetch_add(1, Ordering::SeqCst);
+                        serde_json::json!({"workspace": workspace()})
+                    }
                     "backend.subscribe" => {
                         let request: WireSubscribeRequest =
                             serde_json::from_value(request.arguments).unwrap();
@@ -236,6 +241,7 @@ fn injected_connector_drives_control_workspace_and_replacement_without_unix() {
         connections: AtomicUsize::new(0),
         registry_busy: Arc::default(),
         acquisitions: Arc::default(),
+        releases: Arc::default(),
         clients: Mutex::default(),
         servers: Mutex::default(),
     });
@@ -261,16 +267,49 @@ fn injected_connector_drives_control_workspace_and_replacement_without_unix() {
     assert_eq!(error.detail, "the workspace registry is contended; retry");
     assert_eq!(connector.acquisitions.load(Ordering::SeqCst), 0);
     assert_eq!(connector.registry_busy.load(Ordering::SeqCst), 0);
-    let acquired = control
-        .open_workspace_key(workspace().to_api().unwrap())
-        .unwrap();
+    use octarium_client_workspace::{Acquisition, WorkspaceOwner};
+
+    let owner = WorkspaceOwner::default();
+    let key = workspace().to_api().unwrap();
+    let daemon = control.daemon_service_id().unwrap();
+    let Acquisition::Fresh(open) = owner
+        .select(key.clone())
+        .from_daemon(daemon.clone(), false)
+        .unwrap()
+    else {
+        panic!("first selection requires acquisition");
+    };
+    let binding = crate::async_runtime::block_on(
+        open.acquire(|key| control.open_workspace_key_async(key, tokio::time::sleep)),
+    )
+    .unwrap();
+    let Ok((acquired, _)) = binding.validate() else {
+        panic!("the acquired workspace should match the selected source");
+    };
+    owner.remember(&acquired);
+    let Acquisition::Retained(binding) = owner
+        .select(key.clone())
+        .from_daemon(daemon, false)
+        .unwrap()
+    else {
+        panic!("the same source should reuse its lease");
+    };
+    let Ok((retained, _)) = binding.validate() else {
+        panic!("the retained workspace should match the selected source");
+    };
+    assert!(Arc::ptr_eq(&acquired, &retained));
     assert_eq!(connector.acquisitions.load(Ordering::SeqCst), 1);
     assert_eq!(acquired.workspace_root(), root);
     assert_eq!(acquired.backend().identity().epoch, 23);
     acquired.resnapshot().unwrap();
     let replacement = acquired.replacement().unwrap();
     assert_eq!(replacement.key(), acquired.key());
-    acquired.shutdown().unwrap();
+    drop(acquired);
+    assert_eq!(connector.releases.load(Ordering::SeqCst), 0);
+    assert!(owner.try_live(&key).is_some());
+    drop(retained);
+    assert_eq!(connector.releases.load(Ordering::SeqCst), 1);
+    assert!(owner.try_live(&key).is_none());
     replacement.resnapshot().unwrap();
     replacement.shutdown().unwrap();
     control

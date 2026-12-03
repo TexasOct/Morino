@@ -17,4 +17,7 @@ Execute consumes its original capture on the same physical lane. Inspect takes
 a lane selected by the app, verifies the backend, and only observes the original
 record. Other resource adapters still live in the app.
 
+`workspace.rs` drives the workspace acquire and ticket-poll exchanges on one
+authenticated lane. It retries only an explicit Busy response.
+
 Run `cargo nextest run -p octarium-client-ipc --lib --locked --offline`.

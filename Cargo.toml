@@ -11,6 +11,7 @@ version = "0.1.0"
 # General crates
 octarium-api          = { path = "crates/api" }
 octarium-client-ipc       = { path = "crates/client-ipc" }
+octarium-client-workspace = { path = "crates/client-workspace" }
 octarium-bootstrap    = { path = "crates/bootstrap" }
 octarium-domain       = { path = "crates/domain" }
 octarium-logging      = { path = "crates/logging" }

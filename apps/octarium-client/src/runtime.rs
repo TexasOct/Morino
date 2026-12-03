@@ -25,6 +25,7 @@ use octarium_api::{
     BackendHandle, BackendId, BackendSnapshot, Command, CommandResult, ErrorCode, RequestHandle,
     RequestPoll, ServiceId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot,
 };
+use octarium_client_workspace::{Binding, WorkspaceOwner};
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_files::{
     browser::{FileBrowser, FilesIntent, FilesScope},
@@ -199,7 +200,7 @@ pub(crate) struct Connection {
     editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
     /// Active workspace lanes, keyed by backend + workspace so cross-daemon
     /// image and file readers resolve the owning daemon directly.
-    workspace_lanes: Arc<Mutex<HashMap<WorkspaceKey, std::sync::Weak<RemoteWorkspace>>>>,
+    workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
 }
 
 /// Stable bindings keep receipt identity; only the workspace index is revoked
@@ -258,10 +259,9 @@ pub(in crate::runtime) enum TaskOutcome {
     WorkspaceAcquired {
         request: u64,
         key: WorkspaceKey,
-        expected_daemon: ServiceId,
         hints: Vec<SessionKey>,
         started: Instant,
-        result: Result<Arc<RemoteWorkspace>, Failure>,
+        result: Result<Binding<RemoteWorkspace>, Failure>,
     },
     PreferencesReady {
         request: u64,
@@ -380,7 +380,7 @@ struct Worker {
     session_renames: HashMap<SessionKey, rename::Ticket>,
     closing_sessions: Vec<session::closing::SessionClose>,
     close_workspaces: HashMap<u64, session::closing::CloseAuthority>,
-    workspace_lanes: Arc<Mutex<HashMap<WorkspaceKey, std::sync::Weak<RemoteWorkspace>>>>,
+    workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
     // This weak handle carries no draft state or original request ownership.
     session: SessionHandle,
     draft_factory: Option<DraftFactory>,

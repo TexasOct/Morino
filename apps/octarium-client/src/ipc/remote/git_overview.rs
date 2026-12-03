@@ -1,16 +1,12 @@
 //! Typed Git status replica on an already acquired workspace lane.
-use std::num::NonZeroU64;
-
 use octarium_api::{
     ServiceId, WorkspaceKey,
-    observe::{
-        Baseline, ConnectionGeneration, Control, GitScope, Interest, InterestGeneration, Open,
-        SubscriptionId, resources::GitOverview,
-    },
+    observe::{Baseline, resources::GitOverview},
 };
+use octarium_client_ipc::observe::{OpenAck, PreparedOpen};
 use octarium_wire::{
     lifecycle::WireSubscriptionEventBody,
-    observe::{OPERATION_OBSERVE_GIT_OVERVIEW, Receiver, WireControl, WireDelivery},
+    observe::{Receiver, WireDelivery},
 };
 
 use super::*;
@@ -18,7 +14,7 @@ use super::*;
 pub(crate) struct Overview {
     stream: RemoteSubscription,
     receiver: Receiver,
-    receipt: Option<RemoteReceipt>,
+    receipt: Option<OpenAck>,
     deadline: Instant,
 }
 
@@ -28,38 +24,14 @@ impl RemoteClient {
         service: &ServiceId,
         workspace: WorkspaceKey,
     ) -> Result<Overview, RemoteError> {
-        let id = self.control_lane.reserve_subscription_id();
-        let nonce = NonZeroU64::new(id).expect("nonzero subscription");
-        let request = self.reserve_request()?;
-        let open = Open {
-            request: octarium_api::RequestId {
-                service: service.clone(),
-                sequence: request.sequence,
-            },
-            stream: octarium_api::observe::StreamId {
-                service: service.clone(),
-                connection: ConnectionGeneration(nonce),
-                subscription: SubscriptionId(nonce),
-                interest_generation: InterestGeneration(nonce),
-            },
-            interest: Interest::GitOverview {
-                workspace,
-                scope: GitScope::Workspace,
-            },
-        };
-        let args = serde_json::to_value(WireControl::try_from(&Control::Open(open.clone()))?)?;
-        let receiver = Receiver::new(open)?;
+        let open = PreparedOpen::git_overview(&self.requests, service, workspace)?;
+        let id = open.subscription();
         let stream = RemoteSubscription {
             client: self.clone(),
             local: LocalSubscription::register(&self.control_lane, id, None),
         };
         stream.wake_current_thread();
-        let receipt = self.start_call_at(
-            request.sequence,
-            OPERATION_OBSERVE_GIT_OVERVIEW,
-            args,
-            Some(thread::current()),
-        )?;
+        let (receiver, receipt) = open.send(Some(thread::current()))?;
         Ok(Overview {
             stream,
             receiver,
@@ -77,13 +49,8 @@ impl Overview {
 
     pub(crate) fn poll(&mut self) -> Result<Option<&GitOverview>, RemoteError> {
         if let Some(receipt) = &self.receipt {
-            match receipt.try_result::<u64>(&self.stream.client)? {
-                Some(id) if id == self.stream.id() => self.receipt = None,
-                Some(_) => {
-                    return Err(RemoteError::Closed(
-                        "Git overview acknowledged another subscription".into(),
-                    ));
-                }
+            match receipt.try_ack(&self.stream.client.requests)? {
+                Some(()) => self.receipt = None,
                 None if Instant::now() < self.deadline => return Ok(None),
                 None => return Err(RemoteError::Timeout),
             }

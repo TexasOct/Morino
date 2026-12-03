@@ -3,15 +3,13 @@ use std::num::NonZeroU64;
 
 use octarium_api::{
     ServiceId, SessionKey,
-    observe::{
-        Baseline, ConnectionGeneration, Control, Interest, InterestGeneration, Open, ResyncReason,
-        Status, StreamId, SubscriptionId,
-    },
+    observe::{Baseline, ResyncReason, Status, StreamId},
     snapshots::{SessionSnapshot, ViewportSource},
 };
+use octarium_client_ipc::observe::{OpenAck, PreparedOpen};
 use octarium_wire::{
     lifecycle::WireSubscriptionEventBody,
-    observe::{OPERATION_OBSERVE_SESSION_DETAIL, Receiver, WireControl, WireDelivery},
+    observe::{Receiver, WireDelivery},
 };
 
 use super::*;
@@ -21,7 +19,7 @@ use super::*;
 pub struct SessionDetail {
     stream: RemoteSubscription,
     receiver: Receiver,
-    pending: Option<RemoteReceipt>,
+    pending: Option<OpenAck>,
     baseline_deadline: Instant,
     publication: Option<NonZeroU64>,
     cached_snapshot: Option<Arc<SessionSnapshot>>,
@@ -59,39 +57,13 @@ impl SessionDetail {
         timeline_limit: NonZeroU64,
         waker: Option<&std::task::Waker>,
     ) -> Result<Self, RemoteError> {
-        let id = client.control_lane.reserve_subscription_id();
-        let nonce = NonZeroU64::new(id).expect("nonzero subscription");
-        let request = client.reserve_request()?;
-        // A stream uses the workspace service for its embedded runtime leases;
-        // the outer operation still addresses the authenticated daemon epoch.
-        let open = Open {
-            request: octarium_api::RequestId {
-                service: service.clone(),
-                sequence: request.sequence,
-            },
-            stream: StreamId {
-                service: service.clone(),
-                connection: ConnectionGeneration(nonce),
-                subscription: SubscriptionId(nonce),
-                interest_generation: InterestGeneration(nonce),
-            },
-            interest: Interest::SessionDetail {
-                session: key,
-                timeline_limit,
-            },
-        };
-        let args = serde_json::to_value(WireControl::try_from(&Control::Open(open.clone()))?)?;
-        let receiver = Receiver::new(open)?;
+        let open = PreparedOpen::session_detail(&client.requests, service, key, timeline_limit)?;
+        let id = open.subscription();
         let stream = RemoteSubscription {
             client: client.clone(),
             local: LocalSubscription::register(&client.control_lane, id, waker),
         };
-        let pending = client.start_call_at(
-            request.sequence,
-            OPERATION_OBSERVE_SESSION_DETAIL,
-            args,
-            None,
-        )?;
+        let (receiver, pending) = open.send(None)?;
         if let Some(waker) = waker {
             pending.register_waker(waker);
         }
@@ -168,19 +140,14 @@ impl SessionDetail {
 
     fn advance(&mut self) -> Result<bool, RemoteError> {
         if let Some(receipt) = &self.pending {
-            match receipt.try_result::<u64>(&self.stream.client)? {
+            match receipt.try_ack(&self.stream.client.requests)? {
                 None if Instant::now() >= self.baseline_deadline => {
                     return Err(RemoteError::Timeout);
                 }
                 None => return Ok(false),
-                Some(id) if id == self.stream.id() => {
+                Some(()) => {
                     self.pending = None;
                     self.baseline_deadline = Instant::now() + Duration::from_secs(10);
-                }
-                Some(_) => {
-                    return Err(RemoteError::Unsupported(
-                        "detail acknowledged a different subscription".into(),
-                    ));
                 }
             }
         }

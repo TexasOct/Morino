@@ -1,24 +1,17 @@
 //! Exact, read-only member observation bound to the original control lane.
-use std::num::NonZeroU64;
-
 use octarium_api::{
     ServiceId,
-    observe::{
-        Baseline, ConnectionGeneration, Control, Interest, InterestGeneration, Open, Status,
-        StreamId, SubscriptionId, summary::Inventory,
-    },
+    observe::{Baseline, Status, summary::Inventory},
 };
-use octarium_wire::{
-    lifecycle::WireSubscriptionEventBody,
-    observe::{OPERATION_OBSERVE_MEMBERS, Receiver, WireControl},
-};
+use octarium_client_ipc::observe::{OpenAck, PreparedOpen};
+use octarium_wire::{lifecycle::WireSubscriptionEventBody, observe::Receiver};
 
 use super::*;
 
 pub(crate) struct Members {
     stream: RemoteSubscription,
     receiver: Receiver,
-    pending: Option<RemoteReceipt>,
+    pending: Option<OpenAck>,
     baseline_deadline: Option<Instant>,
 }
 
@@ -27,45 +20,13 @@ impl Members {
         client: &Arc<RemoteClient>,
         service: &ServiceId,
     ) -> Result<Self, RemoteError> {
-        if client.server().backend_id != service.backend.as_str()
-            || client.server().epoch.0 != service.epoch
-        {
-            return Err(RemoteError::Closed(
-                "member observation requires the original daemon service".into(),
-            ));
-        }
-        let id = client.control_lane.reserve_subscription_id();
-        let nonce = NonZeroU64::new(id).expect("subscription ids start at one");
-        let call = client.reserve_request()?;
-        // This nonce is echoed within the authenticated socket; it grants no
-        // authority and never lets frames migrate between sockets.
-        let open = Open {
-            request: octarium_api::RequestId {
-                service: service.clone(),
-                sequence: call.sequence,
-            },
-            stream: StreamId {
-                service: service.clone(),
-                connection: ConnectionGeneration(nonce),
-                subscription: SubscriptionId(nonce),
-                interest_generation: InterestGeneration(nonce),
-            },
-            interest: Interest::MemberSummaries {
-                backend: service.backend.clone(),
-            },
-        };
-        let args = serde_json::to_value(WireControl::try_from(&Control::Open(open.clone()))?)?;
-        let receiver = Receiver::new(open)?;
+        let open = PreparedOpen::members(&client.requests, service)?;
+        let id = open.subscription();
         let stream = RemoteSubscription {
             client: client.clone(),
             local: LocalSubscription::register(&client.control_lane, id, None),
         };
-        let pending = client.start_call_at(
-            call.sequence,
-            OPERATION_OBSERVE_MEMBERS,
-            args,
-            Some(thread::current()),
-        )?;
+        let (receiver, pending) = open.send(Some(thread::current()))?;
         stream.wake_current_thread();
         Ok(Self {
             stream,
@@ -78,15 +39,14 @@ impl Members {
     pub(crate) fn poll(&mut self) -> Result<Option<&Inventory>, ()> {
         if let Some(receipt) = &self.pending {
             match receipt
-                .try_result::<u64>(&self.stream.client)
+                .try_ack(&self.stream.client.requests)
                 .map_err(|_| ())?
             {
                 None => return Ok(None),
-                Some(id) if id == self.stream.id() => {
+                Some(()) => {
                     self.pending = None;
                     self.baseline_deadline = Some(Instant::now() + Duration::from_secs(5));
                 }
-                Some(_) => return Err(()),
             }
         }
         let mut changed = false;

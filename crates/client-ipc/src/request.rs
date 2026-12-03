@@ -60,6 +60,10 @@ impl Requests {
         }
     }
 
+    pub(crate) fn lane(&self) -> &ControlLane {
+        &self.control_lane
+    }
+
     pub fn server(&self) -> &ServerIdentity {
         &self.server
     }

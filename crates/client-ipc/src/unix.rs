@@ -16,10 +16,10 @@ impl AsRawFd for Descriptor {
     }
 }
 
-pub(super) struct UnixHalf(AsyncFd<Descriptor>);
+pub struct UnixHalf(AsyncFd<Descriptor>);
 
 impl UnixHalf {
-    pub(super) fn new(transport: Box<dyn Transport>) -> io::Result<Self> {
+    pub fn new(transport: Box<dyn Transport>) -> io::Result<Self> {
         let fd = transport
             .raw_fd()
             .ok_or_else(|| io::Error::other("expected a nonblocking Unix lane half"))?;
@@ -27,7 +27,7 @@ impl UnixHalf {
         AsyncFd::new(Descriptor(transport, fd)).map(Self)
     }
 
-    pub(super) async fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
+    pub async fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
         // The reader owns partial frames and any bytes read ahead of the handshake.
         if let Some(buffered) = self.0.get_mut().0.try_receive()? {
             return Ok(buffered);
@@ -45,11 +45,7 @@ impl UnixHalf {
     }
 
     /// On failure the owner must close the lane: the peer may have a frame prefix.
-    pub(super) async fn send(
-        &mut self,
-        frame: &[u8],
-        timeout: Duration,
-    ) -> Result<(), TransportError> {
+    pub async fn send(&mut self, frame: &[u8], timeout: Duration) -> Result<(), TransportError> {
         let mut offset = 0;
         let result = time::timeout(timeout, async {
             while offset < frame.len() {

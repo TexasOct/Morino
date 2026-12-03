@@ -86,6 +86,7 @@ fn ipc_does_not_own_app_preference_documents_or_native_runtime() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut paths = rust_files(&root.join("ipc"));
     paths.push(root.join("ipc.rs"));
+    paths.extend(rust_files(&workspace_root().join("crates/client-ipc/src")));
     for path in paths.into_iter().filter(|path| {
         !is_test_module_file(path) && path.file_name().is_none_or(|name| name != "fixtures.rs")
     }) {
@@ -97,6 +98,26 @@ fn ipc_does_not_own_app_preference_documents_or_native_runtime() {
                 path.display()
             );
         }
+    }
+}
+
+#[test]
+fn client_ipc_depends_only_on_daemon_contracts_and_io() {
+    let manifest = workspace_root().join("crates/client-ipc/Cargo.toml");
+    let allowed = [
+        "octarium-api",
+        "octarium-protocol",
+        "octarium-transport",
+        "octarium-wire",
+        "serde",
+        "serde_json",
+        "tokio",
+    ];
+    for dependency in production_dependencies(&source(&manifest)) {
+        assert!(
+            allowed.contains(&dependency.as_str()),
+            "client IPC must not depend on {dependency}"
+        );
     }
 }
 

@@ -1,0 +1,13 @@
+[package]
+edition.workspace = true
+name              = "octarium-client-ipc"
+version.workspace = true
+
+[dependencies]
+octarium-api.workspace       = true
+octarium-protocol.workspace  = true
+octarium-transport.workspace = true
+octarium-wire.workspace      = true
+serde.workspace              = true
+serde_json.workspace         = true
+tokio.workspace              = true

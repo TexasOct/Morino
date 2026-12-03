@@ -98,15 +98,15 @@ impl Connection {
     }
 
     /// The native adapter already owns I/O splitting and cancellation.
-    pub(crate) fn from_parts(transport: Box<dyn Transport>, session: Session) -> Self {
+    pub fn from_parts(transport: Box<dyn Transport>, session: Session) -> Self {
         Self { transport, session }
     }
 
-    pub(super) fn has_unix_fd(&self) -> bool {
+    pub fn has_unix_fd(&self) -> bool {
         self.transport.raw_fd().is_some()
     }
 
-    pub(super) fn into_unix_reader(self) -> std::io::Result<super::unix::UnixHalf> {
+    pub fn into_unix_reader(self) -> std::io::Result<super::unix::UnixHalf> {
         super::unix::UnixHalf::new(self.transport)
     }
 

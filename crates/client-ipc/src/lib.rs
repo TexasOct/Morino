@@ -1,0 +1,10 @@
+//! Daemon communication mechanisms independent of the application and UI.
+
+pub mod async_runtime;
+mod framed_connection;
+mod handshake;
+mod unix;
+
+pub use framed_connection::{Connection, ConnectionError};
+pub use handshake::{LaneHandshakeError, hello, negotiate_lane};
+pub use unix::UnixHalf;

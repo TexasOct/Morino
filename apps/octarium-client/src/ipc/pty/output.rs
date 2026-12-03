@@ -11,7 +11,7 @@ use octarium_sync::PoisonExt;
 use octarium_transport::Transport;
 use tokio::sync::Notify;
 
-use crate::ipc::unix::UnixHalf;
+use octarium_client_ipc::UnixHalf;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     pty::{

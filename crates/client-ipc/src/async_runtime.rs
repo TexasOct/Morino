@@ -1,9 +1,7 @@
 //! Shared Tokio runtime for client background async tasks and blocking work.
 //!
-//! When running inside the NSH app shell, the UI root installs NSH's ambient
-//! `nsh-tasks` handle before starting client workers so NSH tasks and client
-//! tasks share one Tokio runtime. Standalone callers and tests lazily fall back
-//! to a process-local `octarium-async` runtime.
+//! The host can install its ambient Tokio handle before starting workers.
+//! Standalone callers lazily fall back to a process-local runtime.
 
 use std::{future::Future, sync::OnceLock};
 
@@ -54,9 +52,9 @@ impl SharedRuntime {
 
 static RUNTIME: SharedRuntime = SharedRuntime::new();
 
-// A single shared reactor keeps control-lane reads independent of NSH work
+// A single shared reactor keeps control-lane reads independent of host work
 // and synchronous client adapters, without dedicating a thread to each lane.
-pub(crate) fn io_runtime() -> &'static Handle {
+pub fn io_runtime() -> &'static Handle {
     static IO: OnceLock<Runtime> = OnceLock::new();
     IO.get_or_init(|| {
         Builder::new_multi_thread()
@@ -70,20 +68,20 @@ pub(crate) fn io_runtime() -> &'static Handle {
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub(crate) fn is_initialized() -> bool {
+pub fn is_initialized() -> bool {
     RUNTIME.is_initialized()
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub(crate) fn install_shared_handle(handle: Handle) -> bool {
+pub fn install_shared_handle(handle: Handle) -> bool {
     RUNTIME.install(handle)
 }
 
-pub(crate) fn runtime() -> &'static Handle {
+pub fn runtime() -> &'static Handle {
     RUNTIME.get_or_init()
 }
 
-pub(crate) fn spawn<F>(future: F) -> JoinHandle<F::Output>
+pub fn spawn<F>(future: F) -> JoinHandle<F::Output>
 where
     F: Future + Send + 'static,
     F::Output: Send + 'static,
@@ -91,7 +89,7 @@ where
     runtime().spawn(future)
 }
 
-pub(crate) fn spawn_blocking<F, R>(f: F) -> JoinHandle<R>
+pub fn spawn_blocking<F, R>(f: F) -> JoinHandle<R>
 where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
@@ -99,7 +97,7 @@ where
     runtime().spawn_blocking(f)
 }
 
-pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
+pub fn block_on<F: Future>(future: F) -> F::Output {
     if Handle::try_current().is_ok() {
         tokio::task::block_in_place(|| runtime().block_on(future))
     } else {
@@ -115,7 +113,7 @@ mod tests {
     fn shared_runtime_adopts_installed_handle_without_creating_fallback() {
         let external = Builder::new_multi_thread()
             .worker_threads(1)
-            .thread_name("test-external-nsh")
+            .thread_name("test-external-runtime")
             .enable_all()
             .build()
             .unwrap();

@@ -15,6 +15,7 @@ use std::{
 };
 
 use octarium_api::{BackendError, ErrorCode};
+use octarium_client_ipc::{Connection, ConnectionError, LaneHandshakeError, negotiate_lane};
 use octarium_protocol::{
     CHUNK_REASSEMBLY_TIMEOUT, ChannelId, ChunkAssembler, ChunkTarget, CodecError, ErrorBody,
     FrameKind, Hello, HistoryData, OperationName, OperationRequest, OperationResult, Outcome,
@@ -22,8 +23,7 @@ use octarium_protocol::{
 };
 use octarium_sync::PoisonExt;
 use octarium_transport::{
-    DuplexTransport, FrameLane, HandshakeError, Transport, TransportError,
-    connect_with_reply_timeout, send_frame,
+    DuplexTransport, FrameLane, HandshakeError, Transport, TransportError, send_frame,
 };
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
@@ -39,8 +39,6 @@ use octarium_wire::{
         WireSubscribeResult, WireSubscriptionEvent, WireSubscriptionResource, WireUnsubscribed,
     },
 };
-
-use super::framed_connection::{Connection, ConnectionError};
 
 /// Longest a client waits for a single operation result.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(130);
@@ -390,26 +388,16 @@ impl RemoteClient {
     }
 
     pub(super) fn connect_lane_at(
-        mut lane: FrameLane,
+        lane: FrameLane,
         hello: &Hello,
         output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
         expected: Option<&octarium_api::ServiceId>,
     ) -> Result<(Arc<Self>, WireBootstrap), RemoteError> {
-        let reply_timeout = expected.map(|_| Duration::from_secs(5));
-        let session = match connect_with_reply_timeout(&mut lane, hello, reply_timeout) {
-            Ok((session, _)) => session,
-            Err(error) => {
-                let _ = lane.shutdown();
-                return Err(error.into());
-            }
-        };
-        if expected.is_some_and(|service| {
-            session.server.backend_id != service.backend.as_str()
-                || session.server.epoch.0 != service.epoch
-        }) {
-            let _ = lane.shutdown();
-            return Err(tls_service_changed());
-        }
+        let (session, lane) =
+            negotiate_lane(lane, hello, expected).map_err(|error| match error {
+                LaneHandshakeError::Transport(error) => RemoteError::from(error),
+                LaneHandshakeError::ServiceChanged => tls_service_changed(),
+            })?;
         let FrameLane {
             reader,
             writer,
@@ -1181,19 +1169,4 @@ fn operation_error(error: ErrorBody) -> BackendError {
         ),
     };
     WireBackendError::new(code, detail).to_api()
-}
-
-/// Build the default hello a local desktop client sends.
-pub fn hello(client_name: &str, client_version: &str) -> Hello {
-    Hello {
-        version: octarium_protocol::PROTOCOL_VERSION,
-        wire_schema_min: octarium_wire::MIN_WIRE_SCHEMA_VERSION,
-        wire_schema_max: octarium_wire::WIRE_SCHEMA_VERSION,
-        client: octarium_protocol::ClientIdentity {
-            name: client_name.to_owned(),
-            version: client_version.to_owned(),
-        },
-        limits: octarium_protocol::Limits::default(),
-        credential: None,
-    }
 }

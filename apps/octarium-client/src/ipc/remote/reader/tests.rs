@@ -1,4 +1,5 @@
 use super::*;
+use octarium_client_ipc::hello;
 
 #[test]
 fn history_fragments_require_a_contiguous_matching_reply() {

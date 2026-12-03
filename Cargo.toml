@@ -10,6 +10,7 @@ version = "0.1.0"
 [workspace.dependencies]
 # General crates
 octarium-api          = { path = "crates/api" }
+octarium-client-ipc   = { path = "crates/client-ipc" }
 octarium-bootstrap    = { path = "crates/bootstrap" }
 octarium-domain       = { path = "crates/domain" }
 octarium-logging      = { path = "crates/logging" }

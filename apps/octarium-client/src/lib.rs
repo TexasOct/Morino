@@ -12,7 +12,7 @@
 //!   peer cannot widen its own bound after the handshake.
 //! - Protocol values stay wire values: `octarium-api` types are mapped before they reach this crate
 //!   and after they leave it.
-mod async_runtime;
+use octarium_client_ipc::async_runtime;
 pub mod daemon;
 mod ipc;
 mod logging;

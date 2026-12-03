@@ -11,11 +11,9 @@ mod dial;
 mod files;
 #[cfg(test)]
 pub(crate) mod fixtures;
-mod framed_connection;
 mod git;
 mod pty;
 pub(crate) mod remote;
-mod unix;
 mod workspace;
 
 pub use backend::{HistoryDemand, HistoryLoad, HistoryStatus, RemoteBackend, RemoteWorkspace};
@@ -35,13 +33,13 @@ pub use dial::{
 pub use files::{
     CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, PreparedFileCreate, RemoteFiles,
 };
-pub use framed_connection::{Connection, ConnectionError};
 pub use git::{GitCancellation, RemoteGit, RemoteGitOperation, RemoteGitResult};
+pub use octarium_client_ipc::{Connection, ConnectionError, hello};
 pub use pty::{PtyOpener, PtyOutput, PtySize, PtyStatus, RemotePty};
 pub use remote::{
     CALL_TIMEOUT, Invalidation, InvalidationReason, LinkHealth, LinkHealthSnapshot,
     MAX_SUBSCRIPTION_EVENTS, RemoteClient, RemoteError, RemoteSubscription, SubscriptionFrame,
-    hello, session_detail::SessionDetail,
+    session_detail::SessionDetail,
 };
 pub use workspace::{
     OwnerAdmissionToken, OwnerShutdownPoll, WorkspaceAcquirePoll, WorkspaceAcquireToken,

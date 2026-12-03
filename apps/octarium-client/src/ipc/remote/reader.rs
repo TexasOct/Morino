@@ -132,7 +132,7 @@ pub(super) fn reader_loop(mut connection: Connection, state: ReaderState) {
     let _ = state.cancel.lock_or_recover().shutdown();
 }
 
-async fn read_unix(mut reader: crate::ipc::unix::UnixHalf, limits: Limits, state: ReaderState) {
+async fn read_unix(mut reader: octarium_client_ipc::UnixHalf, limits: Limits, state: ReaderState) {
     let mut chunks = ChunkAssembler::for_connection(32, CHUNK_REASSEMBLY_TIMEOUT, &limits);
     let failure = loop {
         let received = tokio::time::timeout(READ_POLL, reader.receive()).await;

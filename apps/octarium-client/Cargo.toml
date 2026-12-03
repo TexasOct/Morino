@@ -28,6 +28,7 @@ tokio.workspace      = true
 # sys-locale                        = { workspace = true, optional = true }
 
 octarium-api.workspace          = true
+octarium-client-ipc.workspace   = true
 octarium-bootstrap.workspace    = true
 octarium-domain.workspace       = true
 octarium-i18n.workspace         = true

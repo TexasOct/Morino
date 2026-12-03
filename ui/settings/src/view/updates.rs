@@ -1,18 +1,23 @@
-//! Update presentation only. The client owns validation, scheduling and actions.
+//! Update presentation. The client owns validation, scheduling and actions.
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
 use octarium_ui_component::{
-    button::{ButtonSize, ButtonTone, labeled_button},
+    button::{ButtonSize, ButtonTone, button},
     control::switch,
+    row::setting_row,
+    surface::spinner,
 };
-use octarium_ui_theme::style::{ModernStyled, space, typography};
+use octarium_ui_theme::style::{
+    self, ColorRole, ModernStyled, dimension, space, typography, weight,
+};
 
 use super::{copy::MessageId as T, panel::SettingsPanel};
 
-pub struct UpdateActions {
-    pub open: Option<Rc<dyn Fn()>>,
-    pub remind: Rc<dyn Fn()>,
+#[derive(Clone)]
+pub struct UpdateAction {
+    pub label: T,
+    pub run: Rc<dyn Fn()>,
 }
 
 #[derive(Clone, Default)]
@@ -22,22 +27,64 @@ pub enum UpdateStatus {
     Idle,
     Checking,
     Current,
-    Available {
+    Release {
         version: String,
-        actions: Rc<UpdateActions>,
+        phase: ReleasePhase,
     },
     Offline,
     Failed,
+}
+
+#[derive(Clone, Copy)]
+pub enum ReleasePhase {
+    Available,
+    Downloading,
+    Ready,
+    Opening,
+    DownloadFailed,
+}
+
+impl UpdateStatus {
+    fn busy(&self) -> bool {
+        matches!(
+            self,
+            Self::Checking
+                | Self::Release {
+                    phase: ReleasePhase::Downloading | ReleasePhase::Opening,
+                    ..
+                }
+        )
+    }
+
+    fn note(&self) -> T {
+        match self {
+            Self::Disabled => T::SettingsUpdatesDisabled,
+            Self::Idle => T::SettingsUpdatesIdle,
+            Self::Checking => T::SettingsUpdatesChecking,
+            Self::Current => T::SettingsUpdatesCurrent,
+            Self::Offline => T::SettingsUpdatesOffline,
+            Self::Failed => T::SettingsUpdatesFailed,
+            Self::Release { phase, .. } => match phase {
+                ReleasePhase::Available => T::SettingsUpdatesAvailable,
+                ReleasePhase::Downloading => T::SettingsUpdatesDownloading,
+                ReleasePhase::Ready => T::SettingsUpdatesDmgReady,
+                ReleasePhase::Opening => T::SettingsUpdatesOpeningDmg,
+                ReleasePhase::DownloadFailed => T::SettingsUpdatesDmgFailed,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct UpdateView {
     pub status: UpdateStatus,
     pub automatic: bool,
-    pub preview: bool,
     pub last_success: Option<String>,
     pub check: Option<Rc<dyn Fn()>>,
     pub set_automatic: Option<Rc<dyn Fn(bool)>>,
+    pub primary: Option<UpdateAction>,
+    pub download_page: Option<UpdateAction>,
+    pub remind: Option<UpdateAction>,
 }
 
 impl SettingsPanel {
@@ -50,96 +97,180 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     let copy = panel.copy;
     let updates = panel.updates;
     let blocked = panel.interaction_blocked();
-    view().flex_col().gap(px(space::SM)).child(dynamic(move || {
-        let model = updates.get();
-        let status = match &model.status {
-            UpdateStatus::Disabled => Some(T::SettingsUpdatesDisabled),
-            UpdateStatus::Idle | UpdateStatus::Available { .. } => None,
-            UpdateStatus::Checking => Some(T::SettingsUpdatesChecking),
-            UpdateStatus::Current => Some(T::SettingsUpdatesCurrent),
-            UpdateStatus::Offline => Some(T::SettingsUpdatesOffline),
-            UpdateStatus::Failed => Some(T::SettingsUpdatesFailed),
-        };
-        let checking = matches!(model.status, UpdateStatus::Checking);
-        let available = match model.status {
-            UpdateStatus::Available { version, actions } => Some((version, actions)),
-            _ => None,
-        };
-        view()
-            .flex_col()
-            .gap(px(space::SM))
-            .child(model.preview.then(|| {
-                text(move || copy.text(T::SettingsUpdatesPreview))
-                    .modern_type(typography::SETTINGS_NOTE)
-            }))
-            .child(
-                status.map(|id| text(move || copy.text(id)).modern_type(typography::SETTINGS_NOTE)),
-            )
-            .child(model.last_success.map(|time| {
-                text(move || copy.format(T::SettingsUpdatesLast, &[("time", time.clone())]))
-                    .modern_type(typography::SETTINGS_NOTE)
-            }))
-            .child(model.set_automatic.map(|set| {
-                let automatic = model.automatic;
-                switch(
-                    move || automatic,
-                    move || blocked.get(),
-                    move || copy.text(T::SettingsUpdatesAutomatic),
-                    move |enabled| set(enabled),
-                )
+    let details = view()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(px(space::XS))
+        .child(
+            text(move || copy.text(T::SettingsUpdates))
+                .modern_type(typography::SETTINGS_TITLE)
+                .font_weight(weight::EMPHASIS),
+        )
+        .child(
+            text(move || {
+                updates.with(|model| match &model.status {
+                    UpdateStatus::Release { version, .. } => {
+                        copy.format(T::SettingsUpdatesAvailable, &[("version", version.clone())])
+                    }
+                    status => copy.text(status.note()),
+                })
+            })
+            .modern_type(typography::SETTINGS_INTRO)
+            .text_color(style::color(ColorRole::Muted)),
+        )
+        .child(dynamic(move || {
+            let model = updates.get();
+            let note = match model.status {
+                UpdateStatus::Release {
+                    phase: ReleasePhase::Available,
+                    ..
+                } => None,
+                UpdateStatus::Release { .. } => Some(model.status.note()),
+                _ => None,
+            };
+            view()
+                .flex_col()
+                .min_w(px(0.0))
+                .gap(px(space::XS))
+                .child(note.map(|note| {
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(space::XS))
+                        .child(model.status.busy().then(|| spinner(12.0)))
+                        .child(
+                            text(move || copy.text(note))
+                                .min_w(px(0.0))
+                                .modern_type(typography::SETTINGS_NOTE)
+                                .text_color(style::color(ColorRole::Muted)),
+                        )
+                }))
+                .child(model.last_success.map(|time| {
+                    text(move || copy.format(T::SettingsUpdatesLast, &[("time", time.clone())]))
+                        .modern_type(typography::SETTINGS_NOTE)
+                        .text_color(style::color(ColorRole::Quiet))
+                }))
+        }));
+    let actions = view()
+        .flex_col()
+        .min_w(px(0.0))
+        .gap(px(space::XS))
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .justify_end()
+                .gap(px(space::SM))
                 .child(
-                    text(move || copy.text(T::SettingsUpdatesAutomatic))
-                        .modern_type(typography::SETTINGS_ROW),
-                )
-            }))
-            .child(
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(space::SM))
-                    .child(model.check.map(|check| {
-                        labeled_button(ButtonTone::Secondary, ButtonSize::Default, "refresh-cw")
-                            .child(text(move || copy.text(T::SettingsUpdatesCheck)))
-                            .disabled(move || checking || blocked.get())
-                            .on_press(move || check())
-                    })),
-            )
-            .child(available.map(|(version, actions)| {
-                let remind = actions.remind.clone();
-                view()
-                    .flex_col()
-                    .gap(px(space::SM))
-                    .child(
-                        text(move || {
-                            copy.format(
-                                T::SettingsUpdatesAvailable,
-                                &[("version", version.clone())],
-                            )
+                    button(ButtonTone::Secondary, ButtonSize::Default)
+                        .accessibility_label(move || {
+                            Some(copy.text(T::SettingsUpdatesCheck).into())
                         })
-                        .modern_type(typography::SETTINGS_ROW),
-                    )
-                    .child(
-                        view()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap(px(space::SM))
-                            .child(actions.open.clone().map(|open| {
-                                labeled_button(
-                                    ButtonTone::Primary,
-                                    ButtonSize::Default,
-                                    "external-link",
-                                )
-                                .child(text(move || copy.text(T::SettingsUpdatesOpen)))
+                        .disabled(move || {
+                            blocked.get()
+                                || updates
+                                    .with(|model| model.check.is_none() || model.status.busy())
+                        })
+                        .on_press(move || {
+                            if let Some(check) = updates.with_untracked(|model| model.check.clone())
+                            {
+                                check();
+                            }
+                        })
+                        .child(text(move || copy.text(T::SettingsUpdatesCheck))),
+                )
+                .child({
+                    let label = move || {
+                        let id = updates.with(|model| {
+                            model
+                                .primary
+                                .as_ref()
+                                .map_or(T::SettingsUpdatesAction, |action| action.label)
+                        });
+                        copy.text(id)
+                    };
+                    button(ButtonTone::Primary, ButtonSize::Default)
+                        .accessibility_label(move || Some(label().into()))
+                        .disabled(move || {
+                            blocked.get() || updates.with(|model| model.primary.is_none())
+                        })
+                        .on_press(move || {
+                            if let Some(action) =
+                                updates.with_untracked(|model| model.primary.clone())
+                            {
+                                (action.run)();
+                            }
+                        })
+                        .child(text(label))
+                }),
+        )
+        .child(dynamic(move || {
+            let model = updates.get();
+            view()
+                .flex_row()
+                .flex_wrap()
+                .justify_end()
+                .gap(px(space::XS))
+                .children(
+                    [model.download_page, model.remind]
+                        .into_iter()
+                        .flatten()
+                        .map(|action| {
+                            let label = move || copy.text(action.label);
+                            button(ButtonTone::Ghost, ButtonSize::Compact)
+                                .accessibility_label(move || Some(label().into()))
                                 .disabled(move || blocked.get())
-                                .on_press(move || open())
-                            }))
-                            .child(
-                                labeled_button(ButtonTone::Secondary, ButtonSize::Default, "clock")
-                                    .child(text(move || copy.text(T::SettingsUpdatesLater)))
-                                    .disabled(move || blocked.get())
-                                    .on_press(move || remind()),
-                            ),
-                    )
-            }))
-    }))
+                                .on_press(move || (action.run)())
+                                .child(text(label))
+                        })
+                        .collect::<Vec<_>>(),
+                )
+        }));
+    let update_controls = view()
+        .flex_col()
+        .gap(px(space::SM))
+        .py(px(dimension::SETTINGS_ROW_INSET_Y))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(dimension::SETTINGS_ROW_GAP))
+                .style_when(
+                    || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
+                    |s| s.flex_col().items_stretch().gap(px(space::SM)),
+                )
+                .child(details)
+                .child(actions),
+        )
+        .child(
+            switch(
+                move || updates.with(|model| model.automatic),
+                move || blocked.get() || updates.with(|model| model.set_automatic.is_none()),
+                move || copy.text(T::SettingsUpdatesAutomatic),
+                move |enabled| {
+                    if let Some(set) = updates.with_untracked(|model| model.set_automatic.clone()) {
+                        set(enabled);
+                    }
+                },
+            )
+            .child(
+                text(move || copy.text(T::SettingsUpdatesAutomatic))
+                    .modern_type(typography::SETTINGS_ROW),
+            ),
+        );
+    view()
+        .flex_col()
+        .child(panel.app_version.map(|version| {
+            setting_row(
+                || "Octarium".into(),
+                None::<fn() -> String>,
+                text(move || copy.format(T::SettingsAboutVersion, &[("version", version.into())]))
+                    .modern_type(typography::SETTINGS_ROW)
+                    .text_color(style::color(ColorRole::Muted)),
+            )
+            .border_b(px(dimension::BORDER))
+            .border_b_color(style::color(ColorRole::SoftBorder))
+        }))
+        .child(update_controls)
 }

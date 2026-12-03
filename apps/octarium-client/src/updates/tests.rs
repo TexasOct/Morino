@@ -162,7 +162,6 @@ async fn checks_coalesce_keep_last_success_offline_and_disable_stale_actions() {
         policy: fixture::policy(false),
         directory: temp.path().join("updates"),
         now: Box::new(now),
-        preview: true,
         transfer: None,
         verify_publisher: None,
     }));
@@ -222,7 +221,6 @@ async fn dmg_download_can_be_cancelled_and_removes_staged_bytes() {
         policy,
         directory: dir.path().join("update"),
         now: Box::new(now),
-        preview: false,
         verify_publisher: None,
         transfer: Some(|_, path, cancel| {
             std::fs::write(path, IMAGE).unwrap();
@@ -282,7 +280,6 @@ async fn dmg_with_valid_digest_cannot_be_opened_if_publisher_rejects_it() {
         policy,
         directory: directory.clone(),
         now: Box::new(now),
-        preview: false,
         transfer: Some(|_, path, _| std::fs::write(path, IMAGE).map_err(|_| ())),
         verify_publisher: Some(Box::new({
             let verified = verified.clone();

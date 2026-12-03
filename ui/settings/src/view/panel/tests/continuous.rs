@@ -224,7 +224,10 @@ fn directory_clicks_scroll_and_manual_scroll_updates_the_selected_anchor() {
     let ids = Section::ALL.map(|section| ui.marker(section.id()));
     for section in Section::ALL {
         let label = ui.ui.engine(move |panel| {
-            if matches!(section, Section::Language | Section::Shortcuts) {
+            if matches!(
+                section.page(),
+                Page::Language | Page::Shortcuts | Page::About
+            ) {
                 return panel.copy.text(section.page().caption());
             }
             format!(
@@ -261,7 +264,11 @@ fn directory_clicks_scroll_and_manual_scroll_updates_the_selected_anchor() {
         );
     }
     ui.manual_scroll(f32::MAX);
-    assert_eq!(ui.active(), Section::Shortcuts);
+    assert_eq!(ui.active(), Section::Updates);
+    assert_eq!(
+        ui.ui.engine(|panel| panel.title().get()),
+        Page::About.caption()
+    );
     ui.press("Appearance · Theme");
     assert_eq!(ui.active(), Section::Theme);
     assert_eq!(

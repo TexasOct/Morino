@@ -125,7 +125,6 @@ pub(crate) enum Status {
 pub(crate) struct Snapshot {
     pub status: Status,
     pub automatic: bool,
-    pub preview: bool,
     pub last_success: Option<DateTime<Utc>>,
 }
 
@@ -141,7 +140,6 @@ struct Config {
     policy: Policy,
     directory: PathBuf,
     now: Box<Clock>,
-    preview: bool,
     transfer: Option<package::Transfer>,
     verify_publisher: Option<Box<package::VerifyPublisher>>,
 }
@@ -195,7 +193,6 @@ impl Updates {
                 Status::Disabled
             },
             automatic: enabled,
-            preview: config.as_ref().is_some_and(|config| config.preview),
             last_success: None,
         });
         Self(Arc::new(Inner {

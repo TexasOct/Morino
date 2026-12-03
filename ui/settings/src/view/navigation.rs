@@ -25,11 +25,11 @@ pub(super) enum Page {
     Syntax,
     Language,
     Shortcuts,
-    Updates,
+    About,
 }
 impl Page {
     const INTERFACE: [Self; 3] = [Self::Appearance, Self::Fonts, Self::Syntax];
-    const PREFERENCES: [Self; 3] = [Self::Language, Self::Shortcuts, Self::Updates];
+    const PREFERENCES: [Self; 3] = [Self::Language, Self::Shortcuts, Self::About];
     pub(super) fn caption(self) -> T {
         match self {
             Self::Appearance => T::SettingsAppearance,
@@ -37,7 +37,7 @@ impl Page {
             Self::Syntax => T::SettingsCodeHighlighting,
             Self::Language => T::LocaleAccessibility,
             Self::Shortcuts => T::SettingsShortcuts,
-            Self::Updates => T::SettingsUpdates,
+            Self::About => T::SettingsAbout,
         }
     }
 }
@@ -223,7 +223,7 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                     .w_full()
                     .justify_start()
                     .selected(move || {
-                        matches!(item, Page::Language | Page::Shortcuts | Page::Updates)
+                        matches!(item, Page::Language | Page::Shortcuts | Page::About)
                             && document.active.get() == Section::first(item)
                     })
                     .selected_style(|s| {
@@ -251,7 +251,7 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                             Page::Syntax => "code",
                             Page::Language => "globe",
                             Page::Shortcuts => "keyboard",
-                            Page::Updates => "refresh-cw",
+                            Page::About => "info",
                         })
                         .w(px(14.0))
                         .h(px(14.0))
@@ -261,7 +261,7 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
             );
         for section in sections(SOLID_ONLY).filter(|section| {
             section.page() == item
-                && !matches!(item, Page::Language | Page::Shortcuts | Page::Updates)
+                && !matches!(item, Page::Language | Page::Shortcuts | Page::About)
         }) {
             category = category.child(
                 style::settings_nav()
@@ -396,7 +396,7 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
                 .flex_1()
                 .min_w(px(0.0)),
         )
-        .child((page != Page::Updates).then(|| {
+        .child((page != Page::About).then(|| {
             labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "undo-2")
                 .min_h(px(26.0))
                 .text_color(style::color(ColorRole::Quiet))

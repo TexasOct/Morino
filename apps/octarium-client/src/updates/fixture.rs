@@ -70,7 +70,6 @@ pub(super) fn config() -> Config {
             .join(channel),
         policy,
         now: Box::new(wall_clock),
-        preview: true,
         transfer: None,
         verify_publisher: None,
     }

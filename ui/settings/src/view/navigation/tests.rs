@@ -42,7 +42,7 @@ fn groups_expose_only_existing_categories_with_stable_typed_titles() {
             Page::Syntax,
             Page::Language,
             Page::Shortcuts,
-            Page::Updates,
+            Page::About,
         ]
     );
     assert_eq!(
@@ -53,7 +53,7 @@ fn groups_expose_only_existing_categories_with_stable_typed_titles() {
             T::SettingsCodeHighlighting,
             T::LocaleAccessibility,
             T::SettingsShortcuts,
-            T::SettingsUpdates,
+            T::SettingsAbout,
         ]
     );
 }

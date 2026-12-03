@@ -73,7 +73,7 @@ pub(super) fn install(
             tabs.reconcile_dock_tabs();
         });
     }
-    let settings = SettingsPanel::new(preferences);
+    let settings = SettingsPanel::new(preferences).with_app_version(env!("CARGO_PKG_VERSION"));
     super::updates::attach(&settings, updates);
     // iOS style preview: `OCTARIUM_IOS_PREVIEW_SETTINGS=1` opens Settings on
     // launch, so a screenshot shows the preference pages without a gesture.

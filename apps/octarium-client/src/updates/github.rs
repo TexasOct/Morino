@@ -62,7 +62,6 @@ pub(super) fn config() -> Option<Config> {
         directory: crate::preferences::client_directory()
             .join("updates")
             .join("macos-direct-stable"),
-        preview: false,
         transfer: publisher
             .as_ref()
             .map(|_| transfer_dmg as super::package::Transfer),

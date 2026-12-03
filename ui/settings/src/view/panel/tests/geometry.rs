@@ -3,15 +3,17 @@ use octarium_domain::settings::locale::SupportedLocale;
 use octarium_i18n::I18n;
 
 use super::*;
+use crate::view::updates::{ReleasePhase, UpdateAction, UpdateStatus, UpdateView};
 
 thread_local! {
     static CATEGORY: RefCell<Page> = const { RefCell::new(Page::Appearance) };
     static LOCALE: RefCell<SupportedLocale> = const { RefCell::new(SupportedLocale::EnUs) };
+    static UPDATES: RefCell<UpdateView> = RefCell::new(UpdateView::default());
 }
 
 #[component]
 fn GeometryFixture() -> impl IntoElement {
-    let panel = SettingsPanel::new(Err("geometry fixture".into()));
+    let panel = SettingsPanel::new(Err("geometry fixture".into())).with_app_version("2.3.4");
     let copy = RefCell::new(I18n::new(LOCALE.with(|slot| *slot.borrow())));
     panel.set_copy(Rc::new(move |id, args| {
         let args = args
@@ -25,7 +27,10 @@ fn GeometryFixture() -> impl IntoElement {
         Page::Fonts => view().child(super::super::super::fonts::category(panel)),
         Page::Language => view().child(super::super::super::locale::category(panel)),
         Page::Shortcuts => view().child(super::super::super::shortcuts::category(panel)),
-        Page::Updates => view().child(super::super::super::updates::category(panel)),
+        Page::About => {
+            panel.set_updates(UPDATES.with(|slot| slot.borrow().clone()));
+            view().child(super::super::super::updates::category(panel))
+        }
         Page::Syntax => unreachable!("syntax has its own catalog geometry suite"),
     };
     view().flex_col().w_full().child(content)
@@ -109,11 +114,92 @@ fn accent_choices_keep_usable_width_and_contain_their_circular_swatches() {
 }
 
 #[test]
+fn updates_keep_both_actions_on_the_right_across_source_and_download_states() {
+    use octarium_i18n::message::MessageId;
+
+    CATEGORY.with(|slot| *slot.borrow_mut() = Page::About);
+    for (model, label, check_disabled, primary_disabled) in [
+        (UpdateView::default(), "Update", true, true),
+        (
+            UpdateView {
+                status: UpdateStatus::Current,
+                check: Some(Rc::new(|| {})),
+                ..Default::default()
+            },
+            "Update",
+            false,
+            true,
+        ),
+        (
+            UpdateView {
+                status: UpdateStatus::Release {
+                    version: "2.0.0".into(),
+                    phase: ReleasePhase::Downloading,
+                },
+                check: Some(Rc::new(|| {})),
+                primary: Some(UpdateAction {
+                    label: MessageId::SettingsUpdatesCancelDownload,
+                    run: Rc::new(|| {}),
+                }),
+                ..Default::default()
+            },
+            "Cancel Download",
+            true,
+            false,
+        ),
+    ] {
+        UPDATES.with(|slot| *slot.borrow_mut() = model);
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(740.0), Points(400.0)),
+        );
+        core.set_environment(nsh_core::element::Environment {
+            window: nsh_core::Size::new(Points(1024.0), Points(400.0)),
+            ..Default::default()
+        });
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<GeometryFixture>(|| ()));
+        let mut buttons = HashMap::new();
+        let mut version = None;
+        for item in core.commit().unwrap().items {
+            match item {
+                MountItem::ViewProps { id, props } => {
+                    if let Some(name) = props.accessibility.label {
+                        buttons.insert(name.to_string(), (id, props.accessibility.state.disabled));
+                    }
+                }
+                MountItem::Text { id, text, .. }
+                    if text.text.starts_with("Version ") && text.text.contains("2.3.4") =>
+                {
+                    version = Some(id);
+                }
+                _ => {}
+            }
+        }
+        let (check, is_check_disabled) = buttons["Check for Updates"];
+        let (primary, is_primary_disabled) = buttons[label];
+        assert_eq!(
+            (is_check_disabled, is_primary_disabled),
+            (check_disabled, primary_disabled)
+        );
+        let check = core.measure(check).unwrap();
+        let primary = core.measure(primary).unwrap();
+        let version = core
+            .measure(version.expect("About shows the installed version"))
+            .unwrap();
+        assert!(version.page.y.0 < check.page.y.0);
+        assert!(check.page.x.0 >= 370.0, "{check:?}");
+        assert!(check.page.x.0 + check.frame.size.width.0 <= primary.page.x.0);
+        assert!((check.page.y.0 - primary.page.y.0).abs() <= 0.1);
+    }
+}
+
+#[test]
 fn settings_fields_and_captions_fit_at_window_breakpoints_and_large_type() {
     for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
         LOCALE.with(|slot| *slot.borrow_mut() = locale);
         for font_scale in [1.0, 2.0] {
-            for page in [Page::Appearance, Page::Fonts, Page::Language] {
+            for page in [Page::Appearance, Page::Fonts, Page::Language, Page::About] {
                 CATEGORY.with(|slot| *slot.borrow_mut() = page);
                 for (window_width, content_width) in [
                     (320.0, 284.0),

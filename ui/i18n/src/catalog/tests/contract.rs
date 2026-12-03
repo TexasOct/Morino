@@ -187,6 +187,7 @@ fn fixture(name: &str, number: i64) -> Option<UiValue> {
         "duration" => Some(UiValue::Text("29m 2s".into())),
         "id" => Some(UiValue::Text("id".into())),
         "model" => Some(UiValue::Text("model".into())),
+        "time" => Some(UiValue::Text("2026-01-15 06:30".into())),
         "version" => Some(UiValue::Text("2.45.0".into())),
         "requirement" => Some(UiValue::Text("Git 2.45 or newer".into())),
         "level" => Some(UiValue::Text("high".into())),

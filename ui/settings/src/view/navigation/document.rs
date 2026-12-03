@@ -60,7 +60,7 @@ impl Section {
             Self::SyntaxLight | Self::SyntaxDark | Self::Resources => Page::Syntax,
             Self::Language => Page::Language,
             Self::Shortcuts => Page::Shortcuts,
-            Self::Updates => Page::Updates,
+            Self::Updates => Page::About,
         }
     }
     pub(in crate::view) fn caption(self) -> T {

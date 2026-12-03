@@ -108,9 +108,15 @@ pub struct SettingsPanel {
     /// terminal result, plus the owner's current foreign operation.
     pub(super) syntax: Signal<SyntaxResourceState>,
     pub(super) updates: Signal<super::updates::UpdateView>,
+    pub(super) app_version: Option<&'static str>,
     worker: Option<Rc<Preferences>>,
 }
 impl SettingsPanel {
+    pub fn with_app_version(mut self, version: &'static str) -> Self {
+        self.app_version = Some(version);
+        self
+    }
+
     /// Mount the destination over the injected worker. A worker that could not
     /// start is a surface failure: choices stay unsaved and say so.
     pub fn new(worker: Result<Preferences, String>) -> Self {
@@ -141,6 +147,7 @@ impl SettingsPanel {
             font_catalog: signal(Err(String::new())),
             actions: signal_with(None, SignalEquals::Never),
             updates: signal_with(Default::default(), SignalEquals::Never),
+            app_version: None,
             syntax: signal(SyntaxResourceState::default()),
             worker,
         };
@@ -615,7 +622,7 @@ impl SettingsPanel {
                 self.choose_syntax_theme(false, None);
                 self.choose_syntax_theme(true, None);
             }
-            Page::Updates => (),
+            Page::About => (),
             Page::Language => self.choose_locale(LocalePreference::System),
             Page::Shortcuts => self.choose_shortcuts(
                 octarium_domain::settings::shortcuts::Shortcut::EDITABLE

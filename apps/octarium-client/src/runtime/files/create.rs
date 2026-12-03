@@ -1,7 +1,7 @@
 //! Runtime custody is independent of BackendOwner and foreground selection.
 //! The mounted Files controller uses a preparation ticket. Runtime owns the
 //! captured lease and the final admission fence, not the form or receipt policy.
-use octarium_api::{BackendError, files::operations::FileOperationIntent};
+use octarium_api::BackendError;
 use octarium_sync::PoisonExt;
 
 use crate::runtime::*;
@@ -377,100 +377,5 @@ impl Connection {
                 ticket,
             )
         })
-    }
-}
-
-// Explicit inspection of an in-memory original. No Execute path or binding
-// to foreground selection.
-
-#[derive(Clone)]
-pub(crate) struct RecoveryTicket {
-    intent: FileOperationIntent,
-    state: Arc<Mutex<RecoveryState>>,
-}
-enum RecoveryState {
-    Queued,
-    Inspecting(coordinator::Ticket),
-    Refused(BackendError),
-}
-pub(crate) use octarium_ui_files::create_receipts::InspectProgress as RecoveryProgress;
-impl RecoveryTicket {
-    pub(crate) fn progress(&self) -> RecoveryProgress {
-        match &*self.state.lock_or_recover() {
-            RecoveryState::Queued => RecoveryProgress::Queued,
-            RecoveryState::Inspecting(ticket) => {
-                RecoveryProgress::Inspecting(Box::new(ticket.progress()))
-            }
-            RecoveryState::Refused(error) => RecoveryProgress::Refused(error.clone()),
-        }
-    }
-}
-
-pub(in crate::runtime) struct RecoveryQueued(Option<RecoveryTicket>);
-impl RecoveryQueued {
-    pub(in crate::runtime) fn dispatch(mut self, worker: &Worker) {
-        let ticket = self.0.take().expect("consume queued recovery once");
-        let result = (|| {
-            if worker.stop.load(Ordering::Acquire) {
-                return Err(refused(
-                    "The connection closed before original recovery started",
-                ));
-            }
-            let control = worker.backend.control().map_err(|_| {
-                refused("Connect to the original backend before inspecting its receipt")
-            })?;
-            let service = control
-                .daemon_service_id()
-                .map_err(|_| refused("The original backend connection identity is unavailable"))?;
-            if service.backend != ticket.intent.key.backend {
-                return Err(BackendError::new(
-                    ErrorCode::WrongBackend,
-                    "The connected backend does not own this original file operation",
-                ));
-            }
-            // Capture this control once. Later foreground navigation or
-            // BackendOwner replacement cannot retarget an admitted probe.
-            worker
-                .file_creates
-                .coordinator
-                .inspect(ticket.intent.clone(), control.clone())
-                .map(RecoveryState::Inspecting)
-        })();
-        *ticket.state.lock_or_recover() = match result {
-            Ok(state) => state,
-            Err(error) => RecoveryState::Refused(error),
-        };
-    }
-}
-impl Drop for RecoveryQueued {
-    fn drop(&mut self) {
-        if let Some(ticket) = self.0.take() {
-            *ticket.state.lock_or_recover() = RecoveryState::Refused(refused(
-                "The connection closed before original recovery started",
-            ));
-        }
-    }
-}
-
-impl Connection {
-    pub(crate) fn inspect_file_create(
-        &self,
-        intent: FileOperationIntent,
-    ) -> Result<RecoveryTicket, BackendError> {
-        if self.stop.load(Ordering::Acquire) {
-            return Err(refused("The connection worker has stopped"));
-        }
-        let ticket = RecoveryTicket {
-            intent,
-            state: Arc::new(Mutex::new(RecoveryState::Queued)),
-        };
-        self.panes
-            .try_send(PaneIntent::RecoverFileCreate(RecoveryQueued(Some(
-                ticket.clone(),
-            ))))
-            .map_err(|_| {
-                BackendError::new(ErrorCode::Busy, "Original recovery mailbox is unavailable")
-            })?;
-        Ok(ticket)
     }
 }

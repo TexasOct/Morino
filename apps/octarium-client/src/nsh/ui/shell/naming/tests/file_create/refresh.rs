@@ -88,15 +88,7 @@ fn completion_refreshes_only_the_original_parent_once_and_never_a_later_scope() 
             let output = completed.clone();
             run(&mut ui, move |state| {
                 state.poll_connection();
-                let file = state.file_creation.active().get_untracked().unwrap();
-                output.set(file.execution().is_some_and(|progress| {
-                        progress.finished
-                            && matches!(
-                                &progress.observation,
-                                Some(octarium_api::files::operations::FileCreateObservation::Record { record })
-                                    if matches!(record.status, octarium_api::files::operations::FileOperationStatus::Completed { .. })
-                            )
-                }));
+                output.set(state.file_creation.active().get_untracked().is_none());
             });
             if completed.get() {
                 break;
@@ -107,11 +99,7 @@ fn completion_refreshes_only_the_original_parent_once_and_never_a_later_scope() 
             );
             thread::yield_now();
         }
-        if !navigated {
-            assert!(ui.texts.values().any(|s| s.contains("durably confirmed")));
-        } else {
-            assert!(!ui.labels.contains_key("Check original receipt"));
-        }
+        assert!(ui.inputs.is_empty());
         let intents = h.take_files_intents();
         if navigated {
             assert!(intents.is_empty(), "a later scope must never be refreshed");

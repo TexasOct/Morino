@@ -41,7 +41,6 @@ impl Worker {
             match intent {
                 PaneIntent::CreateFile(queued) => queued.dispatch(self),
                 PaneIntent::PrepareFileRoot(queued) => queued.dispatch(self),
-                PaneIntent::RecoverFileCreate(queued) => queued.dispatch(self),
                 PaneIntent::RenameRegistry(queued) => queued.dispatch(self),
                 PaneIntent::WorkspaceArchive(action) => self.workspace_archive(action),
                 PaneIntent::RemoveProject(action) => self.remove_project(action),

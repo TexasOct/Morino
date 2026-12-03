@@ -51,7 +51,7 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 
 **业务订阅不走 UI 路由。** 点击「刷新」是组件事件；刷新成功后的工作区状态是业务结果。组件把意图交给所属 controller/actor，后者通过 client 注入的端口执行；IPC 订阅由 client 收到后投影成快照，视图再观察状态。[`octarium_api::Event`](../../crates/api/src/events.rs) 与 [`WireSubscriptionEvent`](../../crates/wire/src/lifecycle.rs) 没有 NSH 节点目标，不参与命中、焦点或冒泡。视图不直接处理 socket 帧，也不在 UI 回调里执行阻塞 IO。
 
-[`ui/files` 的创建控制器](../../ui/files/src/create.rs) 随窗口保留，负责准备、排队确认和撤回，并通过[回执模块](../../ui/files/src/create_receipts.rs) 核对原操作、处理显式查验及原父目录的一次性刷新。关闭弹层不会丢弃已受理的原操作。Shell 提供当前 scope、弹层和焦点，运行时负责最终准入及原连接上的执行。
+[`ui/files` 的创建控制器](../../ui/files/src/create.rs) 随窗口保留，负责准备、排队确认和撤回，并通过[回执模块](../../ui/files/src/create_receipts.rs) 核对原操作，成功时收起表单，并在原作用域内刷新原父目录一次。关闭表单后，已受理的原操作在后台结束。Shell 提供当前 scope、弹层和焦点，运行时负责最终准入及原连接上的执行。
 
 ## 通用行为契约与代码归属
 

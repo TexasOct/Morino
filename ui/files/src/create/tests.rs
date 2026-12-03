@@ -78,6 +78,7 @@ fn tick(controller: &CreateController, target_current: bool) {
     controller.tick(
         || false,
         |_, _| target_current,
+        || false,
         |_| true,
         |_| panic!("no durable success"),
     );

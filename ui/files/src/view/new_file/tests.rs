@@ -34,15 +34,6 @@ fn new_file_validation_preserves_the_exact_name() {
 }
 
 #[test]
-fn receipt_check_requires_an_idle_finished_original() {
-    assert!(can_check_original(false, true, false, true));
-    assert!(!can_check_original(true, true, false, true));
-    assert!(!can_check_original(false, false, false, true));
-    assert!(!can_check_original(false, true, true, true));
-    assert!(!can_check_original(false, true, false, false));
-}
-
-#[test]
 fn completion_refreshes_the_captured_parent_once() {
     let scope = scope();
     let parent = TreeProjectionKey::Node(FilesTreePath::entry("captured/parent").unwrap());

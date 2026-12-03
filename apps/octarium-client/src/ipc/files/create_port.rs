@@ -69,6 +69,7 @@ impl RemoteFiles {
 }
 
 impl ClientControl {
+    #[cfg(test)]
     pub(crate) fn inspect_file_create(&self, original: &FileCreateOriginal) -> FileCreateOutcome {
         match self.control_client() {
             Ok(lane) => original.inspect_on(lane.as_ref()),

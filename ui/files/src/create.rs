@@ -1,18 +1,18 @@
 //! Window-scoped file and directory creation, independent of popup mounts.
-use std::{rc::Rc, time::Instant};
+use std::{cell::Cell, rc::Rc, time::Instant};
 
 use nsh_core::prelude::*;
-use octarium_api::{BackendError, ErrorCode, ServiceId, files::operations::FileOperationIntent};
+use octarium_api::{BackendError, ErrorCode, ServiceId};
 use octarium_ui_theme::style::ColorRole;
 
 use crate::{
     TreeProjectionItem, TreeProjectionKey, TreeProjectionKind,
     browser::{FilesIntent, FilesScope},
-    create_receipts::{CreateReceipts, Inspection, Progress, ReceiptFields},
+    create_receipts::{Progress, Settlement},
     view::{
         FileCopy,
         files::{CreateTarget, FileCreateKind, form::CreateFields},
-        new_file::{NewFilePhase, can_edit},
+        new_file::{RefreshCreatedDirectory, can_edit, create_status},
     },
 };
 
@@ -56,7 +56,6 @@ struct Report {
 struct Fields {
     form: CreateFields,
     report: Signal<Report>,
-    receipt_fields: ReceiptFields,
     /// Cleanup must not read signals after their reactive owner is disposed.
     custody: Rc<std::cell::RefCell<Option<Rc<dyn Preparation>>>>,
 }
@@ -72,7 +71,6 @@ impl Fields {
         Self {
             form: CreateFields::default(),
             report: signal(Report::default()),
-            receipt_fields: ReceiptFields::default(),
             custody,
         }
     }
@@ -89,9 +87,11 @@ impl Fields {
         *self.custody.borrow_mut() = Some(ticket.clone());
         Naming {
             token: Rc::new(()),
-            receipts: self
-                .receipt_fields
-                .start(target.scope.clone(), parent_key.clone()),
+            refresh: Rc::new(RefreshCreatedDirectory::new(
+                target.scope.clone(),
+                parent_key.clone(),
+            )),
+            mounts: Rc::default(),
             service,
             target,
             parent_key,
@@ -117,7 +117,8 @@ pub struct Naming {
     pub composing: Signal<bool>,
     pub visible: Signal<bool>,
     report: Signal<Report>,
-    receipts: CreateReceipts,
+    refresh: Rc<RefreshCreatedDirectory>,
+    mounts: Rc<Cell<usize>>,
     form: CreateFields,
 }
 impl Naming {
@@ -159,41 +160,34 @@ impl Naming {
     }
     pub fn status(&self, copy: FileCopy) -> (String, ColorRole) {
         self.report.with(|report| {
-            self.receipts
-                .status(copy, report.execution.as_ref())
-                .unwrap_or_else(|| {
-                    let phase = match report.phase {
-                        Some(PreparationPhase::Ready) => NewFilePhase::Ready,
-                        Some(PreparationPhase::Confirming | PreparationPhase::Executing) => {
-                            NewFilePhase::Pending
-                        }
-                        Some(PreparationPhase::Finished) => NewFilePhase::Finished,
-                        Some(PreparationPhase::Capturing) | None => NewFilePhase::Capturing,
-                    };
-                    self.value
-                        .with(|name| phase.status(copy, name, report.error.as_ref()))
-                })
+            let settlement = report.execution.as_ref().and_then(Progress::settlement);
+            let preparing = matches!(
+                report.phase,
+                None | Some(PreparationPhase::Capturing | PreparationPhase::Ready)
+            );
+            self.value.with(|name| {
+                create_status(
+                    copy,
+                    preparing,
+                    name,
+                    report.error.as_ref(),
+                    report.phase == Some(PreparationPhase::Finished),
+                    settlement,
+                )
+            })
         })
     }
-}
 
-impl Naming {
     pub fn execution(&self) -> Option<Progress> {
         self.report
             .with_untracked(|report| report.execution.clone())
     }
 
-    pub fn check_visible(&self) -> Memo<bool> {
-        self.receipts.check_visible()
-    }
-
-    pub fn check_enabled(&self) -> Memo<bool> {
-        let receipts = self.receipts.clone();
-        let report = self.report;
-        let composing = self.composing;
-        computed(move || {
-            report.with(|r| receipts.check_enabled(composing.get(), r.execution.as_ref()))
-        })
+    /// Only a mounted presentation may restore focus on success.
+    pub fn mount(&self) {
+        let mounts = self.mounts.clone();
+        mounts.set(mounts.get() + 1);
+        cleanup(move || mounts.set(mounts.get() - 1));
     }
 
     fn target_current(&self, current: &impl Fn(&ServiceId, &CreateTarget) -> bool) -> bool {
@@ -282,10 +276,7 @@ impl CreateController {
         restore_focus: Rc<dyn Fn()>,
         prepare: impl FnOnce() -> Result<Rc<dyn Preparation>, BackendError>,
     ) -> Result<(), BackendError> {
-        if self
-            .active
-            .with_untracked(|f| f.as_ref().is_some_and(|f| !f.receipts.completed()))
-        {
+        if self.active.with_untracked(Option::is_some) {
             return Err(BackendError::new(
                 ErrorCode::StaleRevision,
                 "The captured file target is unavailable",
@@ -334,55 +325,28 @@ impl CreateController {
         };
         if file.form.hide() {
             file.ticket.withdraw();
+            if file
+                .report
+                .with_untracked(|r| r.phase == Some(PreparationPhase::Finished))
+            {
+                self.release();
+            }
             if should_restore(&file.service, &file.target) {
                 (file.restore_focus)();
             }
         }
     }
 
-    pub fn resume(
-        &self,
-        can_show: impl FnOnce() -> bool,
-        current: impl Fn(&ServiceId, &CreateTarget) -> bool,
-    ) -> bool {
-        let Some(mut file) = self.active.get_untracked() else {
-            return false;
-        };
-        let has_original = file.receipts.has_original();
-        if !has_original && !file.target_current(&current) {
-            return false;
-        }
-        if can_show() && !file.visible.get_untracked() {
-            file.token = Rc::new(());
-            batch(|| {
-                self.active.set(Some(file.clone()));
-                file.form.show(has_original);
-            });
-        }
-        true
-    }
-
-    pub fn inspect(
-        &self,
-        blocked: impl FnOnce() -> bool,
-        submit: impl FnOnce(FileOperationIntent) -> Result<Inspection, BackendError>,
-    ) {
-        let Some(file) = self.active.get_untracked() else {
-            return;
-        };
-        if file.visible.get_untracked() && !blocked() {
-            file.receipts.inspect(
-                file.composing.get_untracked(),
-                file.execution().as_ref(),
-                submit,
-            );
-        }
+    fn release(&self) {
+        self.fields.custody.borrow_mut().take();
+        self.active.set(None);
     }
 
     pub fn tick(
         &self,
         blocked: impl FnOnce() -> bool,
         current: impl Fn(&ServiceId, &CreateTarget) -> bool,
+        can_restore_focus: impl FnOnce() -> bool,
         scope_current: impl FnOnce(&FilesScope) -> bool,
         refresh: impl FnOnce(FilesIntent),
     ) {
@@ -419,21 +383,29 @@ impl CreateController {
                 Some(PreparationPhase::Ready | PreparationPhase::Finished)
             ),
         );
-        file.receipts.poll(
-            next.execution.as_ref(),
-            previous.execution.as_ref(),
-            scope_current,
-            refresh,
+        let finished = next.phase == Some(PreparationPhase::Finished);
+        let succeeded = matches!(
+            next.execution.as_ref().and_then(Progress::settlement),
+            Some(Settlement::Succeeded)
         );
-        let release_unsent = !file.visible.get_untracked()
-            && next.phase == Some(PreparationPhase::Finished)
-            && !file.receipts.has_original();
+        file.refresh
+            .after_completion(succeeded, scope_current, refresh);
+        if finished
+            && (!file.visible.get_untracked() || succeeded && !file.composing.get_untracked())
+        {
+            let restore = file.mounts.get() > 0
+                && self.is_current(&file.token)
+                && file.target_current(&current)
+                && can_restore_focus();
+            file.form.hide();
+            self.release();
+            if restore {
+                (file.restore_focus)();
+            }
+            return;
+        }
         if previous != next {
             file.report.set(next);
-        }
-        if release_unsent {
-            self.fields.custody.borrow_mut().take();
-            self.active.set(None);
         }
         // A queued Enter belongs to the presentation that queued it.
         if submit_on_ready && self.is_current(&file.token) {

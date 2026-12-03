@@ -204,28 +204,16 @@ fn daemon_late_create_receipt_does_not_refresh_after_return_to_the_same_lease() 
         assert_eq!(progress.original.as_ref(), Some(&intent));
     });
     release.send(()).unwrap();
-    let observed = wait(&mut ui, "original receipt after returning to A", |state| {
+    wait(&mut ui, "silent settlement after returning to A", |state| {
         state
             .file_creation
             .active()
-            .get_untracked()?
-            .execution()
-            .filter(|p| p.finished)?
-            .observation
+            .get_untracked()
+            .is_none()
+            .then_some(())
     });
-    assert_eq!(observed, FileCreateObservation::Record { record });
-    assert!(
-        ui.inputs.is_empty(),
-        "late completion must not reopen the form"
-    );
-    run(&mut ui, |state| assert!(state.resume_file_name()));
-    assert!(
-        ui.texts
-            .values()
-            .any(|text| text == "File creation is durably confirmed.")
-    );
-    assert_eq!(ui.inputs.len(), 1);
-    assert!(ui.inputs.values().all(|input| !input.editable));
+    assert!(ui.inputs.is_empty());
+    assert!(!ui.labels.contains_key("Check original receipt"));
     run(&mut ui, move |state| {
         for _ in 0..3 {
             batch(|| state.poll_connection());

@@ -87,7 +87,6 @@ pub struct CreateFields {
     pub name: NameFields,
     pub visible: Signal<bool>,
     pub confirming: Signal<bool>,
-    receipt_view: Signal<bool>,
 }
 
 impl Default for CreateFields {
@@ -96,7 +95,6 @@ impl Default for CreateFields {
             name: NameFields::default(),
             visible: signal(false),
             confirming: signal(false),
-            receipt_view: signal(false),
         }
     }
 }
@@ -104,7 +102,7 @@ impl Default for CreateFields {
 impl CreateFields {
     pub fn reset(self) {
         self.name.reset(String::new());
-        self.show(false);
+        self.visible.set(true);
         self.confirming.set(false);
     }
 
@@ -117,22 +115,16 @@ impl CreateFields {
             )
     }
 
-    pub fn show(self, original_receipt: bool) {
-        self.receipt_view.set(original_receipt);
-        self.visible.set(true);
-    }
-
     pub fn hide(self) -> bool {
-        if self.name.composing.get_untracked() {
+        if !self.visible.get_untracked() || self.name.composing.get_untracked() {
             return false;
         }
         self.visible.set(false);
-        self.receipt_view.set(false);
         true
     }
 
     pub fn invalidate(self) {
-        if !self.receipt_view.get_untracked() && !self.name.composing.get_untracked() {
+        if !self.name.composing.get_untracked() {
             self.visible.set(false);
         }
     }
@@ -167,9 +159,6 @@ pub struct CreateForm {
     pub name: NameFields,
     pub kind: FileCreateKind,
     pub editable: Memo<bool>,
-    pub check_visible: Memo<bool>,
-    pub check_enabled: Memo<bool>,
-    pub check: Rc<dyn Fn()>,
     pub status: Rc<dyn Fn() -> (String, ColorRole)>,
     pub actions: FormActions,
 }
@@ -186,9 +175,6 @@ pub fn create_form(form: CreateForm, depth: usize, copy: FileCopy) -> impl IntoE
         name: NameFields { value, composing },
         kind,
         editable,
-        check_visible,
-        check_enabled,
-        check,
         status,
         actions,
     } = form;
@@ -208,13 +194,13 @@ pub fn create_form(form: CreateForm, depth: usize, copy: FileCopy) -> impl IntoE
                 crate::view::new_file::can_confirm(editable.get(), composing.get(), &value.get())
             }),
             cancellable: computed(move || !composing.get()),
-            check_visible,
-            check_enabled,
+            check_visible: computed(|| false),
+            check_enabled: computed(|| false),
             current: actions.current,
             changed: Rc::new(move |text| value.set(text)),
             confirm: actions.confirm,
             dismiss: actions.dismiss,
-            check,
+            check: Rc::new(|| {}),
             status,
         },
         move || tr(create_copy.placeholder),

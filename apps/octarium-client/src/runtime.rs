@@ -75,7 +75,6 @@ pub(crate) use workspace::{
 enum PaneIntent {
     CreateFile(files::create::Queued),
     PrepareFileRoot(files::create::PreparationQueued),
-    RecoverFileCreate(files::create::RecoveryQueued),
     RenameRegistry(rename::Queued),
     WorkspaceArchive(archive::Action),
     RemoveProject(archive::RemoveProject),

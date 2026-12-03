@@ -256,7 +256,6 @@ impl ViewState {
         self.poll_drag_activation();
         self.poll_close_jobs();
         self.poll_name();
-        self.poll_file_name();
         self.reconcile_session_hosts();
         let Some(poller) = &self.connection else {
             return;
@@ -286,6 +285,7 @@ impl ViewState {
             next.active_file = active_file(&next, poller);
             self.publish_accepted_model(next);
         }
+        self.poll_file_name();
         self.poll_file_navigation();
         let active_file = model.with_untracked(|model| active_file(model, poller));
         let files_composing = self.file_composing.get_untracked();

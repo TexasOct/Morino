@@ -140,7 +140,6 @@ fn close_confirmation_waits_for_the_file_form_without_losing_its_capture() {
                 .prepare_file_name(capture(), root_key(), element_ref())
                 .is_err()
         );
-        assert!(state.resume_file_name());
         assert!(!state.file_name_visible());
     });
 }

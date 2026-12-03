@@ -183,7 +183,7 @@ pub(crate) fn inline_file_create(
                             if let Some((row_scope, row_key, _)) = &anchor {
                                 return scope == row_scope && key == row_key;
                             }
-                            // Root and retained results with no visible parent have a
+                            // Root and forms with no visible parent have a
                             // home above the tree rather than disappearing.
                             model.with(|m| {
                                 fn contains(
@@ -225,6 +225,7 @@ fn file_form(
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
     use octarium_ui_files::view::files::form::{CreateForm, FormActions, NameFields, create_form};
+    file.mount();
     let token = file.token.clone();
     let guard = state.clone();
     let confirm = state.clone();
@@ -237,9 +238,6 @@ fn file_form(
             },
             kind: file.kind(),
             editable: file.editable(),
-            check_visible: file.check_visible(),
-            check_enabled: file.check_enabled(),
-            check: Rc::new(move || state.check_file_receipt()),
             status: Rc::new(move || file.status(copy)),
             actions: FormActions {
                 current: Rc::new(move || guard.file_name_is_current(&token)),

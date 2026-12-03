@@ -2,8 +2,8 @@
 //! and IME remain separate gates.
 mod lifecycle;
 mod navigation;
-mod receipts;
 mod refresh;
+mod results;
 
 use std::{
     cell::Cell,
@@ -127,11 +127,24 @@ fn until(ui: &mut MenuHarness, h: &mut MountedHarness, predicate: impl Fn(&MenuH
     }
 }
 fn ready(ui: &mut MenuHarness, h: &mut MountedHarness) {
-    until(ui, h, |ui| {
-        ui.texts
-            .values()
-            .any(|text| text.contains("original directory is captured"))
-    });
+    let ready = Rc::new(Cell::new(false));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ready.get() {
+        h.pump();
+        let output = ready.clone();
+        run(ui, move |state| {
+            state.poll_connection();
+            output.set(
+                state
+                    .file_creation
+                    .active()
+                    .get_untracked()
+                    .is_some_and(|form| form.ready().get_untracked()),
+            );
+        });
+        assert!(Instant::now() < deadline, "directory did not become ready");
+        thread::yield_now();
+    }
 }
 fn submit(ui: &mut MenuHarness) {
     let input = *ui.inputs.keys().next().unwrap();
@@ -256,12 +269,8 @@ fn context_create_survives_popup_disposal_and_preserves_the_exact_ime_name() {
     composing(&mut ui, false);
     submit(&mut ui);
     submit(&mut ui);
-    until(&mut ui, &mut h, |ui| {
-        ui.texts
-            .values()
-            .any(|t| t == "File creation is durably confirmed.")
-    });
-    assert!(!ui.inputs[&input].editable);
+    until(&mut ui, &mut h, |ui| ui.inputs.is_empty());
+    assert!(!ui.labels.contains_key("Check original receipt"));
     assert_eq!(captures.load(Ordering::SeqCst), 1);
     assert_eq!(executes.load(Ordering::SeqCst), 1);
 }
@@ -379,7 +388,7 @@ fn dismissed_unsent_form_releases_its_slot_and_never_revokes_a_sibling() {
 }
 
 #[test]
-fn a_hidden_original_retains_late_success_or_unknown_without_focus_or_replay() {
+fn a_hidden_create_settles_without_focus_or_replay_and_releases_the_form() {
     for lost in [false, true] {
         let (entered, waiting) = mpsc::channel();
         let (release, released) = mpsc::channel();
@@ -422,93 +431,24 @@ fn a_hidden_original_retains_late_success_or_unknown_without_focus_or_replay() {
         submit(&mut ui);
         waiting.recv_timeout(Duration::from_secs(3)).unwrap();
         ui.press("Dismiss");
-        run(&mut ui, |state| {
-            state.model.update(|m| {
-                m.request += 1;
-                m.files.scope = None;
-            });
-        });
-        let focus = ui.labels["Drive naming"];
         release.send(()).unwrap();
-        let finished = Rc::new(Cell::new(false));
+        let settled = Rc::new(Cell::new(false));
         let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let done = finished.clone();
+        while !settled.get() {
+            let output = settled.clone();
             run(&mut ui, move |state| {
                 state.poll_connection();
-                let file = state
-                    .file_creation
-                    .active()
-                    .get_untracked()
-                    .expect("an original stays retained after hiding");
-                assert!(!file.visible.get_untracked());
-                done.set(file.execution().is_some_and(|p| p.finished));
+                output.set(state.file_creation.active().get_untracked().is_none());
             });
-            if finished.get() {
-                break;
-            }
             assert!(Instant::now() < deadline);
             thread::yield_now();
         }
+        assert!(ui.inputs.is_empty());
         assert!(ui.modals.is_empty());
-        assert_eq!(ui.focused, Some(focus));
-        run(&mut ui, move |state| {
-            let file = state.file_creation.active().get_untracked().unwrap();
-            assert!(file.execution().unwrap().original.is_some());
-            assert!(
-                state
-                    .prepare_file_name(capture(), root_key(), element_ref())
-                    .is_err()
-            );
-            // Consume any fixture publication before establishing the replacement
-            // target. A restored fixture model must not make this pass by accident.
-            state.poll_connection();
-            state.model.update(|m| {
-                m.request += 1;
-                m.files.scope = None;
-            });
-            assert!(state.model.with_untracked(|m| m.files.scope.is_none()));
-            let dismissed_token = file.token;
-            assert!(!state.file_name_is_current(&dismissed_token));
-            assert!(state.resume_file_name());
-            assert!(
-                !state.file_name_is_current(&dismissed_token),
-                "resuming a receipt must not revive the dismissed file form's callbacks"
-            );
-            if state.file_name_is_current(&dismissed_token) {
-                state.dismiss_file_name();
-            }
-            let current = state.file_creation.active().get_untracked().unwrap();
-            assert!(state.file_name_is_current(&current.token));
-            assert!(state.resume_file_name());
-            assert!(
-                state.file_name_is_current(&current.token),
-                "an already visible receipt keeps its current callbacks"
-            );
-            state.poll_connection();
-            state.poll_connection();
-            assert!(state.model.with_untracked(|m| m.files.scope.is_none()));
-            assert!(
-                state.file_name_visible(),
-                "explicit receipt inspection survives polling on a different foreground target"
-            );
-            batch(|| {
-                state.dismiss_file_name();
-                assert!(state.resume_file_name());
-            });
-            assert!(!state.file_name_is_current(&current.token));
-        });
+        assert_eq!(ui.focused, Some(ui.labels["Drive naming"]));
+        ui.press("Prepare root");
+        ready(&mut ui, &mut h);
         assert_eq!(ui.inputs.len(), 1);
-        assert!(ui.modals.is_empty());
-        // The resumed presentation must mount live callbacks even when a batch
-        // coalesces visible -> hidden -> visible into the same final boolean.
-        let dismiss = ui.labels["Dismiss"];
-        ui.press("Dismiss");
-        assert!(ui.modals.is_empty());
-        // The harness focuses the pressed control and retains its ID after
-        // unmounting. Dismiss must not restore the stale original trigger.
-        assert_eq!(ui.focused, Some(dismiss));
-        assert_ne!(ui.focused, Some(ui.labels["Prepare root"]));
         assert_eq!(executes.load(Ordering::SeqCst), 1);
     }
 }
@@ -546,12 +486,7 @@ fn target_replacement_retires_an_unsent_form_instead_of_reviving_it() {
         ui.modals.is_empty(),
         "an invalidated, unsent inline form must not obstruct the replacement"
     );
-    run(&mut ui, |state| {
-        assert!(
-            !state.resume_file_name(),
-            "a stale preparation cannot be resumed"
-        )
-    });
+    assert!(ui.inputs.is_empty());
     let retired = Rc::new(Cell::new(false));
     let deadline = Instant::now() + Duration::from_secs(5);
     while !retired.get() {

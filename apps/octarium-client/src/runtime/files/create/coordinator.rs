@@ -16,10 +16,10 @@ use octarium_api::{
     },
 };
 
-use crate::{
-    CapturedFileDirectory, ClientControl, FileCreateOriginal, FileCreateOutcome,
-    PreparedFileCreate, RemoteWorkspace,
-};
+use crate::{CapturedFileDirectory, FileCreateOutcome, PreparedFileCreate, RemoteWorkspace};
+
+#[cfg(test)]
+use crate::{ClientControl, FileCreateOriginal};
 
 #[cfg(test)]
 mod tests;
@@ -218,6 +218,7 @@ impl Coordinator {
 
     /// Explicit user-requested observation, never fresh execution. BackendOwner
     /// may have changed; the supplied control must still serve this exact backend.
+    #[cfg(test)]
     pub fn inspect(
         &self,
         intent: FileOperationIntent,

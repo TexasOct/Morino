@@ -122,7 +122,7 @@ octarium-daemon [--listen <path|tcp://host:port>] [--listen-remote ...]
   [`Client Workspace`](../../crates/client-workspace/README.md) 按完整工作区键保留弱索引，
   并核对取得结果的来源。Worker 检查选择请求后附加观察，最后一个持有者离开时释放原租约。
 - [`Client IPC`](../../crates/client-ipc/README.md) 负责工作区取得的请求与票据轮询，
-  以及文件创建的目录捕获、执行和原始回执查验。新建文件与文件夹的表单、待确认状态、回执核对
+  以及文件创建的目录捕获、执行和原始结果查询。新建文件与文件夹的表单、待确认状态、结果核对
   和刷新策略由 [`ui/files`](../../ui/files/src/create.rs) 持有；运行时票据仍负责在原租约上最终准入。
 - 客户端"获取工作区"得到一组租约（`RuntimeLease`：service + session + generation）。
   租约是内存对象，不写进持久化文档；重新连接会重新获取。

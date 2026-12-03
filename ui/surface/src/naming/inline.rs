@@ -255,22 +255,35 @@ pub fn inline_naming(
                                 )
                                 .text_color(move || style::color(status().1)),
                         )
-                        .child(
-                            octarium_ui_component::button::labeled_button(
-                                octarium_ui_component::button::ButtonTone::Secondary,
-                                octarium_ui_component::button::ButtonSize::Default,
-                                "refresh-cw",
-                            )
-                            .accessibility_label(move || Some(check_label().into()))
-                            .style_when(move || !check_visible.get(), |s| s.hidden())
-                            .disabled(move || !check_enabled.get())
-                            .on_press(move || {
-                                if inspect_current() && check_enabled.get_untracked() {
-                                    check();
-                                }
-                            })
-                            .child(text(move || check_text())),
-                        ),
+                        .child(each(
+                            move || {
+                                check_visible
+                                    .get()
+                                    .then_some(())
+                                    .into_iter()
+                                    .collect::<Vec<_>>()
+                            },
+                            |()| (),
+                            move |_, _| {
+                                let label = check_label.clone();
+                                let text_label = check_text.clone();
+                                let current = inspect_current.clone();
+                                let check = check.clone();
+                                octarium_ui_component::button::labeled_button(
+                                    octarium_ui_component::button::ButtonTone::Secondary,
+                                    octarium_ui_component::button::ButtonSize::Default,
+                                    "refresh-cw",
+                                )
+                                .accessibility_label(move || Some(label().into()))
+                                .disabled(move || !check_enabled.get())
+                                .on_press(move || {
+                                    if current() && check_enabled.get_untracked() {
+                                        check();
+                                    }
+                                })
+                                .child(text(move || text_label()))
+                            },
+                        )),
                 ),
         )
 }

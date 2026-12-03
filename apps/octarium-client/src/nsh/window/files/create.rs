@@ -146,36 +146,11 @@ impl ViewState {
         });
     }
 
-    pub(crate) fn resume_file_name(&self) -> bool {
-        self.file_creation.resume(
-            || {
-                !self.navigation_blocked()
-                    && !self.close_confirmation_open()
-                    && !self
-                        .naming
-                        .with(|n| n.as_ref().is_some_and(|n| n.visible.get()))
-            },
-            |service, target| self.file_target_current(service, target),
-        )
-    }
-
-    pub(crate) fn check_file_receipt(&self) {
-        self.file_creation.inspect(
-            || self.navigation_blocked(),
-            |intent| {
-                let connection = self.connection.as_ref().ok_or_else(|| {
-                    BackendError::new(ErrorCode::WorkerFailed, "The connection is unavailable")
-                })?;
-                let ticket = connection.inspect_file_create(intent)?;
-                Ok(Box::new(move || ticket.progress()))
-            },
-        );
-    }
-
     pub(in crate::nsh::window) fn poll_file_name(&self) {
         self.file_creation.tick(
             || self.navigation_blocked(),
             |service, target| self.file_target_current(service, target),
+            || !self.navigation_blocked() && !self.close_confirmation_open(),
             |scope| {
                 self.model.with_untracked(|m| {
                     m.connected

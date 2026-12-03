@@ -148,28 +148,11 @@ impl From<WireBackendError> for RemoteError {
 pub(crate) struct RemoteReceipt(Receipt);
 
 impl RemoteReceipt {
-    pub(crate) fn deadline(&self) -> Instant {
-        self.0.deadline()
-    }
-
     pub(crate) fn wait<T: serde::de::DeserializeOwned>(
         self,
         client: &RemoteClient,
     ) -> Result<T, RemoteError> {
         self.0.wait(&client.requests).map_err(RemoteError::from)
-    }
-
-    pub(crate) fn try_result<T: serde::de::DeserializeOwned>(
-        &self,
-        client: &RemoteClient,
-    ) -> Result<Option<T>, RemoteError> {
-        self.0
-            .try_result(&client.requests)
-            .map_err(RemoteError::from)
-    }
-
-    pub(crate) fn register_waker(&self, waker: &std::task::Waker) {
-        self.0.register_waker(waker);
     }
 
     pub(crate) fn poll_result<T: serde::de::DeserializeOwned>(

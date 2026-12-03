@@ -24,6 +24,7 @@ use octarium_api::{
     snapshots::SessionSnapshot,
     terminal_agents::TerminalAgentSnapshot,
 };
+use octarium_client_ipc::observe::ViewportVerification;
 use octarium_domain::{
     session::{
         permission::{PermissionConsumer, PermissionConsumerGuard},
@@ -178,38 +179,31 @@ impl RemoteWorkspace {
         let Some(receipt) = self.start_viewport_verification(key, source)? else {
             return Ok(false);
         };
-        receipt.wait(&self.client)
+        receipt
+            .wait(&self.client.requests)
+            .map_err(RemoteError::from)
     }
 
     pub(crate) fn start_viewport_verification(
         &self,
         key: &octarium_api::SessionKey,
         source: &octarium_api::snapshots::ViewportSource,
-    ) -> Result<Option<super::remote::RemoteReceipt>, RemoteError> {
+    ) -> Result<Option<ViewportVerification>, RemoteError> {
         if self.retired || key.workspace != self.key || source.service != self.backend.identity() {
             return Ok(None);
         }
-        let check = octarium_wire::observe::WireVerifyViewportSource {
-            session: key.into(),
-            service: (&source.service).into(),
-            publication: source.publication,
-        };
-        let request = self.client.reserve_request()?;
-        self.client
-            .start_call_at(
-                request.sequence,
-                octarium_wire::observe::OPERATION_VERIFY_VIEWPORT_SOURCE,
-                serde_json::to_value(check)?,
-                None,
-            )
+        ViewportVerification::start(&self.client.requests, key, source)
             .map(Some)
+            .map_err(RemoteError::from)
     }
 
     pub(crate) fn poll_viewport_verification(
         &self,
-        receipt: &super::remote::RemoteReceipt,
+        receipt: &ViewportVerification,
     ) -> Result<Option<bool>, RemoteError> {
-        receipt.try_result(&self.client)
+        receipt
+            .try_result(&self.client.requests)
+            .map_err(RemoteError::from)
     }
 
     pub(crate) fn viewport_connection_live(&self) -> bool {

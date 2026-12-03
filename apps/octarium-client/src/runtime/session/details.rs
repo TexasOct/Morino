@@ -3,11 +3,11 @@
 use std::num::NonZeroU64;
 
 use octarium_api::observe::{CloseReason, Status as DetailStatus};
+use octarium_client_ipc::observe::ViewportVerification;
 use octarium_sync::PoisonExt;
 
 use crate::{
     RemoteError, SessionDetail,
-    ipc::remote::RemoteReceipt,
     runtime::{
         viewport_cache::{Excerpt, Preview},
         *,
@@ -177,7 +177,7 @@ impl WarmReadings {
 }
 
 pub(in crate::runtime) struct WarmVerification {
-    receipt: RemoteReceipt,
+    receipt: ViewportVerification,
     reading: WarmReading,
     deadline: Instant,
 }
@@ -200,7 +200,7 @@ struct Lane {
 }
 
 struct Verification {
-    receipt: RemoteReceipt,
+    receipt: ViewportVerification,
     entry: Arc<Excerpt>,
     deadline: Instant,
     since: Instant,

@@ -3,11 +3,8 @@ use octarium_api::{
     ServiceId, WorkspaceKey,
     observe::{Baseline, resources::GitOverview},
 };
-use octarium_client_ipc::observe::{OpenAck, PreparedOpen};
-use octarium_wire::{
-    lifecycle::WireSubscriptionEventBody,
-    observe::{Receiver, WireDelivery},
-};
+use octarium_client_ipc::observe::{OpenAck, PreparedOpen, receive_git_overview};
+use octarium_wire::observe::Receiver;
 
 use super::*;
 
@@ -77,15 +74,7 @@ impl Overview {
                 SubscriptionFrame::Resync(event) => return Err(RemoteError::Closed(event.reason)),
                 SubscriptionFrame::Closed(reason) => return Err(RemoteError::Closed(reason)),
             };
-            let WireSubscriptionEventBody::GitOverviewObservation { observation } = event.event
-            else {
-                return Err(RemoteError::Closed("unexpected Git overview event".into()));
-            };
-            if !matches!(&observation.delivery, WireDelivery::Baseline { cursor, .. } | WireDelivery::Change { cursor, .. } if cursor.0 == event.revision)
-            {
-                return Err(RemoteError::Closed("invalid Git overview cursor".into()));
-            }
-            self.receiver.receive(*observation)?;
+            receive_git_overview(&mut self.receiver, event)?;
             changed = true;
         }
         match self.receiver.value() {

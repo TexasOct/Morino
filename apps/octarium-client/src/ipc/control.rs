@@ -333,17 +333,19 @@ impl ClientControl {
         &self,
         expected: &octarium_api::ServiceId,
         project: &octarium_domain::workspace::ProjectId,
-    ) -> Result<Vec<octarium_wire::git::WireGitBranch>, RemoteError> {
+    ) -> Result<Vec<octarium_api::git::GitBranch>, RemoteError> {
         if &self.daemon_service_id()? != expected {
             return Err(RemoteError::Operation(octarium_api::BackendError::new(
                 octarium_api::ErrorCode::StaleService,
                 "project branches belong to a different daemon service",
             )));
         }
-        self.client.call(
-            octarium_wire::catalog::OPERATION_REGISTRY_PROJECT_BRANCHES,
-            serde_json::to_value(WirePath::from_path(project.as_path())?)?,
-        )
+        use octarium_client_ipc::git::{self, GitError};
+        git::project_branches(&self.client.requests, project.as_path()).map_err(|error| match error
+        {
+            GitError::Request(error) => error.into(),
+            GitError::Operation(error) => RemoteError::Operation(error),
+        })
     }
 
     /// Register on the captured daemon lane; never reconnect a stale mutation.

@@ -1,19 +1,23 @@
 //! Git jobs retain the acquired lane through reservation, execution and cancel.
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use octarium_api::{BackendError, ErrorCode, WorkspaceKey, git::*};
 use octarium_sync::PoisonExt;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
+    catalog::OPERATION_REGISTRY_PROJECT_BRANCHES,
     error::WireBackendError,
     git::{
-        OPERATION_GIT_BEGIN, OPERATION_GIT_CANCEL, OPERATION_GIT_RUN, WireGitJob, WireGitOperation,
-        WireGitResult,
+        OPERATION_GIT_BEGIN, OPERATION_GIT_CANCEL, OPERATION_GIT_RUN, WireGitBranch, WireGitJob,
+        WireGitOperation, WireGitResult,
     },
-    ids::WireWorkspaceKey,
+    ids::{WirePath, WireWorkspaceKey},
 };
 
 use crate::request::{RequestError, Requests};
@@ -38,6 +42,18 @@ impl From<RequestError> for GitError {
     fn from(error: RequestError) -> Self {
         Self::Request(error)
     }
+}
+
+pub fn project_branches(requests: &Requests, root: &Path) -> Result<Vec<GitBranch>, GitError> {
+    let path = WirePath::from_path(root).map_err(|error| error.to_api())?;
+    let args = serde_json::to_value(path).map_err(RequestError::from)?;
+    let branches: Vec<WireGitBranch> = requests.call(OPERATION_REGISTRY_PROJECT_BRANCHES, args)?;
+    branches
+        .into_iter()
+        .map(|branch| {
+            GitBranch::try_from(branch).map_err(|error| GitError::Operation(error.to_api()))
+        })
+        .collect()
 }
 
 pub fn execute(

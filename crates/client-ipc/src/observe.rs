@@ -9,12 +9,34 @@ use octarium_api::{
     },
     snapshots::ViewportSource,
 };
-use octarium_wire::observe::{
-    OPERATION_OBSERVE_GIT_OVERVIEW, OPERATION_OBSERVE_MEMBERS, OPERATION_OBSERVE_SESSION_DETAIL,
-    OPERATION_VERIFY_VIEWPORT_SOURCE, Receiver, WireControl, WireVerifyViewportSource,
+use octarium_wire::{
+    lifecycle::{WireSubscriptionEvent, WireSubscriptionEventBody},
+    observe::{
+        OPERATION_OBSERVE_GIT_OVERVIEW, OPERATION_OBSERVE_MEMBERS,
+        OPERATION_OBSERVE_SESSION_DETAIL, OPERATION_VERIFY_VIEWPORT_SOURCE, Receiver, WireControl,
+        WireDelivery, WireVerifyViewportSource,
+    },
 };
 
 use crate::request::{Receipt, RequestError, Requests};
+
+/// Correlate the Git delivery cursor with the revision on the subscribed stream.
+pub fn receive_git_overview(
+    receiver: &mut Receiver,
+    event: WireSubscriptionEvent,
+) -> Result<(), RequestError> {
+    let WireSubscriptionEventBody::GitOverviewObservation { observation } = event.event else {
+        return Err(RequestError::Closed("unexpected Git overview event".into()));
+    };
+    if !matches!(&observation.delivery, WireDelivery::Baseline { cursor, .. } | WireDelivery::Change { cursor, .. } if cursor.0 == event.revision)
+    {
+        return Err(RequestError::Closed("invalid Git overview cursor".into()));
+    }
+    receiver
+        .receive(*observation)
+        .map_err(|error| RequestError::Operation(error.to_api()))?;
+    Ok(())
+}
 
 /// Read-only verification on the lane that issued the viewport proof.
 #[must_use]

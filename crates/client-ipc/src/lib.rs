@@ -5,6 +5,7 @@ pub mod control_lane;
 pub mod file_create;
 pub mod files;
 mod framed_connection;
+pub mod git;
 mod handshake;
 pub mod inbound;
 pub mod observe;

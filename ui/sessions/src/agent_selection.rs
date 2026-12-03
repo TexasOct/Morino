@@ -1,24 +1,32 @@
-//! Created-session navigation for an agent change: the App half of the
-//! composer's agent selector. The selector and its submission live in
-//! `octarium_ui_sessions::composer::view`; this keeps only the pending intent
-//! and the receipt that tells the App which new session to open.
+//! Correlates agent-change receipts with the session the reader can open.
+use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
+use octarium_domain::workspace::ProjectId;
 
-use octarium_api::SessionKey;
-use octarium_ui_sessions::controller::{AgentIntent, CreatedSession};
+use crate::{
+    controller::{AgentIntent, CreatedSession},
+    row::SessionRow,
+};
 
-use crate::nsh::window::model::Model;
+pub struct SelectionProjection<'a> {
+    pub connection: u64,
+    pub service: Option<&'a ServiceId>,
+    pub connected: bool,
+    pub workspace: Option<&'a WorkspaceKey>,
+    pub sessions: &'a [SessionRow],
+    pub project_matches: &'a dyn Fn(&WorkspaceKey, &ProjectId) -> bool,
+}
 
 /// A submitted agent change, with the selection revision it was built from,
 /// and the created session once its receipt arrived.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Selection {
-    pub(crate) created: Option<CreatedSession>,
-    pub(crate) pending: Option<(AgentIntent, u64)>,
+pub struct Selection {
+    pub created: Option<CreatedSession>,
+    pub pending: Option<(AgentIntent, u64)>,
 }
 
 impl Selection {
     /// Fold the worker's freshly created sessions into the pending change.
-    pub(crate) fn observe(&mut self, created: Vec<CreatedSession>) {
+    pub fn observe(&mut self, created: Vec<CreatedSession>) {
         let Some((intent, _)) = self.pending.as_ref() else {
             return;
         };
@@ -34,9 +42,9 @@ impl Selection {
     }
 
     /// The session to select once a pending agent change was applied.
-    pub(crate) fn destination(
+    pub fn destination(
         &mut self,
-        model: &Model,
+        projection: &SelectionProjection<'_>,
         selected: Option<&SessionKey>,
         revision: u64,
         composing: bool,
@@ -44,16 +52,16 @@ impl Selection {
         let (intent, pending_revision) = self.pending.as_ref()?;
         if *pending_revision != revision
             || selected != Some(&intent.target.session)
-            || model.request != intent.target.connection
-            || model.service.as_ref() != Some(&intent.target.service)
-            || !model.connected
-            || model.selected.as_ref() != Some(&intent.target.session.workspace)
+            || projection.connection != intent.target.connection
+            || projection.service != Some(&intent.target.service)
+            || !projection.connected
+            || projection.workspace != Some(&intent.target.session.workspace)
         {
             self.pending = None;
             self.created = None;
             return None;
         }
-        let source = model
+        let source = projection
             .sessions
             .iter()
             .find(|row| row.key == intent.target.session)?;
@@ -61,10 +69,10 @@ impl Selection {
             || source.generation != intent.target.generation
             || source.incarnation != Some(intent.target.incarnation)
             || source.agent.target.as_ref() != Some(&intent.target)
-            || !model.workspaces.iter().any(|row| {
-                row.key == intent.target.session.workspace
-                    && row.project_id == intent.target.project
-            })
+            || !(projection.project_matches)(
+                &intent.target.session.workspace,
+                &intent.target.project,
+            )
         {
             self.pending = None;
             self.created = None;
@@ -74,7 +82,7 @@ impl Selection {
             return None;
         }
         let receipt = self.created.as_ref()?;
-        model
+        projection
             .sessions
             .iter()
             .find(|row| {
@@ -84,7 +92,7 @@ impl Selection {
     }
 
     /// Record that the counted session was opened for this selection.
-    pub(crate) fn commit(&mut self, key: &SessionKey) {
+    pub fn commit(&mut self, key: &SessionKey) {
         if self
             .created
             .as_ref()

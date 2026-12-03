@@ -7,6 +7,7 @@
 //! retained sessions, and hands views a weak [`controller::SessionHandle`].
 //! Backend owns execution; there is no renderer host generic and no second
 //! session owner.
+pub mod agent_selection;
 pub mod composer;
 pub mod context_usage;
 pub mod controller;

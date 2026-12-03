@@ -4,7 +4,7 @@ use octarium_ui_sessions::transcript::{HistoryTrigger, ReadingSource};
 
 use super::*;
 
-pub(crate) mod agent;
+pub(crate) use octarium_ui_sessions::agent_selection as agent;
 pub(crate) mod hosts;
 pub(crate) mod instance;
 
@@ -118,7 +118,19 @@ impl ViewState {
                 let mut next = selection.clone();
                 let destination = model.with_untracked(|model| {
                     next.destination(
-                        model,
+                        &agent::SelectionProjection {
+                            connection: model.request,
+                            service: model.service.as_ref(),
+                            connected: model.connected,
+                            workspace: model.selected.as_ref(),
+                            sessions: &model.sessions,
+                            project_matches: &|workspace, project| {
+                                model
+                                    .workspaces
+                                    .iter()
+                                    .any(|row| &row.key == workspace && &row.project_id == project)
+                            },
+                        },
                         selected.get_untracked().as_ref(),
                         selection_revision.get_untracked(),
                         owner

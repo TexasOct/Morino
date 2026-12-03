@@ -40,11 +40,9 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 fn assert_detached_overlay() {
-    use nsh_platform_macos::{
-        objc2::{ClassType, MainThreadMarker, MainThreadOnly},
-        objc2_app_kit::{NSTextView, NSView},
-        objc2_foundation::NSRect,
-    };
+    use objc2::{ClassType, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{NSTextView, NSView};
+    use objc2_foundation::NSRect;
     use objc2_quartz_core::CAMetalLayer;
 
     let mtm = MainThreadMarker::new().unwrap();

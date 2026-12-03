@@ -4,11 +4,9 @@ use std::{cell::Cell, ptr::NonNull, rc::Rc, time::Duration};
 use nsh_platform_gpui::gpui::{
     self, AppContext, Focusable, InteractiveElement, IntoElement, ParentElement, Render, Styled,
 };
-use nsh_platform_macos::{
-    objc2::{msg_send, rc::Retained},
-    objc2_app_kit::{NSView, NSWindow},
-    objc2_foundation::{NSNotFound, NSPoint, NSRange, NSSize, NSString},
-};
+use objc2::{msg_send, rc::Retained};
+use objc2_app_kit::{NSView, NSWindow};
+use objc2_foundation::{NSNotFound, NSPoint, NSRange, NSSize, NSString};
 
 use crate::terminal_fixture::TerminalFixture;
 

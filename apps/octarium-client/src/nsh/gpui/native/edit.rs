@@ -4,10 +4,8 @@
 //!
 //! NSH does not expose role metadata here. Do not infer arbitrary custom-menu
 //! semantics from shortcuts: only the stock Edit menu shape is supported.
-use nsh_platform_macos::{
-    objc2::{MainThreadMarker, sel},
-    objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu},
-};
+use objc2::{MainThreadMarker, sel};
+use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu};
 
 pub(super) fn install() {
     let Some(marker) = MainThreadMarker::new() else {
@@ -113,9 +111,9 @@ fn is_stock_edit(menu: &NSMenu) -> bool {
 #[cfg(test)]
 #[allow(unused)]
 mod tests {
-    use nsh_platform_macos::objc2::MainThreadOnly;
-    use nsh_platform_macos::objc2_app_kit::NSMenuItem;
-    use nsh_platform_macos::objc2_foundation::NSString;
+    use objc2::MainThreadOnly;
+    use objc2_app_kit::NSMenuItem;
+    use objc2_foundation::NSString;
 
     use super::*;
 

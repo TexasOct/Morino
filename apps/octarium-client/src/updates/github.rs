@@ -28,7 +28,7 @@ const POINTER: &str = "ota-macos-direct-stable/channel.json";
 
 #[cfg(not(feature = "ota-preview"))]
 pub(super) fn config() -> Option<Config> {
-    use nsh_platform_macos::objc2_foundation::NSProcessInfo;
+    use objc2_foundation::NSProcessInfo;
 
     let app_id = option_env!("OCTARIUM_BUNDLE_ID").filter(|id| !id.is_empty())?;
     let publisher = option_env!("OCTARIUM_EXPECTED_TEAM_ID")

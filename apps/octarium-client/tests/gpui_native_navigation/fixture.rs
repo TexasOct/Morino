@@ -1,29 +1,27 @@
 use std::{cell::RefCell, rc::Rc};
 
-use nsh_platform_macos::{
-    NativeComponent,
-    objc2::{
-        ClassType, MainThreadMarker, MainThreadOnly, msg_send, rc::Retained, runtime::AnyObject,
-    },
-    objc2_app_kit::{
-        NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags as Flags, NSEventType,
-        NSScrollView, NSTextView, NSView, NSWindow, NSWindowStyleMask,
-    },
-    objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString},
+use objc2::{
+    ClassType, MainThreadMarker, MainThreadOnly, msg_send, rc::Retained, runtime::AnyObject,
 };
+use objc2_app_kit::{
+    NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags as Flags, NSEventType,
+    NSScrollView, NSTextView, NSView, NSWindow, NSWindowStyleMask,
+};
+use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
 use octarium_domain::session::DraftMode;
 use octarium_ui_sessions::composer::{
     binding::{Proposal, Source},
     macos,
     protocol::{EditorEvent, EditorRequest, EventKind, Selection},
 };
+use octarium_ui_surface::native_view::NativeView;
 
 use super::keyboard;
 
 type Events = Rc<RefCell<Vec<(String, serde_json::Value)>>>;
 
 struct Fixture {
-    host: Box<dyn NativeComponent>,
+    host: Box<dyn NativeView>,
     view: Retained<NSTextView>,
     events: Events,
     window: Retained<NSWindow>,

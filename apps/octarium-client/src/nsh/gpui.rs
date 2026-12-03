@@ -128,8 +128,7 @@ pub(super) fn run() -> ExitCode {
     let focus_gate = native::FocusGate::default();
     let components = components(focus_gate.clone());
     let root = Root::new::<PresentedApp>(move || focus_gate.clone());
-    let mtm = nsh_platform_macos::objc2::MainThreadMarker::new()
-        .expect("GPUI runner must start on the main thread");
+    let mtm = objc2::MainThreadMarker::new().expect("GPUI runner must start on the main thread");
     assert!(
         quit::install(mtm),
         "could not install the GPUI native quit bridge"

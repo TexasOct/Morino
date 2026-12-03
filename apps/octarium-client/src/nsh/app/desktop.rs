@@ -35,8 +35,10 @@ enum TrayAction {
     QuitService,
     /// Ends the window only: the tray, the supervisor and its worker stay.
     CloseClient,
+    #[cfg(feature = "gpui")]
     NativeQuit,
     RetryShutdown,
+    #[cfg(feature = "gpui")]
     RetryQuit,
     KeepRunning,
     QuitWithoutStopping,
@@ -49,6 +51,7 @@ enum Quit {
     Stopping,
     Failed,
     Finishing,
+    #[cfg(feature = "gpui")]
     FinishFailed,
 }
 
@@ -56,6 +59,7 @@ enum Quit {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::nsh) enum QuitHost {
     Nsh,
+    #[cfg(feature = "gpui")]
     Gpui,
 }
 
@@ -112,6 +116,7 @@ impl Desktop {
         // The app's own quit (Cmd+Q, the Dock) ends everything the app started.
         desktop::on_quit_request(move || quit.request_quit_service());
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+        #[cfg(feature = "gpui")]
         if quit_host == QuitHost::Gpui {
             let native_quit = send.clone();
             drop(run_on_main_thread(move || {
@@ -175,15 +180,18 @@ impl Desktop {
 
     fn activate_tray(&self, action: TrayAction) {
         match (self.quit.get_untracked(), action) {
-            (_, TrayAction::NativeQuit) | (Quit::Idle, TrayAction::QuitService) => {
-                self.request_quit_service()
-            }
+            #[cfg(feature = "gpui")]
+            (_, TrayAction::NativeQuit) => self.request_quit_service(),
+            (Quit::Idle, TrayAction::QuitService) => self.request_quit_service(),
             (Quit::Idle, TrayAction::Open) => self.show_window(),
             (Quit::Idle, TrayAction::Retry) => self.state.reconnect(),
             (Quit::Idle, TrayAction::CloseClient) => self.request_close_client(),
             (Quit::Failed, TrayAction::RetryShutdown) => self.stop_service_and_quit(),
+            #[cfg(feature = "gpui")]
             (Quit::FinishFailed, TrayAction::RetryQuit) => self.finish_quit(),
-            (Quit::Failed | Quit::FinishFailed, TrayAction::KeepRunning) => self.cancel_quit(),
+            #[cfg(feature = "gpui")]
+            (Quit::FinishFailed, TrayAction::KeepRunning) => self.cancel_quit(),
+            (Quit::Failed, TrayAction::KeepRunning) => self.cancel_quit(),
             (Quit::Failed, TrayAction::QuitWithoutStopping) => self.finish_quit(),
             _ => {}
         }
@@ -385,22 +393,25 @@ impl Desktop {
 
     fn finish_quit(&self) {
         self.quit.set(Quit::Finishing);
-        if self.quit_host == QuitHost::Nsh {
-            desktop::quit();
-            return;
+        match self.quit_host {
+            QuitHost::Nsh => desktop::quit(),
+            #[cfg(feature = "gpui")]
+            QuitHost::Gpui => {
+                let desktop = self.clone();
+                spawn_quit_task(&self.app_owner, async move {
+                    // Returns only if the native request did not exit the process.
+                    super::super::gpui::quit::terminate().await;
+                    desktop.cancel_native_quit();
+                    desktop.quit.set(Quit::FinishFailed);
+                });
+            }
         }
-        let desktop = self.clone();
-        spawn_quit_task(&self.app_owner, async move {
-            // Returns only if the native request did not exit the process.
-            super::super::gpui::quit::terminate().await;
-            desktop.cancel_native_quit();
-            desktop.quit.set(Quit::FinishFailed);
-        });
     }
 
     fn cancel_native_quit(&self) {
         match self.quit_host {
             QuitHost::Nsh => desktop::cancel_quit_request(),
+            #[cfg(feature = "gpui")]
             QuitHost::Gpui => drop(run_on_main_thread(super::super::gpui::quit::cancel)),
         }
     }
@@ -429,6 +440,7 @@ fn tray_entries(
         Quit::Stopping | Quit::Finishing => {
             return vec![Item(tr(MessageId::WindowTrayStopping), None)];
         }
+        #[cfg(feature = "gpui")]
         Quit::FinishFailed => {
             return vec![
                 Item(tr(MessageId::WindowTrayFinishFailed), None),
@@ -619,6 +631,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "gpui")]
     #[test]
     fn native_quit_failure_offers_handoff_retry_not_another_service_stop() {
         let entries = tray_entries(

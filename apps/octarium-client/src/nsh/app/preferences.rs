@@ -22,7 +22,7 @@ use crate::nsh::window::ViewState;
 /// reads Foundation directly.
 #[cfg(target_os = "macos")]
 fn preferred_languages() -> Vec<String> {
-    nsh_platform_macos::objc2_foundation::NSLocale::preferredLanguages()
+    objc2_foundation::NSLocale::preferredLanguages()
         .iter()
         .map(|language| language.to_string())
         .collect()

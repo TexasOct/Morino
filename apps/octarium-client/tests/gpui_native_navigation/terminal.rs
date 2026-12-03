@@ -5,14 +5,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nsh_platform_macos::{
-    objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained},
-    objc2_app_kit::{
-        NSBackingStoreType, NSEvent, NSEventModifierFlags as Flags, NSEventType, NSView, NSWindow,
-        NSWindowStyleMask,
-    },
-    objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString},
+use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained};
+use objc2_app_kit::{
+    NSBackingStoreType, NSEvent, NSEventModifierFlags as Flags, NSEventType, NSView, NSWindow,
+    NSWindowStyleMask,
 };
+use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
 
 use super::keyboard;
 use crate::terminal_fixture::TerminalFixture;

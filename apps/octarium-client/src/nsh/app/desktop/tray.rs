@@ -1,18 +1,15 @@
 //! Octarium's native macOS menu bar item, shared by both window hosts.
 use std::cell::RefCell;
 
-use nsh_platform_macos::{
-    objc2::{
-        AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
-        rc::Retained, sel,
-    },
-    objc2_app_kit::{
-        NSAccessibility, NSAlert, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn,
-        NSApplication, NSApplicationActivationPolicy, NSImage, NSMenu, NSMenuItem, NSStatusBar,
-        NSStatusItem,
-    },
-    objc2_foundation::{NSData, NSObject, NSString},
+use objc2::{
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    rc::Retained, sel,
 };
+use objc2_app_kit::{
+    NSAccessibility, NSAlert, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn, NSApplication,
+    NSApplicationActivationPolicy, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
+};
+use objc2_foundation::{NSData, NSObject, NSString};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::{TRAY_TITLE, TrayAction, TrayEntry};

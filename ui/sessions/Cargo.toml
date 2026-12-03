@@ -36,7 +36,44 @@ libc.workspace = true
 
 # The macOS composer host (`composer::macos`) only.
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos.workspace = true
+objc2 = "0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSAttributedString",
+    "NSColor",
+    "NSEvent",
+    "NSFont",
+    "NSGraphics",
+    "NSLayoutManager",
+    "NSParagraphStyle",
+    "NSPasteboard",
+    "NSPasteboardItem",
+    "NSResponder",
+    "NSScrollView",
+    "NSText",
+    "NSTextContainer",
+    "NSTextInputClient",
+    "NSTextStorage",
+    "NSTextView",
+    "NSUserInterfaceValidation",
+    "NSView",
+    "NSWindow",
+    "objc2-core-foundation",
+] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSAttributedString",
+    "NSData",
+    "NSDictionary",
+    "NSGeometry",
+    "NSNotification",
+    "NSObject",
+    "NSRange",
+    "NSString",
+    "objc2-core-foundation",
+] }
 
 [dev-dependencies]
 anyhow.workspace                  = true

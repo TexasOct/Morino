@@ -59,16 +59,17 @@ python3 packaging/ios_sim_package.py                                    # iOS �
 ```sh
 cargo nextest run -p octarium-client --lib
 cargo test -p octarium-client --test architecture
+cargo test --locked -p octarium-client --no-default-features --features gpui --test gpui_native_edit
 ```
 
 排查 GPUI Fast 原生 `NativeView` 输入时，可对比纯 GPUI、NSH 嵌入和真实 Composer。
 这些命令会打开真实窗口并获取桌面焦点，默认测试不会运行这些模式：
 
 ```sh
-OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --test gpui_composition_input -- native-view-bare
-OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --test gpui_composition_input -- native-view-nsh
-OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --test gpui_composition_input -- native-view-composer
-OCTARIUM_GPUI_OVERLAY_DOUBLE_BUFFER=1 OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --test gpui_composition_input -- nsh
+OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --no-default-features --features gpui-probes --test gpui_composition_input -- native-view-bare
+OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --no-default-features --features gpui-probes --test gpui_composition_input -- native-view-nsh
+OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --no-default-features --features gpui-probes --test gpui_composition_input -- native-view-composer
+OCTARIUM_GPUI_OVERLAY_DOUBLE_BUFFER=1 OCTARIUM_TEST_REAL_GPUI_WINDOWS=1 cargo test --locked -p octarium-client --no-default-features --features gpui-probes --test gpui_composition_input -- nsh
 ```
 
 探针分别记录 AppKit 命中、鼠标按下/抬起、键盘焦点和按键交付。未遮挡处应收到输入；

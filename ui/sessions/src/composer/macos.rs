@@ -6,25 +6,23 @@ use std::{
     rc::Rc,
 };
 
-use nsh_platform_macos::{
-    Components, NativeComponent,
-    objc2::{
-        DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
-        rc::Retained,
-        runtime::{AnyObject, ProtocolObject, Sel},
-        sel,
-    },
-    objc2_app_kit::{
-        NSAutoresizingMaskOptions, NSColor, NSEvent, NSEventModifierFlags, NSFont,
-        NSFontAttributeName, NSForegroundColorAttributeName, NSMutableParagraphStyle,
-        NSParagraphStyleAttributeName, NSPasteboard, NSResponder, NSScrollView, NSTextDelegate,
-        NSTextInputClient, NSTextView, NSTextViewDelegate, NSValidatedUserInterfaceItem, NSView,
-    },
-    objc2_foundation::{
-        NSDictionary, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize,
-        NSString,
-    },
+use objc2::{
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    rc::Retained,
+    runtime::{AnyObject, ProtocolObject, Sel},
+    sel,
 };
+use objc2_app_kit::{
+    NSAutoresizingMaskOptions, NSColor, NSEvent, NSEventModifierFlags, NSFont, NSFontAttributeName,
+    NSForegroundColorAttributeName, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
+    NSPasteboard, NSResponder, NSScrollView, NSTextDelegate, NSTextInputClient, NSTextView,
+    NSTextViewDelegate, NSValidatedUserInterfaceItem, NSView,
+};
+use objc2_foundation::{
+    NSDictionary, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize,
+    NSString,
+};
+use octarium_ui_surface::native_view::NativeView;
 
 use super::{
     binding::Proposal,
@@ -230,7 +228,7 @@ pub(super) fn capture_paste(
 mod paste_tests {
     use super::*;
     use crate::composer::{binding::Source, protocol::EditorRequest};
-    use nsh_platform_macos::objc2_foundation::NSData;
+    use objc2_foundation::NSData;
     use octarium_domain::session::DraftMode;
 
     fn capture(board: &NSPasteboard) -> Option<AttachmentPaste> {
@@ -742,10 +740,10 @@ define_class!(
             }
         }
         #[unsafe(method(performKeyEquivalent:))]
-        fn perform_key_equivalent(&self, event: &NSEvent) -> nsh_platform_macos::objc2::runtime::Bool {
+        fn perform_key_equivalent(&self, event: &NSEvent) -> objc2::runtime::Bool {
             let state = self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade);
             if state.is_some_and(|state| state.send_key_down(event)) {
-                return nsh_platform_macos::objc2::runtime::Bool::YES;
+                return objc2::runtime::Bool::YES;
             }
             unsafe { msg_send![super(self), performKeyEquivalent: event] }
         }
@@ -767,8 +765,8 @@ define_class!(
             }
         }
         #[unsafe(method(resignFirstResponder))]
-        fn resign_first_responder(&self) -> nsh_platform_macos::objc2::runtime::Bool {
-            let accepted: nsh_platform_macos::objc2::runtime::Bool =
+        fn resign_first_responder(&self) -> objc2::runtime::Bool {
+            let accepted: objc2::runtime::Bool =
                 unsafe { msg_send![super(self), resignFirstResponder] };
             if accepted.as_bool()
                 && let Some(state) = self.ivars().borrow().as_ref().and_then(std::rc::Weak::upgrade)
@@ -793,9 +791,9 @@ define_class!(
             }
         }
         #[unsafe(method(validateUserInterfaceItem:))]
-        fn validate(&self, item: &ProtocolObject<dyn NSValidatedUserInterfaceItem>) -> nsh_platform_macos::objc2::runtime::Bool {
+        fn validate(&self, item: &ProtocolObject<dyn NSValidatedUserInterfaceItem>) -> objc2::runtime::Bool {
             if item.action() == Some(sel!(paste:)) && self.isEditable() && !self.hasMarkedText()
-                && NSPasteboard::generalPasteboard().types().is_some_and(|types| std::iter::once(FILE_PASTE_TYPE).chain(IMAGE_PASTE_TYPES.map(|(kind, _)| kind)).any(|kind| types.containsObject(&NSString::from_str(kind)))) { return nsh_platform_macos::objc2::runtime::Bool::YES; }
+                && NSPasteboard::generalPasteboard().types().is_some_and(|types| std::iter::once(FILE_PASTE_TYPE).chain(IMAGE_PASTE_TYPES.map(|(kind, _)| kind)).any(|kind| types.containsObject(&NSString::from_str(kind)))) { return objc2::runtime::Bool::YES; }
             unsafe { msg_send![super(self), validateUserInterfaceItem: item] }
         }
     }
@@ -994,7 +992,7 @@ impl Host {
     }
 }
 
-impl NativeComponent for Host {
+impl NativeView for Host {
     fn view(&self) -> Retained<NSView> {
         Retained::from(&*self.scroller as &NSView)
     }
@@ -1016,7 +1014,7 @@ impl NativeComponent for Host {
             window.firstResponder().is_some_and(|responder| {
                 std::ptr::eq(
                     &*responder,
-                    &*self.state.view as &nsh_platform_macos::objc2_app_kit::NSResponder,
+                    &*self.state.view as &objc2_app_kit::NSResponder,
                 )
             })
         });
@@ -1101,18 +1099,9 @@ fn srgb(value: &serde_json::Value) -> Option<Retained<NSColor>> {
 
 /// Build the same retained editor for an alternate desktop host. The caller
 /// mounts its NSView and routes events to its own NSH component context.
-pub fn native_host(emit: impl Fn(&str, serde_json::Value) + 'static) -> Box<dyn NativeComponent> {
+pub fn native_host(emit: impl Fn(&str, serde_json::Value) + 'static) -> Box<dyn NativeView> {
     Box::new(Host::new(
         Events(Box::new(emit)),
         MainThreadMarker::new().expect("native component on main thread"),
     ))
-}
-
-/// Register the retained composer host. The app calls this once from its
-/// native component registration.
-pub fn register(components: &Components) {
-    components.register(
-        NAME,
-        Rc::new(|context| native_host(move |name, value| context.emit(name, value))),
-    );
 }

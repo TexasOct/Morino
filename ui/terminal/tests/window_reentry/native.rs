@@ -15,18 +15,16 @@ use nsh_core::{
     geometry::{Points, size},
     prelude::*,
 };
-use nsh_platform_macos::{
-    NativeComponent,
-    objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained},
-    objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSCursor, NSEvent,
-        NSEventModifierFlags, NSEventType, NSView, NSWindow, NSWindowDidBecomeKeyNotification,
-        NSWindowDidResignKeyNotification, NSWindowStyleMask,
-    },
-    objc2_foundation::{NSNotificationCenter, NSPoint, NSRange, NSRect, NSSize, NSString},
+use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSCursor, NSEvent,
+    NSEventModifierFlags, NSEventType, NSView, NSWindow, NSWindowDidBecomeKeyNotification,
+    NSWindowDidResignKeyNotification, NSWindowStyleMask,
 };
+use objc2_foundation::{NSNotificationCenter, NSPoint, NSRange, NSRect, NSSize, NSString};
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
+use octarium_ui_surface::native_view::NativeView;
 use octarium_ui_terminal::{
     controller::{PointerClaimError, TerminalController, TerminalScope, TerminalState},
     pty::{Pty, PtyOpen, PtyRead, PtyStatus},
@@ -219,7 +217,7 @@ impl Component for Root {
 
 struct Fixture {
     core: Core<ApproxTextEngine>,
-    host: Box<dyn NativeComponent>,
+    host: Box<dyn NativeView>,
     grid: Retained<NSView>,
     events: Events,
     history: Vec<(String, Value)>,
@@ -913,9 +911,8 @@ fn navigation(mtm: MainThreadMarker) {
             .terminal
             .firstResponder()
             .is_some_and(|responder| std::ptr::eq(
-                responder.as_ref() as *const nsh_platform_macos::objc2_app_kit::NSResponder,
-                f.grid.as_ref() as *const NSView
-                    as *const nsh_platform_macos::objc2_app_kit::NSResponder
+                responder.as_ref() as *const objc2_app_kit::NSResponder,
+                f.grid.as_ref() as *const NSView as *const objc2_app_kit::NSResponder
             ))
     );
     let none = NSEventModifierFlags::empty();

@@ -10,24 +10,22 @@ mod clipboard;
 
 use nsh_core::prelude::*;
 use nsh_platform_gpui::{AppOptions, AppSource, Components, Root};
-use nsh_platform_macos::{
-    NativeComponent,
-    objc2::{
-        ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
-        rc::Retained, runtime::AnyObject, sel,
-    },
-    objc2_app_kit::{
-        NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem,
-        NSScrollView, NSTextView, NSView, NSWindow,
-    },
-    objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString},
+use objc2::{
+    ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    rc::Retained, runtime::AnyObject, sel,
 };
+use objc2_app_kit::{
+    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSScrollView,
+    NSTextView, NSView, NSWindow,
+};
+use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString};
 use octarium_domain::session::DraftMode;
 use octarium_ui_sessions::composer::{
     binding::{Proposal, Source},
     macos,
     protocol::{AttachmentPaste, EditorRequest, Selection},
 };
+use octarium_ui_surface::native_view::NativeView;
 
 static REBUILD: AtomicU8 = AtomicU8::new(0);
 static CUSTOM_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -88,7 +86,7 @@ define_class!(
 );
 
 struct Spy(Retained<PasteView>);
-impl NativeComponent for Spy {
+impl NativeView for Spy {
     fn view(&self) -> Retained<NSView> {
         Retained::from(&*self.0 as &NSView)
     }

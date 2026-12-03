@@ -30,6 +30,26 @@ use std::{
 use nsh_core::prelude::*;
 use octarium_ui_theme::viewport::Viewport;
 
+/// Carry construction-local clipping into a deferred native row.
+pub(crate) struct NativeClips {
+    #[cfg(all(target_os = "macos", feature = "gpui"))]
+    captured: Option<super::gpui::presentation::CapturedClips>,
+}
+
+impl NativeClips {
+    pub(crate) fn capture() -> Self {
+        Self {
+            #[cfg(all(target_os = "macos", feature = "gpui"))]
+            captured: super::gpui::presentation::capture_clips(),
+        }
+    }
+
+    pub(crate) fn enter(&self) -> impl Sized {
+        #[cfg(all(target_os = "macos", feature = "gpui"))]
+        self.captured.as_ref().map(|clips| clips.enter())
+    }
+}
+
 /// A layout step this soon after the previous one, with a different size, is a
 /// window drag rather than an ordinary relayout.
 const DRAG_STEP: Duration = Duration::from_millis(32);

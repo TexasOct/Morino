@@ -12,14 +12,12 @@ use std::{
 
 use tokio::sync::oneshot;
 
-use nsh_platform_macos::{
-    objc2::{
-        MainThreadMarker, ffi,
-        runtime::{AnyClass, AnyObject, AnyProtocol, Bool, Imp, Sel},
-        sel,
-    },
-    objc2_app_kit::{NSApplication, NSApplicationTerminateReply as Reply},
+use objc2::{
+    MainThreadMarker, ffi,
+    runtime::{AnyClass, AnyObject, AnyProtocol, Bool, Imp, Sel},
+    sel,
 };
+use objc2_app_kit::{NSApplication, NSApplicationTerminateReply as Reply};
 
 #[derive(Default)]
 struct Gate {

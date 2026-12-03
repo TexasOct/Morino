@@ -8,7 +8,7 @@ use octarium_ui_settings::view::panel::SettingsPanel;
 pub(super) fn inject(panel: SettingsPanel) {
     nsh_core::element::spawn(async move {
         let result = nsh_core::element::run_on_main_thread(|| {
-            use nsh_platform_macos::objc2::MainThreadMarker;
+            use objc2::MainThreadMarker;
             let marker = MainThreadMarker::new()
                 .ok_or_else(|| "Font inventory requires the main thread".to_owned())?;
             Ok(objc2_app_kit::NSFontManager::sharedFontManager(marker)

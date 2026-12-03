@@ -1,9 +1,7 @@
 use std::sync::OnceLock;
 
-use nsh_platform_macos::{
-    objc2::{rc::Retained, runtime::AnyClass},
-    objc2_app_kit::NSView,
-};
+use objc2::{rc::Retained, runtime::AnyClass};
+use objc2_app_kit::NSView;
 use objc2_quartz_core::CAMetalLayer;
 
 fn double_buffered() -> bool {

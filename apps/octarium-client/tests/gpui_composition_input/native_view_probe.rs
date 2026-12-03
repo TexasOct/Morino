@@ -11,11 +11,9 @@ use nsh_platform_gpui::{
     App as NshApp, AppOptions, AppView, Components, NativeComponent, Root,
     gpui::{self as g, AppContext as _, IntoElement as _},
 };
-use nsh_platform_macos::{
-    objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained},
-    objc2_app_kit::{NSEvent, NSResponder, NSView},
-    objc2_foundation::{NSPoint, NSRect, NSSize},
-};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained};
+use objc2_app_kit::{NSEvent, NSResponder, NSView};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use super::nsh_probe::{appkit_click_at_window_point, appkit_key};
 

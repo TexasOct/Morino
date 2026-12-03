@@ -32,9 +32,48 @@ tokio.workspace      = true
 
 # The AppKit grid the terminal can mount instead of the in-tree one.
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos.workspace = true
-objc2                        = "0.6.5"
-objc2-app-kit                = { version = "0.3.2", default-features = false, features = ["NSFontManager"] }
+objc2 = "0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSAttributedString",
+    "NSBezierPath",
+    "NSBitmapImageRep",
+    "NSColor",
+    "NSCursor",
+    "NSEvent",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSFontManager",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImageRep",
+    "NSPasteboard",
+    "NSPasteboardItem",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSTextInputClient",
+    "NSTrackingArea",
+    "NSUserInterfaceValidation",
+    "NSView",
+    "NSWindow",
+    "objc2-core-foundation",
+] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSAttributedString",
+    "NSData",
+    "NSDictionary",
+    "NSGeometry",
+    "NSNotification",
+    "NSObjCRuntime",
+    "NSObject",
+    "NSRange",
+    "NSString",
+    "NSURL",
+    "objc2-core-foundation",
+] }
 
 [[test]]
 harness = false

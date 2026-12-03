@@ -70,11 +70,9 @@ pub(super) fn take_preview_request() -> bool {
 /// can exit the process inside AppKit before the persistence barrier runs.
 #[cfg(feature = "ota-preview")]
 pub(super) fn stop_native_loop() -> bool {
-    use nsh_platform_macos::{
-        objc2::MainThreadMarker,
-        objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType},
-        objc2_foundation::NSPoint,
-    };
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
+    use objc2_foundation::NSPoint;
 
     let Some(main) = MainThreadMarker::new() else {
         return false;

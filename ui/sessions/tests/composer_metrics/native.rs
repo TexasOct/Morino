@@ -1,21 +1,19 @@
 use std::{cell::RefCell, ptr, rc::Rc};
 
-use nsh_platform_macos::{
-    NativeComponent,
-    objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained},
-    objc2_app_kit::{
-        NSApplication, NSBackingStoreType, NSFont, NSFontAttributeName, NSParagraphStyle,
-        NSParagraphStyleAttributeName, NSScrollView, NSTextInputClient, NSTextView, NSWindow,
-        NSWindowStyleMask,
-    },
-    objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString},
+use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained};
+use objc2_app_kit::{
+    NSApplication, NSBackingStoreType, NSFont, NSFontAttributeName, NSParagraphStyle,
+    NSParagraphStyleAttributeName, NSScrollView, NSTextInputClient, NSTextView, NSWindow,
+    NSWindowStyleMask,
 };
+use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
 use octarium_domain::session::DraftMode;
 use octarium_ui_sessions::composer::{
     binding::{Proposal, Source},
     macos,
     protocol::{EditorEvent, EditorMeasure, EditorRequest, EventKind, Selection},
 };
+use octarium_ui_surface::native_view::NativeView;
 
 #[path = "keyboard.rs"]
 mod keyboard;
@@ -57,7 +55,7 @@ impl Paint {
 }
 
 struct Fixture {
-    host: Box<dyn NativeComponent>,
+    host: Box<dyn NativeView>,
     view: Retained<NSTextView>,
     events: Events,
     _window: Retained<NSWindow>,

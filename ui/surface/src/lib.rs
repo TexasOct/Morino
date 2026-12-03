@@ -8,6 +8,8 @@ pub mod dock;
 pub mod drawer;
 pub mod menu;
 pub mod naming;
+#[cfg(target_os = "macos")]
+pub mod native_view;
 pub mod notifications;
 mod registry;
 pub mod window;

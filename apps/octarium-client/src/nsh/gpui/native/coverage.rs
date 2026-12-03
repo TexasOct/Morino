@@ -2,16 +2,14 @@
 //! in its child would make NSView::hitTest return the attachment instead.
 use std::{cell::RefCell, collections::HashMap, sync::OnceLock};
 
-use nsh_platform_macos::{
-    objc2::{
-        ClassType, msg_send,
-        rc::Retained,
-        runtime::{AnyClass, AnyObject, ClassBuilder, Sel},
-        sel,
-    },
-    objc2_app_kit::{NSColor, NSView},
-    objc2_foundation::{NSPoint, NSRect, NSSize},
+use objc2::{
+    ClassType, msg_send,
+    rc::Retained,
+    runtime::{AnyClass, AnyObject, ClassBuilder, Sel},
+    sel,
 };
+use objc2_app_kit::{NSColor, NSView};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 type Rect = [f32; 4];
 type Clip = [f32; 5];

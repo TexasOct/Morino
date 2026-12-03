@@ -12,6 +12,7 @@ In-process page contributions from feature crates to the NSH shell.
 | `dock/` | dock model shared by the shell and features |
 | `drawer/` | drawer pages and segments |
 | `menu/` | menu contributions |
+| `native_view.rs` | retained AppKit controls mounted by either macOS host |
 | `notifications.rs` | shared notification surface |
 | `window/` | window chrome, tab presentation (`Tab`, `TabKind`), close queue and `CloseJob`; the client owns kind registration and close policy |
 | `naming.rs` | display naming helpers |

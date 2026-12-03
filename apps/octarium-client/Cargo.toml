@@ -9,9 +9,10 @@ version.workspace = true
 # workspace `--all-features` gate still builds; select a single host with
 # `--no-default-features --features gpui`.
 [features]
-appkit  = []
+appkit  = ["dep:nsh-platform-macos"]
 default = ["appkit"]
-gpui    = []
+gpui    = ["dep:nsh-platform-gpui"]
+gpui-probes = ["gpui", "dep:gpui_platform"]
 ota-preview = []
 
 [[bin]]
@@ -73,10 +74,58 @@ nsh-platform-ios = { workspace = true, features = ["editor", "term", "highlight"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2                       = "0.6.2"
-nsh-platform-macos.workspace = true
+nsh-platform-macos = { workspace = true, optional = true }
 # Runtime Metal compilation avoids requiring the separate Xcode Metal Toolchain.
-nsh-platform-gpui = { workspace = true, features = ["runtime-shaders"] }
-objc2-app-kit     = { version = "=0.3.2", default-features = false, features = ["NSFontManager"] }
+nsh-platform-gpui = { workspace = true, optional = true, features = ["runtime-shaders"] }
+# Direct platform factory for the composition probes.
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", default-features = false, optional = true, features = ["runtime_shaders"] }
+objc2 = "0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSAccessibility",
+    "NSAccessibilityProtocols",
+    "NSApplication",
+    "NSButton",
+    "NSColor",
+    "NSControl",
+    "NSEvent",
+    "NSFontManager",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSMenu",
+    "NSMenuItem",
+    "NSPasteboard",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSScrollView",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSText",
+    "NSTextInputClient",
+    "NSTextView",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+    "block2",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-quartz-core",
+] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSData",
+    "NSGeometry",
+    "NSLocale",
+    "NSObjCRuntime",
+    "NSObject",
+    "NSProcessInfo",
+    "NSRange",
+    "NSString",
+    "objc2-core-foundation",
+] }
 objc2-quartz-core = { version = "=0.3.2", default-features = false, features = ["CALayer", "CAMetalLayer"] }
 
 
@@ -84,6 +133,7 @@ objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
 harness = false
 name    = "gpui_native_edit"
 path    = "tests/gpui_native_edit/main.rs"
+required-features = ["gpui"]
 
 [[test]]
 harness = false
@@ -94,12 +144,7 @@ path    = "tests/gpui_native_navigation/main.rs"
 harness = false
 name    = "gpui_composition_input"
 path    = "tests/gpui_composition_input/main.rs"
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-# Real, hidden GPUI composition regression; use the already locked runtime.
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", default-features = false, features = [
-    "runtime_shaders",
-] }
+required-features = ["gpui-probes"]
 
 [dev-dependencies]
 octarium-ui-message = { workspace = true, features = ["test-support"] }

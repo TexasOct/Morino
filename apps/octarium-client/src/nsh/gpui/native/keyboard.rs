@@ -2,10 +2,8 @@
 use std::ptr::NonNull;
 
 use block2::RcBlock;
-use nsh_platform_macos::{
-    objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject},
-    objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSView},
-};
+use objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject};
+use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSView};
 
 /// Owned by exactly one mounted native subtree, removed before detaching it.
 pub(super) struct Keyboard(Retained<AnyObject>);
@@ -114,14 +112,12 @@ impl Drop for Keyboard {
 mod tests {
     use std::cell::Cell;
 
-    use nsh_platform_macos::{
-        objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained},
-        objc2_app_kit::{
-            NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow,
-            NSWindowStyleMask,
-        },
-        objc2_foundation::{NSObjectProtocol, NSPoint, NSRect, NSSize, NSString},
+    use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained};
+    use objc2_app_kit::{
+        NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow,
+        NSWindowStyleMask,
     };
+    use objc2_foundation::{NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 
     use super::*;
 

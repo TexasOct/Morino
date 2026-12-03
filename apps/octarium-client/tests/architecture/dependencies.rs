@@ -442,9 +442,12 @@ fn shared_production_paths_cannot_point_back_to_features() {
             &[
                 "nsh-base",
                 "nsh-core",
+                "objc2",
+                "objc2-app-kit",
                 "octarium-i18n",
                 "octarium-ui-component",
                 "octarium-ui-theme",
+                "serde_json",
             ],
         ),
         // Terminal observes daemon PTYs through its own `pty` seam; Wire stays in
@@ -456,9 +459,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "base64",
                 "image",
                 "nsh-base",
-                "objc2",
                 "tokio",
-                "alacritty_terminal",
                 "octarium-api",
                 "octarium-domain",
                 // Terminal owns its localized tab and body presentation.
@@ -467,9 +468,11 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 // Runtime/readiness/mailbox locks share neutral recovery.
                 "octarium-sync",
                 "nsh-core",
-                "nsh-platform-macos",
                 "objc2",
+                "objc2-app-kit",
+                "objc2-foundation",
                 "octarium-ui-component",
+                "octarium-ui-surface",
                 "octarium-ui-text",
                 "octarium-ui-theme",
                 "serde",
@@ -515,6 +518,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-ui-component",
                 "octarium-ui-message",
                 "octarium-ui-subagents",
+                "octarium-ui-surface",
                 // Shared bounded image admission, resident leases and preview;
                 // ui-text has no reverse Sessions dependency.
                 "octarium-ui-text",
@@ -525,7 +529,9 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "tokio",
                 // macOS-only, for the composer host and views.
                 "nsh-base",
-                "nsh-platform-macos",
+                "objc2",
+                "objc2-app-kit",
+                "objc2-foundation",
                 "octarium-i18n",
                 "octarium-ui-theme",
             ],

@@ -10,15 +10,13 @@ use std::{
 };
 
 use nsh_core::{element::input, prelude::*};
-use nsh_platform_macos::{
-    NativeComponent,
-    objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained},
-    objc2_app_kit::{
-        NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSResponder, NSTextView, NSView,
-        NSWindow,
-    },
-    objc2_foundation::{NSNotFound, NSPoint, NSRange, NSRect, NSSize, NSString},
+use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained};
+use objc2_app_kit::{
+    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSResponder, NSTextView, NSView,
+    NSWindow,
 };
+use objc2_foundation::{NSNotFound, NSPoint, NSRange, NSRect, NSSize, NSString};
+use octarium_ui_surface::native_view::NativeView;
 
 use super::native::FocusGate;
 
@@ -120,7 +118,7 @@ fn assert_covered_point(name: &str) {
     assert_native_hit(local, true);
 }
 struct Input(Retained<NSView>, Retained<NSTextView>);
-impl NativeComponent for Input {
+impl NativeView for Input {
     fn view(&self) -> Retained<NSView> {
         self.0.clone()
     }
@@ -690,12 +688,12 @@ pub fn run() {
             // its final position; a fixed 100ms click tests an animation race.
             settle(&any, cx, 600).await;
             INPUTS.with_borrow(|inputs| {
-                use nsh_platform_macos::objc2::{msg_send, runtime::AnyObject};
+                use objc2::{msg_send, runtime::AnyObject};
                 let parent = unsafe { inputs[0].superview() }.unwrap();
                 let layer: Retained<AnyObject> = unsafe { msg_send![&*parent, layer] };
                 let mask: Option<Retained<AnyObject>> = unsafe { msg_send![&*layer, mask] };
                 if let Some(mask) = mask {
-                    let pieces: Option<Retained<nsh_platform_macos::objc2_foundation::NSArray<AnyObject>>> = unsafe { msg_send![&*mask, sublayers] };
+                    let pieces: Option<Retained<objc2_foundation::NSArray<AnyObject>>> = unsafe { msg_send![&*mask, sublayers] };
                     assert!(pieces.is_some_and(|p| p.count() > 0), "a modal must block native input without erasing the whole terminal paint");
                 }
             });

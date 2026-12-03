@@ -10,9 +10,11 @@ use nsh_core::{
     element::{AnyValue, Children, PropError, PropSpec, Slot, TsTypes},
     prelude::*,
 };
-use nsh_platform_macos::{NativeComponent, objc2::rc::Retained, objc2_app_kit::NSView};
+use objc2::rc::Retained;
+use objc2_app_kit::NSView;
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
+use octarium_ui_surface::native_view::NativeView;
 use octarium_ui_terminal::{
     controller::{TerminalController, TerminalScope, TerminalState},
     pty::{Pty, PtyOpen, PtyRead, PtyStatus},
@@ -126,7 +128,7 @@ impl Component for Root {
 }
 pub(super) struct TerminalFixture {
     core: Core<ApproxTextEngine>,
-    host: Box<dyn NativeComponent>,
+    host: Box<dyn NativeView>,
     pub(super) grid: Retained<NSView>,
     events: Rc<RefCell<Vec<(String, Value)>>>,
     pub(super) history: Vec<Value>,

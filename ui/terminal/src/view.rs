@@ -69,23 +69,12 @@ pub(crate) fn in_tree_grid() -> bool {
 pub(crate) fn termini_enabled() -> bool {
     appkit::termini::enabled()
 }
-#[cfg(target_os = "macos")]
-pub fn register(components: &nsh_platform_macos::Components) {
-    appkit::register(components);
-}
-
-/// Register the retained AppKit terminal grid above an already-painted workspace.
-#[cfg(target_os = "macos")]
-pub fn register_over_workspace(components: &nsh_platform_macos::Components) {
-    appkit::register_over_workspace(components);
-}
-
 /// Build the retained grid for an alternate desktop host without changing the
 /// frame mailbox, input generations or PTY owner. The caller mounts its NSView.
 #[cfg(target_os = "macos")]
 pub fn native_host(
     emit: impl Fn(&str, serde_json::Value) + 'static,
-) -> Box<dyn nsh_platform_macos::NativeComponent> {
+) -> Box<dyn octarium_ui_surface::native_view::NativeView> {
     appkit::native_host(emit, false)
 }
 
@@ -94,7 +83,7 @@ pub fn native_host(
 #[cfg(target_os = "macos")]
 pub fn native_host_over_workspace(
     emit: impl Fn(&str, serde_json::Value) + 'static,
-) -> Box<dyn nsh_platform_macos::NativeComponent> {
+) -> Box<dyn octarium_ui_surface::native_view::NativeView> {
     appkit::native_host(emit, true)
 }
 /// The already resolved font; this leaf never edits preferences.

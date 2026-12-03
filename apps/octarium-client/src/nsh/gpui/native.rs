@@ -12,12 +12,10 @@ use nsh_platform_gpui::{
         WindowCompositionSurface,
     },
 };
-use nsh_platform_macos::{
-    NativeComponent as AppKitComponent,
-    objc2::rc::Retained,
-    objc2_app_kit::{NSAutoresizingMaskOptions, NSView},
-    objc2_foundation::{NSPoint, NSRect, NSSize},
-};
+use objc2::rc::Retained;
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+use octarium_ui_surface::native_view::NativeView as AppKitComponent;
 
 mod coverage;
 mod edit;

@@ -4,12 +4,10 @@ use nsh_platform_gpui::{
     NativeComponent,
     gpui::{self, AppContext, InteractiveElement, IntoElement, ParentElement, Render, Styled},
 };
-use nsh_platform_macos::{
-    NativeComponent as AppKitComponent,
-    objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained, runtime::AnyObject},
-    objc2_app_kit::NSView,
-    objc2_foundation::{NSPoint, NSRect, NSSize},
-};
+use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained, runtime::AnyObject};
+use objc2_app_kit::NSView;
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+use octarium_ui_surface::native_view::NativeView as AppKitComponent;
 
 struct Input(Retained<NSView>);
 impl AppKitComponent for Input {

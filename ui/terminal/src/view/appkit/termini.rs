@@ -4,10 +4,8 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use nsh_platform_macos::{
-    objc2::rc::Retained,
-    objc2_app_kit::{NSAutoresizingMaskOptions, NSView},
-};
+use objc2::rc::Retained;
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
 
 use crate::termini::Stream;
 

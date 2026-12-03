@@ -1,9 +1,7 @@
 //! Real AppKit key events: editing remains NSTextView's responsibility.
-use nsh_platform_macos::{
-    objc2::{ClassType, MainThreadMarker, msg_send, rc::Retained, runtime::AnyObject},
-    objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType},
-    objc2_foundation::{NSPoint, NSRange, NSString},
-};
+use objc2::{ClassType, MainThreadMarker, msg_send, rc::Retained, runtime::AnyObject};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+use objc2_foundation::{NSPoint, NSRange, NSString};
 use octarium_api::{BackendId, SessionKey, WorkspaceKey};
 use octarium_domain::{SessionId, session::DraftMode, workspace::WorkspaceId};
 use octarium_ui_sessions::composer::{
@@ -199,12 +197,11 @@ fn slash_completion_tab(mtm: MainThreadMarker) {
     assert!(completions.next().is_none());
     assert!(!events.iter().any(|(name, _)| name == "send"));
     assert_eq!(f.view.string().to_string(), "/co");
-    assert!(f._window.firstResponder().is_some_and(|r| {
-        std::ptr::eq(
-            &*r,
-            &*f.view as &nsh_platform_macos::objc2_app_kit::NSResponder,
-        )
-    }));
+    assert!(
+        f._window
+            .firstResponder()
+            .is_some_and(|r| { std::ptr::eq(&*r, &*f.view as &objc2_app_kit::NSResponder,) })
+    );
 }
 
 pub(super) fn run(mtm: MainThreadMarker) {

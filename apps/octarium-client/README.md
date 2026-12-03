@@ -2,8 +2,8 @@
 
 The client package. Produces one `octarium-ui` desktop binary that runs the same NSH app on
 either platform host — AppKit by default, or the GPUI Fast host when built with the `gpui`
-feature (`--no-default-features --features gpui`) — and, through `ios/`, the mobile app's iOS
-executable.
+feature (`--no-default-features --features gpui`) — and, through `ios/`, the mobile app's iOS executable. Build one desktop host at a time to compile only its NSH backend. Both
+hosts mount the same retained AppKit composer and terminal views.
 
 **Layer**: L5 composition root. This is the only package that depends on every UI feature
 crate; its graph excludes the backend execution crates.

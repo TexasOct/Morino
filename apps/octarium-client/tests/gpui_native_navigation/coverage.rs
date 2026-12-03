@@ -1,14 +1,12 @@
 //! Uses the same plain NSView attachment class GPUI Fast allocates. Never opens
 //! or activates a window, and never injects events into the user's application.
-use nsh_platform_macos::{
-    objc2::{
-        MainThreadMarker, MainThreadOnly, msg_send,
-        rc::{Retained, Weak, autoreleasepool},
-        runtime::{AnyClass, AnyObject, Bool},
-    },
-    objc2_app_kit::NSView,
-    objc2_foundation::{NSPoint, NSRect, NSSize},
+use objc2::{
+    MainThreadMarker, MainThreadOnly, msg_send,
+    rc::{Retained, Weak, autoreleasepool},
+    runtime::{AnyClass, AnyObject, Bool},
 };
+use objc2_app_kit::NSView;
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use super::native_coverage::Coverage;
 
@@ -235,18 +233,16 @@ pub fn run() {
 fn check_detached_keyboard_and_edit_menu() {
     use std::cell::Cell;
 
-    use nsh_platform_macos::{
-        objc2::{DefinedClass, define_class, sel},
-        objc2_app_kit::{
-            NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem,
-            NSWindow, NSWindowStyleMask,
-        },
-        objc2_foundation::{NSObjectProtocol, NSString},
+    use objc2::{DefinedClass, define_class, sel};
+    use objc2_app_kit::{
+        NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem,
+        NSWindow, NSWindowStyleMask,
     };
+    use objc2_foundation::{NSObjectProtocol, NSString};
 
     define_class!(
         #[unsafe(super(NSView))]
-        #[thread_kind = nsh_platform_macos::objc2::MainThreadOnly]
+        #[thread_kind = objc2::MainThreadOnly]
         #[ivars = Cell<u16>]
         #[name = "OctariumDetachedKeyboardProbe"]
         struct ProbeView;

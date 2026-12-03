@@ -69,7 +69,8 @@ fn observe_reduce_transparency(reduce_transparency: Signal<bool>) {
     spawn(async move {
         loop {
             let reduce = run_on_main_thread(|| {
-                use nsh_platform_macos::{objc2::MainThreadMarker, objc2_app_kit::NSWorkspace};
+                use objc2::MainThreadMarker;
+                use objc2_app_kit::NSWorkspace;
                 if MainThreadMarker::new().is_none() {
                     return true;
                 }

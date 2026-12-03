@@ -1,20 +1,17 @@
 //! The hint uses TextKit like the body, but never enters the editor's storage.
-use nsh_platform_macos::{
-    objc2::{AnyThread, runtime::AnyObject},
-    objc2_app_kit::{
-        NSColor, NSFontAttributeName, NSForegroundColorAttributeName, NSLayoutManager,
-        NSLineBreakMode, NSParagraphStyleAttributeName, NSTextContainer, NSTextInputClient,
-        NSTextStorage, NSTextView,
-    },
-    objc2_foundation::{NSAttributedString, NSDictionary, NSSize, NSString},
+use objc2::{AnyThread, runtime::AnyObject};
+use objc2_app_kit::{
+    NSColor, NSFontAttributeName, NSForegroundColorAttributeName, NSLayoutManager, NSLineBreakMode,
+    NSParagraphStyleAttributeName, NSTextContainer, NSTextInputClient, NSTextStorage, NSTextView,
 };
+use objc2_foundation::{NSAttributedString, NSDictionary, NSSize, NSString};
 
 use super::typing_font;
 
 #[derive(Default)]
 pub(super) struct Placeholder {
-    pub(super) text: Option<nsh_platform_macos::objc2::rc::Retained<NSString>>,
-    pub(super) color: Option<nsh_platform_macos::objc2::rc::Retained<NSColor>>,
+    pub(super) text: Option<objc2::rc::Retained<NSString>>,
+    pub(super) color: Option<objc2::rc::Retained<NSColor>>,
 }
 
 impl Placeholder {

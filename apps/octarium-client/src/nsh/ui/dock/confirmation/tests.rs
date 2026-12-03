@@ -386,6 +386,7 @@ thread_local! {
 fn TerminalFixture() -> impl IntoElement {
     terminal_fixture_content()
 }
+#[cfg(all(target_os = "macos", feature = "gpui"))]
 #[component]
 fn GpuiTerminalFixture() -> impl IntoElement {
     crate::nsh::gpui::presentation::install(Default::default());
@@ -609,6 +610,7 @@ fn mounted_terminal_retains_one_global_modal_through_pending_unknown_and_exact_s
     terminal_modal_scenario(&Root::new::<TerminalFixture>(|| ()));
 }
 
+#[cfg(all(target_os = "macos", feature = "gpui"))]
 #[test]
 fn gpui_clip_keeps_real_terminal_projections_in_their_retained_owner() {
     terminal_modal_scenario(&Root::new::<GpuiTerminalFixture>(|| ()));

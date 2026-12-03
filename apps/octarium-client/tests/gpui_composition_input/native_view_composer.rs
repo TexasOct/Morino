@@ -6,20 +6,18 @@ use nsh_platform_gpui::{
     App as NshApp, AppOptions, AppView, Components, NativeComponent, Root,
     gpui::{self as g, AppContext as _, Focusable as _, IntoElement as _},
 };
-use nsh_platform_macos::{
-    NativeComponent as AppKitComponent,
-    objc2::{msg_send, rc::Retained},
-    objc2_app_kit::{
-        NSEventModifierFlags, NSResponder, NSScrollView, NSTextInputClient, NSTextView,
-    },
-    objc2_foundation::{NSPoint, NSRange, NSString},
+use objc2::{msg_send, rc::Retained};
+use objc2_app_kit::{
+    NSEventModifierFlags, NSResponder, NSScrollView, NSTextInputClient, NSTextView,
 };
+use objc2_foundation::{NSPoint, NSRange, NSString};
 use octarium_domain::session::DraftMode;
 use octarium_ui_sessions::composer::{
     binding::{Binding, Proposal, Source},
     macos,
     protocol::{EditorEvent, EditorRequest, Selection},
 };
+use octarium_ui_surface::native_view::NativeView as AppKitComponent;
 use serde_json::Value;
 
 use super::nsh_probe::{

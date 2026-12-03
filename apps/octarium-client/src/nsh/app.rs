@@ -95,6 +95,7 @@ pub(super) fn app_view(
         let desktop = desktop::Desktop::install(&state, copy, quit_host);
         let material_host = match quit_host {
             desktop::QuitHost::Nsh => material::Host::AppKit,
+            #[cfg(feature = "gpui")]
             desktop::QuitHost::Gpui => material::Host::GpuiFast,
         };
         main_window(desktop.open, move || {

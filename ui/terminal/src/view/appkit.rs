@@ -7,7 +7,6 @@ use std::{
 };
 
 use alacritty_terminal::term::{TermMode, cell::Flags};
-use nsh_platform_macos::{NativeComponent, objc2, objc2_app_kit, objc2_foundation};
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
@@ -25,6 +24,7 @@ use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSData, NSDictionary, NSNotFound, NSObject,
     NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect, NSSize, NSString, NSURL,
 };
+use octarium_ui_surface::native_view::NativeView;
 
 use self::text::{composition_selection, named_key, native_string};
 use super::{
@@ -883,7 +883,7 @@ impl Terminal {
     }
 }
 
-impl NativeComponent for Terminal {
+impl NativeView for Terminal {
     fn command(&mut self, name: &str, _args: &serde_json::Value) {
         if !matches!(name, "restoreFocus" | "observeFocus") {
             return;
@@ -1175,27 +1175,10 @@ impl Drop for Terminal {
 pub(super) fn native_host(
     emit: impl Fn(&str, serde_json::Value) + 'static,
     over_workspace: bool,
-) -> Box<dyn NativeComponent> {
+) -> Box<dyn NativeView> {
     Box::new(Terminal::new(
         Events(Box::new(emit)),
         MainThreadMarker::new().expect("native component on the main thread"),
         over_workspace,
     ))
-}
-
-fn register_with(components: &nsh_platform_macos::Components, over_workspace: bool) {
-    components.register(
-        super::COMPONENT,
-        Rc::new(move |context| {
-            native_host(move |name, value| context.emit(name, value), over_workspace)
-        }),
-    );
-}
-
-pub(super) fn register(components: &nsh_platform_macos::Components) {
-    register_with(components, false);
-}
-
-pub(super) fn register_over_workspace(components: &nsh_platform_macos::Components) {
-    register_with(components, true);
 }

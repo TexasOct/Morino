@@ -6,10 +6,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use nsh_platform_macos::{
-    objc2::{MainThreadMarker, msg_send, rc::Retained, sel},
-    objc2_app_kit::{NSEvent, NSResponder, NSView, NSWindow},
-};
+use objc2::{MainThreadMarker, msg_send, rc::Retained, sel};
+use objc2_app_kit::{NSEvent, NSResponder, NSView, NSWindow};
 
 unsafe extern "C" {
     /// libdispatch's main queue (`dispatch_get_main_queue()` is this address).

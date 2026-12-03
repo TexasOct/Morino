@@ -23,6 +23,6 @@ fn main() -> std::process::ExitCode {
     #[cfg(feature = "gpui")]
     return octarium_client::nsh::run_gpui();
 
-    #[cfg(not(feature = "gpui"))]
+    #[cfg(all(feature = "appkit", not(feature = "gpui")))]
     return octarium_client::nsh::run();
 }

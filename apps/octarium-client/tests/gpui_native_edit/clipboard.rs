@@ -1,15 +1,13 @@
 //! Process-local clipboard substitution: never read/write the user's clipboard.
 use std::cell::RefCell;
 
-use nsh_platform_macos::{
-    objc2::{
-        ClassType, msg_send,
-        rc::Retained,
-        runtime::{AnyClass, Imp, Sel},
-        sel,
-    },
-    objc2_app_kit::NSPasteboard,
+use objc2::{
+    ClassType, msg_send,
+    rc::Retained,
+    runtime::{AnyClass, Imp, Sel},
+    sel,
 };
+use objc2_app_kit::NSPasteboard;
 
 thread_local! {
     static BOARD: RefCell<Option<Retained<NSPasteboard>>> = const { RefCell::new(None) };

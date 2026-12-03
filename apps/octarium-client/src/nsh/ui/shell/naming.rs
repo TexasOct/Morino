@@ -264,11 +264,10 @@ pub(crate) fn inline_file_rename(
                 matches!(
                     mutation.as_ref(),
                     Some(FileMutation::Rename {
-                        scope: target_scope,
-                        key: target_key,
+                        target,
                         tab_guard: None,
                         ..
-                    }) if target_scope == scope && target_key == key
+                    }) if &target.scope == scope && &target.key == key
                 )
             })
         },
@@ -285,11 +284,10 @@ pub(crate) fn inline_file_rename(
                     current.with(|mutation| match mutation.as_ref() {
                         Some(FileMutation::Rename {
                             token,
-                            scope: target_scope,
-                            key: target_key,
+                            target,
                             tab_guard: None,
                             ..
-                        }) if target_scope == &scope && target_key == &key => {
+                        }) if target.scope == scope && target.key == key => {
                             vec![token.clone()]
                         }
                         _ => Vec::new(),
@@ -318,8 +316,7 @@ fn file_rename_form(
     use crate::nsh::window::files::mutate::FileMutation;
     let FileMutation::Rename {
         token,
-        is_directory,
-        current_name,
+        target,
         value,
         composing,
         pending,
@@ -342,8 +339,8 @@ fn file_rename_form(
                 pending,
                 error,
             },
-            current_name,
-            is_directory,
+            current_name: target.entry_name,
+            is_directory: target.is_directory,
             actions: FormActions {
                 current: Rc::new(move || guard.file_mutation_is_current(&current_token)),
                 confirm: Rc::new(move || confirm.confirm_file_rename(&token)),
@@ -387,8 +384,7 @@ pub(crate) fn file_mutation_dialogs(
             }
             let Some(FileMutation::Delete {
                 token,
-                entry_name,
-                is_directory,
+                target,
                 pending,
                 error,
                 ..
@@ -403,8 +399,8 @@ pub(crate) fn file_mutation_dialogs(
             let confirm_token = token.clone();
             delete_form(
                 DeleteForm {
-                    entry_name,
-                    is_directory,
+                    entry_name: target.entry_name,
+                    is_directory: target.is_directory,
                     pending,
                     error,
                     actions: FormActions {

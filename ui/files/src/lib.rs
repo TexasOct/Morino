@@ -15,6 +15,7 @@ pub mod copy;
 pub mod create;
 pub mod create_receipts;
 pub mod editor;
+pub mod mutate;
 pub mod navigator;
 pub mod ports;
 pub mod view;

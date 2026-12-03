@@ -1,20 +1,44 @@
-//! The only place that wires a feature's tab body: registration, not a card
-//! branch. The Dock card asks the registry by kind id.
+//! Dock body factories selected by the tab kind.
 pub(in crate::nsh) mod browser;
 
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
+use octarium_ui_git::view::git::tab;
+use octarium_ui_surface::window::tab::TabKind;
 
-use crate::nsh::window::{ViewState, kinds::TabCopy, pane::item::PaneItem, pane::projection::Pane};
+use crate::nsh::window::{
+    ViewState,
+    kinds::{BROWSER_KIND, TabCopy},
+    pane::{item::PaneItem, projection::Pane},
+};
+
+type Body = fn(ViewState, PaneItem, TabCopy, Memo<bool>) -> AnyElement;
+
+pub(super) fn mount_for(kind: &str) -> Option<Body> {
+    let mounts = [
+        (&BROWSER_KIND as &dyn TabKind, browser::mount as Body),
+        (&tab::KIND, git),
+    ];
+    mounts
+        .into_iter()
+        .find_map(|(tab, mount)| (tab.id() == kind).then_some(mount))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dock_mounts_only_kinds_with_local_factories() {
+        assert!(mount_for("browser").is_some());
+        assert!(mount_for("git").is_some());
+        assert!(mount_for("unknown").is_none());
+    }
+}
 
 /// Build the Git window body for `item`, mounting its registered Dock page.
-pub(in crate::nsh) fn git(
-    state: ViewState,
-    item: PaneItem,
-    copy: TabCopy,
-    _interactive: Memo<bool>,
-) -> AnyElement {
+fn git(state: ViewState, item: PaneItem, copy: TabCopy, _interactive: Memo<bool>) -> AnyElement {
     use octarium_ui_git::view::git::{GIT_DOCK, GitDockProps, Submit, tiled::TileControls};
 
     if item.as_git().is_none() {

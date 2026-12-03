@@ -4,6 +4,8 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_ui_theme::style::{self, ColorRole, dimension};
 
+use super::body::mount_for;
+
 use crate::nsh::{
     ui::{
         conversation::conversation,
@@ -43,7 +45,7 @@ pub(in crate::nsh::ui) fn pane_card(
         selected_item.with(|selected| {
             selected
                 .as_ref()
-                .is_some_and(|item| crate::nsh::window::kinds::body(item.kind()).is_some())
+                .is_some_and(|item| mount_for(item.kind()).is_some())
         })
     });
     let body_state = state.clone();
@@ -125,7 +127,7 @@ pub(in crate::nsh::ui) fn pane_card(
                     workspace
                         .get()
                         .zip(selected_item.get())
-                        .filter(|(_, item)| crate::nsh::window::kinds::body(item.kind()).is_some())
+                        .filter(|(_, item)| mount_for(item.kind()).is_some())
                         .into_iter()
                         .collect::<Vec<_>>()
                 }
@@ -133,8 +135,7 @@ pub(in crate::nsh::ui) fn pane_card(
             |(workspace, item)| (workspace.clone(), item.kind(), item.as_browser().cloned()),
             move |row, _| {
                 let (_, item) = row.get_untracked();
-                let body = crate::nsh::window::kinds::body(item.kind())
-                    .expect("the registered body for this kind");
+                let body = mount_for(item.kind()).expect("the registered body for this kind");
                 body(body_state.clone(), item, copy, body_interactive)
             },
         ))

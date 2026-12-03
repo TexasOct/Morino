@@ -1,20 +1,17 @@
 //! A client-owned browser tab. Only its logical ID and last loaded address are saved.
 pub(in crate::nsh) mod links;
 
-use std::any::Any;
-
 use nsh_core::{
     element::{Composition, WebNavigation},
     prelude::*,
 };
-use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
+use octarium_domain::workspace::BrowserUrl;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_component::{
     button::{ButtonSize, ButtonTone, button, icon_button},
     dialog,
     input::text_field,
 };
-use octarium_ui_surface::window::tab::{Tab, TabKind};
 use octarium_ui_theme::{
     design::FeedbackLevel,
     occlusion::Occlusion,
@@ -30,53 +27,8 @@ use crate::nsh::{
     },
 };
 
-pub(in crate::nsh) const KIND: BrowserKind = BrowserKind;
-pub(in crate::nsh) struct BrowserKind;
-struct BrowserTab(TabCopy);
-
 fn tr(copy: TabCopy, id: MessageId) -> String {
     copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
-}
-
-impl TabKind for BrowserKind {
-    fn id(&self) -> &'static str {
-        "browser"
-    }
-    fn tab<'a>(
-        &self,
-        identity: &'a dyn Any,
-        host: Option<Box<dyn Any>>,
-    ) -> Option<Box<dyn Tab + 'a>> {
-        identity.downcast_ref::<BrowserTabId>()?;
-        Some(Box::new(BrowserTab(*host?.downcast::<TabCopy>().ok()?)))
-    }
-    fn requires_backend(&self) -> bool {
-        false
-    }
-    fn merge_key(&self, identity: &dyn Any) -> Option<String> {
-        Some(identity.downcast_ref::<BrowserTabId>()?.as_str().to_owned())
-    }
-}
-
-impl Tab for BrowserTab {
-    fn title(&self) -> String {
-        tr(self.0, MessageId::BrowserTab)
-    }
-    fn close_title(&self) -> String {
-        self.title()
-    }
-    fn accessibility(&self) -> String {
-        self.title()
-    }
-    fn dirty(&self) -> bool {
-        false
-    }
-    fn decoration(&self) -> AnyElement {
-        style::icon("globe")
-            .size(px(dimension::FILE_TREE_ICON))
-            .flex_none()
-            .into_element()
-    }
 }
 
 const ADDRESS_PREFERRED_WIDTH: f32 = 176.0;

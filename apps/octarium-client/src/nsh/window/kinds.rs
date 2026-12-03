@@ -1,5 +1,5 @@
-//! Single registration table for built-in Dock tab behavior. The Shell owns
-//! dispatch and defaults; each hook keeps its resource-specific implementation.
+//! Window policy for built-in Dock tabs. The Shell owns dispatch and defaults.
+mod browser;
 mod close;
 pub(super) mod drag;
 pub(crate) mod pane;
@@ -10,7 +10,7 @@ mod select;
 
 use std::{any::Any, cell::RefCell, rc::Rc};
 
-use nsh_core::prelude::{AnyElement, ReadSignal};
+use nsh_core::prelude::ReadSignal;
 use octarium_api::WorkspaceKey;
 use octarium_ui_surface::{
     dock::tiling::{Edge, LeafId},
@@ -26,12 +26,10 @@ use super::{
     drag::{Activation, Capture},
     pane::item::PaneItem,
 };
-use crate::nsh::ui::dock::body;
-
+pub(in crate::nsh) use browser::KIND as BROWSER_KIND;
 pub(crate) use drag::{PollResult, Preparation};
 
 pub(crate) type TabCopy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
-type Body = fn(ViewState, PaneItem, TabCopy, nsh_core::prelude::Memo<bool>) -> AnyElement;
 type Select = fn(&ViewState, &PaneItem);
 type Primary = fn(&ViewState, Option<&WorkspaceKey>) -> Option<PaneItem>;
 type Logical = fn(&ViewState, &PaneItem) -> bool;
@@ -46,7 +44,6 @@ struct DragBehavior {
 
 struct TabBehavior {
     tab: &'static dyn TabKind,
-    body: Option<Body>,
     select: Option<Select>,
     primary: Option<Primary>,
     restore_selection: Option<Logical>,
@@ -60,7 +57,6 @@ impl TabBehavior {
     const fn new(tab: &'static dyn TabKind) -> Self {
         Self {
             tab,
-            body: None,
             select: None,
             primary: None,
             restore_selection: None,
@@ -99,14 +95,8 @@ const BUILT_INS: &[TabBehavior] = &[
         close: Some(FILE_CLOSE),
         ..TabBehavior::new(&octarium_ui_files::view::files::KIND)
     },
-    TabBehavior {
-        body: Some(body::browser::mount),
-        ..TabBehavior::new(&body::browser::KIND)
-    },
-    TabBehavior {
-        body: Some(body::git),
-        ..TabBehavior::new(&octarium_ui_git::view::git::tab::KIND)
-    },
+    TabBehavior::new(&BROWSER_KIND),
+    TabBehavior::new(&octarium_ui_git::view::git::tab::KIND),
 ];
 
 fn behavior(kind: &str) -> Option<&'static TabBehavior> {
@@ -135,10 +125,6 @@ pub(crate) fn native_body(kind: &str) -> Option<&'static str> {
 
 pub(crate) fn merge_key(kind: &str, identity: &dyn Any) -> Option<String> {
     behavior(kind)?.tab.merge_key(identity)
-}
-
-pub(crate) fn body(kind: &str) -> Option<Body> {
-    behavior(kind)?.body
 }
 
 pub(crate) fn selection(kind: &str) -> Option<Select> {
@@ -230,14 +216,12 @@ mod tests {
     }
 
     #[test]
-    fn git_keeps_local_body_and_unknown_kinds_keep_conservative_defaults() {
-        assert!(body("git").is_some());
+    fn git_and_unknown_kinds_keep_their_window_policy() {
         assert!(persisted("git"));
         assert!(!requires_backend("git"));
         assert!(closer("git").is_none());
         assert!(persisted("unknown"));
         assert!(requires_backend("unknown"));
-        assert!(body("unknown").is_none());
         assert!(selection("unknown").is_none());
         assert!(closer("unknown").is_none());
     }

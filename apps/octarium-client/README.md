@@ -16,7 +16,7 @@ crate; its graph excludes the backend execution crates.
 | `lib.rs` | `Connection`, `RemoteClient`, `RemoteWorkspace`, `RemoteBackend` framing boundary, plus the crate-root NSH entries (`App`, `native`, `app_components`) the generated `nsh` hosts and runners call |
 | `ios/` | the iOS executable (`nsh-app-octarium-client-rust-ios`): NSH's release runner around the app's `App` root |
 | `management.rs` | the one seam onto local daemon management: `octarium-daemon-manager` on desktop, attach-only value types on mobile |
-| `ipc/` | daemon connection, typed backend adapters, files/Git/PTY lanes, unix + remote dial |
+| `ipc/` | daemon connection policy, typed backend adapters, files/Git/PTY lanes, unix + remote dial; framing, inbound dispatch, and typed file creation live in [Client IPC](../../crates/client-ipc/README.md) |
 | `daemon/` | offline daemon registrations; worker-only connect flow |
 | `runtime/` | app runtime composition: acquisition, admission, observation intake, snapshot publication |
 | `preferences.rs` | client-owned preference bootstrap and document decoding |

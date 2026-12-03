@@ -9,7 +9,12 @@ and decides which backend to connect to and whether to start a managed daemon.
 - `async_runtime.rs` and `unix.rs` provide shared task and socket I/O mechanisms.
 
 `inbound.rs` owns request matching, chunk and history reassembly, and bounded
-subscription delivery. The app still owns writes, heartbeat scheduling, typed
-resource adapters, and the ordering of output-stream cleanup relative to replies.
+subscription delivery. The app still owns writes, heartbeat scheduling, and
+the ordering of output-stream cleanup relative to replies.
+
+`file_create.rs` owns the production Capture, Execute and Inspect exchanges.
+Execute consumes its original capture on the same physical lane. Inspect takes
+a lane selected by the app, verifies the backend, and only observes the original
+record. Other resource adapters still live in the app.
 
 Run `cargo nextest run -p octarium-client-ipc --lib --locked --offline`.

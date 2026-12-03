@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use octarium_api::WorkspaceKey;
+use octarium_client_ipc::file_create::FileCreateTarget;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     files::{
@@ -18,8 +19,8 @@ use octarium_wire::{
 
 use super::remote::{RemoteClient, RemoteError};
 
-mod create;
-pub use create::{
+mod create_port;
+pub use create_port::{
     CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, PreparedFileCreate,
 };
 
@@ -35,9 +36,7 @@ mod tests;
 pub struct RemoteFiles {
     client: Arc<RemoteClient>,
     workspace: WorkspaceKey,
-    daemon: octarium_wire::ids::WireServiceId,
-    create_file: bool,
-    create_directory: bool,
+    create_target: FileCreateTarget<RemoteClient>,
     directory_patches: bool,
 }
 impl RemoteFiles {
@@ -47,14 +46,9 @@ impl RemoteFiles {
         bootstrap: &octarium_wire::catalog::WireBootstrap,
     ) -> Self {
         Self {
+            create_target: FileCreateTarget::new(client.clone(), workspace.clone(), bootstrap),
             client,
             workspace,
-            daemon: bootstrap.service.clone(),
-            create_file: bootstrap
-                .capabilities
-                .features
-                .iter()
-                .any(|feature| feature == octarium_wire::files::create::FEATURE_FILE_CREATE),
             directory_patches: [
                 octarium_wire::files::FEATURE_FILES_TREE_STREAM,
                 octarium_wire::files::FEATURE_FILES_TREE_DELTA,
@@ -67,15 +61,10 @@ impl RemoteFiles {
                     .iter()
                     .any(|f| f == *required)
             }),
-            create_directory: bootstrap
-                .capabilities
-                .features
-                .iter()
-                .any(|feature| feature == octarium_wire::files::create::FEATURE_DIRECTORY_CREATE),
         }
     }
     pub(crate) fn supports_directory_create(&self) -> bool {
-        self.create_file && self.create_directory
+        self.create_target.supports_directory_create()
     }
 
     pub fn workspace(&self) -> &WorkspaceKey {

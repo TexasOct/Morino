@@ -218,7 +218,7 @@ impl Coordinator {
         let original = FileCreateOriginal::from_intent(intent.clone())?;
         self.spawn(permit, move |ticket| {
             ticket.remember(intent);
-            ticket.received(observation(original.inspect(&control)));
+            ticket.received(observation(control.inspect_file_create(&original)));
             Ok(())
         })
     }

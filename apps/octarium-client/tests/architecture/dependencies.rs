@@ -82,6 +82,32 @@ fn app_coordination_uses_typed_ipc_without_owning_wire_adapters() {
 }
 
 #[test]
+fn production_file_create_wire_adaptation_stays_in_client_ipc() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for path in rust_files(&app)
+        .into_iter()
+        .filter(|path| !is_test_module_file(path))
+    {
+        for word in tokens(&source(&path)) {
+            assert!(
+                !matches!(
+                    word.as_str(),
+                    "OPERATION_FILE_CREATE"
+                        | "FEATURE_FILE_CREATE"
+                        | "FEATURE_DIRECTORY_CREATE"
+                        | "WireFileOperationAuthority"
+                        | "WireFileOperationIntent"
+                        | "WireFileOperationKey"
+                        | "WireFileOperationRecord"
+                ) && !word.starts_with("WireFileCreate"),
+                "{} must use typed client IPC for file creation ({word})",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
 fn ipc_does_not_own_app_preference_documents_or_native_runtime() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut paths = rust_files(&root.join("ipc"));

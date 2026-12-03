@@ -3,26 +3,60 @@
 use std::sync::Arc;
 
 use octarium_api::{
-    BackendError, ErrorCode, ServiceId,
+    BackendError, ErrorCode, ServiceId, WorkspaceKey,
     files::operations::{
         FileCreateKind, FileOperationAuthority, FileOperationId, FileOperationIntent,
         FileOperationRecord,
     },
 };
-use octarium_protocol::RequestId;
+use octarium_protocol::{RequestId, ServerIdentity};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
+    catalog::WireBootstrap,
+    error::WireBackendError,
     files::create::{
-        OPERATION_FILE_CREATE, WireFileCreateAction, WireFileCreateReply, WireFileCreateRequest,
-        WireFileCreateScope, WireFileCreateValue,
+        FEATURE_DIRECTORY_CREATE, FEATURE_FILE_CREATE, OPERATION_FILE_CREATE, WireFileCreateAction,
+        WireFileCreateReply, WireFileCreateRequest, WireFileCreateScope, WireFileCreateValue,
     },
+    ids::WireServiceId,
 };
 
-use super::{RemoteClient, RemoteError, RemoteFiles};
-use crate::ClientControl;
+/// Physical control-lane bridge used only by file creation. Reservation and
+/// exchange must never replace or reconnect the lane.
+pub trait FileCreateLane {
+    type Error: From<FileCreateError> + std::fmt::Display;
 
-#[cfg(test)]
-mod tests;
+    fn server(&self) -> &ServerIdentity;
+    fn reserve_request(&self) -> Result<RequestId, Self::Error>;
+    fn exchange(
+        &self,
+        sequence: Option<u64>,
+        operation: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, Self::Error>;
+    fn busy_detail(error: &Self::Error) -> Option<&str>;
+}
+
+/// Errors produced by this typed adapter rather than the physical lane.
+pub enum FileCreateError {
+    Operation(BackendError),
+    Decode(serde_json::Error),
+    Unsupported(String),
+    Closed(String),
+}
+
+fn exchange<L: FileCreateLane>(
+    lane: &L,
+    sequence: Option<u64>,
+    arguments: serde_json::Value,
+) -> Result<WireFileCreateReply, L::Error> {
+    let reply = lane.exchange(sequence, OPERATION_FILE_CREATE, arguments)?;
+    serde_json::from_value(reply).map_err(|error| FileCreateError::Decode(error).into())
+}
+
+fn operation_error(error: WireBackendError) -> FileCreateError {
+    FileCreateError::Operation(error.to_api())
+}
 
 /// Receipt phase remains explicit inside Record; a valid Prepared/InFlight or
 /// Unknown record is never promoted to a successful filesystem effect.
@@ -50,29 +84,28 @@ impl FileCreateOriginal {
     }
     /// Worker-only durable observation, independent of the original socket,
     /// epoch, workspace acquisition and current root. Never sends Execute.
-    pub fn inspect(&self, control: &ClientControl) -> FileCreateOutcome {
+    pub fn inspect_on<L: FileCreateLane>(&self, lane: &L) -> FileCreateOutcome {
         let result = (|| {
-            let lane = control.control_client()?;
             if lane.server().backend_id != self.intent.key.backend.as_str() {
-                return Err(RemoteError::Closed(
+                return Err(FileCreateError::Closed(
                     "original file operation belongs to another backend".into(),
-                ));
+                )
+                .into());
             }
-            lane.call::<WireFileCreateReply>(
-                OPERATION_FILE_CREATE,
-                serde_json::to_value(WireFileCreateRequest {
-                    schema: WIRE_SCHEMA_VERSION,
-                    action: WireFileCreateAction::Inspect {
-                        key: (&self.intent.key).into(),
-                    },
-                })?,
-            )
+            let arguments = serde_json::to_value(WireFileCreateRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                action: WireFileCreateAction::Inspect {
+                    key: (&self.intent.key).into(),
+                },
+            })
+            .map_err(FileCreateError::Decode)?;
+            exchange(lane, None, arguments)
         })();
-        self.observe_reply(result, false)
+        self.observe_reply::<L>(result, false)
     }
-    fn observe_reply(
+    fn observe_reply<L: FileCreateLane>(
         &self,
-        result: Result<WireFileCreateReply, RemoteError>,
+        result: Result<WireFileCreateReply, L::Error>,
         executed: bool,
     ) -> FileCreateOutcome {
         match result {
@@ -95,23 +128,23 @@ impl FileCreateOriginal {
             // Even an Operation error can follow accepted custody (eg journal
             // write failure or retirement). Only a durable Refused record proves
             // the original's refusal; a transport/control error is not that proof.
-            Err(RemoteError::Operation(error)) if error.code == ErrorCode::Busy => {
-                FileCreateOutcome::Busy(error.detail)
-            }
-            Err(error) => FileCreateOutcome::Unknown(error.to_string()),
+            Err(error) => match L::busy_detail(&error) {
+                Some(detail) => FileCreateOutcome::Busy(detail.to_owned()),
+                None => FileCreateOutcome::Unknown(error.to_string()),
+            },
         }
     }
 }
 
 /// Non-cloneable live capture, inseparable from its acquired origin/lane.
-pub struct CapturedFileDirectory {
-    lane: Arc<RemoteClient>,
+pub struct CapturedFileDirectory<L> {
+    lane: Arc<L>,
     scope: WireFileCreateScope,
     grant: u64,
     authority: FileOperationAuthority,
     create_directory: bool,
 }
-impl CapturedFileDirectory {
+impl<L: FileCreateLane> CapturedFileDirectory<L> {
     pub fn authority(&self) -> &FileOperationAuthority {
         &self.authority
     }
@@ -121,23 +154,24 @@ impl CapturedFileDirectory {
         self,
         operation: FileOperationId,
         name: String,
-    ) -> Result<PreparedFileCreate, RemoteError> {
+    ) -> Result<PreparedFileCreate<L>, L::Error> {
         self.prepare_kind(operation, name, FileCreateKind::File)
     }
 
-    pub(crate) fn prepare_kind(
+    pub fn prepare_kind(
         self,
         operation: FileOperationId,
         name: String,
         kind: FileCreateKind,
-    ) -> Result<PreparedFileCreate, RemoteError> {
+    ) -> Result<PreparedFileCreate<L>, L::Error> {
         if kind == FileCreateKind::Directory && !self.create_directory {
-            return Err(RemoteError::Operation(octarium_api::BackendError::new(
-                octarium_api::ErrorCode::Unsupported,
+            return Err(FileCreateError::Operation(BackendError::new(
+                ErrorCode::Unsupported,
                 "The daemon does not support folder creation",
-            )));
+            ))
+            .into());
         }
-        let (_, workspace) = self.scope.to_api()?;
+        let (_, workspace) = self.scope.to_api().map_err(operation_error)?;
         let intent = FileOperationIntent {
             key: octarium_api::files::operations::FileOperationKey {
                 backend: workspace.backend,
@@ -148,7 +182,8 @@ impl CapturedFileDirectory {
             kind,
             name,
         };
-        let original = FileCreateOriginal::from_intent(intent).map_err(RemoteError::Operation)?;
+        let original =
+            FileCreateOriginal::from_intent(intent).map_err(FileCreateError::Operation)?;
         let request = WireFileCreateRequest {
             schema: WIRE_SCHEMA_VERSION,
             action: WireFileCreateAction::Execute {
@@ -157,8 +192,8 @@ impl CapturedFileDirectory {
                 intent: original.intent().into(),
             },
         };
-        request.validate()?;
-        let arguments = serde_json::to_value(request)?;
+        request.validate().map_err(operation_error)?;
+        let arguments = serde_json::to_value(request).map_err(FileCreateError::Decode)?;
         let id = self.lane.reserve_request()?;
         Ok(PreparedFileCreate {
             lane: self.lane,
@@ -170,13 +205,13 @@ impl CapturedFileDirectory {
 }
 
 /// Intentionally not Clone. There is no replay/reconnect Execute method.
-pub struct PreparedFileCreate {
-    lane: Arc<RemoteClient>,
+pub struct PreparedFileCreate<L> {
+    lane: Arc<L>,
     id: RequestId,
     original: FileCreateOriginal,
     arguments: serde_json::Value,
 }
-impl PreparedFileCreate {
+impl<L: FileCreateLane> PreparedFileCreate<L> {
     pub fn id(&self) -> &RequestId {
         &self.id
     }
@@ -184,22 +219,58 @@ impl PreparedFileCreate {
         self.original.clone()
     }
     pub fn execute(self) -> FileCreateOutcome {
-        let result = self.lane.call_at::<WireFileCreateReply>(
-            self.id.sequence,
-            OPERATION_FILE_CREATE,
-            self.arguments,
-        );
-        self.original.observe_reply(result, true)
+        let result = exchange(self.lane.as_ref(), Some(self.id.sequence), self.arguments);
+        self.original.observe_reply::<L>(result, true)
     }
 }
 
-impl RemoteFiles {
+/// File creation on one acquired workspace and its exact physical lane.
+pub struct FileCreateTarget<L> {
+    lane: Arc<L>,
+    workspace: WorkspaceKey,
+    daemon: WireServiceId,
+    create_file: bool,
+    create_directory: bool,
+}
+
+impl<L> Clone for FileCreateTarget<L> {
+    fn clone(&self) -> Self {
+        Self {
+            lane: self.lane.clone(),
+            workspace: self.workspace.clone(),
+            daemon: self.daemon.clone(),
+            create_file: self.create_file,
+            create_directory: self.create_directory,
+        }
+    }
+}
+
+impl<L: FileCreateLane> FileCreateTarget<L> {
+    pub fn new(lane: Arc<L>, workspace: WorkspaceKey, bootstrap: &WireBootstrap) -> Self {
+        let features = &bootstrap.capabilities.features;
+        Self {
+            lane,
+            workspace,
+            daemon: bootstrap.service.clone(),
+            create_file: features
+                .iter()
+                .any(|feature| feature == FEATURE_FILE_CREATE),
+            create_directory: features
+                .iter()
+                .any(|feature| feature == FEATURE_DIRECTORY_CREATE),
+        }
+    }
+
+    pub fn supports_directory_create(&self) -> bool {
+        self.create_file && self.create_directory
+    }
+
     pub fn supports_file_create(&self) -> bool {
         self.create_file
             && self.daemon.to_api().is_ok_and(|daemon| {
                 daemon.backend == self.workspace.backend
-                    && daemon.backend.as_str() == self.client.server().backend_id
-                    && daemon.epoch == self.client.server().epoch.0
+                    && daemon.backend.as_str() == self.lane.server().backend_id
+                    && daemon.epoch == self.lane.server().epoch.0
             })
     }
     /// Background-only capture of one live directory. This never allocates an
@@ -208,16 +279,18 @@ impl RemoteFiles {
         &self,
         expected: &ServiceId,
         parent_relative: String,
-    ) -> Result<CapturedFileDirectory, RemoteError> {
+    ) -> Result<CapturedFileDirectory<L>, L::Error> {
         if !self.supports_file_create() {
-            return Err(RemoteError::Unsupported(
+            return Err(FileCreateError::Unsupported(
                 "this acquired daemon lane does not advertise exclusive file creation".into(),
-            ));
+            )
+            .into());
         }
-        if self.daemon.to_api()? != *expected {
-            return Err(RemoteError::Closed(
+        if self.daemon.to_api().map_err(operation_error)? != *expected {
+            return Err(FileCreateError::Closed(
                 "captured file directory daemon was replaced".into(),
-            ));
+            )
+            .into());
         }
         let scope = WireFileCreateScope {
             backend: expected.backend.as_str().into(),
@@ -231,26 +304,26 @@ impl RemoteFiles {
                 parent_relative,
             },
         };
-        request.validate()?;
-        let reply: WireFileCreateReply = self
-            .client
-            .call(OPERATION_FILE_CREATE, serde_json::to_value(request)?)?;
-        reply.validate()?;
+        request.validate().map_err(operation_error)?;
+        let arguments = serde_json::to_value(request).map_err(FileCreateError::Decode)?;
+        let reply = exchange(self.lane.as_ref(), None, arguments)?;
+        reply.validate().map_err(operation_error)?;
         match reply.value {
             WireFileCreateValue::Captured {
                 scope: captured,
                 grant,
                 authority,
             } if captured == scope => Ok(CapturedFileDirectory {
-                lane: self.client.clone(),
+                lane: self.lane.clone(),
                 scope,
                 grant,
-                authority: authority.to_api()?,
+                authority: authority.to_api().map_err(operation_error)?,
                 create_directory: self.supports_directory_create(),
             }),
-            _ => Err(RemoteError::Closed(
+            _ => Err(FileCreateError::Closed(
                 "directory capture reply differs from the original target".into(),
-            )),
+            )
+            .into()),
         }
     }
 }

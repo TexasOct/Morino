@@ -4,14 +4,20 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use octarium_api::{
     BackendId, WorkspaceKey,
-    files::operations::{FileObjectIdentity, FileOperationStatus},
+    files::operations::{
+        FileCreateKind, FileObjectIdentity, FileOperationAuthority, FileOperationId,
+        FileOperationIntent, FileOperationRecord, FileOperationStatus,
+    },
 };
 use octarium_domain::workspace::WorkspaceId;
 use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities},
-    files::create::FEATURE_FILE_CREATE,
+    files::create::{
+        FEATURE_FILE_CREATE, OPERATION_FILE_CREATE, WireFileCreateAction, WireFileCreateReply,
+        WireFileCreateRequest, WireFileCreateScope, WireFileCreateValue,
+    },
     ids::{WireBackendId, WireServiceId},
     registry::{CLIENT_IMPORT_FORMAT, WireClientImport},
 };
@@ -340,7 +346,7 @@ fn lost_execute_reply_never_reconnects_and_a_new_control_lane_only_inspects_the_
     });
     for _ in 0..2 {
         assert!(
-            matches!(original.inspect(&replacement.control), FileCreateOutcome::Record(record)
+            matches!(replacement.control.inspect_file_create(&original), FileCreateOutcome::Record(record)
         if matches!(record.status, FileOperationStatus::Completed { .. }))
         );
     }
@@ -387,7 +393,7 @@ fn observation_preserves_all_durable_phases_and_does_not_turn_missing_or_busy_in
             (request.name.as_str() == OPERATION_FILE_CREATE).then(|| completed(&reply))
         });
         assert!(
-            matches!(original.inspect(&peer.control), FileCreateOutcome::Record(record) if *record == expected)
+            matches!(peer.control.inspect_file_create(&original), FileCreateOutcome::Record(record) if *record == expected)
         );
     }
     for (reply, missing) in [
@@ -415,7 +421,7 @@ fn observation_preserves_all_durable_phases_and_does_not_turn_missing_or_busy_in
             (request.name.as_str() == OPERATION_FILE_CREATE).then(|| reply.clone())
         });
         assert!(matches!(
-            (original.inspect(&peer.control), missing),
+            (peer.control.inspect_file_create(&original), missing),
             (FileCreateOutcome::Missing, true) | (FileCreateOutcome::Busy(_), false)
         ));
     }
@@ -470,19 +476,34 @@ fn mismatched_intent_wrong_kind_and_invalid_receipts_remain_unknown() {
             (request.name.as_str() == OPERATION_FILE_CREATE).then(|| completed(&reply))
         });
         assert!(matches!(
-            original.inspect(&peer.control),
+            peer.control.inspect_file_create(&original),
             FileCreateOutcome::Unknown(_)
         ));
     }
-    let missing = WireFileCreateReply {
-        schema: WIRE_SCHEMA_VERSION,
-        value: WireFileCreateValue::Original {
-            key: (&original.intent().key).into(),
-            record: None,
-        },
-    };
-    assert!(matches!(
-        original.observe_reply(Ok(missing), true),
-        FileCreateOutcome::Unknown(_)
-    ));
+}
+
+#[test]
+fn execute_without_a_record_stays_unknown() {
+    let peer = peer(true, |request| {
+        if request.name.as_str() != OPERATION_FILE_CREATE {
+            return None;
+        }
+        let request: WireFileCreateRequest =
+            serde_json::from_value(request.arguments.clone()).unwrap();
+        Some(completed(match request.action {
+            WireFileCreateAction::Capture { scope, .. } => captured(scope),
+            WireFileCreateAction::Execute { intent, .. } => WireFileCreateReply {
+                schema: WIRE_SCHEMA_VERSION,
+                value: WireFileCreateValue::Original {
+                    key: intent.key,
+                    record: None,
+                },
+            },
+            WireFileCreateAction::Inspect { .. } => panic!("unexpected inspection"),
+        }))
+    });
+    let prepared = capture(&files(&peer))
+        .prepare(FileOperationId::generate().unwrap(), "new.rs".into())
+        .unwrap();
+    assert!(matches!(prepared.execute(), FileCreateOutcome::Unknown(_)));
 }

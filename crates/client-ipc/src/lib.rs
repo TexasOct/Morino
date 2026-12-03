@@ -1,6 +1,7 @@
 //! Daemon communication mechanisms independent of the application and UI.
 
 pub mod async_runtime;
+pub mod file_create;
 mod framed_connection;
 mod handshake;
 pub mod inbound;

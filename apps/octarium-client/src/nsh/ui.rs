@@ -6,5 +6,3 @@ pub(crate) mod hosts;
 pub(super) mod notifications;
 pub(super) mod pages;
 pub(crate) mod shell;
-
-pub(crate) use super::profile;

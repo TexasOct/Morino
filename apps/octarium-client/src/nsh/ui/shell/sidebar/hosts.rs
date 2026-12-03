@@ -6,8 +6,10 @@ use std::sync::mpsc::TryRecvError;
 use super::*;
 use crate::{
     daemon::{ProfileCatalog, ProfileDraft, ProfileEndpoint, ProfileRecord},
-    nsh::window::{HostProfilesReply as Reply, ProfileChange},
-    runtime::archive::HostReply,
+    nsh::window::{
+        ProfileChange,
+        host_settings::{HostProfilesReply as Reply, HostReply},
+    },
 };
 use detail::{HostScope, HostTarget};
 use nsh_core::keymap::When;
@@ -235,7 +237,7 @@ pub(crate) fn modal(state: ViewState, manager: HostManager, copy: Locale) -> imp
     let address_composing = signal(false);
     let composing = move || editor_blocked.get() || name_composing.get() || address_composing.get();
     let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
-    if state.connection.is_some() {
+    if state.has_host_connection() {
         let state = state.clone();
         set_interval(std::time::Duration::from_millis(100), move || {
             manager.poll(|| tr(MessageId::NavigatorHostProfilesUnavailable));
@@ -253,7 +255,7 @@ pub(crate) fn modal(state: ViewState, manager: HostManager, copy: Locale) -> imp
         move || {
             name_composing.set(false);
             address_composing.set(false);
-            if state.connection.is_some() {
+            if state.has_host_connection() {
                 manager.reload(&state);
             }
             let dismiss = move || {

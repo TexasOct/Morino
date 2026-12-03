@@ -66,7 +66,7 @@ impl ViewState {
         #[cfg(not(target_os = "macos"))]
         let startup_profile = None;
         Self::with_connection(|| {
-            Connection::start(crate::nsh::ui::profile(), startup_profile, local_ready)
+            Connection::start(crate::nsh::profile(), startup_profile, local_ready)
         })
     }
 

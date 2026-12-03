@@ -9,8 +9,8 @@ use octarium_ui_sessions::{
 
 // Registry row contract for the existing draft and sidebar views.
 pub(in crate::nsh) use crate::runtime::snapshot::{
-    DaemonEndpointSummary, DaemonRow, MemberFeedState, Outcome, ProjectRow, ReconnectSnapshot,
-    Snapshot, WorkspaceGitSummary, WorkspaceRow,
+    ATTACHED_DAEMON_ROW, DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState,
+    Outcome, ProjectRow, ReconnectSnapshot, Snapshot, WorkspaceGitSummary, WorkspaceRow,
 };
 use crate::runtime::{
     session::history::HistoryView,

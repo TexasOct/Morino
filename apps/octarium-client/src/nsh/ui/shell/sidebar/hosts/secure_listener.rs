@@ -2,9 +2,9 @@
 use octarium_api::ServiceId;
 
 use super::*;
-use crate::runtime::{
-    archive::LocalTlsReply,
-    snapshot::{DaemonEndpointSummary, LOCAL_DAEMON_ROW},
+use crate::nsh::window::{
+    host_settings::LocalTlsReply,
+    model::{DaemonEndpointSummary, LOCAL_DAEMON_ROW},
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -65,11 +65,7 @@ impl Setting {
     }
 
     fn read(self, state: &ViewState, service: Option<ServiceId>) {
-        let reply = state
-            .connection
-            .as_ref()
-            .zip(service)
-            .and_then(|(connection, service)| connection.local_tls(service, None).ok());
+        let reply = service.and_then(|service| state.local_tls(service, None).ok());
         self.status.set(if reply.is_some() {
             Status::Reading
         } else {
@@ -92,10 +88,10 @@ impl Setting {
         {
             return;
         }
-        let Some(connection) = &state.connection else {
+        if !state.has_host_connection() {
             return;
-        };
-        match connection.local_tls(service, Some(enabled)) {
+        }
+        match state.local_tls(service, Some(enabled)) {
             Ok(reply) => {
                 self.failed.set(false);
                 self.status.set(Status::Changing(current));
@@ -196,7 +192,9 @@ impl Setting {
 }
 
 fn local_service(state: &ViewState) -> Option<ServiceId> {
-    state.connection.as_ref()?;
+    if !state.has_host_connection() {
+        return None;
+    }
     state.model.with_untracked(|model| {
         model
             .daemons

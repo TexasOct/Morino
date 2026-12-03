@@ -16,6 +16,7 @@ pub(crate) mod drag;
 pub(crate) mod files;
 pub(in crate::nsh) mod first_send;
 pub(crate) mod focus;
+pub(in crate::nsh) mod host_settings;
 pub(crate) mod kinds;
 mod lifecycle;
 pub(in crate::nsh) mod model;
@@ -59,28 +60,6 @@ pub(in crate::nsh) use crate::runtime::{
     session::{FirstPromptReceipt, FirstSession},
     workspace::{controller as workspace_order, worktree as draft_checkout},
 };
-pub(in crate::nsh) type HostProfilesReply =
-    std::sync::mpsc::Receiver<Result<crate::daemon::ProfileCatalog, String>>;
-
-impl ViewState {
-    pub(in crate::nsh) fn load_host_profiles(&self) -> Result<HostProfilesReply, String> {
-        self.connection
-            .as_ref()
-            .ok_or("Daemon connection unavailable")?
-            .load_daemon_profiles()
-    }
-
-    pub(in crate::nsh) fn edit_host_profiles(
-        &self,
-        revision: u64,
-        change: ProfileChange,
-    ) -> Result<HostProfilesReply, String> {
-        self.connection
-            .as_ref()
-            .ok_or("Daemon connection unavailable")?
-            .edit_daemon_profiles(revision, change)
-    }
-}
 
 /// Window-owned feedback sink; the UI host supplies the concrete toast.
 pub(crate) type LinkFeedback =

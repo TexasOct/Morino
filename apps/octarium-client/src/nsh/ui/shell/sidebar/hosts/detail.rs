@@ -5,9 +5,9 @@ use octarium_domain::workspace::ProjectId;
 use super::*;
 use crate::{
     daemon::ProfileId,
-    runtime::{
-        archive::HostChange,
-        snapshot::{ATTACHED_DAEMON_ROW, DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW},
+    nsh::window::{
+        host_settings::HostChange,
+        model::{ATTACHED_DAEMON_ROW, DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW},
     },
 };
 
@@ -58,11 +58,7 @@ impl HostScope {
         if current.as_ref() != Some(&self) {
             return Err("The host or project list changed. Open its settings again.".into());
         }
-        state
-            .connection
-            .as_ref()
-            .ok_or("Daemon connection unavailable")?
-            .change_host(self.service, self.version, change)
+        state.change_host(self.service, self.version, change)
     }
 }
 
@@ -218,7 +214,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                     }
                                 },
                             ))
-                            .child((startup && !connected && state.connection.is_some()).then(
+                            .child((startup && !connected && state.has_host_connection()).then(
                                 || {
                                     connection_action(
                                         copy,
@@ -235,7 +231,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                 if let Some(record) = record {
                     let edit = record.clone();
                     let id = id.clone();
-                    let connection = state.connection.clone();
+                    let host = state.clone();
                     let unsupported = record.configuration.endpoint.is_unsupported();
                     let shares_local = row.is_some_and(|row| row.key == LOCAL_DAEMON_ROW);
                     let retry = state.clone();
@@ -279,16 +275,16 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                     name.clone(),
                                     move || blocked() || connecting || unsupported,
                                     move || {
-                                        if let Some(connection) = &connection {
+                                        if host.has_host_connection() {
                                             if connected {
-                                                manager.error.set(
-                                                    connection.disconnect_daemon(id.clone()).err(),
-                                                );
+                                                manager
+                                                    .error
+                                                    .set(host.disconnect_daemon(id.clone()).err());
                                             } else if startup {
                                                 retry.reconnect();
                                             } else {
                                                 manager.enqueue_host(
-                                                    connection.connect_daemon(id.clone()),
+                                                    host.connect_daemon(id.clone()),
                                                     None,
                                                 );
                                             }

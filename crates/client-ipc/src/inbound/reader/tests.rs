@@ -46,7 +46,7 @@ fn malformed_control_payloads_fail_closed_before_followup_eof() {
 
     use octarium_protocol::{ChannelId, Epoch, Limits, WireSchemaRange, encode_payload};
     use octarium_transport::{
-        DuplexTransport, FrameLane, UnixTransport, accept_with, connect_with,
+        DuplexTransport, FrameLane, Transport, UnixTransport, accept_with, connect_with,
     };
     use octarium_wire::WIRE_SCHEMA_VERSION;
 
@@ -82,21 +82,8 @@ fn malformed_control_payloads_fail_closed_before_followup_eof() {
         let FrameLane { reader, cancel, .. } = lane;
         let server_identity = session.server.clone();
         let connection = Connection::from_parts(reader, session);
-        #[derive(Default)]
-        struct Observer {
-            inbox: Arc<LaneInbox>,
-            failure: Mutex<Option<Invalidation>>,
-        }
-        impl ReadObserver for Observer {
-            fn received(&self, _: Instant) {}
-            fn pong(&self, _: &[u8], _: Instant) {}
-            fn failed(&self, failure: Invalidation) {
-                self.inbox.close(&failure.detail, || ());
-                *self.failure.lock_or_recover() = Some(failure);
-            }
-        }
-        let observer = Arc::new(Observer::default());
-        let inbox = observer.inbox.clone();
+        let lane = Arc::new(ControlLane::new(cancel, |_| Vec::new()));
+        let inbox = lane.inbox.clone();
         let receiver = inbox
             .register(RequestId::new("malformed-test", Epoch(1), 1), None, false)
             .unwrap();
@@ -104,15 +91,14 @@ fn malformed_control_payloads_fail_closed_before_followup_eof() {
         reader_loop(
             connection,
             ReaderState {
-                inbox,
+                lane: lane.clone(),
                 server: server_identity,
-                observer: observer.clone(),
-                cancel: Arc::new(Mutex::new(cancel)),
+                heartbeat: HeartbeatEvents::new(),
             },
         );
         server.join().unwrap();
         assert_eq!(
-            observer.failure.lock_or_recover().as_ref().unwrap().reason,
+            lane.first_failure().unwrap().reason,
             InvalidationReason::Protocol,
             "{kind:?}"
         );

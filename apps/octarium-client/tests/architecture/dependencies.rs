@@ -131,6 +131,7 @@ fn ipc_does_not_own_app_preference_documents_or_native_runtime() {
 fn client_ipc_depends_only_on_daemon_contracts_and_io() {
     let manifest = workspace_root().join("crates/client-ipc/Cargo.toml");
     let allowed = [
+        "getrandom", // Physical-lane heartbeat nonces.
         "octarium-api",
         "octarium-protocol",
         "octarium-sync",

@@ -97,12 +97,6 @@ impl OutputScopes {
             wake();
         }
     }
-    pub(crate) fn revoke_all(&self, reason: &str) {
-        for wake in self.revoke_all_deferred(reason) {
-            wake();
-        }
-    }
-
     /// Revoke every inbox now; the caller owns notification ordering relative
     /// to original outcomes and subscription closure.
     pub(crate) fn revoke_all_deferred(&self, reason: &str) -> Vec<super::Wake> {

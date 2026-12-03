@@ -3,13 +3,20 @@
 //! Missed Pong cannot yet terminate a lane: legacy daemon dispatch/writer
 //! fairness is not bounded. One weak monitor and the existing unique reader
 //! share this state; neither depends on window visibility or replays requests.
-use super::*;
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use octarium_protocol::{ChannelId, FrameKind, Limits, encode_payload};
+use octarium_sync::PoisonExt;
+use octarium_transport::{FRAME_WRITE_TIMEOUT, Transport, TransportError, send_frame};
 
 const IDLE: Duration = Duration::from_secs(15);
-const ADMISSION: Duration = Duration::from_secs(2);
+pub(super) const ADMISSION: Duration = Duration::from_secs(2);
 const RESPONSE: Duration = Duration::from_secs(10);
 const SCHEDULER_GAP: Duration = Duration::from_secs(5);
-const TICK: Duration = Duration::from_millis(100);
+pub(super) const TICK: Duration = Duration::from_millis(100);
 
 /// Receive-side evidence only; no variant grants workspace or mutation rights.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -103,7 +110,7 @@ impl Heartbeat {
     }
 
     #[cfg(test)]
-    pub(super) fn queue_test_probe(&mut self, now: Instant, nonce: [u8; 16]) {
+    pub(in crate::outbound) fn queue_test_probe(&mut self, now: Instant, nonce: [u8; 16]) {
         *self = Self::new(now);
         self.retry_at = now;
         assert_eq!(self.tick(now, nonce), Some(nonce));
@@ -167,128 +174,76 @@ impl Heartbeat {
     }
 }
 
-impl RemoteClient {
-    /// Called only with exclusive physical writer ownership, including between
-    /// business chunks. Never hold heartbeat state across transport IO: the
-    /// unique reader may receive the Pong before send() returns.
-    pub(super) fn send_pending_probe(
+/// The unique reader can publish liveness without retaining the writer.
+#[derive(Clone)]
+pub struct HeartbeatEvents(pub(super) Arc<Mutex<Heartbeat>>);
+
+impl HeartbeatEvents {
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(Mutex::new(Heartbeat::new(Instant::now()))))
+    }
+
+    pub fn received(&self, now: Instant) {
+        self.0.lock_or_recover().received(now);
+    }
+
+    pub fn pong(&self, bytes: &[u8], now: Instant) {
+        self.0.lock_or_recover().pong(bytes, now);
+    }
+
+    pub(super) fn snapshot(&self) -> LinkHealthSnapshot {
+        self.0.lock_or_recover().snapshot
+    }
+
+    pub(super) fn tick(&self, now: Instant) -> Option<[u8; 16]> {
+        self.0.lock_or_recover().tick_with_random_nonce(now)
+    }
+
+    pub(super) fn waiting_to_send(&self, nonce: &[u8; 16]) -> bool {
+        self.0.lock_or_recover().waiting_to_send(nonce)
+    }
+
+    pub(super) fn expire_admission(&self, nonce: &[u8; 16]) {
+        let mut state = self.0.lock_or_recover();
+        if state.waiting_to_send(nonce) {
+            state.blocked(Instant::now());
+        }
+    }
+
+    /// The caller owns the physical writer. Release the state lock during I/O
+    /// so the unique reader can record a Pong even before send() returns.
+    pub(super) fn send_probe(
         &self,
         writer: &mut dyn Transport,
+        limits: &Limits,
     ) -> Result<(), TransportError> {
-        let nonce = self.heartbeat.lock_or_recover().unsent(Instant::now());
-        let Some(nonce) = nonce else {
+        let Some(nonce) = self.0.lock_or_recover().unsent(Instant::now()) else {
             return Ok(());
         };
-        let frame = octarium_protocol::encode_payload(
-            FrameKind::Ping,
-            ChannelId::CONTROL,
-            &nonce,
-            &self.session.limits,
-        );
-        match frame {
+        match encode_payload(FrameKind::Ping, ChannelId::CONTROL, &nonce, limits) {
             Ok(frame) => {
-                send_frame(writer, &frame, octarium_transport::FRAME_WRITE_TIMEOUT)?;
-                self.heartbeat
-                    .lock_or_recover()
-                    .sent(&nonce, Instant::now());
+                send_frame(writer, &frame, FRAME_WRITE_TIMEOUT)?;
+                self.0.lock_or_recover().sent(&nonce, Instant::now());
             }
-            Err(_) => self.heartbeat.lock_or_recover().blocked(Instant::now()),
+            Err(_) => self.0.lock_or_recover().blocked(Instant::now()),
         }
         Ok(())
     }
-
-    /// Diagnostic liveness of this exact lane; never certifies content freshness.
-    pub fn link_health(&self) -> LinkHealthSnapshot {
-        let mut snapshot = self.heartbeat.lock_or_recover().snapshot;
-        if self.closed_reason().is_some() {
-            snapshot.health = LinkHealth::Closed;
-        }
-        snapshot
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_suspect_misses_for_test(&self, misses: u32) {
-        let mut state = self.heartbeat.lock_or_recover();
-        state.snapshot.health = LinkHealth::Suspect;
-        state.snapshot.consecutive_misses = misses;
-    }
 }
 
-pub(super) fn spawn(client: &Arc<RemoteClient>) -> Result<(), RemoteError> {
-    let weak = Arc::downgrade(client);
-    crate::async_runtime::spawn(async move {
-        let mut reported = LinkHealth::Unverified;
-        loop {
-            tokio::time::sleep(TICK).await;
-            let Some(client) = weak.upgrade() else {
-                return;
-            };
-            if client.closed_reason().is_some() {
-                return;
-            }
-            let snapshot = client.link_health();
-            if snapshot.health != reported {
-                crate::logging::heartbeat_degraded(
-                    client.server(),
-                    snapshot.health,
-                    snapshot.consecutive_misses,
-                );
-                reported = snapshot.health;
-            }
-            let now = Instant::now();
-            let probe = {
-                let mut state = client.heartbeat.lock_or_recover();
-                let due = (state.pending.is_none() && now >= state.retry_at)
-                    || now.saturating_duration_since(state.last_tick) > SCHEDULER_GAP;
-                let mut nonce = [0; 16];
-                if due && getrandom::fill(&mut nonce).is_err() {
-                    state.last_tick = now;
-                    state.blocked(now);
-                    None
-                } else {
-                    state.tick(now, nonce)
-                }
-            };
-            let Some(nonce) = probe else {
-                continue;
-            };
-            // Never block the reader or wait indefinitely behind business IO.
-            // Missing writer admission is congestion, not peer death.
-            let deadline = Instant::now() + ADMISSION;
-            loop {
-                if client.closed_reason().is_some() {
-                    return;
-                }
-                // A business batch can send this probe on our behalf at
-                // a complete-frame boundary. Do not duplicate it or clear
-                // its response deadline while waiting for the writer.
-                if !client.heartbeat.lock_or_recover().waiting_to_send(&nonce) {
-                    break;
-                }
-                if let Ok(mut writer) = client.writer.try_lock() {
-                    if client.closed_reason().is_some() {
-                        return;
-                    }
-                    if client.send_pending_probe(writer.as_mut()).is_err() {
-                        client.record_write_failure();
-                        drop(writer);
-                        client.disconnect("heartbeat transport write failed");
-                        return;
-                    }
-                    break;
-                }
-                if Instant::now() >= deadline {
-                    let mut state = client.heartbeat.lock_or_recover();
-                    if state.waiting_to_send(&nonce) {
-                        state.blocked(Instant::now());
-                    }
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
+impl Heartbeat {
+    fn tick_with_random_nonce(&mut self, now: Instant) -> Option<[u8; 16]> {
+        let due = (self.pending.is_none() && now >= self.retry_at)
+            || now.saturating_duration_since(self.last_tick) > SCHEDULER_GAP;
+        let mut nonce = [0; 16];
+        if due && getrandom::fill(&mut nonce).is_err() {
+            self.last_tick = now;
+            self.blocked(now);
+            None
+        } else {
+            self.tick(now, nonce)
         }
-    });
-    Ok(())
+    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-use octarium_protocol::{ChunkFrame, deserialize};
+use octarium_protocol::{ChunkFrame, ChunkTarget, FrameKind, deserialize};
 use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent};
 
 use super::*;
@@ -123,56 +123,6 @@ fn repeated_resync_barriers_stay_bounded_and_retain_the_newest_revision() {
     );
 }
 
-#[test]
-fn an_oversized_request_round_trips_through_chunk_frames() {
-    let limits = octarium_protocol::Limits::default();
-    let request = OperationRequest::new(
-        RequestId::new("backend", octarium_protocol::Epoch(1), 7),
-        OperationName::new(octarium_wire::catalog::OPERATION_QUERY).expect("a valid operation"),
-    )
-    .with_arguments(serde_json::json!({ "text": "x".repeat(1_100_000) }));
-    let frames = request_frames(&request, &limits).expect("the chunked request frames");
-    assert!(frames.len() > 1, "the request must span several chunks");
-    let mut assembler =
-        octarium_protocol::ChunkAssembler::new(1, octarium_protocol::CHUNK_REASSEMBLY_TIMEOUT);
-    let mut reassembled = None;
-    for frame in frames {
-        let (header, payload) =
-            octarium_protocol::decode_payload(&frame, &limits).expect("a chunk frame");
-        assert_eq!(header.kind, FrameKind::Chunk);
-        let chunk: octarium_protocol::ChunkFrame =
-            octarium_protocol::decode_chunk(payload, &limits).expect("a chunk payload");
-        assert_eq!(chunk.target, ChunkTarget::Request(request.id.clone()));
-        if let Some(done) = assembler
-            .push(chunk, std::time::Instant::now())
-            .expect("a valid chunk")
-        {
-            reassembled = Some(done.bytes);
-        }
-    }
-    let bytes = reassembled.expect("the completed upload");
-    let decoded: OperationRequest =
-        octarium_protocol::deserialize(&bytes).expect("the reassembled request");
-    assert_eq!(decoded, request);
-}
-
-#[test]
-fn request_chunking_respects_a_smaller_negotiated_object_limit() {
-    let limits = octarium_protocol::Limits {
-        max_chunked_bytes: 1 << 20,
-        ..Default::default()
-    };
-    let request = OperationRequest::new(
-        RequestId::new("backend", octarium_protocol::Epoch(1), 7),
-        OperationName::new(octarium_wire::catalog::OPERATION_QUERY).expect("a valid operation"),
-    )
-    .with_arguments(serde_json::json!({ "text": "x".repeat(1_100_000) }));
-    assert!(matches!(
-        request_frames(&request, &limits),
-        Err(RemoteError::Oversized { limit }) if limit == 1 << 20
-    ));
-}
-
 fn test_client(writer: impl Transport + 'static) -> RemoteClient {
     test_client_with_cancel(writer, CapturedFrames(Arc::default()))
 }
@@ -180,6 +130,16 @@ fn test_client(writer: impl Transport + 'static) -> RemoteClient {
 fn test_client_with_cancel(
     writer: impl Transport + 'static,
     cancel: impl Transport + 'static,
+) -> RemoteClient {
+    let output_scopes = Arc::new(OutputScopes::default());
+    let lane = control_lane(Box::new(cancel), &output_scopes);
+    test_client_with_lane(writer, lane, output_scopes)
+}
+
+fn test_client_with_lane(
+    writer: impl Transport + 'static,
+    control_lane: Arc<ControlLane>,
+    output_scopes: Arc<OutputScopes>,
 ) -> RemoteClient {
     let session = octarium_transport::Session {
         server: ServerIdentity {
@@ -190,23 +150,49 @@ fn test_client_with_cancel(
         limits: octarium_protocol::Limits::default(),
         wire_schema: octarium_wire::WIRE_SCHEMA_VERSION,
     };
+    let outbound = Arc::new(Outbound::new(
+        Box::new(writer),
+        session.limits,
+        control_lane.clone(),
+    ));
     RemoteClient {
-        writer: Mutex::new(Box::new(writer)),
-        cancel: Arc::new(Mutex::new(Box::new(cancel))),
-        heartbeat: Arc::new(Mutex::new(heartbeat::Heartbeat::new(Instant::now()))),
+        outbound,
+        output_scopes,
         output_connector: None,
         output_sequence: Mutex::new(0),
         session,
         request_counter: RequestCounter::default(),
         next_subscription: AtomicU64::new(0),
-        control_lane: Arc::new(ControlLane::default()),
+        control_lane,
     }
 }
 
 #[test]
 fn disconnect_does_not_wait_for_the_writer_lock() {
-    let client = Arc::new(test_client(CapturedFrames(Arc::default())));
-    let writer = client.writer.lock().unwrap();
+    struct BlockedWrite(mpsc::Sender<()>, mpsc::Receiver<()>);
+    impl Transport for BlockedWrite {
+        fn send(&mut self, _: &[u8]) -> Result<(), TransportError> {
+            self.0.send(()).unwrap();
+            self.1.recv_timeout(Duration::from_secs(3)).unwrap();
+            Ok(())
+        }
+        fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
+            unreachable!()
+        }
+    }
+    let (entered, writing) = mpsc::channel();
+    let (release_write, release) = mpsc::channel();
+    let client = Arc::new(test_client(BlockedWrite(entered, release)));
+    let sender = client.clone();
+    let writer = thread::spawn(move || {
+        sender
+            .send_without_wait(
+                octarium_wire::catalog::OPERATION_QUERY,
+                serde_json::json!({}),
+            )
+            .unwrap();
+    });
+    writing.recv_timeout(Duration::from_secs(1)).unwrap();
     let (done, result) = mpsc::channel();
     let other = client.clone();
     let disconnect = thread::spawn(move || {
@@ -216,7 +202,8 @@ fn disconnect_does_not_wait_for_the_writer_lock() {
     result
         .recv_timeout(Duration::from_secs(1))
         .expect("disconnect must not acquire the writer lock");
-    drop(writer);
+    release_write.send(()).unwrap();
+    writer.join().unwrap();
     disconnect.join().unwrap();
     assert!(client.closed_reason().is_some());
 }
@@ -384,11 +371,11 @@ fn terminal_output_wakes_see_all_inboxes_revoked_and_original_outcomes_settled()
         })
         .collect();
     for key in &keys {
-        client.control_lane.output_scopes.acquired(key.clone());
+        client.output_scopes.acquired(key.clone());
     }
     let scopes: Vec<_> = keys
         .iter()
-        .map(|key| client.control_lane.output_scopes.scope(key))
+        .map(|key| client.output_scopes.scope(key))
         .collect();
     let fixtures = vec![
         OutputFixture::new(&scopes[0]),
@@ -447,7 +434,7 @@ fn a_followup_eof_does_not_replace_the_original_invalidation() {
         detail: "epoch refused".into(),
     };
     client.control_lane.record_first_failure(first.clone());
-    client.control_lane.invalidate(Invalidation {
+    client.control_lane.close(Invalidation {
         reason: InvalidationReason::EndOfStream,
         error_code: None,
         detail: "followup EOF".into(),

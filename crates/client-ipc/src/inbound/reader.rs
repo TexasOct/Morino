@@ -6,7 +6,9 @@ use octarium_protocol::{
     CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, ChunkTarget, FrameKind, HistoryData, Limits,
     ServerIdentity, deserialize,
 };
-use octarium_transport::{Transport, TransportError};
+use octarium_transport::TransportError;
+
+use crate::{control_lane::ControlLane, outbound::HeartbeatEvents};
 use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent};
 
 use super::*;
@@ -51,13 +53,6 @@ pub struct Invalidation {
     /// remains presentation-only and must never be parsed or durably logged.
     pub error_code: Option<ErrorCode>,
     pub detail: String,
-}
-
-/// Lane owner hooks. Failure is reported before shutting down its transport.
-pub trait ReadObserver: Send + Sync + 'static {
-    fn received(&self, now: Instant);
-    fn pong(&self, bytes: &[u8], now: Instant);
-    fn failed(&self, failure: Invalidation);
 }
 
 #[cfg(test)]
@@ -156,10 +151,9 @@ fn malformed_payload(kind: FrameKind) -> Invalidation {
 }
 
 struct ReaderState {
-    inbox: Arc<LaneInbox>,
+    lane: Arc<ControlLane>,
     server: ServerIdentity,
-    observer: Arc<dyn ReadObserver>,
-    cancel: Arc<Mutex<Box<dyn Transport>>>,
+    heartbeat: HeartbeatEvents,
 }
 
 // Chunk assembly bounds partial objects while decoding directly on the reader.
@@ -173,15 +167,13 @@ pub enum ReaderStartError {
 
 pub fn spawn_reader(
     connection: Connection,
-    inbox: Arc<LaneInbox>,
-    observer: Arc<dyn ReadObserver>,
-    cancel: Arc<Mutex<Box<dyn Transport>>>,
+    lane: Arc<ControlLane>,
+    heartbeat: HeartbeatEvents,
 ) -> Result<(), ReaderStartError> {
     let state = ReaderState {
         server: connection.session().server.clone(),
-        inbox,
-        observer,
-        cancel,
+        lane,
+        heartbeat,
     };
     if connection.has_unix_fd() {
         let limits = *connection.limits();
@@ -202,8 +194,7 @@ pub fn spawn_reader(
 fn reader_loop(mut connection: Connection, state: ReaderState) {
     let limits = *connection.limits();
     let failure = decode_frames(&mut connection, &limits, &state);
-    state.observer.failed(failure);
-    let _ = state.cancel.lock_or_recover().shutdown();
+    state.lane.close(failure);
 }
 
 async fn read_unix(mut reader: UnixHalf, limits: Limits, state: ReaderState) {
@@ -239,8 +230,7 @@ async fn read_unix(mut reader: UnixHalf, limits: Limits, state: ReaderState) {
             }
         }
     };
-    state.observer.failed(failure);
-    let _ = state.cancel.lock_or_recover().shutdown();
+    state.lane.close(failure);
 }
 
 fn expire_chunks(chunks: &mut ChunkAssembler, now: Instant, state: &ReaderState) {
@@ -248,8 +238,8 @@ fn expire_chunks(chunks: &mut ChunkAssembler, now: Instant, state: &ReaderState)
         fail_chunked_target(
             &target,
             "chunked object exceeded its reassembly deadline".to_owned(),
-            &state.inbox.pending_calls,
-            &state.inbox.subscriptions,
+            &state.lane.inbox.pending_calls,
+            &state.lane.inbox.subscriptions,
         );
     }
 }
@@ -292,9 +282,9 @@ fn dispatch_frame(
     chunks: &mut ChunkAssembler,
     now: Instant,
 ) -> Result<(), Invalidation> {
-    let pending = &state.inbox.pending_calls;
-    let subscriptions = &state.inbox.subscriptions;
-    let observer = &state.observer;
+    let pending = &state.lane.inbox.pending_calls;
+    let subscriptions = &state.lane.inbox.subscriptions;
+    let observer = &state.heartbeat;
     match kind {
         FrameKind::Result => match deserialize::<OperationResult>(payload) {
             Ok(result) => {

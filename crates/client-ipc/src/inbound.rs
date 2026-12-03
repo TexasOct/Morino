@@ -13,7 +13,7 @@ use octarium_sync::PoisonExt;
 mod reader;
 mod subscription;
 
-pub use reader::{Invalidation, InvalidationReason, ReadObserver, ReaderStartError, spawn_reader};
+pub use reader::{Invalidation, InvalidationReason, ReaderStartError, spawn_reader};
 pub use subscription::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame, SubscriptionQueue};
 
 const MAX_PENDING: usize = 256;

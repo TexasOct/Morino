@@ -61,7 +61,7 @@ fn settle_pool_until(
     loop {
         pool.poll(
             primary,
-            false,
+            None,
             &ReconnectState::default(),
             None,
             &mut model,
@@ -754,8 +754,13 @@ fn dead_link_closes_zombie_primary_lane_and_schedules_reconnect() {
         .unwrap_or_else(|error| panic!("{}", error.detail));
     assert!(worker.model.connected);
     let control = worker.backend.control().unwrap().client().clone();
-    control.set_suspect_misses_for_test(DEAD_LINK_MISSES);
-    assert!(worker.poll_link_health_and_daemons());
+    assert!(
+        worker.poll_link_health_and_daemons(Some(LinkHealthSnapshot {
+            health: LinkHealth::Suspect,
+            consecutive_misses: DEAD_LINK_MISSES,
+            last_round_trip: None,
+        }))
+    );
     assert!(control.closed_reason().is_some());
     assert!(!worker.model.connected);
     assert_eq!(worker.model.status, Status::ObservationUnavailable);

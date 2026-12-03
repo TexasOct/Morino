@@ -1,60 +1,4 @@
-//! A pending probe gets a frame boundary without admitting another business batch.
-use octarium_protocol::{CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler};
-
 use super::*;
-
-struct ProbeDuringBatch {
-    heartbeat: Arc<Mutex<heartbeat::Heartbeat>>,
-    frames: Arc<Mutex<Vec<Vec<u8>>>>,
-    fail_ping: bool,
-    close_on_ping: Option<Arc<ControlLane>>,
-}
-
-impl Transport for ProbeDuringBatch {
-    fn send(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
-        let limits = octarium_protocol::Limits::default();
-        let (header, _) = octarium_protocol::decode_payload(bytes, &limits).unwrap();
-        let mut frames = self.frames.lock_or_recover();
-        frames.push(bytes.to_vec());
-        if frames.len() == 1 {
-            assert_eq!(header.kind, FrameKind::Chunk);
-            let mut state = self.heartbeat.lock_or_recover();
-            let now = Instant::now();
-            // Arrange a probe while the original sender owns the writer. No
-            // heartbeat thread or scheduler race can supply this test's turn.
-            state.queue_test_probe(now, [9; 16]);
-        }
-        if header.kind == FrameKind::Ping
-            && let Some(lane) = &self.close_on_ping
-        {
-            lane.record_first_failure(Invalidation {
-                reason: InvalidationReason::EndOfStream,
-                error_code: None,
-                detail: "reader fenced during Ping write".into(),
-            });
-        }
-        if self.fail_ping && header.kind == FrameKind::Ping {
-            return Err(TransportError::Timeout);
-        }
-        Ok(())
-    }
-
-    fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
-        Err(TransportError::Closed)
-    }
-}
-
-fn client_with_probe(fail_ping: bool) -> (RemoteClient, Arc<Mutex<Vec<Vec<u8>>>>) {
-    let frames = Arc::new(Mutex::new(Vec::new()));
-    let mut client = test_client(CapturedFrames(frames.clone()));
-    client.writer = Mutex::new(Box::new(ProbeDuringBatch {
-        heartbeat: client.heartbeat.clone(),
-        frames: frames.clone(),
-        fail_ping,
-        close_on_ping: None,
-    }));
-    (client, frames)
-}
 
 #[test]
 fn an_already_delivered_reply_is_not_lost_to_a_following_close() {
@@ -84,10 +28,13 @@ fn an_already_delivered_reply_is_not_lost_to_a_following_close() {
             unreachable!()
         }
     }
-    let mut client = test_client(CapturedFrames(Arc::new(Mutex::new(Vec::new()))));
-    client.writer = Mutex::new(Box::new(CompleteThenClose {
-        lane: client.control_lane.clone(),
-    }));
+    let output_scopes = Arc::new(OutputScopes::default());
+    let lane = control_lane(Box::new(CapturedFrames(Arc::default())), &output_scopes);
+    let client = test_client_with_lane(
+        CompleteThenClose { lane: lane.clone() },
+        lane,
+        output_scopes,
+    );
     let reply = client
         .call_value(
             octarium_wire::catalog::OPERATION_QUERY,
@@ -97,118 +44,59 @@ fn an_already_delivered_reply_is_not_lost_to_a_following_close() {
     assert_eq!(reply, serde_json::json!({ "settled": true }));
 }
 
+#[cfg(unix)]
 #[test]
-fn a_reader_fence_during_ping_prevents_the_next_business_frame() {
-    let frames = Arc::new(Mutex::new(Vec::new()));
-    let mut client = test_client(CapturedFrames(frames.clone()));
-    client.writer = Mutex::new(Box::new(ProbeDuringBatch {
-        heartbeat: client.heartbeat.clone(),
-        frames: frames.clone(),
-        fail_ping: false,
-        close_on_ping: Some(client.control_lane.clone()),
-    }));
-    assert!(matches!(
-        client.send_without_wait(
-            octarium_wire::catalog::OPERATION_QUERY,
-            serde_json::json!({ "text": "x".repeat(1_100_000) })
-        ),
-        Err(RemoteError::Closed(_))
-    ));
-    assert_eq!(
-        frames.lock_or_recover().len(),
-        2,
-        "no business frame after the reader fence"
-    );
-}
-
-#[test]
-fn pending_ping_is_sent_between_chunks_without_reordering_the_batch() {
-    let (client, frames) = client_with_probe(false);
-    client
-        .send_without_wait(
-            octarium_wire::catalog::OPERATION_QUERY,
-            serde_json::json!({ "text": "x".repeat(1_100_000) }),
-        )
-        .unwrap();
-    let frames = frames.lock_or_recover();
-    let limits = octarium_protocol::Limits::default();
-    let kinds: Vec<_> = frames
-        .iter()
-        .map(|bytes| {
-            octarium_protocol::decode_payload(bytes, &limits)
-                .unwrap()
-                .0
-                .kind
-        })
-        .collect();
-    assert_eq!(kinds[0], FrameKind::Chunk);
-    assert_eq!(
-        kinds[1],
-        FrameKind::Ping,
-        "pending control must get the next complete-frame boundary"
-    );
-    assert!(kinds[2..].iter().all(|kind| *kind == FrameKind::Chunk));
-    let (_, nonce) = octarium_protocol::decode_payload(&frames[1], &limits).unwrap();
-    assert_eq!(nonce, [9; 16]);
-    let mut assembler = ChunkAssembler::new(1, CHUNK_REASSEMBLY_TIMEOUT);
-    let mut completed = None;
-    for frame in frames.iter().filter(|bytes| {
-        octarium_protocol::decode_payload(bytes, &limits)
-            .unwrap()
-            .0
-            .kind
-            == FrameKind::Chunk
-    }) {
-        let (_, payload) = octarium_protocol::decode_payload(frame, &limits).unwrap();
-        completed = assembler
-            .push(
-                octarium_protocol::decode_chunk(payload, &limits).unwrap(),
-                Instant::now(),
-            )
-            .unwrap();
+fn a_real_daemon_echoes_the_probe_and_monitor_does_not_keep_its_owner_alive() {
+    struct DaemonGuard(Option<crate::LocalDaemon>);
+    impl Drop for DaemonGuard {
+        fn drop(&mut self) {
+            if let Some(daemon) = self.0.take() {
+                daemon.shutdown();
+            }
+        }
     }
-    let request: OperationRequest = deserialize(&completed.unwrap().bytes).unwrap();
-    assert_eq!(request.arguments["text"].as_str().unwrap().len(), 1_100_000);
-}
-
-#[test]
-fn ping_write_failure_between_chunks_fences_the_remaining_batch() {
-    let (client, frames) = client_with_probe(true);
-    let original = RequestId::new("capture", octarium_protocol::Epoch(1), 500);
-    let receive = client
-        .control_lane
-        .inbox
-        .register(original, None, false)
+    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+        .expect("run through scripts/test_client_daemon.py -- <test command>");
+    let directory = tempfile::Builder::new()
+        .prefix("heartbeat-")
+        .tempdir_in("/tmp")
         .unwrap();
-    assert!(matches!(
-        client.send_without_wait(
-            octarium_wire::catalog::OPERATION_QUERY,
-            serde_json::json!({ "text": "x".repeat(1_100_000) }),
-        ),
-        Err(RemoteError::Transport(TransportError::Timeout))
+    let socket = directory.path().join("d.sock");
+    let _daemon = DaemonGuard(Some(
+        crate::LocalDaemon::start(
+            program,
+            &socket,
+            directory.path().join("data"),
+            None,
+            "heartbeat-tests",
+            "test",
+        )
+        .unwrap(),
     ));
-    assert_eq!(
-        client.invalidation().unwrap().reason,
-        InvalidationReason::Transport
-    );
-    assert!(matches!(
-        receive.wait(Duration::from_secs(1)).unwrap(),
-        Reply::Result(OperationResult {
-            outcome: Outcome::Unknown { .. },
-            ..
-        })
-    ));
-    assert_eq!(
-        frames.lock_or_recover().len(),
-        2,
-        "no chunk may follow a failed Ping write"
-    );
-    assert!(matches!(
-        client.send_without_wait(
-            octarium_wire::catalog::OPERATION_QUERY,
-            serde_json::json!({})
-        ),
-        Err(RemoteError::Closed(_))
-    ));
-    assert_eq!(frames.lock_or_recover().len(), 2);
+    let hello = crate::ipc::hello_for_socket(&socket, "heartbeat-tests", "test").unwrap();
+    let (client, _) =
+        RemoteClient::connect(octarium_transport::connect_unix(&socket).unwrap(), &hello).unwrap();
+    let admitted = Instant::now();
+    let deadline = admitted + Duration::from_secs(36);
+    loop {
+        if client.link_health().last_round_trip.is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "authenticated daemon Pong deadline"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(client.link_health().health, LinkHealth::Responsive);
+    let weak = Arc::downgrade(&client.outbound);
+    drop(client);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while weak.strong_count() != 0 {
+        assert!(
+            Instant::now() < deadline,
+            "heartbeat must not own the lane indefinitely"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
 }

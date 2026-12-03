@@ -698,7 +698,7 @@ impl Worker {
                     .inbox
                     .poll_history(self.request.load(Ordering::Acquire));
                 changed |= self.refresh_server_hostname();
-                changed |= self.poll_link_health_and_daemons();
+                changed |= self.poll_link_health_and_daemons(self.backend.link_health());
                 if changed {
                     self.project_sessions();
                 }

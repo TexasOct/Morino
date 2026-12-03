@@ -9,8 +9,12 @@ and decides which backend to connect to and whether to start a managed daemon.
 - `async_runtime.rs` and `unix.rs` provide shared task and socket I/O mechanisms.
 
 `inbound.rs` owns request matching, chunk and history reassembly, and bounded
-subscription delivery. The app still owns writes, heartbeat scheduling, and
-the ordering of output-stream cleanup relative to replies.
+subscription delivery. `outbound.rs` encodes requests against negotiated
+limits, serializes whole request batches, and schedules advisory heartbeat
+probes at frame boundaries. It records write failure before releasing the
+writer and runs shutdown afterward. `control_lane.rs` owns the first failure,
+settles pending replies and subscriptions, and cancels native I/O. The app
+supplies PTY revocation. The lane defers PTY callbacks until settlement.
 
 `file_create.rs` owns the production Capture, Execute and Inspect exchanges.
 Execute consumes its original capture on the same physical lane. Inspect takes

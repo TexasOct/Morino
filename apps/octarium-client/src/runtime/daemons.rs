@@ -953,7 +953,7 @@ impl DaemonPool {
     pub(super) fn poll(
         &mut self,
         primary: &mut BackendOwner,
-        primary_connected: bool,
+        primary_health: Option<LinkHealthSnapshot>,
         primary_reconnect: &ReconnectState,
         active_backend: Option<&BackendId>,
         model: &mut Snapshot,
@@ -962,7 +962,9 @@ impl DaemonPool {
         let mut report = PollReport::default();
         let now = Instant::now();
 
-        let primary_health = primary.link_health();
+        let primary_connected = primary
+            .control()
+            .is_ok_and(|control| control.client().closed_reason().is_none());
         if is_dead_link(primary_health)
             && let Ok(control) = primary.control()
         {

@@ -14,20 +14,16 @@ use std::{
 };
 
 use octarium_api::{BackendError, ErrorCode, requests::RequestCounter};
+use octarium_client_ipc::control_lane::ControlLane;
 use octarium_client_ipc::inbound::{
-    PendingReply, ReadObserver, ReaderStartError, RegistrationError, Reply, SubscriptionQueue,
-    spawn_reader,
+    PendingReply, ReaderStartError, RegistrationError, Reply, SubscriptionQueue, spawn_reader,
 };
 use octarium_client_ipc::{Connection, LaneHandshakeError, negotiate_lane};
 use octarium_protocol::{
-    ChannelId, ChunkTarget, CodecError, ErrorBody, FrameKind, Hello, OperationName,
-    OperationRequest, OperationResult, Outcome, RequestId, ServerIdentity, encode, serialize,
-    split_borrowed,
+    CodecError, ErrorBody, Hello, OperationName, OperationRequest, OperationResult, Outcome,
+    RequestId, ServerIdentity,
 };
-use octarium_sync::PoisonExt;
-use octarium_transport::{
-    DuplexTransport, FrameLane, HandshakeError, Transport, TransportError, send_frame,
-};
+use octarium_transport::{DuplexTransport, FrameLane, HandshakeError, Transport, TransportError};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
@@ -47,17 +43,16 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(130);
 /// Control traffic starts above this base so its connection-scoped sequence
 /// space stays disjoint from `Backend` request ids, which are sent verbatim and
 /// therefore must be addressable by `request.cancel` / `request.outcome`.
-mod control_lane;
 pub(crate) mod git_overview;
-mod heartbeat;
 pub(crate) mod members;
 pub(crate) mod session_detail;
 mod subscription;
-use control_lane::ControlLane;
-pub use heartbeat::{LinkHealth, LinkHealthSnapshot};
+use super::pty::output::OutputScopes;
 pub use octarium_client_ipc::inbound::{
     Invalidation, InvalidationReason, MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame,
 };
+pub use octarium_client_ipc::outbound::{LinkHealth, LinkHealthSnapshot};
+use octarium_client_ipc::outbound::{Outbound, WriteError};
 pub use subscription::RemoteSubscription;
 
 #[cfg(test)]
@@ -240,30 +235,10 @@ impl RemoteReceipt {
     }
 }
 
-struct ClientReadObserver {
-    lane: Arc<ControlLane>,
-    heartbeat: Arc<Mutex<heartbeat::Heartbeat>>,
-}
-
-impl ReadObserver for ClientReadObserver {
-    fn received(&self, now: Instant) {
-        self.heartbeat.lock_or_recover().received(now);
-    }
-
-    fn pong(&self, bytes: &[u8], now: Instant) {
-        self.heartbeat.lock_or_recover().pong(bytes, now);
-    }
-
-    fn failed(&self, failure: Invalidation) {
-        self.lane.invalidate(failure);
-    }
-}
-
 /// One live connection to a daemon, shared by every remote backend it serves.
 pub struct RemoteClient {
-    writer: Mutex<Box<dyn Transport>>,
-    cancel: Arc<Mutex<Box<dyn Transport>>>,
-    heartbeat: Arc<Mutex<heartbeat::Heartbeat>>,
+    outbound: Arc<Outbound>,
+    output_scopes: Arc<OutputScopes>,
     pub(super) output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
     pub(super) output_sequence: Mutex<u64>,
     session: octarium_transport::Session,
@@ -320,20 +295,15 @@ impl RemoteClient {
             cancel,
         } = lane;
         let connection = Connection::from_parts(reader, session.clone());
-        let cancel = Arc::new(Mutex::new(cancel));
-        let control_lane = Arc::new(ControlLane::default());
-        let heartbeat = Arc::new(Mutex::new(heartbeat::Heartbeat::new(Instant::now())));
-        let observer = Arc::new(ClientReadObserver {
-            lane: control_lane.clone(),
-            heartbeat: heartbeat.clone(),
-        });
+        let output_scopes = Arc::new(OutputScopes::default());
+        let control_lane = control_lane(cancel, &output_scopes);
+        let outbound = Arc::new(Outbound::new(writer, session.limits, control_lane.clone()));
         if let Err(error) = spawn_reader(
             connection,
-            control_lane.inbox.clone(),
-            observer,
-            cancel.clone(),
+            control_lane.clone(),
+            outbound.heartbeat_events(),
         ) {
-            let _ = cancel.lock_or_recover().shutdown();
+            control_lane.cancel_io();
             return Err(match error {
                 ReaderStartError::Transport(error) => error.into(),
                 ReaderStartError::Thread(error) => {
@@ -342,9 +312,8 @@ impl RemoteClient {
             });
         }
         let client = Arc::new(Self {
-            writer: Mutex::new(writer),
-            cancel,
-            heartbeat,
+            outbound,
+            output_scopes,
             output_connector,
             output_sequence: Mutex::new(0),
             session,
@@ -352,10 +321,14 @@ impl RemoteClient {
             next_subscription: AtomicU64::new(0),
             control_lane,
         });
-        if let Err(error) = heartbeat::spawn(&client) {
-            client.disconnect("heartbeat monitor could not start");
-            return Err(error);
-        }
+        let server = client.server().clone();
+        client.outbound.start_monitor(move |snapshot| {
+            crate::logging::heartbeat_degraded(
+                &server,
+                snapshot.health,
+                snapshot.consecutive_misses,
+            );
+        });
         let bootstrap = (|| {
             let bootstrap: WireBootstrap =
                 client.call(OPERATION_BOOTSTRAP, serde_json::json!({}))?;
@@ -485,7 +458,7 @@ impl RemoteClient {
             name,
             arguments,
         };
-        let frames = request_frames(&request, &self.session.limits)?;
+        let prepared = self.outbound.prepare(&request)?;
         let pending = self
             .control_lane
             .inbox
@@ -505,7 +478,7 @@ impl RemoteClient {
         if let Some(reason) = self.closed_reason() {
             return Err(RemoteError::Closed(reason));
         }
-        self.send_frames(frames)?;
+        self.outbound.send(prepared)?;
         receipt.deadline = Instant::now() + CALL_TIMEOUT;
         Ok(receipt)
     }
@@ -574,9 +547,7 @@ impl RemoteClient {
                 RemoteError::ComposeTimeout { workspace, seconds }
             }
         })?;
-        self.control_lane
-            .output_scopes
-            .acquired(workspace.to_api()?);
+        self.output_scopes.acquired(workspace.to_api()?);
         Ok(service)
     }
 
@@ -795,58 +766,13 @@ impl RemoteClient {
             name,
             arguments,
         };
-        let frames = request_frames(&request, &self.session.limits)?;
-        self.send_frames(frames)
+        let prepared = self.outbound.prepare(&request)?;
+        self.outbound.send(prepared).map_err(RemoteError::from)
     }
 
-    fn send_frames(&self, frames: Vec<Vec<u8>>) -> Result<(), RemoteError> {
-        // Keep business batch admission ordered. Only the single pending
-        // heartbeat may use a complete-frame boundary; another request cannot
-        // interleave its chunks by racing for this mutex.
-        let mut writer = self.writer.lock_or_recover();
-        for frame in frames {
-            if let Some(reason) = self.closed_reason() {
-                return Err(RemoteError::Closed(reason));
-            }
-            let sent = (|| {
-                self.send_pending_probe(writer.as_mut())
-                    .map_err(RemoteError::Transport)?;
-                // Ping IO can race the reader's terminal transition. Never
-                // start another business frame after that observed fence.
-                if let Some(reason) = self.closed_reason() {
-                    return Err(RemoteError::Closed(reason));
-                }
-                send_frame(
-                    writer.as_mut(),
-                    &frame,
-                    octarium_transport::FRAME_WRITE_TIMEOUT,
-                )
-                .map_err(RemoteError::Transport)
-            })();
-            match sent {
-                Err(RemoteError::Transport(error)) => {
-                    // Fence before releasing the writer, but run consumer
-                    // wakeups only after unlocking it: callbacks may reenter.
-                    self.record_write_failure();
-                    drop(writer);
-                    self.disconnect("request or heartbeat frame write failed");
-                    return Err(RemoteError::Transport(error));
-                }
-                Err(error) => return Err(error),
-                Ok(()) => {}
-            }
-            // Once the final frame has been sent, the original reply owns its
-            // outcome even if a following EOF has already fenced this lane.
-        }
-        Ok(())
-    }
-
-    fn record_write_failure(&self) {
-        self.control_lane.record_first_failure(Invalidation {
-            reason: InvalidationReason::Transport,
-            error_code: None,
-            detail: "request frame write failed".into(),
-        });
+    /// Diagnostic liveness of this physical lane.
+    pub fn link_health(&self) -> LinkHealthSnapshot {
+        self.outbound.link_health()
     }
 
     /// Fail closed after an uncertain resource registration or withdrawal.
@@ -860,7 +786,7 @@ impl RemoteClient {
         &self,
         key: &octarium_api::WorkspaceKey,
     ) -> Arc<super::pty::output::OutputScope> {
-        self.control_lane.output_scopes.scope(key)
+        self.output_scopes.scope(key)
     }
 
     pub fn closed_reason(&self) -> Option<String> {
@@ -878,21 +804,17 @@ impl RemoteClient {
         error_code: Option<ErrorCode>,
         detail: String,
     ) {
-        self.control_lane.invalidate(Invalidation {
+        self.control_lane.close(Invalidation {
             reason,
             error_code,
             detail,
         });
-        // Publishing an unusable lane must also release native connection custody,
-        // including a stale-epoch refusal from a peer that keeps its I/O open.
-        let _ = self.cancel.lock_or_recover().shutdown();
     }
 
     /// Drop one observation lease without stopping daemon-owned execution.
     pub fn release_workspace(&self, workspace: &WireWorkspaceKey) -> Result<(), RemoteError> {
         if let Ok(key) = workspace.to_api() {
-            self.control_lane
-                .output_scopes
+            self.output_scopes
                 .revoke_workspace(&key, "workspace observation released");
         }
         self.call::<octarium_wire::catalog::WireRetired>(
@@ -907,8 +829,7 @@ impl RemoteClient {
         workspace: &WireWorkspaceKey,
     ) -> Result<(), RemoteError> {
         if let Ok(key) = workspace.to_api() {
-            self.control_lane
-                .output_scopes
+            self.output_scopes
                 .revoke_workspace(&key, "workspace observation released");
         }
         self.call_async::<octarium_wire::catalog::WireRetired>(
@@ -922,8 +843,7 @@ impl RemoteClient {
     /// Explicitly retire a workspace. Not a connection-close operation.
     pub fn retire_workspace(&self, workspace: &WireWorkspaceKey) -> Result<(), RemoteError> {
         if let Ok(key) = workspace.to_api() {
-            self.control_lane
-                .output_scopes
+            self.output_scopes
                 .revoke_workspace(&key, "workspace observation retired");
         }
         self.call::<octarium_wire::catalog::WireRetired>(
@@ -936,10 +856,26 @@ impl RemoteClient {
 
 impl Drop for RemoteClient {
     fn drop(&mut self) {
-        self.control_lane
-            .output_scopes
-            .revoke_all("daemon connection owner dropped");
-        let _ = self.cancel.lock_or_recover().shutdown();
+        self.control_lane.owner_dropped();
+    }
+}
+
+fn control_lane(cancel: Box<dyn Transport>, output_scopes: &Arc<OutputScopes>) -> Arc<ControlLane> {
+    let output_scopes = output_scopes.clone();
+    Arc::new(ControlLane::new(cancel, move |reason| {
+        output_scopes.revoke_all_deferred(reason)
+    }))
+}
+
+impl From<WriteError> for RemoteError {
+    fn from(error: WriteError) -> Self {
+        match error {
+            WriteError::Closed(reason) => Self::Closed(reason),
+            WriteError::Protocol(error) => Self::Protocol(error),
+            WriteError::Transport(error) => Self::Transport(error),
+            WriteError::Oversized { limit } => Self::Oversized { limit },
+            WriteError::Unsupported(detail) => Self::Unsupported(detail),
+        }
     }
 }
 
@@ -948,42 +884,6 @@ fn tls_service_changed() -> RemoteError {
         ErrorCode::StaleService,
         "secure connection belongs to a different daemon service",
     ))
-}
-
-fn request_frames(
-    request: &OperationRequest,
-    limits: &octarium_protocol::Limits,
-) -> Result<Vec<Vec<u8>>, RemoteError> {
-    match encode(FrameKind::Request, ChannelId::CONTROL, request, limits) {
-        Ok(frame) => Ok(vec![frame]),
-        Err(CodecError::FrameTooLarge { .. }) => {
-            let bytes = serialize(request)?;
-            if bytes.len() as u64 > u64::from(limits.max_chunked_bytes) {
-                return Err(RemoteError::Oversized {
-                    limit: u64::from(limits.max_chunked_bytes),
-                });
-            }
-            let target = ChunkTarget::Request(request.id.clone());
-            let chunks =
-                split_borrowed(&target, request.id.sequence, &bytes).map_err(
-                    |error| match error {
-                        octarium_protocol::ChunkError::Oversized { limit, .. } => {
-                            RemoteError::Oversized { limit }
-                        }
-                        other => RemoteError::Unsupported(format!(
-                            "the request could not be chunked: {other}"
-                        )),
-                    },
-                )?;
-            chunks
-                .into_iter()
-                .map(|chunk| {
-                    octarium_protocol::encode_chunk(&chunk, limits).map_err(RemoteError::Protocol)
-                })
-                .collect()
-        }
-        Err(error) => Err(RemoteError::Protocol(error)),
-    }
 }
 
 fn completed_body(result: OperationResult) -> Result<serde_json::Value, RemoteError> {

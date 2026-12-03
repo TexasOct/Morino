@@ -164,7 +164,10 @@ impl Worker {
     }
 
     /// Poll primary/secondary daemon heartbeats, dead-link recovery and multi-daemon state.
-    pub(super) fn poll_link_health_and_daemons(&mut self) -> bool {
+    pub(super) fn poll_link_health_and_daemons(
+        &mut self,
+        primary_health: Option<crate::LinkHealthSnapshot>,
+    ) -> bool {
         let active_backend = self
             .model
             .selected
@@ -176,14 +179,9 @@ impl Worker {
                     .as_ref()
                     .map(|service| service.backend.clone())
             });
-        let primary_connected = self.backend.control().is_ok()
-            && self
-                .backend
-                .control()
-                .is_ok_and(|c| c.client().closed_reason().is_none());
         let report = self.daemons.poll(
             &mut self.backend,
-            primary_connected,
+            primary_health,
             &self.reconnect,
             active_backend.as_ref(),
             &mut self.model,

@@ -419,7 +419,6 @@ fn shared_neighbor_connector(
 }
 
 #[test]
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn worker_switches_to_a_cold_neighbor_without_another_handshake() {
     use crate::runtime::{Connection, snapshot::Status};
 

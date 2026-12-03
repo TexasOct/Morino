@@ -4,6 +4,7 @@ name              = "octarium-client-ipc"
 version.workspace = true
 
 [dependencies]
+getrandom.workspace          = true
 octarium-api.workspace       = true
 octarium-protocol.workspace  = true
 octarium-sync.workspace      = true

@@ -1,11 +1,11 @@
 //! Adapter between the stored desktop layout and the resource-neutral Dock tree.
+use crate::dock::tiling::{Axis, LeafId, Tiling, Topology};
 use octarium_domain::workspace::{DesktopLayout, LayoutAxis, LayoutNode, MAX_LAYOUT_NODES};
-use octarium_ui_surface::dock::tiling::{Axis, LeafId, Tiling, Topology};
 
 #[cfg(test)]
 mod tests;
 
-pub(super) fn snapshot(tree: &Tiling) -> DesktopLayout {
+pub fn snapshot(tree: &Tiling) -> DesktopLayout {
     fn encode(node: Topology) -> LayoutNode {
         match node {
             Topology::Leaf(id) => LayoutNode::Leaf {
@@ -39,7 +39,7 @@ pub(super) fn snapshot(tree: &Tiling) -> DesktopLayout {
     }
 }
 
-pub(super) fn restore(layout: &DesktopLayout) -> Result<Tiling, String> {
+pub fn restore(layout: &DesktopLayout) -> Result<Tiling, String> {
     fn decode(node: &LayoutNode) -> Result<Topology, String> {
         Ok(match node {
             LayoutNode::Leaf { id, .. } => {

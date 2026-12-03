@@ -1,7 +1,6 @@
 //! Window-owned workspace layouts. Disk contains logical tabs, never runtime receipts.
 #[cfg(test)]
 mod tests;
-mod topology;
 use std::{
     borrow::Cow,
     cell::RefCell,
@@ -19,6 +18,7 @@ use octarium_domain::workspace::{
 
 use crate::persistence::client_store::ClientStore;
 use octarium_ui_settings::preferences::LocalStateHandle;
+use octarium_ui_surface::window::layout as topology;
 
 use super::{
     LeafId, Status, Tiling, ViewState,

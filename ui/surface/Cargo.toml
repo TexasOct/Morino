@@ -6,6 +6,7 @@ version.workspace = true
 [dependencies]
 nsh-base.workspace              = true
 nsh-core.workspace              = true
+octarium-domain.workspace       = true
 octarium-i18n.workspace         = true
 octarium-ui-component.workspace = true
 octarium-ui-theme.workspace     = true

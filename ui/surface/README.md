@@ -14,7 +14,7 @@ In-process page contributions from feature crates to the NSH shell.
 | `menu/` | menu contributions |
 | `native_view.rs` | retained AppKit controls mounted by either macOS host |
 | `notifications.rs` | shared notification surface |
-| `window/` | window chrome, tab presentation (`Tab`, `TabKind`), close queue and `CloseJob`; the client owns kind registration and close policy |
+| `window/` | window chrome, tab presentation, captured close execution, and stored Dock topology; the client binds tab kinds and native hosts |
 | `naming.rs` | display naming helpers |
 | `dialog.rs` | in-window dialog chrome, fields, and actions; callers own focus and dismissal |
 

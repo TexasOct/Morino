@@ -502,6 +502,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "nsh-core",
                 "objc2",
                 "objc2-app-kit",
+                // Stored Dock topology is a workspace layout value.
+                "octarium-domain",
                 "octarium-i18n",
                 "octarium-ui-component",
                 "octarium-ui-theme",

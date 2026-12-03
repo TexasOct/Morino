@@ -48,6 +48,31 @@ fn panel_payload_wire_preserves_known_encoding_and_path_normalization() {
 }
 
 #[test]
+fn browser_panel_restores_only_safe_addresses_without_changing_tab_identity() {
+    let saved = json!({"kind": "browser", "id": "reader-1", "url": "https://example.com/docs"});
+    let DecodedPanelPayload::Known(panel) = decode_panel_payload(&saved).unwrap() else {
+        panic!("browser must be a known panel");
+    };
+    assert_eq!(encode_panel_payload(&panel), saved);
+    let DecodedPanelPayload::Known(blank) =
+        decode_panel_payload(&json!({"kind": "browser", "id": "reader-1"})).unwrap()
+    else {
+        panic!("a blank browser must also restore");
+    };
+    assert_eq!(panel.key(), blank.key());
+    for url in [
+        "file:///tmp/page.html",
+        "https://user:pass@example.com/",
+        "https://",
+    ] {
+        assert_eq!(
+            decode_panel_payload(&json!({"kind": "browser", "id": "reader-1", "url": url})),
+            Err(PanelPayloadError::InvalidBrowser)
+        );
+    }
+}
+
+#[test]
 fn panel_payload_errors_keep_wrong_types_extras_and_precedence() {
     for invalid in [Value::Null, json!(42), json!([])] {
         assert_eq!(

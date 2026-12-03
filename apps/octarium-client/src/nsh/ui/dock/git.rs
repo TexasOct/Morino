@@ -25,15 +25,6 @@ pub(in crate::nsh) fn tile_opener(state: &ViewState) -> octarium_ui_git::view::g
     })
 }
 
-/// Whether a tab belongs to the live Git read; stale windows are pruned.
-pub(in crate::nsh) fn keep_tab(
-    item: &PaneItem,
-    scope: Option<&octarium_ui_git::reader::GitScope>,
-) -> bool {
-    item.as_git()
-        .is_none_or(|window| scope == Some(&window.scope))
-}
-
 /// Whether this tab is a Git window.
 pub(in crate::nsh) fn has_tab(item: &PaneItem) -> bool {
     item.as_git().is_some()

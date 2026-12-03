@@ -337,7 +337,7 @@ fn a_git_window_retarget_replaces_its_own_tab_instead_of_appending() {
         let pane = Pane::new(&state);
         pane.open(graph.clone());
         assert_eq!(pane.items().get(), vec![graph.clone()]);
-        // One Git window per scope: showing a commit switches that window in
+        // One Git window per workspace: showing a commit switches that window in
         // place instead of appending a second tab beside it.
         pane.open(detail.clone());
         assert_eq!(pane.items().get(), vec![detail.clone()]);
@@ -350,8 +350,19 @@ fn a_git_window_retarget_replaces_its_own_tab_instead_of_appending() {
                     .values()
                     .all(|leaf| *leaf == state.leaf_id())
         }));
-        // Opening the window again never reorders the strip.
-        pane.open(graph.clone());
+        // The old commit belongs to its read scope. A reconnect reuses the
+        // tab and shows the graph until the user picks a commit again.
+        let detail_tab = detail.as_git().unwrap();
+        let current = git_tile(&selected, request, None).scope;
+        assert!(detail_tab.tile(&current).unwrap().target.is_some());
+        let reconnected = GitScope {
+            incarnation: current.incarnation + 1,
+            ..current
+        };
+        let rebound = detail_tab.tile(&reconnected).unwrap();
+        assert_eq!(rebound.scope, reconnected);
+        assert!(rebound.target.is_none());
+        pane.open(PaneItem::git(rebound));
         assert_eq!(pane.items().get(), vec![graph]);
     });
 }

@@ -74,3 +74,4 @@ pub mod panel;
 mod preset;
 mod shortcuts;
 pub mod syntax;
+pub mod updates;

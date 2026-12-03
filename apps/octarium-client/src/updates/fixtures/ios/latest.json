@@ -1,0 +1,17 @@
+{
+  "id": "com.octarium.client",
+  "version": "0.1.0",
+  "notes": "OTA preview fixture, not a release.",
+  "platforms": {
+    "ios": {
+      "url": "https://apps.apple.com/app/id000000000"
+    }
+  },
+  "octarium": {
+    "schema": 1,
+    "channel": "ios-appstore/stable",
+    "sequence": 1,
+    "expires_at": "2099-01-01T00:00:00Z",
+    "build": 2
+  }
+}

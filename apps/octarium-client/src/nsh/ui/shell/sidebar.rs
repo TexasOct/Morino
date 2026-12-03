@@ -9,6 +9,7 @@ mod reorder;
 mod summary;
 #[cfg(test)]
 mod tests;
+mod updates;
 
 /// Drive the same row binding as the mounted sidebar with a real daemon snapshot.
 #[cfg(test)]

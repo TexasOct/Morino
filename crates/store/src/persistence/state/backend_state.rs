@@ -37,7 +37,7 @@ mod tests;
 
 pub use codec::decode_backend_state;
 
-pub const BACKEND_STATE_VERSION: u32 = 7;
+pub const BACKEND_STATE_VERSION: u32 = 8;
 
 /// Durable association. Workspace membership remains the source of authority.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +84,8 @@ pub struct BackendStateV7 {
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     pub archived_projects: HashSet<ProjectId>,
     pub workspaces: HashMap<WorkspaceId, WorkspaceDefinition>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub browser_links: HashMap<WorkspaceId, Vec<octarium_domain::workspace::SharedBrowserLink>>,
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     pub archived_workspaces: HashSet<WorkspaceId>,
     /// Required in v2: missing metadata must not silently reopen automatic naming.
@@ -133,6 +135,7 @@ impl BackendStateV7 {
             projects: HashMap::new(),
             archived_projects: HashSet::new(),
             workspaces: HashMap::new(),
+            browser_links: HashMap::new(),
             workspace_naming: HashMap::new(),
             archived_workspaces: HashSet::new(),
             project_agents: HashMap::new(),
@@ -164,6 +167,22 @@ impl BackendStateV7 {
         }
         if self.projects.len() > MAX_PROJECTS || self.workspaces.len() > MAX_WORKSPACES {
             return Err(BackendStateError::TooManyWorkspaces);
+        }
+        if self.browser_links.values().map(Vec::len).sum::<usize>()
+            > octarium_domain::workspace::MAX_SHARED_BROWSER_LINKS_TOTAL
+        {
+            return Err(BackendStateError::InvalidBrowserLinks);
+        }
+        for (workspace, links) in &self.browser_links {
+            let mut ids = HashSet::new();
+            if !self.workspaces.contains_key(workspace)
+                || links.len() > octarium_domain::workspace::MAX_SHARED_BROWSER_LINKS
+                || links.iter().any(|link| {
+                    link.revision == 0 || link.revision > self.revision || !ids.insert(&link.id)
+                })
+            {
+                return Err(BackendStateError::InvalidBrowserLinks);
+            }
         }
         for (id, project) in &self.projects {
             if id != &project.id
@@ -368,6 +387,9 @@ impl BackendStateV7 {
         candidate
             .archived_workspaces
             .retain(|id| candidate.workspaces.contains_key(id));
+        candidate
+            .browser_links
+            .retain(|id, _| candidate.workspaces.contains_key(id));
         candidate
             .workspace_naming
             .retain(|id, _| candidate.workspaces.contains_key(id));
@@ -954,6 +976,7 @@ pub enum BackendStateError {
     InvalidSessionTitle,
     InvalidWorkspace,
     InvalidWorkspaceNaming,
+    InvalidBrowserLinks,
     StaleNamingRevision,
     StaleRegistryGeneration,
     StaleRegistryRevision,

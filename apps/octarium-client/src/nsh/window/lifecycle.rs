@@ -168,6 +168,7 @@ impl ViewState {
             topology: signal(Tiling::default()),
             maximized_leaf: signal(None),
             placements: signal(Placements::default()),
+            browser_urls: signal(Default::default()),
             closed_tabs: signal(Vec::new()),
             naming: signal_with(None, SignalEquals::Never),
             naming_fields: rename::Fields::new(),

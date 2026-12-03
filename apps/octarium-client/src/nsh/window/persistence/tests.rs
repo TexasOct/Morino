@@ -14,90 +14,47 @@ pub(super) fn run(test: impl FnOnce(ViewState, SessionKey, SessionKey)) {
     owner.dispose();
 }
 
-/// The Git tabs currently placed in `leaf`, in tab order.
-fn git_tabs(
-    state: &ViewState,
-    leaf: octarium_ui_surface::dock::tiling::LeafId,
-) -> Vec<octarium_ui_git::view::git::tiled::GitTile> {
-    let workspace = state
-        .selected_workspace
-        .get_untracked()
-        .expect("fixture workspace");
-    state.placements.with_untracked(|placements| {
-        placements
-            .destinations
-            .get(&(workspace, leaf))
-            .map(|destinations| {
-                destinations
-                    .items
-                    .iter()
-                    .filter_map(|item| item.as_git().cloned())
-                    .collect()
-            })
-            .unwrap_or_default()
-    })
-}
-
 #[test]
-fn git_window_is_a_transient_tab_in_the_active_leaf() {
+fn git_tab_reuses_its_leaf_across_scope_changes_and_closes_immediately() {
     use octarium_ui_git::{reader::GitScope, view::git::tiled::GitTile};
 
     run(|state, session, _| {
         let workspace = session.workspace;
-        let original = state.dock_snapshot(&workspace);
-        let root = state.topology.with(|tree| tree.active());
-        let leaf = state.leaf_id();
-        let window = |request| GitTile {
-            scope: GitScope {
-                workspace: workspace.clone(),
-                request,
-                incarnation: 1,
-            },
-            target: None,
+        let graph = PaneItem::git_graph(workspace.clone());
+        let root = state.leaf_id();
+        let pane = Pane::new(&state);
+        let scope = |incarnation| GitScope {
+            workspace: workspace.clone(),
+            request: 1,
+            incarnation,
         };
-        assert!(state.open_tab(PaneItem::git(window(1))));
-        // No split: a Git window is a tab in the pane the reader was in.
-        assert_eq!(state.topology.with(|tree| tree.leaves()), vec![root]);
-        assert_eq!(git_tabs(&state, leaf), vec![window(1)]);
-        // Reopening the same window focuses it instead of duplicating the tab.
-        assert!(state.open_tab(PaneItem::git(window(1))));
-        assert_eq!(git_tabs(&state, leaf), vec![window(1)]);
-        // Git tabs are transient: the saved layout stays byte-identical.
-        assert_eq!(state.dock_snapshot(&workspace), original);
-        let pane = Pane::new(&state.for_leaf(leaf.0));
-        let item = pane
-            .selected()
-            .get_untracked()
-            .expect("the Git tab is selected");
-        pane.close(&item);
-        assert!(git_tabs(&state, leaf).is_empty());
-        assert_eq!(state.topology.with(|tree| tree.leaves()), vec![root]);
-    });
-}
-
-#[test]
-fn distinct_git_scopes_open_distinct_tabs_and_never_persist() {
-    use octarium_ui_git::{reader::GitScope, view::git::tiled::GitTile};
-
-    run(|state, session, _| {
-        let workspace = session.workspace;
-        let original = state.dock_snapshot(&workspace);
-        let leaf = state.leaf_id();
-        let window = |request| GitTile {
-            scope: GitScope {
-                workspace: workspace.clone(),
-                request,
-                incarnation: 1,
-            },
+        assert!(state.open_tab(PaneItem::git(GitTile {
+            scope: scope(1),
             target: None,
-        };
-        assert!(state.open_tab(PaneItem::git(window(1))));
-        assert!(state.open_tab(PaneItem::git(window(2))));
-        assert_eq!(git_tabs(&state, leaf), vec![window(1), window(2)]);
-        // Reopening the newest scope focuses it without adding a third tab.
-        assert!(state.open_tab(PaneItem::git(window(2))));
-        assert_eq!(git_tabs(&state, leaf), vec![window(1), window(2)]);
-        assert_eq!(state.dock_snapshot(&workspace), original);
+        })));
+        state.model.update(|model| model.git.scope = None);
+        assert_eq!(pane.selected().get_untracked(), Some(graph.clone()));
+        state.model.update(|model| model.git.scope = Some(scope(2)));
+        let tab = pane.selected().get_untracked().unwrap();
+        assert_eq!(
+            tab.as_git().unwrap().tile(&scope(2)).unwrap().scope,
+            scope(2)
+        );
+        assert!(state.open_tab(PaneItem::git(GitTile {
+            scope: scope(2),
+            target: None,
+        })));
+        assert_eq!(
+            pane.items()
+                .get_untracked()
+                .iter()
+                .filter(|item| item.as_git().is_some())
+                .count(),
+            1
+        );
+        pane.close(&graph);
+        assert!(!pane.items().get_untracked().contains(&graph));
+        assert_eq!(state.topology.with(|tree| tree.leaves()), vec![root]);
     });
 }
 

@@ -21,6 +21,16 @@ generated directory before a new build. macOS uses the executable reported by th
 current Cargo invocation, including when Cargo target-directory settings differ;
 it never substitutes an old `target/release` executable. Linux is unchanged.
 
+For a client-only OTA candidate, add `--client-only-from /path/to/Octarium.app`
+to `--formal-release`. Use the app from the actual previously shipped DMG.
+The packager verifies the predecessor and both Developer ID service executables,
+then copies the executables without re-signing them. It compares their hashes
+and modes after app signing and after mounting the final DMG, and records them
+in provenance. This option does not publish an OTA or establish compatibility: the
+release owner still verifies that the retained services have no app-relative
+dependencies that changed, their notices are included, and both clients work
+with the retained daemon.
+
 Formal order: sign contained Mach-O files then app with Hardened Runtime and secure
 timestamps; strict recursive signature and expected Developer ID/Team/bundle checks;
 assemble UDZO DMG; separately sign DMG with Developer ID Application and timestamp;

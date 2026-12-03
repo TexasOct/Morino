@@ -4,6 +4,8 @@ mod app;
 mod gpui;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod host;
+#[cfg(target_os = "macos")]
+mod install_exit;
 #[cfg(any(target_os = "macos", test))]
 mod launch;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -113,14 +115,21 @@ fn presentation_store() -> Result<PresentationStore, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn finish_preferences() {
+fn finish_preferences(for_install: bool) -> bool {
+    let mut saved = !for_install;
     *PREPARED_PRESENTATION
         .lock()
         .unwrap_or_else(|p| p.into_inner()) = None;
     if let Some(Ok(store)) = PRESENTATION.get() {
         use crate::persistence::client_store::FlushOutcome;
-        let result = store.flush(std::time::Duration::from_secs(2));
-        if !matches!(result, FlushOutcome::Durable { .. }) {
+        let timeout = std::time::Duration::from_secs(2);
+        let result = if for_install {
+            store.freeze_and_flush(timeout)
+        } else {
+            store.flush(timeout)
+        };
+        saved = matches!(result, FlushOutcome::Durable { .. });
+        if !saved {
             eprintln!("Workspace layout flush: {result:?}");
         }
     }
@@ -129,11 +138,14 @@ fn finish_preferences() {
             .lock()
             .unwrap_or_else(|p| p.into_inner()),
     );
+    saved &= !for_install || !pending.is_empty();
     for shutdown in pending {
         if let Err(error) = shutdown.wait() {
             eprintln!("{error}");
+            saved = false;
         }
     }
+    saved
 }
 
 #[cfg(target_os = "macos")]
@@ -142,6 +154,10 @@ pub fn run() -> std::process::ExitCode {
 
     use nsh_platform_macos as platform;
 
+    #[cfg(feature = "ota-preview")]
+    if let Some(code) = crate::updates::exit_probe::run_helper() {
+        return code;
+    }
     let (socket, registered) = match launch::parse(std::env::args_os().skip(1)) {
         Ok(launch::Launch::Help) => {
             println!("{}\n{}", launch::help(), launch::DAEMON_HELP);
@@ -164,6 +180,18 @@ pub fn run() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
+    let _desktop = match crate::updates::startup::enter() {
+        Ok(guard) => guard,
+        Err(error) => {
+            eprintln!("could not acquire desktop startup lock: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    #[cfg(feature = "ota-preview")]
+    if let Err(error) = install_exit::configure_preview(socket.is_some()) {
+        eprintln!("{error}");
+        return std::process::ExitCode::FAILURE;
+    }
     let logging = crate::logging::begin(
         if socket.is_some() || registered.is_some() {
             crate::logging::LaunchMode::Attach
@@ -195,8 +223,9 @@ pub fn run() -> std::process::ExitCode {
     )
     .report();
     app::desktop::tray::clear();
-    finish_preferences();
-    crate::logging::finish(logging, started.elapsed(), code)
+    let code = install_exit::finish(code);
+    let code = crate::logging::finish(logging, started.elapsed(), code);
+    install_exit::handoff(code)
 }
 
 /// Run the NSH app using the GPUI Fast host.

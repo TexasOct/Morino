@@ -114,8 +114,17 @@ pub fn heading(icon: &str, title: impl Fn() -> String + 'static) -> View {
         )
 }
 
+fn touch() -> bool {
+    matches!(
+        idiom(),
+        nsh_core::platform::Idiom::Phone | nsh_core::platform::Idiom::Pad
+    )
+}
+
 pub fn close_button() -> ButtonElement {
-    icon_button(ButtonTone::Ghost, ButtonSize::Dense, "close").size(px(dimension::DIALOG_CLOSE))
+    icon_button(ButtonTone::Ghost, ButtonSize::Dense, "close")
+        .size(px(dimension::DIALOG_CLOSE))
+        .style_when(touch, |s| s.size(px(dimension::MOBILE_TOUCH)))
 }
 
 pub fn actions() -> View {
@@ -129,6 +138,10 @@ pub fn actions() -> View {
 pub fn action(icon: &str, tone: DialogAction) -> ButtonElement {
     reactive_button(move || tone.into(), ButtonSize::Default)
         .h(px(dimension::DIALOG_ACTION))
+        .style_when(touch, |s| {
+            s.h(px(dimension::MOBILE_TOUCH))
+                .min_w(px(dimension::MOBILE_TOUCH))
+        })
         .px(px(space::MD))
         .modern_type(typography::TAB)
         .font_weight(weight::MEDIUM)
@@ -138,6 +151,10 @@ pub fn action(icon: &str, tone: DialogAction) -> ButtonElement {
 pub fn text_action(tone: impl Fn() -> DialogAction + Copy + 'static) -> ButtonElement {
     reactive_button(move || tone().into(), ButtonSize::Default)
         .h(px(dimension::DIALOG_ACTION))
+        .style_when(touch, |s| {
+            s.h(px(dimension::MOBILE_TOUCH))
+                .min_w(px(dimension::MOBILE_TOUCH))
+        })
         .px(px(space::MD))
         .modern_type(typography::TAB)
         .font_weight(weight::MEDIUM)

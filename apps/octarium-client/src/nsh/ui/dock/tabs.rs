@@ -537,6 +537,8 @@ fn add_menu(
     let session_scope = scope.clone();
     let create = state.clone();
     let terminal = pane.clone();
+    let browser = pane.clone();
+    let browser_scope = scope.clone();
     let mut menu = vec![
         menu::action("message-square", tr(copy, MessageId::ShellCreateSession))
             .disabled(state.creating_blocked().get_untracked())
@@ -551,6 +553,14 @@ fn add_menu(
             .on_select(move || {
                 if model.with_untracked(|m| scope.present(m)) {
                     terminal.open_terminal();
+                }
+            })
+            .into_element(),
+        menu::action("globe", tr(copy, MessageId::ShellOpenBrowser))
+            .disabled(browser_scope.workspace.is_none())
+            .on_select(move || {
+                if model.with_untracked(|m| browser_scope.present(m)) {
+                    browser.open_browser();
                 }
             })
             .into_element(),

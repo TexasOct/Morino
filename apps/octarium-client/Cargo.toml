@@ -12,18 +12,25 @@ version.workspace = true
 appkit  = []
 default = ["appkit"]
 gpui    = []
+ota-preview = []
 
 [[bin]]
 name = "octarium"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+ring = "0.17"
+semver = "1"
+url = "2"
 getrandom.workspace  = true
 libc.workspace       = true
 nsh-base.workspace   = true
 nsh-core.workspace   = true
 serde.workspace      = true
 serde_json.workspace = true
+tempfile.workspace   = true
 tokio.workspace      = true
 # sys-locale                        = { workspace = true, optional = true }
 
@@ -99,4 +106,3 @@ octarium-ui-message = { workspace = true, features = ["test-support"] }
 # Provider-free interaction probe: real engine queue/commit, no native runner.
 nsh-engine.workspace = true
 octarium-store       = { workspace = true, features = ["test-support"] }
-tempfile.workspace   = true

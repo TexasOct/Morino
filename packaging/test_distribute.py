@@ -2,6 +2,8 @@
 
 import json
 import platform
+import plistlib
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -342,6 +344,72 @@ class FormalReleaseTests(unittest.TestCase):
                 all(a[-1] == dmg for a in calls if a[:2] == ("xcrun", "stapler"))
             )
 
+    def predecessor(self, root):
+        app = root / "previous" / "Octarium.app"
+        bin_dir = app / "Contents/MacOS"
+        bin_dir.mkdir(parents=True)
+        with (app / "Contents/Info.plist").open("wb") as info:
+            plistlib.dump({"CFBundleExecutable": "octarium"}, info)
+        for name in distribute.BINARIES:
+            executable = bin_dir / name
+            executable.write_bytes(f"previous signed {name}".encode())
+            executable.chmod(0o755)
+        return app
+
+    def test_client_only_release_preserves_signed_service_executables(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stage, binary = self.fixture(root)
+            predecessor = self.predecessor(root)
+            bin_dir = predecessor / "Contents/MacOS"
+            calls = []
+            tools = self.fake_tools(calls)
+
+            def inspect_mounted_image(*args, **kwargs):
+                result = tools(*args, **kwargs)
+                if args[:2] == ("hdiutil", "attach"):
+                    for name in distribute.BINARIES[1:]:
+                        shipped = args[-2] / "Octarium.app/Contents/MacOS" / name
+                        self.assertEqual(shipped.read_bytes(), (bin_dir / name).read_bytes())
+                return result
+
+            with patch.object(distribute, "run", side_effect=inspect_mounted_image):
+                distribute.macos(
+                    stage, binary, binary, binary, self.config, client_only_from=predecessor
+                )
+            app_bin = stage / "Octarium.app/Contents/MacOS"
+            for name in distribute.BINARIES[1:]:
+                self.assertEqual((app_bin / name).read_bytes(), (bin_dir / name).read_bytes())
+                self.assertFalse(any(
+                    args[0] == "codesign" and "--sign" in args and args[-1] == app_bin / name
+                    for args in calls
+                ))
+            self.assertEqual((app_bin / "octarium").read_bytes(), binary.read_bytes())
+
+    def test_client_only_release_rejects_service_mode_change_in_final_dmg(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stage, binary = self.fixture(root)
+            predecessor = self.predecessor(root)
+            calls = []
+            tools = self.fake_tools(calls)
+
+            def alter_mounted_image(*args, **kwargs):
+                result = tools(*args, **kwargs)
+                if args[:2] == ("hdiutil", "attach"):
+                    companion = args[-2] / "Octarium.app/Contents/MacOS/octarium-supervisor"
+                    companion.chmod(0o700)
+                return result
+
+            with (
+                patch.object(distribute, "run", side_effect=alter_mounted_image),
+                self.assertRaisesRegex(RuntimeError, "Final DMG changed the retained service payload"),
+            ):
+                distribute.macos(
+                    stage, binary, None, None, self.config, client_only_from=predecessor
+                )
+            self.assertEqual(calls[-1][:2], ("hdiutil", "detach"))
+
     def test_failures_never_reach_later_release_gates(self):
         cases = [
             (lambda a: a[0] == "codesign" and "--sign" in a, "hdiutil"),
@@ -485,6 +553,20 @@ class FormalReleaseTests(unittest.TestCase):
             build = next(a for a in calls if a[:2] == ("cargo", "build"))
             self.assertIn("--no-default-features", build)
             self.assertIn(f"octarium-client/{host}", build)
+
+    def test_client_only_build_requests_no_service_packages(self):
+        with (
+            patch.object(distribute.platform, "system", return_value="Darwin"),
+            patch.object(distribute, "run", side_effect=self.fake_tools([])) as run,
+        ):
+            self.assertEqual(
+                distribute.build_binaries("gpui", client_only=True),
+                (Path(__file__).resolve(),),
+            )
+        command = run.call_args.args
+        self.assertIn("octarium-client", command)
+        self.assertNotIn("octarium-daemon", command)
+        self.assertNotIn("octarium-supervisor", command)
 
     def test_staple_retries_are_bounded(self):
         with tempfile.TemporaryDirectory() as temp:

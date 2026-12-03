@@ -32,8 +32,7 @@ pub trait TabKind {
         host: Option<Box<dyn std::any::Any>>,
     ) -> Option<Box<dyn Tab + 'a>>;
 
-    /// Whether the dock stores this tab in the saved layout. Transient windows
-    /// (a Git read pinned to one controller incarnation) answer `false`.
+    /// Whether the dock stores this tab in the saved layout.
     fn persisted(&self) -> bool {
         true
     }

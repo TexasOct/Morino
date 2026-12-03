@@ -928,6 +928,24 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
     assert_eq!(observing_b.service.as_ref().unwrap().backend, ws_b.backend);
     assert!(observing_b.link_health.is_some());
 
+    // A workspace lease on the development TCP listener is not authentication.
+    let lane = connection
+        .workspace_lane(&ws_b)
+        .expect("observed workspace lane");
+    let links = crate::async_runtime::block_on(async {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            lane.browser_links(octarium_wire::workspace::browser_links::BrowserLinksAction::List),
+        )
+        .await
+        .expect("workspace links reply")
+    });
+    assert!(matches!(
+        links,
+        Err(crate::ipc::remote::RemoteError::Operation(error))
+            if error.code == octarium_api::error::ErrorCode::Denied
+    ));
+
     use octarium_api::git::{GitCommitTarget, GitDiffContent, GitGraphQuery};
     use octarium_ui_git::reader::{GitAction, GitIntent, GitView};
     connection.set_git_demand(select_req, observing_b.service);

@@ -1,6 +1,220 @@
 use crate::nsh::window::persistence::*;
 
 #[test]
+fn git_tab_restores_from_disk_in_its_selected_split() {
+    use octarium_ui_git::{reader::GitScope, view::git::tiled::GitTile};
+
+    tests::run(|warm, session, _| {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = session.workspace;
+        let scope = |request| GitScope {
+            workspace: workspace.clone(),
+            request,
+            incarnation: 1,
+        };
+        let git = PaneItem::git(GitTile {
+            scope: scope(1),
+            target: None,
+        });
+        assert!(warm.open_tab(git.clone()));
+        let capture = warm.capture_tab_drag(git.clone()).unwrap();
+        let split = warm
+            .drop_tab_at(
+                &capture,
+                LeafId(0),
+                octarium_ui_surface::dock::tiling::Edge::Right,
+            )
+            .unwrap();
+        {
+            let store = ClientStore::open(dir.path()).unwrap();
+            ContentLayout::read(&store, &workspace)
+                .commit(
+                    &mut WorkspaceController::default(),
+                    &store,
+                    &warm.dock_snapshot(&workspace),
+                )
+                .unwrap();
+            assert!(matches!(
+                store.flush(Duration::from_secs(5)),
+                crate::persistence::client_store::FlushOutcome::Durable { .. }
+            ));
+        }
+        let cold = ViewState::fixture_unavailable();
+        cold.model.update(|m| {
+            m.status = Status::Observing;
+            m.connected = true;
+            m.selected = Some(workspace.clone());
+            m.request = 7;
+            m.git.scope = Some(scope(7));
+        });
+        let store = ClientStore::open(dir.path()).unwrap();
+        Retained::default()
+            .restore_observed(&cold, &store, &workspace, 7)
+            .unwrap();
+        assert_eq!(cold.topology.with_untracked(Tiling::active), split);
+        assert!(
+            Pane::new(&cold.for_leaf(split.0))
+                .selected()
+                .get_untracked()
+                .is_some_and(|item| item.kind() == "git")
+        );
+    });
+}
+
+#[test]
+fn git_tab_restores_only_in_its_saved_workspace_on_return() {
+    use octarium_ui_git::reader::GitScope;
+
+    tests::run(|state, session, _| {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ClientStore::open(dir.path()).unwrap();
+        let workspace = session.workspace;
+        let other = WorkspaceKey {
+            backend: workspace.backend.clone(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("other").unwrap(),
+        };
+        let mut retained = Retained::default();
+        let observe = |workspace: &WorkspaceKey, request| {
+            state.clear_leaf_selections();
+            state.model.update(|model| {
+                model.selected = Some(workspace.clone());
+                model.request = request;
+                model.git.scope = None;
+            });
+        };
+        observe(&workspace, 1);
+        retained
+            .restore_observed(&state, &store, &workspace, 1)
+            .unwrap();
+        let git = PaneItem::git_graph(workspace.clone());
+        assert!(state.open_tab(git.clone()));
+        retained.pending = Some((
+            retained.snapshot(&state, &workspace).unwrap(),
+            Instant::now(),
+        ));
+        retained.capture(&store).unwrap();
+
+        observe(&other, 2);
+        retained
+            .restore_observed(&state, &store, &other, 2)
+            .unwrap();
+        assert!(
+            Pane::new(&state)
+                .items()
+                .get_untracked()
+                .iter()
+                .all(|tab| tab.as_git().is_none())
+        );
+
+        observe(&workspace, 3);
+        retained
+            .restore_observed(&state, &store, &workspace, 3)
+            .unwrap();
+        let selected = Pane::new(&state).selected().get_untracked().unwrap();
+        assert_eq!(selected, git);
+        let scope = GitScope {
+            workspace,
+            request: 3,
+            incarnation: 2,
+        };
+        state
+            .model
+            .update(|model| model.git.scope = Some(scope.clone()));
+        assert_eq!(
+            selected.as_git().unwrap().tile(&scope).unwrap().scope,
+            scope
+        );
+    });
+}
+
+#[test]
+fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
+    use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
+    use octarium_ui_surface::dock::tiling::Edge;
+
+    tests::run(|warm, session, _| {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = session.workspace;
+        let id = BrowserTabId::new();
+        let browser = PaneItem::browser(id.clone());
+        let address = BrowserUrl::parse("https://example.com/docs").unwrap();
+        assert!(warm.open_tab(browser.clone()));
+        warm.browser_urls.update(|urls| {
+            urls.insert((workspace.clone(), id.clone()), address.clone());
+        });
+        let saved = warm.dock_snapshot(&workspace);
+        {
+            let store = ClientStore::open(dir.path()).unwrap();
+            ContentLayout::read(&store, &workspace)
+                .commit(&mut WorkspaceController::default(), &store, &saved)
+                .unwrap();
+            assert!(matches!(
+                store.flush(Duration::from_secs(5)),
+                crate::persistence::client_store::FlushOutcome::Durable { .. }
+            ));
+        }
+        let cold = ViewState::fixture_unavailable();
+        cold.model.update(|m| {
+            m.status = Status::Observing;
+            m.connected = true;
+            m.selected = Some(workspace.clone());
+            m.request = 7;
+        });
+        let store = ClientStore::open(dir.path()).unwrap();
+        Retained::default()
+            .restore_observed(&cold, &store, &workspace, 7)
+            .unwrap();
+        let capture = cold
+            .capture_tab_drag(browser.clone())
+            .expect("restored browser is draggable");
+        let target = cold.drop_tab_at(&capture, LeafId(0), Edge::Right).unwrap();
+        assert_eq!(
+            Pane::new(&cold.for_leaf(target.0))
+                .selected()
+                .get_untracked(),
+            Some(browser.clone())
+        );
+        assert_eq!(
+            cold.browser_urls
+                .with_untracked(|urls| urls.get(&(workspace.clone(), id.clone())).cloned()),
+            Some(address)
+        );
+        Pane::new(&cold.for_leaf(target.0)).close(&browser);
+        assert!(cold.capture_tab_drag(browser).is_none());
+        assert!(
+            !cold
+                .browser_urls
+                .with_untracked(|urls| urls.contains_key(&(workspace, id)))
+        );
+    });
+}
+
+#[test]
+fn closing_browser_only_pane_does_not_close_other_panes() {
+    use octarium_domain::workspace::BrowserTabId;
+    use octarium_ui_surface::dock::tiling::Edge;
+
+    tests::run(|state, a, _| {
+        let browser = PaneItem::browser(BrowserTabId::new());
+        assert!(state.open_tab(browser.clone()));
+        let drag = state.capture_tab_drag(browser.clone()).unwrap();
+        let right = state.drop_tab_at(&drag, LeafId(0), Edge::Right).unwrap();
+        Pane::new(&state.for_leaf(right.0)).close_leaf();
+        assert_eq!(
+            state.topology.with_untracked(Tiling::leaves),
+            vec![LeafId(0)]
+        );
+        assert!(
+            Pane::new(&state.for_leaf(0))
+                .items()
+                .get_untracked()
+                .contains(&PaneItem::session(a))
+        );
+        assert!(state.capture_tab_drag(browser).is_none());
+    });
+}
+
+#[test]
 fn startup_waits_for_saved_backends_live_registry_even_with_matching_ids() {
     use crate::runtime::snapshot::{DaemonEndpointSummary, DaemonRow, WorkspaceRow};
     use octarium_api::BackendId;

@@ -21,6 +21,16 @@ pub struct DeploymentLock {
 
 impl DeploymentLock {
     pub fn acquire(path: &Path) -> io::Result<Self> {
+        Self::acquire_with(path, libc::LOCK_EX)
+    }
+
+    /// Hold the same inode for a cooperating reader. An exclusive reservation
+    /// cannot succeed until all shared holders have closed their handles.
+    pub fn acquire_shared(path: &Path) -> io::Result<Self> {
+        Self::acquire_with(path, libc::LOCK_SH)
+    }
+
+    fn acquire_with(path: &Path, operation: libc::c_int) -> io::Result<Self> {
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -32,7 +42,7 @@ impl DeploymentLock {
         let metadata = file.metadata()?;
         validate_file(&metadata)?;
         // SAFETY: file owns a valid descriptor, with no borrowed pointers.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        if unsafe { libc::flock(file.as_raw_fd(), operation | libc::LOCK_NB) } != 0 {
             return Err(io::Error::last_os_error());
         }
         let named = fs::symlink_metadata(path)?;

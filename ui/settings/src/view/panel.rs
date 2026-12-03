@@ -107,6 +107,7 @@ pub struct SettingsPanel {
     /// Fixed-size resource-operation state: this view's own admission and last
     /// terminal result, plus the owner's current foreign operation.
     pub(super) syntax: Signal<SyntaxResourceState>,
+    pub(super) updates: Signal<super::updates::UpdateView>,
     worker: Option<Rc<Preferences>>,
 }
 impl SettingsPanel {
@@ -139,6 +140,7 @@ impl SettingsPanel {
             syntax_resource_error: signal(None),
             font_catalog: signal(Err(String::new())),
             actions: signal_with(None, SignalEquals::Never),
+            updates: signal_with(Default::default(), SignalEquals::Never),
             syntax: signal(SyntaxResourceState::default()),
             worker,
         };
@@ -613,6 +615,7 @@ impl SettingsPanel {
                 self.choose_syntax_theme(false, None);
                 self.choose_syntax_theme(true, None);
             }
+            Page::Updates => (),
             Page::Language => self.choose_locale(LocalePreference::System),
             Page::Shortcuts => self.choose_shortcuts(
                 octarium_domain::settings::shortcuts::Shortcut::EDITABLE

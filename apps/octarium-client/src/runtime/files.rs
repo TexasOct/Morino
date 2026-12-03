@@ -12,9 +12,14 @@ impl Connection {
     }
 
     pub(crate) fn workspace_files(&self, workspace: &WorkspaceKey) -> Option<crate::RemoteFiles> {
-        self.workspace_lanes
-            .try_live(workspace)
-            .map(|lane| lane.files())
+        self.workspace_lane(workspace).map(|lane| lane.files())
+    }
+
+    pub(crate) fn workspace_lane(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> Option<std::sync::Arc<crate::ipc::backend::RemoteWorkspace>> {
+        self.workspace_lanes.try_live(workspace)
     }
 
     pub(crate) async fn load_workspace_image(

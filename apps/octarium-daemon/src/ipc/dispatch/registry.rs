@@ -15,6 +15,52 @@ use crate::{
     ipc::outcome::{completed, failed},
 };
 
+pub(super) fn browser_links(
+    state: &DaemonState,
+    origin: u64,
+    request: &OperationRequest,
+) -> Outcome {
+    use octarium_wire::workspace::browser_links::{BrowserLinksAction, BrowserLinksRequest};
+
+    fn run(
+        state: &DaemonState,
+        origin: u64,
+        args: serde_json::Value,
+    ) -> Result<Vec<octarium_domain::workspace::SharedBrowserLink>, WireBackendError> {
+        let args: BrowserLinksRequest = serde_json::from_value(args)
+            .map_err(|_| WireBackendError::invalid("invalid workspace links request"))?;
+        let workspace = args.workspace.to_api()?;
+        let _admission = state.workspace_operation()?;
+        state.with_leased_workspace(origin, &workspace, |_| Ok(()))?;
+        let registry = state.member_registry();
+        let change = match args.action {
+            BrowserLinksAction::List => None,
+            BrowserLinksAction::Share {
+                id,
+                url,
+                expected_revision,
+            } => Some((id, expected_revision, Some(url.for_sharing()))),
+            BrowserLinksAction::Remove {
+                id,
+                expected_revision,
+            } => Some((id, Some(expected_revision), None)),
+        };
+        if let Some((id, revision, url)) = change {
+            registry
+                .change_browser_link(&workspace.workspace, id, revision, url)
+                .map_err(|error| WireBackendError::from(&error))?;
+        }
+        registry
+            .browser_links(&workspace.workspace)
+            .map_err(|error| WireBackendError::from(&error))
+    }
+
+    match run(state, origin, request.arguments.clone()) {
+        Ok(links) => completed(&links),
+        Err(error) => failed(error),
+    }
+}
+
 pub(super) fn register_project(state: &DaemonState, request: &OperationRequest) -> Outcome {
     let payload: WireRegisterProjectRequest =
         match serde_json::from_value(request.arguments.clone()) {

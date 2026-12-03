@@ -57,6 +57,9 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
     match request.name.as_str() {
         OPERATION_BACKEND_INFO => completed(&state.info()),
         OPERATION_BOOTSTRAP => completed(&state.bootstrap()),
+        octarium_wire::workspace::browser_links::OPERATION => {
+            registry::browser_links(state, origin, request)
+        }
         octarium_wire::workspace::provisioning::OPERATION_WORKSPACE_PROVISIONING => {
             crate::backend::provisioning::answer(state, request)
         }

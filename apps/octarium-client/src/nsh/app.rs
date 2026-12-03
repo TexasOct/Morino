@@ -19,6 +19,7 @@ pub(crate) mod desktop;
 mod feedback;
 mod preferences;
 mod surfaces;
+mod updates;
 
 #[cfg(test)]
 mod tests;
@@ -84,12 +85,13 @@ pub(super) fn app_view(
     octarium_ui_terminal::install_background_runtime(crate::async_runtime::runtime().clone());
     // The development host also mounts this root, without executable Root tokens.
     nsh_core::element::set_tokens(style::tokens());
+    let updates = updates::install();
     #[cfg(target_os = "macos")]
     let window = {
         // The invisible app root owns the one connection, even before there is a window.
         let local_ready = Arc::new(AtomicBool::new(false));
         let state = ViewState::new(local_ready.clone());
-        let (settings, copy, syntax) = preferences::install(&state, local_ready);
+        let (settings, copy, syntax) = preferences::install(&state, local_ready, &updates);
         let desktop = desktop::Desktop::install(&state, copy, quit_host);
         let material_host = match quit_host {
             desktop::QuitHost::Nsh => material::Host::AppKit,
@@ -104,6 +106,7 @@ pub(super) fn app_view(
                 syntax.clone(),
                 desktop.close_choice().into_element(),
                 material_host,
+                updates.clone(),
             )
         })
     };
@@ -112,7 +115,7 @@ pub(super) fn app_view(
         let local_ready = Arc::new(AtomicBool::new(false));
         let state = ViewState::new(local_ready.clone());
         install_window_close_guard(&state);
-        let (settings, copy, syntax) = preferences::install(&state, local_ready);
+        let (settings, copy, syntax) = preferences::install(&state, local_ready, &updates);
         mount_window(
             state,
             settings,
@@ -120,6 +123,7 @@ pub(super) fn app_view(
             syntax,
             view().into_element(),
             material::Host::Unsupported,
+            updates.clone(),
         )
     });
     window
@@ -132,7 +136,9 @@ fn mount_window(
     syntax: Option<octarium_ui_syntax::service::SyntaxService>,
     close_choice: AnyElement,
     material_host: material::Host,
+    updates: crate::updates::Updates,
 ) -> impl IntoElement {
+    provide_context(updates);
     let occlusion = octarium_ui_theme::occlusion::Occlusion::install();
     state.observe_tab_foreground();
     let pane = Pane::new(&state);
@@ -144,6 +150,7 @@ fn mount_window(
     ));
     bindings::install(&state, &layout, &settings, occlusion);
     let overlays = state.clone();
+    let browser_links = crate::nsh::ui::dock::body::browser::links::Links::install();
     surfaces::mount(state, layout, settings, copy, syntax, material_host)
         .child(crate::nsh::ui::dock::confirmation::close(
             overlays.clone(),
@@ -154,8 +161,10 @@ fn mount_window(
             copy,
         ))
         .child(crate::nsh::ui::shell::naming::file_mutation_dialogs(
-            overlays, copy,
+            overlays.clone(),
+            copy,
         ))
+        .child(browser_links.modal(overlays, copy))
         .child(notifications.host(copy))
         .child(close_choice)
 }

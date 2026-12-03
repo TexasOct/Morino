@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::{BACKEND_STATE_VERSION, BackendStateError, BackendStateV6, SessionBinding};
 use crate::persistence::MigrationError;
 
-pub const BACKEND_REGISTRY_SHARD_VERSION: u32 = 1;
+pub const BACKEND_REGISTRY_SHARD_VERSION: u32 = 2;
 pub const BACKEND_BINDINGS_SHARD_VERSION: u32 = 1;
 pub const BACKEND_NAMING_SHARD_VERSION: u32 = 1;
 
@@ -33,6 +33,8 @@ pub struct BackendRegistryShardV1 {
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     pub archived_projects: HashSet<ProjectId>,
     pub workspaces: HashMap<WorkspaceId, WorkspaceDefinition>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub browser_links: HashMap<WorkspaceId, Vec<octarium_domain::workspace::SharedBrowserLink>>,
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     pub archived_workspaces: HashSet<WorkspaceId>,
     #[serde(default, flatten, skip_serializing_if = "serde_json::Map::is_empty")]
@@ -99,6 +101,7 @@ pub fn shards_from_backend_state(state: &BackendStateV6) -> BackendStateShards {
             projects: state.projects.clone(),
             archived_projects: state.archived_projects.clone(),
             workspaces: state.workspaces.clone(),
+            browser_links: state.browser_links.clone(),
             archived_workspaces: state.archived_workspaces.clone(),
             extra: serde_json::Map::new(),
         },
@@ -137,7 +140,7 @@ pub fn backend_state_from_shards(
         bindings,
         naming,
     } = shards;
-    if registry.version != BACKEND_REGISTRY_SHARD_VERSION {
+    if !matches!(registry.version, 1 | BACKEND_REGISTRY_SHARD_VERSION) {
         return Err(MigrationError::BackendValidation(
             BackendStateError::UnsupportedVersion(registry.version),
         ));
@@ -176,6 +179,7 @@ pub fn backend_state_from_shards(
         projects: registry.projects,
         archived_projects: registry.archived_projects,
         workspaces: registry.workspaces,
+        browser_links: registry.browser_links,
         archived_workspaces: registry.archived_workspaces,
         workspace_naming: naming.workspace_naming,
         project_agents: bindings.project_agents,
@@ -194,20 +198,22 @@ pub fn backend_state_from_shards(
 }
 
 pub fn decode_registry_shard(bytes: &[u8]) -> Result<BackendRegistryShardV1, MigrationError> {
-    decode_versioned_shard(bytes, BACKEND_REGISTRY_SHARD_VERSION)
+    decode_versioned_shard(bytes, |version| {
+        matches!(version, 1 | BACKEND_REGISTRY_SHARD_VERSION)
+    })
 }
 
 pub fn decode_bindings_shard(bytes: &[u8]) -> Result<SessionBindingsShardV1, MigrationError> {
-    decode_versioned_shard(bytes, BACKEND_BINDINGS_SHARD_VERSION)
+    decode_versioned_shard(bytes, |version| version == BACKEND_BINDINGS_SHARD_VERSION)
 }
 
 pub fn decode_naming_shard(bytes: &[u8]) -> Result<WorkspaceNamingShardV1, MigrationError> {
-    decode_versioned_shard(bytes, BACKEND_NAMING_SHARD_VERSION)
+    decode_versioned_shard(bytes, |version| version == BACKEND_NAMING_SHARD_VERSION)
 }
 
 fn decode_versioned_shard<T: serde::de::DeserializeOwned>(
     bytes: &[u8],
-    expected_version: u32,
+    accepts_version: impl FnOnce(u32) -> bool,
 ) -> Result<T, MigrationError> {
     if bytes.len() > octarium_api::workspace::provisioning::MAX_BACKEND_REGISTRY_BYTES {
         return Err(MigrationError::Encoding(
@@ -221,7 +227,7 @@ fn decode_versioned_shard<T: serde::de::DeserializeOwned>(
         .and_then(serde_json::Value::as_u64)
         .and_then(|v| u32::try_from(v).ok())
         .ok_or_else(|| MigrationError::Encoding("invalid backend shard version".into()))?;
-    if version != expected_version {
+    if !accepts_version(version) {
         return Err(MigrationError::BackendValidation(
             BackendStateError::UnsupportedVersion(version),
         ));

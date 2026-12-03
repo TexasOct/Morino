@@ -22,6 +22,8 @@ mod preferences;
 // Test-only daemon owner; keeps spawned daemons from outliving a failing test.
 #[cfg(test)]
 pub(crate) mod test_daemon;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod updates;
 
 pub mod nsh;
 #[cfg(any(target_os = "macos", target_os = "ios"))]

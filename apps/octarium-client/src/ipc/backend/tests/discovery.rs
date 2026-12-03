@@ -6,6 +6,122 @@ use super::*;
 use crate::{LocalDaemon, RemoteWorkspace};
 
 struct Daemon(Option<LocalDaemon>);
+
+#[test]
+fn unix_daemon_browser_links_sync_and_survive_restart() {
+    use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
+    use octarium_wire::workspace::browser_links::BrowserLinksAction as Action;
+
+    let dir = tempfile::Builder::new()
+        .prefix("browser-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let project = root.join("project");
+    std::fs::create_dir(&project).unwrap();
+    let socket = root.join("d.sock");
+    let start = || {
+        Daemon(Some(
+            LocalDaemon::start_with_environment(
+                std::env::var_os("OCTARIUM_TEST_DAEMON")
+                    .expect("use scripts/test_client_daemon.py"),
+                &socket,
+                root.join("data"),
+                None,
+                "browser-links",
+                "test",
+                &[("HOME", root.to_str().unwrap())],
+            )
+            .unwrap(),
+        ))
+    };
+    let daemon = start();
+    let control = daemon.0.as_ref().unwrap().control();
+    control.register_project(&project, "Browser", None).unwrap();
+    let key = control
+        .register_workspace(WireWorkspaceDefinition {
+            id: "browser".into(),
+            project: WirePath::from_path(&project).unwrap(),
+            checkout: None,
+            name: "Browser".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    let open = |name: &str| {
+        RemoteWorkspace::open_key(
+            &socket,
+            key.clone(),
+            ClientIdentity {
+                name: name.into(),
+                version: "test".into(),
+            },
+        )
+        .unwrap()
+    };
+    let (a, b) = (open("browser-a"), open("browser-b"));
+    let call = |lane: &RemoteWorkspace, action| {
+        crate::async_runtime::block_on(async move {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(8),
+                lane.browser_links(action),
+            )
+            .await
+            .unwrap()
+        })
+    };
+    assert!(call(&b, Action::List).unwrap().is_empty());
+    let id = BrowserTabId::new();
+    let shared = call(
+        &a,
+        Action::Share {
+            id: id.clone(),
+            expected_revision: None,
+            url: BrowserUrl::parse("https://example.com/docs?token=private#draft").unwrap(),
+        },
+    )
+    .unwrap();
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].url.as_str(), "https://example.com/docs");
+    assert_eq!(call(&b, Action::List).unwrap(), shared);
+
+    let before = a.daemon_service_id().unwrap();
+    drop((a, b));
+    drop(daemon);
+    let _restarted = start();
+    let (a, b) = (open("browser-a-restarted"), open("browser-b-restarted"));
+    let after = a.daemon_service_id().unwrap();
+    assert_eq!(before.backend, after.backend);
+    assert_ne!(before.epoch, after.epoch);
+    assert_eq!(call(&b, Action::List).unwrap(), shared);
+
+    let revision = shared[0].revision;
+    assert!(
+        call(
+            &b,
+            Action::Remove {
+                id: id.clone(),
+                expected_revision: revision - 1
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(call(&a, Action::List).unwrap(), shared);
+    assert!(
+        call(
+            &b,
+            Action::Remove {
+                id,
+                expected_revision: revision
+            }
+        )
+        .unwrap()
+        .is_empty()
+    );
+    assert!(call(&a, Action::List).unwrap().is_empty());
+}
 impl Drop for Daemon {
     fn drop(&mut self) {
         if let Some(daemon) = self.0.take() {

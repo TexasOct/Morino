@@ -25,10 +25,11 @@ pub(super) enum Page {
     Syntax,
     Language,
     Shortcuts,
+    Updates,
 }
 impl Page {
     const INTERFACE: [Self; 3] = [Self::Appearance, Self::Fonts, Self::Syntax];
-    const PREFERENCES: [Self; 2] = [Self::Language, Self::Shortcuts];
+    const PREFERENCES: [Self; 3] = [Self::Language, Self::Shortcuts, Self::Updates];
     pub(super) fn caption(self) -> T {
         match self {
             Self::Appearance => T::SettingsAppearance,
@@ -36,6 +37,7 @@ impl Page {
             Self::Syntax => T::SettingsCodeHighlighting,
             Self::Language => T::LocaleAccessibility,
             Self::Shortcuts => T::SettingsShortcuts,
+            Self::Updates => T::SettingsUpdates,
         }
     }
 }
@@ -221,7 +223,7 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                     .w_full()
                     .justify_start()
                     .selected(move || {
-                        matches!(item, Page::Language | Page::Shortcuts)
+                        matches!(item, Page::Language | Page::Shortcuts | Page::Updates)
                             && document.active.get() == Section::first(item)
                     })
                     .selected_style(|s| {
@@ -249,6 +251,7 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                             Page::Syntax => "code",
                             Page::Language => "globe",
                             Page::Shortcuts => "keyboard",
+                            Page::Updates => "refresh-cw",
                         })
                         .w(px(14.0))
                         .h(px(14.0))
@@ -257,7 +260,8 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                     .child(text(move || copy.text(item.caption())).min_w(px(0.0))),
             );
         for section in sections(SOLID_ONLY).filter(|section| {
-            section.page() == item && !matches!(item, Page::Language | Page::Shortcuts)
+            section.page() == item
+                && !matches!(item, Page::Language | Page::Shortcuts | Page::Updates)
         }) {
             category = category.child(
                 style::settings_nav()
@@ -392,7 +396,7 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
                 .flex_1()
                 .min_w(px(0.0)),
         )
-        .child(
+        .child((page != Page::Updates).then(|| {
             labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "undo-2")
                 .min_h(px(26.0))
                 .text_color(style::color(ColorRole::Quiet))
@@ -415,8 +419,8 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
                 .child(
                     text(move || copy.text(T::SettingsResetGroup))
                         .modern_type(typography::SETTINGS_NOTE),
-                ),
-        )
+                )
+        }))
 }
 
 pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
@@ -529,6 +533,11 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                     &panel,
                     Section::Shortcuts,
                     super::shortcuts::category(panel.clone()),
+                ))
+                .child(anchor(
+                    &panel,
+                    Section::Updates,
+                    super::updates::category(panel.clone()),
                 ))
                 .child(
                     view()

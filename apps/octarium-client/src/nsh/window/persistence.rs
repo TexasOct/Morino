@@ -25,7 +25,7 @@ use super::{
     model::Model,
     pane::{
         item::PaneItem,
-        placement::{Placements, ResourceIdentity, ResourcePlacementId},
+        placement::{BrowserUrls, Placements, ResourceIdentity, ResourcePlacementId},
         projection::Pane,
     },
 };
@@ -154,6 +154,21 @@ impl Retained {
 }
 
 impl ViewState {
+    pub(super) fn checkpoint_layout(&self) {
+        let checkpoint = self.layout_checkpoint.borrow().clone();
+        if let Some(capture) = checkpoint
+            && let Err(error) = capture(false)
+        {
+            self.model.update(|model| model.error = Some(error));
+        }
+    }
+
+    #[cfg(all(target_os = "macos", feature = "ota-preview"))]
+    pub(in crate::nsh) fn checkpoint_for_install(&self) -> Result<(), String> {
+        let checkpoint = self.layout_checkpoint.borrow().clone();
+        checkpoint.ok_or("presentation store is unavailable")?(true)
+    }
+
     /// Selection is not a workspace grant. Stage only the resource-neutral
     /// split geometry; never invoke restore_dock (which can admit opens) here.
     pub(super) fn stage_workspace_frame(&self, workspace: &WorkspaceKey) {
@@ -189,21 +204,28 @@ impl ViewState {
         let checkpoint_state = self.clone();
         let checkpoint_retained = retained.clone();
         let checkpoint_local = store.clone();
-        *self.layout_checkpoint.borrow_mut() = Some(Rc::new(move || {
+        *self.layout_checkpoint.borrow_mut() = Some(Rc::new(move |for_install| {
             let mut retained = checkpoint_retained.borrow_mut();
-            if let Some(workspace) = retained.active.as_ref()
-                && checkpoint_state
-                    .model
-                    .with_untracked(|m| m.selected.as_ref() == Some(workspace))
-            {
-                let Some(layout) = retained.snapshot(&checkpoint_state, workspace) else {
-                    return;
+            let selected_matches = checkpoint_state
+                .model
+                .with_untracked(|model| model.selected == retained.active);
+            if !selected_matches {
+                return if for_install {
+                    Err("Workspace layout is still being restored".into())
+                } else {
+                    Ok(())
                 };
-                retained.pending = Some((layout, Instant::now()));
-                if let Err(error) = retained.capture(&checkpoint_local) {
-                    checkpoint_state.model.update(|m| m.error = Some(error));
+            }
+            if let Some(workspace) = retained.active.as_ref() {
+                if let Some(layout) = retained.snapshot(&checkpoint_state, workspace) {
+                    retained.pending = Some((layout, Instant::now()));
+                    return retained.capture(&checkpoint_local);
+                }
+                if for_install {
+                    return Err("Workspace layout is not ready to save".into());
                 }
             }
+            Ok(())
         }));
         let closing = retained.clone();
         let closing_local = store.clone();
@@ -219,6 +241,8 @@ impl ViewState {
                 retained.pending = Some((layout, Instant::now()));
             }
             if let Err(error) = retained.capture(&closing_local) {
+                #[cfg(target_os = "macos")]
+                crate::nsh::install_exit::record_checkpoint_failure();
                 eprintln!("Layout checkpoint failed: {error}");
             }
             final_state.layout_checkpoint.borrow_mut().take();
@@ -486,10 +510,12 @@ impl ViewState {
         placements
             .unopened_files
             .retain(|(key, _)| key != workspace);
+        let mut browser_urls = self.browser_urls.get_untracked();
+        browser_urls.retain(|(key, _), _| key != workspace);
         // Validate the complete payload set before allocating any runtime owner.
         fn validate(
             node: &LayoutNode,
-            seen: &mut Vec<WorkspacePanelPayload>,
+            seen: &mut std::collections::HashSet<octarium_domain::workspace::WorkspaceTabKey>,
         ) -> Result<(), String> {
             match node {
                 LayoutNode::Split { first, second, .. } => {
@@ -516,24 +542,26 @@ impl ViewState {
                                     .into(),
                             );
                         }
-                        if seen.iter().any(|p| p == &payload || matches!((p, &payload), (WorkspacePanelPayload::Terminal(a) | WorkspacePanelPayload::ManagedTerminal { id: a, .. }, WorkspacePanelPayload::Terminal(b) | WorkspacePanelPayload::ManagedTerminal { id: b, .. }) if a == b)) { return Err("duplicate saved desktop tab".into()); }
-                        seen.push(payload);
+                        if !seen.insert(payload.key()) {
+                            return Err("duplicate saved desktop tab".into());
+                        }
                     }
                 }
             }
             Ok(())
         }
-        validate(&layout.root, &mut Vec::new())?;
+        validate(&layout.root, &mut std::collections::HashSet::new())?;
         fn decode(
             state: &ViewState,
             workspace: &WorkspaceKey,
             node: &LayoutNode,
             placements: &mut Placements,
+            browser_urls: &mut BrowserUrls,
         ) -> Result<(), String> {
             match node {
                 LayoutNode::Split { first, second, .. } => {
-                    decode(state, workspace, first, placements)?;
-                    decode(state, workspace, second, placements)?;
+                    decode(state, workspace, first, placements, browser_urls)?;
+                    decode(state, workspace, second, placements, browser_urls)?;
                 }
                 LayoutNode::Leaf { id, tabs, selected } => {
                     let destination = placements
@@ -546,10 +574,18 @@ impl ViewState {
                         let PanelSnapshotInfo::Panel(value) = &tab.info else {
                             continue;
                         };
+                        let decoded = decode_panel_payload(value).map_err(|e| e.to_string())?;
+                        if let DecodedPanelPayload::Known(WorkspacePanelPayload::Browser {
+                            id,
+                            url: Some(url),
+                        }) = &decoded
+                        {
+                            browser_urls.insert((workspace.clone(), id.clone()), url.clone());
+                        }
                         let item = match super::kinds::persistence::decode(
                             state,
                             workspace,
-                            decode_panel_payload(value).map_err(|e| e.to_string())?,
+                            decoded,
                             &mut placements.unopened_files,
                         )? {
                             Some(item) => item,
@@ -580,7 +616,13 @@ impl ViewState {
             }
             Ok(())
         }
-        decode(self, workspace, &layout.root, &mut placements)?;
+        decode(
+            self,
+            workspace,
+            &layout.root,
+            &mut placements,
+            &mut browser_urls,
+        )?;
         let mut seen = Vec::new();
         for ((key, _), tabs) in &placements.destinations {
             if key != workspace {
@@ -605,7 +647,7 @@ impl ViewState {
                 return true;
             }
             let Some(item) = super::kinds::pane::item(&resource.identity) else {
-                // A dock-local window is never saved, so nothing on disk owns it.
+                // Dock-local placement is rebuilt from the decoded tabs below.
                 return false;
             };
             if let Some(((_, owner), _)) = destinations
@@ -618,6 +660,22 @@ impl ViewState {
                 false
             }
         });
+        for ((key, leaf), tabs) in &destinations {
+            if key == workspace {
+                for id in tabs.items.iter().filter_map(PaneItem::as_browser) {
+                    placements.resources.insert(
+                        ResourcePlacementId {
+                            workspace: workspace.clone(),
+                            identity: ResourceIdentity::Dock {
+                                kind: "browser",
+                                key: id.as_str().to_owned(),
+                            },
+                        },
+                        *leaf,
+                    );
+                }
+            }
+        }
         placements
             .canonical
             .retain(|_, resource| placements.resources.contains_key(resource));
@@ -634,6 +692,7 @@ impl ViewState {
         // Never recycle retired registry indices when restoring a smaller tree.
         tree.reserve_leaf_ids(self.leaves.with_untracked(Vec::len));
         batch(|| {
+            self.browser_urls.set(browser_urls);
             super::kinds::persistence::restore_closed_tabs(
                 self,
                 workspace,

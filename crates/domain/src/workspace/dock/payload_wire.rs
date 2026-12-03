@@ -31,6 +31,19 @@ pub enum KnownPanelPayloadWire {
         #[serde(default)]
         path: Value,
     },
+    #[serde(rename = "git")]
+    Git,
+    #[serde(rename = "browser")]
+    Browser {
+        #[serde(default)]
+        id: Value,
+        #[serde(
+            default,
+            deserialize_with = "present_value",
+            skip_serializing_if = "Option::is_none"
+        )]
+        url: Option<Value>,
+    },
     #[serde(rename = "terminal")]
     Terminal {
         #[serde(rename = "id", default)]

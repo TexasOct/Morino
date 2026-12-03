@@ -95,6 +95,51 @@ fn blocked_write_keeps_latest_layout_visible_and_older_ack_leaves_it_dirty() {
 }
 
 #[test]
+fn install_shutdown_freezes_admission_even_if_its_flush_times_out() {
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let store = ClientStore::start(Document::default(), move |doc| {
+        entered_tx.send(doc.revision).unwrap();
+        release_rx.recv_timeout(WAIT).unwrap();
+        Ok(())
+    })
+    .unwrap();
+    let other_writer = store.clone();
+    let a = workspace("local", "a");
+    let selector = Selector::layout(a.clone());
+    store
+        .submit(layout_patch(&a, &store.read(&selector), 410))
+        .unwrap();
+    entered_rx.recv_timeout(WAIT).unwrap();
+    let last = other_writer
+        .submit(layout_patch(&a, &store.read(&selector), 510))
+        .unwrap();
+
+    assert_eq!(
+        store.freeze_and_flush(Duration::ZERO),
+        FlushOutcome::TimedOut
+    );
+    let late = other_writer.submit(layout_patch(&a, &store.read(&selector), 610));
+    assert!(matches!(late, Err(error) if error.code == ErrorCode::Closed));
+    release_tx.send(()).unwrap();
+    assert_eq!(
+        entered_rx.recv_timeout(WAIT).unwrap(),
+        last.accepted_revision()
+    );
+    release_tx.send(()).unwrap();
+    assert_eq!(
+        store.freeze_and_flush(WAIT),
+        FlushOutcome::Durable {
+            through: last.accepted_revision()
+        }
+    );
+    assert_eq!(
+        store.read(&selector).value.layout.regions[2].preferred_extent,
+        510
+    );
+}
+
+#[test]
 fn failed_write_retries_latest_without_reapplying_a_patch() {
     let (tx, rx) = mpsc::channel();
     let mut attempt = 0;

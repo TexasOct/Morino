@@ -85,6 +85,7 @@ pub fn decode_backend_state(bytes: &[u8]) -> Result<BackendStateV4, MigrationErr
                 session_epochs: old.session_epochs,
                 projects: old.projects,
                 workspaces: old.workspaces,
+                browser_links: HashMap::new(),
                 archived_projects: Default::default(),
                 archived_workspaces: Default::default(),
                 workspace_naming: old.workspace_naming.unwrap_or_default(),
@@ -109,7 +110,7 @@ pub fn decode_backend_state(bytes: &[u8]) -> Result<BackendStateV4, MigrationErr
             state.version = BACKEND_STATE_VERSION;
             state
         }
-        6 => {
+        6 | 7 => {
             let mut state: BackendStateV4 =
                 serde_json::from_slice(bytes).map_err(encoding_error)?;
             state.version = BACKEND_STATE_VERSION;

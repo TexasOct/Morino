@@ -18,9 +18,10 @@ pub(in crate::view) enum Section {
     Resources,
     Language,
     Shortcuts,
+    Updates,
 }
 impl Section {
-    pub(in crate::view) const ALL: [Self; 12] = [
+    pub(in crate::view) const ALL: [Self; 13] = [
         Self::Theme,
         Self::Accent,
         Self::Material,
@@ -33,6 +34,7 @@ impl Section {
         Self::Resources,
         Self::Language,
         Self::Shortcuts,
+        Self::Updates,
     ];
     pub(in crate::view) fn id(self) -> &'static str {
         match self {
@@ -48,6 +50,7 @@ impl Section {
             Self::Resources => "settings-resources",
             Self::Language => "settings-language",
             Self::Shortcuts => "settings-shortcuts",
+            Self::Updates => "settings-updates",
         }
     }
     pub(in crate::view) fn page(self) -> Page {
@@ -57,6 +60,7 @@ impl Section {
             Self::SyntaxLight | Self::SyntaxDark | Self::Resources => Page::Syntax,
             Self::Language => Page::Language,
             Self::Shortcuts => Page::Shortcuts,
+            Self::Updates => Page::Updates,
         }
     }
     pub(in crate::view) fn caption(self) -> T {
@@ -73,6 +77,7 @@ impl Section {
             Self::Resources => T::SettingsSyntaxResources,
             Self::Language => T::LocaleAccessibility,
             Self::Shortcuts => T::SettingsShortcuts,
+            Self::Updates => T::SettingsUpdates,
         }
     }
     pub(in crate::view) fn first(page: Page) -> Self {
@@ -254,7 +259,7 @@ fn section_at(
     content: f32,
 ) -> Section {
     if content > height && offset + height >= content - 1.0 {
-        return Section::Shortcuts;
+        return Section::Updates;
     }
     Section::ALL
         .into_iter()
@@ -279,9 +284,6 @@ mod tests {
             let offset = anchors[expected.index()].unwrap();
             assert_eq!(section_at(&anchors, offset, 200.0, 1300.0), expected);
         }
-        assert_eq!(
-            section_at(&anchors, 900.0, 400.0, 1300.0),
-            Section::Shortcuts
-        );
+        assert_eq!(section_at(&anchors, 900.0, 400.0, 1300.0), Section::Updates);
     }
 }

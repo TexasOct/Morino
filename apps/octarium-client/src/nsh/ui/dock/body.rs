@@ -1,5 +1,7 @@
 //! The only place that wires a feature's tab body: registration, not a card
 //! branch. The Dock card asks the registry by kind id.
+pub(in crate::nsh) mod browser;
+
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
@@ -7,7 +9,12 @@ use nsh_core::prelude::*;
 use crate::nsh::window::{ViewState, kinds::TabCopy, pane::item::PaneItem, pane::projection::Pane};
 
 /// Build the Git window body for `item`, mounting its registered Dock page.
-pub(in crate::nsh) fn git(state: ViewState, item: PaneItem, copy: TabCopy) -> AnyElement {
+pub(in crate::nsh) fn git(
+    state: ViewState,
+    item: PaneItem,
+    copy: TabCopy,
+    _interactive: Memo<bool>,
+) -> AnyElement {
     use octarium_ui_git::view::git::{GIT_DOCK, GitDockProps, Submit, tiled::TileControls};
 
     if item.as_git().is_none() {
@@ -19,7 +26,12 @@ pub(in crate::nsh) fn git(state: ViewState, item: PaneItem, copy: TabCopy) -> An
     // selected tab's kind is unchanged, so a retarget publishes a new tab item
     // without rebuilding this body: the window identity must stay reactive.
     let selected = Pane::new(&state).selected();
-    let tile = computed(move || selected.get().and_then(|item| item.as_git().cloned()));
+    let model = state.model;
+    let tile = computed(move || {
+        let selected = selected.get()?;
+        let tab = selected.as_git()?;
+        model.with(|model| tab.tile(model.git.scope.as_ref()?))
+    });
     let connection = state.connection.clone();
     let submit: Submit = Rc::new(move |intent| {
         connection

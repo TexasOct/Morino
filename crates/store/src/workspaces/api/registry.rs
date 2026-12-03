@@ -14,9 +14,73 @@ use octarium_domain::{
 use octarium_sync::PoisonExt;
 
 use super::WorkspaceRegistryAdapter;
-use crate::persistence::BackendStateError;
+use crate::persistence::{BackendStateError, BackendStateV7};
+
+fn active_browser_workspace(
+    state: &BackendStateV7,
+    workspace: &WorkspaceId,
+) -> Result<(), BackendStateError> {
+    let definition = state
+        .workspaces
+        .get(workspace)
+        .filter(|_| !state.archived_workspaces.contains(workspace))
+        .ok_or(BackendStateError::MissingWorkspace)?;
+    state.require_active_project(&definition.project_id)
+}
 
 impl WorkspaceRegistryAdapter {
+    pub fn browser_links(
+        &self,
+        workspace: &WorkspaceId,
+    ) -> Result<Vec<octarium_domain::workspace::SharedBrowserLink>, BackendError> {
+        let state = self.committed_state()?;
+        active_browser_workspace(&state, workspace).map_err(super::backend_state_error)?;
+        Ok(state
+            .browser_links
+            .get(workspace)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    pub fn change_browser_link(
+        &self,
+        workspace: &WorkspaceId,
+        id: octarium_domain::workspace::BrowserTabId,
+        expected_revision: Option<u64>,
+        url: Option<octarium_domain::workspace::BrowserUrl>,
+    ) -> Result<(), BackendError> {
+        use octarium_domain::workspace::SharedBrowserLink;
+        self.mutate(|state| {
+            state.mutate(|candidate| {
+                active_browser_workspace(candidate, workspace)?;
+                let revision = candidate
+                    .revision
+                    .checked_add(1)
+                    .ok_or(BackendStateError::RevisionExhausted)?;
+                let links = candidate
+                    .browser_links
+                    .entry(workspace.clone())
+                    .or_default();
+                let position = links.iter().position(|link| link.id == id);
+                if position.map(|i| links[i].revision) != expected_revision {
+                    return Err(BackendStateError::StaleRegistryRevision);
+                }
+                match (position, url) {
+                    (Some(i), Some(url)) => links[i] = SharedBrowserLink { id, url, revision },
+                    (None, Some(url)) => links.push(SharedBrowserLink { id, url, revision }),
+                    (Some(i), None) => {
+                        links.remove(i);
+                    }
+                    (None, None) => return Err(BackendStateError::InvalidBrowserLinks),
+                }
+                if links.is_empty() {
+                    candidate.browser_links.remove(workspace);
+                }
+                Ok(())
+            })
+        })
+    }
+
     /// Register a project root. Workspaces arrive through `register_workspace`
     /// once the guided page's first prompt names one, so this writes no row a
     /// client did not ask for.

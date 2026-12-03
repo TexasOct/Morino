@@ -1,4 +1,5 @@
 //! Workspace identities, registration values, and restoration contracts.
+mod browser;
 mod desktop_layout;
 mod dock;
 mod identity;
@@ -7,17 +8,21 @@ mod registry;
 mod restore;
 mod terminal;
 
+pub use browser::{
+    BrowserTabId, BrowserUrl, MAX_SHARED_BROWSER_LINKS, MAX_SHARED_BROWSER_LINKS_TOTAL,
+    SharedBrowserLink,
+};
 pub use desktop_layout::{
     DesktopLayout, FocusTarget, LayoutAxis, LayoutFocus, LayoutNode, SessionTabLabel,
     SessionTabLabels, valid_session_tab_labels,
 };
 
 pub use dock::{
-    AGENT_PANEL_NAME, DecodedPanelPayload, FILE_PANEL_NAME, KnownPanelPayloadWire,
-    MAX_EXPANDED_PATHS, MAX_LAYOUT_DEPTH, MAX_LAYOUT_NODES, MAX_OPEN_TABS, MAX_PANEL_PAYLOAD_BYTES,
-    PanelPayloadError, PanelPayloadWire, SESSION_PANEL_NAME, SUBAGENTS_BROWSER_PANEL_NAME,
-    SUBAGENTS_PANEL_NAME, TERMINAL_PANEL_NAME, UnavailableResourceReason, WorkspacePanelPayload,
-    decode_panel_payload, encode_panel_payload,
+    AGENT_PANEL_NAME, BROWSER_PANEL_NAME, DecodedPanelPayload, FILE_PANEL_NAME,
+    KnownPanelPayloadWire, MAX_EXPANDED_PATHS, MAX_LAYOUT_DEPTH, MAX_LAYOUT_NODES, MAX_OPEN_TABS,
+    MAX_PANEL_PAYLOAD_BYTES, PanelPayloadError, PanelPayloadWire, SESSION_PANEL_NAME,
+    SUBAGENTS_BROWSER_PANEL_NAME, SUBAGENTS_PANEL_NAME, TERMINAL_PANEL_NAME,
+    UnavailableResourceReason, WorkspacePanelPayload, decode_panel_payload, encode_panel_payload,
 };
 pub use identity::{
     AgentIdentity, IdentityError, LegacyAgentIdentity, ProjectId, WorkspaceFileId, WorkspaceId,

@@ -581,6 +581,7 @@ fn backend_state_error(error: BackendStateError) -> BackendError {
         | BackendStateError::InvalidHostName
         | BackendStateError::InvalidProject
         | BackendStateError::InvalidWorkspace
+        | BackendStateError::InvalidBrowserLinks
         | BackendStateError::InvalidWorkspaceNaming
         | BackendStateError::InvalidGeneration
         | BackendStateError::UnsupportedVersion(_) => ErrorCode::InvalidInput,

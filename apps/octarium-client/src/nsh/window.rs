@@ -88,7 +88,7 @@ pub(crate) type LinkFeedback =
 
 type ShellCopy = ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>;
 type ReadingRenderer = Rc<dyn Fn(&octarium_i18n::message::UiText) -> String>;
-type LayoutCheckpoint = Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>>;
+type LayoutCheckpoint = Rc<std::cell::RefCell<Option<Rc<dyn Fn(bool) -> Result<(), String>>>>>;
 type RestoreObservedLayout = Rc<std::cell::RefCell<Option<Rc<dyn Fn(&ViewState)>>>>;
 
 /// Explicit shell destination. Backend model selection never changes this.
@@ -177,6 +177,7 @@ pub(crate) struct ViewState {
     /// no kind is named here.
     pub(crate) maximized_leaf: Signal<Option<LeafId>>,
     pub(crate) placements: Signal<Placements>,
+    pub(crate) browser_urls: Signal<self::pane::placement::BrowserUrls>,
     /// Default tab hydration never resurrects an explicitly closed logical tab.
     pub(in crate::nsh) closed_tabs: Signal<
         Vec<(

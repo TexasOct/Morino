@@ -28,6 +28,11 @@ fn payload(tab: &TabContent) -> Result<Payload, String> {
         TabContent::Workspace {
             target: Key::Terminal { terminal_id },
         } => Payload::Terminal(terminal_id.clone()),
+        TabContent::Git => Payload::Git,
+        TabContent::Browser { id, url } => Payload::Browser {
+            id: id.clone(),
+            url: url.clone(),
+        },
         TabContent::ManagedTerminal { id, restore } => Payload::ManagedTerminal {
             id: id.clone(),
             restore: restore.clone(),
@@ -131,6 +136,8 @@ impl Ids {
                         Ok(Tab {
                             id,
                             content: match p {
+                                Payload::Git => TabContent::Git,
+                                Payload::Browser { id, url } => TabContent::Browser { id, url },
                                 Payload::ManagedTerminal { id, restore } => {
                                     TabContent::ManagedTerminal { id, restore }
                                 }

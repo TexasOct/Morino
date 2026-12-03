@@ -20,6 +20,7 @@ crate; its graph excludes the backend execution crates.
 | `daemon/` | offline daemon registrations; worker-only connect flow |
 | `runtime/` | app runtime composition: acquisition, admission, observation intake, snapshot publication |
 | `preferences.rs` | client-owned preference bootstrap and document decoding |
+| `updates/` | signed application release checks, verified download, and macOS client-only update coordination; does not own daemon lifecycle |
 | `logging.rs` | client logging instance |
 | `nsh/` | NSH implementation: app, windows, pages, launch |
 | `async_runtime.rs` | the client's async executor seam |

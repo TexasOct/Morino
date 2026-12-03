@@ -1,9 +1,9 @@
 //! The Git dock tab: a Git window is a registered tab kind, not a leaf-owned
-//! overlay. The tab carries its own scope and target, so the Dock never has to
-//! know what a Git window contains.
+//! overlay. A graph tab belongs to a workspace and uses its current scope.
 use std::any::Any;
 
 use nsh_core::prelude::*;
+use octarium_api::WorkspaceKey;
 use octarium_ui_surface::window::tab::{Tab, TabKind};
 use octarium_ui_theme::style::{self, ColorRole, dimension};
 
@@ -12,15 +12,46 @@ use crate::reader::GitScope;
 
 pub const KIND: GitKind = GitKind;
 
-/// One Git window per scope: the merge key is the scope, not the commit it
-/// currently shows, so opening another commit retargets the tab.
-pub fn scope_key(scope: &GitScope) -> String {
-    format!(
-        "{}:{}:{}",
-        serde_json::to_string(&scope.workspace).expect("workspace identity is serializable"),
-        scope.request,
-        scope.incarnation
-    )
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum GitTab {
+    Graph(WorkspaceKey),
+    Detail(Box<GitTile>),
+}
+
+impl From<GitTile> for GitTab {
+    fn from(tile: GitTile) -> Self {
+        if tile.target.is_some() {
+            Self::Detail(Box::new(tile))
+        } else {
+            Self::Graph(tile.scope.workspace)
+        }
+    }
+}
+
+impl GitTab {
+    pub fn workspace(&self) -> &WorkspaceKey {
+        match self {
+            Self::Graph(workspace) => workspace,
+            Self::Detail(tile) => &tile.scope.workspace,
+        }
+    }
+
+    /// Rebind the graph to the live scope. Commit selections belong to the
+    /// scope that observed the commit and fall back to the graph on reconnect.
+    pub fn tile(&self, scope: &GitScope) -> Option<GitTile> {
+        if self.workspace() != &scope.workspace {
+            return None;
+        }
+        if let Self::Detail(tile) = self
+            && &tile.scope == scope
+        {
+            return Some((**tile).clone());
+        }
+        Some(GitTile {
+            scope: scope.clone(),
+            target: None,
+        })
+    }
 }
 
 pub struct GitKind;
@@ -33,15 +64,11 @@ impl TabKind for GitKind {
     fn tab<'a>(
         &self,
         identity: &'a dyn Any,
-        _host: Option<Box<dyn Any>>,
+        host: Option<Box<dyn Any>>,
     ) -> Option<Box<dyn Tab + 'a>> {
-        let window = identity.downcast_ref::<GitTile>()?;
-        Some(Box::new(GitTab(window)))
-    }
-
-    /// A Git read is transient: it is never saved or restored.
-    fn persisted(&self) -> bool {
-        false
+        let tab = identity.downcast_ref::<GitTab>()?;
+        let live = host.and_then(|host| host.downcast::<GitScope>().ok());
+        Some(Box::new(GitTabLabel { tab, live }))
     }
 
     /// A Git tab owns no backend job; closing settles immediately.
@@ -50,23 +77,29 @@ impl TabKind for GitKind {
     }
 
     fn merge_key(&self, identity: &dyn Any) -> Option<String> {
-        let window = identity.downcast_ref::<GitTile>()?;
-        Some(scope_key(&window.scope))
+        let tab = identity.downcast_ref::<GitTab>()?;
+        Some(serde_json::to_string(tab.workspace()).expect("workspace identity is serializable"))
     }
 }
 
-struct GitTab<'a>(&'a GitTile);
+struct GitTabLabel<'a> {
+    tab: &'a GitTab,
+    live: Option<Box<GitScope>>,
+}
 
-impl GitTab<'_> {
+impl GitTabLabel<'_> {
     fn label(&self) -> String {
-        match self.0.target.as_ref() {
-            Some(target) => format!("Git · {}", super::head::short_oid(&target.commit.oid)),
-            None => "Git".to_owned(),
+        if let GitTab::Detail(tile) = self.tab
+            && self.live.as_deref() == Some(&tile.scope)
+            && let Some(target) = &tile.target
+        {
+            return format!("Git · {}", super::head::short_oid(&target.commit.oid));
         }
+        "Git".to_owned()
     }
 }
 
-impl Tab for GitTab<'_> {
+impl Tab for GitTabLabel<'_> {
     fn title(&self) -> String {
         self.label()
     }

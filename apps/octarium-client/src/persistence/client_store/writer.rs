@@ -225,7 +225,7 @@ impl ClientStore {
     pub fn submit(&self, patch: Patch) -> Result<SaveTicket, BackendError> {
         let shared = &self.0.shared;
         let mut state = shared.state.lock_or_recover();
-        if state.closed {
+        if state.closing || state.closed {
             return Err(BackendError::new(
                 ErrorCode::Closed,
                 "presentation writer is closed",
@@ -268,9 +268,11 @@ impl ClientStore {
     pub fn retry(&self) -> SaveTicket {
         let shared = &self.0.shared;
         let mut state = shared.state.lock_or_recover();
-        state.receipts.failure = None;
-        shared.changed.notify_all();
-        shared.wake.notify_one();
+        if !state.closing && !state.closed {
+            state.receipts.failure = None;
+            shared.changed.notify_all();
+            shared.wake.notify_one();
+        }
         SaveTicket {
             revision: state.document.revision,
             shared: shared.clone(),
@@ -282,6 +284,20 @@ impl ClientStore {
     pub fn flush(&self, timeout: Duration) -> FlushOutcome {
         let shared = &self.0.shared;
         let target = shared.state.lock_or_recover().document.revision;
+        shared.wait(target, timeout)
+    }
+
+    /// Permanently stop admission on every handle, then wait for the last
+    /// accepted revision. A timeout does not reopen admission.
+    #[cfg(any(test, target_os = "macos"))]
+    pub fn freeze_and_flush(&self, timeout: Duration) -> FlushOutcome {
+        let shared = &self.0.shared;
+        let target = {
+            let mut state = shared.state.lock_or_recover();
+            state.closing = true;
+            state.document.revision
+        };
+        shared.wake.notify_one();
         shared.wait(target, timeout)
     }
 }

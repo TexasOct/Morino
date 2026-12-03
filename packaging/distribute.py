@@ -9,6 +9,7 @@ import platform
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import time
 import tomllib
@@ -237,7 +238,32 @@ def notarize(dmg, stage, profile):
     run("xcrun", "stapler", "validate", dmg)
 
 
-def macos(stage, binary, daemon, supervisor, release=None, host="gpui"):
+def service_payload(app, release):
+    """Verify and fingerprint the two signed services carried in a formal app."""
+    directories = (app, app / "Contents", app / "Contents/MacOS")
+    if any(not stat.S_ISDIR(path.lstat().st_mode) for path in directories):
+        raise RuntimeError("Expected real directories for the macOS service payload")
+    payload = {}
+    for name in BINARIES[1:]:
+        path = directories[-1] / name
+        mode = path.lstat().st_mode
+        if not stat.S_ISREG(mode) or not mode & 0o111:
+            raise RuntimeError(f"Expected a regular service executable: {path}")
+        verify_publisher(path, release)
+        payload[name] = {"sha256": sha(path), "mode": stat.S_IMODE(mode)}
+    return payload
+
+
+def macos(stage, binary, daemon, supervisor, release=None, host="gpui", *, client_only_from=None):
+    retained = None
+    if client_only_from is not None:
+        if not release or client_only_from.name != "Octarium.app":
+            raise RuntimeError("Client-only packaging requires a formal predecessor Octarium.app")
+        verify_layout(client_only_from)
+        retained = service_payload(client_only_from, release)
+        verify_publisher(client_only_from, release, release["OCTARIUM_BUNDLE_ID"])
+        daemon, supervisor = (client_only_from / "Contents/MacOS" / name for name in BINARIES[1:])
+
     app = stage / "Octarium.app"
     c = app / "Contents"
     (c / "MacOS").mkdir(parents=True)
@@ -270,7 +296,10 @@ def macos(stage, binary, daemon, supervisor, release=None, host="gpui"):
         else os.environ.get("OCTARIUM_SIGN_IDENTITY")
     )
     if identity:
+        retained_paths = {c / "MacOS" / name for name in retained or ()}
         for p in sorted(c.rglob("*"), key=lambda p: (-len(p.parts), str(p))):
+            if p in retained_paths:
+                continue
             if p.is_file() and not p.is_symlink() and "Mach-O" in run("file", "-b", p):
                 args = [
                     "codesign",
@@ -297,6 +326,8 @@ def macos(stage, binary, daemon, supervisor, release=None, host="gpui"):
     run("codesign", "--verify", "--deep", "--strict", app)
     if release:
         verify_publisher(app, release, release["OCTARIUM_BUNDLE_ID"])
+    if retained is not None and service_payload(app, release) != retained:
+        raise RuntimeError("Client-only signing changed the installed service payload")
     sums(app)
     image = stage / "dmg-root"
     image.mkdir()
@@ -338,6 +369,8 @@ def macos(stage, binary, daemon, supervisor, release=None, host="gpui"):
             contained_app = mount / app.name
             verify_layout(contained_app)
             verify_publisher(contained_app, release, release["OCTARIUM_BUNDLE_ID"])
+            if retained is not None and service_payload(contained_app, release) != retained:
+                raise RuntimeError("Final DMG changed the retained service payload")
             run("spctl", "--assess", "--type", "execute", "--verbose=2", contained_app)
         finally:
             run("hdiutil", "detach", mount)
@@ -479,18 +512,20 @@ def verify_layout(root):
     print(f"Octarium-only layout passed: {root}", flush=True)
 
 
-def build_binaries(host):
-    """Use Cargo artifact paths for all companions, including target-dir overrides.
+def build_binaries(host, *, client_only=False):
+    """Use Cargo artifact paths for selected binaries, including target-dir overrides.
 
     `host` picks the macOS NSH client host: `gpui` (GPUI Fast) or `appkit`.
     """
-    names = BINARIES
+    names = BINARIES[:1] if client_only else BINARIES
+    packages = ("octarium-client", *BINARIES[1:])[:len(names)]
     messages = run(
         "cargo", "build", "--profile", "dist", "--locked",
         *(["--no-default-features", "--features", f"octarium-client/{host}"]
           if platform.system() == "Darwin" else []),
-        "-p", "octarium-client", "-p", "octarium-daemon", "-p", "octarium-supervisor",
-        "--bin", names[0], "--bin", names[1], "--bin", names[2], "--message-format=json",
+        *(arg for package in packages for arg in ("-p", package)),
+        *(arg for name in names for arg in ("--bin", name)),
+        "--message-format=json",
         cwd=ROOT,
     )
     artifacts = {name: [] for name in names}
@@ -528,7 +563,13 @@ def main():
         action="store_true",
         help="Require macOS Developer ID, expected publisher and notarization",
     )
+    parser.add_argument(
+        "--client-only-from", type=Path, metavar="OCTARIUM.APP",
+        help="Preserve the exact signed service executables from this formal predecessor app",
+    )
     args = parser.parse_args()
+    if args.client_only_from and not args.formal_release:
+        parser.error("--client-only-from requires --formal-release")
     if args.formal_release and (
         args.verify or args.output_dir or platform.system() != "Darwin" or platform.machine() != "arm64"
     ):
@@ -547,7 +588,11 @@ def main():
     if stage.exists():
         parser.error(f"Output already exists: {stage}; use a fresh --output-dir")
     stage.mkdir(parents=True, exist_ok=False)
-    binary, daemon, supervisor = build_binaries(host)
+    if args.client_only_from:
+        (binary,) = build_binaries(host, client_only=True)
+        daemon = supervisor = None  # macos() takes both from the verified predecessor.
+    else:
+        binary, daemon, supervisor = build_binaries(host)
     provenance = {
         "source_commit": run("git", "rev-parse", "HEAD", cwd=ROOT),
         "source_dirty": bool(run("git", "status", "--porcelain", cwd=ROOT)),
@@ -559,7 +604,7 @@ def main():
     }
     collect_notices(stage, native)
     artifacts = (
-        macos(stage, binary, daemon, supervisor, release, host)
+        macos(stage, binary, daemon, supervisor, release, host, client_only_from=args.client_only_from)
         if native == "darwin-arm64"
         else linux(stage, binary, daemon, supervisor)
     )
@@ -578,6 +623,8 @@ def main():
                 "artifacts": {p.name: sha(p) for p in artifacts},
             }
         )
+    if args.client_only_from:
+        provenance["retained_service_payload"] = service_payload(stage / "Octarium.app", release)
     js(stage / "build-provenance.json", provenance)
     print("\n".join(str(p) for p in artifacts))
 

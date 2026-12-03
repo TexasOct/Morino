@@ -67,6 +67,10 @@ fn components(focus_gate: native::FocusGate) -> Components {
 }
 
 pub(super) fn run() -> ExitCode {
+    #[cfg(feature = "ota-preview")]
+    if let Some(code) = crate::updates::exit_probe::run_helper() {
+        return code;
+    }
     let (socket, registered) = match super::launch::parse(std::env::args_os().skip(1)) {
         Ok(super::launch::Launch::Help) => {
             println!("{}\n{}", super::launch::help(), super::launch::DAEMON_HELP);
@@ -91,6 +95,18 @@ pub(super) fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let _desktop = match crate::updates::startup::enter() {
+        Ok(guard) => guard,
+        Err(error) => {
+            eprintln!("could not acquire desktop startup lock: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    #[cfg(feature = "ota-preview")]
+    if let Err(error) = super::install_exit::configure_preview(socket.is_some()) {
+        eprintln!("{error}");
+        return ExitCode::FAILURE;
+    }
     let logging = crate::logging::begin(
         if socket.is_some() || registered.is_some() {
             crate::logging::LaunchMode::Attach
@@ -134,6 +150,7 @@ pub(super) fn run() -> ExitCode {
     quit::clear();
     super::app::desktop::tray::clear();
     native::lifecycle::report();
-    super::finish_preferences();
-    crate::logging::finish(logging, started.elapsed(), code)
+    let code = super::install_exit::finish(code);
+    let code = crate::logging::finish(logging, started.elapsed(), code);
+    super::install_exit::handoff(code)
 }

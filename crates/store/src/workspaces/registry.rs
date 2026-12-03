@@ -146,6 +146,8 @@ impl<T> OpenTabRegistry<T> {
             | WorkspaceTabKey::Session { .. }
             | WorkspaceTabKey::Subagents { .. }
             | WorkspaceTabKey::Agent { .. }
+            | WorkspaceTabKey::Git
+            | WorkspaceTabKey::Browser { .. }
             | WorkspaceTabKey::Terminal { .. } => Ok(key.clone()),
             WorkspaceTabKey::File { path } => self
                 .resolver

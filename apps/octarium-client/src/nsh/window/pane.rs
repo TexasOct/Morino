@@ -42,52 +42,6 @@ impl ViewState {
             .with(|q| q.requests.iter().any(|r| r.capture.leaf == self.leaf_id()))
     }
 
-    /// Drop tabs for which `keep` is false. Callers own the predicate; the
-    /// window only owns removal, selection fallback and the revision bump.
-    /// Predicates that drop backend-owned tabs must close them through `Pane`.
-    pub(crate) fn retain_tabs(&self, keep: impl Fn(&super::pane::item::PaneItem) -> bool) {
-        if self.navigation_blocked() {
-            return;
-        }
-        let Some(workspace) = self.selected_workspace.get_untracked() else {
-            return;
-        };
-        let mut next = self.placements.get_untracked();
-        let mut changed = false;
-        let keys = next.destinations.keys().cloned().collect::<Vec<_>>();
-        for key in keys {
-            if key.0 != workspace {
-                continue;
-            }
-            let Some(destinations) = next.destinations.get_mut(&key) else {
-                continue;
-            };
-            let before = destinations.items.len();
-            destinations.items.retain(&keep);
-            if destinations.items.len() == before {
-                continue;
-            }
-            changed = true;
-            let removed_selection = destinations
-                .selected
-                .as_ref()
-                .is_some_and(|selected| !destinations.items.contains(selected));
-            if removed_selection {
-                destinations.selected = destinations.items.last().cloned();
-                if destinations.selected.is_none() {
-                    self.for_leaf(key.1.0).primary_surface.set(true);
-                }
-            }
-            if removed_selection && self.maximized_leaf.get_untracked() == Some(key.1) {
-                self.maximized_leaf.set(None);
-            }
-        }
-        if changed {
-            self.placements.set(next);
-            self.selection_revision.update(|revision| *revision += 1);
-        }
-    }
-
     pub(crate) fn retained_leaf_ids(&self) -> Vec<LeafId> {
         self.leaves
             .with(|leaves| (0..leaves.len()).map(LeafId).collect())

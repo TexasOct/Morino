@@ -230,12 +230,6 @@ pub(in crate::nsh) fn workspace_tiles(
             connection.set_reading_demand(request, service, visible, inspector);
         });
     }
-    let git_lifecycle = state.clone();
-    effect(move || {
-        let current = model.with(|m| m.git.scope.clone());
-        git_lifecycle
-            .retain_tabs(|item| crate::nsh::ui::dock::git::keep_tab(item, current.as_ref()));
-    });
     let card_layout = layout.clone();
     let drag_root = element_ref();
     let mut dock = octarium_ui_surface::window::retained_page(move || {

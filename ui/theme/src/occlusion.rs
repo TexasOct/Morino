@@ -12,16 +12,21 @@ pub(crate) use menu_motion::select as animated_select;
 pub use popup::{ExitState, Popup, PopupExit};
 
 #[derive(Clone, Copy)]
-pub struct Occlusion(Signal<usize>, Signal<u64>);
+pub struct Occlusion(Signal<usize>, Signal<u64>, Signal<usize>);
 
 impl Occlusion {
     pub fn install() -> Self {
-        let owner = Self(signal(0), signal(0));
+        let owner = Self(signal(0), signal(0), signal(0));
         provide_context(owner);
         owner
     }
     pub fn blocked(self) -> bool {
         self.0.try_get().is_some_and(|count| count > 0)
+    }
+
+    /// A modal lease covers the window; focus-only leases such as toasts do not.
+    pub fn modal(self) -> bool {
+        self.2.try_get().is_some_and(|count| count > 0)
     }
 
     /// Changes whenever an overlay acquires input, even if it has since closed.
@@ -77,6 +82,15 @@ impl LeaseState {
                             owner.1.try_set(acquisition.wrapping_add(1));
                         }
                         owner.0.try_set(next);
+                        if self.full_window
+                            && let Some(count) = owner.2.try_get()
+                        {
+                            owner.2.try_set(if active {
+                                count + 1
+                            } else {
+                                count.saturating_sub(1)
+                            });
+                        }
                     });
                 }
             });

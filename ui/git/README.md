@@ -29,10 +29,9 @@ window and branch topology).
   they own no colour literals and no window custody.
 - A Git window is a registered dock tab (`tab::KIND`) whose body is a registered
   Dock page (`GIT_DOCK`). The window layer knows only the registered
-  capabilities: `persisted = false` (transient, never saved or restored),
-  `requires_backend = false` (closes immediately, no close job), and a merge
-  key equal to the scope (one window per scope; reopening another commit
-  retargets the tab). Branch identity keeps one tint across rails, chips,
+  capabilities: it saves the tab as a workspace Git graph and closes it
+  immediately. A workspace has one Git tab. Opening another commit retargets
+  that tab for the current scope. Branch identity keeps one tint across rails, chips,
   topology cards, tab and header.
 - File and folder art in the diff tree uses the shared theme icon set so the
   crate does not depend on the Files feature.

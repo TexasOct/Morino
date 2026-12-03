@@ -37,7 +37,7 @@ pub(crate) async fn serve(
     reader: UnixHalf,
     output: UnixHalf,
     cancel: Box<dyn Transport>,
-    (session, can_manage_host): (Session, bool),
+    (session, policy): (Session, crate::ipc::auth::AdmissionPolicy),
     state: Arc<DaemonState>,
     tasks: IpcTasks,
     mut stop: watch::Receiver<bool>,
@@ -52,7 +52,8 @@ pub(crate) async fn serve(
     let routing = Routing {
         origin,
         session,
-        can_manage_host,
+        can_manage_host: matches!(policy, crate::ipc::auth::AdmissionPolicy::LocalToken(_)),
+        authenticated: !matches!(policy, crate::ipc::auth::AdmissionPolicy::RemoteNoAuth),
         tasks: tasks.clone(),
         writer: writer.clone(),
     };
@@ -122,6 +123,7 @@ struct Routing {
     origin: Arc<Origin>,
     session: Session,
     can_manage_host: bool,
+    authenticated: bool,
     tasks: IpcTasks,
     writer: Writer,
 }
@@ -256,6 +258,18 @@ impl Routing {
             }
         };
         if let Some(request) = request.filter(|_| !immediate.is_closed()) {
+            if !self.authenticated
+                && request.name.as_str() == octarium_wire::workspace::browser_links::OPERATION
+            {
+                immediate.send_failed(
+                    request.id,
+                    WireBackendError::new(
+                        WireErrorCode::Denied,
+                        "workspace links require an authenticated connection",
+                    ),
+                );
+                return Ok(None);
+            }
             if !self.can_manage_host
                 && matches!(
                     request.name.as_str(),
@@ -467,7 +481,16 @@ pub(super) fn admit(
                         Outcome::unknown("the daemon operation panicked; its effects are unknown")
                     }
                 };
-                retain_outcome(&job_state, origin, &job_id, &outcome);
+                if request.name.as_str() == octarium_wire::workspace::browser_links::OPERATION {
+                    // Do not disclose Workspace links through replay after release.
+                    let unavailable = outcome::failed(WireBackendError::new(
+                        WireErrorCode::ResultNotRetained,
+                        "workspace links must be read again under a current lease",
+                    ));
+                    retain_outcome(&job_state, origin, &job_id, &unavailable);
+                } else {
+                    retain_outcome(&job_state, origin, &job_id, &outcome);
+                }
                 deliver(&job_writer, OperationResult::new(job_id, outcome));
             };
             if let Err(error) = tasks.business(state, job) {

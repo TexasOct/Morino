@@ -456,9 +456,7 @@ impl ViewState {
                         );
                     }
                     let connection = self.connection.as_ref().ok_or("Connection unavailable")?;
-                    if let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref() {
-                        checkpoint();
-                    }
+                    self.checkpoint_layout();
                     let mut selection = self.workspace_selection.get_untracked();
                     let request =
                         connection.select_provisioned(key.clone(), request, service, project)?;
@@ -586,10 +584,8 @@ impl ViewState {
     }
 
     pub(crate) fn checkpoint_archive_layout(&self, key: &octarium_api::WorkspaceKey) {
-        if self.selected_workspace.get_untracked().as_ref() == Some(key)
-            && let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref()
-        {
-            checkpoint();
+        if self.selected_workspace.get_untracked().as_ref() == Some(key) {
+            self.checkpoint_layout();
         }
     }
 
@@ -609,9 +605,7 @@ impl ViewState {
             return;
         }
         let started = std::time::Instant::now();
-        if let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref() {
-            checkpoint();
-        }
+        self.checkpoint_layout();
         let checkpoint_duration = started.elapsed();
         if let Some(connection) = &self.connection {
             let hints = self.placements.with_untracked(|placements| {

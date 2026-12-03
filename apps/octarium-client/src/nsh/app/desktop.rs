@@ -148,6 +148,14 @@ impl Desktop {
         *self.window.borrow_mut() = Some(window.clone());
         let this = self.clone();
         window.on_close_press(move |_| this.ask_close());
+        #[cfg(feature = "ota-preview")]
+        if crate::nsh::install_exit::take_preview_request() {
+            let desktop = self.clone();
+            spawn(async move {
+                nsh_core::element::next_frame().await;
+                desktop.request_install_exit();
+            });
+        }
     }
 
     fn update_tray(&self) -> Option<Vec<TrayEntry>> {
@@ -262,6 +270,44 @@ impl Desktop {
         if self.state.window_close.with_untracked(Option::is_some) {
             self.reveal_window();
         }
+    }
+
+    #[cfg(feature = "ota-preview")]
+    fn request_install_exit(&self) {
+        if self.quit.get_untracked() != Quit::Idle
+            || self.state.window_close.with_untracked(Option::is_some)
+        {
+            return;
+        }
+        self.quit_origin.set(self.presentation());
+        self.quit.set(Quit::Confirming);
+        let desktop = self.clone();
+        let cancelled = self.clone();
+        self.state.request_window_close(
+            WindowCloseKind::QuitApp,
+            Rc::new(move || desktop.finish_install_exit()),
+            Rc::new(move || cancelled.cancel_quit()),
+        );
+    }
+
+    #[cfg(feature = "ota-preview")]
+    fn finish_install_exit(&self) {
+        if let Err(error) = self.state.checkpoint_for_install() {
+            eprintln!("OTA client exit: {error}");
+            self.cancel_quit();
+            return;
+        }
+        self.quit.set(Quit::Finishing);
+        let desktop = self.clone();
+        spawn_quit_task(&self.app_owner, async move {
+            if !matches!(
+                run_on_main_thread(crate::nsh::install_exit::stop_native_loop).await,
+                Ok(true)
+            ) {
+                eprintln!("OTA client exit: native application loop could not stop");
+                desktop.cancel_quit();
+            }
+        });
     }
 
     fn request_quit_service(&self) {

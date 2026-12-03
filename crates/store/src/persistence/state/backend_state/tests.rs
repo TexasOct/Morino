@@ -59,6 +59,39 @@ fn fixture() -> (TempDir, BackendStateV2, WorkspaceId) {
 }
 
 #[test]
+fn browser_links_preserve_legacy_reads_and_survive_current_shard_round_trip() {
+    use octarium_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink};
+
+    let (_, mut state, workspace) = fixture();
+    let mut legacy = serde_json::to_value(&state).unwrap();
+    legacy["version"] = 7.into();
+    assert_eq!(
+        decode_backend_state(&serde_json::to_vec(&legacy).unwrap()).unwrap(),
+        state
+    );
+    let mut shards = shards_from_backend_state(&state);
+    shards.registry.version = 1;
+    shards.registry =
+        decode_registry_shard(&serde_json::to_vec(&shards.registry).unwrap()).unwrap();
+    assert_eq!(backend_state_from_shards(shards).unwrap(), state);
+
+    let link = SharedBrowserLink {
+        id: BrowserTabId::new(),
+        url: BrowserUrl::parse("https://example.com/guide").unwrap(),
+        revision: state.revision,
+    };
+    state
+        .browser_links
+        .insert(workspace.clone(), vec![link.clone()]);
+    let shards = shards_from_backend_state(&state);
+    assert_eq!(shards.registry.version, 2);
+    let mut loaded = backend_state_from_shards(shards).unwrap();
+    assert_eq!(loaded.browser_links[&workspace], vec![link]);
+    loaded.remove_workspace(&workspace).unwrap();
+    assert!(!loaded.browser_links.contains_key(&workspace));
+}
+
+#[test]
 fn v6_upgrade_and_session_title_round_trip() {
     let (_, state, _) = fixture();
     let mut legacy = serde_json::to_value(&state).unwrap();

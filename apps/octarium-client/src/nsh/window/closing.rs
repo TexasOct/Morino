@@ -276,9 +276,8 @@ impl ViewState {
                         tab_kinds::closer(resource.identity.kind())
                             .is_some_and(|closer| closer.checkpoint)
                     })
-                    && let Some(checkpoint) = self.layout_checkpoint.borrow().as_ref()
                 {
-                    checkpoint();
+                    self.checkpoint_layout();
                 }
                 return !resolved;
             };

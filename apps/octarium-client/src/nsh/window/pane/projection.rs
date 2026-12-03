@@ -194,6 +194,32 @@ impl Pane {
     pub(crate) fn open_terminal_binding(&self, request: u64) {
         self.open(PaneItem::terminal(request));
     }
+    pub(crate) fn open_browser(&self) {
+        self.open_browser_at(None);
+    }
+
+    pub(crate) fn open_browser_at(&self, url: Option<octarium_domain::workspace::BrowserUrl>) {
+        let Some(workspace) = self
+            .state
+            .selected_workspace
+            .get_untracked()
+            .filter(|key| self.state.is_current_workspace(key))
+        else {
+            return;
+        };
+        let id = octarium_domain::workspace::BrowserTabId::new();
+        if let Some(next) = self.plan_navigation(PaneItem::browser(id.clone())) {
+            batch(|| {
+                if let Some(url) = url {
+                    self.state.browser_urls.update(|urls| {
+                        urls.insert((workspace, id), url);
+                    });
+                }
+                self.publish_navigation(next);
+            });
+        }
+    }
+
     pub(crate) fn open_terminal(&self) {
         if self.state.navigation_blocked() || self.state.leaf_close_locked() {
             return;
@@ -481,7 +507,22 @@ impl Pane {
                     destinations.selected = destinations.items.last().cloned();
                 }
             }
+            if let Some(identity) = self
+                .state
+                .model
+                .with_untracked(|model| kinds::pane::identity(&self.state, model, item))
+            {
+                placements.resources.remove(&ResourcePlacementId {
+                    workspace: workspace.clone(),
+                    identity,
+                });
+            }
         });
+        if let Some(id) = item.as_browser() {
+            self.state.browser_urls.update(|urls| {
+                urls.remove(&(workspace.clone(), id.clone()));
+            });
+        }
         let empty = self.state.placements.with_untracked(|placements| {
             placements
                 .destinations
@@ -882,6 +923,31 @@ impl Pane {
         self.state.closes.set(queue);
         if !capture.whole_leaf {
             self.state.collapse_empty_panes();
+        }
+        if capture.whole_leaf
+            && let Some(workspace) = capture.workspace.as_ref()
+        {
+            let key = (workspace.clone(), capture.leaf);
+            let ids = self.state.placements.with_untracked(|p| {
+                p.destinations
+                    .get(&key)
+                    .into_iter()
+                    .flat_map(|tabs| &tabs.items)
+                    .filter_map(|item| item.as_browser().cloned())
+                    .collect::<Vec<_>>()
+            });
+            self.state.browser_urls.update(|urls| {
+                for id in ids {
+                    urls.remove(&(workspace.clone(), id));
+                }
+            });
+            self.state.placements.update(|p| {
+                p.resources.retain(|resource, leaf| {
+                    *leaf != capture.leaf
+                        || &resource.workspace != workspace
+                        || !matches!(resource.identity, ResourceIdentity::Dock { .. })
+                });
+            });
         }
         if capture.whole_leaf
             && !self.state.placements.with_untracked(|p| {

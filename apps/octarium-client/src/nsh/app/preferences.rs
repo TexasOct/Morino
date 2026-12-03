@@ -40,6 +40,7 @@ fn preferred_languages() -> Vec<String> {
 pub(super) fn install(
     state: &ViewState,
     local_ready: Arc<AtomicBool>,
+    updates: &crate::updates::Updates,
 ) -> (SettingsPanel, Locale, Option<SyntaxService>) {
     // Settings owns selection and scheduling; the client only says how the one
     // preference store is reached.
@@ -73,6 +74,7 @@ pub(super) fn install(
         });
     }
     let settings = SettingsPanel::new(preferences);
+    super::updates::attach(&settings, updates);
     // iOS style preview: `OCTARIUM_IOS_PREVIEW_SETTINGS=1` opens Settings on
     // launch, so a screenshot shows the preference pages without a gesture.
     #[cfg(target_os = "ios")]

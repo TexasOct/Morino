@@ -201,10 +201,14 @@ fn Fixture() -> impl IntoElement {
 #[derive(Clone, PartialEq, Props)]
 struct FooterActionsFixtureProps {
     chinese: bool,
+    update: bool,
 }
 
 #[component]
 fn FooterActionsFixture(props: FooterActionsFixtureProps) -> impl IntoElement {
+    if props.update {
+        provide_context(crate::updates::Updates::fixture_available());
+    }
     let locale = if props.chinese {
         SupportedLocale::ZhCn
     } else {
@@ -238,7 +242,10 @@ fn footer_actions_stay_aligned_and_settings_keeps_keyboard_feedback() {
         (240.0, true, Appearance::Dark, "归档", "设置"),
         (300.0, false, Appearance::Light, "Archives", "Settings"),
     ] {
-        let root = Root::new::<FooterActionsFixture>(move || FooterActionsFixtureProps { chinese });
+        let root = Root::new::<FooterActionsFixture>(move || FooterActionsFixtureProps {
+            chinese,
+            update: !chinese,
+        });
         let mut ui = MenuHarness::without_motion(&root, width, 500.0);
         ui.core.set_appearance(appearance);
         ui.settle();
@@ -261,6 +268,13 @@ fn footer_actions_stay_aligned_and_settings_keeps_keyboard_feedback() {
         assert_eq!(a.frame.size, b.frame.size);
         assert_eq!(a.frame.size.height, px(dimension::SIDEBAR_FOOTER_BUTTON));
         assert_eq!(a.page.y, b.page.y);
+        if !chinese {
+            let update = ui.core.measure(ui.labels["Open Download Page"]).unwrap();
+            assert!(update.page.y + update.frame.size.height <= a.page.y);
+            assert!(ui.texts.values().any(|text| text.contains("0.2.0")));
+        } else {
+            assert!(!ui.texts.values().any(|text| text.contains("0.2.0")));
+        }
         assert!(a.page.x + a.frame.size.width < b.page.x);
         assert!(b.page.x + b.frame.size.width <= px(width));
         let rest = ui.styles[&settings].clone();

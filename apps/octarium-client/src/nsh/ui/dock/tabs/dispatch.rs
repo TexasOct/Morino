@@ -28,11 +28,18 @@ pub(super) fn tab<'a>(
     cx: &Context<'_>,
     status: Option<Memo<StatusLight>>,
 ) -> Option<Box<dyn Tab + 'a>> {
-    // A Git tab carries its whole window identity; no host facts are needed.
     if item.as_git().is_some() {
-        return crate::nsh::window::kinds::tab(item.kind(), item.identity(), None);
+        let host = cx
+            .model
+            .git
+            .scope
+            .clone()
+            .map(|scope| Box::new(scope) as Box<dyn std::any::Any>);
+        return crate::nsh::window::kinds::tab(item.kind(), item.identity(), host);
     }
-    let host: Box<dyn std::any::Any> = if let Some(key) = item.as_session() {
+    let host: Box<dyn std::any::Any> = if item.as_browser().is_some() {
+        Box::new(cx.copy)
+    } else if let Some(key) = item.as_session() {
         let cached = cx
             .saved_session_labels
             .filter(|(workspace, _)| workspace == &key.workspace)

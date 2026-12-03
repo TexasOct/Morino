@@ -45,6 +45,11 @@ pub(crate) struct Placements {
     pub(crate) resources: HashMap<ResourcePlacementId, LeafId>,
     pub(crate) canonical: HashMap<&'static str, ResourcePlacementId>,
 }
+pub(crate) type BrowserUrls = HashMap<
+    (WorkspaceKey, octarium_domain::workspace::BrowserTabId),
+    octarium_domain::workspace::BrowserUrl,
+>;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ResourcePlacementId {
     pub(crate) workspace: WorkspaceKey,

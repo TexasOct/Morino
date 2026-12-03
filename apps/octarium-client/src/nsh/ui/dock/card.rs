@@ -47,6 +47,8 @@ pub(in crate::nsh::ui) fn pane_card(
         })
     });
     let body_state = state.clone();
+    let body_layout = layout.clone();
+    let body_interactive = computed(move || interactive.get() && !body_layout.focus_overlay_open());
     view()
         .focusable(move || interactive.get())
         .style_when(move || !chrome.get(), |s| s.hidden())
@@ -116,15 +118,24 @@ pub(in crate::nsh::ui) fn pane_card(
                     copy,
                 ))),
         )
-        .child(when(
-            move || has_body.get(),
-            move || {
-                let item = selected_item
-                    .get_untracked()
-                    .expect("a selected tab with a registered body");
+        .child(each(
+            {
+                let workspace = body_state.selected_workspace;
+                move || {
+                    workspace
+                        .get()
+                        .zip(selected_item.get())
+                        .filter(|(_, item)| crate::nsh::window::kinds::body(item.kind()).is_some())
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                }
+            },
+            |(workspace, item)| (workspace.clone(), item.kind(), item.as_browser().cloned()),
+            move |row, _| {
+                let (_, item) = row.get_untracked();
                 let body = crate::nsh::window::kinds::body(item.kind())
                     .expect("the registered body for this kind");
-                body(body_state.clone(), item, copy)
+                body(body_state.clone(), item, copy, body_interactive)
             },
         ))
         .child({

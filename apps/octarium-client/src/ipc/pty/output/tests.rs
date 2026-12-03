@@ -6,7 +6,11 @@ use std::{os::unix::fs::PermissionsExt, path::PathBuf, thread, time::Instant};
 
 use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_protocol::ClientIdentity;
-use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
+use octarium_wire::{
+    catalog::WireWorkspaceDefinition,
+    ids::WirePath,
+    pty::{OPERATION_PTY_OUTPUT_ATTACH, WirePtyOutputGrant},
+};
 
 use super::super::PtySize;
 use crate::{LocalDaemon, RemoteWorkspace};

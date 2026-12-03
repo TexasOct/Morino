@@ -2,11 +2,13 @@
 //! status and agent-snapshot conversion. Stream and agent validation stay in
 //! `RemotePty::read`; every call blocks and runs on the terminal observer or
 //! launch executor.
+use octarium_client_ipc::pty::Control;
 use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_ui_terminal::{
     pty::{Pty, PtyOpen, PtyRead, PtyStatus as Status},
     runtime::{TerminalSize, TerminalStartError},
 };
+use octarium_wire::pty::WirePtyTarget;
 
 use super::{PtyOpener, PtySize, PtyStatus, RemotePty};
 
@@ -154,19 +156,18 @@ impl Pty for RemotePty {
     fn resize_async(&mut self, size: TerminalSize) -> octarium_ui_terminal::pty::ControlResult<'_> {
         Box::pin(async move {
             self.scope.check()?;
-            let args = serde_json::to_value(super::WirePtyResize {
-                target: self.target.clone(),
-                size: wire_size(size),
-            })
-            .map_err(|e| e.to_string())?;
-            pty_command(self.client.clone(), super::OPERATION_PTY_RESIZE, args).await
+            pty_command(
+                self.client.clone(),
+                self.target.clone(),
+                Control::Resize(wire_size(size)),
+            )
+            .await
         })
     }
     fn close_async(&mut self) -> octarium_ui_terminal::pty::ControlResult<'_> {
         Box::pin(async move {
             self.scope.check()?;
-            let args = serde_json::to_value(&self.target).map_err(|e| e.to_string())?;
-            pty_command(self.client.clone(), super::OPERATION_PTY_CLOSE, args).await
+            pty_command(self.client.clone(), self.target.clone(), Control::Close).await
         })
     }
 }
@@ -174,20 +175,18 @@ impl Pty for RemotePty {
 // Only the bounded send runs in the blocking pool, never the wait for a reply.
 async fn pty_command(
     client: std::sync::Arc<super::RemoteClient>,
-    operation: &'static str,
-    args: serde_json::Value,
+    target: WirePtyTarget,
+    control: Control,
 ) -> Result<(), String> {
     let sender = client.clone();
-    let receipt = crate::async_runtime::spawn_blocking(move || {
-        let id = sender.reserve_request()?;
-        sender.start_call_at(id.sequence, operation, args, None)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())?;
-    std::future::poll_fn(move |cx| receipt.poll_result(&client, cx))
+    let receipt =
+        crate::async_runtime::spawn_blocking(move || control.start(&sender.requests, target))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| super::super::RemoteError::from(error).to_string())?;
+    std::future::poll_fn(move |cx| receipt.poll_result(&client.requests, cx))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|error| super::super::RemoteError::from(error).to_string())
 }
 fn convert(output: super::PtyOutput) -> Result<PtyRead, String> {
     let agent = output

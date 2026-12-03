@@ -11,13 +11,10 @@ use octarium_sync::PoisonExt;
 use octarium_transport::Transport;
 use tokio::sync::Notify;
 
-use octarium_client_ipc::UnixHalf;
+use octarium_client_ipc::{UnixHalf, pty};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
-    pty::{
-        OPERATION_PTY_OUTPUT_ATTACH, WirePtyOutputAttach, WirePtyOutputGrant,
-        WirePtyOutputMetadata, WirePtyStatus,
-    },
+    pty::{WirePtyOutputAttach, WirePtyOutputMetadata, WirePtyStatus},
     schema_is_supported,
 };
 
@@ -159,14 +156,8 @@ impl OutputStream {
             attach_seq: *seq,
             ..request
         };
-        let grant: WirePtyOutputGrant = client
-            .call(
-                OPERATION_PTY_OUTPUT_ATTACH,
-                serde_json::to_value(request).map_err(|_| {
-                    BackendError::new(ErrorCode::InvalidInput, "invalid PTY attach")
-                })?,
-            )
-            .map_err(super::super::backend::remote_failed)?;
+        let grant = pty::attach_output(&client.requests, request)
+            .map_err(|error| super::super::backend::remote_failed(error.into()))?;
         drop(seq);
         if !schema_is_supported(grant.schema) {
             return Err(BackendError::new(

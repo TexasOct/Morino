@@ -3,17 +3,15 @@
 use std::sync::Arc;
 
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
+use octarium_client_ipc::pty;
 pub use octarium_wire::pty::{
     WirePtyOutput as PtyOutput, WirePtySize as PtySize, WirePtyStatus as PtyStatus,
 };
 use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
-    ids::{WireServiceId, WireTerminalAgentSnapshot, WireWorkspaceKey},
+    ids::{WireServiceId, WireTerminalAgentSnapshot},
     pty::{
-        OPERATION_PTY_CLOSE, OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING, OPERATION_PTY_OPEN,
-        OPERATION_PTY_READ, OPERATION_PTY_RESIZE, PTY_REPLAY_PRELUDE_BYTES, WirePtyAgent,
-        WirePtyAgentKind, WirePtyLookup, WirePtyMapping, WirePtyOpen, WirePtyOutputAttach,
-        WirePtyRead, WirePtyResize, WirePtyTarget,
+        PTY_REPLAY_PRELUDE_BYTES, WirePtyAgent, WirePtyAgentKind, WirePtyMapping,
+        WirePtyOutputAttach, WirePtyTarget,
     },
 };
 
@@ -131,18 +129,13 @@ impl PtyOpener {
         self.scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
-        self.client
-            .call(
-                OPERATION_PTY_LOOKUP,
-                serde_json::to_value(WirePtyLookup {
-                    schema: WIRE_SCHEMA_VERSION,
-                    workspace: WireWorkspaceKey::from(&self.workspace),
-                    terminal: terminal.as_str().to_owned(),
-                    agent,
-                })
-                .map_err(encode)?,
-            )
-            .map_err(remote_failed)
+        pty::lookup(
+            &self.client.requests,
+            &self.workspace,
+            terminal.as_str(),
+            agent,
+        )
+        .map_err(|error| remote_failed(error.into()))
     }
 
     fn attach_mapping(&self, mapping: WirePtyMapping) -> Result<RemotePty, BackendError> {
@@ -187,19 +180,8 @@ impl RemotePty {
         scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
-        let mapping: WirePtyMapping = client
-            .call(
-                OPERATION_PTY_OPEN,
-                serde_json::to_value(WirePtyOpen {
-                    schema: WIRE_SCHEMA_VERSION,
-                    workspace: WireWorkspaceKey::from(&workspace),
-                    size,
-                    terminal,
-                    agent,
-                })
-                .map_err(encode)?,
-            )
-            .map_err(remote_failed)?;
+        let mapping = pty::open(&client.requests, &workspace, size, terminal, agent)
+            .map_err(|error| remote_failed(error.into()))?;
         Self::from_mapping(client, workspace, service, scope, mapping)
     }
     pub(crate) fn attach(
@@ -212,17 +194,8 @@ impl RemotePty {
         scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
-        let target = WirePtyTarget {
-            schema: WIRE_SCHEMA_VERSION,
-            workspace: WireWorkspaceKey::from(&workspace),
-            terminal,
-        };
-        let mapping: WirePtyMapping = client
-            .call(
-                OPERATION_PTY_MAPPING,
-                serde_json::to_value(target).map_err(encode)?,
-            )
-            .map_err(remote_failed)?;
+        let mapping = pty::mapping(&client.requests, &workspace, terminal)
+            .map_err(|error| remote_failed(error.into()))?;
         Self::from_mapping(client, workspace, service, scope, mapping)
     }
     fn from_mapping(
@@ -290,17 +263,8 @@ impl RemotePty {
     /// `gap` is explicit: reset/recover the client parser before consuming bytes.
     /// Never silently feed the returned tail into a parser expecting `cursor`.
     pub fn read(&self, cursor: u64) -> Result<PtyOutput, BackendError> {
-        let output: PtyOutput = self
-            .client
-            .call(
-                OPERATION_PTY_READ,
-                serde_json::to_value(WirePtyRead {
-                    target: self.target.clone(),
-                    cursor,
-                })
-                .map_err(encode)?,
-            )
-            .map_err(remote_failed)?;
+        let output = pty::read(&self.client.requests, &self.target, cursor)
+            .map_err(|error| remote_failed(error.into()))?;
         validate_output(&output, cursor)?;
         if let Some(agent) = &output.agent {
             validate_agent(
@@ -329,16 +293,9 @@ impl RemotePty {
         self.scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
-        self.client
-            .call(
-                OPERATION_PTY_RESIZE,
-                serde_json::to_value(WirePtyResize {
-                    target: self.target.clone(),
-                    size,
-                })
-                .map_err(encode)?,
-            )
-            .map_err(remote_failed)
+        pty::Control::Resize(size)
+            .call(&self.client.requests, self.target.clone())
+            .map_err(|error| remote_failed(error.into()))
     }
     /// Explicit process shutdown. A cloned handle or another observer does not
     /// veto close; use observation drop, not close, when a window detaches.
@@ -346,16 +303,10 @@ impl RemotePty {
         self.scope
             .check()
             .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
-        self.client
-            .call(
-                OPERATION_PTY_CLOSE,
-                serde_json::to_value(&self.target).map_err(encode)?,
-            )
-            .map_err(remote_failed)
+        pty::Control::Close
+            .call(&self.client.requests, self.target.clone())
+            .map_err(|error| remote_failed(error.into()))
     }
-}
-fn encode(error: serde_json::Error) -> BackendError {
-    BackendError::new(ErrorCode::InvalidInput, error.to_string())
 }
 fn mapped_target(
     mapping: WirePtyMapping,
@@ -406,6 +357,8 @@ fn validate_output(output: &PtyOutput, cursor: u64) -> Result<(), BackendError> 
 
 #[cfg(test)]
 mod tests {
+    use octarium_wire::{WIRE_SCHEMA_VERSION, ids::WireWorkspaceKey};
+
     use super::*;
 
     #[test]

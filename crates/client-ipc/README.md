@@ -29,6 +29,14 @@ a lane selected by the app, verifies the backend, and only observes the original
 record. `files.rs` owns the typed editor, rename, delete and image exchanges.
 `files/tree.rs` opens directory streams and updates their watched directories.
 The app binds the editor, assembles images, and applies directory patches.
+`observe.rs` opens Members, Session Detail, and Git Overview streams and
+correlates their acknowledgements with local subscriptions.
+
+`pty.rs` types PTY lookup, open, mapping, read, attach, resize and close on the
+original control lane. The app checks lease scope, serializes output grant
+issuance, connects the binary streams, and adapts the terminal feature port.
+`git.rs` owns reservation, execution, and one-shot cancellation on the same
+lane. The app binds the acquired workspace to the Git feature ports.
 
 `workspace.rs` drives the workspace acquire and ticket-poll exchanges on one
 authenticated lane. It retries only an explicit Busy response.

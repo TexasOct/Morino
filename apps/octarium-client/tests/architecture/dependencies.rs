@@ -134,6 +134,22 @@ fn production_file_access_wire_exchange_stays_in_client_ipc() {
 }
 
 #[test]
+fn production_pty_control_wire_exchange_stays_in_client_ipc() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for path in rust_files(&app).into_iter().filter(|path| {
+        !is_test_module_file(path) && path.file_name().is_none_or(|name| name != "fixtures.rs")
+    }) {
+        for word in tokens(&source(&path)) {
+            assert!(
+                !word.starts_with("OPERATION_PTY_"),
+                "{} must use typed client IPC for PTY control ({word})",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
 fn ipc_does_not_own_app_preference_documents_or_native_runtime() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut paths = rust_files(&root.join("ipc"));

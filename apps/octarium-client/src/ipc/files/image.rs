@@ -1,17 +1,14 @@
 //! Chunked daemon image transfer over `files.access` with SHA-256 verification.
 use std::sync::Arc;
 
+use octarium_client_ipc::files::{ImageChunk, OpenedImage};
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_store::files::{
     FileImage, FileImageSnapshotExt as _, FileOperationError, MAX_IMAGE_BYTES,
 };
-use octarium_wire::files::{WireFileOperation, WireFileValue};
 use tokio::sync::Semaphore;
 
-use super::{
-    RemoteFiles,
-    source::{failure, path as wire_path, unexpected},
-};
+use super::{RemoteFiles, source::read_error};
 
 /// Daemon `FileService` reserves `MAX_IMAGE_BYTES` (32 MiB) per in-flight open
 /// against a 64 MiB daemon memory budget. Bounding client-side concurrency to
@@ -34,9 +31,7 @@ impl Drop for CloseGuard {
         if let Some(image) = self.image.take() {
             let files = self.files.clone();
             crate::async_runtime::spawn(async move {
-                let _ = files
-                    .execute_async(WireFileOperation::ImageClose { image })
-                    .await;
+                let _ = files.access().close_image(image).await;
             });
         }
     }
@@ -51,17 +46,16 @@ impl RemoteFiles {
             .acquire()
             .await
             .map_err(|_| FileOperationError::ReadFailed("image loader closed".into()))?;
-        let path = wire_path(file)?;
-        let opened = call_async(self, WireFileOperation::ImageOpen { path }).await?;
-        let WireFileValue::Image {
+        let OpenedImage {
             image,
             path: canonical,
             fingerprint,
             size,
-        } = opened
-        else {
-            return Err(unexpected());
-        };
+        } = self
+            .access()
+            .open_image(file.as_path())
+            .await
+            .map_err(read_error)?;
         let mut guard = CloseGuard {
             files: self.clone(),
             image: Some(image),
@@ -79,15 +73,15 @@ impl RemoteFiles {
         let mut bytes = Vec::with_capacity(expected_len);
         while bytes.len() < expected_len {
             let offset = bytes.len() as u64;
-            let value = call_async(self, WireFileOperation::ImageRead { image, offset }).await?;
-            let WireFileValue::ImageChunk {
+            let ImageChunk {
                 image: chunk_image,
                 offset: chunk_offset,
                 bytes: chunk,
-            } = value
-            else {
-                return Err(unexpected());
-            };
+            } = self
+                .access()
+                .read_image(image, offset)
+                .await
+                .map_err(read_error)?;
             if chunk_image != image
                 || chunk_offset != offset
                 || chunk.is_empty()
@@ -98,28 +92,14 @@ impl RemoteFiles {
             bytes.extend_from_slice(&chunk);
         }
         if let Some(image) = guard.disarm() {
-            let _ = self
-                .execute_async(WireFileOperation::ImageClose { image })
-                .await;
+            let _ = self.access().close_image(image).await;
         }
-        let canonical = canonical.to_path_buf();
         let file_id = if canonical.is_absolute() {
             WorkspaceFileId::from_absolute_path(canonical)
         } else {
             WorkspaceFileId::new(canonical)
         }
         .map_err(|_| FileOperationError::Denied)?;
-        FileImage::from_snapshot(file_id, Arc::from(bytes), (&fingerprint).into())
+        FileImage::from_snapshot(file_id, Arc::from(bytes), fingerprint)
     }
-}
-
-async fn call_async(
-    files: &RemoteFiles,
-    operation: WireFileOperation,
-) -> Result<WireFileValue, FileOperationError> {
-    files
-        .execute_async(operation)
-        .await
-        .map_err(|error| FileOperationError::ReadFailed(error.to_string()))?
-        .map_err(failure)
 }

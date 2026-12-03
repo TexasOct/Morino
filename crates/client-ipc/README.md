@@ -26,7 +26,9 @@ and stale-epoch invalidation. A receipt is valid only on its original lane.
 `file_create.rs` owns the production Capture, Execute and Inspect exchanges.
 Execute consumes its original capture on the same physical lane. Inspect takes
 a lane selected by the app, verifies the backend, and only observes the original
-record. Other resource adapters still live in the app.
+record. `files.rs` owns the typed editor, rename, delete and image exchanges.
+`files/tree.rs` opens directory streams and updates their watched directories.
+The app binds the editor, assembles images, and applies directory patches.
 
 `workspace.rs` drives the workspace acquire and ticket-poll exchanges on one
 authenticated lane. It retries only an explicit Busy response.

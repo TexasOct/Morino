@@ -3,32 +3,28 @@
 //! workspace's file lane at call time, so a separate acquisition stays owned by
 //! the editor's in-flight operation, independent of the connection worker's
 //! session observation.
+use octarium_api::files::SaveTarget;
+use octarium_client_ipc::files::{AccessError, LoadedText};
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_store::files::{
     EditableText, FileFingerprint, FileImage, FileOperationError, FileSaveRequest, FileSaveTarget,
 };
 use octarium_ui_files::editor::source::SourceFiles;
-use octarium_wire::{
-    files::{WireFileFailure, WireFileOperation, WireFileValue, WireSaveTarget},
-    ids::WirePath,
-};
+use octarium_wire::files::WireFileFailure;
 
-use super::RemoteFiles;
+use super::super::remote::RemoteError;
 use crate::RemoteWorkspace;
 
 impl SourceFiles for RemoteWorkspace {
     fn resolve(&self, file: WorkspaceFileId) -> Result<WorkspaceFileId, String> {
-        let value = call(
-            &self.files(),
-            WireFileOperation::Resolve {
-                path: path(&file).map_err(|e| e.to_string())?,
-            },
-        )
-        .map_err(|e| e.to_string())?;
-        let WireFileValue::Resolved { path } = value else {
-            return Err("Unexpected resolve response".into());
-        };
-        let path = path.to_path_buf();
+        let path = self
+            .files()
+            .access()
+            .resolve(file.as_path())
+            .map_err(|error| match error {
+                AccessError::Unexpected => "Unexpected resolve response".into(),
+                error => read_error(error).to_string(),
+            })?;
         if path.is_absolute() {
             WorkspaceFileId::from_absolute_path(path)
         } else {
@@ -38,17 +34,17 @@ impl SourceFiles for RemoteWorkspace {
     }
 
     fn load(&self, file: &WorkspaceFileId) -> Result<EditableText, FileOperationError> {
-        let WireFileValue::Loaded {
+        let LoadedText {
             path: canonical,
             text,
             fingerprint,
             line_ending,
             logical_lines,
-        } = call(&self.files(), WireFileOperation::Load { path: path(file)? })?
-        else {
-            return Err(unexpected());
-        };
-        let canonical = canonical.to_path_buf();
+        } = self
+            .files()
+            .access()
+            .load(file.as_path())
+            .map_err(read_error)?;
         let file_id = if canonical.is_absolute() {
             WorkspaceFileId::from_absolute_path(canonical)
         } else {
@@ -58,8 +54,8 @@ impl SourceFiles for RemoteWorkspace {
         Ok(EditableText {
             file_id,
             text,
-            fingerprint: (&fingerprint).into(),
-            line_ending: line_ending.into(),
+            fingerprint,
+            line_ending,
             logical_lines: usize::try_from(logical_lines).map_err(|_| unexpected())?,
         })
     }
@@ -70,52 +66,47 @@ impl SourceFiles for RemoteWorkspace {
 
     fn save(&self, request: FileSaveRequest) -> Result<FileFingerprint, FileOperationError> {
         let target = match request.target {
-            FileSaveTarget::Existing { expected } => WireSaveTarget::Existing {
-                expected: (&expected).into(),
-            },
-            FileSaveTarget::RecreateConfirmed => WireSaveTarget::RecreateConfirmed,
+            FileSaveTarget::Existing { expected } => SaveTarget::Existing { expected },
+            FileSaveTarget::RecreateConfirmed => SaveTarget::RecreateConfirmed,
         };
-        fingerprint(call(
-            &self.files(),
-            WireFileOperation::Save {
-                path: path(&request.file_id)?,
-                text: request.text.as_ref().clone(),
-                line_ending: request.line_ending.into(),
-                target,
-            },
-        )?)
+        self.files()
+            .access()
+            .save(
+                request.file_id.as_path(),
+                request.text.as_ref().clone(),
+                request.line_ending,
+                &target,
+            )
+            .map_err(read_error)
     }
 
     fn stat(&self, file: &WorkspaceFileId) -> Result<FileFingerprint, FileOperationError> {
-        fingerprint(call(
-            &self.files(),
-            WireFileOperation::Stat { path: path(file)? },
-        )?)
+        self.files()
+            .access()
+            .stat(file.as_path())
+            .map_err(read_error)
     }
 }
 
-pub(super) fn path(file: &WorkspaceFileId) -> Result<WirePath, FileOperationError> {
-    WirePath::from_path(file.as_path()).map_err(|_| FileOperationError::Denied)
-}
-fn fingerprint(value: WireFileValue) -> Result<FileFingerprint, FileOperationError> {
-    match value {
-        WireFileValue::Fingerprint { fingerprint } => Ok((&fingerprint).into()),
-        _ => Err(unexpected()),
-    }
-}
 pub(super) fn unexpected() -> FileOperationError {
     FileOperationError::ReadFailed("Unexpected daemon editor response".into())
 }
-fn call(
-    files: &RemoteFiles,
-    operation: WireFileOperation,
-) -> Result<WireFileValue, FileOperationError> {
-    files
-        .execute(operation)
-        .map_err(|e| FileOperationError::ReadFailed(e.to_string()))?
-        .map_err(failure)
+pub(super) fn read_error(error: AccessError) -> FileOperationError {
+    access_error(error, FileOperationError::ReadFailed)
 }
-pub(super) fn failure(error: WireFileFailure) -> FileOperationError {
+
+pub(super) fn access_error(
+    error: AccessError,
+    call_failed: impl FnOnce(String) -> FileOperationError,
+) -> FileOperationError {
+    match error {
+        AccessError::Call(error) => call_failed(RemoteError::from(error).to_string()),
+        AccessError::File(error) => failure(error),
+        AccessError::Unexpected => unexpected(),
+    }
+}
+
+fn failure(error: WireFileFailure) -> FileOperationError {
     match error {
         WireFileFailure::Denied => FileOperationError::Denied,
         WireFileFailure::Missing => FileOperationError::Missing,

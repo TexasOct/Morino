@@ -3,6 +3,7 @@
 pub mod async_runtime;
 pub mod control_lane;
 pub mod file_create;
+pub mod files;
 mod framed_connection;
 mod handshake;
 pub mod inbound;

@@ -1,12 +1,7 @@
 //! Async workspace-relative entry rename and delete over `files.access`.
+use super::{RemoteFiles, source::access_error};
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_store::files::FileOperationError;
-use octarium_wire::files::{WireFileOperation, WireFileValue};
-
-use super::{
-    RemoteFiles,
-    source::{failure, path, unexpected},
-};
 
 impl RemoteFiles {
     pub(crate) async fn rename_entry_async(
@@ -14,18 +9,11 @@ impl RemoteFiles {
         file: &WorkspaceFileId,
         new_name: &str,
     ) -> Result<WorkspaceFileId, FileOperationError> {
-        let value = self
-            .execute_async(WireFileOperation::Rename {
-                path: path(file)?,
-                new_name: new_name.to_owned(),
-            })
+        let path = self
+            .access()
+            .rename(file.as_path(), new_name)
             .await
-            .map_err(|error| FileOperationError::WriteFailed(error.to_string()))?
-            .map_err(failure)?;
-        let WireFileValue::Renamed { path: renamed } = value else {
-            return Err(unexpected());
-        };
-        let path = renamed.to_path_buf();
+            .map_err(|error| access_error(error, FileOperationError::WriteFailed))?;
         if path.is_absolute() {
             return Err(FileOperationError::Denied);
         }
@@ -36,14 +24,9 @@ impl RemoteFiles {
         &self,
         file: &WorkspaceFileId,
     ) -> Result<(), FileOperationError> {
-        let value = self
-            .execute_async(WireFileOperation::Delete { path: path(file)? })
+        self.access()
+            .delete(file.as_path())
             .await
-            .map_err(|error| FileOperationError::WriteFailed(error.to_string()))?
-            .map_err(failure)?;
-        match value {
-            WireFileValue::Deleted => Ok(()),
-            _ => Err(unexpected()),
-        }
+            .map_err(|error| access_error(error, FileOperationError::WriteFailed))
     }
 }

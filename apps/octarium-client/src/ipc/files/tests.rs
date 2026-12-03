@@ -1,7 +1,12 @@
 //! Persisted file identity adaptation over an authenticated production lane.
 
 use octarium_domain::workspace::WorkspaceFileId;
-use octarium_wire::{ids::WirePath, registry::WireClientImport};
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    files::{WireFileFailure, WireFileOperation, WireFileReply, WireFileValue},
+    ids::WirePath,
+    registry::WireClientImport,
+};
 
 use super::*;
 use crate::ipc::fixtures::ScriptedControl;

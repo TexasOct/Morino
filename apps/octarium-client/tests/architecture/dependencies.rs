@@ -108,6 +108,32 @@ fn production_file_create_wire_adaptation_stays_in_client_ipc() {
 }
 
 #[test]
+fn production_file_access_wire_exchange_stays_in_client_ipc() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for path in rust_files(&app).into_iter().filter(|path| {
+        !is_test_module_file(path) && path.file_name().is_none_or(|name| name != "fixtures.rs")
+    }) {
+        let words = tokens(&source(&path));
+        for word in [
+            "OPERATION_FILE_ACCESS",
+            "WireFileAccess",
+            "WireFileOperation",
+            "WireFileReply",
+            "WireFileValue",
+            "OPERATION_FILES_TREE",
+            "WireFilesTreeAction",
+            "WireFilesTreeRequest",
+        ] {
+            assert!(
+                !words.iter().any(|token| token == word),
+                "{} must use typed client IPC for file access ({word})",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
 fn ipc_does_not_own_app_preference_documents_or_native_runtime() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut paths = rust_files(&root.join("ipc"));

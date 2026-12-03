@@ -16,7 +16,6 @@ use octarium_client_ipc::{Connection, LaneHandshakeError, negotiate_lane};
 use octarium_protocol::{CodecError, Hello, RequestId, ServerIdentity};
 use octarium_transport::{DuplexTransport, FrameLane, HandshakeError, Transport, TransportError};
 use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireWorkspaceDefinition},
     error::WireBackendError,
     ids::WireWorkspaceKey,
@@ -510,34 +509,14 @@ impl RemoteClient {
 
     pub(crate) async fn subscribe_files_async(
         self: &Arc<Self>,
-        workspace: WireWorkspaceKey,
+        workspace: &octarium_api::WorkspaceKey,
     ) -> Result<RemoteSubscription, RemoteError> {
-        use octarium_wire::files::{
-            OPERATION_FILES_TREE, WireFilesTreeAction, WireFilesTreeRequest,
-        };
         let id = self.control_lane.reserve_subscription_id();
         let stream = RemoteSubscription {
             client: self.clone(),
             local: LocalSubscription::register(&self.control_lane, id, None),
         };
-        let ack: u64 = self
-            .call_async(
-                OPERATION_FILES_TREE,
-                serde_json::to_value(WireFilesTreeRequest {
-                    schema: WIRE_SCHEMA_VERSION,
-                    subscription: id,
-                    action: WireFilesTreeAction::Open {
-                        workspace,
-                        entry_deltas: true,
-                    },
-                })?,
-            )
-            .await?;
-        if ack != id {
-            return Err(RemoteError::Closed(
-                "unexpected Files subscription acknowledgement".into(),
-            ));
-        }
+        octarium_client_ipc::files::tree::open(&self.requests, id, workspace).await?;
         Ok(stream)
     }
 

@@ -5,7 +5,15 @@ use std::{
 };
 
 use octarium_protocol::ClientIdentity;
-use octarium_wire::{catalog::WireWorkspaceDefinition, files::WireDirectoryChange};
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    catalog::WireWorkspaceDefinition,
+    files::{
+        OPERATION_FILES_TREE, WireDirectoryChange, WireDirectoryInterest, WireFilesTreeAction,
+        WireFilesTreeRequest,
+    },
+    ids::WirePath,
+};
 
 use super::*;
 use crate::{LocalDaemon, RemoteWorkspace, ipc::remote::RemoteError};
@@ -127,7 +135,7 @@ fn open_root(files: &RemoteFiles) -> crate::ipc::remote::RemoteSubscription {
         "a current daemon must advertise directory patches"
     );
     let stream = crate::async_runtime::runtime()
-        .block_on(files.client.subscribe_files_async(files.workspace().into()))
+        .block_on(files.client.subscribe_files_async(files.workspace()))
         .unwrap();
     stream.wake_current_thread();
     assert_eq!(set_root(files, stream.id(), 7).unwrap(), stream.id());

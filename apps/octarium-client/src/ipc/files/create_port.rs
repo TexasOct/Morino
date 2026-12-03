@@ -3,8 +3,8 @@ use octarium_api::{ErrorCode, ServiceId};
 use octarium_client_ipc::file_create::{self, FileCreateError, FileCreateLane};
 use octarium_protocol::{RequestId, ServerIdentity};
 
-use super::{RemoteClient, RemoteError, RemoteFiles};
-use crate::ClientControl;
+use super::{RemoteClient, RemoteFiles};
+use crate::{ClientControl, ipc::remote::RemoteError};
 
 pub use file_create::{FileCreateOriginal, FileCreateOutcome};
 pub type CapturedFileDirectory = file_create::CapturedFileDirectory<RemoteClient>;

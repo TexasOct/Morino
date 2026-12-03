@@ -8,17 +8,10 @@ use std::{
     },
 };
 
+use octarium_client_ipc::files::tree;
 use octarium_sync::PoisonExt;
 use octarium_ui_files::{DirectoryReplica, DirectoryUpdate, WorkspaceError, WorkspaceNode};
-use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
-    files::{
-        MAX_FILE_WATCH_DIRECTORIES, OPERATION_FILES_TREE, WireDirectoryInterest, WireFileFailure,
-        WireFilesTreeAction, WireFilesTreeRequest,
-    },
-    ids::WirePath,
-    lifecycle::WireSubscriptionEventBody,
-};
+use octarium_wire::{files::WireFileFailure, lifecycle::WireSubscriptionEventBody};
 use tokio::sync::Notify;
 
 use super::RemoteFiles;
@@ -160,7 +153,7 @@ async fn run_async(
     }
     let stream = files
         .client
-        .subscribe_files_async(files.workspace().into())
+        .subscribe_files_async(files.workspace())
         .await
         .map_err(|e| e.to_string())?;
     let mut revision = 0;
@@ -175,39 +168,12 @@ async fn run_async(
             state.interest.take()
         };
         if let Some(interest) = pending {
-            if interest.len() > MAX_FILE_WATCH_DIRECTORIES {
-                return Err("Too many expanded directories for the Files subscription".into());
-            }
             let next: BTreeMap<_, _> = interest.iter().cloned().collect();
             baselines.retain(|path| next.get(path) == active.get(path) && next.contains_key(path));
             active = next;
-            let directories = interest
-                .into_iter()
-                .map(|(path, token)| {
-                    let path = if path.as_os_str().is_empty() {
-                        None
-                    } else {
-                        Some(WirePath::from_path(&path).map_err(|e| e.detail)?)
-                    };
-                    Ok(WireDirectoryInterest { path, token })
-                })
-                .collect::<Result<Vec<_>, String>>()?;
-            let ack: u64 = files
-                .client
-                .call_async(
-                    OPERATION_FILES_TREE,
-                    serde_json::to_value(WireFilesTreeRequest {
-                        schema: WIRE_SCHEMA_VERSION,
-                        subscription: stream.id(),
-                        action: WireFilesTreeAction::SetInterest { directories },
-                    })
-                    .map_err(|e| e.to_string())?,
-                )
+            tree::set_interest(&files.client.requests, stream.id(), interest)
                 .await
-                .map_err(|e| e.to_string())?;
-            if ack != stream.id() {
-                return Err("Unexpected Files interest acknowledgement".into());
-            }
+                .map_err(|error| crate::ipc::remote::RemoteError::from(error).to_string())?;
         }
         tokio::select! {
             _ = notify.notified() => {}

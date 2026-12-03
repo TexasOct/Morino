@@ -7,17 +7,9 @@
 use std::sync::Arc;
 
 use octarium_api::WorkspaceKey;
-use octarium_client_ipc::file_create::FileCreateTarget;
-use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
-    files::{
-        OPERATION_FILE_ACCESS, WireFileAccess, WireFileFailure, WireFileOperation, WireFileReply,
-        WireFileValue,
-    },
-    ids::WireWorkspaceKey,
-};
+use octarium_client_ipc::{file_create::FileCreateTarget, files::FileAccess};
 
-use super::remote::{RemoteClient, RemoteError};
+use super::remote::RemoteClient;
 
 mod create_port;
 pub use create_port::{
@@ -77,17 +69,20 @@ impl RemoteFiles {
     ) -> Result<octarium_domain::workspace::WorkspaceFileId, String> {
         use octarium_domain::workspace::WorkspaceFileId;
 
-        let value = self
-            .execute(WireFileOperation::Resolve {
-                path: octarium_wire::ids::WirePath::from_path(file.as_path())
-                    .map_err(|error| error.to_string())?,
-            })
-            .map_err(|error| error.to_string())?
-            .map_err(|error| format!("daemon file identity: {error:?}"))?;
-        let WireFileValue::Resolved { path } = value else {
-            return Err("unexpected daemon file identity response".into());
-        };
-        let path = path.to_path_buf();
+        let path = self
+            .access()
+            .resolve(file.as_path())
+            .map_err(|error| match error {
+                octarium_client_ipc::files::AccessError::File(error) => {
+                    format!("daemon file identity: {error:?}")
+                }
+                octarium_client_ipc::files::AccessError::Unexpected => {
+                    "unexpected daemon file identity response".into()
+                }
+                octarium_client_ipc::files::AccessError::Call(error) => {
+                    super::remote::RemoteError::from(error).to_string()
+                }
+            })?;
         if path.is_absolute() {
             WorkspaceFileId::from_absolute_path(path)
         } else {
@@ -96,52 +91,7 @@ impl RemoteFiles {
         .map_err(|error| error.to_string())
     }
 
-    pub fn execute(
-        &self,
-        operation: WireFileOperation,
-    ) -> Result<Result<WireFileValue, WireFileFailure>, RemoteError> {
-        let request = self.access_request(operation);
-        let reply: WireFileReply = self
-            .client
-            .call(OPERATION_FILE_ACCESS, serde_json::to_value(&request)?)?;
-        self.validate_reply(reply)
-    }
-
-    pub(crate) async fn execute_async(
-        &self,
-        operation: WireFileOperation,
-    ) -> Result<Result<WireFileValue, WireFileFailure>, RemoteError> {
-        let request = self.access_request(operation);
-        let reply: WireFileReply = self
-            .client
-            .call_async(OPERATION_FILE_ACCESS, serde_json::to_value(&request)?)
-            .await?;
-        self.validate_reply(reply)
-    }
-
-    fn access_request(&self, operation: WireFileOperation) -> WireFileAccess {
-        WireFileAccess {
-            schema: WIRE_SCHEMA_VERSION,
-            workspace: WireWorkspaceKey::from(&self.workspace),
-            operation,
-        }
-    }
-
-    fn validate_reply(
-        &self,
-        reply: WireFileReply,
-    ) -> Result<Result<WireFileValue, WireFileFailure>, RemoteError> {
-        if !octarium_wire::schema_is_supported(reply.schema)
-            || reply
-                .workspace
-                .to_api()
-                .map_err(|e| RemoteError::Closed(e.detail))?
-                != self.workspace
-        {
-            return Err(RemoteError::Closed(
-                "file response names another workspace or schema".into(),
-            ));
-        }
-        Ok(reply.outcome)
+    fn access(&self) -> FileAccess<'_> {
+        FileAccess::new(&self.client.requests, &self.workspace)
     }
 }

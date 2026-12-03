@@ -19,13 +19,12 @@ use octarium_wire::{
     ids::{WirePath, WireWorkspaceKey},
     lifecycle::{
         OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_PROJECT_SELECT_AGENT,
-        OPERATION_PROJECT_SETTINGS, OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL,
-        OPERATION_REQUEST_OUTCOME, WireCancelReply, WirePermissionAcquireRequest,
-        WirePermissionGrant, WirePermissionReleaseRequest, WirePermissionReleased,
-        WireProjectAgentSelected, WireProjectAgentSelectionRequest, WireProjectAgentSettings,
-        WireProjectSettingsRequest, WireRegistrySnapshotRequest, WireRequestCancelRequest,
-        WireRequestOutcomeRequest, WireRetainedOutcome, WireSubscribeReply,
-        WireSubscriptionResource, WireUnsubscribed,
+        OPERATION_PROJECT_SETTINGS, OPERATION_REQUEST_CANCEL, OPERATION_REQUEST_OUTCOME,
+        WireCancelReply, WirePermissionAcquireRequest, WirePermissionGrant,
+        WirePermissionReleaseRequest, WirePermissionReleased, WireProjectAgentSelected,
+        WireProjectAgentSelectionRequest, WireProjectAgentSettings, WireProjectSettingsRequest,
+        WireRequestCancelRequest, WireRequestOutcomeRequest, WireRetainedOutcome,
+        WireSubscribeReply, WireSubscriptionResource, WireUnsubscribed,
     },
 };
 
@@ -132,12 +131,7 @@ impl ClientControl {
 
     /// List registered projects and workspaces without composing one.
     pub fn registry(&self) -> Result<WireRegistrySnapshot, RemoteError> {
-        self.control_client()?.call(
-            OPERATION_REGISTRY_SNAPSHOT,
-            serde_json::to_value(WireRegistrySnapshotRequest {
-                schema: WIRE_SCHEMA_VERSION,
-            })?,
-        )
+        self.control_client()?.registry()
     }
 
     /// Read the registry without exposing its transport representation.
@@ -171,12 +165,7 @@ impl ClientControl {
         &self,
         expected: &octarium_api::ServiceId,
     ) -> Result<octarium_api::snapshots::RegistrySnapshot, RemoteError> {
-        let registry: WireRegistrySnapshot = self.registry_client_at(expected)?.call(
-            OPERATION_REGISTRY_SNAPSHOT,
-            serde_json::to_value(WireRegistrySnapshotRequest {
-                schema: WIRE_SCHEMA_VERSION,
-            })?,
-        )?;
+        let registry = self.registry_client_at(expected)?.registry()?;
         Ok(registry.to_api()?)
     }
 

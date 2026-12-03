@@ -7,6 +7,8 @@ mod framed_connection;
 mod handshake;
 pub mod inbound;
 pub mod outbound;
+pub mod registry;
+pub mod request;
 pub mod subscription;
 mod unix;
 pub mod workspace;

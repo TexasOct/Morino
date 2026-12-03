@@ -6,10 +6,54 @@ use std::{
 
 use octarium_api::ServiceId;
 use octarium_wire::{
-    catalog::{OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_POLL, WireWorkspacePoll},
+    WIRE_SCHEMA_VERSION,
+    catalog::{
+        OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_POLL, OPERATION_WORKSPACE_RELEASE,
+        OPERATION_WORKSPACE_RESOLVE, OPERATION_WORKSPACE_RETIRE, WireRetired,
+        WireWorkspaceDefinition, WireWorkspacePoll,
+    },
     error::WireBackendError,
     ids::WireWorkspaceKey,
 };
+
+use crate::request::{RequestError, Requests};
+
+pub fn resolve(
+    requests: &Requests,
+    root: &std::path::Path,
+) -> Result<WireWorkspaceDefinition, RequestError> {
+    requests.call(
+        OPERATION_WORKSPACE_RESOLVE,
+        serde_json::json!({"root": root.to_string_lossy()}),
+    )
+}
+
+fn release_arguments(workspace: &WireWorkspaceKey) -> serde_json::Value {
+    serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "workspace": workspace})
+}
+
+pub fn release(requests: &Requests, workspace: &WireWorkspaceKey) -> Result<(), RequestError> {
+    requests.call::<WireRetired>(OPERATION_WORKSPACE_RELEASE, release_arguments(workspace))?;
+    Ok(())
+}
+
+pub async fn release_async(
+    requests: &Requests,
+    workspace: &WireWorkspaceKey,
+) -> Result<(), RequestError> {
+    requests
+        .call_async::<WireRetired>(OPERATION_WORKSPACE_RELEASE, release_arguments(workspace))
+        .await?;
+    Ok(())
+}
+
+pub fn retire(requests: &Requests, workspace: &WireWorkspaceKey) -> Result<(), RequestError> {
+    requests.call::<WireRetired>(
+        OPERATION_WORKSPACE_RETIRE,
+        serde_json::json!({"workspace": workspace}),
+    )?;
+    Ok(())
+}
 
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const TIMEOUT: Duration = Duration::from_secs(60);

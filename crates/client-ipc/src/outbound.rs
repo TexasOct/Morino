@@ -48,6 +48,10 @@ impl Outbound {
         }
     }
 
+    pub(crate) fn lane(&self) -> &Arc<ControlLane> {
+        &self.lane
+    }
+
     pub fn heartbeat_events(&self) -> HeartbeatEvents {
         self.heartbeat.clone()
     }

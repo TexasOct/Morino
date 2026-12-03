@@ -395,15 +395,7 @@ impl RemoteWorkspace {
         let started = Instant::now();
         let registry_deadline = started + Duration::from_secs(5);
         let root = loop {
-            match client
-                .call_async::<octarium_wire::catalog::WireRegistrySnapshot>(
-                    octarium_wire::lifecycle::OPERATION_REGISTRY_SNAPSHOT,
-                    serde_json::to_value(octarium_wire::lifecycle::WireRegistrySnapshotRequest {
-                        schema: WIRE_SCHEMA_VERSION,
-                    })?,
-                )
-                .await
-            {
+            match client.registry_async().await {
                 Ok(snapshot) => {
                     break snapshot
                         .to_api()

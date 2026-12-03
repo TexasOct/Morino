@@ -4,38 +4,25 @@
 //! even while another caller is waiting; every request is keyed by its protocol
 //! id and only the matching result releases the waiter.
 use std::{
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
 
 use octarium_api::{BackendError, ErrorCode, requests::RequestCounter};
 use octarium_client_ipc::control_lane::ControlLane;
-use octarium_client_ipc::inbound::{
-    PendingReply, ReaderStartError, RegistrationError, Reply, spawn_reader,
-};
+use octarium_client_ipc::inbound::{ReaderStartError, spawn_reader};
 use octarium_client_ipc::{Connection, LaneHandshakeError, negotiate_lane};
-use octarium_protocol::{
-    CodecError, ErrorBody, Hello, OperationName, OperationRequest, OperationResult, Outcome,
-    RequestId, ServerIdentity,
-};
+use octarium_protocol::{CodecError, Hello, RequestId, ServerIdentity};
 use octarium_transport::{DuplexTransport, FrameLane, HandshakeError, Transport, TransportError};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
-    catalog::{
-        OPERATION_BOOTSTRAP, OPERATION_WORKSPACE_RESOLVE, OPERATION_WORKSPACE_RETIRE,
-        WireBootstrap, WireWorkspaceDefinition,
-    },
-    error::{WireBackendError, WireErrorCode},
+    catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireWorkspaceDefinition},
+    error::WireBackendError,
     ids::WireWorkspaceKey,
     lifecycle::{WireSubscribeReply, WireSubscriptionResource, WireUnsubscribed},
 };
 
-/// Longest a client waits for a single operation result.
-pub const CALL_TIMEOUT: Duration = Duration::from_secs(130);
-/// Control traffic starts above this base so its connection-scoped sequence
-/// space stays disjoint from `Backend` request ids, which are sent verbatim and
-/// therefore must be addressable by `request.cancel` / `request.outcome`.
 pub(crate) mod git_overview;
 pub(crate) mod members;
 pub(crate) mod session_detail;
@@ -46,6 +33,8 @@ pub use octarium_client_ipc::inbound::{
 };
 pub use octarium_client_ipc::outbound::{LinkHealth, LinkHealthSnapshot};
 use octarium_client_ipc::outbound::{Outbound, WriteError};
+pub use octarium_client_ipc::request::CALL_TIMEOUT;
+use octarium_client_ipc::request::{Receipt, RequestError, Requests};
 use octarium_client_ipc::subscription::{LocalSubscription, SubscribeError, subscribe_workspace};
 pub use subscription::RemoteSubscription;
 
@@ -156,47 +145,32 @@ impl From<WireBackendError> for RemoteError {
     }
 }
 
-/// An original call already written to this connection. Dropping the receipt
-/// releases local interest only: never send a cancellation or replay the call.
 #[must_use]
-pub(crate) struct RemoteReceipt {
-    lane: Arc<ControlLane>,
-    pending: PendingReply,
-    deadline: Instant,
-}
+pub(crate) struct RemoteReceipt(Receipt);
 
 impl RemoteReceipt {
     pub(crate) fn deadline(&self) -> Instant {
-        self.deadline
+        self.0.deadline()
     }
 
     pub(crate) fn wait<T: serde::de::DeserializeOwned>(
         self,
         client: &RemoteClient,
     ) -> Result<T, RemoteError> {
-        let remaining = self.deadline.saturating_duration_since(Instant::now());
-        self.decode(
-            client,
-            self.pending
-                .wait(remaining)
-                .map_err(|_| RemoteError::Timeout)?,
-        )
+        self.0.wait(&client.requests).map_err(RemoteError::from)
     }
 
-    /// Only the command driver polls this receipt; the shared reader never waits.
     pub(crate) fn try_result<T: serde::de::DeserializeOwned>(
         &self,
         client: &RemoteClient,
     ) -> Result<Option<T>, RemoteError> {
-        match self.pending.try_recv() {
-            Ok(reply) => self.decode(client, reply).map(Some),
-            Err(mpsc::TryRecvError::Empty) if Instant::now() < self.deadline => Ok(None),
-            Err(_) => Err(RemoteError::Timeout),
-        }
+        self.0
+            .try_result(&client.requests)
+            .map_err(RemoteError::from)
     }
 
     pub(crate) fn register_waker(&self, waker: &std::task::Waker) {
-        self.pending.register_waker(waker);
+        self.0.register_waker(waker);
     }
 
     pub(crate) fn poll_result<T: serde::de::DeserializeOwned>(
@@ -204,28 +178,9 @@ impl RemoteReceipt {
         client: &RemoteClient,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Result<T, RemoteError>> {
-        self.register_waker(cx.waker());
-        match self.try_result(client) {
-            Ok(Some(value)) => std::task::Poll::Ready(Ok(value)),
-            Ok(None) => std::task::Poll::Pending,
-            Err(error) => std::task::Poll::Ready(Err(error)),
-        }
-    }
-
-    fn decode<T: serde::de::DeserializeOwned>(
-        &self,
-        client: &RemoteClient,
-        reply: Reply,
-    ) -> Result<T, RemoteError> {
-        if !Arc::ptr_eq(&self.lane, &client.control_lane) {
-            return Err(RemoteError::Unsupported(
-                "receipt belongs to another connection".into(),
-            ));
-        }
-        match reply {
-            Reply::Result(result) => Ok(serde_json::from_value(client.checked_body(result)?)?),
-            Reply::History(bytes) => Ok(serde_json::from_slice(&bytes)?),
-        }
+        self.0
+            .poll_result(&client.requests, cx)
+            .map_err(RemoteError::from)
     }
 }
 
@@ -236,7 +191,7 @@ pub struct RemoteClient {
     pub(super) output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
     pub(super) output_sequence: Mutex<u64>,
     session: octarium_transport::Session,
-    request_counter: RequestCounter,
+    requests: Requests,
     control_lane: Arc<ControlLane>,
 }
 
@@ -304,13 +259,14 @@ impl RemoteClient {
                 }
             });
         }
+        let requests = Requests::new(outbound.clone(), session.server.clone());
         let client = Arc::new(Self {
             outbound,
             output_scopes,
             output_connector,
             output_sequence: Mutex::new(0),
             session,
-            request_counter: RequestCounter::default(),
+            requests,
             control_lane,
         });
         let server = client.server().clone();
@@ -362,7 +318,9 @@ impl RemoteClient {
         operation: &str,
         arguments: serde_json::Value,
     ) -> Result<T, RemoteError> {
-        self.call_at(self.reserve_request()?.sequence, operation, arguments)
+        self.requests
+            .call(operation, arguments)
+            .map_err(RemoteError::from)
     }
 
     /// Send one operation using the caller's sequence. The `Backend` adapter
@@ -384,8 +342,10 @@ impl RemoteClient {
         operation: &str,
         arguments: serde_json::Value,
     ) -> Result<T, RemoteError> {
-        self.call_at_async(self.reserve_request()?.sequence, operation, arguments)
+        self.requests
+            .call_async(operation, arguments)
             .await
+            .map_err(RemoteError::from)
     }
 
     pub(crate) async fn call_at_async<T: serde::de::DeserializeOwned>(
@@ -408,24 +368,14 @@ impl RemoteClient {
         self.call_at(id.sequence, operation, arguments)
     }
 
-    /// Reserve an original control identity without sending anything. The
-    /// caller must retain this lane; a replacement cannot observe its ledger.
     pub(crate) fn reserve_request(&self) -> Result<RequestId, RemoteError> {
-        Ok(RequestId::new(
-            self.server().backend_id.clone(),
-            self.server().epoch,
-            self.request_counter
-                .reserve()
-                .map_err(RemoteError::Operation)?,
-        ))
+        self.requests.reserve_request().map_err(RemoteError::from)
     }
 
     pub(crate) fn request_counter(&self) -> RequestCounter {
-        self.request_counter.clone()
+        self.requests.request_counter()
     }
 
-    /// Writes the complete request on the business writer but does not wait for
-    /// its result. Use from an I/O driver, not the UI thread or shared reader.
     pub(crate) fn start_call_at(
         &self,
         sequence: u64,
@@ -433,65 +383,24 @@ impl RemoteClient {
         arguments: serde_json::Value,
         notify: Option<thread::Thread>,
     ) -> Result<RemoteReceipt, RemoteError> {
-        if let Some(reason) = self.closed_reason() {
-            return Err(RemoteError::Closed(reason));
-        }
-        let name = OperationName::new(operation)
-            .map_err(|error| RemoteError::Unsupported(error.to_string()))?;
-        let id = RequestId::new(
-            self.session.server.backend_id.clone(),
-            self.session.server.epoch,
-            sequence,
-        );
-        let history = operation == octarium_wire::catalog::OPERATION_QUERY
-            && arguments["query"]["kind"].as_str() == Some("session_history_page");
-        let request = OperationRequest {
-            id: id.clone(),
-            name,
-            arguments,
-        };
-        let prepared = self.outbound.prepare(&request)?;
-        let pending = self
-            .control_lane
-            .inbox
-            .register(id, notify, history)
-            .map_err(|error| match error {
-                RegistrationError::Full { limit } => RemoteError::PendingFull { limit },
-                RegistrationError::Duplicate => {
-                    RemoteError::Unsupported("request sequence is already in flight".into())
-                }
-            })?;
-        let mut receipt = RemoteReceipt {
-            lane: self.control_lane.clone(),
-            pending,
-            deadline: Instant::now(),
-        };
-        // From registration onward, all exits release only this exact waiter.
-        if let Some(reason) = self.closed_reason() {
-            return Err(RemoteError::Closed(reason));
-        }
-        self.outbound.send(prepared)?;
-        receipt.deadline = Instant::now() + CALL_TIMEOUT;
-        Ok(receipt)
+        self.requests
+            .start_call_at(sequence, operation, arguments, notify)
+            .map(RemoteReceipt)
+            .map_err(RemoteError::from)
     }
 
-    fn checked_body(&self, result: OperationResult) -> Result<serde_json::Value, RemoteError> {
-        let result = completed_body(result);
-        if let Err(RemoteError::Operation(error)) = &result
-            && error.code == ErrorCode::StaleService
-        {
-            let reason = format!(
-                "the daemon no longer serves this client epoch; reconnect and resnapshot: {}",
-                error.detail
-            );
-            self.mark_invalidated(
-                InvalidationReason::StaleEpoch,
-                Some(error.code),
-                reason.clone(),
-            );
-            return Err(RemoteError::Closed(reason));
-        }
-        result
+    pub(super) fn registry(
+        &self,
+    ) -> Result<octarium_wire::catalog::WireRegistrySnapshot, RemoteError> {
+        octarium_client_ipc::registry::snapshot(&self.requests).map_err(RemoteError::from)
+    }
+
+    pub(super) async fn registry_async(
+        &self,
+    ) -> Result<octarium_wire::catalog::WireRegistrySnapshot, RemoteError> {
+        octarium_client_ipc::registry::snapshot_async(&self.requests)
+            .await
+            .map_err(RemoteError::from)
     }
 
     /// Resolve a registered project root to its workspace identity.
@@ -499,10 +408,7 @@ impl RemoteClient {
         &self,
         root: &std::path::Path,
     ) -> Result<WireWorkspaceDefinition, RemoteError> {
-        let arguments = serde_json::json!({
-            "root": root.to_string_lossy(),
-        });
-        self.call(OPERATION_WORKSPACE_RESOLVE, arguments)
+        octarium_client_ipc::workspace::resolve(&self.requests, root).map_err(RemoteError::from)
     }
 
     /// Retain a workspace slot on this lane and enable its output scope.
@@ -668,27 +574,14 @@ impl RemoteClient {
         crate::async_runtime::block_on(self.subscribe_mode_async(workspace, resources, mode))
     }
 
-    /// Send a request without registering a pending reply. Payloads that do
-    /// not fit one control frame use the same adaptive chunking as
-    /// [`Self::call_at`].
     pub(crate) fn send_without_wait(
         &self,
         operation: &str,
         arguments: serde_json::Value,
     ) -> Result<(), RemoteError> {
-        if let Some(reason) = self.closed_reason() {
-            return Err(RemoteError::Closed(reason));
-        }
-        let name = OperationName::new(operation)
-            .map_err(|error| RemoteError::Unsupported(error.to_string()))?;
-        let id = self.reserve_request()?;
-        let request = OperationRequest {
-            id,
-            name,
-            arguments,
-        };
-        let prepared = self.outbound.prepare(&request)?;
-        self.outbound.send(prepared).map_err(RemoteError::from)
+        self.requests
+            .send_without_wait(operation, arguments)
+            .map_err(RemoteError::from)
     }
 
     /// Diagnostic liveness of this physical lane.
@@ -738,11 +631,8 @@ impl RemoteClient {
             self.output_scopes
                 .revoke_workspace(&key, "workspace observation released");
         }
-        self.call::<octarium_wire::catalog::WireRetired>(
-            octarium_wire::catalog::OPERATION_WORKSPACE_RELEASE,
-            serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "workspace": workspace }),
-        )?;
-        Ok(())
+        octarium_client_ipc::workspace::release(&self.requests, workspace)
+            .map_err(RemoteError::from)
     }
 
     pub(crate) async fn release_workspace_async(
@@ -753,12 +643,9 @@ impl RemoteClient {
             self.output_scopes
                 .revoke_workspace(&key, "workspace observation released");
         }
-        self.call_async::<octarium_wire::catalog::WireRetired>(
-            octarium_wire::catalog::OPERATION_WORKSPACE_RELEASE,
-            serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "workspace": workspace }),
-        )
-        .await?;
-        Ok(())
+        octarium_client_ipc::workspace::release_async(&self.requests, workspace)
+            .await
+            .map_err(RemoteError::from)
     }
 
     /// Explicitly retire a workspace. Not a connection-close operation.
@@ -767,11 +654,7 @@ impl RemoteClient {
             self.output_scopes
                 .revoke_workspace(&key, "workspace observation retired");
         }
-        self.call::<octarium_wire::catalog::WireRetired>(
-            OPERATION_WORKSPACE_RETIRE,
-            serde_json::json!({ "workspace": workspace }),
-        )?;
-        Ok(())
+        octarium_client_ipc::workspace::retire(&self.requests, workspace).map_err(RemoteError::from)
     }
 }
 
@@ -807,32 +690,16 @@ fn tls_service_changed() -> RemoteError {
     ))
 }
 
-fn completed_body(result: OperationResult) -> Result<serde_json::Value, RemoteError> {
-    match result.outcome {
-        Outcome::Completed { body } => Ok(body),
-        Outcome::Failed { error } => Err(RemoteError::Operation(operation_error(error))),
-        Outcome::Cancelled => Err(RemoteError::Operation(BackendError::new(
-            ErrorCode::Cancelled,
-            "the daemon cancelled this operation",
-        ))),
-        Outcome::Unknown { reason } => Err(RemoteError::Operation(BackendError::new(
-            ErrorCode::UnknownOutcome,
-            reason,
-        ))),
+impl From<RequestError> for RemoteError {
+    fn from(error: RequestError) -> Self {
+        match error {
+            RequestError::Write(error) => error.into(),
+            RequestError::Operation(error) => Self::Operation(error),
+            RequestError::Decode(error) => Self::Decode(error),
+            RequestError::Timeout => Self::Timeout,
+            RequestError::PendingFull { limit } => Self::PendingFull { limit },
+            RequestError::Unsupported(detail) => Self::Unsupported(detail),
+            RequestError::Closed(detail) => Self::Closed(detail),
+        }
     }
-}
-
-fn operation_error(error: ErrorBody) -> BackendError {
-    let raw = error.code.as_str();
-    let (code, detail) = match WireErrorCode::from_name(raw) {
-        Some(code) => (code, error.message),
-        None => (
-            WireErrorCode::SynchronizationFailed,
-            format!(
-                "the daemon returned an unknown wire error code {raw:?}: {}",
-                error.message
-            ),
-        ),
-    };
-    WireBackendError::new(code, detail).to_api()
 }

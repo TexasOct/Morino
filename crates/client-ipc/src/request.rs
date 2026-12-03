@@ -1,0 +1,297 @@
+//! Correlated request and reply handling on one authenticated control connection.
+use std::{
+    sync::{Arc, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+
+use octarium_api::{BackendError, ErrorCode, requests::RequestCounter};
+use octarium_protocol::{
+    ErrorBody, OperationName, OperationRequest, OperationResult, Outcome, RequestId, ServerIdentity,
+};
+use octarium_wire::error::{WireBackendError, WireErrorCode};
+
+use crate::{
+    control_lane::ControlLane,
+    inbound::{Invalidation, InvalidationReason, PendingReply, RegistrationError, Reply},
+    outbound::{Outbound, WriteError},
+};
+
+/// Longest a client waits for a single operation result.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(130);
+
+#[derive(Debug)]
+pub enum RequestError {
+    Write(WriteError),
+    Operation(BackendError),
+    Decode(serde_json::Error),
+    Timeout,
+    PendingFull { limit: usize },
+    Unsupported(String),
+    Closed(String),
+}
+
+impl From<WriteError> for RequestError {
+    fn from(error: WriteError) -> Self {
+        Self::Write(error)
+    }
+}
+
+impl From<serde_json::Error> for RequestError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Decode(error)
+    }
+}
+
+pub struct Requests {
+    control_lane: Arc<ControlLane>,
+    outbound: Arc<Outbound>,
+    server: ServerIdentity,
+    request_counter: RequestCounter,
+}
+
+impl Requests {
+    pub fn new(outbound: Arc<Outbound>, server: ServerIdentity) -> Self {
+        Self {
+            control_lane: outbound.lane().clone(),
+            outbound,
+            server,
+            request_counter: RequestCounter::default(),
+        }
+    }
+
+    pub fn server(&self) -> &ServerIdentity {
+        &self.server
+    }
+
+    pub fn call<T: serde::de::DeserializeOwned>(
+        &self,
+        operation: &str,
+        arguments: serde_json::Value,
+    ) -> Result<T, RequestError> {
+        let sequence = self.reserve_request()?.sequence;
+        self.start_call_at(sequence, operation, arguments, None)?
+            .wait(self)
+    }
+
+    pub async fn call_async<T: serde::de::DeserializeOwned>(
+        &self,
+        operation: &str,
+        arguments: serde_json::Value,
+    ) -> Result<T, RequestError> {
+        let sequence = self.reserve_request()?.sequence;
+        let receipt = self.start_call_at(sequence, operation, arguments, None)?;
+        std::future::poll_fn(|cx| receipt.poll_result(self, cx)).await
+    }
+
+    /// Reserve an original control identity without sending anything. The
+    /// caller must retain this lane; a replacement cannot observe its ledger.
+    pub fn reserve_request(&self) -> Result<RequestId, RequestError> {
+        Ok(RequestId::new(
+            self.server().backend_id.clone(),
+            self.server().epoch,
+            self.request_counter
+                .reserve()
+                .map_err(RequestError::Operation)?,
+        ))
+    }
+
+    pub fn request_counter(&self) -> RequestCounter {
+        self.request_counter.clone()
+    }
+
+    /// Writes the complete request on the business writer but does not wait for
+    /// its result. Use from an I/O driver, not the UI thread or shared reader.
+    pub fn start_call_at(
+        &self,
+        sequence: u64,
+        operation: &str,
+        arguments: serde_json::Value,
+        notify: Option<thread::Thread>,
+    ) -> Result<Receipt, RequestError> {
+        if let Some(reason) = self.control_lane.closed_reason() {
+            return Err(RequestError::Closed(reason));
+        }
+        let name = OperationName::new(operation)
+            .map_err(|error| RequestError::Unsupported(error.to_string()))?;
+        let id = RequestId::new(self.server.backend_id.clone(), self.server.epoch, sequence);
+        let history = operation == octarium_wire::catalog::OPERATION_QUERY
+            && arguments["query"]["kind"].as_str() == Some("session_history_page");
+        let request = OperationRequest {
+            id: id.clone(),
+            name,
+            arguments,
+        };
+        let prepared = self.outbound.prepare(&request)?;
+        let pending = self
+            .control_lane
+            .inbox
+            .register(id, notify, history)
+            .map_err(|error| match error {
+                RegistrationError::Full { limit } => RequestError::PendingFull { limit },
+                RegistrationError::Duplicate => {
+                    RequestError::Unsupported("request sequence is already in flight".into())
+                }
+            })?;
+        let mut receipt = Receipt {
+            lane: self.control_lane.clone(),
+            pending,
+            deadline: Instant::now(),
+        };
+        // From registration onward, all exits release only this exact waiter.
+        if let Some(reason) = self.control_lane.closed_reason() {
+            return Err(RequestError::Closed(reason));
+        }
+        self.outbound.send(prepared)?;
+        receipt.deadline = Instant::now() + CALL_TIMEOUT;
+        Ok(receipt)
+    }
+
+    fn checked_body(&self, result: OperationResult) -> Result<serde_json::Value, RequestError> {
+        let result = completed_body(result);
+        if let Err(RequestError::Operation(error)) = &result
+            && error.code == ErrorCode::StaleService
+        {
+            let reason = format!(
+                "the daemon no longer serves this client epoch; reconnect and resnapshot: {}",
+                error.detail
+            );
+            self.control_lane.close(Invalidation {
+                reason: InvalidationReason::StaleEpoch,
+                error_code: Some(error.code),
+                detail: reason.clone(),
+            });
+            return Err(RequestError::Closed(reason));
+        }
+        result
+    }
+
+    /// Send a request without registering a pending reply. Payloads that do
+    /// not fit one control frame use the same adaptive chunking as
+    /// [`Self::start_call_at`].
+    pub fn send_without_wait(
+        &self,
+        operation: &str,
+        arguments: serde_json::Value,
+    ) -> Result<(), RequestError> {
+        if let Some(reason) = self.control_lane.closed_reason() {
+            return Err(RequestError::Closed(reason));
+        }
+        let name = OperationName::new(operation)
+            .map_err(|error| RequestError::Unsupported(error.to_string()))?;
+        let id = self.reserve_request()?;
+        let request = OperationRequest {
+            id,
+            name,
+            arguments,
+        };
+        let prepared = self.outbound.prepare(&request)?;
+        self.outbound.send(prepared).map_err(RequestError::from)
+    }
+}
+
+/// An original call already written to this connection. Dropping the receipt
+/// releases local interest only: never send a cancellation or replay the call.
+#[must_use]
+pub struct Receipt {
+    lane: Arc<ControlLane>,
+    pending: PendingReply,
+    deadline: Instant,
+}
+
+impl Receipt {
+    pub fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
+    pub fn wait<T: serde::de::DeserializeOwned>(
+        self,
+        client: &Requests,
+    ) -> Result<T, RequestError> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        self.decode(
+            client,
+            self.pending
+                .wait(remaining)
+                .map_err(|_| RequestError::Timeout)?,
+        )
+    }
+
+    /// Only the command driver polls this receipt; the shared reader never waits.
+    pub fn try_result<T: serde::de::DeserializeOwned>(
+        &self,
+        client: &Requests,
+    ) -> Result<Option<T>, RequestError> {
+        match self.pending.try_recv() {
+            Ok(reply) => self.decode(client, reply).map(Some),
+            Err(mpsc::TryRecvError::Empty) if Instant::now() < self.deadline => Ok(None),
+            Err(_) => Err(RequestError::Timeout),
+        }
+    }
+
+    pub fn register_waker(&self, waker: &std::task::Waker) {
+        self.pending.register_waker(waker);
+    }
+
+    pub fn poll_result<T: serde::de::DeserializeOwned>(
+        &self,
+        client: &Requests,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<T, RequestError>> {
+        self.register_waker(cx.waker());
+        match self.try_result(client) {
+            Ok(Some(value)) => std::task::Poll::Ready(Ok(value)),
+            Ok(None) => std::task::Poll::Pending,
+            Err(error) => std::task::Poll::Ready(Err(error)),
+        }
+    }
+
+    fn decode<T: serde::de::DeserializeOwned>(
+        &self,
+        client: &Requests,
+        reply: Reply,
+    ) -> Result<T, RequestError> {
+        if !Arc::ptr_eq(&self.lane, &client.control_lane) {
+            return Err(RequestError::Unsupported(
+                "receipt belongs to another connection".into(),
+            ));
+        }
+        match reply {
+            Reply::Result(result) => Ok(serde_json::from_value(client.checked_body(result)?)?),
+            Reply::History(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        }
+    }
+}
+
+fn completed_body(result: OperationResult) -> Result<serde_json::Value, RequestError> {
+    match result.outcome {
+        Outcome::Completed { body } => Ok(body),
+        Outcome::Failed { error } => Err(RequestError::Operation(operation_error(error))),
+        Outcome::Cancelled => Err(RequestError::Operation(BackendError::new(
+            ErrorCode::Cancelled,
+            "the daemon cancelled this operation",
+        ))),
+        Outcome::Unknown { reason } => Err(RequestError::Operation(BackendError::new(
+            ErrorCode::UnknownOutcome,
+            reason,
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+fn operation_error(error: ErrorBody) -> BackendError {
+    let raw = error.code.as_str();
+    let (code, detail) = match WireErrorCode::from_name(raw) {
+        Some(code) => (code, error.message),
+        None => (
+            WireErrorCode::SynchronizationFailed,
+            format!(
+                "the daemon returned an unknown wire error code {raw:?}: {}",
+                error.message
+            ),
+        ),
+    };
+    WireBackendError::new(code, detail).to_api()
+}

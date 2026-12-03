@@ -20,6 +20,9 @@ supplies PTY revocation. The lane defers PTY callbacks until settlement.
 subscribe and unsubscribe exchanges. The app binds each stream to its original
 client and owns resource-specific stream interpretation.
 
+`request.rs` owns sequence reservation, reply registration, receipt decoding
+and stale-epoch invalidation. A receipt is valid only on its original lane.
+
 `file_create.rs` owns the production Capture, Execute and Inspect exchanges.
 Execute consumes its original capture on the same physical lane. Inspect takes
 a lane selected by the app, verifies the backend, and only observes the original

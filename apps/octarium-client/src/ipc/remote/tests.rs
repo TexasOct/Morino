@@ -1,7 +1,13 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    mpsc,
+};
 
-use octarium_client_ipc::inbound::SubscriptionQueue;
-use octarium_protocol::{ChunkFrame, ChunkTarget, FrameKind, deserialize};
+use octarium_client_ipc::inbound::{Reply, SubscriptionQueue};
+use octarium_protocol::{
+    ChunkFrame, ChunkTarget, ErrorBody, FrameKind, OperationRequest, OperationResult, Outcome,
+    deserialize,
+};
 use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent};
 
 use super::*;
@@ -158,13 +164,14 @@ fn test_client_with_lane(
         session.limits,
         control_lane.clone(),
     ));
+    let requests = Requests::new(outbound.clone(), session.server.clone());
     RemoteClient {
         outbound,
         output_scopes,
         output_connector: None,
         output_sequence: Mutex::new(0),
         session,
-        request_counter: RequestCounter::default(),
+        requests,
         control_lane,
     }
 }
@@ -421,13 +428,6 @@ fn terminal_output_wakes_see_all_inboxes_revoked_and_original_outcomes_settled()
 }
 
 #[test]
-fn unknown_wire_error_codes_are_protocol_incompatibility() {
-    let error = operation_error(ErrorBody::new("future_error", "new daemon"));
-    assert_eq!(error.code, ErrorCode::SynchronizationFailed);
-    assert!(error.detail.contains("future_error"));
-}
-
-#[test]
 fn a_followup_eof_does_not_replace_the_original_invalidation() {
     let client = test_client(CapturedFrames(Arc::new(Mutex::new(Vec::new()))));
     let first = Invalidation {
@@ -495,10 +495,4 @@ fn a_stale_epoch_refusal_cancels_the_native_lane_without_waiting_for_eof() {
         1,
         "never replay the original request"
     );
-}
-
-#[test]
-fn a_stale_epoch_wire_code_maps_to_the_typed_stale_service_error() {
-    let error = operation_error(ErrorBody::new("stale_epoch", "restarted"));
-    assert_eq!(error.code, ErrorCode::StaleService);
 }

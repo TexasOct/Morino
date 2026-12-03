@@ -11,7 +11,7 @@ path = "src/main.rs"
 anyhow.workspace                   = true
 getrandom.workspace                = true
 libc.workspace                     = true
-notify                             = "=7.0.0"
+notify                             = "=9.0.0"
 octarium-acp.workspace             = true
 octarium-agent-protocol.workspace  = true
 octarium-api.workspace             = true

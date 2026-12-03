@@ -17,10 +17,7 @@ use octarium_domain::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::protocol::{
-    self as acp, AcpAgentConfig,
-    schema::{ProtocolVersion, v1::*},
-};
+use crate::protocol::{self as acp, AcpAgentConfig, schema::ProtocolVersion, v1::schema::*};
 
 use super::Product;
 
@@ -127,7 +124,10 @@ impl Catalog {
             .collect();
         let bytes = serde_json::to_vec(&(&identity, &authority, ambient))
             .expect("ACP configuration serialization");
-        let scope = format!("{:x}", Sha256::digest(bytes));
+        let scope: String = Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         Self {
             product,
             config,
@@ -440,13 +440,11 @@ fn probe(config: AcpAgentConfig, provider: &str) -> Result<ModelCatalog, AgentCa
         })?;
     let workspace = cwd.path().to_path_buf();
     let inventory = futures_lite::future::block_on(async move {
-        let (stdin, stdout, mut stderr, child) = acp::AcpAgent::new(config)
-            .spawn_process()
+        let (mut process, stdin, stdout, mut stderr) = crate::process::Process::spawn(&config)
             .map_err(|e| AgentCatalogError::Io {
                 detail: e.to_string(),
             })?;
-        let mut process = crate::process::Process::new(child);
-        let driver = acp::Client.builder().connect_with(
+        let driver = acp::Client.v1().name("octarium").connect_with(
             acp::ByteStreams::new(stdin, stdout),
             async move |cx| {
                 let initialized = cx
@@ -709,13 +707,11 @@ fn catalog_from(provider: &str, inventory: &Inventory) -> ModelCatalog {
 
 fn list(config: AcpAgentConfig, workspace: PathBuf) -> Result<Vec<SessionInfo>, AgentCatalogError> {
     futures_lite::future::block_on(async move {
-        let (stdin, stdout, mut stderr, child) = acp::AcpAgent::new(config)
-            .spawn_process()
+        let (mut process, stdin, stdout, mut stderr) = crate::process::Process::spawn(&config)
             .map_err(|e| AgentCatalogError::Io {
                 detail: e.to_string(),
             })?;
-        let mut process = crate::process::Process::new(child);
-        let driver = acp::Client.builder().connect_with(
+        let driver = acp::Client.v1().name("octarium").connect_with(
             acp::ByteStreams::new(stdin, stdout),
             async move |cx| {
                 let initialized = cx

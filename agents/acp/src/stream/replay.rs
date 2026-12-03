@@ -1,7 +1,7 @@
 //! `session/load` is an authoritative history boundary, not a local prompt.
 use std::collections::BTreeMap;
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use octarium_domain::session::{
     event::SessionEvent,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
@@ -373,7 +373,11 @@ fn fallback_user_keys(
             index += 1;
         }
         digest.update(b"]");
-        let digest = format!("{:x}", digest.finalize());
+        let digest: String = digest
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         let occurrence = occurrences.entry(digest.clone()).or_default();
         keys.insert(start, format!("{digest}:{}", *occurrence));
         *occurrence += 1;

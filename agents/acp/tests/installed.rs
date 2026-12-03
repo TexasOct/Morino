@@ -7,7 +7,7 @@ use std::{
 #[path = "support/installed_config.rs"]
 mod installed_config;
 use installed_config::{agy_config, codex_config};
-use octarium_acp::{AcpStream, Event, SessionOptions, StreamEvent, protocol::schema::v1 as acp};
+use octarium_acp::{AcpStream, Event, SessionOptions, StreamEvent, protocol::v1::schema as acp};
 use octarium_domain::{
     ConversationState,
     session::{activity::ActivityState, conversation::ConversationPhase, message::ContentBlock},

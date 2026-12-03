@@ -4,10 +4,7 @@ use std::sync::{
     mpsc,
 };
 
-use agent_client_protocol::{
-    self as acp, AcpAgentConfig,
-    schema::{ProtocolVersion, v1::*},
-};
+use agent_client_protocol::{self as acp, AcpAgentConfig, schema::ProtocolVersion, v1::schema::*};
 
 use crate::connection::{
     ConfigurationError, EVENT_BYTES, Event, EventWake, MAX_UPDATE_BYTES, Queued, SessionOptions,
@@ -222,17 +219,20 @@ impl Cancellations {
 fn configuration_error(error: acp::Error) -> ConfigurationError {
     // The callback can also carry local transport/decoding failures. Do not
     // turn an internal/unknown error into proof that the setter had no effect.
-    match error.code {
-        ErrorCode::MethodNotFound
-        | ErrorCode::InvalidParams
-        | ErrorCode::AuthRequired
-        | ErrorCode::ResourceNotFound => ConfigurationError::Rejected {
-            code: error.code.into(),
+    let code = error.code;
+    if code == acp::ErrorCode::METHOD_NOT_FOUND
+        || code == acp::ErrorCode::INVALID_PARAMS
+        || code == acp::ErrorCode::AUTH_REQUIRED
+        || code == acp::ErrorCode::RESOURCE_NOT_FOUND
+    {
+        ConfigurationError::Rejected {
+            code: code.into(),
             message: error.to_string(),
-        },
-        _ => ConfigurationError::Unknown {
+        }
+    } else {
+        ConfigurationError::Unknown {
             message: error.to_string(),
-        },
+        }
     }
 }
 
@@ -286,13 +286,12 @@ pub(crate) async fn run(
     let expected = permission_session.clone();
     let observed = expected.clone();
     let startup = ready.clone();
-    let (stdin, stdout, mut stderr, child) = acp::AcpAgent::new(config)
-        .spawn_process()
-        .map_err(|error| error.to_string())?;
-    let mut process = crate::process::Process::new(child);
+    let (mut process, stdin, stdout, mut stderr) =
+        crate::process::Process::spawn(&config).map_err(|error| error.to_string())?;
     let physical_exit = shared.physical_exit.clone();
     let driver = acp::Client
-        .builder()
+        .v1()
+        .name("octarium")
         .on_receive_notification(
             async move |update: SessionNotification, _cx| {
                 if let Some(expected) = observed.lock().unwrap_or_else(|e| e.into_inner()).as_ref()

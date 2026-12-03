@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use octarium_acp::{
     AcpConnection, ConfigurationError, ConnectionError, Event, SessionOptions,
-    protocol::{AcpAgentConfig, schema::v1::*},
+    protocol::{AcpAgentConfig, v1::schema::*},
 };
 use octarium_domain::session::activity::ActivityState;
 

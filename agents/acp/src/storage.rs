@@ -193,7 +193,7 @@ pub(crate) struct ReplayCapture {
 impl ReplayCapture {
     pub(crate) fn push(
         &mut self,
-        update: &crate::protocol::schema::v1::SessionNotification,
+        update: &crate::protocol::v1::schema::SessionNotification,
     ) -> Result<(), String> {
         self.store.put("replay", &self.len.to_string(), update)?;
         self.len += 1;
@@ -204,7 +204,7 @@ impl ReplayCapture {
 pub(crate) trait ReplaySource {
     fn len(&self) -> usize;
     fn get(&self, index: usize)
-    -> Result<crate::protocol::schema::v1::SessionNotification, String>;
+    -> Result<crate::protocol::v1::schema::SessionNotification, String>;
 }
 impl ReplaySource for ReplayCapture {
     fn len(&self) -> usize {
@@ -213,21 +213,21 @@ impl ReplaySource for ReplayCapture {
     fn get(
         &self,
         index: usize,
-    ) -> Result<crate::protocol::schema::v1::SessionNotification, String> {
+    ) -> Result<crate::protocol::v1::schema::SessionNotification, String> {
         self.store
             .get("replay", &index.to_string())?
             .ok_or_else(|| "Missing ACP replay record".into())
     }
 }
 #[cfg(test)]
-impl ReplaySource for Vec<crate::protocol::schema::v1::SessionNotification> {
+impl ReplaySource for Vec<crate::protocol::v1::schema::SessionNotification> {
     fn len(&self) -> usize {
         Vec::len(self)
     }
     fn get(
         &self,
         index: usize,
-    ) -> Result<crate::protocol::schema::v1::SessionNotification, String> {
+    ) -> Result<crate::protocol::v1::schema::SessionNotification, String> {
         self.as_slice()
             .get(index)
             .cloned()

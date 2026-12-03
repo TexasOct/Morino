@@ -49,7 +49,12 @@ impl SentAt {
     /// timezone cannot be discovered, omit rather than silently display UTC.
     pub fn local_hhmm(self, zone: &impl TimeZoneSource) -> Option<String> {
         let timezone = zone.local_timezone().ok()?;
-        Some(self.0.to_zoned(timezone).strftime("%H:%M").to_string())
+        Some(
+            self.0
+                .to_zoned_datetime(timezone)
+                .strftime("%H:%M")
+                .to_string(),
+        )
     }
 }
 
@@ -73,7 +78,10 @@ pub fn format_absolute(
         SupportedLocale::EnUs => "%m/%d/%Y, %-I:%M %p",
         SupportedLocale::ZhCn => "%Y/%m/%d %H:%M",
     };
-    let value = timestamp.to_zoned(timezone).strftime(pattern).to_string();
+    let value = timestamp
+        .to_zoned_datetime(timezone)
+        .strftime(pattern)
+        .to_string();
     catalog.tr(
         locale,
         if utc_fallback {

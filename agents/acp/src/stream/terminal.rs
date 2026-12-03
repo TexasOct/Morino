@@ -3,7 +3,7 @@
 //! Terminal IDs are never process IDs or independent tool-outcome authority.
 use std::collections::BTreeMap;
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use serde_json::Value;
 
 use super::StreamError;

@@ -6,7 +6,7 @@ use octarium_agent_protocol::{
 };
 use octarium_domain::session::settings::{SessionOption, SessionOptionChange, SessionOptionChoice};
 
-use crate::protocol::schema::v1 as acp;
+use crate::protocol::v1::schema as acp;
 
 const SYNTHETIC_MODE_OPTION_ID: &str = "octarium:mode";
 const SYNTHETIC_DEFAULT_MODE_VALUE: &str = "default";

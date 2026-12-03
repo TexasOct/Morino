@@ -1,5 +1,5 @@
 //! Run-local HMAC pseudonyms. Canonical values and the key are never serialized.
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::Serialize;
 use sha2::Sha256;
 

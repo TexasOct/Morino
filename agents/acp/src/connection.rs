@@ -10,7 +10,7 @@ use std::{
 
 use agent_client_protocol::{
     AcpAgentConfig,
-    schema::v1::{
+    v1::schema::{
         ContentBlock, InitializeResponse, NewSessionResponse, PromptResponse, SessionConfigId,
         SessionConfigOptionValue, SessionId, SessionModeId, SessionNotification,
         SetSessionConfigOptionResponse,

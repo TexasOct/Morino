@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use agent_client_protocol::{self as acp, schema::v1::*};
+use agent_client_protocol::{self as acp, v1::schema::*};
 use octarium_agent_protocol::{select_auto_approve_in, select_auto_approve_option};
 use octarium_domain::session::permission::{
     PermissionConsumer, PermissionDecision, PermissionOption, PermissionOptionKind as Kind,
@@ -28,7 +28,7 @@ mod tests;
 pub(crate) const CAPACITY: usize = 16;
 pub(crate) const DEADLINE: Duration = Duration::from_secs(300);
 struct Pending {
-    responder: acp::Responder<RequestPermissionResponse>,
+    responder: acp::Responder<RequestPermissionResponse, acp::V1>,
     request: PermissionRequest,
     bytes: usize,
     deadline: Instant,
@@ -99,7 +99,7 @@ impl Permissions {
     pub(crate) fn insert(
         &self,
         request: RequestPermissionRequest,
-        responder: acp::Responder<RequestPermissionResponse>,
+        responder: acp::Responder<RequestPermissionResponse, acp::V1>,
         consumer: PermissionConsumer,
         shared: &Shared,
     ) -> Result<Option<Registered>, acp::Error> {

@@ -114,10 +114,8 @@ fn relative_thresholds_and_direction() {
 #[test]
 fn utc_wrappers_and_unavailable() {
     let mut catalog = Catalog::new();
-    let time: SystemTime = "2026-09-21T16:30:00Z"
-        .parse::<jiff::Timestamp>()
-        .unwrap()
-        .into();
+    let time: SystemTime =
+        SystemTime::try_from("2026-09-21T16:30:00Z".parse::<jiff::Timestamp>().unwrap()).unwrap();
     assert_eq!(
         format_absolute(&mut catalog, EnUs, time, &Unavailable),
         "09/21/2026, 4:30 PM (UTC)"

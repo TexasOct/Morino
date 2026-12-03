@@ -4,7 +4,7 @@ name              = "octarium-acp"
 version.workspace = true
 
 [dependencies]
-agent-client-protocol             = { version = "=3.6.0", features = ["process"] }
+agent-client-protocol             = { version = "=5.6.1", features = ["process"] }
 async-channel                     = "2"
 async-io                          = "2"
 async-process                     = "2"

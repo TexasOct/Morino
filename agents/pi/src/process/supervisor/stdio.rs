@@ -223,8 +223,13 @@ pub(super) fn spawn_writer_async(
 ) -> io::Result<WorkerHandle> {
     use std::os::fd::OwnedFd;
     let file = std::fs::File::from(OwnedFd::from(stdin));
-    let mut async_stdin =
-        tokio::io::unix::AsyncFd::with_interest(PipeFd(file), tokio::io::Interest::WRITABLE)?;
+    // SAFETY: the pipe fd is owned here and lives as long as the AsyncFd.
+    let mut async_stdin = unsafe {
+        tokio::io::unix::AsyncFd::register_with_interest(
+            PipeFd(file),
+            tokio::io::Interest::WRITABLE,
+        )
+    }?;
     let PipeContext {
         reaped,
         events,
@@ -344,8 +349,13 @@ pub(super) fn spawn_stdout_reader_async(
 ) -> io::Result<WorkerHandle> {
     use std::os::fd::OwnedFd;
     let file = std::fs::File::from(OwnedFd::from(stdout));
-    let async_stdout =
-        tokio::io::unix::AsyncFd::with_interest(PipeFd(file), tokio::io::Interest::READABLE)?;
+    // SAFETY: the pipe fd is owned here and lives as long as the AsyncFd.
+    let async_stdout = unsafe {
+        tokio::io::unix::AsyncFd::register_with_interest(
+            PipeFd(file),
+            tokio::io::Interest::READABLE,
+        )
+    }?;
     let PipeContext {
         reaped,
         events,
@@ -575,8 +585,13 @@ pub(super) fn spawn_stderr_reader_async(
 ) -> io::Result<WorkerHandle> {
     use std::os::fd::OwnedFd;
     let file = std::fs::File::from(OwnedFd::from(stderr));
-    let async_stderr =
-        tokio::io::unix::AsyncFd::with_interest(PipeFd(file), tokio::io::Interest::READABLE)?;
+    // SAFETY: the pipe fd is owned here and lives as long as the AsyncFd.
+    let async_stderr = unsafe {
+        tokio::io::unix::AsyncFd::register_with_interest(
+            PipeFd(file),
+            tokio::io::Interest::READABLE,
+        )
+    }?;
     let PipeContext {
         reaped,
         events,

@@ -1,5 +1,6 @@
 use agent_client_protocol::{
-    Channel, RawJsonRpcMessage, RawJsonRpcResponse, Responder, TransportFrame, role::UntypedRole,
+    Channel, Client, RawJsonRpcId, RawJsonRpcMessage, RawJsonRpcResponse, Responder,
+    TransportFrame, V1,
 };
 use futures_lite::StreamExt as _;
 use serde_json::json;
@@ -40,8 +41,8 @@ fn cancelled_selection(expired: bool) {
         let consumer = PermissionConsumer::default();
         let guard = Mutex::new(Some(consumer.acquire()));
         let (transport, mut peer) = Channel::duplex();
-        UntypedRole.builder().on_receive_request(
-            async move |request: RequestPermissionRequest, responder: Responder<RequestPermissionResponse>, _cx| {
+        Client.v1().on_receive_request(
+            async move |request: RequestPermissionRequest, responder: Responder<RequestPermissionResponse, V1>, _cx| {
                 let Registered { request, cancellation, done, .. } = registry.insert(request, responder, consumer.clone(), &shared)?.unwrap();
                 assert!(!cancellation.is_cancelled());
                 assert!(consumer.current().is_some());
@@ -66,10 +67,10 @@ fn cancelled_selection(expired: bool) {
                 "session/request_permission".into(), json!({
                     "sessionId": "session", "toolCall": {"toolCallId": "tool"},
                     "options": [{"optionId": "allow", "name": "Allow once", "kind": "allow_once"}],
-                }), RequestId::Number(1),
+                }), RawJsonRpcId::Number(1),
             )?)).unwrap();
             let Some(TransportFrame::Single(RawJsonRpcMessage::Response(RawJsonRpcResponse::Result { id, result }))) = peer.rx.next().await else { panic!("expected permission response") };
-            assert_eq!(id, RequestId::Number(1));
+            assert_eq!(id, RawJsonRpcId::Number(1));
             assert_eq!(result, json!({"outcome": {"outcome": "cancelled"}}));
             Ok(())
         }).await.unwrap();
@@ -128,11 +129,11 @@ fn auto_approve_selects_allow_once_and_settles_pending_entries() {
         let consumer = PermissionConsumer::default();
         let _guard = consumer.acquire();
         let (transport, mut peer) = Channel::duplex();
-        UntypedRole
-            .builder()
+        Client
+            .v1()
             .on_receive_request(
                 async move |request: RequestPermissionRequest,
-                            responder: Responder<RequestPermissionResponse>,
+                            responder: Responder<RequestPermissionResponse, V1>,
                             _cx| {
                     let registered = registry
                         .insert(request, responder, consumer.clone(), &shared)?
@@ -156,7 +157,7 @@ fn auto_approve_selects_allow_once_and_settles_pending_entries() {
                                 {"optionId": "always", "name": "Allow always", "kind": "allow_always"}
                             ]
                         }),
-                        RequestId::Number(2),
+                        RawJsonRpcId::Number(2),
                     )?))
                     .unwrap();
                 let Some(TransportFrame::Single(RawJsonRpcMessage::Response(
@@ -165,7 +166,7 @@ fn auto_approve_selects_allow_once_and_settles_pending_entries() {
                 else {
                     panic!("expected permission response")
                 };
-                assert_eq!(id, RequestId::Number(2));
+                assert_eq!(id, RawJsonRpcId::Number(2));
                 assert_eq!(
                     result,
                     json!({"outcome": {"outcome": "selected", "optionId": "once"}})

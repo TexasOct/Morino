@@ -24,7 +24,10 @@ impl UnixHalf {
             .raw_fd()
             .ok_or_else(|| io::Error::other("expected a nonblocking Unix lane half"))?;
         let _runtime = crate::async_runtime::io_runtime().enter();
-        AsyncFd::new(Descriptor(transport, fd)).map(Self)
+        // SAFETY: `Descriptor` owns the fd, which stays valid for the AsyncFd lifetime.
+        unsafe { AsyncFd::register(Descriptor(transport, fd)) }
+            .map(Self)
+            .map_err(io::Error::from)
     }
 
     pub async fn receive(&mut self) -> Result<Vec<u8>, TransportError> {

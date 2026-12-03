@@ -262,14 +262,16 @@ impl Connections {
     ) -> Result<()> {
         let unix_listener = unix_acceptor
             .map(|acceptor| {
-                AsyncFd::with_interest(acceptor, Interest::READABLE)
+                // SAFETY: the acceptor owns the listening fd for the AsyncFd lifetime.
+                unsafe { AsyncFd::register_with_interest(acceptor, Interest::READABLE) }
                     .context("registering the listening socket")
                     .inspect_err(|_| logging::start_failed("socket_registration"))
             })
             .transpose()?;
         let remote_listener = remote_acceptor
             .map(|acceptor| {
-                AsyncFd::with_interest(acceptor, Interest::READABLE)
+                // SAFETY: the acceptor owns the listening fd for the AsyncFd lifetime.
+                unsafe { AsyncFd::register_with_interest(acceptor, Interest::READABLE) }
                     .context("registering the remote listener")
                     .inspect_err(|_| logging::start_failed("socket_registration"))
             })

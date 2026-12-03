@@ -76,7 +76,7 @@ fn read_database(path: &Path, session: &str) -> rusqlite::Result<Option<CurrentN
     }
     uri.push_str("?mode=ro&readonly_shm=1");
     let vfs = read_only::name().ok_or(rusqlite::Error::InvalidQuery)?;
-    let connection = Connection::open_with_flags_and_vfs(
+    let mut connection = Connection::open_with_flags_and_vfs(
         uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY
             | OpenFlags::SQLITE_OPEN_URI

@@ -13,7 +13,7 @@ use octarium_logging::LogContext;
 
 use crate::{
     AcpStream, ConfigurationError, ConnectionError, Event, SessionOptions, StreamEvent,
-    protocol::{AcpAgentConfig, schema::v1 as acp},
+    protocol::{AcpAgentConfig, v1::schema as acp},
 };
 
 const CAPACITY: usize = 4096;

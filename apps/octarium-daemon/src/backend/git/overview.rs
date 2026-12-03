@@ -151,7 +151,7 @@ struct Signals {
 /// `git init` becomes visible without a new subscription.
 enum Active {
     Repository(Box<Repository>),
-    Absent(Absent),
+    Absent(Box<Absent>),
 }
 
 struct Repository {
@@ -352,7 +352,7 @@ impl Source {
             Presence::Repository(controller) => Ok(Active::Repository(Box::new(
                 self.watch_repository(*controller)?,
             ))),
-            Presence::Absent(latest) => Ok(Active::Absent(self.watch_absent(*latest)?)),
+            Presence::Absent(latest) => Ok(Active::Absent(Box::new(self.watch_absent(*latest)?))),
         }
     }
 

@@ -56,10 +56,10 @@ impl Projection {
             .iter()
             .map(|record| (&record["turnId"], &record["item"]))
             .collect();
-        format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&items).expect("JSON values serialize"))
-        )
+        Sha256::digest(serde_json::to_vec(&items).expect("JSON values serialize"))
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     pub(super) fn valid_usage(&self, params: &Value) -> bool {

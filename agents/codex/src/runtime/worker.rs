@@ -92,7 +92,8 @@ impl AsRawFd for PipeFd {
 fn into_async_fd<T: Into<OwnedFd>>(fd: T, interest: Interest) -> std::io::Result<AsyncFd<PipeFd>> {
     let file = std::fs::File::from(fd.into());
     nonblocking(&file)?;
-    AsyncFd::with_interest(PipeFd(file), interest)
+    // SAFETY: the fd is owned by `PipeFd` for the whole `AsyncFd` lifetime.
+    unsafe { AsyncFd::register_with_interest(PipeFd(file), interest) }.map_err(std::io::Error::from)
 }
 
 fn prepare_shutdown(

@@ -1,7 +1,7 @@
 //! ACP's typed updates enter the same domain stream as Pi and native Codex.
 use std::collections::{BTreeMap, VecDeque};
 
-use agent_client_protocol::{AcpAgentConfig, schema::v1 as acp};
+use agent_client_protocol::{AcpAgentConfig, v1::schema as acp};
 use octarium_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
@@ -701,11 +701,14 @@ impl AcpStream {
         use sha2::{Digest, Sha256};
         let history_scope = options.history_scope.clone().unwrap_or_else(|| {
             format!(
-                "acp-history:{:x}",
+                "acp-history:{}",
                 Sha256::digest(
                     serde_json::to_vec(&(&config, &options.workspace))
                         .expect("ACP history scope serialization")
                 )
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
             )
         });
         let connection = open(config, options)?;

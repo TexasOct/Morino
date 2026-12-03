@@ -24,7 +24,10 @@ impl UnixHalf {
         if transport.raw_fd().is_none() {
             return Err(io::Error::other("expected a nonblocking Unix lane half"));
         }
-        AsyncFd::new(Descriptor(transport)).map(Self)
+        // SAFETY: `Descriptor` owns the fd, which stays valid for the AsyncFd lifetime.
+        unsafe { AsyncFd::register(Descriptor(transport)) }
+            .map(Self)
+            .map_err(io::Error::from)
     }
 
     /// Cancel-safe: `try_receive` persists an incomplete frame on the native

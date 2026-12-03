@@ -1,5 +1,5 @@
 #[cfg(unix)]
-use std::os::fd::AsRawFd;
+use std::os::fd::AsFd;
 use std::{
     io,
     sync::atomic::{AtomicBool, Ordering},
@@ -11,12 +11,11 @@ use super::supervisor::{EventSender, RuntimeEvent};
 use crate::pi::protocol::JsonlDecoder;
 
 #[cfg(unix)]
-pub(super) fn set_nonblocking(pipe: &impl AsRawFd) -> io::Result<()> {
+pub(super) fn set_nonblocking(pipe: &impl AsFd) -> io::Result<()> {
     use nix::fcntl::{FcntlArg, OFlag, fcntl};
-    let fd = pipe.as_raw_fd();
-    let flags = fcntl(fd, FcntlArg::F_GETFL).map_err(os_error)?;
+    let flags = fcntl(pipe, FcntlArg::F_GETFL).map_err(os_error)?;
     fcntl(
-        fd,
+        pipe,
         FcntlArg::F_SETFL(OFlag::from_bits_truncate(flags) | OFlag::O_NONBLOCK),
     )
     .map_err(os_error)?;

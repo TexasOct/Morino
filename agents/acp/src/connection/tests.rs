@@ -6,7 +6,7 @@ use super::*;
 
 #[test]
 fn immediate_cancel_follows_each_exact_prompt_without_a_peer_started_barrier() {
-    use agent_client_protocol::schema::v1::{StopReason, TextContent};
+    use agent_client_protocol::v1::schema::{StopReason, TextContent};
     let config = AcpAgentConfig::new("python3").args([
         format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
         "cancel".into(),
@@ -59,7 +59,7 @@ fn cancellation_retains_permission_settlement_while_the_ordinary_event_channel_i
     connection.poll(); // Discard the startup baseline, not permission evidence.
     let id = connection
         .prompt(vec![ContentBlock::Text(
-            agent_client_protocol::schema::v1::TextContent::new("pressure"),
+            agent_client_protocol::v1::schema::TextContent::new("pressure"),
         )])
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -112,7 +112,7 @@ fn cancellation_retains_permission_settlement_while_the_ordinary_event_channel_i
         .position(|event| matches!(event, Event::PermissionSettled { .. }))
         .unwrap();
     assert!(requested < settled);
-    assert!(events.iter().any(|event| matches!(event, Event::PromptFinished { id: current, result: Ok(response) } if *current == id && response.stop_reason == agent_client_protocol::schema::v1::StopReason::Cancelled)));
+    assert!(events.iter().any(|event| matches!(event, Event::PromptFinished { id: current, result: Ok(response) } if *current == id && response.stop_reason == agent_client_protocol::v1::schema::StopReason::Cancelled)));
     assert_eq!(connection.permission_slots.load(Ordering::Acquire), 0);
     connection.shutdown(Duration::from_secs(3)).unwrap();
 }

@@ -12,8 +12,9 @@ the source that the Worker checks before attaching an observation. Workspace
 publication and foreground request ordering belong to the Worker and Shell.
 
 An observation, a feature binding, or an admitted operation can hold the
-lease. When the last holder goes away, the remote adapter closes the
-observation and releases the original lease. Weak index entries do not extend
-that lifetime.
+lease. `shared_observation` serializes acquisition per key on one origin.
+The last holder hands shutdown and release to the lease, which retains the
+gate until settlement. The remote adapter supplies the original-lane calls.
+Weak index entries do not extend the lifetime of a workspace observation.
 
 Run `cargo nextest run -p octarium-client-workspace --lib --locked --offline`.

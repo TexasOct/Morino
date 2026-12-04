@@ -7,7 +7,7 @@ use octarium_i18n::message::UiText;
 use octarium_ui_files::{
     FilesTreePath, TreeProjectionKey, TreeProjectionKind,
     browser::FilesScope,
-    mutate::{CaptureError, MutationTarget},
+    mutate::{CaptureError, MutationTarget, TreeMutation},
     view::files::{ResourceError, ResourceMutators, ResourceTarget},
 };
 
@@ -272,29 +272,16 @@ impl ViewState {
         let FileMutation::Rename {
             token,
             target,
-            error,
             restore_focus,
             ..
         } = mutation
         else {
             return;
         };
-        let Some(connection) = self.connection.clone() else {
-            error.set(Some("Files connection unavailable".into()));
-            return;
-        };
         if !self.file_mutation_fields.0.begin() {
             return;
         }
-        let state = self.clone();
-        self.owner.run(|| {
-            spawn(async move {
-                let result = connection
-                    .rename_workspace_entry(&target.scope.workspace, &target.file, &new_name)
-                    .await;
-                state.finish_tree_mutation(token, target, restore_focus, result.map(|_| ()));
-            })
-        });
+        self.start_tree_mutation(token, target, restore_focus, TreeMutation::Rename(new_name));
     }
 
     pub(crate) fn confirm_file_delete(&self, original: &Rc<()>) {
@@ -319,20 +306,46 @@ impl ViewState {
             error.set(Some("The original file scope is no longer current".into()));
             return;
         }
-        let Some(connection) = self.connection.clone() else {
-            error.set(Some("Files connection unavailable".into()));
-            return;
-        };
         if !self.file_mutation_fields.0.begin() {
             return;
         }
+        self.start_tree_mutation(token, target, restore_focus, TreeMutation::Delete);
+    }
+
+    fn start_tree_mutation(
+        &self,
+        token: Rc<()>,
+        target: MutationTarget,
+        restore_focus: Rc<dyn Fn()>,
+        mutation: TreeMutation,
+    ) {
+        use octarium_domain::files::FileOperationError;
+
+        let started = self
+            .connection
+            .as_ref()
+            .ok_or(FileOperationError::Denied)
+            .and_then(|connection| {
+                let service = self
+                    .model
+                    .with_untracked(|model| model.service.clone())
+                    .ok_or(FileOperationError::Denied)?;
+                connection.start_file_mutation(target, &service, mutation)
+            });
+        let completion = match started {
+            Ok(completion) => completion,
+            Err(error) => {
+                self.finish_tree_mutation(token, restore_focus, Err(error));
+                return;
+            }
+        };
         let state = self.clone();
         self.owner.run(|| {
             spawn(async move {
-                let result = connection
-                    .delete_workspace_entry(&target.scope.workspace, &target.file)
-                    .await;
-                state.finish_tree_mutation(token, target, restore_focus, result);
+                let result = completion.await.unwrap_or_else(|error| {
+                    Err(FileOperationError::WriteFailed(error.to_string()))
+                });
+                state.finish_tree_mutation(token, restore_focus, result);
             })
         });
     }
@@ -340,7 +353,6 @@ impl ViewState {
     fn finish_tree_mutation(
         &self,
         token: Rc<()>,
-        target: MutationTarget,
         restore_focus: Rc<dyn Fn()>,
         result: Result<(), octarium_domain::files::FileOperationError>,
     ) {
@@ -357,16 +369,6 @@ impl ViewState {
         if dismiss && self.file_mutation_is_current(&token) {
             let _ = self.file_mutation.try_set(None);
             restore_focus();
-        }
-        if result.is_ok()
-            && let Some(connection) = &self.connection
-        {
-            let _ = connection.files(target.refresh_parent());
-            if let Some(editor) = connection.editor(&target.scope.workspace) {
-                for intent in target.check_open_documents(editor.view().documents) {
-                    let _ = editor.submit(intent);
-                }
-            }
         }
     }
 }

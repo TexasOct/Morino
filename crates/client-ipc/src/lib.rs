@@ -2,6 +2,7 @@
 
 pub mod async_runtime;
 pub mod bootstrap;
+pub mod client_import;
 pub mod control_lane;
 pub mod file_create;
 pub mod files;
@@ -9,10 +10,12 @@ mod framed_connection;
 pub mod git;
 mod handshake;
 pub mod inbound;
+pub mod local_tls;
 pub mod observe;
 pub mod outbound;
 pub mod permission;
 pub mod pty;
+pub mod recovery;
 pub mod registry;
 pub mod request;
 pub mod session;

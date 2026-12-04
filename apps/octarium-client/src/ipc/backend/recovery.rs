@@ -13,15 +13,8 @@ use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, QueueRecoveryConsumer, RequestHandle,
     WorkspaceKey,
 };
+use octarium_client_ipc::recovery;
 use octarium_sync::PoisonExt;
-use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
-    ids::WireWorkspaceKey,
-    lifecycle::{
-        OPERATION_RECOVERY_ACQUIRE, OPERATION_RECOVERY_RELEASE, WireRecoveryAcquireRequest,
-        WireRecoveryGrant, WireRecoveryReleaseRequest, WireRecoveryReleased,
-    },
-};
 use tokio::sync::mpsc as async_mpsc;
 
 use super::{QueuedCommand, RemoteClient, remote_failed};
@@ -49,7 +42,7 @@ impl Recoveries {
         workspace: WorkspaceKey,
     ) -> Result<Self, super::RemoteError> {
         let (sender, mut receiver) = async_mpsc::unbounded_channel();
-        let wire_workspace = WireWorkspaceKey::from(&workspace);
+        let registered_workspace = workspace.clone();
         crate::async_runtime::spawn(async move {
             while let Some(operation) = receiver.recv().await {
                 match operation {
@@ -57,25 +50,9 @@ impl Recoveries {
                         if matches!(*registration.lock_or_recover(), Registration::Withdrawn) {
                             continue;
                         }
-                        let result = client
-                            .call_async::<WireRecoveryGrant>(
-                                OPERATION_RECOVERY_ACQUIRE,
-                                serde_json::json!(WireRecoveryAcquireRequest {
-                                    schema: WIRE_SCHEMA_VERSION,
-                                    workspace: wire_workspace.clone(),
-                                }),
-                            )
-                            .await;
-                        let result = match result {
-                            Ok(grant) if grant.grant != 0 && grant.workspace == wire_workspace => {
-                                Ok(grant.grant)
-                            }
-                            Ok(_) => Err(BackendError::new(
-                                ErrorCode::InvalidInput,
-                                "recovery registration returned a mismatched grant",
-                            )),
-                            Err(error) => Err(remote_failed(error)),
-                        };
+                        let result = recovery::acquire(&client.requests, &registered_workspace)
+                            .await
+                            .map_err(|error| remote_failed(error.into()));
                         if result.is_err() {
                             client.disconnect("recovery registration did not complete");
                         }
@@ -180,16 +157,7 @@ impl Recoveries {
 }
 
 async fn release_async(client: &RemoteClient, grant: u64) {
-    let result = client
-        .call_async::<WireRecoveryReleased>(
-            OPERATION_RECOVERY_RELEASE,
-            serde_json::json!(WireRecoveryReleaseRequest {
-                schema: WIRE_SCHEMA_VERSION,
-                grant
-            }),
-        )
-        .await;
-    if !matches!(result, Ok(reply) if reply.grant == grant) {
+    if recovery::release(&client.requests, grant).await.is_err() {
         client.disconnect("recovery withdrawal could not be acknowledged");
     }
 }

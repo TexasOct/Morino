@@ -9,49 +9,44 @@ use octarium_wire::{
     },
 };
 
-use crate::ipc::{ClientControl, RemoteError};
+use crate::request::{RequestError, Requests};
 
-impl ClientControl {
-    /// Fetch one backend-bound migration artifact without decoding a client document.
-    /// Blocking; callers decide whether an absent local document authorizes import.
-    pub fn client_import(&self, backend: &BackendId) -> Result<Vec<u8>, RemoteError> {
-        let artifact = self.client().call(
+/// Fetch an opaque backend-bound migration artifact on the supplied lane.
+pub fn fetch(requests: &Requests, backend: &BackendId) -> Result<Vec<u8>, RequestError> {
+    let artifact = requests.call(
+        OPERATION_CLIENT_IMPORT,
+        serde_json::json!({"schema": WIRE_SCHEMA_VERSION}),
+    )?;
+    validate_import(artifact, backend)
+}
+
+pub async fn fetch_async(
+    requests: &Requests,
+    backend: &BackendId,
+) -> Result<Vec<u8>, RequestError> {
+    let artifact = requests
+        .call_async(
             OPERATION_CLIENT_IMPORT,
             serde_json::json!({"schema": WIRE_SCHEMA_VERSION}),
-        )?;
-        validate_import(artifact, backend)
-    }
-
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    pub(crate) async fn client_import_async(
-        &self,
-        backend: &BackendId,
-    ) -> Result<Vec<u8>, RemoteError> {
-        let artifact = self
-            .client()
-            .call_async(
-                OPERATION_CLIENT_IMPORT,
-                serde_json::json!({"schema": WIRE_SCHEMA_VERSION}),
-            )
-            .await?;
-        validate_import(artifact, backend)
-    }
+        )
+        .await?;
+    validate_import(artifact, backend)
 }
 
 fn validate_import(
     artifact: WireClientImport,
     backend: &BackendId,
-) -> Result<Vec<u8>, RemoteError> {
+) -> Result<Vec<u8>, RequestError> {
     if !octarium_wire::schema_is_supported(artifact.schema)
         || artifact
             .backend
             .to_api()
-            .map_err(|error| RemoteError::Closed(error.to_string()))?
+            .map_err(|error| RequestError::Closed(error.to_string()))?
             != *backend
         || artifact.format != CLIENT_IMPORT_FORMAT
         || artifact.bytes.len() > MAX_CLIENT_IMPORT_BYTES
     {
-        return Err(RemoteError::Closed(
+        return Err(RequestError::Closed(
             "Daemon returned an incompatible client migration artifact".into(),
         ));
     }
@@ -90,12 +85,8 @@ mod tests {
         let mut malformed = good.clone();
         malformed.backend.value = String::new();
         let expected = malformed.backend.to_api().unwrap_err().to_string();
-        assert_eq!(
-            validate_import(malformed, &backend)
-                .unwrap_err()
-                .to_string(),
-            expected
-        );
+        assert!(matches!(validate_import(malformed, &backend),
+            Err(RequestError::Closed(detail)) if detail == expected));
         let mut format = good.clone();
         format.format = "wrong".into();
         let mut size = good;

@@ -23,7 +23,6 @@ use octarium_wire::{
 
 use super::{BusinessConnector, RemoteClient, RemoteError, RemoteSubscription, RemoteWorkspace};
 
-mod import;
 mod permission;
 mod provisioning;
 mod registry;
@@ -101,6 +100,22 @@ impl ClientControl {
     /// subscriptions and grants. Those identities never migrate to a new epoch.
     pub fn client(&self) -> &Arc<RemoteClient> {
         &self.client
+    }
+
+    /// Fetch the migration artifact through the original control lane.
+    pub fn client_import(&self, backend: &octarium_api::BackendId) -> Result<Vec<u8>, RemoteError> {
+        Ok(octarium_client_ipc::client_import::fetch(
+            &self.client.requests,
+            backend,
+        )?)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub(crate) async fn client_import_async(
+        &self,
+        backend: &octarium_api::BackendId,
+    ) -> Result<Vec<u8>, RemoteError> {
+        Ok(octarium_client_ipc::client_import::fetch_async(&self.client.requests, backend).await?)
     }
 
     /// Select a live control lane before admitting a NEW operation. This is a

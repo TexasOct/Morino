@@ -28,6 +28,12 @@ client and owns resource-specific stream interpretation.
 `request.rs` owns sequence reservation, reply registration, receipt decoding
 and stale-epoch invalidation. A receipt is valid only on its original lane.
 
+`recovery.rs` validates queue recovery grants and release acknowledgements.
+The app serializes their lifecycle and closes the lane when custody is uncertain.
+`client_import.rs` validates the migration artifact envelope and returns opaque
+bytes to the app. `local_tls.rs` reads and updates the listener setting over the
+management lane selected by the app.
+
 `file_create.rs` owns the production Capture, Execute and Inspect exchanges.
 Execute consumes its original capture on the same physical lane. Inspect takes
 a lane selected by the app, verifies the backend, and only observes the original

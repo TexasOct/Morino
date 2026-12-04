@@ -7,6 +7,13 @@ use std::{
 use octarium_api::{BackendId, ServiceId, SessionKey, identity::RuntimeLease};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_transport::{Transport, TransportError};
+use octarium_wire::{
+    ids::WireWorkspaceKey,
+    lifecycle::{
+        OPERATION_RECOVERY_ACQUIRE, OPERATION_RECOVERY_RELEASE, WireRecoveryGrant,
+        WireRecoveryReleased,
+    },
+};
 
 use super::{
     super::permissions::tests::{pair, reply, request, workspace},
@@ -265,18 +272,35 @@ fn mismatched_recovery_release_ack_closes_the_connection() {
 
 #[test]
 fn invalid_recovery_registration_is_not_published() {
-    let (client, server) = pair(move |mut lane, session| {
-        grant(&mut lane, &session, 0);
-        assert!(matches!(lane.receive(), Err(TransportError::Closed)));
-    });
     let scope = scope();
-    let lane = Recoveries::start(client.clone(), scope.clone()).unwrap();
-    let (queue, _receiver) = commands();
-    let consumer = lane
-        .acquire(&scope, queue, Arc::new(AtomicBool::new(false)))
-        .unwrap();
-    assert!(
-        matches!(wait_admission(&consumer, &claim_command(&scope)), Err(error) if error.code == ErrorCode::InvalidInput)
-    );
-    server.join().unwrap();
+    let foreign = WorkspaceKey {
+        workspace: WorkspaceId::parse("other-workspace").unwrap(),
+        backend: scope.backend.clone(),
+    };
+    for invalid in [
+        WireRecoveryGrant {
+            grant: 0,
+            workspace: WireWorkspaceKey::from(&scope),
+        },
+        WireRecoveryGrant {
+            grant: 31,
+            workspace: WireWorkspaceKey::from(&foreign),
+        },
+    ] {
+        let (client, server) = pair(move |mut lane, session| {
+            let acquire = request(&mut lane, &session);
+            assert_eq!(acquire.name.as_str(), OPERATION_RECOVERY_ACQUIRE);
+            reply(&mut lane, &session, acquire, serde_json::json!(invalid));
+            assert!(matches!(lane.receive(), Err(TransportError::Closed)));
+        });
+        let lane = Recoveries::start(client, scope.clone()).unwrap();
+        let (queue, _receiver) = commands();
+        let consumer = lane
+            .acquire(&scope, queue, Arc::new(AtomicBool::new(false)))
+            .unwrap();
+        assert!(
+            matches!(wait_admission(&consumer, &claim_command(&scope)), Err(error) if error.code == ErrorCode::InvalidInput)
+        );
+        server.join().unwrap();
+    }
 }

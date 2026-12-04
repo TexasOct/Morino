@@ -10,10 +10,7 @@ use octarium_api::ServiceId;
 use octarium_protocol::{ClientIdentity, OutputGrant, OutputMessage};
 use octarium_transport::{OutputConnector, OutputLane, Transport, TransportError, loopback_tls};
 use octarium_wire::{
-    local_tls::{
-        OPERATION_LOCAL_TLS_ENROLL, OPERATION_LOCAL_TLS_SETTINGS, WireLocalTlsEnroll,
-        WireLocalTlsEnrollment, WireLocalTlsSettings, WireLocalTlsStatus,
-    },
+    local_tls::{OPERATION_LOCAL_TLS_ENROLL, WireLocalTlsEnroll, WireLocalTlsEnrollment},
     schema_is_supported,
 };
 
@@ -29,16 +26,12 @@ impl ClientControl {
         enabled: Option<bool>,
     ) -> Result<bool, RemoteError> {
         let lane = self.registry_client_at(service)?;
-        let status: WireLocalTlsStatus = lane.call(
-            OPERATION_LOCAL_TLS_SETTINGS,
-            serde_json::to_value(WireLocalTlsSettings {
-                schema: lane.schema(),
-                service: service.into(),
-                enabled,
-            })?,
-        )?;
-        require_schema(status.schema)?;
-        Ok(status.enabled)
+        Ok(octarium_client_ipc::local_tls::settings(
+            &lane.requests,
+            lane.schema(),
+            service,
+            enabled,
+        )?)
     }
 
     /// Attach over TLS after enrolling through the private local Unix socket.

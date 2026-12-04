@@ -20,64 +20,6 @@ pub(super) const OCTETS: &str = "application/octet-stream";
 const ACCOUNT: &str = "TexasOct/Octarium";
 
 #[cfg(not(feature = "ota-preview"))]
-#[allow(deprecated, reason = "update login keychain generic passwords")]
-pub(super) fn save_token(service: &str, token: &str) -> Result<(), CheckError> {
-    use objc2_core_foundation::CFRetained;
-    use objc2_security::{SecKeychain, SecKeychainItem, errSecItemNotFound};
-    use std::ptr::{self, NonNull};
-
-    if !valid_token(token) {
-        return Err(CheckError::Credentials);
-    }
-    let service_len = u32::try_from(service.len()).map_err(|_| CheckError::Credentials)?;
-    let mut item = ptr::null_mut();
-    // SAFETY: the strings and output pointer are live for the duration of the call.
-    let status = unsafe {
-        SecKeychain::find_generic_password(
-            None,
-            service_len,
-            service.as_ptr().cast(),
-            ACCOUNT.len() as u32,
-            ACCOUNT.as_ptr().cast(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            &mut item,
-        )
-    };
-    let status = match status {
-        0 => {
-            let item = NonNull::new(item).ok_or(CheckError::Credentials)?;
-            // SAFETY: Security.framework returned an owned item reference and token is live.
-            unsafe {
-                let item = CFRetained::<SecKeychainItem>::from_raw(item);
-                item.modify_attributes_and_data(
-                    ptr::null(),
-                    token.len() as u32,
-                    token.as_ptr().cast(),
-                )
-            }
-        }
-        status if status == errSecItemNotFound => {
-            // SAFETY: all buffers are live and token has been validated as nonempty.
-            unsafe {
-                SecKeychain::add_generic_password(
-                    None,
-                    service_len,
-                    service.as_ptr().cast(),
-                    ACCOUNT.len() as u32,
-                    ACCOUNT.as_ptr().cast(),
-                    token.len() as u32,
-                    NonNull::from(token.as_bytes()).cast(),
-                    ptr::null_mut(),
-                )
-            }
-        }
-        other => other,
-    };
-    (status == 0).then_some(()).ok_or(CheckError::Credentials)
-}
-
-#[cfg(not(feature = "ota-preview"))]
 #[allow(deprecated, reason = "read login keychain generic passwords")]
 pub(super) fn keychain_token(service: &str) -> Result<String, CheckError> {
     use objc2_security::{SecKeychain, SecKeychainItem};

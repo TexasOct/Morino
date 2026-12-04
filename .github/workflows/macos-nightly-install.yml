@@ -52,6 +52,7 @@ jobs:
       - name: Sign and notarize AppKit client package
         env:
           GH_TOKEN: ${{ github.token }}
+          OCTARIUM_NIGHTLY_READ_TOKEN: ${{ secrets.OCTARIUM_NIGHTLY_READ_TOKEN }}
         run: python3 .github/workflows/macos_nightly.py build
       - name: Remove temporary Apple credentials
         if: always()

@@ -56,8 +56,11 @@ pub(super) fn credential_service() -> Option<String> {
 }
 
 #[cfg(not(feature = "ota-preview"))]
-pub(super) fn save_token(token: &str) -> Result<(), CheckError> {
-    private::save_token(&credential_service().ok_or(CheckError::Unavailable)?, token)
+fn private_token(service: &str) -> Result<std::borrow::Cow<'static, str>, CheckError> {
+    match option_env!("OCTARIUM_NIGHTLY_READ_TOKEN").filter(|_| NIGHTLY_BUILD.is_some()) {
+        Some(token) if private::valid_token(token) => Ok(std::borrow::Cow::Borrowed(token)),
+        _ => private::keychain_token(service).map(std::borrow::Cow::Owned),
+    }
 }
 
 #[cfg(not(feature = "ota-preview"))]
@@ -89,7 +92,7 @@ pub(super) fn config() -> Option<Config> {
     Some(Config {
         source: Box::new(move || {
             if let Some(service) = &service {
-                let token = private::keychain_token(service)?;
+                let token = private_token(service)?;
                 fetch(pointer_tag, |tag, name, limit| {
                     private::asset_bytes(tag, name, limit, &token, request)
                 })
@@ -213,7 +216,7 @@ fn transfer_private_dmg(
         return Err(());
     }
     let service = credential_service().ok_or(())?;
-    let token = private::keychain_token(&service).map_err(|_| ())?;
+    let token = private_token(&service).map_err(|_| ())?;
     transfer_dmg(artifact, path, cancel, Some(&token))
 }
 

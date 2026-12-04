@@ -105,6 +105,21 @@ def release_file(tag, asset_id):
     return assets[0]["name"]
 
 
+def predecessor_artifact(manifest):
+    artifact = manifest["platforms"]["macos-aarch64"]
+    prefix = f"https://api.github.com/repos/{REPO}/releases/assets/"
+    url = artifact["url"]
+    asset_id = url.removeprefix(prefix)
+    require(url.startswith(prefix) and re.fullmatch(r"[1-9][0-9]*", asset_id),
+            "Invalid predecessor asset URL")
+    return artifact, release_file(previous_tag(manifest), int(asset_id))
+
+
+def is_internal_build(manifest):
+    _, name = predecessor_artifact(manifest)
+    return re.fullmatch(r"Octarium-[A-Za-z0-9.+-]+-macos-arm64-appkit-unsigned\.dmg", name) is not None
+
+
 def preflight():
     require(os.environ["GITHUB_REPOSITORY"] == REPO, "Unexpected publishing repository")
     require(json.loads(gh("api", f"repos/{REPO}"))["private"], "Nightly repository must be private")
@@ -118,7 +133,7 @@ def preflight():
             require(tag == previous_tag(manifest) and manifest["id"] == os.environ["OCTARIUM_BUNDLE_ID"],
                     "Use the currently published signed Nightly as predecessor")
         else:
-            require(manifest["octarium"]["sequence"] == 8,
+            require(is_internal_build(manifest),
                     "Provide the currently published signed Nightly as predecessor")
 
 
@@ -133,12 +148,7 @@ def build():
         manifest = predecessor(root)
         require(previous_tag(manifest) == tag, "The predecessor changed before packaging")
         require(manifest["id"] == os.environ["OCTARIUM_BUNDLE_ID"], "Predecessor bundle identifier changed")
-        artifact = manifest["platforms"]["macos-aarch64"]
-        asset_url = f"https://api.github.com/repos/{REPO}/releases/assets/"
-        tail = artifact["url"].removeprefix(asset_url)
-        require(artifact["url"].startswith(asset_url) and re.fullmatch(r"[1-9][0-9]*", tail),
-                "Invalid predecessor asset URL")
-        name = release_file(tag, int(tail))
+        artifact, name = predecessor_artifact(manifest)
         require(re.fullmatch(r"Octarium-[A-Za-z0-9.+-]+-macos-arm64-appkit-signed\.dmg", name),
                 "The predecessor must be a formal AppKit build")
         image = download(tag, name, root)
@@ -185,7 +195,7 @@ def publish():
         root = Path(work)
         previous = predecessor(root)
         tag_input = os.environ["OCTARIUM_OTA_PREDECESSOR"]
-        require((previous_tag(previous) == tag_input) if tag_input else previous["octarium"]["sequence"] == 8,
+        require((previous_tag(previous) == tag_input) if tag_input else is_internal_build(previous),
                 "The current signed Nightly changed before publication")
         key = root / "key.pem"
         with open(key, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as stream:

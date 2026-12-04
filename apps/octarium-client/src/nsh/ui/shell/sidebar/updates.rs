@@ -65,7 +65,7 @@ pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl
                 not(feature = "ota-preview")
             ))]
             Status::Opening(_) if service.can_cancel_install(id) => {
-                Some((T::SettingsUpdatesTokenCancel, "x", ButtonTone::Secondary))
+                Some((T::SettingsUpdatesCancelInstall, "x", ButtonTone::Secondary))
             }
             Status::Opening(_) => None,
             #[cfg(all(
@@ -157,7 +157,7 @@ pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl
                                     target_arch = "aarch64",
                                     not(feature = "ota-preview")
                                 ))]
-                                T::SettingsUpdatesTokenCancel => service.cancel_install(id),
+                                T::SettingsUpdatesCancelInstall => service.cancel_install(id),
                                 #[cfg(all(
                                     target_os = "macos",
                                     target_arch = "aarch64",

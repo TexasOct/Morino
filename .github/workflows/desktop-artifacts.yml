@@ -44,6 +44,7 @@ jobs:
           OCTARIUM_BUNDLE_ID: dev.octarium.ui
           OCTARIUM_OTA_PUBLIC_KEYS: ${{ vars.OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS }}
           OCTARIUM_OTA_NIGHTLY_BUILD: ${{ github.run_number }}
+          OCTARIUM_NIGHTLY_READ_TOKEN: ${{ matrix.native == 'darwin-arm64' && github.event.repository.private && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && secrets.OCTARIUM_NIGHTLY_READ_TOKEN || '' }}
         run: python3 packaging/distribute.py
       - name: Linux extracted installation layout smoke
         if: runner.os == 'Linux'

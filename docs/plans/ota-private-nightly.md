@@ -31,7 +31,7 @@
 
 客户端读取已配置仓库时可带只读 PAT。优先给每位分发对象签发有期限、限定单仓库且仅有 `Contents: read` 的 fine-grained PAT。GitHub 的该权限可读取仓库内容，若构建源码与分发对象的权限范围不同，使用单独的私有产物仓库。组织若要求审批，先用实际的分发账号验证 token 能读私有 Release。发布权限、Ed25519 私钥和 Developer ID 签名凭据留在远端构建与发布流程。[GitHub PAT 配置](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
 
-在「设置 → 关于 → 配置访问令牌」输入 PAT，选择「保存并检查」。客户端将令牌写到登录钥匙串，保存后立即检查更新。也可在「钥匙串访问」中配置同一条目。`<bundle id>` 以安装包为准，内部包是 `dev.octarium.ui`。
+私有 Nightly 的打包任务读取 Actions secret `OCTARIUM_NIGHTLY_READ_TOKEN`。将限定到 `TexasOct/Octarium` 且仅授予 `Contents: read` 的有效 PAT 存入该 secret。Nightly 包会携带该凭据，安装后即可从「设置 → 关于」检查更新。令牌可从二进制中提取，因此仅用于内部分发。已有的登录钥匙串条目也可供后台读取。`<bundle id>` 以安装包为准，内部包是 `dev.octarium.ui`。
 
 | 字段 | 值 |
 | --- | --- |
@@ -39,7 +39,6 @@
 | 帐户名称 | `TexasOct/Octarium` |
 | 密码 | 限定此仓库并仅授予 `Contents: read` 的 PAT |
 
-在「设置 → 关于」点击「检查更新」。如果系统询问是否允许 Octarium 访问密码，确认请求来自当前安装的 Octarium。更新或补录令牌后可以重新检查，客户端会重新读取钥匙串。
 
 GitHub adapter 用 `GET /repos/{owner}/{repo}/releases/tags/{tag}` 解析固定 tag 和期待的资产名，再用 `GET /repos/{owner}/{repo}/releases/assets/{asset_id}` 获取资产。下载请求使用 `Accept: application/octet-stream`，兼容直接 `200` 和单次 `302`。`Authorization` 只发给固定 `api.github.com` 上该仓库的路径。重定向由 adapter 显式处理，只允许核准的 GitHub asset CDN HTTPS 主机，重定向请求去除原授权头并避免记录临时签名 URL。指针、清单、签名和 DMG 各自执行读取上限，DMG 继续用签名清单的大小和哈希检验。若沿用 `curl`，用标准输入传递授权头，保留禁用用户配置和受限重定向的行为。[GitHub Release Assets API](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) · [当前 GitHub adapter](../../apps/octarium-client/src/updates/github.rs)
 

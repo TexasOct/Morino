@@ -162,8 +162,7 @@ impl Connection {
                 first_prompts: Vec::new(),
                 renames: HashMap::new(),
                 session_renames: Default::default(),
-                closing_sessions: Vec::new(),
-                close_workspaces: HashMap::new(),
+                session_closes: Default::default(),
                 workspace_lanes: worker_workspace_lanes,
                 session: SessionHandle::default(),
                 draft_factory: Some(draft_factory),
@@ -577,7 +576,7 @@ impl Worker {
                     let deadline =
                         *stopping_at.get_or_insert_with(|| Instant::now() + Duration::from_secs(5));
                     if (self.inbox.settled()
-                        && self.closing_sessions.is_empty()
+                        && self.session_closes.is_empty()
                         && self.session.is_settled()
                         && self
                             .retired_sessions

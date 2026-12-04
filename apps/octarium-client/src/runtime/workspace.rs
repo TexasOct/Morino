@@ -273,7 +273,7 @@ impl Worker {
             self.warm_readings.clear();
             self.pending_files_changed = false;
             // Reconnection revokes preparation authority, not original request custody.
-            self.close_workspaces.clear();
+            self.session_closes.revoke_authorities();
             self.terminals
                 .lock()
                 .map_err(|_| "Terminal registry unavailable")?
@@ -436,7 +436,7 @@ impl Worker {
         self.publish();
         let selection = self.workspace_lanes.select(key.clone());
         self.retain_content = retain;
-        self.close_workspaces.clear();
+        self.session_closes.revoke_authorities();
         if self.daemons.owns_backend(&key.backend) {
             self.daemons
                 .apply_secondary_to_model(&key.backend, &mut self.model);
@@ -704,9 +704,9 @@ impl Worker {
         // control-lane bootstrap identity.
         let mut observation = Observation::subscribe(remote)?;
         self.workspace_lanes.remember(&observation.workspace);
-        self.close_workspaces.insert(
+        self.session_closes.register(
             request,
-            session::closing::CloseAuthority {
+            octarium_ui_sessions::controller::closing::CloseAuthority {
                 workspace: observation.workspace.key().clone(),
                 service: observation.service.clone(),
                 backend: observation.workspace.backend(),

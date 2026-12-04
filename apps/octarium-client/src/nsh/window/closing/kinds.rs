@@ -2,8 +2,8 @@
 //! stay in `closing`; this file is the only place that knows how a session,
 //! file or terminal is asked to close.
 use octarium_api::WorkspaceKey;
-use octarium_sync::PoisonExt;
 use octarium_ui_files::editor::{CloseStatus, Editor, EditorAction, FileClose};
+use octarium_ui_sessions::controller::closing::close_handle;
 use octarium_ui_surface::window::close::{
     CloseDecision, CloseHandle, CloseJob, CloseOrder, CloseProgress, ClosePromptItem,
 };
@@ -16,7 +16,7 @@ use crate::{
         ViewState,
         pane::{item::PaneItem, placement::ResourceIdentity},
     },
-    runtime::{Connection, SessionCloseResult, TerminalBinding},
+    runtime::{Connection, TerminalBinding},
 };
 
 type CloseAdmit =
@@ -73,8 +73,8 @@ fn session(
         return Err("Session close identity mismatch".into());
     };
     let incarnation = incarnation.ok_or("Session opening is unavailable")?;
-    Ok(Some(CloseHandle::new(SessionJob(
-        connection.close_session(
+    connection
+        .close_session(
             workspace.clone(),
             key.clone(),
             incarnation,
@@ -83,8 +83,8 @@ fn session(
                 *authority_request,
                 service.clone().ok_or("Session service is unavailable")?,
             ),
-        )?,
-    ))))
+        )
+        .map(|receipt| Some(close_handle(receipt)))
 }
 
 fn file(
@@ -138,23 +138,6 @@ fn terminal(
         request: id,
         generation,
     })))
-}
-
-struct SessionJob(SessionCloseResult);
-impl CloseJob for SessionJob {
-    fn poll(&self) -> CloseProgress {
-        match self.0.lock_or_recover().as_ref() {
-            None => CloseProgress::Pending,
-            Some(Ok(())) => CloseProgress::Closed,
-            Some(Err((error, unknown))) => CloseProgress::Failed {
-                error: error.clone(),
-                unknown: *unknown,
-            },
-        }
-    }
-    fn decide(&self, _: CloseDecision) -> Result<(), String> {
-        Err("A session close takes no file decision".into())
-    }
 }
 
 struct FileJob {

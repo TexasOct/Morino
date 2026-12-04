@@ -45,6 +45,7 @@ pub use drafts::{
     ImportAttachments, MAX_COMPOSER_ATTACHMENTS, RemoveAttachment, SendIntent, SessionDraftStore,
     load_workspace_attachment,
 };
+pub mod closing;
 mod inspections;
 pub mod mailbox;
 mod permissions;

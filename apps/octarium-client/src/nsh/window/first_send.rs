@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Instant};
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
-use octarium_ui_message::rows::RowPresentation;
+use octarium_ui_sessions::first_prompt::FirstPromptReading;
 
 use super::*;
 use crate::runtime::session::FirstPromptReceipt;
@@ -38,8 +38,7 @@ enum Stage {
     Reading {
         scope: Scope,
         leaf: LeafId,
-        session: SessionKey,
-        incarnation: Option<u64>,
+        reading: FirstPromptReading,
     },
     Abandoned,
 }
@@ -110,7 +109,11 @@ impl ViewState {
     #[cfg(test)]
     pub(in crate::nsh) fn fixture_complete_first_send(&self) {
         let send = self.first_send.get_untracked().unwrap();
-        let Stage::Reading { session, .. } = send.stage else {
+        let Stage::Reading {
+            reading: FirstPromptReading { session, .. },
+            ..
+        } = send.stage
+        else {
             panic!("the first session must already be admitted");
         };
         *send.receipt.lock_or_recover() = Some(true);
@@ -237,8 +240,10 @@ impl ViewState {
                 send.stage = Stage::Reading {
                     scope: scope.clone(),
                     leaf: owner.leaf_id(),
-                    session,
-                    incarnation,
+                    reading: FirstPromptReading {
+                        session,
+                        incarnation,
+                    },
                 };
             }
         });
@@ -311,21 +316,11 @@ impl ViewState {
     /// This is the only detail that may be requested solely for the handoff.
     pub(in crate::nsh) fn first_send_reading(&self, model: &Model) -> Option<SessionKey> {
         let send = self.first_send.get()?;
-        let Stage::Reading {
-            scope,
-            session,
-            incarnation,
-            ..
-        } = send.stage
-        else {
+        let Stage::Reading { scope, reading, .. } = send.stage else {
             return None;
         };
-        (scope.matches(model)
-            && model
-                .sessions
-                .iter()
-                .any(|row| row.key == session && row.incarnation == incarnation))
-        .then_some(session)
+        (scope.matches(model) && reading.observed(&model.sessions).is_some())
+            .then_some(reading.session)
     }
 
     pub(super) fn poll_first_send(&self) {
@@ -355,18 +350,14 @@ impl ViewState {
             Stage::Reading {
                 scope,
                 leaf,
-                session,
-                incarnation,
+                reading,
             } => {
                 let owner = self.active();
                 scope.matches(model)
                     && owner.leaf_id() == *leaf
                     && owner.primary_surface.get_untracked()
-                    && owner.selected.get_untracked().as_ref() == Some(session)
-                    && model
-                        .sessions
-                        .iter()
-                        .any(|row| row.key == *session && row.incarnation == *incarnation)
+                    && owner.selected.get_untracked().as_ref() == Some(&reading.session)
+                    && reading.observed(&model.sessions).is_some()
             }
             Stage::Abandoned => true,
         });
@@ -388,24 +379,12 @@ impl ViewState {
             }
             return;
         }
-        let ready = if let Stage::Reading {
-            session,
-            incarnation,
-            ..
-        } = &send.stage
-        {
+        let ready = if let Stage::Reading { reading, .. } = &send.stage {
             self.model.with_untracked(|model| {
-                // A user row in this new session is a readiness signal, not a
-                // receipt-to-row match.
-                model.history.contains_key(session)
-                    && model.sessions.iter().any(|row| {
-                        row.key == *session
-                            && row.incarnation == *incarnation
-                            && row
-                                .transcript
-                                .iter()
-                                .any(|row| row.presentation == RowPresentation::User)
-                    })
+                reading.ready(
+                    &model.sessions,
+                    model.history.contains_key(&reading.session),
+                )
             })
         } else {
             false

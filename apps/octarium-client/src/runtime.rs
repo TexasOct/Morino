@@ -64,7 +64,6 @@ mod terminal;
 mod tests;
 use octarium_ui_sessions::viewport_cache;
 pub(crate) mod workspace;
-pub(crate) use session::closing::SessionCloseResult;
 use workspace::backend::BackendOwner;
 pub(crate) use workspace::{
     ProjectRegistration,
@@ -376,8 +375,7 @@ struct Worker {
     )>,
     renames: HashMap<octarium_api::BackendId, rename::Job>,
     session_renames: HashMap<SessionKey, rename::Ticket>,
-    closing_sessions: Vec<session::closing::SessionClose>,
-    close_workspaces: HashMap<u64, session::closing::CloseAuthority>,
+    session_closes: octarium_ui_sessions::controller::closing::Closes,
     workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
     // This weak handle carries no draft state or original request ownership.
     session: SessionHandle,

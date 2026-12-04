@@ -1,4 +1,8 @@
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
 
 use octarium_agent_protocol::{observation::ObservationProducer, *};
 use octarium_domain::{
@@ -17,6 +21,7 @@ use crate::{
 };
 
 const CAPACITY: usize = 4096;
+const LAUNCH_CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(5);
 // A single Closed observation can settle 16 permission cards and 16 pending
 // decisions, then publish lifecycle evidence. Keep that burst together; the
 // stream retains all later observations until the next semantic poll.
@@ -60,8 +65,10 @@ struct Run {
     /// Model/thinking the launch asked for, applied after `session/new` answered
     /// them: ACP names no such option before that reply, so they cannot ride it.
     launch: VecDeque<LaunchStep>,
-    /// The launch configuration command ACP has not answered yet (one at a time).
-    launch_configuration: Option<u64>,
+    /// The outstanding setter and the revision at which it was sent.
+    launch_configuration: Option<(u64, LaunchStep, u64)>,
+    /// An empty setter reply requires a session configuration update.
+    launch_update: Option<LaunchStep>,
     mode_confirmation: Option<(u64, u64)>,
     permissions: Vec<octarium_domain::session::permission::PermissionRequest>,
     decisions: std::collections::HashMap<u64, Receipt>,
@@ -75,11 +82,7 @@ struct Run {
 
 /// A connected ACP conversation that has not been installed on a host yet.
 pub(super) struct PreparedAcp {
-    pub(super) session: SessionId,
-    pub(super) native: NativeSessionIdentity,
-    pub(super) stream: AcpStream,
-    pub(super) producer: ObservationProducer,
-    pub(super) selection: Selection,
+    run: Run,
 }
 
 /// One launch selection to apply to the connected session, in ACP's order: the
@@ -116,13 +119,16 @@ impl Run {
     /// Apply the launch selection now that `session/new` named the options. One
     /// configuration command at a time: ACP holds custody until it answers.
     fn advance_launch(&mut self) {
-        while self.launch_configuration.is_none() {
+        while self.launch_configuration.is_none() && self.launch_update.is_none() {
             let Some(step) = self.launch.pop_front() else {
                 return;
             };
-            let command = match step {
-                LaunchStep::Model(model) => self.controls.model_change(&model),
-                LaunchStep::Thinking(level) => self.controls.thinking_change(&level),
+            if self.launch_step_is_current(&step) {
+                continue;
+            }
+            let command = match &step {
+                LaunchStep::Model(model) => self.controls.model_change(model),
+                LaunchStep::Thinking(level) => self.controls.thinking_change(level),
             };
             let Some((id, value)) = command else {
                 // The agent does not advertise this choice: keep the one it has
@@ -132,12 +138,62 @@ impl Run {
                 return;
             };
             match self.stream.set_config_option(id, value) {
-                Ok(issued) => self.launch_configuration = Some(issued),
+                Ok(issued) => {
+                    self.launch_configuration =
+                        Some((issued, step, self.controls.facts().revision));
+                }
                 Err(error) => {
                     self.launch.clear();
                     self.launch_refused(&error.to_string());
                     return;
                 }
+            }
+        }
+    }
+
+    fn launch_step_is_current(&self, step: &LaunchStep) -> bool {
+        match step {
+            LaunchStep::Model(requested) => self.controls.model().is_some_and(|model| {
+                model.provider == requested.provider && model.id == requested.id
+            }),
+            LaunchStep::Thinking(level) => self.controls.thinking().as_ref() == Some(level),
+        }
+    }
+
+    /// Settle launch choices during preparation, before the runtime can accept
+    /// input. Process each received batch before issuing the next setter so
+    /// configuration notifications ordered around a reply are visible first.
+    fn finish_launch(&mut self) -> Result<(), AgentStartError> {
+        if self.launch.is_empty() {
+            return Ok(());
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.stream.set_event_ready_wake(Some(Arc::new(move || {
+            let _ = tx.try_send(());
+        })));
+        let deadline = Instant::now() + LAUNCH_CONFIRMATION_TIMEOUT;
+        loop {
+            if !self.drain() || self.stopping || self.exited {
+                return Err(launch_start_error("ACP stream could not finish startup"));
+            }
+            self.advance_launch();
+            if self.launch.is_empty()
+                && self.launch_configuration.is_none()
+                && self.launch_update.is_none()
+            {
+                return Ok(());
+            }
+            if rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .is_err()
+            {
+                if self.launch_configuration.is_some() {
+                    return Err(launch_start_error("ACP launch setter did not reply"));
+                }
+                self.launch.clear();
+                self.launch_update = None;
+                self.launch_refused("the agent did not confirm the new configuration");
+                return Ok(());
             }
         }
     }
@@ -253,7 +309,6 @@ impl Run {
                     self.controls.started(*response);
                     self.emit(AgentEvent::SelectionChanged(Box::new(self.selection())));
                     self.publish_queue_state();
-                    self.advance_launch();
                 }
                 StreamEvent::Source(Event::Update(update)) => {
                     let revision = self.controls.facts().revision;
@@ -281,13 +336,41 @@ impl Run {
                         self.emit(AgentEvent::Session(retired));
                         self.emit(AgentEvent::SelectionChanged(Box::new(self.selection())));
                     }
+                    if matches!(update.update, acp::SessionUpdate::ConfigOptionUpdate(_))
+                        && self
+                            .launch_update
+                            .as_ref()
+                            .is_some_and(|step| self.launch_step_is_current(step))
+                    {
+                        self.launch_update = None;
+                    }
                 }
                 StreamEvent::Source(Event::ConfigurationFinished { id, result }) => {
-                    if self.launch_configuration == Some(id) {
-                        self.launch_configuration = None;
+                    if self
+                        .launch_configuration
+                        .as_ref()
+                        .is_some_and(|(expected, _, _)| *expected == id)
+                    {
+                        let (_, step, revision) = self
+                            .launch_configuration
+                            .take()
+                            .expect("matching launch setter");
                         match result {
                             Ok(response) => {
-                                self.adopt_configuration(response.config_options, false)
+                                if response.config_options.is_empty()
+                                    && !(revision != self.controls.facts().revision
+                                        && self.launch_step_is_current(&step))
+                                {
+                                    self.launch_update = Some(step);
+                                } else {
+                                    self.adopt_configuration(response.config_options, false);
+                                    if !self.launch_step_is_current(&step) {
+                                        self.launch.clear();
+                                        self.launch_refused(
+                                            "the agent returned a different selection",
+                                        );
+                                    }
+                                }
                             }
                             Err(error) => {
                                 self.launch.clear();
@@ -298,7 +381,6 @@ impl Run {
                                 self.launch_refused(&detail);
                             }
                         }
-                        self.advance_launch();
                         continue;
                     }
                     let Some((expected, _, _)) = &self.configuration else {
@@ -763,12 +845,12 @@ impl SessionHost {
                         detail: error.to_string(),
                     }
                 })?;
-                if workspace != request.workspace {
+                if !super::catalog::same_workspace(&workspace, &request.workspace) {
                     return Err(AgentStartError::InvalidResume {
                         detail: "ACP resume workspace changed".into(),
                     });
                 }
-                Ok(acp::SessionId::new(remote))
+                Ok((workspace, acp::SessionId::new(remote)))
             })
             .transpose()?;
         if let Some((local, native)) = &self.retained_native
@@ -789,10 +871,19 @@ impl SessionHost {
         {
             producer = producer.with_session_identity(context);
         }
-        let mut options = SessionOptions::new(request.workspace.clone())
+        let workspace = resume.as_ref().map_or_else(
+            || {
+                request
+                    .workspace
+                    .canonicalize()
+                    .unwrap_or_else(|_| request.workspace.clone())
+            },
+            |(workspace, _)| workspace.clone(),
+        );
+        let mut options = SessionOptions::new(workspace.clone())
             .with_permission_consumer(self.permission_consumer.clone());
         options.history_scope = Some(self.catalog.history_scope());
-        if let Some(remote) = resume {
+        if let Some((_, remote)) = resume {
             options = options.resuming(remote);
         }
         let config =
@@ -811,11 +902,10 @@ impl SessionHost {
             phase: "acp_initialize",
             reason: "connection_failed",
         })?;
-        stream.set_event_ready_wake(self.wake.clone());
         let remote = stream.session_id().to_string();
         let native = self
             .catalog
-            .identity(&request.workspace, &remote)
+            .identity(&workspace, &remote)
             .map_err(|error| AgentStartError::InvalidResume {
                 detail: error.to_string(),
             })?;
@@ -828,60 +918,6 @@ impl SessionHost {
                 detail: "ACP load changed native identity".into(),
             });
         }
-        Ok(PreparedAcp {
-            session: request.session.clone(),
-            native,
-            stream,
-            producer,
-            selection,
-        })
-    }
-
-    /// Install a connection produced by `prepare` and publish its generation.
-    pub(super) fn install(
-        &mut self,
-        request: AgentLaunchRequest,
-        prepared: PreparedAcp,
-    ) -> Result<AgentStartResult, AgentStartError> {
-        self.retire_drained();
-        if self.run.is_some() {
-            return Err(AgentStartError::InvalidResume {
-                detail: "Previous ACP runtime still owns its conversation or terminal drain".into(),
-            });
-        }
-        if prepared.session != request.session {
-            return Err(AgentStartError::InvalidResume {
-                detail: "Prepared ACP connection belongs to another session".into(),
-            });
-        }
-        if let Some((local, native)) = &self.retained_native
-            && (local != &request.session || request.resume.as_ref() != Some(&native.locator))
-        {
-            return Err(AgentStartError::InvalidResume {
-                detail: "An existing ACP conversation requires its exact native locator".into(),
-            });
-        }
-        if request
-            .resume
-            .as_ref()
-            .is_some_and(|expected| expected != &prepared.native.locator)
-        {
-            return Err(AgentStartError::InvalidResume {
-                detail: "ACP load changed native identity".into(),
-            });
-        }
-        let generation = self.next_generation;
-        let next_generation = generation.checked_add(1).ok_or(AgentStartError::Capacity {
-            capacity: usize::MAX,
-        })?;
-        let PreparedAcp {
-            native,
-            mut stream,
-            producer,
-            selection,
-            ..
-        } = prepared;
-        stream.set_event_ready_wake(self.wake.clone());
         let history = stream.take_history();
         let retained_history = crate::storage::Store::default();
         for entry in &history.entries {
@@ -893,13 +929,10 @@ impl SessionHost {
                     reason: "history_storage",
                 })?;
         }
-        self.retained_native = Some((request.session.clone(), native.clone()));
-        self.next_generation = next_generation;
-        self.retired = None;
-        self.run = Some(Run {
-            local: request.session,
-            generation,
-            native: native.clone(),
+        let mut run = Run {
+            local: request.session.clone(),
+            generation: 0,
+            native,
             stream,
             producer,
             queue: VecDeque::new(),
@@ -924,6 +957,7 @@ impl SessionHost {
             pending_auto_approve: None,
             launch: launch_steps(&selection),
             launch_configuration: None,
+            launch_update: None,
             mode_confirmation: None,
             permissions: Vec::new(),
             decisions: std::collections::HashMap::new(),
@@ -937,7 +971,60 @@ impl SessionHost {
             custody: 0,
             drained_after_join: false,
             published_queue_state: None,
-        });
+        };
+        run.finish_launch()?;
+        Ok(PreparedAcp { run })
+    }
+
+    /// Install a connection produced by `prepare` and publish its generation.
+    pub(super) fn install(
+        &mut self,
+        request: AgentLaunchRequest,
+        prepared: PreparedAcp,
+    ) -> Result<AgentStartResult, AgentStartError> {
+        self.retire_drained();
+        if self.run.is_some() {
+            return Err(AgentStartError::InvalidResume {
+                detail: "Previous ACP runtime still owns its conversation or terminal drain".into(),
+            });
+        }
+        let PreparedAcp { mut run } = prepared;
+        if run.local != request.session {
+            return Err(AgentStartError::InvalidResume {
+                detail: "Prepared ACP connection belongs to another session".into(),
+            });
+        }
+        if let Some((local, native)) = &self.retained_native
+            && (local != &request.session || request.resume.as_ref() != Some(&native.locator))
+        {
+            return Err(AgentStartError::InvalidResume {
+                detail: "An existing ACP conversation requires its exact native locator".into(),
+            });
+        }
+        if request
+            .resume
+            .as_ref()
+            .is_some_and(|expected| expected != &run.native.locator)
+        {
+            return Err(AgentStartError::InvalidResume {
+                detail: "ACP load changed native identity".into(),
+            });
+        }
+        let generation = self.next_generation;
+        self.next_generation = generation.checked_add(1).ok_or(AgentStartError::Capacity {
+            capacity: usize::MAX,
+        })?;
+        run.generation = generation;
+        for envelope in &mut run.queue {
+            envelope.generation = generation;
+        }
+        run.stream.set_event_ready_wake(self.wake.clone());
+        run.inputs.set_wake(self.wake.clone());
+        let native = run.native.clone();
+        self.retained_native = Some((request.session, native.clone()));
+        self.retired = None;
+        self.run = Some(run);
+        self.announce();
         Ok(AgentStartResult::new(generation, native))
     }
 }
@@ -1517,6 +1604,14 @@ impl QueueCustody for SessionHost {
             run.custody = run.custody.saturating_sub(1);
         }
         self.retire_drained();
+    }
+}
+
+fn launch_start_error(detail: &str) -> AgentStartError {
+    AgentStartError::Transport {
+        detail: detail.into(),
+        phase: "acp_initialize",
+        reason: "launch_configuration",
     }
 }
 

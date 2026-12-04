@@ -164,15 +164,18 @@ impl Controls {
                     ..CommandInventory::default()
                 };
                 self.command_error = None;
-                self.commands = inventory.normalized().unwrap_or_else(|error| {
-                    self.command_error = Some(error);
-                    // A malformed replacement withdraws earlier authority; it
-                    // must not keep a now-removed command actionable.
-                    CommandInventory {
-                        revision,
-                        ..CommandInventory::default()
-                    }
-                });
+                self.commands = inventory
+                    .normalized_without_conflicts()
+                    .map(|(inventory, _)| inventory)
+                    .unwrap_or_else(|error| {
+                        self.command_error = Some(error);
+                        // A malformed replacement withdraws earlier authority; it
+                        // must not keep a now-removed command actionable.
+                        CommandInventory {
+                            revision,
+                            ..CommandInventory::default()
+                        }
+                    });
                 // Command discovery is independent of settings authority. A late
                 // inventory notification must not invalidate an open selector.
             }

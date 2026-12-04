@@ -131,16 +131,12 @@ fn command_snapshots_preserve_unknown_empty_and_early_observations_without_setti
     assert!(controls.commands().commands.is_empty());
     controls.update(&update(json!([
         {"name":"review", "description":"Review"}, {"name":"review", "description":"Conflicting definition"},
+        {"name":"compact", "description":"Compact"},
     ])));
     assert_eq!(controls.commands().revision, Some(3));
-    assert!(
-        controls.commands().commands.is_empty(),
-        "an ambiguous replacement cannot retain old authority"
-    );
-    assert_eq!(
-        controls.command_error(),
-        Some("conflicting command definitions")
-    );
+    assert_eq!(controls.commands().commands.len(), 1);
+    assert_eq!(controls.commands().commands[0].name, "compact");
+    assert!(controls.command_error().is_none());
     controls.update(&update(
         json!([{"name":"safe", "description":"Valid replacement"}]),
     ));
@@ -171,10 +167,7 @@ fn command_hints_are_metadata_and_conflicting_hints_withdraw_authority() {
     );
     controls.update(&update(json!([command("first"), command("second")])));
     assert!(controls.commands().commands.is_empty());
-    assert_eq!(
-        controls.command_error(),
-        Some("conflicting command definitions")
-    );
+    assert!(controls.command_error().is_none());
     controls.update(&update(json!([command("safe"), command("safe")])));
     assert_eq!(controls.commands().commands.len(), 1);
     assert_eq!(

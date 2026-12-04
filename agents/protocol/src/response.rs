@@ -73,7 +73,17 @@ impl CommandInventory {
     /// Bound and canonicalize a full observation before retaining or comparing
     /// it. Conflicting same-name entries are ambiguous authority, not a choice
     /// that can be resolved by list order. Identical duplicates may collapse.
-    pub fn normalized(mut self) -> Result<Self, String> {
+    pub fn normalized(self) -> Result<Self, String> {
+        let (inventory, conflicts) = self.normalized_without_conflicts()?;
+        if conflicts {
+            return Err("conflicting command definitions".into());
+        }
+        Ok(inventory)
+    }
+
+    /// Validate the entire observation, then retain only unambiguous names.
+    /// The flag tells strict callers whether any definitions were excluded.
+    pub fn normalized_without_conflicts(mut self) -> Result<(Self, bool), String> {
         if self.commands.len() > 4096
             || self.commands.iter().any(|command| {
                 command.name.is_empty()
@@ -100,15 +110,21 @@ impl CommandInventory {
             return Err("invalid or oversized command inventory".into());
         }
         self.commands.sort_by(|a, b| a.name.cmp(&b.name));
-        if self
+        let mut conflicts = false;
+        self.commands = self
             .commands
-            .windows(2)
-            .any(|pair| pair[0].name == pair[1].name && pair[0] != pair[1])
-        {
-            return Err("conflicting command definitions".into());
-        }
-        self.commands.dedup();
-        Ok(self)
+            .chunk_by(|a, b| a.name == b.name)
+            .filter_map(|group| {
+                let first = &group[0];
+                if group[1..].iter().any(|other| other != first) {
+                    conflicts = true;
+                    None
+                } else {
+                    Some(first.clone())
+                }
+            })
+            .collect();
+        Ok((self, conflicts))
     }
 }
 

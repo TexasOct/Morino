@@ -265,9 +265,8 @@ pub(crate) async fn run(
         shared,
     } = channels;
     let updates = shared.clone();
-    // Replay precedes the load response and can exceed the ordinary event-count
-    // budget before connect returns. Capture it separately, with strict byte and
-    // count bounds; the response callback closes this receive-ordered frontier.
+    // Replay precedes the load response and spills to storage, outside the live
+    // queue budget. The response callback closes this receive-ordered frontier.
     let replay = Arc::new(Mutex::new(
         options
             .resume
@@ -309,7 +308,9 @@ pub(crate) async fn run(
                     .len();
                 let mut replay = replay_updates.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(history) = replay.as_mut() {
-                    if bytes > MAX_UPDATE_BYTES {
+                    // Replay is stored on disk and can carry whole messages or
+                    // tool outputs that arrive in smaller pieces during a turn.
+                    if bytes > EVENT_BYTES {
                         return Err(updates.fail("ACP loaded history record exceeds capacity"));
                     }
                     history

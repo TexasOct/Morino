@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import time
 
 mode = sys.argv[1]
 pending = None
@@ -10,8 +11,8 @@ isolated = mode.startswith("isolated-")
 if isolated:
     session = f"fixture-session-{os.getpid()}"
     mode = mode.removeprefix("isolated-")
-selected_model = "model-b"
-selected_effort = "quick"
+selected_model = "model-a" if mode == "config-launch-delayed" else "model-b"
+selected_effort = "balanced" if mode == "config-launch-delayed" else "quick"
 selected_policy = "safe"
 selected_mode = "plan"
 selected_fast = False
@@ -139,7 +140,7 @@ for line in sys.stdin:
                 "currentModeId": "safe", "availableModes": [
                     {"id": "safe", "name": "Safe"}, {"id": "auto", "name": "Automatic"},
                 ]}})
-        elif mode in ("config-settings", "usage-settings"):
+        elif mode in ("config-settings", "config-launch-delayed", "usage-settings"):
             result(request_id, {"sessionId": session,
                                 "configOptions": configuration(selected_model, selected_effort)})
             if mode == "usage-settings":
@@ -170,7 +171,13 @@ for line in sys.stdin:
             session = requested_session
         else:
             assert requested_session == session
-        if mode.startswith("history"):
+        if mode == "history-large-record":
+            update({"sessionUpdate": "user_message_chunk", "messageId": "user-0",
+                    "content": {"type": "text", "text": "large history question"}})
+            update({"sessionUpdate": "agent_message_chunk", "messageId": "answer-0",
+                    "content": {"type": "text", "text": "x" * (1024 * 1024 + 1)}})
+            result(request_id, {"configOptions": configuration()})
+        elif mode.startswith("history"):
             # More than the ordinary 128 event channel; the response is the
             # authoritative replay frontier, not an inferred quiet interval.
             count = 2200 if mode == "history-large" else 150
@@ -246,6 +253,21 @@ for line in sys.stdin:
                 selected_model = frame["params"]["value"]
             result(request_id, {"configOptions": auto_approve_configuration()})
             continue
+        if mode == "config-launch-delayed":
+            if frame["params"]["configId"] == "opaque-model-key":
+                assert frame["params"]["value"] == "model-b"
+                result(request_id, {"configOptions": []})
+                time.sleep(0.15)
+                selected_model, selected_effort = "model-b", "quick"
+                changed = configuration(selected_model, selected_effort)
+                changed[1]["options"].append({"value": "deep", "name": "Deep"})
+                update({"sessionUpdate": "config_option_update", "configOptions": changed})
+            else:
+                assert selected_model == "model-b" and frame["params"]["value"] == "deep"
+                selected_effort = "deep"
+                changed[1]["currentValue"] = selected_effort
+                result(request_id, {"configOptions": changed})
+            continue
         if mode in ("config-settings", "usage-settings"):
             if frame["params"]["configId"] == "opaque-model-key":
                 selected_model = frame["params"]["value"]
@@ -274,6 +296,8 @@ for line in sys.stdin:
             result(request_id, {"configOptions": configuration("model-b", "quick", reasoning=False)})
             update({"sessionUpdate": "config_option_update", "configOptions": configuration("model-a", "balanced")})
     elif method == "session/prompt":
+        if mode == "config-launch-delayed":
+            assert (selected_model, selected_effort) == ("model-b", "deep")
         if mode.startswith("history") and mode != "history-input":
             raise RuntimeError("history tests must not replay or invent an input")
         if mode == "usage-settings":

@@ -52,9 +52,15 @@ owning process shutdown and reaping.
   authoritative snapshot instead of blanking the toolbar; the
   `config_option_update` the agent owes still lands through the update path.
 - A launch selection is applied to the connected session through
-  `session/set_config_option` (model, then the thinking list that switch
-  returned) before the first turn, and a choice the agent does not advertise is
-  refused with an advisory instead of forcing a value.
+  `session/set_config_option` before the runtime is installed. The thinking
+  choice uses the model's confirmed options. An empty setter reply waits for a
+  matching `config_option_update` within the startup deadline.
+- Slash commands become available when the agent advertises them for that
+  session. Conflicting definitions withdraw only their shared name from the
+  new inventory.
+- A saved session reopens with `session/load`. History is available after the
+  load reply closes the replay and the adapter adopts it. Equivalent workspace
+  paths can reopen the same locator.
 - A real-server control is evidence for one version pair, not acceptance for the
   current UI.
 

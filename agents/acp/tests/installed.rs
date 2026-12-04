@@ -79,6 +79,73 @@ fn installed_codex_acp_updates_the_existing_domain_stream() {
 }
 
 #[test]
+#[ignore = "requires installed agy with a populated ACP session in the workspace"]
+fn installed_antigravity_reopens_saved_history() {
+    use octarium_acp::agent::{AcpHost, Catalog, Product};
+    use octarium_agent_protocol::{
+        AgentCatalog, AgentEvent, AgentLaunchRequest, AgentRuntimeHost, HistoryAnchor,
+        ResponsePayload, SessionIntent,
+    };
+    use octarium_domain::{SessionId, session::history::SessionEntryKind};
+
+    let workspace = std::env::var_os("OCTARIUM_AGY_HISTORY_WORKSPACE")
+        .map(std::path::PathBuf::from)
+        .expect("set OCTARIUM_AGY_HISTORY_WORKSPACE to a workspace with saved ACP history")
+        .canonicalize()
+        .unwrap();
+    let config = agy_config();
+    let product = Product::new("agy", ".gemini/antigravity-cli", None, &["PATH", "HOME"]);
+    let catalog = Catalog::new(product, config.clone());
+    let mut saved = catalog.saved_sessions(&workspace, &workspace).unwrap();
+    saved.sort_by_key(|row| std::cmp::Reverse(row.summary.last_activity));
+    let index = std::env::var("OCTARIUM_AGY_HISTORY_INDEX")
+        .map(|value| value.parse::<usize>().unwrap())
+        .unwrap_or(0);
+    let saved = saved
+        .get(index)
+        .expect("agy must list a session at the requested index");
+    let mut host = AcpHost::with_catalog(config, catalog);
+    let session = SessionId::new("installed-agy-history");
+    let start = host
+        .start(AgentLaunchRequest::new(session.clone(), workspace).resuming(saved.native.clone()))
+        .unwrap();
+    assert_eq!(start.native.locator, saved.native);
+    let request = host
+        .send(
+            &session,
+            SessionIntent::ReadHistory {
+                anchor: HistoryAnchor::Head,
+            },
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        for event in host.poll() {
+            match event.kind {
+                AgentEvent::Response(response)
+                    if response.id.as_deref() == Some(request.as_str()) =>
+                {
+                    let ResponsePayload::History(Some(batch)) = response.payload else {
+                        panic!("expected loaded ACP history");
+                    };
+                    for role in [
+                        octarium_domain::session::message::MessageRole::User,
+                        octarium_domain::session::message::MessageRole::Assistant,
+                    ] {
+                        assert!(batch.entries.iter().any(|entry| matches!(&entry.kind, SessionEntryKind::Message(message) if message.role == role)));
+                    }
+                    return;
+                }
+                AgentEvent::Exited { .. } => panic!("agy exited during history load"),
+                _ => {}
+            }
+        }
+        assert!(Instant::now() < deadline, "no history response");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
 #[ignore = "requires installed agy with cached sign-in; opens a real ACP session but sends no prompt"]
 fn installed_antigravity_keeps_its_own_namespace_and_model_provenance() {
     use octarium_acp::agent::{AcpHost, Catalog, Product};

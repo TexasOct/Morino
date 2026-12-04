@@ -726,6 +726,51 @@ fn launch_selection_applies_after_session_new_and_before_the_first_turn() {
 }
 
 #[test]
+fn launch_waits_for_the_selected_models_thinking_options() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(config("config-launch-delayed"))
+        .factory
+        .host();
+    let local = SessionId::new("local-acp-delayed-launch");
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let selection = RecordedSelection {
+        model: Some(ModelIdentity::new(agent::KEY, "model-b")),
+        thinking: Some(ThinkingLevel::from("deep")),
+        ..RecordedSelection::default()
+    };
+    host.start(AgentLaunchRequest::new(local.clone(), directory.path()).with_selection(selection))
+        .unwrap();
+    let prompt = || SessionIntent::Prompt {
+        text: "fixture prompt".into(),
+        images: vec![],
+        delivery: PromptDelivery::Now,
+    };
+    let receipt = host.send(&local, prompt()).unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| {
+            matches!(
+                &event.kind,
+                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+            )
+        })
+    });
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(&event.kind, AgentEvent::Diagnostic(_)))
+    );
+    assert!(events.iter().any(|event| {
+        matches!(&event.kind, AgentEvent::SelectionChanged(selection)
+            if selection.model.as_ref().is_some_and(|model| model.id == "model-b")
+                && selection.thinking_level.as_ref().is_some_and(|level| level.as_str() == "deep"))
+    }));
+    assert!(response_for(&events, &receipt).success);
+}
+
+#[test]
 fn unadvertised_launch_selection_keeps_the_agents_own_choice() {
     let directory = tempfile::tempdir().unwrap();
     let mut host = agent::registration(config("complete")).factory.host();

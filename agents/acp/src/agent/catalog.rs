@@ -235,6 +235,15 @@ fn invalid(detail: &str) -> AgentCatalogError {
     }
 }
 
+pub(super) fn same_workspace(left: &Path, right: &Path) -> bool {
+    left == right
+        || (left.is_absolute()
+            && right.is_absolute()
+            && left
+                .canonicalize()
+                .is_ok_and(|left| right.canonicalize().is_ok_and(|right| left == right)))
+}
+
 fn home_directory(environment: &BTreeMap<String, String>, directory: &str) -> Option<PathBuf> {
     environment
         .get("HOME")
@@ -360,7 +369,7 @@ impl AgentCatalog for Catalog {
             return Ok(None);
         };
         let (workspace, remote) = self.decode(native)?;
-        if workspace != request.workspace || request.session.0 != remote {
+        if !same_workspace(&workspace, &request.workspace) || request.session.0 != remote {
             return Err(invalid("ACP execution workspace or session mismatch"));
         }
         // Workspace is not part of the exclusion key: one exact remote session

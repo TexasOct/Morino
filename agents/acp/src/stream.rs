@@ -146,7 +146,12 @@ impl StreamProjection {
     fn reserve(&mut self, bytes: usize) -> Result<(), StreamError> {
         // Bound each source record. Lifetime tool/history bytes live in the
         // private spill store and are not in-flight transport pressure.
-        if bytes > crate::connection::MAX_UPDATE_BYTES {
+        let limit = if self.replaying {
+            crate::connection::EVENT_BYTES
+        } else {
+            crate::connection::MAX_UPDATE_BYTES
+        };
+        if bytes > limit {
             return Err(StreamError::Capacity);
         }
         Ok(())

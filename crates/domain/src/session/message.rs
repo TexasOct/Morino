@@ -401,8 +401,8 @@ pub struct MessageData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<MessageNotice>,
     pub custom_type: Option<String>,
-    pub details: Option<Value>,
-    pub raw: Value,
+    pub details: Option<HistoryRaw>,
+    pub raw: HistoryRaw,
     /// Client-owned display command that produced this prompt, e.g. `/compact`.
     /// Presentation keeps it as ordinary message text; provider content and
     /// `raw` never include it.
@@ -496,7 +496,7 @@ impl NormalizedMessage {
             notice: None,
             custom_type: None,
             details: None,
-            raw,
+            raw: raw.into(),
             command: None,
             coverage: PayloadCoverage::default(),
             detached_tool: None,

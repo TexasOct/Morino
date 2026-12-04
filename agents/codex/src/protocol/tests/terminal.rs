@@ -466,8 +466,8 @@ fn cross_turn_stdin_preserves_original_command_and_late_terminal_receipt() {
                 facts.terminal.as_ref().unwrap().last_input.as_deref(),
                 Some("yes\n")
             );
-            assert_eq!(message.raw["item"]["exitCode"], exit);
-            assert_eq!(message.raw["item"]["durationMs"], 12);
+            assert_eq!(message.raw.value()["item"]["exitCode"], exit);
+            assert_eq!(message.raw.value()["item"]["durationMs"], 12);
             if message.role == MessageRole::ToolResult {
                 assert_eq!(message.tool_call_id.as_deref(), Some(original_id.as_str()));
                 assert_eq!(message.blocks, *activity.output.as_ref().unwrap());

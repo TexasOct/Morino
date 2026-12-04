@@ -154,7 +154,7 @@ fn recorded_response_ids_are_late_opaque_facts_not_native_entry_ids() {
             panic!("message end")
         };
         assert_eq!(message.role, MessageRole::Assistant);
-        assert_eq!(message.raw["responseId"], response);
+        assert_eq!(message.raw.value()["responseId"], response);
         assert!(
             message.producer_message_id.is_none(),
             "unscoped provider ID is not yet promoted"

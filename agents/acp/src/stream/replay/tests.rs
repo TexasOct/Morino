@@ -87,7 +87,7 @@ fn chronological_segments_and_explicit_user_ids_survive_repeated_loads() {
     assert_eq!(messages[5].blocks, vec![ContentBlock::Text("after".into())]);
     assert_eq!(messages[2].state, None);
     assert_eq!(messages[5].state, None);
-    assert_eq!(messages[0].raw.as_array().unwrap().len(), 2);
+    assert_eq!(messages[0].raw.value().as_array().unwrap().len(), 2);
     for (index, entry) in batch.entries.iter().enumerate() {
         assert_eq!(
             entry.meta.parent_id,
@@ -381,7 +381,7 @@ fn large_aggregate_replay_is_lossless_and_foreign_replay_is_refused() {
         message.blocks,
         vec![ContentBlock::Text("x".repeat(24 * 128 * 1024))]
     );
-    assert_eq!(message.raw.as_array().unwrap().len(), 24);
+    assert_eq!(message.raw.value().as_array().unwrap().len(), 24);
     let mut foreign = updates(vec![text("user_message_chunk", "foreign")]);
     foreign[0].session_id = acp::SessionId::new("other");
     assert_eq!(

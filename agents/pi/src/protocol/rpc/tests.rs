@@ -77,7 +77,10 @@ fn image_budget_retains_a_record_larger_than_the_plain_session_limit() {
         panic!("wrong image event");
     };
     assert_eq!(
-        message.raw["content"][0]["data"].as_str().unwrap().len(),
+        message.raw.value()["content"][0]["data"]
+            .as_str()
+            .unwrap()
+            .len(),
         MAX_RPC_RECORD_BYTES + 1024
     );
 }

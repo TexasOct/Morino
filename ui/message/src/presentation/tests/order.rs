@@ -539,7 +539,7 @@ fn user_precedes_streaming_reply_during_history_handoff() {
                         }
                         if step == history_at {
                             let mut saved_user = user.clone();
-                            saved_user.raw = json!({"role":"user", "content":[{"type":"text","text":"request"}],"timestamp":1});
+                            saved_user.raw = json!({"role":"user", "content":[{"type":"text","text":"request"}],"timestamp":1}).into();
                             saved_user.history_reconciliation = octarium_domain::session::message::HistoryReconciliation::NormalizedContent;
                             let mut entries = vec![SessionEntry {
                                 meta: EntryMeta::new(

@@ -210,6 +210,7 @@ impl StreamProjection {
                     }
                     message
                         .raw
+                        .value_mut()
                         .as_array_mut()
                         .ok_or(StreamError::InvalidContent)?
                         .push(
@@ -323,6 +324,7 @@ impl StreamProjection {
                     && message.role == MessageRole::Assistant
                     && message
                         .raw
+                        .value()
                         .get("chunks")
                         .is_some_and(serde_json::Value::is_array)
                     && let Some(id) = &entry.meta.id

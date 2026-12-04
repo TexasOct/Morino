@@ -381,7 +381,10 @@ fn supervisor_notice_live_start_is_typed_before_commit_and_never_pollutes_operat
     assert_eq!(metadata.observation_sequence, Some(1));
     assert_eq!(metadata.block_sequences.get(&0), Some(&2));
     assert_eq!(metadata.producer_message_id, None);
-    assert_eq!(metadata.details.as_ref(), Some(&fixture()["details"]));
+    assert_eq!(
+        metadata.details.as_ref().map(|raw| raw.value()).as_deref(),
+        Some(&fixture()["details"])
+    );
     assert!(metadata.supervisor_notice.is_some());
     let activities = std::collections::BTreeMap::new();
     let mut p = Presentation::default();

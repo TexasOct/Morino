@@ -21,7 +21,10 @@ fn native_notice_shapes_preserve_original_content_and_details_without_execution_
         assert!(message.notice.is_some(), "{}", raw["customType"]);
         assert_eq!(message.state, None);
         assert_eq!(message.raw, raw);
-        assert_eq!(message.details.as_ref(), Some(&raw["details"]));
+        assert_eq!(
+            message.details.as_ref().map(|raw| raw.value()).as_deref(),
+            Some(&raw["details"])
+        );
         assert_eq!(
             message.blocks,
             vec![ContentBlock::Text(raw["content"].as_str().unwrap().into())]

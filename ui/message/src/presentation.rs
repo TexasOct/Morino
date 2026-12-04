@@ -486,8 +486,30 @@ fn fingerprint(item: &TimelineItem) -> u64 {
     }
     use std::fmt::Write as _;
     if let Some(message) = message(item) {
-        write!(Fingerprint(&mut hash), "{:?}", message_content(message))
-            .expect("infallible hash writer");
+        let mut writer = Fingerprint(&mut hash);
+        // Equal messages may carry the same JSON in different storage forms.
+        // The candidate lookup checks message_content again after this hash.
+        write!(
+            writer,
+            "{:?}{:?}{:?}",
+            message.role, message.tool_call_id, message.tool_name
+        )
+        .expect("infallible hash writer");
+        for block in &message.blocks {
+            write!(writer, "{:?}", std::mem::discriminant(block)).expect("infallible hash writer");
+            match block {
+                ContentBlock::Text(text) | ContentBlock::Thinking(text) => {
+                    write!(writer, "{text:?}").expect("infallible hash writer");
+                }
+                ContentBlock::ToolCall { id, name, .. } => {
+                    write!(writer, "{id:?}{name:?}").expect("infallible hash writer");
+                }
+                ContentBlock::Image { mime_type, data } => {
+                    write!(writer, "{mime_type:?}{data:?}").expect("infallible hash writer");
+                }
+                ContentBlock::Unknown(_) => {}
+            }
+        }
     } else {
         write!(Fingerprint(&mut hash), "{item:?}").expect("infallible hash writer");
     }
@@ -905,11 +927,14 @@ impl Presentation {
                         info.sections.push(DetailSection {
                             kind: SectionKind::Detail,
                             sources: vec![],
-                            contents: vec![Content::text(details.to_string())],
+                            contents: vec![Content::text(
+                                serde_json::to_string(details)
+                                    .expect("message details serialize to JSON"),
+                            )],
                         });
                     }
                     let source = if message.coverage.owns_payload() {
-                        vec![Content::json(&message.raw)]
+                        vec![Content::evidence(&message.raw)]
                     } else {
                         message
                             .coverage
@@ -987,7 +1012,7 @@ impl Presentation {
                         info.sections.push(DetailSection {
                             kind: SectionKind::Source,
                             sources: vec![],
-                            contents: vec![Content::json(&message.raw)],
+                            contents: vec![Content::evidence(&message.raw)],
                         });
                     } else if !message.coverage.additional().is_empty() {
                         info.sections.push(DetailSection {
@@ -1062,7 +1087,7 @@ impl Presentation {
                         InformationKind::Raw,
                         None,
                         String::new(),
-                        vec![Content::json(&message.raw)],
+                        vec![Content::evidence(&message.raw)],
                         SectionKind::Detail,
                         true,
                     ),
@@ -1211,7 +1236,7 @@ impl Presentation {
                         InformationKind::Raw,
                         None,
                         String::new(),
-                        vec![Content::json(&message.raw)],
+                        vec![Content::evidence(&message.raw)],
                         SectionKind::Detail,
                         true,
                     ),

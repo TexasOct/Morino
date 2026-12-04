@@ -62,9 +62,9 @@ fn resumes_recover_native_patch_without_inventing_unpersisted_live_output() {
                 vec![ContentBlock::Text("+terminal".into())]
             }
         );
-        assert!(results[0].raw["item"].get("output").is_none());
+        assert!(results[0].raw.value()["item"].get("output").is_none());
         assert!(
-            results[0].raw["item"]
+            results[0].raw.value()["item"]
                 .get("octariumObservedFileOutput")
                 .is_none()
         );

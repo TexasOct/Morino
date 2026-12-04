@@ -134,7 +134,7 @@ fn recorded_first_user_row_and_delayed_history_keep_one_prompt() {
         } else {
             let user = one_user(&state).expect("recorded user");
             seen_prompt = Some(prompt.clone());
-            first_raw = Some(user.raw.clone());
+            first_raw = Some(user.raw.value().into_owned());
             first_blocks = Some(user.blocks.clone());
         }
         let mut rows = Vec::new();
@@ -172,7 +172,7 @@ fn recorded_first_user_row_and_delayed_history_keep_one_prompt() {
         .iter()
         .map(|message| message.blocks.clone())
         .collect::<Vec<_>>();
-    assert_eq!(first_raw.as_ref(), Some(&ended_raw[0]));
+    assert_eq!(first_raw.as_ref(), Some(ended_raw[0].value().as_ref()));
     assert_eq!(first_blocks.as_ref(), Some(&ended_blocks[0]));
     assert!(
         messages(&state)

@@ -978,7 +978,7 @@ impl ConversationState {
                 self.tool_timings.remove(id);
             }
             self.apply_tool_result(
-                &message.raw,
+                &message.raw.value(),
                 message.tool_call_id.as_deref(),
                 message.tool_name.as_deref(),
                 message.state,
@@ -1111,9 +1111,7 @@ impl ConversationState {
 
     fn retain_hidden_message(&mut self, message: NormalizedMessage, source: ProjectionSource) {
         match source {
-            ProjectionSource::History => {
-                self.retain_hidden_history(HistoryRaw::compact(message.raw.clone()))
-            }
+            ProjectionSource::History => self.retain_hidden_history(message.raw.clone()),
             ProjectionSource::Live => self.hidden_live_messages.push(message),
         }
     }

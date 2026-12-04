@@ -190,7 +190,7 @@ fn reasoning_summary_content_and_plan_stream_into_neutral_messages_and_reconcile
         Some("[\"thread\",\"turn\",\"reason\",0]")
     );
     assert_eq!(
-        reason.raw["item"]["summary"],
+        reason.raw.value()["item"]["summary"],
         json!(["Checking facts", "Second part"])
     );
     let visible: Vec<_> = conversation
@@ -389,7 +389,9 @@ fn completing_visible_item_resumes_first_observed_stream_not_lexical_id() {
     let resumes: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
-            SessionEvent::MessageStart { message } => message.raw["item"]["id"].as_str(),
+            SessionEvent::MessageStart { message } => message.raw.value()["item"]["id"]
+                .as_str()
+                .map(str::to_owned),
             _ => None,
         })
         .collect();

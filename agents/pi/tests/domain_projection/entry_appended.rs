@@ -71,7 +71,7 @@ fn entry_appended_custom_messages_preserve_recent_types_body_details_and_visibil
                     panic!("expected a committed message")
                 };
                 assert_eq!(message.role, MessageRole::Custom(custom_type.into()));
-                assert_eq!(message.details, Some(entry["details"].clone()));
+                assert_eq!(message.details, Some(entry["details"].clone().into()));
             } else {
                 assert!(state.timeline.is_empty());
                 assert_eq!(state.hidden_history_entries.len(), 1);

@@ -45,7 +45,10 @@ fn an_image_prompt_enables_large_records_in_the_real_pipe_reader() {
                     && let crate::pi::protocol::PiEvent::MessageStart { message } = event.as_ref()
                 {
                     assert_eq!(
-                        message.raw["content"][0]["data"].as_str().unwrap().len(),
+                        message.raw.value()["content"][0]["data"]
+                            .as_str()
+                            .unwrap()
+                            .len(),
                         17 * 1024 * 1024
                     );
                     received = true;

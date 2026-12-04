@@ -366,7 +366,7 @@ impl StreamProjection {
             .get_mut(&key)
             .ok_or(StreamError::InvalidContent)?;
         if self.replaying {
-            message.raw["chunks"]
+            message.raw.value_mut()["chunks"]
                 .as_array_mut()
                 .ok_or(StreamError::InvalidContent)?
                 .push(serde_json::to_value(chunk).map_err(|_| StreamError::InvalidContent)?);

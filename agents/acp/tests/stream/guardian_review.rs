@@ -111,7 +111,10 @@ fn guardian_review_keeps_its_distinct_name_category_and_exact_invocation() {
         result.result_presentation.as_ref().unwrap().category,
         ToolCategory::Review
     );
-    assert_eq!(result.raw["rawOutput"]["review"]["status"], "approved");
+    assert_eq!(
+        result.raw.value()["rawOutput"]["review"]["status"],
+        "approved"
+    );
 }
 
 #[test]

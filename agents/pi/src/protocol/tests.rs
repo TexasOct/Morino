@@ -100,7 +100,7 @@ fn normalization_projects_visibility_and_custom_metadata() {
     }));
     assert_eq!(hidden.visibility, MessageVisibility::Hidden);
     assert_eq!(hidden.custom_type.as_deref(), Some("private-context"));
-    assert_eq!(hidden.details, Some(json!({"answer":42})));
+    assert_eq!(hidden.details, Some(json!({"answer":42}).into()));
 
     let visible = normalize_message(json!({"role":"custom","content":"visible"}));
     assert_eq!(visible.visibility, MessageVisibility::Visible);

@@ -97,9 +97,9 @@ fn cross_turn_stdin_and_late_receipts_keep_original_command_live_and_in_public_h
             .unwrap();
         assert_eq!(result.state, Some(expected));
         assert_eq!(result.blocks, *activity.output.as_ref().unwrap());
-        assert_eq!(result.raw["turnId"], "turn-1");
+        assert_eq!(result.raw.value()["turnId"], "turn-1");
         assert_eq!(
-            result.raw["item"]["exitCode"],
+            result.raw.value()["item"]["exitCode"],
             if status == "failed" { 1 } else { 0 }
         );
         assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
@@ -132,6 +132,6 @@ fn cross_turn_stdin_and_late_receipts_keep_original_command_live_and_in_public_h
             recovered.result_presentation.as_ref().unwrap().state,
             Some(expected)
         );
-        assert_eq!(recovered.raw["turnId"], "turn-1");
+        assert_eq!(recovered.raw.value()["turnId"], "turn-1");
     }
 }

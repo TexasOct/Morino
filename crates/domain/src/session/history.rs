@@ -82,6 +82,14 @@ const COMPACT_TEXT_THRESHOLD: usize = 128;
 const COMPACT_DEFLATE_THRESHOLD: usize = 512;
 
 impl HistoryRaw {
+    pub fn is_null(&self) -> bool {
+        match self.0.as_deref() {
+            None => true,
+            Some(RawStorage::Value(value)) => value.is_null(),
+            _ => false,
+        }
+    }
+
     /// Uncompressed JSON bytes charged to retained payload limits.
     pub fn json_len(&self) -> usize {
         match self.0.as_deref() {

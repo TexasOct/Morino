@@ -192,7 +192,8 @@ fn successful_file_completion_preserves_observed_output_and_terminal_diff() {
         ]
     );
     assert_eq!(
-        message.raw["item"], item,
+        message.raw.value()["item"],
+        item,
         "native evidence must stay unmodified"
     );
     assert!(message.coverage.additional().is_empty());
@@ -213,7 +214,8 @@ fn prose_content_is_not_duplicated_as_additional_source_payload() {
         &[json!({"futureMetadata":{"keep":true}})]
     );
     assert_eq!(
-        message.raw["item"]["text"], "answer",
+        message.raw.value()["item"]["text"],
+        "answer",
         "full source evidence retained"
     );
 }

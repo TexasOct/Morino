@@ -17,7 +17,7 @@ fn message() -> NormalizedMessage {
         )],
         json!({"source":"unchanged", "unknown":{"future":true}}),
     );
-    message.details = Some(json!({"arbitrary":"source details"}));
+    message.details = Some(json!({"arbitrary":"source details"}).into());
     message
 }
 

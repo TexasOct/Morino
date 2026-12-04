@@ -13,7 +13,10 @@ fn supervisor_notice_validates_only_native_custom_provenance_and_preserves_sourc
         let message = normalize_message(raw.clone());
         assert_eq!(message.supervisor_notice.is_some(), role == "custom");
         assert_eq!(message.raw, raw);
-        assert_eq!(message.details.as_ref(), Some(&fixture["details"]));
+        assert_eq!(
+            message.details.as_ref().map(|raw| raw.value()).as_deref(),
+            Some(&fixture["details"])
+        );
         if role == "custom" {
             assert_eq!(message.state, None, "supervisor notices have no outcome");
         }

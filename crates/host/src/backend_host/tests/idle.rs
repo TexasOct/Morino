@@ -110,7 +110,7 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
             .filter_map(|item| {
                 if let octarium_domain::session::conversation::TimelineItem::Message(message) = item
                 {
-                    Some(message.raw["content"].clone())
+                    Some(message.raw.value()["content"].clone())
                 } else {
                     None
                 }

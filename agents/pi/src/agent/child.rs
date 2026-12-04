@@ -46,9 +46,9 @@ fn normalize_evidence(
     normalized.tool_call_id.clone_from(&message.tool_call_id);
     normalized.tool_name.clone_from(&message.name);
     normalized.is_error = message.is_error.unwrap_or(false);
-    normalized.raw["toolCallId"] = serde_json::json!(message.tool_call_id);
-    normalized.raw["toolName"] = serde_json::json!(message.name);
-    normalized.raw["isError"] = serde_json::json!(message.is_error.unwrap_or(false));
+    normalized.raw.value_mut()["toolCallId"] = serde_json::json!(message.tool_call_id);
+    normalized.raw.value_mut()["toolName"] = serde_json::json!(message.name);
+    normalized.raw.value_mut()["isError"] = serde_json::json!(message.is_error.unwrap_or(false));
     crate::tools::annotate(&mut normalized);
     normalized
 }
@@ -98,9 +98,9 @@ pub fn normalize_child_message(message: &mut InspectionMessage) {
                     tool_call_id: id.clone(),
                     tool_name: name,
                     partial_result: if message.raw_message.is_some() {
-                        normalized.raw.clone()
+                        normalized.raw.value().into_owned()
                     } else {
-                        serde_json::json!({"content": normalized.raw["content"]})
+                        serde_json::json!({"content": normalized.raw.value()["content"]})
                     },
                 });
                 append_message = false;
@@ -109,7 +109,7 @@ pub fn normalize_child_message(message: &mut InspectionMessage) {
                     state,
                     tool_call_id: id.clone(),
                     tool_name: name,
-                    result: normalized.raw.clone(),
+                    result: normalized.raw.value().into_owned(),
                     is_error: normalized.is_error,
                     execution_duration: match normalized.reported_duration {
                         Some(MessageDuration::ToolExecution(elapsed)) => Some(elapsed),

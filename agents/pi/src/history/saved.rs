@@ -232,6 +232,7 @@ fn finish_history(path: &Path, expected: &SessionId, batch: HistoryBatch) -> Res
                 | SessionEntryKind::BranchSummary(_)
                 | SessionEntryKind::Compaction(_)
         );
+        let raw;
         let change = match &entry.kind {
             SessionEntryKind::ModelChange {
                 provider: Some(provider),
@@ -241,12 +242,13 @@ fn finish_history(path: &Path, expected: &SessionId, batch: HistoryBatch) -> Res
                 Some(SelectionChange::Thinking(level))
             }
             SessionEntryKind::Message(message)
-                if message.role == octarium_domain::session::message::MessageRole::Assistant
-                    && message.raw["api"].as_str() != Some("pi-virtual") =>
+                if message.role == octarium_domain::session::message::MessageRole::Assistant =>
             {
-                message.raw["provider"]
+                raw = message.raw.value();
+                raw["provider"]
                     .as_str()
-                    .zip(message.raw["model"].as_str())
+                    .zip(raw["model"].as_str())
+                    .filter(|_| raw["api"].as_str() != Some("pi-virtual"))
                     .map(|(provider, id)| SelectionChange::AssistantModel(provider, id))
             }
             _ => None,

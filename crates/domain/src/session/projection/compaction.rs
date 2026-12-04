@@ -89,7 +89,7 @@ impl ConversationState {
     ) {
         if summary.visibility == MessageVisibility::Hidden {
             self.retain_hidden_history(crate::session::history::HistoryRaw::compact(
-                summary.raw.clone(),
+                summary.raw.value().into_owned(),
             ));
             return;
         }

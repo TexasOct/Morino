@@ -830,8 +830,8 @@ fn exact_reference_hydrates_child_metadata_and_original_tool_messages() {
         2,
         "one multi-block tool result, not two textual result rows"
     );
-    assert_eq!(result.raw["details"]["original"], true);
-    assert_eq!(result.raw["durationMs"], 1240);
+    assert_eq!(result.raw.value()["details"]["original"], true);
+    assert_eq!(result.raw.value()["durationMs"], 1240);
 }
 
 #[test]

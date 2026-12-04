@@ -224,7 +224,8 @@ impl Projection {
         // equal item bytes repeated in another turn or another projection.
         message.producer_message_id =
             Some(json!([self.thread, turn, item["id"], index]).to_string());
-        message.raw = json!({"threadId":self.thread,"turnId":turn,"item":item,"projection":index});
+        message.raw =
+            json!({"threadId":self.thread,"turnId":turn,"item":item,"projection":index}).into();
     }
     pub(crate) fn history(&self, after: Option<&str>) -> Result<HistoryBatch, String> {
         let start = match after {

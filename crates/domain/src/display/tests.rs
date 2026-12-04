@@ -24,7 +24,7 @@ fn generated_skill_empty_body_shows_invocation_in_display_and_compact_titles() {
             crate::session::catalog::first_user_display_title(&message).as_deref(),
             Some(title)
         );
-        assert_eq!(message.raw["text"], raw);
+        assert_eq!(message.raw.value()["text"], raw);
     }
 }
 

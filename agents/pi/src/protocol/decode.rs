@@ -66,17 +66,16 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
         })
         .flatten();
     let context_tokens = context_tokens_from_usage(&raw);
-    let mut message = NormalizedMessage::new(role, blocks, raw);
+    let mut message = NormalizedMessage::new(role, blocks, Value::Null);
     message.context_tokens = context_tokens;
     message.title_eligible &= title_eligible;
     message.model_identity = model_identity;
     if message.role == MessageRole::CompactionSummary {
-        message.compaction_boundary = message
-            .raw
+        message.compaction_boundary = raw
             .get("firstKeptEntryId")
             .and_then(Value::as_str)
             .filter(|id| !id.trim().is_empty())
-            .zip(message.raw.get("tokensBefore").and_then(Value::as_u64))
+            .zip(raw.get("tokensBefore").and_then(Value::as_u64))
             .map(
                 |(id, tokens_before)| crate::domain::session::message::CompactionBoundary {
                     first_kept_entry_id: id.into(),
@@ -84,8 +83,8 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
                 },
             );
     }
-    message.supervisor_notice = super::notice::supervisor_notice(&message.role, &message.raw);
-    message.notice = super::notice::message_notice(&message.role, &message.raw);
+    message.supervisor_notice = super::notice::supervisor_notice(&message.role, &raw);
+    message.notice = super::notice::message_notice(&message.role, &raw);
     message.coverage = coverage;
     message.detached_custom = detached_custom;
     message.visibility = visibility;
@@ -107,10 +106,11 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
     message.stop_reason = wire.stop_reason;
     message.error_message = wire.error_message;
     message.custom_type = wire.custom_type;
-    message.details = wire.details;
+    message.details = wire.details.map(Into::into);
     if message.role == MessageRole::ToolResult && !message.is_error && !message.was_failed() {
-        message.detached_tool = adapt_tool_result(&message.raw, message.tool_call_id.as_deref());
+        message.detached_tool = adapt_tool_result(&raw, message.tool_call_id.as_deref());
     }
+    message.raw = raw.into();
     crate::tools::annotate(&mut message);
     // Generic Pi annotation defaults to success. A delivered notification is
     // not an executed operation, including one reporting a child's outcome.

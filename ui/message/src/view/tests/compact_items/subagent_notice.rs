@@ -160,7 +160,10 @@ fn subagent_notice_live_previews_retain_typed_details_before_commit_without_oper
         ));
         let metadata = state.streaming.as_ref().unwrap().message.as_ref().unwrap();
         assert!(metadata.notice.is_some());
-        assert_eq!(metadata.details.as_ref(), Some(&entry["details"]));
+        assert_eq!(
+            metadata.details.as_ref().map(|raw| raw.value()).as_deref(),
+            Some(&entry["details"])
+        );
         let mut p = Presentation::default();
         let activities = std::collections::BTreeMap::new();
         p.update_read(

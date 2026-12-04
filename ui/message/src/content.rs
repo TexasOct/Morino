@@ -323,7 +323,7 @@ pub(crate) fn metadata(message: &crate::domain::session::message::NormalizedMess
     let coverage = &message.coverage;
     Metadata {
         contents: if coverage.owns_payload() {
-            vec![Content::json(&message.raw)]
+            vec![Content::evidence(&message.raw)]
         } else {
             coverage
                 .additional()

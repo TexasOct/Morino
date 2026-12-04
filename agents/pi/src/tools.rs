@@ -201,12 +201,12 @@ pub fn annotate(message: &mut NormalizedMessage) {
         facts.preview = message.plain_text();
         if message.role == MessageRole::BashExecution {
             facts.category = ToolCategory::Execute;
-            facts.command = message.raw["command"].as_str().map(Into::into);
+            facts.command = message.raw.value()["command"].as_str().map(Into::into);
             facts.preview = facts.command.clone().unwrap_or_default();
         }
         facts.state = Some(result_state(
-            &message.raw,
-            message.details.as_ref(),
+            &message.raw.value(),
+            message.details.as_ref().map(|raw| raw.value()).as_deref(),
             message.is_error || message.was_failed(),
             message.was_aborted(),
         ));

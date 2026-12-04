@@ -142,11 +142,13 @@ pub(super) fn prepare_message(message: &mut NormalizedMessage) {
         && !message.is_error
         && message.detached_tool.is_none()
     {
-        message.detached_tool = adapt_tool_result(&message.raw, message.tool_call_id.as_deref());
+        message.detached_tool =
+            adapt_tool_result(&message.raw.value(), message.tool_call_id.as_deref());
     }
     if message.detached_custom.is_none() {
+        let details = message.details.as_ref().map(|raw| raw.value());
         message.detached_custom =
-            adapt_custom_message(message.custom_type.as_deref(), message.details.as_ref());
+            adapt_custom_message(message.custom_type.as_deref(), details.as_deref());
     }
 }
 

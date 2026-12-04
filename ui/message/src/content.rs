@@ -9,7 +9,10 @@ pub use image::{ImageFormat as PreparedImageFormat, PreparedImage};
 pub(crate) const MAX_ENCODED_IMAGE: usize = 32 * 1024 * 1024;
 use serde_json::Value;
 
-use crate::domain::{MarkerKind, session::message::ContentBlock};
+use crate::domain::{
+    MarkerKind,
+    session::{history::HistoryRaw, message::ContentBlock},
+};
 
 #[cfg(any(test, feature = "test-support"))]
 static IMAGE_DECODES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -145,6 +148,13 @@ impl Content {
                 let source = value.to_string();
                 json::formatted(&source).unwrap_or(source)
             }),
+        )
+    }
+    pub(crate) fn evidence(raw: &HistoryRaw) -> Self {
+        let source = serde_json::to_string(raw).expect("history evidence serializes to JSON");
+        Self::new(
+            ContentKind::Json,
+            SharedString::from(json::format_valid(&source)),
         )
     }
     pub(crate) fn marker_details(
@@ -315,7 +325,11 @@ pub(crate) fn metadata(message: &crate::domain::session::message::NormalizedMess
         contents: if coverage.owns_payload() {
             vec![Content::json(&message.raw)]
         } else {
-            coverage.additional().iter().map(Content::json).collect()
+            coverage
+                .additional()
+                .iter()
+                .map(Content::evidence)
+                .collect()
         },
         owns_payload: coverage.owns_payload(),
     }

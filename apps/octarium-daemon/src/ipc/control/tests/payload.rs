@@ -291,7 +291,7 @@ fn history_page_stream_exceeds_the_generic_object_limit() {
                 id: Some("record".into()),
                 parent_id: None,
                 timestamp: None,
-                raw: json!({ "content": "雪🦀".repeat(12_000) }),
+                raw: json!({ "content": "雪🦀".repeat(12_000) }).into(),
                 canonical_kind: WireCanonicalEntryKind::Unknown,
             },
             kind: WireSessionEntryKind::Usage,

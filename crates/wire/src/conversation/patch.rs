@@ -433,9 +433,9 @@ conversation_fields! {
     history_entries: Vec<WireEntryMetadata>
         => |value| Ok(value.iter().map(WireEntryMetadata::from).collect()),
         |value| Ok(value.into_iter().map(Into::into).collect());
-    hidden_history_entries: Vec<serde_json::Value>
-        => |value| Ok(value.iter().map(|raw| raw.value().into_owned()).collect()),
-        |value| Ok(value.into_iter().map(Into::into).collect::<Vec<_>>().into());
+    hidden_history_entries: Vec<octarium_domain::session::history::HistoryRaw>
+        => |value| Ok(value.to_vec()),
+        |value| Ok(value.into());
     hidden_live_messages: Vec<WireNormalizedMessage>
         => |value| Ok(value.clone()),
         |value| Ok(value);

@@ -28,13 +28,13 @@ fn metadata(
     let proof = prepare(raw, details, blocks, role);
     Metadata {
         contents: if proof.owns_payload() {
-            vec![raw]
+            vec![std::borrow::Cow::Borrowed(raw)]
         } else {
-            proof.additional().iter().collect()
+            proof.additional().iter().map(|raw| raw.value()).collect()
         }
         .into_iter()
         .map(|value| JsonText {
-            text: serde_json::to_string_pretty(value).unwrap(),
+            text: serde_json::to_string_pretty(value.as_ref()).unwrap(),
         })
         .collect(),
         owns_payload: proof.owns_payload(),

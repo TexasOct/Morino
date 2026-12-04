@@ -20,7 +20,7 @@ fn nested_tool_metadata_remains_inspectable_without_repeating_text() {
         "result":{"content":[{"type":"text","text":"represented","customContent":{"keep":1}}],"structuredContent":{"keep":2},"_meta":{"keep":3}},
         "error":{"message":"observed error","code":7,"data":{"keep":4}}});
     let output = messages(&item, "scoped", None).unwrap();
-    let residual = &output[1].coverage.additional()[0];
+    let residual = output[1].coverage.additional()[0].value();
     assert_eq!(residual["result"]["structuredContent"], json!({"keep":2}));
     assert_eq!(residual["result"]["_meta"], json!({"keep":3}));
     assert_eq!(
@@ -30,7 +30,7 @@ fn nested_tool_metadata_remains_inspectable_without_repeating_text() {
     assert_eq!(residual["error"]["code"], 7);
     assert_eq!(residual["error"]["data"], json!({"keep":4}));
     assert!(
-        !serde_json::to_string(residual)
+        !serde_json::to_string(residual.as_ref())
             .unwrap()
             .contains("represented")
     );
@@ -38,7 +38,7 @@ fn nested_tool_metadata_remains_inspectable_without_repeating_text() {
         "contentItems":[{"type":"inputText","text":"body","customContent":{"keep":5}}]});
     let output = messages(&dynamic, "scoped", None).unwrap();
     assert_eq!(
-        output[1].coverage.additional()[0]["contentItems"][0],
+        output[1].coverage.additional()[0].value()["contentItems"][0],
         json!({"customContent":{"keep":5}})
     );
 }

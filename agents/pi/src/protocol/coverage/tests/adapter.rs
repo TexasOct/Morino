@@ -24,7 +24,7 @@ fn live_and_saved_paths_share_coverage_without_rewriting_source() {
     assert_eq!(live.blocks, saved.blocks);
     assert_eq!(live.raw, raw);
     assert!(!live.coverage.owns_payload());
-    let metadata = &live.coverage.additional()[0];
+    let metadata = live.coverage.additional()[0].value();
     assert_eq!(
         metadata["content"],
         json!([{}, {"futureBlockMetadata":{"kept":true}}])

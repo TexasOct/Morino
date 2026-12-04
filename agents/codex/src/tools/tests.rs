@@ -17,7 +17,7 @@ fn image_generation_uses_explicit_status_without_fetching_paths_or_guessing_futu
             .coverage
             .additional()
             .iter()
-            .any(|value| value["fileId"] == "attachment-id")
+            .any(|raw| raw.value()["fileId"] == "attachment-id")
     );
     item["status"] = json!("failed");
     assert_eq!(

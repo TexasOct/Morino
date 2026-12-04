@@ -791,7 +791,7 @@ impl Presentation {
             .coverage
             .additional()
             .iter()
-            .map(Content::json)
+            .map(Content::evidence)
             .collect();
         if let Some(atom) = atoms
             .iter_mut()
@@ -915,7 +915,7 @@ impl Presentation {
                             .coverage
                             .additional()
                             .iter()
-                            .map(Content::json)
+                            .map(Content::evidence)
                             .collect()
                     };
                     if !source.is_empty() {
@@ -997,7 +997,7 @@ impl Presentation {
                                 .coverage
                                 .additional()
                                 .iter()
-                                .map(Content::json)
+                                .map(Content::evidence)
                                 .collect(),
                         });
                     }

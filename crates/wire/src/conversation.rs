@@ -10,7 +10,6 @@ use octarium_domain::session::{
     activity as domain_activity, conversation as domain_conversation, history as domain_history,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use self::subagents::{WireRetainedObservation, WireSessionLiveness, WireSubagentSnapshot};
 use crate::{
@@ -245,7 +244,7 @@ pub struct WireConversationSnapshot {
     pub context_tokens: Option<u64>,
     pub usage: Option<WireUsageSnapshot>,
     pub history_entries: Vec<WireEntryMetadata>,
-    pub hidden_history_entries: Vec<Value>,
+    pub hidden_history_entries: Vec<domain_history::HistoryRaw>,
     pub hidden_live_messages: Vec<WireNormalizedMessage>,
     pub pending_appended_entries: Vec<WireSessionEntry>,
     pub pending_history_updates: Vec<WireSessionEntry>,
@@ -318,11 +317,7 @@ impl TryFrom<&octarium_domain::session::projection::ConversationSnapshot>
                 .iter()
                 .map(WireEntryMetadata::from)
                 .collect(),
-            hidden_history_entries: value
-                .hidden_history_entries
-                .iter()
-                .map(|raw| raw.value().into_owned())
-                .collect(),
+            hidden_history_entries: value.hidden_history_entries.to_vec(),
             hidden_live_messages: value.hidden_live_messages.clone(),
             pending_appended_entries: value
                 .pending_appended_entries
@@ -389,12 +384,7 @@ impl TryFrom<WireConversationSnapshot>
             context_tokens: value.context_tokens,
             usage: value.usage,
             history_entries: value.history_entries.into_iter().map(Into::into).collect(),
-            hidden_history_entries: value
-                .hidden_history_entries
-                .into_iter()
-                .map(Into::into)
-                .collect::<Vec<_>>()
-                .into(),
+            hidden_history_entries: value.hidden_history_entries.into(),
             hidden_live_messages: value.hidden_live_messages,
             pending_appended_entries: value
                 .pending_appended_entries
@@ -417,7 +407,7 @@ pub struct WireEntryMetadata {
     pub id: Option<String>,
     pub parent_id: Option<String>,
     pub timestamp: Option<String>,
-    pub raw: Value,
+    pub raw: domain_history::HistoryRaw,
     /// Advisory to API clients; the store/service remain the authority.
     #[serde(default)]
     pub canonical_kind: WireCanonicalEntryKind,
@@ -429,7 +419,7 @@ impl From<&domain_history::EntryMeta> for WireEntryMetadata {
             id: value.id.clone(),
             parent_id: value.parent_id.clone(),
             timestamp: value.timestamp.clone(),
-            raw: value.raw.value().into_owned(),
+            raw: value.raw.clone(),
             canonical_kind: value.canonical_kind,
         }
     }
@@ -923,6 +913,20 @@ mod tests {
     }
 
     #[test]
+    fn hidden_history_keeps_raw_json_through_snapshot() {
+        let source = r#"[true, {"raw":"\u4f60"}]"#;
+        let mut snapshot = serde_json::to_value(snapshot_with_history(Vec::new())).unwrap();
+        snapshot["hidden_history_entries"] = serde_json::json!(["RAW"]);
+        let frame = snapshot.to_string().replace("\"RAW\"", source);
+
+        let decoded: WireConversationSnapshot = serde_json::from_str(&frame).unwrap();
+        let domain: octarium_domain::session::projection::ConversationSnapshot =
+            decoded.try_into().unwrap();
+        let encoded = WireConversationSnapshot::try_from(&domain).unwrap();
+        assert!(serde_json::to_string(&encoded).unwrap().contains(source));
+    }
+
+    #[test]
     fn legacy_entry_metadata_defaults_to_unknown_classification() {
         let legacy: WireEntryMetadata = serde_json::from_value(serde_json::json!({
             "id": "entry",
@@ -941,7 +945,7 @@ mod tests {
             id: Some("other".into()),
             parent_id: None,
             timestamp: None,
-            raw: serde_json::Value::Null,
+            raw: serde_json::Value::Null.into(),
             canonical_kind: WireCanonicalEntryKind::Other,
         };
         assert_eq!(

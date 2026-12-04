@@ -6,6 +6,10 @@ use serde_json::Value;
 
 pub(super) fn formatted(source: &str) -> Option<String> {
     serde_json::from_str::<Value>(source).ok()?;
+    Some(format_valid(source))
+}
+
+pub(super) fn format_valid(source: &str) -> String {
     let compact = source.trim();
     let mut output = String::with_capacity(source.len());
     let mut depth = 0;
@@ -59,7 +63,7 @@ pub(super) fn formatted(source: &str) -> Option<String> {
             _ => output.push(ch),
         }
     }
-    Some(output)
+    output
 }
 
 #[cfg(test)]

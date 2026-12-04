@@ -42,6 +42,87 @@ fn page_result_roundtrips_service_and_continuation_fences() {
 }
 
 #[test]
+fn history_page_preserves_raw_metadata_from_legacy_json() {
+    let original = r#"{"z": -0.0, "id": 18446744073709551615, "text": "\u4f60"}"#;
+    let mut page_json = serde_json::to_value(page()).unwrap();
+    page_json["entries"] = serde_json::json!([{
+        "meta": {"id": "entry", "parent_id": null, "timestamp": null, "raw": "RAW"},
+        "kind": "Usage"
+    }]);
+    let bytes = page_json.to_string().replace("\"RAW\"", original);
+
+    let wire: WireSessionHistoryPage = serde_json::from_str(&bytes).unwrap();
+    let api = SessionHistoryPage::try_from(wire).unwrap();
+    assert_eq!(api.entries[0].meta.raw.value()["text"], "你");
+    assert_eq!(
+        api.entries[0].meta.raw.value()["id"].as_u64(),
+        Some(u64::MAX)
+    );
+    let owned = serde_json::to_string(&WireSessionHistoryPage::from(&api)).unwrap();
+    let borrowed = serde_json::to_string(&BorrowedSessionHistoryPage::from(&api)).unwrap();
+    for output in [owned, borrowed] {
+        assert!(output.contains(original), "original JSON was rewritten");
+    }
+}
+
+#[test]
+fn history_result_reads_metadata_even_when_the_tag_follows_the_value() {
+    use crate::catalog::WireQueryResult;
+
+    let mut page_json = serde_json::to_value(page()).unwrap();
+    page_json["entries"] = serde_json::json!([{
+        "meta": {
+            "id": "entry", "parent_id": null, "timestamp": null,
+            "canonical_kind": "unknown", "raw": {"text": "你"}
+        },
+        "kind": "Usage"
+    }]);
+    let frame = format!(r#"{{"value":{page_json},"kind":"session_history_page"}}"#);
+    let decoded: WireQueryResult = serde_json::from_str(&frame).unwrap();
+    let expected = serde_json::json!({"kind": "session_history_page", "value": page_json});
+    assert_eq!(serde_json::to_value(decoded).unwrap(), expected);
+    let decoded: WireQueryResult = serde_json::from_value(expected.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), expected);
+}
+
+#[test]
+fn history_metadata_roundtrips_a_float_from_a_buffered_result() {
+    use crate::conversation::WireEntryMetadata;
+
+    let number = f64::from_bits(0x7800_fec1_8e28_0768);
+    let original = serde_json::json!({
+        "id": null, "parent_id": null, "timestamp": null,
+        "canonical_kind": "unknown", "raw": {"number": number}
+    });
+    let wire: WireEntryMetadata = serde_json::from_value(original.clone()).unwrap();
+    let meta = octarium_domain::session::history::EntryMeta::from(wire);
+
+    assert_eq!(
+        meta.raw.value()["number"].as_f64().unwrap().to_bits(),
+        number.to_bits()
+    );
+    assert_eq!(
+        serde_json::to_value(WireEntryMetadata::from(&meta)).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn history_metadata_rejects_json_that_cannot_be_inspected() {
+    let meta = r#"{"id":null,"parent_id":null,"timestamp":null,"raw":RAW}"#;
+    let overly_nested = format!("{}null{}", "[".repeat(130), "]".repeat(130));
+    for bad in [
+        "1e999",
+        r#"{"\uD800":true}"#,
+        r#"[{"$serde_json::private::RawValue":true}]"#,
+        &overly_nested,
+    ] {
+        let input = meta.replace("RAW", bad);
+        assert!(serde_json::from_str::<super::super::WireEntryMetadata>(&input).is_err());
+    }
+}
+
+#[test]
 fn continuity_is_optional_bounded_and_preserved_on_both_encoding_paths() {
     let legacy = serde_json::to_value(page()).unwrap();
     assert!(legacy.get("continuity").is_none());
@@ -96,7 +177,7 @@ fn expanded_page_boundary_is_accepted_but_not_one_extra_entry() {
                 id: Some(id.to_string()),
                 parent_id: None,
                 timestamp: None,
-                raw: serde_json::Value::Null,
+                raw: serde_json::Value::Null.into(),
                 canonical_kind: WireCanonicalEntryKind::Unknown,
             },
             kind: WireSessionEntryKind::Usage,

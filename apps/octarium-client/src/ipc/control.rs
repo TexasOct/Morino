@@ -10,17 +10,14 @@ use std::{
 };
 
 use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
     catalog::{
         WireProjectRegistered, WireRegistrySnapshot, WireWorkspaceDefinition,
         WireWorkspaceRegistered,
     },
     ids::{WirePath, WireWorkspaceKey},
     lifecycle::{
-        OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, WireCancelReply,
-        WirePermissionAcquireRequest, WirePermissionGrant, WirePermissionReleaseRequest,
-        WirePermissionReleased, WireProjectAgentSelected, WireProjectAgentSettings,
-        WireRetainedOutcome, WireSubscribeReply, WireSubscriptionResource, WireUnsubscribed,
+        WireCancelReply, WireProjectAgentSelected, WireProjectAgentSettings, WireRetainedOutcome,
+        WireSubscribeReply, WireSubscriptionResource, WireUnsubscribed,
     },
 };
 
@@ -500,14 +497,7 @@ impl ClientControl {
         &self,
         workspace: &WireWorkspaceKey,
     ) -> Result<PermissionLease, RemoteError> {
-        let invocation = WirePermissionAcquireRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            workspace: workspace.clone(),
-        };
-        let grant: WirePermissionGrant = self.client.call(
-            OPERATION_PERMISSION_ACQUIRE,
-            serde_json::to_value(invocation)?,
-        )?;
+        let grant = octarium_client_ipc::permission::acquire(&self.client.requests, workspace)?;
         Ok(PermissionLease {
             client: self.client.clone(),
             grant,

@@ -164,6 +164,8 @@ fn production_backend_and_receipt_exchanges_stay_in_client_ipc() {
                         | "OPERATION_VERIFY_VIEWPORT_SOURCE"
                         | "OPERATION_REQUEST_CANCEL"
                         | "OPERATION_REQUEST_OUTCOME"
+                        | "OPERATION_PERMISSION_ACQUIRE"
+                        | "OPERATION_PERMISSION_RELEASE"
                         | "OPERATION_PROJECT_VALIDATE"
                         | "OPERATION_PROJECT_SETTINGS"
                         | "OPERATION_PROJECT_SELECT_AGENT"

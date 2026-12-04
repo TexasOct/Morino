@@ -10,6 +10,7 @@ mod handshake;
 pub mod inbound;
 pub mod observe;
 pub mod outbound;
+pub mod permission;
 pub mod pty;
 pub mod registry;
 pub mod request;

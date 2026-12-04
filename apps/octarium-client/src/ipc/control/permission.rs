@@ -1,5 +1,10 @@
 //! A permission lease retains its original connection until release.
-use super::*;
+use std::sync::Arc;
+
+use octarium_client_ipc::permission;
+use octarium_wire::lifecycle::{WirePermissionGrant, WirePermissionReleased};
+
+use super::{RemoteClient, RemoteError};
 
 /// A connection-scoped permission interest that releases on drop.
 pub struct PermissionLease {
@@ -16,13 +21,7 @@ impl PermissionLease {
     /// Release synchronously and report the daemon acknowledgement.
     pub fn release(mut self) -> Result<WirePermissionReleased, RemoteError> {
         self.released = true;
-        self.client.call(
-            OPERATION_PERMISSION_RELEASE,
-            serde_json::to_value(WirePermissionReleaseRequest {
-                schema: WIRE_SCHEMA_VERSION,
-                grant: self.grant.grant,
-            })?,
-        )
+        permission::release(&self.client.requests, self.grant.grant).map_err(RemoteError::from)
     }
 }
 
@@ -33,12 +32,6 @@ impl Drop for PermissionLease {
         }
         // Best effort: the daemon also releases every grant owned by this
         // connection when the lane closes.
-        let _ = self.client.send_without_wait(
-            OPERATION_PERMISSION_RELEASE,
-            serde_json::json!({
-                "schema": WIRE_SCHEMA_VERSION,
-                "grant": self.grant.grant,
-            }),
-        );
+        let _ = permission::release_without_wait(&self.client.requests, self.grant.grant);
     }
 }

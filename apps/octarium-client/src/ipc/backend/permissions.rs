@@ -11,17 +11,11 @@ use std::sync::{
 };
 
 use octarium_api::{BackendError, ErrorCode, PermissionConsumerRequest, Wake};
+use octarium_client_ipc::permission;
 use octarium_domain::session::permission::{
     PermissionConsumer, PermissionConsumerGuard, PermissionConsumerLease,
 };
-use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
-    ids::WireWorkspaceKey,
-    lifecycle::{
-        OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, WirePermissionAcquireRequest,
-        WirePermissionGrant, WirePermissionReleaseRequest, WirePermissionReleased,
-    },
-};
+use octarium_wire::ids::WireWorkspaceKey;
 use tokio::sync::mpsc as async_mpsc;
 
 use super::{RemoteClient, remote_failed};
@@ -206,22 +200,14 @@ async fn register_async(
     client: &RemoteClient,
     workspace: &WireWorkspaceKey,
 ) -> Result<u64, BackendError> {
-    let result = client
-        .call_async::<WirePermissionGrant>(
-            OPERATION_PERMISSION_ACQUIRE,
-            serde_json::json!(WirePermissionAcquireRequest {
-                schema: WIRE_SCHEMA_VERSION,
-                workspace: workspace.clone(),
-            }),
-        )
-        .await;
+    let result = permission::acquire_async(&client.requests, workspace).await;
     let result = match result {
         Ok(grant) if grant.grant != 0 && grant.workspace == *workspace => Ok(grant.grant),
         Ok(_) => Err(BackendError::new(
             ErrorCode::InvalidInput,
             "permission registration returned a mismatched grant",
         )),
-        Err(error) => Err(remote_failed(error)),
+        Err(error) => Err(remote_failed(error.into())),
     };
     if result.is_err() {
         client.disconnect("permission registration did not complete");
@@ -232,15 +218,7 @@ async fn register_async(
 async fn flush_releases_async(client: &RemoteClient, releases: &Mutex<Vec<u64>>) {
     let pending = std::mem::take(&mut *releases.lock().unwrap_or_else(|e| e.into_inner()));
     for grant in pending {
-        let result = client
-            .call_async::<WirePermissionReleased>(
-                OPERATION_PERMISSION_RELEASE,
-                serde_json::json!(WirePermissionReleaseRequest {
-                    schema: WIRE_SCHEMA_VERSION,
-                    grant,
-                }),
-            )
-            .await;
+        let result = permission::release_async(&client.requests, grant).await;
         if !matches!(result, Ok(reply) if reply.grant == grant) {
             client.disconnect("permission withdrawal could not be acknowledged");
         }

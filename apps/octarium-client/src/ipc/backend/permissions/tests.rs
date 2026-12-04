@@ -7,8 +7,13 @@ use octarium_protocol::{
 };
 use octarium_transport::{Session, Transport, UnixTransport, accept_with};
 use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities},
     ids::WireServiceId,
+    lifecycle::{
+        OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, WirePermissionGrant,
+        WirePermissionReleased,
+    },
 };
 
 use super::*;

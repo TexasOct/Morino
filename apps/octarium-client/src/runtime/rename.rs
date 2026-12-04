@@ -1,4 +1,5 @@
 //! Captured workspace/session rename, original request custody and non-replaying probes.
+use octarium_client_workspace::registry_naming::{self, AppliedRename};
 use octarium_sync::PoisonExt;
 pub(crate) use octarium_ui_sessions::controller::naming::SessionCapture;
 use octarium_ui_sessions::controller::naming::SessionTicket;
@@ -73,7 +74,7 @@ impl Ticket {
     fn deliver(&self, result: RegistryCommandOutcome) {
         let mut state = self.0.lock_or_recover();
         if let Some((capture, name)) = &state.expected {
-            state.phase = receipt_phase(capture, name, &result);
+            state.phase = receipt(capture, name, &result).0;
         }
         state.checking = false;
         *state.results.lock_or_recover() = Some(result);
@@ -167,39 +168,6 @@ impl Connection {
 const MAX_UNRESOLVED_RENAMES: usize = 8;
 
 impl Worker {
-    fn project_rename_already_projected(
-        &self,
-        capture: &ProjectCapture,
-        result: &RegistryCommandOutcome,
-    ) -> bool {
-        let RegistryCommandOutcome::Completed(result) = result else {
-            return false;
-        };
-        let CommandResult::ProjectRenamed {
-            generation,
-            revision,
-            name,
-            ..
-        } = result.as_ref()
-        else {
-            return false;
-        };
-        let mut rows = self
-            .model
-            .projects
-            .iter()
-            .filter(|row| row.id == capture.project);
-        self.current_registry(capture.request, &capture.service)
-            && rows.next().is_some_and(|row| {
-                row.version.as_ref().is_some_and(|version| {
-                    version.generation == *generation
-                        && (version.revision > *revision
-                            || (version.revision == *revision && row.title == *name))
-                })
-            })
-            && rows.next().is_none()
-    }
-
     pub(super) fn poll_workspace_rename(&mut self) -> bool {
         let jobs = std::mem::take(&mut self.renames);
         let mut changed = false;
@@ -209,41 +177,44 @@ impl Worker {
                 continue;
             };
             changed = true;
-            let phase = receipt_phase(&job.capture, &job.name, &result);
-            if let RegistryCapture::Project(capture) = &job.capture
-                && ((phase == Phase::Completed
-                    && !self.project_rename_already_projected(capture, &result))
-                    || matches!(
-                        &result, RegistryCommandOutcome::Failed(error)
-                            if matches!(error.code, octarium_api::ErrorCode::StaleRevision | octarium_api::ErrorCode::StaleService | octarium_api::ErrorCode::NotFound)
-                    ))
-            {
-                self.refresh_registry(capture.request, &capture.service);
-            }
-            if phase == Phase::Completed
-                && let RegistryCapture::Workspace(capture) = &job.capture
-                && let RegistryCommandOutcome::Completed(result) = result
-                && let CommandResult::WorkspaceRenamed {
-                    workspace,
-                    name,
-                    naming,
-                    ..
-                } = *result
-                && self.model.registry_service.as_ref() == Some(&capture.service)
-                && let Some(row) = self
-                    .model
-                    .workspaces
-                    .iter_mut()
-                    .find(|row| row.key == workspace)
-                && row
-                    .naming
-                    .as_ref()
-                    .is_some_and(|current| current.revision <= naming.revision)
-            {
-                // Publish only a proven original receipt, never through a replaced
-                // backend owner or over a newer naming revision.
-                row.title = name;
-                row.naming = Some(naming);
+            let (phase, applied) = receipt(&job.capture, &job.name, &result);
+            match applied {
+                Some(AppliedRename::Workspace(rename)) => {
+                    if let Some(row) = self
+                        .model
+                        .workspaces
+                        .iter_mut()
+                        .find(|row| &row.key == rename.key())
+                    {
+                        rename.patch(
+                            self.model.registry_service.as_ref(),
+                            &mut row.title,
+                            &mut row.naming,
+                        );
+                    }
+                }
+                Some(AppliedRename::Project(rename)) => {
+                    let (request, service) = job.capture.scope();
+                    if !self.current_registry(request, service)
+                        || !rename.covered_by(
+                            self.model.registry_service.as_ref(),
+                            self.model
+                                .projects
+                                .iter()
+                                .map(|row| (&row.id, row.version.as_ref(), row.title.as_str())),
+                        )
+                    {
+                        self.refresh_registry(request, service);
+                    }
+                }
+                None => {
+                    if let RegistryCapture::Project(capture) = &job.capture
+                        && let RegistryCommandOutcome::Failed(error) = &result
+                        && registry_naming::project_failure_needs_readback(error.code)
+                    {
+                        self.refresh_registry(capture.request, &capture.service);
+                    }
+                }
             }
             let settled = matches!(phase, Phase::Completed | Phase::Failed(_));
             {
@@ -329,52 +300,35 @@ impl Worker {
     }
 }
 
-fn receipt_phase(capture: &RegistryCapture, name: &str, result: &RegistryCommandOutcome) -> Phase {
-    match result {
-        RegistryCommandOutcome::Completed(result) => match (capture, result.as_ref()) {
-            (
-                RegistryCapture::Workspace(capture),
-                CommandResult::WorkspaceRenamed {
-                    workspace,
-                    name: received,
-                    naming,
-                    revision,
+fn receipt<'a>(
+    capture: &'a RegistryCapture,
+    name: &str,
+    result: &'a RegistryCommandOutcome,
+) -> (Phase, Option<AppliedRename<'a>>) {
+    let phase = match result {
+        RegistryCommandOutcome::Completed(result) => {
+            let target = match capture {
+                RegistryCapture::Workspace(capture) => registry_naming::Target::Workspace {
+                    key: &capture.workspace,
+                    naming: &capture.naming,
                 },
-            ) if workspace == &capture.workspace
-                && received == name
-                && Some(naming.revision) == capture.naming.revision.checked_add(1)
-                && naming.auto_name_settled
-                && naming.provenance
-                    == octarium_domain::workspace::WorkspaceNameProvenance::User
-                && *revision >= naming.revision =>
-            {
-                Phase::Completed
-            }
-            (
-                RegistryCapture::Project(capture),
-                CommandResult::ProjectRenamed {
-                    backend,
-                    project,
-                    generation,
-                    revision,
-                    name: received,
+                RegistryCapture::Project(capture) => registry_naming::Target::Project {
+                    id: &capture.project,
+                    version: &capture.version,
                 },
-            ) if backend == &capture.service.backend
-                && project == &capture.project
-                && generation == &capture.version.generation
-                && Some(*revision) == capture.version.revision.checked_add(1)
-                && received == name =>
-            {
-                Phase::Completed
+            };
+            if let Some(rename) = target.verify(capture.scope().1, name, result) {
+                return (Phase::Completed, Some(rename));
             }
-            _ => Phase::Unknown("The original reply does not prove this exact rename".into()),
-        },
+            Phase::Unknown("The original reply does not prove this exact rename".into())
+        }
         RegistryCommandOutcome::Failed(error) => Phase::Failed(error.to_string()),
         RegistryCommandOutcome::Pending => Phase::Unknown(
             "The original rename is still pending; check its receipt without resending".into(),
         ),
         RegistryCommandOutcome::Unknown(reason) => Phase::Unknown(reason.clone()),
-    }
+    };
+    (phase, None)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

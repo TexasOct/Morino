@@ -258,11 +258,12 @@ fn receipt(capture: &Capture) -> CommandResult {
 }
 #[test]
 fn project_rename_readback_reuses_only_a_projection_covering_the_receipt() {
-    for (projected_revision, projected_name, expected_reads) in [
-        (3, "Old project", 1),
-        (4, "Old project", 1),
-        (4, "New project", 0),
-        (5, "Renamed again", 0),
+    for (projected_revision, projected_name, foreign_projection, expected_reads) in [
+        (3, "Old project", false, 1),
+        (4, "Old project", false, 1),
+        (4, "New project", false, 0),
+        (5, "Renamed again", false, 0),
+        (4, "New project", true, 1),
     ] {
         use std::sync::atomic::AtomicUsize;
 
@@ -276,6 +277,17 @@ fn project_rename_readback_reuses_only_a_projection_covering_the_receipt() {
         });
         let mut harness = Harness::new(peer.control.clone());
         let (_, scope) = model();
+        if foreign_projection {
+            harness.worker.model.registry_service = Some(ServiceId {
+                epoch: scope.service.epoch + 1,
+                ..scope.service.clone()
+            });
+            assert!(
+                harness
+                    .worker
+                    .current_registry(scope.request, &scope.service)
+            );
+        }
         let project =
             ProjectId::from_persisted_path(std::path::Path::new("/rename-fixture")).unwrap();
         let version = octarium_api::snapshots::RegistryVersion {
@@ -322,7 +334,7 @@ fn project_rename_readback_reuses_only_a_projection_covering_the_receipt() {
         assert_eq!(
             reads.load(Ordering::Relaxed),
             expected_reads,
-            "revision {projected_revision}, {projected_name}"
+            "revision {projected_revision}, {projected_name}, foreign={foreign_projection}"
         );
     }
 }

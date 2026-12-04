@@ -17,4 +17,7 @@ The last holder hands shutdown and release to the lease, which retains the
 gate until settlement. The remote adapter supplies the original-lane calls.
 Weak index entries do not extend the lifetime of a workspace observation.
 
+`registry_naming` verifies captured rename receipts and decides whether the
+observed registry covers the rename or needs a row patch or readback.
+
 Run `cargo nextest run -p octarium-client-workspace --lib --locked --offline`.

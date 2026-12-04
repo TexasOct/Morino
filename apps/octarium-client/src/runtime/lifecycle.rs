@@ -183,8 +183,7 @@ impl Connection {
                 task_outcomes: Arc::default(),
                 pending_editor: None,
                 pending_preferences: None,
-                git_probe_key: None,
-                git_probe_at: None,
+                git_probe: Default::default(),
             }
             .run()
             .await;

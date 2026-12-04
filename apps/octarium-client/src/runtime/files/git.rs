@@ -151,7 +151,7 @@ impl Worker {
     /// Forget the probed workspace facts so the next probe re-reads them. A
     /// repository write changes facts the workspace list does not.
     pub(in crate::runtime) fn invalidate_workspace_git(&mut self) {
-        self.git_probe_key = None;
+        self.git_probe.invalidate();
     }
 
     pub(in crate::runtime) fn maybe_probe_workspace_git(&mut self) {
@@ -179,19 +179,9 @@ impl Worker {
                 path.is_dir().then(|| (row.key.clone(), path.to_path_buf()))
             })
             .collect();
-        // A sweep costs one `git` per local workspace, so it runs on a slow
-        // clock rather than on every tick: the point is to catch facts that
-        // changed outside this client, not to watch them closely.
-        const SWEEP: std::time::Duration = std::time::Duration::from_secs(60);
-        let now = std::time::Instant::now();
-        let fresh = self
-            .git_probe_at
-            .is_some_and(|at| now.duration_since(at) < SWEEP);
-        if fresh && self.git_probe_key.as_ref() == Some(&targets) {
+        if !self.git_probe.begin(&targets, std::time::Instant::now()) {
             return;
         }
-        self.git_probe_key = Some(targets.clone());
-        self.git_probe_at = Some(now);
         self.tasks
             .cancel_where(|group| group == tasks::TaskGroup::WorkspaceGit);
         if targets.is_empty() {
@@ -200,9 +190,11 @@ impl Worker {
         let outcomes = self.task_outcomes.clone();
         self.tasks
             .spawn(tasks::TaskGroup::WorkspaceGit, async move {
-                let entries = tokio::task::spawn_blocking(move || probe_paths(&targets))
-                    .await
-                    .unwrap_or_default();
+                let entries = tokio::task::spawn_blocking(move || {
+                    octarium_ui_git::local_summary::probe(&targets)
+                })
+                .await
+                .unwrap_or_default();
                 if !entries.is_empty() {
                     outcomes
                         .lock_or_recover()
@@ -210,60 +202,4 @@ impl Worker {
                 }
             });
     }
-}
-
-fn probe_paths(
-    targets: &[(WorkspaceKey, std::path::PathBuf)],
-) -> Vec<(WorkspaceKey, snapshot::WorkspaceGitSummary)> {
-    let mut cache: HashMap<std::path::PathBuf, Option<snapshot::WorkspaceGitSummary>> =
-        HashMap::new();
-    let mut entries = Vec::new();
-    for (key, path) in targets {
-        let probed = cache
-            .entry(path.clone())
-            .or_insert_with(|| probe_git_summary(path));
-        if let Some(summary) = probed {
-            entries.push((key.clone(), summary.clone()));
-        }
-    }
-    entries
-}
-
-fn probe_git_summary(path: &std::path::Path) -> Option<snapshot::WorkspaceGitSummary> {
-    let rev = std::process::Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args([
-            "rev-parse",
-            "--path-format=absolute",
-            "--show-toplevel",
-            "--git-dir",
-            "--git-common-dir",
-        ])
-        .output()
-        .ok()?;
-    if !rev.status.success() {
-        return None;
-    }
-    let stdout = String::from_utf8(rev.stdout).ok()?;
-    let mut lines = stdout.lines();
-    let worktree = std::path::PathBuf::from(lines.next()?.trim());
-    let git_dir = std::path::PathBuf::from(lines.next()?.trim());
-    let common_dir = std::path::PathBuf::from(lines.next()?.trim());
-    let head = std::process::Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .output()
-        .ok();
-    let branch = head
-        .filter(|out| out.status.success())
-        .and_then(|out| String::from_utf8(out.stdout).ok())
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
-    Some(snapshot::WorkspaceGitSummary {
-        branch,
-        worktree,
-        linked_worktree: git_dir != common_dir,
-    })
 }

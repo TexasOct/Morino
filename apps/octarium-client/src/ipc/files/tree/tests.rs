@@ -390,7 +390,9 @@ fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
             .iter()
             .any(|entry| entry.path.as_bytes() == b"after-archive.txt")
     });
-    assert!(matches!(next_frame(&a_tree), SubscriptionFrame::Resync(event) if event.revision == 1));
+    assert!(
+        matches!(next_frame(&a_tree, "workspace archive"), SubscriptionFrame::Resync(event) if event.revision == 1)
+    );
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match a_git.poll() {
@@ -443,14 +445,22 @@ fn assert_delta(
     upserts
 }
 
-fn next_frame(stream: &crate::ipc::remote::RemoteSubscription) -> SubscriptionFrame {
+fn next_frame(
+    stream: &crate::ipc::remote::RemoteSubscription,
+    expected: &str,
+) -> SubscriptionFrame {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if let Some(frame) = stream.try_next() {
             return frame;
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        assert!(!left.is_zero(), "timed out waiting for Files frame");
+        assert!(
+            !left.is_zero(),
+            "timed out waiting for Files frame ({expected}); stream {}, last received revision {}",
+            stream.id(),
+            stream.received_revision(),
+        );
         thread::park_timeout(left);
     }
 }
@@ -459,7 +469,7 @@ fn next_change(
     stream: &crate::ipc::remote::RemoteSubscription,
     revision: u64,
 ) -> WireDirectoryChange {
-    let frame = next_frame(stream);
+    let frame = next_frame(stream, &format!("directory change at revision {revision}"));
     let SubscriptionFrame::Event(event) = frame else {
         panic!("unexpected Files frame: {frame:?}");
     };

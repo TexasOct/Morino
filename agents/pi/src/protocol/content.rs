@@ -52,7 +52,7 @@ impl ContentBlockWire {
             } => ContentBlock::ToolCall {
                 id: id.unwrap_or_default(),
                 name: name.unwrap_or_else(|| "unknown tool".into()),
-                arguments,
+                arguments: arguments.into(),
                 argument_buffer: String::new(),
             },
             Self::Image { mime_type, data } => ContentBlock::Image { mime_type, data },
@@ -62,11 +62,11 @@ impl ContentBlockWire {
 
 pub(crate) fn normalize_block(raw: Value) -> ContentBlock {
     if raw.get("type").and_then(Value::as_str).is_none() {
-        return ContentBlock::Unknown(raw);
+        return ContentBlock::Unknown(raw.into());
     }
     match serde_json::from_value::<ContentBlockWire>(raw.clone()) {
         Ok(block) => block.into_block(),
-        Err(_) => ContentBlock::Unknown(raw),
+        Err(_) => ContentBlock::Unknown(raw.into()),
     }
 }
 

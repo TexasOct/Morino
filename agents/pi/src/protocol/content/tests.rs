@@ -19,7 +19,7 @@ fn content_wire_normal_variants_and_spellings() {
             ContentBlock::ToolCall {
                 id: "call".into(),
                 name: "bash".into(),
-                arguments: json!({"cmd":"pwd"}),
+                arguments: json!({"cmd":"pwd"}).into(),
                 argument_buffer: String::new(),
             },
         ),
@@ -63,7 +63,7 @@ fn content_wire_tolerates_missing_and_wrong_known_fields() {
             ContentBlock::ToolCall {
                 id: String::new(),
                 name: "unknown tool".into(),
-                arguments: malformed,
+                arguments: malformed.into(),
                 argument_buffer: String::new(),
             }
         );
@@ -97,7 +97,7 @@ fn content_wire_tolerates_missing_and_wrong_known_fields() {
         ContentBlock::ToolCall {
             id: String::new(),
             name: "unknown tool".into(),
-            arguments: Value::Null,
+            arguments: Value::Null.into(),
             argument_buffer: String::new(),
         }
     );
@@ -131,6 +131,9 @@ fn content_wire_preserves_unknown_raw_payloads() {
         json!({"type":[]}),
         json!({"type":"future","text":"keep","extras":{"nested":[null,true]}}),
     ] {
-        assert_eq!(normalize_block(raw.clone()), ContentBlock::Unknown(raw));
+        assert_eq!(
+            normalize_block(raw.clone()),
+            ContentBlock::Unknown(raw.into())
+        );
     }
 }

@@ -240,8 +240,8 @@ impl Content {
                     arguments,
                     argument_buffer,
                     ..
-                } => Self::arguments(arguments, argument_buffer),
-                ContentBlock::Unknown(value) => Self::json(value),
+                } => Self::arguments(&arguments.value(), argument_buffer),
+                ContentBlock::Unknown(value) => Self::evidence(value),
                 ContentBlock::Image { mime_type, data } => {
                     Self::image(mime_type.as_deref(), data.as_deref())
                 }

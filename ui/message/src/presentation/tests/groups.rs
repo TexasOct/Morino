@@ -92,7 +92,7 @@ fn paired_result_source_coverage_survives_observation_order_repositioning() {
         vec![ContentBlock::ToolCall {
             id: "tool".into(),
             name: "read".into(),
-            arguments: json!({"path":"file"}),
+            arguments: json!({"path":"file"}).into(),
             argument_buffer: String::new(),
         }],
         json!({}),
@@ -297,10 +297,10 @@ fn all_user_sources_veto_grouping_even_when_payload_is_work_shaped() {
                 ContentBlock::ToolCall {
                     id: "user-tool".into(),
                     name: "read".into(),
-                    arguments: json!({}),
+                    arguments: json!({}).into(),
                     argument_buffer: String::new(),
                 },
-                ContentBlock::Unknown(json!({"arbitrary":true})),
+                ContentBlock::Unknown(json!({"arbitrary":true}).into()),
             ],
             json!({"original":"user source"}),
         );

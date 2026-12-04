@@ -629,7 +629,7 @@ fn incremental_user_history_is_a_boundary_for_an_already_observed_reply() {
             },
         ],
         vec![ContentBlock::Thinking("request".into())],
-        vec![ContentBlock::Unknown(json!({"future":[1,2]}))],
+        vec![ContentBlock::Unknown(json!({"future":[1,2]}).into())],
         vec![],
     ] {
         for identified_reply in [false, true] {

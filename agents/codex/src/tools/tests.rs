@@ -55,7 +55,10 @@ fn remote_images_and_unknown_tool_content_remain_evidence_without_fetching() {
         json!({"type":"inputImage","imageUrl":"https://example.test/private"}),
         json!({"type":"future","data":"opaque"}),
     ] {
-        assert_eq!(crate::content::block(&value), ContentBlock::Unknown(value));
+        assert_eq!(
+            crate::content::block(&value),
+            ContentBlock::Unknown(value.into())
+        );
     }
 }
 

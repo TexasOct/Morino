@@ -17,7 +17,7 @@ fn call() -> TimelineItem {
         vec![ContentBlock::ToolCall {
             id: "call".into(),
             name: "read".into(),
-            arguments: json!({"path":"timing.txt"}),
+            arguments: json!({"path":"timing.txt"}).into(),
             argument_buffer: String::new(),
         }],
         json!({}),

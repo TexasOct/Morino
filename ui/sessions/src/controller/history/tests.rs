@@ -770,7 +770,7 @@ fn committed_projection_does_not_misalign_work_duration_sequence_ahead_of_operat
             ContentBlock::ToolCall {
                 id: "call-1".into(),
                 name: "read".into(),
-                arguments: json!({"path":"a.rs"}),
+                arguments: json!({"path":"a.rs"}).into(),
                 argument_buffer: String::new(),
             },
         ],

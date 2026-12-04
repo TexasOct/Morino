@@ -15,11 +15,15 @@ pub(super) fn block(content: &acp::ContentBlock) -> Result<ContentBlock, StreamE
                 ContentBlock::Text(text.text.clone())
             }
             _ => ContentBlock::Unknown(
-                serde_json::to_value(content).map_err(|_| StreamError::InvalidContent)?,
+                serde_json::to_value(content)
+                    .map_err(|_| StreamError::InvalidContent)?
+                    .into(),
             ),
         },
         _ => ContentBlock::Unknown(
-            serde_json::to_value(content).map_err(|_| StreamError::InvalidContent)?,
+            serde_json::to_value(content)
+                .map_err(|_| StreamError::InvalidContent)?
+                .into(),
         ),
     })
 }

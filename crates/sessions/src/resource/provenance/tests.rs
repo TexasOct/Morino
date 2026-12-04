@@ -405,7 +405,7 @@ fn sparse_changed_kind_and_duplicate_tool_indexes_are_not_verified() {
     let call = ContentBlock::ToolCall {
         id: "a".into(),
         name: "read".into(),
-        arguments: json!({}),
+        arguments: json!({}).into(),
         argument_buffer: String::new(),
     };
     r.apply_session_event(

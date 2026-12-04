@@ -23,7 +23,7 @@ fn call(id: &str) -> TimelineItem {
         vec![ContentBlock::ToolCall {
             id: id.into(),
             name: "read".into(),
-            arguments: json!({"path":"synthetic.rs"}),
+            arguments: json!({"path":"synthetic.rs"}).into(),
             argument_buffer: String::new(),
         }],
         json!({}),
@@ -449,7 +449,7 @@ fn tool_outputs_tool_argument_tokens_force_partial_reinstallation() {
     let block = |path| ContentBlock::ToolCall {
         id: "live".into(),
         name: "read".into(),
-        arguments: json!({"path": path}),
+        arguments: json!({"path": path}).into(),
         argument_buffer: String::new(),
     };
     stream.blocks.insert(3, block("before.rs"));
@@ -490,7 +490,7 @@ fn tool_outputs_stream_topology_initializes_new_consumers_without_activity_chang
         ContentBlock::ToolCall {
             id: "live".into(),
             name: "read".into(),
-            arguments: json!({}),
+            arguments: json!({}).into(),
             argument_buffer: String::new(),
         },
     );
@@ -571,7 +571,7 @@ fn tool_outputs_final_activity_output_and_facts_are_stable_across_stream_passes(
             ContentBlock::ToolCall {
                 id: "live".into(),
                 name: "read".into(),
-                arguments: json!({"cwd":"/fixture"}),
+                arguments: json!({"cwd":"/fixture"}).into(),
                 argument_buffer: String::new(),
             },
         );
@@ -615,7 +615,7 @@ fn tool_outputs_live_tool_timing_is_stable_across_an_identical_stream_pass() {
         ContentBlock::ToolCall {
             id: "live".into(),
             name: "read".into(),
-            arguments: json!({"path":"synthetic.rs"}),
+            arguments: json!({"path":"synthetic.rs"}).into(),
             argument_buffer: String::new(),
         },
     );

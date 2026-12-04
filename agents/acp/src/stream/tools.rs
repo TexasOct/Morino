@@ -143,7 +143,9 @@ impl StreamProjection {
             blocks.push(match value {
                 acp::ToolCallContent::Content(value) => content::block(&value.content)?,
                 _ => ContentBlock::Unknown(
-                    serde_json::to_value(value).map_err(|_| StreamError::InvalidContent)?,
+                    serde_json::to_value(value)
+                        .map_err(|_| StreamError::InvalidContent)?
+                        .into(),
                 ),
             });
         }
@@ -163,7 +165,7 @@ impl StreamProjection {
         {
             blocks.push(match output {
                 Value::String(text) => ContentBlock::Text(text.clone()),
-                value => ContentBlock::Unknown(value.clone()),
+                value => ContentBlock::Unknown(value.clone().into()),
             });
         }
         let mut events = Vec::new();
@@ -242,7 +244,7 @@ impl StreamProjection {
                 vec![ContentBlock::ToolCall {
                     id: id.clone(),
                     name: name.clone(),
-                    arguments: call.raw_input.clone().unwrap_or(Value::Null),
+                    arguments: call.raw_input.clone().unwrap_or(Value::Null).into(),
                     argument_buffer: String::new(),
                 }],
                 raw.clone(),

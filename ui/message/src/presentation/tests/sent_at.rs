@@ -136,7 +136,7 @@ fn tool_result_row_uses_the_producer_instant_not_its_call_or_entry() {
         vec![ContentBlock::ToolCall {
             id: "call-1".into(),
             name: "bash".into(),
-            arguments: json!({}),
+            arguments: json!({}).into(),
             argument_buffer: String::new(),
         }],
         json!({}),

@@ -184,7 +184,7 @@ fn neighboring_invocation_evidence_promotes_only_the_corresponding_code() {
                 ContentBlock::ToolCall {
                     id: "invoke".into(),
                     name: "native".into(),
-                    arguments: json!({"code":"actual();"}),
+                    arguments: json!({"code":"actual();"}).into(),
                     argument_buffer: String::new(),
                 },
             ];
@@ -390,7 +390,7 @@ fn actual_bash_activity_and_result_keep_tool_input_output_and_running_state() {
             ContentBlock::ToolCall {
                 id: "bash-1".into(),
                 name: "bash".into(),
-                arguments: json!({"command":"printf actual"}),
+                arguments: json!({"command":"printf actual"}).into(),
                 argument_buffer: String::new(),
             },
         ],

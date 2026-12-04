@@ -182,11 +182,11 @@ pub(crate) fn retained(
                         ContentBlock::ToolCall {
                             id: string(&tool["id"])?,
                             name: string(&tool["name"])?,
-                            arguments: tool["arguments"].clone(),
+                            arguments: tool["arguments"].clone().into(),
                             argument_buffer: string(&tool["buffer"])?,
                         }
                     } else if let Some(value) = block.get("unknown") {
-                        ContentBlock::Unknown(value.clone())
+                        ContentBlock::Unknown(value.clone().into())
                     } else {
                         return Err(corrupt());
                     })

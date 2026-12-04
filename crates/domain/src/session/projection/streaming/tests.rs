@@ -46,7 +46,7 @@ fn tool_call(id: &str, name: &str) -> ContentBlock {
     ContentBlock::ToolCall {
         id: id.into(),
         name: name.into(),
-        arguments: json!({}),
+        arguments: json!({}).into(),
         argument_buffer: String::new(),
     }
 }
@@ -187,7 +187,9 @@ fn sparse_high_slots_and_out_of_order_blocks_keep_exact_positions() {
     );
     assert_eq!(
         draft.blocks.get(&8),
-        Some(&StreamingBlock::Unknown(json!({"slot":"after-seven"})))
+        Some(&StreamingBlock::Unknown(
+            json!({"slot":"after-seven"}).into()
+        ))
     );
 }
 
@@ -325,14 +327,14 @@ fn tool_arguments_buffer_then_final_tool_end_replaces() {
         Some(&StreamingBlock::ToolCall {
             id: "call-3".into(),
             name: "bash".into(),
-            arguments: json!({}),
+            arguments: json!({}).into(),
             argument_buffer: "{\"command\":\"ls\"}".into(),
         })
     );
     let final_block = ContentBlock::ToolCall {
         id: "call-3".into(),
         name: "bash".into(),
-        arguments: json!({"command":"ls"}),
+        arguments: json!({"command":"ls"}).into(),
         argument_buffer: "{\"command\":\"ls\"}".into(),
     };
     apply_both(
@@ -362,7 +364,7 @@ fn unknown_slot_creation_and_exhaustion_keep_evidence() {
     );
     assert_eq!(
         draft.blocks.get(&1),
-        Some(&StreamingBlock::Unknown(json!({"empty":true})))
+        Some(&StreamingBlock::Unknown(json!({"empty":true}).into()))
     );
     assert!(!draft.blocks.contains_key(&0));
 
@@ -392,7 +394,7 @@ fn unknown_slot_creation_and_exhaustion_keep_evidence() {
     );
     assert_eq!(
         draft.blocks.get(&usize::MAX),
-        Some(&StreamingBlock::Unknown(json!({"explicit":"max"})))
+        Some(&StreamingBlock::Unknown(json!({"explicit":"max"}).into()))
     );
     assert_eq!(draft.blocks.len(), 2);
     let retained = state
@@ -455,7 +457,7 @@ fn every_delta_variant_and_source_order_match_production() {
             block: ContentBlock::ToolCall {
                 id: "call-2".into(),
                 name: "bash".into(),
-                arguments: json!({"command":"ls"}),
+                arguments: json!({"command":"ls"}).into(),
                 argument_buffer: "{\"command\":\"ls\"}".into(),
             },
         },
@@ -479,13 +481,13 @@ fn every_delta_variant_and_source_order_match_production() {
         Some(&StreamingBlock::ToolCall {
             id: "call-2".into(),
             name: "bash".into(),
-            arguments: json!({"command":"ls"}),
+            arguments: json!({"command":"ls"}).into(),
             argument_buffer: "{\"command\":\"ls\"}".into(),
         })
     );
     assert_eq!(
         draft.blocks.get(&3),
-        Some(&StreamingBlock::Unknown(json!({"opaque":1})))
+        Some(&StreamingBlock::Unknown(json!({"opaque":1}).into()))
     );
 
     // Batch children are applied in source order; a later replacement wins.
@@ -602,11 +604,11 @@ fn slot_index(rng: &mut Lcg) -> usize {
 fn random_block(rng: &mut Lcg) -> ContentBlock {
     match rng.pick(3) {
         0 => ContentBlock::Text(random_content(rng)),
-        1 => ContentBlock::Unknown(json!({"block":"unknown","value":rng.next()})),
+        1 => ContentBlock::Unknown(json!({"block":"unknown","value":rng.next()}).into()),
         _ => ContentBlock::ToolCall {
             id: format!("call-{}", rng.pick(4)),
             name: "bash".into(),
-            arguments: json!({"command":"ls"}),
+            arguments: json!({"command":"ls"}).into(),
             argument_buffer: random_content(rng),
         },
     }

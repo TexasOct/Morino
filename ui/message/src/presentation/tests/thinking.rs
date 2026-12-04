@@ -329,7 +329,7 @@ fn workflow_offsets_are_translated_after_a_tagged_thought() {
             ContentBlock::ToolCall {
                 id: "workflow".into(),
                 name: "subagent".into(),
-                arguments: json!({"workflow":true}),
+                arguments: json!({"workflow":true}).into(),
                 argument_buffer: String::new(),
             },
         ],

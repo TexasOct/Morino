@@ -107,7 +107,7 @@ fn unknown_delta_uses_normalized_slot_and_retains_state_dependent_fallback() {
     });
     assert_eq!(
         state.streaming.as_ref().unwrap().blocks.get(&4),
-        Some(&StreamingBlock::Unknown(raw.clone()))
+        Some(&StreamingBlock::Unknown(raw.clone().into()))
     );
     assert!(!state.streaming.as_ref().unwrap().blocks.contains_key(&99));
     state.apply(SessionEvent::MessageUpdate {
@@ -143,7 +143,7 @@ fn unknown_delta_slot_exhaustion_retains_both_original_payloads() {
     });
     let blocks = &state.streaming.as_ref().unwrap().blocks;
     assert_eq!(blocks.len(), 1);
-    assert_eq!(blocks[&usize::MAX], StreamingBlock::Unknown(first));
+    assert_eq!(blocks[&usize::MAX], StreamingBlock::Unknown(first.into()));
     assert!(matches!(&state.timeline[0], TimelineItem::Unknown(item) if item.raw == later));
 }
 

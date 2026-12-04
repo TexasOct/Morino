@@ -3854,7 +3854,8 @@ mod tests {
                     MessageBlock::ToolCall {
                         id: "call-1".into(),
                         name: "bash".into(),
-                        arguments: serde_json::json!({"cmd": "ls", "nested": [1, true, "雪🦀"]}),
+                        arguments: serde_json::json!({"cmd": "ls", "nested": [1, true, "雪🦀"]})
+                            .into(),
                         argument_buffer: String::new(),
                     },
                 ],

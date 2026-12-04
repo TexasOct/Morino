@@ -184,7 +184,7 @@ fn delta_wire_malformed_fields_and_future_payloads() {
         decode(json!({"type":"toolcall_end"})),
         MessageDelta::ToolEnd {
             index: 0,
-            block: ContentBlock::Unknown(Value::Null)
+            block: ContentBlock::Unknown(Value::Null.into())
         }
     );
     let nested = json!({"type":"future","payload":[null,42]});
@@ -192,7 +192,7 @@ fn delta_wire_malformed_fields_and_future_payloads() {
         decode(json!({"type":"toolcall_end","toolCall":nested})),
         MessageDelta::ToolEnd {
             index: 0,
-            block: ContentBlock::Unknown(nested)
+            block: ContentBlock::Unknown(nested.into())
         }
     );
     for raw in [

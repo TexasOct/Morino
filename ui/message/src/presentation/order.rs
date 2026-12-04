@@ -331,7 +331,7 @@ impl Presentation {
                 call.atom.row.key == row.key && activity.invocation_args.as_ref().is_some_and(|args| Arc::ptr_eq(args, &call.arguments))
             }) || row.sources.iter().any(|source| source.timeline_index.and_then(|index| read.timeline.get(index)).and_then(message).is_some_and(|message| {
                 message.blocks.iter().any(|block| matches!(block, ContentBlock::ToolCall { id: candidate, name, arguments, .. }
-                    if candidate == id && name == &activity.label && activity.invocation_args.as_ref().is_some_and(|args| args.as_ref() == arguments)))
+                    if candidate == id && name == &activity.label && activity.invocation_args.as_ref().is_some_and(|args| arguments == args.as_ref())))
             }));
             exact.then_some((row.key, activity.start_sequence)).filter(|(_, sequence)| sequence.is_some())
         }).collect::<HashMap<_, _>>();

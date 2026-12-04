@@ -85,7 +85,7 @@ pub fn normalize_child_message(message: &mut InspectionMessage) {
                 execution.push(SessionEvent::ToolStart {
                     tool_call_id: id.clone(),
                     tool_name: name.clone(),
-                    args: arguments.clone(),
+                    args: arguments.value().into_owned(),
                 });
             }
         }

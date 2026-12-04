@@ -66,7 +66,7 @@ fn output_only_native_items_never_invent_a_tool_call_or_fetch_external_content()
     );
     assert_eq!(
         result.blocks[2],
-        ContentBlock::Unknown(item["output"][2].clone())
+        ContentBlock::Unknown(item["output"][2].clone().into())
     );
     assert!(started(&item, "scoped").is_none());
     assert!(ended(&item, "scoped", None).is_none());

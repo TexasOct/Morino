@@ -160,7 +160,7 @@ fn locale_switch_and_new_projector_translate_tool_state_without_rotating_rows() 
             vec![ContentBlock::ToolCall {
                 id: "localized-tool".into(),
                 name: "read".into(),
-                arguments: json!({}),
+                arguments: json!({}).into(),
                 argument_buffer: String::new(),
             }],
             json!({}),
@@ -274,7 +274,7 @@ fn parent_same_revision_tool_timing_output_and_outcome_match_full_reference() {
             vec![ContentBlock::ToolCall {
                 id: "tool".into(),
                 name: "read".into(),
-                arguments: json!({"path":"fixture.rs"}),
+                arguments: json!({"path":"fixture.rs"}).into(),
                 argument_buffer: String::new(),
             }],
             json!({}),

@@ -315,7 +315,7 @@ pub(crate) fn messages(
         vec![ContentBlock::ToolCall {
             id: id.into(),
             name: name.clone(),
-            arguments: args,
+            arguments: args.into(),
             argument_buffer: String::new(),
         }],
         item.clone(),

@@ -51,9 +51,9 @@ pub(crate) fn block(value: &Value) -> ContentBlock {
                     mime_type: Some(mime.into()),
                     data: Some(data.into()),
                 },
-                None => ContentBlock::Unknown(value.clone()),
+                None => ContentBlock::Unknown(value.clone().into()),
             }
         }
-        _ => ContentBlock::Unknown(value.clone()),
+        _ => ContentBlock::Unknown(value.clone().into()),
     }
 }

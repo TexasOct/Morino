@@ -117,7 +117,7 @@ pub(super) fn prepare(
                 arguments == details
                     && (argument_buffer.is_empty()
                         || serde_json::from_str::<Value>(argument_buffer)
-                            .is_ok_and(|value| &value == arguments))
+                            .is_ok_and(|value| arguments == &value))
             }
             _ => represented_value(block, details),
         })
@@ -184,7 +184,9 @@ fn block_metadata(value: &Value, block: &ContentBlock) -> Option<Value> {
         } if value.get("type").and_then(Value::as_str) == Some("toolCall")
             && value.get("id").and_then(Value::as_str) == Some(id)
             && value.get("name").and_then(Value::as_str) == Some(name)
-            && value.get("arguments") == Some(arguments) =>
+            && value
+                .get("arguments")
+                .is_some_and(|value| arguments == value) =>
         {
             &["type", "id", "name", "arguments"]
         }

@@ -82,6 +82,19 @@ const COMPACT_TEXT_THRESHOLD: usize = 128;
 const COMPACT_DEFLATE_THRESHOLD: usize = 512;
 
 impl HistoryRaw {
+    /// Uncompressed JSON bytes charged to retained payload limits.
+    pub fn json_len(&self) -> usize {
+        match self.0.as_deref() {
+            None => 4,
+            Some(RawStorage::Json(json)) => json.get().len(),
+            Some(RawStorage::Value(value)) => value.to_string().len(),
+            Some(RawStorage::Deflate(bytes)) => {
+                std::io::copy(&mut DeflateDecoder::new(&bytes[..]), &mut std::io::sink())
+                    .expect("verified compressed history JSON") as usize
+            }
+        }
+    }
+
     /// Pack opaque records without changing the parsed JSON value. Fall back if
     /// the configured JSON parser cannot round-trip an exact number.
     pub fn compact(value: Value) -> Self {
@@ -131,7 +144,7 @@ impl HistoryRaw {
             let json = RawValue::from_string(encoded).expect("serialized history JSON");
             return Self(Some(Arc::new(RawStorage::Json(json))));
         }
-        value.into()
+        Self(Some(Arc::new(RawStorage::Value(value))))
     }
 
     pub fn value(&self) -> Cow<'_, Value> {
@@ -176,7 +189,7 @@ impl HistoryRaw {
 
 impl From<Value> for HistoryRaw {
     fn from(value: Value) -> Self {
-        Self((!value.is_null()).then(|| Arc::new(RawStorage::Value(value))))
+        Self::compact(value)
     }
 }
 

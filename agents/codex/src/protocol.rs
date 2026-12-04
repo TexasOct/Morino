@@ -798,7 +798,7 @@ fn normalize(item: &Value) -> NormalizedMessage {
             item["content"]
                 .as_array()
                 .map(|content| content.iter().map(crate::content::block).collect())
-                .unwrap_or_else(|| vec![ContentBlock::Unknown(item.clone())]),
+                .unwrap_or_else(|| vec![ContentBlock::Unknown(item.clone().into())]),
         ),
         Some("agentMessage" | "plan") if item["text"].is_string() => (
             MessageRole::Assistant,
@@ -817,11 +817,11 @@ fn normalize(item: &Value) -> NormalizedMessage {
         ),
         Some(kind) => (
             MessageRole::Unknown(kind.into()),
-            vec![ContentBlock::Unknown(item.clone())],
+            vec![ContentBlock::Unknown(item.clone().into())],
         ),
         None => (
             MessageRole::Unknown("codex-item".into()),
-            vec![ContentBlock::Unknown(item.clone())],
+            vec![ContentBlock::Unknown(item.clone().into())],
         ),
     };
     let mut message = NormalizedMessage::new(role, blocks, item.clone());

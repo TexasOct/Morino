@@ -171,7 +171,7 @@ fn parallel_tools_keep_first_observation_order_through_reverse_completion() {
             vec![ContentBlock::ToolCall {
                 id: id.into(),
                 name: "read".into(),
-                arguments: json!({"path":id}),
+                arguments: json!({"path":id}).into(),
                 argument_buffer: String::new(),
             }],
             json!({}),
@@ -285,7 +285,7 @@ fn opaque_json_uses_existing_disclosure_without_losing_source() {
     let payload = json!({"opaque":{"nested":[1,2,3]},"text":"exact"});
     let timeline = [TimelineItem::Message(NormalizedMessage::new(
         MessageRole::Assistant,
-        vec![ContentBlock::Unknown(payload.clone())],
+        vec![ContentBlock::Unknown(payload.clone().into())],
         json!({}),
     ))];
     let activities = BTreeMap::new();

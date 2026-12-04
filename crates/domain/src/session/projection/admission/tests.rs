@@ -491,10 +491,10 @@ fn preview_usage_measures_sparse_block_payload_only() {
         ContentBlock::ToolCall {
             id: "tool-id".into(),
             name: "shell".into(),
-            arguments: json!({"k":"v"}),
+            arguments: json!({"k":"v"}).into(),
             argument_buffer: "partial".into(),
         },
-        ContentBlock::Unknown(json!({"u":true})),
+        ContentBlock::Unknown(json!({"u":true}).into()),
     ];
     let expected = 2 + 4 + (9 + 4) + (7 + 5 + 9 + 7) + 10;
     assert_eq!(expected, 57);

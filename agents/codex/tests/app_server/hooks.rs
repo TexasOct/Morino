@@ -269,7 +269,7 @@ fn offline_live_item_keys_match_fresh_saved_history() {
     };
     assert_eq!(id, live_tool_id);
     assert_eq!(name, "shell");
-    assert_eq!(arguments["command"], "fixture-command");
+    assert_eq!(arguments.value()["command"], "fixture-command");
 
     let SessionEntryKind::Message(shell_result) = &shell_result_entry.kind else {
         panic!("shell result projection must be a message: {shell_result_entry:#?}");

@@ -545,7 +545,7 @@ fn apply_execution(
                 conversation.apply(SessionEvent::ToolStart {
                     tool_call_id: id.clone(),
                     tool_name: name.clone(),
-                    args,
+                    args: args.value().into_owned(),
                 });
                 if let Some(presentation) = presentation {
                     conversation.apply(SessionEvent::ToolPresentationUpdated {

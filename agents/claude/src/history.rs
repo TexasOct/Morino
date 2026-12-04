@@ -48,7 +48,7 @@ fn blocks(content: &Value) -> Vec<ContentBlock> {
                 Some("tool_use") => ContentBlock::ToolCall {
                     id: item["id"].as_str().unwrap_or_default().to_owned(),
                     name: item["name"].as_str().unwrap_or_default().to_owned(),
-                    arguments: item["input"].clone(),
+                    arguments: item["input"].clone().into(),
                     argument_buffer: String::new(),
                 },
                 Some("tool_result") => {
@@ -58,12 +58,12 @@ fn blocks(content: &Value) -> Vec<ContentBlock> {
                     mime_type: item["source"]["media_type"].as_str().map(str::to_owned),
                     data: item["source"]["data"].as_str().map(str::to_owned),
                 },
-                _ => ContentBlock::Unknown(item.clone()),
+                _ => ContentBlock::Unknown(item.clone().into()),
             })
             .collect(),
         Value::String(text) => vec![ContentBlock::Text(text.clone())],
         Value::Null => Vec::new(),
-        other => vec![ContentBlock::Unknown(other.clone())],
+        other => vec![ContentBlock::Unknown(other.clone().into())],
     }
 }
 

@@ -69,7 +69,7 @@ fn prompt_custody_uses_only_complete_normalized_user_payloads() {
             MessageRole::User,
             vec![
                 ContentBlock::Text("same".into()),
-                ContentBlock::Unknown(serde_json::json!({"future":"attachment"})),
+                ContentBlock::Unknown(serde_json::json!({"future":"attachment"}).into()),
             ],
         ),
         (

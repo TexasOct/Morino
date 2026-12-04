@@ -225,7 +225,7 @@ fn source_designation_withdrawal_invalidates_cached_execution() {
             ContentBlock::ToolCall {
                 id: "native".into(),
                 name: "subagent".into(),
-                arguments: json!({"workflow":true}),
+                arguments: json!({"workflow":true}).into(),
                 argument_buffer: String::new(),
             },
             ContentBlock::Text("explanation".into()),
@@ -273,7 +273,7 @@ fn tool_timing_only_transition_preserves_source_and_format_cache() {
         vec![ContentBlock::ToolCall {
             id: "timed".into(),
             name: "read".into(),
-            arguments: json!({"path":"完整源.rs"}),
+            arguments: json!({"path":"完整源.rs"}).into(),
             argument_buffer: String::new(),
         }],
         json!({}),
@@ -332,7 +332,7 @@ fn tool_timing_rejects_wrong_name_and_unknown_history_and_clears_removed_sidecar
         vec![ContentBlock::ToolCall {
             id: "same".into(),
             name: "read".into(),
-            arguments: json!({}),
+            arguments: json!({}).into(),
             argument_buffer: String::new(),
         }],
         json!({}),

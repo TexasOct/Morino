@@ -412,14 +412,14 @@ fn block(value: &Value) -> ContentBlock {
         Some("tool_use") => ContentBlock::ToolCall {
             id: value["id"].as_str().unwrap_or_default().to_owned(),
             name: value["name"].as_str().unwrap_or_default().to_owned(),
-            arguments: value["input"].clone(),
+            arguments: value["input"].clone().into(),
             argument_buffer: String::new(),
         },
         Some("image") => ContentBlock::Image {
             mime_type: value["source"]["media_type"].as_str().map(str::to_owned),
             data: value["source"]["data"].as_str().map(str::to_owned),
         },
-        _ => ContentBlock::Unknown(value.clone()),
+        _ => ContentBlock::Unknown(value.clone().into()),
     }
 }
 
@@ -428,7 +428,7 @@ fn blocks(content: &Value) -> Vec<ContentBlock> {
         Value::Array(items) => items.iter().map(block).collect(),
         Value::String(text) => vec![ContentBlock::Text(text.clone())],
         Value::Null => Vec::new(),
-        other => vec![ContentBlock::Unknown(other.clone())],
+        other => vec![ContentBlock::Unknown(other.clone().into())],
     }
 }
 
@@ -836,7 +836,7 @@ impl Projection {
                     .tool_presentations
                     .get(id)
                     .cloned()
-                    .unwrap_or_else(|| crate::tools::presentation(name, arguments));
+                    .unwrap_or_else(|| crate::tools::presentation(name, &arguments.value()));
                 self.tools
                     .insert(id.clone(), (name.clone(), presentation.clone()));
                 // The assistant receipt owns complete input; partial JSON is only a preview.
@@ -844,7 +844,7 @@ impl Projection {
                     events.push(AgentEvent::Session(SessionEvent::ToolStart {
                         tool_call_id: id.clone(),
                         tool_name: name.clone(),
-                        args: arguments.clone(),
+                        args: arguments.value().into_owned(),
                     }));
                     if !presentation.preview.is_empty() || presentation.target.is_some() {
                         events.push(AgentEvent::Session(SessionEvent::ToolPresentationUpdated {

@@ -59,8 +59,8 @@ fn message_wire_content_shapes_and_raw() {
             Value::Null,
             vec![
                 ContentBlock::Text("ok".into()),
-                ContentBlock::Unknown(json!({"type":"future"})),
-                ContentBlock::Unknown(json!(3)),
+                ContentBlock::Unknown(json!({"type":"future"}).into()),
+                ContentBlock::Unknown(json!(3).into()),
             ],
         ),
         (

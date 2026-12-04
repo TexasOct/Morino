@@ -393,7 +393,7 @@ fn referenced_completed_output_is_retained_without_a_byte_limit() {
         vec![ContentBlock::ToolCall {
             id: "finished".into(),
             name: "read".into(),
-            arguments: serde_json::json!({}),
+            arguments: serde_json::json!({}).into(),
             argument_buffer: String::new(),
         }],
         serde_json::Value::Null,

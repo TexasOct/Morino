@@ -42,7 +42,7 @@ fn unknown_content_is_source_preserved_and_bad_correspondence_is_not_guessed() {
     let message = normalize_message(raw.clone());
     assert_eq!(
         message.blocks,
-        [ContentBlock::Unknown(raw["content"][0].clone())]
+        [ContentBlock::Unknown(raw["content"][0].clone().into())]
     );
     assert_eq!(message.raw, raw);
     // An Unknown block represents exactly its own value, so no payload repeats.

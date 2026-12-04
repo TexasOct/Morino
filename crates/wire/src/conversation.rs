@@ -778,7 +778,7 @@ mod tests {
                 domain_message::ContentBlock::ToolCall {
                     id: "id".into(),
                     name: "tool".into(),
-                    arguments: serde_json::json!({"known":true}),
+                    arguments: serde_json::json!({"known":true}).into(),
                     argument_buffer: payload,
                 },
             ),
@@ -791,7 +791,7 @@ mod tests {
             ),
             (
                 25,
-                domain_message::ContentBlock::Unknown(serde_json::json!([false, 17])),
+                domain_message::ContentBlock::Unknown(serde_json::json!([false, 17]).into()),
             ),
         ]);
         let expected = [
@@ -977,6 +977,18 @@ mod tests {
         ))
         .unwrap_err();
         assert!(error.to_string().contains("wire bound"));
+    }
+
+    #[test]
+    fn message_blocks_preserve_opaque_wire_json() {
+        let source = r#"[{"ToolCall":{"id":"id","name":"tool","arguments":{"n": -0.0, "text": "\u4f60"},"argument_buffer":""}},{"Unknown":[18446744073709551615, null]}]"#;
+        let blocks: Vec<domain_message::ContentBlock> = serde_json::from_str(source).unwrap();
+        assert_eq!(serde_json::to_string(&blocks).unwrap(), source);
+        let model: serde_json::Value = serde_json::from_str(source).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Vec<domain_message::ContentBlock>>(model).unwrap(),
+            blocks
+        );
     }
 
     #[test]

@@ -51,7 +51,7 @@ impl StreamingMessage {
                     ContentBlock::ToolCall {
                         id,
                         name,
-                        arguments: Value::Object(Default::default()),
+                        arguments: Value::Object(Default::default()).into(),
                         argument_buffer: String::new(),
                     },
                 );
@@ -81,7 +81,7 @@ impl StreamingMessage {
                         .checked_add(1)
                 });
                 if let Some(index) = index {
-                    self.blocks.insert(index, ContentBlock::Unknown(raw));
+                    self.blocks.insert(index, ContentBlock::Unknown(raw.into()));
                     Vec::new()
                 } else {
                     vec![raw]

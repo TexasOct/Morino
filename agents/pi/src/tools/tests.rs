@@ -109,7 +109,7 @@ fn public_partial_toolcall_preserves_identity_arguments_and_evolving_facts() {
     );
     let streaming = state.streaming.as_ref().unwrap();
     assert!(
-        matches!(&streaming.blocks[&0], StreamingBlock::ToolCall {arguments,..} if arguments["offset"]==12)
+        matches!(&streaming.blocks[&0], StreamingBlock::ToolCall {arguments,..} if arguments.value()["offset"]==12)
     );
     let canonical =
         crate::protocol::normalize_message(json!({"role":"assistant","content":[complete]}));
@@ -183,7 +183,7 @@ fn workflow_designation_is_source_owned_exact_and_refuses_ambiguity() {
     let call = || ContentBlock::ToolCall {
         id: "flow".into(),
         name: "subagent".into(),
-        arguments: json!({"workflow":true}),
+        arguments: json!({"workflow":true}).into(),
         argument_buffer: String::new(),
     };
     let source = "α\r\n```js workflow\r\nawait run('你好');\r\n```\r\n";

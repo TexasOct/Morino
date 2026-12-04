@@ -23,7 +23,7 @@ fn canonical(locale: SupportedLocale) -> Vec<TranscriptRow> {
         vec![ContentBlock::ToolCall {
             id: "literal-call".into(),
             name: "opaque producer".into(),
-            arguments: serde_json::json!({"query":"**not prose**"}),
+            arguments: serde_json::json!({"query":"**not prose**"}).into(),
             argument_buffer: String::new(),
         }],
         serde_json::json!({}),

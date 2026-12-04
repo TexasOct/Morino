@@ -32,7 +32,7 @@ fn message(role: MessageRole) -> NormalizedMessage {
             vec![ContentBlock::ToolCall {
                 id: "call".into(),
                 name: "agent-defined".into(),
-                arguments: json!({}),
+                arguments: json!({}).into(),
                 argument_buffer: String::new(),
             }]
         },

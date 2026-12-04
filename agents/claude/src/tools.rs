@@ -166,7 +166,7 @@ pub(crate) fn presentations_for_blocks(
             ..
         } = block
         {
-            presentations.insert(id.clone(), presentation(name, arguments));
+            presentations.insert(id.clone(), presentation(name, &arguments.value()));
         }
     }
     presentations
@@ -186,7 +186,7 @@ pub(crate) fn result_blocks(content: &Value) -> Vec<ContentBlock> {
                     mime_type: item["source"]["media_type"].as_str().map(str::to_owned),
                     data: item["source"]["data"].as_str().map(str::to_owned),
                 },
-                _ => ContentBlock::Unknown(item.clone()),
+                _ => ContentBlock::Unknown(item.clone().into()),
             })
             .collect(),
         Value::Null => Vec::new(),

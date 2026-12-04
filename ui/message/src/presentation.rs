@@ -731,7 +731,7 @@ impl Presentation {
                     InformationKind::Tool,
                     Some(name.clone()),
                     String::new(),
-                    vec![Content::arguments(arguments, argument_buffer)],
+                    vec![Content::arguments(&arguments.value(), argument_buffer)],
                     SectionKind::Input,
                     true,
                 );
@@ -747,8 +747,8 @@ impl Presentation {
                 Self::info(
                     InformationKind::Raw,
                     None,
-                    tool_summary::value_preview(raw),
-                    vec![Content::json(raw)],
+                    tool_summary::value_preview(&raw.value()),
+                    vec![Content::evidence(raw)],
                     SectionKind::Detail,
                     true,
                 ),
@@ -2226,7 +2226,7 @@ impl Presentation {
                     &ContentBlock::ToolCall {
                         id: id.clone(),
                         name: activity.label.clone(),
-                        arguments: arguments.as_ref().clone(),
+                        arguments: arguments.as_ref().clone().into(),
                         argument_buffer: String::new(),
                     },
                     &MessageRole::Assistant,
@@ -2707,7 +2707,7 @@ impl Presentation {
                 call.atom.row.key == row.key && activity.invocation_args.as_ref().is_some_and(|args| Arc::ptr_eq(&call.arguments, args))
             }) || row.sources.iter().any(|source| source.timeline_index.and_then(|position| conversation.timeline.get(position)).is_some_and(|item| {
                 let message = match item { TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) => message, _ => return false };
-                message.blocks.iter().any(|block| matches!(block, ContentBlock::ToolCall { id: candidate, name, arguments, .. } if candidate == id && name == &activity.label && activity.invocation_args.as_ref().is_some_and(|args| args.as_ref() == arguments)))
+                message.blocks.iter().any(|block| matches!(block, ContentBlock::ToolCall { id: candidate, name, arguments, .. } if candidate == id && name == &activity.label && activity.invocation_args.as_ref().is_some_and(|args| arguments == args.as_ref())))
             }));
             if has_input
                 && exact_input

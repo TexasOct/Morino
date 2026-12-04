@@ -1260,7 +1260,7 @@ fn canonical_ordinary_roles() -> Vec<TranscriptRow> {
             vec![ContentBlock::ToolCall {
                 id: id.into(),
                 name: "actual tool".into(),
-                arguments: serde_json::json!({}),
+                arguments: serde_json::json!({}).into(),
                 argument_buffer: String::new(),
             }],
             serde_json::json!({}),

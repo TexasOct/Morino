@@ -16,7 +16,7 @@ fn invocation(name: &str) -> NormalizedMessage {
         vec![ContentBlock::ToolCall {
             id: "same".into(),
             name: name.into(),
-            arguments: json!({"command":"fixture", "cwd":"/fixture", "timeout":12}),
+            arguments: json!({"command":"fixture", "cwd":"/fixture", "timeout":12}).into(),
             argument_buffer: String::new(),
         }],
         json!({}),

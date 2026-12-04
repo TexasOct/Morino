@@ -152,11 +152,8 @@ impl ConversationState {
                         arguments,
                         argument_buffer,
                         ..
-                    } => arguments
-                        .to_string()
-                        .len()
-                        .saturating_add(argument_buffer.len()),
-                    StreamingBlock::Unknown(value) => value.to_string().len(),
+                    } => arguments.json_len().saturating_add(argument_buffer.len()),
+                    StreamingBlock::Unknown(value) => value.json_len(),
                 })
                 .sum::<usize>()
         };
@@ -523,7 +520,7 @@ impl ConversationState {
                         && activity
                             .invocation_args
                             .as_ref()
-                            .is_some_and(|args| args.as_ref() == arguments)
+                            .is_some_and(|args| arguments == args.as_ref())
                 })
                 && let Some(sequence) = activity.start_sequence
             {

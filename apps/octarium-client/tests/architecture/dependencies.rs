@@ -181,6 +181,26 @@ fn production_backend_and_receipt_exchanges_stay_in_client_ipc() {
 }
 
 #[test]
+fn app_ipc_composes_typed_operations() {
+    let ipc = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ipc");
+    for path in rust_files(&ipc).into_iter().filter(|path| {
+        !is_test_module_file(path) && path.file_name().is_none_or(|name| name != "fixtures.rs")
+    }) {
+        for word in tokens(&source(&path)) {
+            assert!(
+                !word.starts_with("OPERATION_"),
+                "{} should compose typed client IPC calls ({word})",
+                path.display()
+            );
+            assert_ne!(
+                word, "FileCreateLane",
+                "file creation uses the captured Requests lane"
+            );
+        }
+    }
+}
+
+#[test]
 fn ipc_does_not_own_app_preference_documents_or_native_runtime() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut paths = rust_files(&root.join("ipc"));

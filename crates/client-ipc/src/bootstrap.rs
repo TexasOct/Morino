@@ -79,17 +79,22 @@ impl ConnectedLane {
     }
 }
 
+pub(crate) fn read(requests: &Requests) -> Result<WireBootstrap, RequestError> {
+    let bootstrap: WireBootstrap = requests.call(OPERATION_BOOTSTRAP, serde_json::json!({}))?;
+    bootstrap
+        .check_schema()
+        .map_err(|error| RequestError::Operation(error.to_api()))?;
+    Ok(bootstrap)
+}
+
 fn bootstrap(
     requests: &Requests,
     expected: Option<&ServiceId>,
 ) -> Result<WireBootstrap, ConnectError> {
-    let bootstrap: WireBootstrap = requests
-        .call(OPERATION_BOOTSTRAP, serde_json::json!({}))
-        .map_err(ConnectError::Bootstrap)?;
+    let bootstrap = read(requests).map_err(ConnectError::Bootstrap)?;
     let wire_error = |error: octarium_wire::error::WireBackendError| {
         ConnectError::Bootstrap(RequestError::Operation(error.to_api()))
     };
-    bootstrap.check_schema().map_err(wire_error)?;
     if let Some(expected) = expected
         && &bootstrap.service.to_api().map_err(wire_error)? != expected
     {

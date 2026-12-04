@@ -1,21 +1,13 @@
 //! Consuming Execute and original-only Inspect for one complete reservation.
 //! Native acceptance is historical evidence, not a lease or draft settlement.
-use std::sync::Arc;
-
 use octarium_api::{
     BackendError, BackendId, ErrorCode, ServiceId, workspace::drafts::WorkspaceDraftExecution,
 };
+use octarium_client_ipc::provisioning::{Execute, Prepared, inspect_execution};
 use octarium_protocol::RequestId;
-use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
-    catalog::{OPERATION_BOOTSTRAP, WireBootstrap},
-    workspace::provisioning::{
-        FEATURE_WORKSPACE_EXECUTION, FEATURE_WORKSPACE_IMAGE_EXECUTION,
-        OPERATION_WORKSPACE_EXECUTION, OPERATION_WORKSPACE_IMAGE_EXECUTION,
-        WireWorkspaceExecutionAction, WireWorkspaceExecutionReply, WireWorkspaceExecutionRequest,
-        WireWorkspaceExecutionState, WireWorkspaceReservationOriginal,
-        WireWorkspaceReservationRecord,
-    },
+use octarium_wire::workspace::provisioning::{
+    FEATURE_WORKSPACE_EXECUTION, FEATURE_WORKSPACE_IMAGE_EXECUTION, WireWorkspaceExecutionReply,
+    WireWorkspaceExecutionState, WireWorkspaceReservationOriginal, WireWorkspaceReservationRecord,
 };
 
 use super::{OMITTED_CLIENT, WorkspaceReservation};
@@ -95,20 +87,14 @@ impl WorkspaceExecutionOriginal {
     ) -> WorkspaceExecutionOutcome {
         let result = (|| {
             self.check_backend(expected)?;
-            let request = WireWorkspaceExecutionRequest {
-                schema: WIRE_SCHEMA_VERSION,
-                action: WireWorkspaceExecutionAction::Inspect {
-                    expected_service: expected.into(),
-                    operation: self.reservation.intent.operation.as_str().to_owned(),
-                },
-            };
-            request.validate()?;
             let lane = control.control_client()?;
             check_lane(&lane, expected)?;
-            lane.call::<WireWorkspaceExecutionReply>(
-                OPERATION_WORKSPACE_EXECUTION,
-                serde_json::to_value(request)?,
+            inspect_execution(
+                &lane.requests,
+                expected,
+                self.reservation.intent.operation.as_str().to_owned(),
             )
+            .map_err(RemoteError::from)
         })();
         self.observe_reply(result, false)
     }
@@ -229,68 +215,24 @@ impl ClientControl {
         original: WorkspaceExecutionOriginal,
     ) -> Result<PreparedWorkspaceExecution, RemoteError> {
         original.check_backend(expected)?;
-        let (operation, required) = if original.reservation.intent.payload.attachments.is_empty() {
-            (OPERATION_WORKSPACE_EXECUTION, FEATURE_WORKSPACE_EXECUTION)
-        } else {
-            (
-                OPERATION_WORKSPACE_IMAGE_EXECUTION,
-                FEATURE_WORKSPACE_IMAGE_EXECUTION,
-            )
-        };
-        let request = WireWorkspaceExecutionRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            action: WireWorkspaceExecutionAction::Execute {
-                expected_service: expected.into(),
-                record: Box::new(original.wire_record()),
-            },
-        };
-        request.validate()?;
+        let image = !original.reservation.intent.payload.attachments.is_empty();
+        let request = Execute::new(expected, original.wire_record(), image)?;
         let lane = self.control_client()?;
         check_lane(&lane, expected)?;
-        let bootstrap: WireBootstrap = lane.call(OPERATION_BOOTSTRAP, serde_json::json!({}))?;
-        bootstrap.check_schema()?;
-        if bootstrap.service.to_api()? != *expected
-            || bootstrap.capabilities.backend.value != expected.backend.as_str()
-            || bootstrap.capabilities.epoch != expected.epoch
-        {
-            return Err(RemoteError::Closed(
-                "the execution capability belongs to another service".into(),
-            ));
-        }
-        if !bootstrap
-            .capabilities
-            .features
-            .iter()
-            .any(|feature| feature == required)
-        {
-            return Err(RemoteError::Unsupported(
-                "this daemon does not advertise the required reserved Pi input route".into(),
-            ));
-        }
-        let arguments = serde_json::to_value(request)?;
-        let id = lane.reserve_request()?;
-        Ok(PreparedWorkspaceExecution {
-            operation,
-            lane,
-            id,
-            original,
-            arguments,
-        })
+        let request = request.bind(lane.requests.clone(), expected)?;
+        Ok(PreparedWorkspaceExecution { original, request })
     }
 }
 
 /// Not Clone. A consuming call uses only its captured lane and reserved request
 /// ID; disconnect, replacement, dropping an observer or Unknown cannot replay it.
 pub struct PreparedWorkspaceExecution {
-    operation: &'static str,
-    lane: Arc<RemoteClient>,
-    id: RequestId,
     original: WorkspaceExecutionOriginal,
-    arguments: serde_json::Value,
+    request: Prepared<WireWorkspaceExecutionReply>,
 }
 impl PreparedWorkspaceExecution {
     pub fn id(&self) -> &RequestId {
-        &self.id
+        self.request.id()
     }
 
     pub fn original(&self) -> WorkspaceExecutionOriginal {
@@ -300,22 +242,22 @@ impl PreparedWorkspaceExecution {
     /// Persist this exact may-have-sent identity before consuming this request.
     /// The returned fact cannot recreate the live prepared request after reload.
     pub fn draft_execution(&self) -> Result<WorkspaceDraftExecution, BackendError> {
-        let execution = WorkspaceDraftExecution {
-            backend: BackendId::parse(&self.id.backend)
-                .map_err(|error| BackendError::new(ErrorCode::InvalidInput, error))?,
-            service_epoch: self.id.epoch.0,
-            sequence: self.id.sequence,
-        };
-        execution.validate()?;
-        Ok(execution)
+        draft_execution(self.id())
     }
 
     pub fn execute(self) -> WorkspaceExecutionOutcome {
-        let result = self.lane.call_at::<WireWorkspaceExecutionReply>(
-            self.id.sequence,
-            self.operation,
-            self.arguments,
-        );
+        let result = self.request.send().map_err(RemoteError::from);
         self.original.observe_reply(result, true)
     }
+}
+
+fn draft_execution(id: &RequestId) -> Result<WorkspaceDraftExecution, BackendError> {
+    let execution = WorkspaceDraftExecution {
+        backend: BackendId::parse(&id.backend)
+            .map_err(|error| BackendError::new(ErrorCode::InvalidInput, error))?,
+        service_epoch: id.epoch.0,
+        sequence: id.sequence,
+    };
+    execution.validate()?;
+    Ok(execution)
 }

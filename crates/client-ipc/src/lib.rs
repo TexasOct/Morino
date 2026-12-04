@@ -14,6 +14,7 @@ pub mod local_tls;
 pub mod observe;
 pub mod outbound;
 pub mod permission;
+pub mod provisioning;
 pub mod pty;
 pub mod recovery;
 pub mod registry;

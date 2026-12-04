@@ -1,6 +1,4 @@
 //! One Reserve over the admitted control lane; durable Inspect never replays it.
-use std::sync::Arc;
-
 use octarium_api::{
     BackendError, ErrorCode, ServiceId, SessionKey,
     workspace::{
@@ -11,18 +9,15 @@ use octarium_api::{
         provisioning::{WorkspaceReservationRecord, WorkspaceReservationState},
     },
 };
+use octarium_client_ipc::provisioning::{Prepared, Reserve, inspect_reservation};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_protocol::RequestId;
-use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
-    workspace::provisioning::{
-        FEATURE_WORKSPACE_PROVISIONING_RESERVE, OPERATION_WORKSPACE_PROVISIONING,
-        WireWorkspaceProvisioningAction, WireWorkspaceProvisioningReply,
-        WireWorkspaceProvisioningRequest,
-    },
+use octarium_wire::workspace::provisioning::{
+    FEATURE_WORKSPACE_PROVISIONING_RESERVE, WireWorkspaceProvisioningReply,
+    WireWorkspaceReservationOriginal,
 };
 
-use super::{RemoteClient, RemoteError};
+use super::RemoteError;
 use crate::ClientControl;
 
 mod execution;
@@ -167,16 +162,12 @@ impl WorkspaceReservationOriginal {
                     "the captured provisioning service is unavailable".into(),
                 ));
             }
-            lane.call::<WireWorkspaceProvisioningReply>(
-                OPERATION_WORKSPACE_PROVISIONING,
-                serde_json::to_value(WireWorkspaceProvisioningRequest {
-                    schema: WIRE_SCHEMA_VERSION,
-                    action: WireWorkspaceProvisioningAction::Inspect {
-                        expected_service: expected.into(),
-                        operation: self.original.intent.operation.as_str().to_owned(),
-                    },
-                })?,
+            inspect_reservation(
+                &lane.requests,
+                expected,
+                self.original.intent.operation.as_str().to_owned(),
             )
+            .map_err(RemoteError::from)
         })();
         self.observe_reply(result, false)
     }
@@ -261,16 +252,14 @@ impl ClientControl {
         }
         let original = WorkspaceReservationOriginal::new(intent, workspace, session)
             .map_err(RemoteError::Operation)?;
-        let request = WireWorkspaceProvisioningRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            action: WireWorkspaceProvisioningAction::Reserve {
-                expected_service: expected.into(),
-                intent: Box::new(original.intent().into()),
+        let request = Reserve::new(
+            expected,
+            WireWorkspaceReservationOriginal {
+                intent: original.intent().into(),
                 workspace: original.workspace().as_str().to_owned(),
                 session: original.session().0.clone(),
             },
-        };
-        request.validate()?;
+        )?;
         let lane = self.control_client()?;
         if lane.server().backend_id != expected.backend.as_str()
             || lane.server().epoch.0 != expected.epoch
@@ -279,37 +268,25 @@ impl ClientControl {
                 "the captured provisioning authority was replaced; reopen the reservation".into(),
             ));
         }
-        let arguments = serde_json::to_value(request)?;
-        let id = lane.reserve_request()?;
-        Ok(PreparedWorkspaceReservation {
-            lane,
-            id,
-            original,
-            arguments,
-        })
+        let request = request.bind(lane.requests.clone())?;
+        Ok(PreparedWorkspaceReservation { original, request })
     }
 }
 
 /// Intentionally not Clone. There is no replay/reconnect Reserve method.
 pub struct PreparedWorkspaceReservation {
-    lane: Arc<RemoteClient>,
-    id: RequestId,
     original: WorkspaceReservationOriginal,
-    arguments: serde_json::Value,
+    request: Prepared<WireWorkspaceProvisioningReply>,
 }
 impl PreparedWorkspaceReservation {
     pub fn id(&self) -> &RequestId {
-        &self.id
+        self.request.id()
     }
     pub fn original(&self) -> WorkspaceReservationOriginal {
         self.original.clone()
     }
     pub fn execute(self) -> WorkspaceProvisioningOutcome {
-        let result = self.lane.call_at::<WireWorkspaceProvisioningReply>(
-            self.id.sequence,
-            OPERATION_WORKSPACE_PROVISIONING,
-            self.arguments,
-        );
+        let result = self.request.send().map_err(RemoteError::from);
         self.original.observe_reply(result, true)
     }
 }

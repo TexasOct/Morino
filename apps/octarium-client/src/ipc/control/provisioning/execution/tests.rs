@@ -15,9 +15,15 @@ use octarium_api::{
 use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
+    WIRE_SCHEMA_VERSION,
+    catalog::{OPERATION_BOOTSTRAP, WireBootstrap},
     error::{WireBackendError, WireErrorCode},
     ids::WireBackendId,
     registry::{CLIENT_IMPORT_FORMAT, WireClientImport},
+    workspace::provisioning::{
+        OPERATION_WORKSPACE_EXECUTION, OPERATION_WORKSPACE_IMAGE_EXECUTION,
+        WireWorkspaceExecutionAction, WireWorkspaceExecutionRequest,
+    },
 };
 
 use super::*;
@@ -343,27 +349,28 @@ fn prepared_request_projection_preserves_full_epoch_and_never_sends() {
         assert_ne!(request.name.as_str(), OPERATION_WORKSPACE_EXECUTION);
         None
     });
-    let mut prepared = peer
+    let prepared = peer
         .control
         .prepare_workspace_execution(&service(7), original())
         .unwrap();
     // The projection copies the live protocol identity without a narrowing cast;
     // full-range wire bootstrap serialization is a separate transport contract.
-    prepared.id.epoch.0 = u128::MAX;
-    let fact = prepared.draft_execution().unwrap();
+    let mut id = prepared.id().clone();
+    id.epoch.0 = u128::MAX;
+    let fact = draft_execution(&id).unwrap();
     assert_eq!(fact.service_epoch, u128::MAX);
     assert_eq!(
         serde_json::to_value(&fact).unwrap()["service_epoch"],
         u128::MAX.to_string()
     );
-    prepared.id.sequence = 0;
-    assert!(prepared.draft_execution().is_err());
-    prepared.id.sequence = 1;
-    prepared.id.epoch.0 = 0;
-    assert!(prepared.draft_execution().is_err());
-    prepared.id.epoch.0 = 1;
-    prepared.id.backend.clear();
-    assert!(prepared.draft_execution().is_err());
+    id.sequence = 0;
+    assert!(draft_execution(&id).is_err());
+    id.sequence = 1;
+    id.epoch.0 = 0;
+    assert!(draft_execution(&id).is_err());
+    id.epoch.0 = 1;
+    id.backend.clear();
+    assert!(draft_execution(&id).is_err());
     drop(prepared);
 }
 

@@ -320,8 +320,7 @@ impl SavedHistoryIndex {
             }
             self.reader.file.read_exact(&mut line)?;
             position = Some(record.end);
-            let raw = serde_json::from_slice(&line).map_err(|_| PageError::InvalidRecord)?;
-            let (entry, is_certified) = decode_certified_entry(raw)?;
+            let (entry, is_certified) = decode_certified_entry(&line)?;
             certified.push(is_certified);
             entries.push(entry);
         }

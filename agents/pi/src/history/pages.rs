@@ -353,11 +353,9 @@ impl<'a, R: Read + Seek> Reverse<'a, R> {
             if raw.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
-            let value: Value =
-                serde_json::from_slice(&raw).map_err(|_| PageError::InvalidRecord)?;
             // Stable native IDs/parents are essential for deduplication; keep unknown
             // record bodies untouched. Do not infer ancestry from page membership.
-            let (entry, proven) = decode_certified_entry(value)?;
+            let (entry, proven) = decode_certified_entry(&raw)?;
             if entry
                 .meta
                 .id
@@ -437,7 +435,11 @@ impl<'a, R: Read + Seek> Reverse<'a, R> {
     }
 }
 
-fn decode_certified_entry(raw: Value) -> Result<(SessionEntry, bool), PageError> {
+fn decode_certified_entry(line: &[u8]) -> Result<(SessionEntry, bool), PageError> {
+    if let Some(entry) = super::plain::decode(line) {
+        return Ok((entry, true));
+    }
+    let raw = serde_json::from_slice(line).map_err(|_| PageError::InvalidRecord)?;
     let identity = super::entry::saved_record_identity(&raw)
         .map_err(|_| PageError::InvalidRecord)?
         .ok_or(PageError::InvalidRecord)?;

@@ -5,7 +5,8 @@ use std::{
 };
 
 use octarium_api::{BackendError, ErrorCode};
-use octarium_protocol::{INPUT_DATA_BYTES, InputResult, OutputMessage};
+use octarium_client_ipc::pty::output::Input;
+use octarium_protocol::{INPUT_DATA_BYTES, InputResult};
 use octarium_sync::PoisonExt;
 use tokio::sync::oneshot;
 
@@ -18,7 +19,7 @@ struct Pending {
 #[derive(Default)]
 struct State {
     next: u64,
-    outgoing: Option<OutputMessage>,
+    outgoing: Option<Input>,
     pending: Option<Pending>,
     stopped: bool,
 }
@@ -72,13 +73,13 @@ impl InputFlow {
             sequence,
             result: send,
         });
-        state.outgoing = Some(OutputMessage::InputData {
+        state.outgoing = Some(Input {
             sequence,
             bytes: bytes.to_vec(),
         });
         Ok(receive)
     }
-    pub(super) fn take(&self) -> Option<OutputMessage> {
+    pub(super) fn take(&self) -> Option<Input> {
         self.state.lock_or_recover().outgoing.take()
     }
     pub(super) fn settle(&self, sequence: u64, result: InputResult) -> Result<(), String> {
@@ -161,10 +162,7 @@ mod tests {
         assert_eq!(input.submit(b"two").unwrap_err().code, ErrorCode::QueueFull);
         assert!(receive.try_recv().is_err());
         assert!(input.settle(1, InputResult::Written).is_err());
-        assert!(matches!(
-            input.take(),
-            Some(OutputMessage::InputData { sequence: 1, .. })
-        ));
+        assert!(matches!(input.take(), Some(Input { sequence: 1, .. })));
         assert!(input.settle(2, InputResult::Written).is_err());
         input.settle(1, InputResult::Written).unwrap();
         receive.blocking_recv().unwrap().unwrap();

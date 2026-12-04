@@ -5,7 +5,7 @@ mod closed;
 use std::{os::unix::fs::PermissionsExt, path::PathBuf, thread, time::Instant};
 
 use octarium_domain::workspace::WorkspaceTerminalId;
-use octarium_protocol::ClientIdentity;
+use octarium_protocol::{ClientIdentity, OutputMessage};
 use octarium_wire::{
     catalog::WireWorkspaceDefinition,
     ids::WirePath,

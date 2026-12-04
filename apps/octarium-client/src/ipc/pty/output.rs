@@ -6,8 +6,8 @@ use std::{
 };
 
 use octarium_api::{BackendError, ErrorCode};
-use octarium_client_ipc::pty::output::{Decoder, OutputEvent};
-use octarium_protocol::{OUTPUT_DATA_BYTES, OUTPUT_WINDOW_BYTES, OutputGrant, OutputMessage};
+use octarium_client_ipc::pty::output::{self as binary, Decoder, OutputEvent};
+use octarium_protocol::{OUTPUT_DATA_BYTES, OUTPUT_WINDOW_BYTES, OutputGrant};
 use octarium_sync::PoisonExt;
 use octarium_transport::Transport;
 use tokio::sync::Notify;
@@ -302,31 +302,23 @@ impl OutputStream {
                     }
                     inbox.ack.take()
                 };
-                let ack =
-                    ack.map(|(generation, next)| OutputMessage::Consumed { generation, next });
                 // Credit cannot wait behind a PTY write; input is separately
                 // bounded to one original operation and shares no JSON RPC.
-                for message in [ack, credit.input.take()].into_iter().flatten() {
-                    let sent = match message.encode() {
-                        Ok(frame) => writer
-                            .send(&frame, octarium_transport::FRAME_WRITE_TIMEOUT)
-                            .await
-                            .is_ok(),
-                        Err(_) => false,
-                    };
-                    if !sent {
-                        // A sealed byte stream must not lose its queued tail
-                        // merely because its final credit raced a clean EOF.
-                        // The reader still handles Error/revocation/reset.
-                        if !credit.inbox.lock_or_recover().received_end {
-                            fail(&credit, "PTY output credit disconnected".into());
-                        } else {
-                            // Keep a sealed output tail, but never strand an
-                            // input receipt after its only writer has exited.
-                            credit.input.stop();
-                        }
-                        return;
+                if binary::send(&mut writer, ack, credit.input.take())
+                    .await
+                    .is_err()
+                {
+                    // A sealed byte stream must not lose its queued tail
+                    // merely because its final credit raced a clean EOF.
+                    // The reader still handles Error/revocation/reset.
+                    if !credit.inbox.lock_or_recover().received_end {
+                        fail(&credit, "PTY output credit disconnected".into());
+                    } else {
+                        // Keep a sealed output tail, but never strand an
+                        // input receipt after its only writer has exited.
+                        credit.input.stop();
                     }
+                    return;
                 }
             }
         });

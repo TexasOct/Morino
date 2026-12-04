@@ -10,6 +10,21 @@ import publish_release
 
 
 class ReleaseTagTests(unittest.TestCase):
+    def test_manual_packages_cannot_be_published_as_stable_or_in_a_public_repo(self):
+        env = {"RELEASE_TAG": "v0.1.0", "RELEASE_VERSION": "0.1.0", "RELEASE_CHANNEL": "stable",
+               "RELEASE_IDENTITY": "fixture", "RELEASE_COMMIT": "0200169523b6",
+               "GITHUB_RUN_ID": "12", "GITHUB_REPOSITORY": nightly.REPO,
+               "RELEASE_MANUAL_NIGHTLY": "true"}
+        with patch.dict(os.environ, env), patch.object(publish_release, "gh") as gh:
+            with self.assertRaisesRegex(SystemExit, "requires a private Nightly"):
+                publish_release.publish()
+            gh.assert_not_called()
+            with patch.dict(os.environ, {"RELEASE_CHANNEL": "nightly"}):
+                gh.return_value = b'{"private":false}'
+                with self.assertRaisesRegex(SystemExit, "requires a private Nightly"):
+                    publish_release.publish()
+                gh.assert_called_once_with("api", f"repos/{nightly.REPO}")
+
     def test_channel_and_identity_come_from_validated_tags(self):
         commit = "0200169523b623f233015f5bb83419505228274a"
         self.assertEqual(release_identity("refs/tags/v0.1.0", "0.1.0", commit),

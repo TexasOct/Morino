@@ -16,6 +16,7 @@ jobs:
       version: ${{ steps.source.outputs.version }}
       channel: ${{ steps.source.outputs.channel }}
       identity: ${{ steps.source.outputs.identity }}
+      manual_nightly: ${{ github.event.repository.private && vars.OCTARIUM_NIGHTLY_MANUAL_INSTALL == '1' && steps.source.outputs.channel == 'nightly' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -40,6 +41,7 @@ jobs:
     uses: ./.github/workflows/desktop-artifacts.yml
     with:
       linux_only: true
+      nightly_identity: ${{ needs.validate.outputs.channel == 'nightly' && needs.validate.outputs.identity || '' }}
   sign:
     needs: validate
     runs-on: macos-15
@@ -85,6 +87,7 @@ jobs:
           node --test agents/pi/tests/node/*.test.mjs
           cargo test -p octarium-pi --all-targets --locked -- --test-threads=1
       - name: Provision isolated signing and notarization credentials
+        if: needs.validate.outputs.manual_nightly != 'true'
         env:
           OCTARIUM_CERTIFICATE_P12_BASE64: ${{ secrets.OCTARIUM_CERTIFICATE_P12_BASE64 }}
           OCTARIUM_CERTIFICATE_PASSWORD: ${{ secrets.OCTARIUM_CERTIFICATE_PASSWORD }}
@@ -93,6 +96,7 @@ jobs:
           OCTARIUM_NOTARY_ISSUER_ID: ${{ secrets.OCTARIUM_NOTARY_ISSUER_ID }}
         run: python3 .github/workflows/macos_release.py credentials
       - name: Formal signed and notarized DMG (no fallback)
+        if: needs.validate.outputs.manual_nightly != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_CHANNEL: ${{ needs.validate.outputs.channel }}
@@ -105,8 +109,14 @@ jobs:
           else
             python3 packaging/distribute.py --formal-release
           fi
+      - name: Private Nightly for manual installation
+        if: needs.validate.outputs.manual_nightly == 'true'
+        env:
+          OCTARIUM_NIGHTLY_READ_TOKEN: ${{ secrets.OCTARIUM_NIGHTLY_READ_TOKEN }}
+          OCTARIUM_EXPECTED_TEAM_ID: ''
+        run: python3 packaging/distribute.py
       - name: Remove owned credential material and restore keychain search list
-        if: always()
+        if: always() && needs.validate.outputs.manual_nightly != 'true'
         run: python3 .github/workflows/macos_release.py cleanup
       - name: Upload successful release candidate and review evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -115,7 +125,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           path: |
-            target/distribution/octarium-only/darwin-arm64/*-signed.dmg
+            target/distribution/octarium-only/darwin-arm64/*.dmg
             target/distribution/octarium-only/darwin-arm64/SHA256SUMS
             target/distribution/octarium-only/darwin-arm64/Octarium.app-SHA256SUMS
             target/distribution/octarium-only/darwin-arm64/build-provenance.json
@@ -168,6 +178,8 @@ jobs:
           RELEASE_COMMIT: ${{ needs.validate.outputs.commit }}
           RELEASE_CHANNEL: ${{ needs.validate.outputs.channel }}
           RELEASE_IDENTITY: ${{ needs.validate.outputs.identity }}
+          RELEASE_MANUAL_NIGHTLY: ${{ needs.validate.outputs.manual_nightly }}
+          OCTARIUM_BUNDLE_ID: ${{ vars.OCTARIUM_BUNDLE_ID }}
           OCTARIUM_OTA_PUBLIC_KEYS: ${{ vars.OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS }}
           OCTARIUM_NIGHTLY_MANIFEST_KEY: ${{ secrets.OCTARIUM_NIGHTLY_MANIFEST_KEY }}
         run: python3 .github/workflows/publish_release.py

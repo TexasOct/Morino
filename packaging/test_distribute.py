@@ -1,6 +1,7 @@
 """Installed layout invariants, including rejection of private runtimes/user state."""
 
 import json
+import os
 import platform
 import plistlib
 import shutil
@@ -11,6 +12,28 @@ from pathlib import Path
 from unittest.mock import patch
 
 import distribute
+
+
+class NightlyIdentityTests(unittest.TestCase):
+    def test_build_identifier_uses_utc_and_the_checked_out_commit(self):
+        from datetime import datetime, timezone
+
+        commit = "0200169523b623f233015f5bb83419505228274a"
+        expected = f"{distribute.VERSION}-nightly.202612041920+0200169523b6"
+        with patch.dict(os.environ, {}, clear=True), patch.object(distribute, "datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 4, 19, 20, 47, tzinfo=timezone.utc)
+            self.assertEqual(distribute.nightly_identity(commit, requested=True), expected)
+            clock.now.assert_called_once_with(timezone.utc)
+            clock.reset_mock()
+            self.assertIsNone(distribute.nightly_identity(commit))
+            clock.now.assert_not_called()
+            os.environ["OCTARIUM_OTA_NIGHTLY_BUILD"] = "11"
+            self.assertEqual(distribute.nightly_identity(commit), expected)
+
+    def test_tag_identity_is_used_as_supplied(self):
+        identity = f"{distribute.VERSION}-nightly.202612041920+0200169523b6"
+        with patch.dict(os.environ, {"OCTARIUM_OTA_NIGHTLY_IDENTITY": identity}):
+            self.assertEqual(distribute.nightly_identity("0200169523b6"), identity)
 
 
 class DownloadTests(unittest.TestCase):

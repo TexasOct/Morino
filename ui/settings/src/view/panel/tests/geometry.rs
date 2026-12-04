@@ -13,7 +13,8 @@ thread_local! {
 
 #[component]
 fn GeometryFixture() -> impl IntoElement {
-    let panel = SettingsPanel::new(Err("geometry fixture".into())).with_app_version("2.3.4");
+    let panel = SettingsPanel::new(Err("geometry fixture".into()))
+        .with_app_version("2.3.4-nightly.202612041920+0200169523b6");
     let copy = RefCell::new(I18n::new(LOCALE.with(|slot| *slot.borrow())));
     panel.set_copy(Rc::new(move |id, args| {
         let args = args
@@ -172,7 +173,7 @@ fn updates_keep_both_actions_on_the_right_across_source_and_download_states() {
                     }
                 }
                 MountItem::Text { id, text, .. }
-                    if text.text.starts_with("Version ") && text.text.contains("2.3.4") =>
+                    if text.text == "Version 2.3.4-nightly.202612041920+0200169523b6" =>
                 {
                     version = Some(id);
                 }

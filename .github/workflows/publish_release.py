@@ -10,7 +10,7 @@ import tempfile
 
 import macos_release
 from macos_nightly import (
-    CONTEXT, PUBLIC_DER_PREFIX, REPO, draft_asset_id, gh, newest_package,
+    CONTEXT, PUBLIC_DER_PREFIX, REPO, api, draft_asset_id, gh, is_internal_build, newest_package, predecessor,
     openssl, require, run, sha, signed_keys, verify_draft, verify_manifest,
 )
 
@@ -23,16 +23,26 @@ def checksums(directory):
 
 
 def collect(output, version, identity, commit):
-    macos_release.candidate()
     mac = Path("release-candidate")
     linux = Path("release-artifacts/linux-app")
     mac_provenance = json.loads((mac / "build-provenance.json").read_text())
+    manual = os.environ.get("RELEASE_MANUAL_NIGHTLY") == "true"
+    if manual:
+        image = f"Octarium-{version}-macos-arm64-appkit-unsigned.dmg"
+        require(mac_provenance["source_commit"] == commit and not mac_provenance["source_dirty"]
+                and mac_provenance["target"] == "darwin-arm64"
+                and mac_provenance["client_host"] == "appkit"
+                and mac_provenance.get("mode") is None
+                and mac_provenance.get("nightly_identity") == identity
+                and set(mac.glob("*.dmg")) == {mac / image}, "Manual Nightly provenance mismatch")
+        require(os.environ.get("OCTARIUM_BUNDLE_ID") == "dev.octarium.ui", "Unexpected internal bundle ID")
+        mac_provenance["bundle_id"] = os.environ["OCTARIUM_BUNDLE_ID"]
+    else:
+        macos_release.candidate()
+        image, = mac_provenance["artifacts"]
     linux_provenance = json.loads((linux / "build-provenance.json").read_text())
     require(linux_provenance["source_commit"] == commit and not linux_provenance["source_dirty"]
             and linux_provenance["target"] == "linux-x64", "Linux App provenance mismatch")
-    dmgs = list(mac_provenance["artifacts"])
-    require(len(dmgs) == 1, "Expected exactly one macOS App DMG")
-    image, = dmgs
     packages = []
 
     def stage(directory, name):
@@ -58,7 +68,10 @@ def collect(output, version, identity, commit):
         dest = output / f"build-provenance-{label}.json"
         shutil.copyfile(directory / "build-provenance.json", dest)
         evidence.append(dest)
-    for name in ("notary-submit.json", "notary-log.json", "Octarium.app-SHA256SUMS"):
+    evidence_names = ["Octarium.app-SHA256SUMS"]
+    if not manual:
+        evidence_names.extend(["notary-submit.json", "notary-log.json"])
+    for name in evidence_names:
         evidence.append(Path(shutil.copyfile(mac / name, output / name)))
     return dmg, mac_provenance, [path for path, _ in packages] + [sums, *evidence]
 
@@ -109,7 +122,11 @@ def publish():
     identity = os.environ["RELEASE_IDENTITY"]
     sequence = int(os.environ["GITHUB_RUN_ID"])
     nightly = channel == "nightly"
+    manual = os.environ.get("RELEASE_MANUAL_NIGHTLY") == "true"
     require(os.environ["GITHUB_REPOSITORY"] == REPO, "Unexpected publishing repository")
+    if manual:
+        require(nightly and json.loads(gh("api", f"repos/{REPO}"))["private"],
+                "Manual DMG publication requires a private Nightly")
     if nightly:
         previous = newest_package()
         require(previous is None or tag > previous, "Nightly tag must follow the current published tag")
@@ -125,13 +142,19 @@ def publish():
 
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
+        if manual and previous:
+            os.environ["OCTARIUM_OTA_NIGHTLY_BUILD"] = str(sequence)
+            require(is_internal_build(predecessor(root)),
+                    "The current Nightly is signed and notarized. Continue with formal packages.")
         image, provenance, files = collect(root, version, identity, commit)
         require(provenance.get("nightly_build") == (sequence if nightly else None), "macOS build channel mismatch")
         key = signer(root)
         flags = ["--prerelease"] if nightly else []
+        notes = f"Octarium {channel} for macOS and Linux. Source: `{commit}`."
+        if manual:
+            notes += "\n\nThe macOS AppKit DMG uses ad-hoc signing and requires manual installation."
         gh("release", "create", tag, *files, "--repo", REPO, "--verify-tag", "--draft",
-           "--latest=false", *flags, "--title", f"Octarium {identity}",
-           "--notes", f"Octarium {channel} for macOS and Linux. Source: `{commit}`.")
+           "--latest=false", *flags, "--title", f"Octarium {identity}", "--notes", notes)
         verify_draft(tag, files)
         latest, signature = metadata(root, key, tag, image, provenance, version, channel, sequence)
         gh("release", "upload", tag, latest, signature, "--repo", REPO)

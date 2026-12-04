@@ -2,6 +2,7 @@
 """Native Octarium-only artifacts; Node, Pi and plugins remain user-managed."""
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -554,9 +555,24 @@ def build_binaries(host, *, client_only=False):
     return tuple(artifacts[name][0] for name in names)
 
 
+def nightly_identity(commit, *, requested=False):
+    supplied = os.environ.get("OCTARIUM_OTA_NIGHTLY_IDENTITY")
+    if supplied:
+        return supplied
+    if requested or os.environ.get("OCTARIUM_OTA_NIGHTLY_BUILD"):
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M")
+        return f"{VERSION}-nightly.{stamp}+{commit[:12]}"
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", type=Path)
+    parser.add_argument(
+        "--nightly",
+        action="store_true",
+        help="Display a UTC timestamp and commit in the built App's Nightly version",
+    )
     parser.add_argument(
         "--output-dir", type=Path,
         help="Internal build output parent (a fresh platform subdirectory is required)",
@@ -595,6 +611,10 @@ def main():
     stage = Path(args.output_dir or OUT) / native
     if stage.exists():
         parser.error(f"Output already exists: {stage}; use a fresh --output-dir")
+    commit = run("git", "rev-parse", "HEAD", cwd=ROOT)
+    identity = nightly_identity(commit, requested=args.nightly)
+    if identity:
+        os.environ["OCTARIUM_OTA_NIGHTLY_IDENTITY"] = identity
     stage.mkdir(parents=True, exist_ok=False)
     if args.client_only_from:
         (binary,) = build_binaries(host, client_only=True)
@@ -602,7 +622,7 @@ def main():
     else:
         binary, daemon, supervisor = build_binaries(host)
     provenance = {
-        "source_commit": run("git", "rev-parse", "HEAD", cwd=ROOT),
+        "source_commit": commit,
         "source_dirty": bool(run("git", "status", "--porcelain", cwd=ROOT)),
         "rust": run("rustc", "--version"),
         "target": native,
@@ -610,6 +630,8 @@ def main():
         "cargo_lock_sha256": sha(ROOT / "Cargo.lock"),
         "payload": "Octarium client, daemon and local supervisor only; user-managed Node/Pi/plugins",
     }
+    if identity:
+        provenance["nightly_identity"] = identity
     if native == "darwin-arm64" and (nightly := os.environ.get("OCTARIUM_OTA_NIGHTLY_BUILD")):
         provenance["nightly_build"] = int(nightly)
     collect_notices(stage, native)

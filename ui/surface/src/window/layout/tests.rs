@@ -22,6 +22,39 @@ fn desktop_snapshot_restores_geometry_and_advances_leaf_ids() {
 }
 
 #[test]
+fn dock_restore_keeps_the_original_index_of_a_known_tab_after_an_unknown_kind() {
+    use octarium_domain::workspace::{BrowserTabId, PanelSnapshot, encode_panel_snapshot};
+
+    let browser = WorkspacePanelPayload::Browser {
+        id: BrowserTabId::new(),
+        url: None,
+    };
+    let mut layout = snapshot(&Tiling::default());
+    let LayoutNode::Leaf { tabs, selected, .. } = &mut layout.root else {
+        unreachable!();
+    };
+    tabs.push(PanelSnapshot {
+        panel_name: "future".into(),
+        children: Vec::new(),
+        info: PanelSnapshotInfo::Panel(r#"{"kind":"future-widget"}"#.parse().unwrap()),
+    });
+    tabs.push(encode_panel_snapshot(&browser));
+    *selected = Some(1);
+
+    let restored = restore_for_dock(&layout).unwrap();
+    let [leaf] = restored.leaves.as_slice() else {
+        panic!("expected one saved leaf");
+    };
+    let [(index, restored_tab)] = leaf.tabs.as_slice() else {
+        panic!("expected one known saved tab");
+    };
+    assert_eq!(leaf.id, LeafId(0));
+    assert_eq!(leaf.selected, Some(1));
+    assert_eq!(*index, 1);
+    assert_eq!(restored_tab.key(), browser.key());
+}
+
+#[test]
 fn desktop_restore_rejects_unbounded_leaf_registry() {
     use octarium_domain::workspace::{DesktopLayout, LayoutNode};
     let source = DesktopLayout {

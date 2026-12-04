@@ -12,8 +12,8 @@ use std::{
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{
-    DecodedPanelPayload, DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, PanelSnapshotInfo,
-    SessionTabLabels, WorkspacePanelPayload, decode_panel_payload, encode_panel_snapshot,
+    DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels, WorkspacePanelPayload,
+    encode_panel_snapshot,
 };
 
 use crate::persistence::client_store::ClientStore;
@@ -502,7 +502,7 @@ impl ViewState {
         workspace: &WorkspaceKey,
         layout: &DesktopLayout,
     ) -> Result<(), String> {
-        let mut tree = topology::restore(layout)?;
+        let topology::DockRestore { mut tree, leaves } = topology::restore_for_dock(layout)?;
         let mut placements = self.placements.get_untracked();
         placements
             .destinations
@@ -512,117 +512,41 @@ impl ViewState {
             .retain(|(key, _)| key != workspace);
         let mut browser_urls = self.browser_urls.get_untracked();
         browser_urls.retain(|(key, _), _| key != workspace);
-        // Validate the complete payload set before allocating any runtime owner.
-        fn validate(
-            node: &LayoutNode,
-            seen: &mut std::collections::HashSet<octarium_domain::workspace::WorkspaceTabKey>,
-        ) -> Result<(), String> {
-            match node {
-                LayoutNode::Split { first, second, .. } => {
-                    validate(first, seen)?;
-                    validate(second, seen)?;
+        for leaf in leaves {
+            let destination = placements
+                .destinations
+                .entry((workspace.clone(), leaf.id))
+                .or_default();
+            for (index, payload) in leaf.tabs {
+                if let WorkspacePanelPayload::Browser { id, url: Some(url) } = &payload {
+                    browser_urls.insert((workspace.clone(), id.clone()), url.clone());
                 }
-                LayoutNode::Leaf { tabs, .. } => {
-                    for tab in tabs {
-                        let PanelSnapshotInfo::Panel(value) = &tab.info else {
-                            return Err("unsupported desktop tab".into());
-                        };
-                        let payload =
-                            match decode_panel_payload(value).map_err(|e| e.to_string())? {
-                                DecodedPanelPayload::Known(payload) => payload,
-                                // A tab written by a newer host is valid state, not
-                                // a corrupt layout: keep the rest of the desktop.
-                                DecodedPanelPayload::Unknown { .. } => continue,
-                            };
-                        if let WorkspacePanelPayload::ManagedTerminal { restore, .. } = &payload
-                            && restore.kind().is_none()
-                        {
-                            return Err(
-                                "Saved terminal agent is unsupported; original layout retained"
-                                    .into(),
-                            );
-                        }
-                        if !seen.insert(payload.key()) {
-                            return Err("duplicate saved desktop tab".into());
-                        }
-                    }
+                let Some(item) = super::kinds::persistence::decode(
+                    self,
+                    workspace,
+                    payload,
+                    &mut placements.unopened_files,
+                )?
+                else {
+                    continue;
+                };
+                if let Some(request) = item.as_terminal() {
+                    placements.resources.insert(
+                        ResourcePlacementId {
+                            workspace: workspace.clone(),
+                            identity: ResourceIdentity::Terminal {
+                                binding_request: request,
+                            },
+                        },
+                        leaf.id,
+                    );
                 }
+                if leaf.selected == Some(index) {
+                    destination.selected = Some(item.clone());
+                }
+                destination.items.push(item);
             }
-            Ok(())
         }
-        validate(&layout.root, &mut std::collections::HashSet::new())?;
-        fn decode(
-            state: &ViewState,
-            workspace: &WorkspaceKey,
-            node: &LayoutNode,
-            placements: &mut Placements,
-            browser_urls: &mut BrowserUrls,
-        ) -> Result<(), String> {
-            match node {
-                LayoutNode::Split { first, second, .. } => {
-                    decode(state, workspace, first, placements, browser_urls)?;
-                    decode(state, workspace, second, placements, browser_urls)?;
-                }
-                LayoutNode::Leaf { id, tabs, selected } => {
-                    let destination = placements
-                        .destinations
-                        .entry((workspace.clone(), LeafId(*id as usize)))
-                        .or_default();
-                    let mut kept = Vec::new();
-                    let mut origins = Vec::new();
-                    for (index, tab) in tabs.iter().enumerate() {
-                        let PanelSnapshotInfo::Panel(value) = &tab.info else {
-                            continue;
-                        };
-                        let decoded = decode_panel_payload(value).map_err(|e| e.to_string())?;
-                        if let DecodedPanelPayload::Known(WorkspacePanelPayload::Browser {
-                            id,
-                            url: Some(url),
-                        }) = &decoded
-                        {
-                            browser_urls.insert((workspace.clone(), id.clone()), url.clone());
-                        }
-                        let item = match super::kinds::persistence::decode(
-                            state,
-                            workspace,
-                            decoded,
-                            &mut placements.unopened_files,
-                        )? {
-                            Some(item) => item,
-                            None => continue,
-                        };
-                        if destination.items.contains(&item) {
-                            return Err("duplicate saved desktop tab".into());
-                        }
-                        if let Some(request) = item.as_terminal() {
-                            placements.resources.insert(
-                                ResourcePlacementId {
-                                    workspace: workspace.clone(),
-                                    identity: ResourceIdentity::Terminal {
-                                        binding_request: request,
-                                    },
-                                },
-                                LeafId(*id as usize),
-                            );
-                        }
-                        kept.push(item);
-                        origins.push(index);
-                    }
-                    destination.items.extend(kept);
-                    destination.selected = selected
-                        .and_then(|index| origins.iter().position(|origin| *origin == index))
-                        .and_then(|index| destination.items.get(index).cloned());
-                }
-            }
-            Ok(())
-        }
-        decode(
-            self,
-            workspace,
-            &layout.root,
-            &mut placements,
-            &mut browser_urls,
-        )?;
         let mut seen = Vec::new();
         for ((key, _), tabs) in &placements.destinations {
             if key != workspace {

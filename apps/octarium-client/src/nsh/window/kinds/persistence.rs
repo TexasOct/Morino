@@ -65,25 +65,17 @@ pub(crate) fn encode(
     })
 }
 
-/// The live tab for one stored payload.
-///
-/// Unknown kinds are dropped (`Ok(None)`); known kinds this host cannot render
-/// still block the restore so the original layout is retained.
+/// Project a validated saved payload onto the current host's tab owners.
 pub(crate) fn decode(
     state: &ViewState,
     workspace: &WorkspaceKey,
-    decoded: octarium_domain::workspace::DecodedPanelPayload,
+    payload: octarium_domain::workspace::WorkspacePanelPayload,
     unopened: &mut std::collections::HashSet<(
         WorkspaceKey,
         octarium_domain::workspace::WorkspaceFileId,
     )>,
 ) -> Result<Option<PaneItem>, String> {
-    use octarium_domain::workspace::{DecodedPanelPayload, WorkspacePanelPayload};
-
-    let payload = match decoded {
-        DecodedPanelPayload::Unknown { .. } => return Ok(None),
-        DecodedPanelPayload::Known(payload) => payload,
-    };
+    use octarium_domain::workspace::WorkspacePanelPayload;
     match payload {
         WorkspacePanelPayload::Session(session) => {
             Ok(Some(PaneItem::session(octarium_api::SessionKey {

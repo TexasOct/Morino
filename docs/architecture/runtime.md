@@ -30,7 +30,7 @@ octarium-ui
 ```
 
 - `octarium` 是唯一入口，host 在编译期由 feature 选定：默认 `appkit`，`gpui` 走 GPUI Fast host
-  （打包用它：`--no-default-features --features gpui`）。两者共享 `apps/octarium-client/src/nsh/`，
+  （用 `--client-host gpui` 打包）。两者共享 `apps/octarium-client/src/nsh/`，
   不共享滚回旧工具包的路径。GPUI host 的菜单栏、退出请求与 reopen 由 app 侧与上游的通用接缝组成。
 - 客户端偏好与草稿直接读本地 store（`client-state-v4.json`），不依赖 daemon 身份或
   工作区注册表。

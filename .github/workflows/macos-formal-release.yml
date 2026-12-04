@@ -38,6 +38,7 @@ jobs:
       OCTARIUM_EXPECTED_TEAM_ID: ${{ vars.OCTARIUM_EXPECTED_TEAM_ID }}
       OCTARIUM_BUNDLE_ID: ${{ vars.OCTARIUM_BUNDLE_ID }}
       OCTARIUM_OTA_PUBLIC_KEYS: ${{ vars.OCTARIUM_OTA_PUBLIC_KEYS }}
+      OCTARIUM_OTA_PRIVATE_GITHUB: ${{ github.event.repository.private && '1' || '0' }}
       OCTARIUM_NOTARY_PROFILE: octarium-ci-notary
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

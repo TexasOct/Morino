@@ -102,15 +102,15 @@ macOS 上 `release` 会生成配套 `.dSYM`，采样/LLDB/`atos` 需要把可执
 ## 打包
 
 ```sh
-python3 packaging/distribute.py                                  # 内部 macOS arm64 .app / .dmg（GPUI 宿主）
-python3 packaging/distribute.py --client-host appkit \
-    --output-dir target/distribution/octarium-appkit            # 同一打包流程的 AppKit 宿主
+python3 packaging/distribute.py                                  # 内部 macOS arm64 .app / .dmg（AppKit 宿主）
+python3 packaging/distribute.py --client-host gpui \
+    --output-dir target/distribution/octarium-gpui              # 同一打包流程的 GPUI 宿主
 ```
 
 - 只在原生 macOS arm64 目标上构建；历史 Linux 打包流程不构成当前支持声明。
 - AppKit 与 GPUI 的打包依赖图各自只包含所选的 NSH 后端。两种宿主仍复用 Composer 和终端的原生 AppKit 控件。GPUI 原生测试使用上面的显式 feature，AppKit 的导航探针随默认测试运行。
 - macOS 产物从当前工作区一起构建 `octarium`、`octarium-daemon`、`octarium-supervisor`。打包在签名前校验 `.app` 只包含这三个可执行文件，不接受额外的原生库、framework 或移动端安装包。重复构建可用 `--output-dir target/distribution/<新目录>`。
-- macOS 包内的 GPUI 客户端先在菜单栏报告启动状态，认证连接和初始注册表就绪后才打开主窗口。关窗时在窗口内选择隐藏、关闭客户端或取消；隐藏保留 Dock 图标，关闭客户端转入只有菜单栏的驻留态。两者都不停止 daemon，退出 Octarium 才停止 supervisor 与其 worker。从菜单栏或 Dock 恢复同一窗口。默认打包 GPUI 宿主（`--no-default-features --features octarium-client/gpui`）；`--client-host appkit` 用同一条流水线打包 AppKit 宿主，产物文件名带宿主名，两个包是同一 bundle id 的两个宿主，同时安装会互相替换。
+- macOS 包内的 GPUI 客户端先在菜单栏报告启动状态，认证连接和初始注册表就绪后才打开主窗口。关窗时在窗口内选择隐藏、关闭客户端或取消；隐藏保留 Dock 图标，关闭客户端转入只有菜单栏的驻留态。两者都不停止 daemon，退出 Octarium 才停止 supervisor 与其 worker。从菜单栏或 Dock 恢复同一窗口。默认打包 AppKit 宿主，`--client-host gpui` 用同一条流水线打包 GPUI 宿主，产物文件名带宿主名，两个包是同一 bundle id 的两个宿主，同时安装会互相替换。
 - 菜单栏与关窗选择由 app 侧实现，GPUI 上游只提供通用接缝，补丁里不承载 Octarium 代码。
 - 包内三个二进制按「运行中可执行文件的同目录」解析（`<bundle>/Contents/MacOS`），不受环境变量或任何持久化路径影响；部署目录只写运行时状态。
 - 启动环境每次重新发现：`PATH` 取环境值 ⊕ 安装目录推导 ⊕ 登录 shell 的 `PATH`，所以 Finder 启动也能找到用户自备的 Node 与 Pi。

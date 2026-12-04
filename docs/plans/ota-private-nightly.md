@@ -31,7 +31,15 @@
 
 客户端读取已配置仓库时可带只读 PAT。优先给每位分发对象签发有期限、限定单仓库且仅有 `Contents: read` 的 fine-grained PAT。GitHub 的该权限可读取仓库内容，若构建源码与分发对象的权限范围不同，使用单独的私有产物仓库。组织若要求审批，先用实际的分发账号验证 token 能读私有 Release。发布权限、Ed25519 私钥和 Developer ID 签名凭据留在远端构建与发布流程。[GitHub PAT 配置](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
 
-分发包通过 macOS Keychain 获取凭据，条目按 app、渠道和仓库查找。联调使用独立的本地配置工具，通过系统安全输入或标准输入录入 Token。凭据只存入 Keychain。发布包、manifest、provenance、进程参数、崩溃报告和日志只记录非秘密信息。缺少凭据或访问到期时，「关于」在现有行中显示检查不可用，补充凭据后可重新检查。
+在「设置 → 关于 → 配置访问令牌」输入 PAT，选择「保存并检查」。客户端将令牌写到登录钥匙串，保存后立即检查更新。也可在「钥匙串访问」中配置同一条目。`<bundle id>` 以安装包为准，内部包是 `dev.octarium.ui`。
+
+| 字段 | 值 |
+| --- | --- |
+| 钥匙串项目名称 | `<bundle id>.ota.macos-direct-nightly`（Nightly）或 `<bundle id>.ota.macos-direct-stable`（稳定版） |
+| 帐户名称 | `TexasOct/Octarium` |
+| 密码 | 限定此仓库并仅授予 `Contents: read` 的 PAT |
+
+在「设置 → 关于」点击「检查更新」。如果系统询问是否允许 Octarium 访问密码，确认请求来自当前安装的 Octarium。更新或补录令牌后可以重新检查，客户端会重新读取钥匙串。
 
 GitHub adapter 用 `GET /repos/{owner}/{repo}/releases/tags/{tag}` 解析固定 tag 和期待的资产名，再用 `GET /repos/{owner}/{repo}/releases/assets/{asset_id}` 获取资产。下载请求使用 `Accept: application/octet-stream`，兼容直接 `200` 和单次 `302`。`Authorization` 只发给固定 `api.github.com` 上该仓库的路径。重定向由 adapter 显式处理，只允许核准的 GitHub asset CDN HTTPS 主机，重定向请求去除原授权头并避免记录临时签名 URL。指针、清单、签名和 DMG 各自执行读取上限，DMG 继续用签名清单的大小和哈希检验。若沿用 `curl`，用标准输入传递授权头，保留禁用用户配置和受限重定向的行为。[GitHub Release Assets API](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) · [当前 GitHub adapter](../../apps/octarium-client/src/updates/github.rs)
 
@@ -41,4 +49,4 @@ GitHub adapter 用 `GET /repos/{owner}/{repo}/releases/tags/{tag}` 解析固定 
 2. 接入 GitHub API 读取和运行时凭据。用本地 HTTP 测试覆盖 `200`、`302`、无权限、过期 Token、重复资产名、非法重定向和撤销后恢复，并用捕获请求断言 CDN 收到的请求没有授权头。「关于」使用已有的检查、下载和取消操作。
 3. 连接远端 Nightly 发布，验证清单先发布、指针最后推进以及并发完成时的顺序。用两版真实签名 DMG 和只读 PAT 验证从私有 Release 检查、下载、验证并打开磁盘映像。自动替换与重启沿用主 OTA 计划的生产验收条件。
 
-远端工作流、凭据权限和两版签名 DMG 尚待联调。当前设计采用 UTC，并将需求中的 `XX` 解释为日 `DD`。
+客户端已将私有传输接到 `macos-direct/stable`。私有仓库的 CI 构建选择此传输，正式包使用 `OCTARIUM_OTA_PUBLIC_KEYS`，内部包可通过仓库变量 `OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS` 启用签名清单检查。验证签名、版本排序和回滚保护沿用现有稳定渠道。DMG 下载仍要求正式的 Apple 发布者身份。Nightly 的同 SemVer 更新、签名发布自动化和真实私有 feed 联调仍待完成。

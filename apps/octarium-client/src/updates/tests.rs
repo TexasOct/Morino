@@ -41,6 +41,41 @@ fn signed(ios: bool, change: impl FnOnce(&mut Value)) -> (Policy, Feed) {
 }
 
 #[test]
+fn same_version_nightly_requires_a_higher_build_and_the_nightly_channel() {
+    for (version, build, channel, offered) in [
+        ("0.1.0", 9, "macos-direct/nightly", true),
+        ("0.1.0", 8, "macos-direct/nightly", false),
+        ("0.2.0", 7, "macos-direct/nightly", false),
+        ("0.0.9", 9, "macos-direct/nightly", false),
+        ("0.1.0", 9, "macos-direct/stable", false),
+    ] {
+        let (mut policy, feed) = signed(false, |manifest| {
+            manifest["version"] = json!(version);
+            manifest["octarium"]["build"] = json!(build);
+            manifest["octarium"]["channel"] = json!(channel);
+            manifest["octarium"]["manual_url"] =
+                json!("https://github.com/TexasOct/Octarium/releases/tag/nightly-fixture");
+            manifest["platforms"]["macos-aarch64"]["url"] =
+                json!("https://api.github.com/repos/TexasOct/Octarium/releases/assets/123");
+        });
+        policy.channel = "macos-direct/nightly";
+        policy.installed = Version::new(0, 1, 0);
+        policy.target = manifest::Target::Mac {
+            release_page: "https://github.com/TexasOct/Octarium/releases",
+            archive_prefix: "https://api.github.com/repos/TexasOct/Octarium/releases/assets/",
+            asset_ids: true,
+            nightly_build: Some(8),
+        };
+        let result = policy.verify(&feed.raw, &feed.signature, now());
+        if channel != policy.channel {
+            assert!(matches!(result, Err(CheckError::Invalid)));
+        } else {
+            assert_eq!(result.unwrap().candidate.is_some(), offered);
+        }
+    }
+}
+
+#[test]
 fn signed_fixtures_match_platform_and_never_offer_ios_install_or_link() {
     for (ios, (raw, signature)) in [(false, fixture::MAC), (true, fixture::IOS)] {
         let offer = fixture::policy(ios)

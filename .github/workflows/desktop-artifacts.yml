@@ -39,6 +39,11 @@ jobs:
       - name: Packaging tests
         run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
       - name: Native build and package (no release publication)
+        env:
+          OCTARIUM_OTA_PRIVATE_GITHUB: ${{ github.event.repository.private && '1' || '0' }}
+          OCTARIUM_BUNDLE_ID: dev.octarium.ui
+          OCTARIUM_OTA_PUBLIC_KEYS: ${{ vars.OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS }}
+          OCTARIUM_OTA_NIGHTLY_BUILD: ${{ github.run_number }}
         run: python3 packaging/distribute.py
       - name: Linux extracted installation layout smoke
         if: runner.os == 'Linux'

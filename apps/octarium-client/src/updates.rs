@@ -90,6 +90,15 @@ pub(crate) enum CheckError {
         )),
         allow(dead_code)
     )]
+    Credentials,
+    #[cfg_attr(
+        not(all(
+            target_os = "macos",
+            target_arch = "aarch64",
+            not(feature = "ota-preview")
+        )),
+        allow(dead_code)
+    )]
     Offline,
     #[cfg_attr(
         not(all(
@@ -233,6 +242,27 @@ impl Updates {
                 changed
             });
         }
+    }
+
+    #[cfg(all(
+        target_os = "macos",
+        target_arch = "aarch64",
+        not(feature = "ota-preview")
+    ))]
+    pub(crate) fn has_private_feed(&self) -> bool {
+        self.0.config.is_some() && github::credential_service().is_some()
+    }
+
+    #[cfg(all(
+        target_os = "macos",
+        target_arch = "aarch64",
+        not(feature = "ota-preview")
+    ))]
+    pub(crate) fn save_update_token(&self, token: &str) -> Result<(), CheckError> {
+        if !self.has_private_feed() {
+            return Err(CheckError::Unavailable);
+        }
+        github::save_token(token)
     }
 
     pub(crate) fn check_now(&self) -> bool {

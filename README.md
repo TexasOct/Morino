@@ -67,8 +67,8 @@ python3 packaging/distribute.py     # internal macOS arm64 .app / .dmg
 `cargo rel` is an optimized local/QA build with limited debug information; `cargo ship`
 uses the size-focused `dist` profile. The macOS app contains `octarium` with adjacent
 `octarium-daemon` and `octarium-supervisor`, all built from the current checkout. The
-packager builds the client with the GPUI host (`--no-default-features --features gpui`);
-run that host locally with:
+packager defaults to AppKit on macOS. Pass `--client-host gpui` to package the
+GPUI Fast host. Run GPUI Fast locally with:
 
 ```sh
 cargo run --locked -p octarium-client --no-default-features --features gpui

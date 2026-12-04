@@ -57,12 +57,22 @@ fn view(updates: &Updates, snapshot: Snapshot) -> UpdateView {
         let automatic = updates.clone();
         model.set_automatic = Some(Rc::new(move |enabled| automatic.set_automatic(enabled)));
     }
+    #[cfg(all(
+        target_os = "macos",
+        target_arch = "aarch64",
+        not(feature = "ota-preview")
+    ))]
+    if updates.has_private_feed() {
+        let service = updates.clone();
+        model.configure_token = Some(Rc::new(move |copy| token_dialog(&service, copy)));
+    }
     model.status = match snapshot.status {
         Status::Disabled => UpdateStatus::Disabled,
         Status::Idle => UpdateStatus::Idle,
         Status::Checking => UpdateStatus::Checking,
         Status::UpToDate => UpdateStatus::Current,
         Status::Error(CheckError::Offline) => UpdateStatus::Offline,
+        Status::Error(CheckError::Credentials) => UpdateStatus::Credentials,
         Status::Error(_) => UpdateStatus::Failed,
         Status::Available(candidate) => {
             release(updates, &mut model, candidate, ReleasePhase::Available)
@@ -79,6 +89,53 @@ fn view(updates: &Updates, snapshot: Snapshot) -> UpdateView {
         }
     };
     model
+}
+
+#[cfg(all(
+    target_os = "macos",
+    target_arch = "aarch64",
+    not(feature = "ota-preview")
+))]
+fn token_dialog(updates: &Updates, copy: octarium_ui_settings::view::updates::UpdateTokenCopy) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSAccessibility, NSAlert, NSAlertFirstButtonReturn, NSSecureTextField};
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    loop {
+        let alert = NSAlert::new(mtm);
+        alert.setMessageText(&NSString::from_str(&copy.title));
+        alert.setInformativeText(&NSString::from_str(&copy.hint));
+        alert.addButtonWithTitle(&NSString::from_str(&copy.save));
+        alert.addButtonWithTitle(&NSString::from_str(&copy.cancel));
+        let input = NSSecureTextField::initWithFrame(
+            mtm.alloc(),
+            NSRect::new(NSPoint::ZERO, NSSize::new(320.0, 24.0)),
+        );
+        input.setPlaceholderString(Some(&NSString::from_str(&copy.title)));
+        input.setAccessibilityLabel(Some(&NSString::from_str(&copy.title)));
+        alert.setAccessoryView(Some(&input));
+        alert.window().setInitialFirstResponder(Some(&input));
+        if alert.runModal() != NSAlertFirstButtonReturn {
+            input.setStringValue(&NSString::from_str(""));
+            return;
+        }
+        let token = input.stringValue().to_string();
+        input.setStringValue(&NSString::from_str(""));
+        if updates.save_update_token(token.trim()).is_ok() {
+            updates.check_now();
+            return;
+        }
+        let error = NSAlert::new(mtm);
+        error.setMessageText(&NSString::from_str(&copy.failed));
+        error.addButtonWithTitle(&NSString::from_str(&copy.retry));
+        error.addButtonWithTitle(&NSString::from_str(&copy.cancel));
+        if error.runModal() != NSAlertFirstButtonReturn {
+            return;
+        }
+    }
 }
 
 fn release(

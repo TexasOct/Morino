@@ -1,7 +1,7 @@
 # Formal macOS release handoff
 
-`python3 packaging/distribute.py` retains internal/ad-hoc packaging. On native macOS
-arm64, `python3 packaging/distribute.py --formal-release` requires all of:
+Internal and formal macOS packaging default to AppKit. Pass `--client-host gpui`
+to package GPUI Fast. On native macOS arm64, `python3 packaging/distribute.py --formal-release` requires all of:
 
 - `OCTARIUM_SIGN_IDENTITY`: exact available `Developer ID Application: Publisher (TEAMID)` name.
 - `OCTARIUM_EXPECTED_TEAM_ID`: explicitly confirmed nonempty 10-character Apple Team ID.

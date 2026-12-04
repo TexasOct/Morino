@@ -20,6 +20,17 @@ pub struct UpdateAction {
     pub run: Rc<dyn Fn()>,
 }
 
+pub struct UpdateTokenCopy {
+    pub title: String,
+    pub hint: String,
+    pub save: String,
+    pub failed: String,
+    pub retry: String,
+    pub cancel: String,
+}
+
+type ConfigureToken = Rc<dyn Fn(UpdateTokenCopy)>;
+
 #[derive(Clone, Default)]
 pub enum UpdateStatus {
     #[default]
@@ -32,6 +43,7 @@ pub enum UpdateStatus {
         phase: ReleasePhase,
     },
     Offline,
+    Credentials,
     Failed,
 }
 
@@ -63,6 +75,7 @@ impl UpdateStatus {
             Self::Checking => T::SettingsUpdatesChecking,
             Self::Current => T::SettingsUpdatesCurrent,
             Self::Offline => T::SettingsUpdatesOffline,
+            Self::Credentials => T::SettingsUpdatesTokenRequired,
             Self::Failed => T::SettingsUpdatesFailed,
             Self::Release { phase, .. } => match phase {
                 ReleasePhase::Available => T::SettingsUpdatesAvailable,
@@ -81,6 +94,7 @@ pub struct UpdateView {
     pub automatic: bool,
     pub last_success: Option<String>,
     pub check: Option<Rc<dyn Fn()>>,
+    pub configure_token: Option<ConfigureToken>,
     pub set_automatic: Option<Rc<dyn Fn(bool)>>,
     pub primary: Option<UpdateAction>,
     pub download_page: Option<UpdateAction>,
@@ -211,6 +225,25 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 .flex_row()
                 .flex_wrap()
                 .justify_end()
+                .child(model.configure_token.map(|configure| {
+                    let label = move || copy.text(T::SettingsUpdatesToken);
+                    button(ButtonTone::Ghost, ButtonSize::Compact)
+                        .accessibility_label(move || Some(label().into()))
+                        .disabled(move || {
+                            blocked.get() || updates.with(|model| model.status.busy())
+                        })
+                        .on_press(move || {
+                            configure(UpdateTokenCopy {
+                                title: label(),
+                                hint: copy.text(T::SettingsUpdatesTokenHint),
+                                save: copy.text(T::SettingsUpdatesTokenSave),
+                                failed: copy.text(T::SettingsUpdatesTokenFailed),
+                                retry: copy.text(T::SettingsUpdatesTokenRetry),
+                                cancel: copy.text(T::SettingsUpdatesTokenCancel),
+                            })
+                        })
+                        .child(text(label))
+                }))
                 .gap(px(space::XS))
                 .children(
                     [model.download_page, model.remind]

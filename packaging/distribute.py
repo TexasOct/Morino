@@ -22,7 +22,8 @@ OUT = ROOT / "target/distribution/octarium-only"
 BINARIES = ("octarium", "octarium-daemon", "octarium-supervisor")
 # The macOS NSH client hosts: `gpui` (GPUI Fast) and `appkit`. They differ only
 # in the client binary; the daemon and supervisor are the same.
-CLIENT_HOSTS = ("gpui", "appkit")
+CLIENT_HOSTS = ("appkit", "gpui")
+DEFAULT_CLIENT_HOST = "appkit"
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"][
     "version"
 ]
@@ -260,7 +261,7 @@ def service_payload(app, release):
     return payload
 
 
-def macos(stage, binary, daemon, supervisor, release=None, host="gpui", *, client_only_from=None):
+def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *, client_only_from=None):
     retained = None
     if client_only_from is not None:
         if not release or client_only_from.name != "Octarium.app":
@@ -563,7 +564,7 @@ def main():
     parser.add_argument(
         "--client-host",
         choices=CLIENT_HOSTS,
-        help="macOS NSH client host to package (default: gpui, the packaged host)",
+        help=f"macOS NSH client host to package (default: {DEFAULT_CLIENT_HOST})",
     )
     parser.add_argument(
         "--formal-release",
@@ -590,7 +591,7 @@ def main():
     native = {("Darwin", "arm64"): "darwin-arm64", ("Linux", "x86_64"): "linux-x64"}[
         (platform.system(), platform.machine())
     ]
-    host = args.client_host or "gpui"
+    host = args.client_host or DEFAULT_CLIENT_HOST
     stage = Path(args.output_dir or OUT) / native
     if stage.exists():
         parser.error(f"Output already exists: {stage}; use a fresh --output-dir")
@@ -609,6 +610,8 @@ def main():
         "cargo_lock_sha256": sha(ROOT / "Cargo.lock"),
         "payload": "Octarium client, daemon and local supervisor only; user-managed Node/Pi/plugins",
     }
+    if native == "darwin-arm64" and (nightly := os.environ.get("OCTARIUM_OTA_NIGHTLY_BUILD")):
+        provenance["nightly_build"] = int(nightly)
     collect_notices(stage, native)
     artifacts = (
         macos(stage, binary, daemon, supervisor, release, host, client_only_from=args.client_only_from)

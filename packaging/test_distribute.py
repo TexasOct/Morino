@@ -347,6 +347,11 @@ class FormalReleaseTests(unittest.TestCase):
                 distribute.main()
             stage = out / "darwin-arm64"
             dmg = next(stage.glob("*.dmg"))
+            self.assertEqual(dmg.name, f"Octarium-{distribute.VERSION}-macos-arm64-appkit-signed.dmg")
+            self.assertEqual(
+                distribute.json.loads((stage / "build-provenance.json").read_text())["client_host"],
+                "appkit",
+            )
             self.assertEqual(dmg.read_bytes(), b"final stapled image")
             self.assertIn(distribute.sha(dmg), (stage / "SHA256SUMS").read_text())
             self.assertIn(

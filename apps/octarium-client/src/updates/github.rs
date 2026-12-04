@@ -1,9 +1,11 @@
-//! Public GitHub Release assets are an untrusted transport for signed metadata.
+//! GitHub Release assets are an untrusted transport for signed metadata.
 #[cfg(not(feature = "ota-preview"))]
 use std::{
-    io::Read,
-    process::{Command, Stdio},
+    io::{Read, Write},
+    process::{Child, Command, Stdio},
 };
+
+pub(super) mod private;
 
 #[cfg(not(feature = "ota-preview"))]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -23,14 +25,41 @@ use super::{CheckError, Feed};
 
 #[cfg(not(feature = "ota-preview"))]
 const RELEASES: &str = "https://github.com/TexasOct/minipi-ui/releases";
+#[cfg(not(feature = "ota-preview"))]
 const DOWNLOADS: &str = "https://github.com/TexasOct/minipi-ui/releases/download/";
-const POINTER: &str = "ota-macos-direct-stable/channel.json";
+const POINTER_TAG: &str = "ota-macos-direct-stable";
+const NIGHTLY_POINTER_TAG: &str = "ota-macos-direct-nightly";
+type Response = (&'static str, String, Vec<u8>);
+
+#[cfg(not(feature = "ota-preview"))]
+const APP_ID: Option<&str> = option_env!("OCTARIUM_BUNDLE_ID");
+
+#[cfg(not(feature = "ota-preview"))]
+const NIGHTLY_BUILD: Option<&str> = option_env!("OCTARIUM_OTA_NIGHTLY_BUILD");
+
+#[cfg(not(feature = "ota-preview"))]
+pub(super) fn credential_service() -> Option<String> {
+    if option_env!("OCTARIUM_OTA_PRIVATE_GITHUB") != Some("1") {
+        return None;
+    }
+    let channel = if NIGHTLY_BUILD.is_some() {
+        "nightly"
+    } else {
+        "stable"
+    };
+    Some(format!("{}.ota.macos-direct-{channel}", APP_ID?))
+}
+
+#[cfg(not(feature = "ota-preview"))]
+pub(super) fn save_token(token: &str) -> Result<(), CheckError> {
+    private::save_token(&credential_service().ok_or(CheckError::Unavailable)?, token)
+}
 
 #[cfg(not(feature = "ota-preview"))]
 pub(super) fn config() -> Option<Config> {
     use objc2_foundation::NSProcessInfo;
 
-    let app_id = option_env!("OCTARIUM_BUNDLE_ID").filter(|id| !id.is_empty())?;
+    let app_id = APP_ID.filter(|id| !id.is_empty())?;
     let publisher = option_env!("OCTARIUM_EXPECTED_TEAM_ID")
         .and_then(|team| super::publisher::Publisher::formal(team, app_id));
     let keys = option_env!("OCTARIUM_OTA_PUBLIC_KEYS")?
@@ -41,11 +70,38 @@ pub(super) fn config() -> Option<Config> {
         return None;
     }
     let os = NSProcessInfo::processInfo().operatingSystemVersion();
+    let service = credential_service();
+    let private_feed = service.is_some();
+    let nightly_build = match NIGHTLY_BUILD {
+        Some(value) if private_feed => Some(value.parse::<u64>().ok().filter(|build| *build > 0)?),
+        Some(_) => return None,
+        None => None,
+    };
+    let pointer_tag = if nightly_build.is_some() {
+        NIGHTLY_POINTER_TAG
+    } else {
+        POINTER_TAG
+    };
     Some(Config {
-        source: Box::new(|| fetch(download)),
+        source: Box::new(move || {
+            if let Some(service) = &service {
+                let token = private::keychain_token(service)?;
+                fetch(pointer_tag, |tag, name, limit| {
+                    private::asset_bytes(tag, name, limit, &token, request)
+                })
+            } else {
+                fetch(pointer_tag, |tag, name, limit| {
+                    download(&format!("{DOWNLOADS}{tag}/{name}"), limit)
+                })
+            }
+        }),
         policy: Policy {
             app_id,
-            channel: "macos-direct/stable",
+            channel: if nightly_build.is_some() {
+                "macos-direct/nightly"
+            } else {
+                "macos-direct/stable"
+            },
             keys,
             installed: Version::parse(env!("CARGO_PKG_VERSION")).ok()?,
             os: Some([
@@ -54,17 +110,34 @@ pub(super) fn config() -> Option<Config> {
                 os.patchVersion as u64,
             ]),
             target: Target::Mac {
-                release_page: RELEASES,
-                archive_prefix: DOWNLOADS,
+                release_page: if private_feed {
+                    private::RELEASES
+                } else {
+                    RELEASES
+                },
+                archive_prefix: if private_feed {
+                    private::ASSET_PREFIX
+                } else {
+                    DOWNLOADS
+                },
+                asset_ids: private_feed,
+                nightly_build,
             },
         },
         now: Box::new(wall_clock),
         directory: crate::preferences::client_directory()
             .join("updates")
-            .join("macos-direct-stable"),
+            .join(pointer_tag),
         transfer: publisher
             .as_ref()
-            .map(|_| transfer_dmg as super::package::Transfer),
+            .filter(|_| nightly_build.is_none())
+            .map(|_| {
+                if private_feed {
+                    transfer_private_dmg as super::package::Transfer
+                } else {
+                    transfer_public_dmg
+                }
+            }),
         verify_publisher: publisher.map(|publisher| {
             Box::new(
                 move |image: &std::path::Path,
@@ -82,27 +155,34 @@ struct Pointer {
     sequence: u64,
 }
 
-fn fetch(get: impl Fn(&str, usize) -> Result<Vec<u8>, CheckError>) -> Result<Feed, CheckError> {
-    let pointer = get(&format!("{DOWNLOADS}{POINTER}"), 1024)?;
+fn fetch(
+    pointer_tag: &str,
+    get: impl Fn(&str, &str, usize) -> Result<Vec<u8>, CheckError>,
+) -> Result<Feed, CheckError> {
+    let pointer = get(pointer_tag, "channel.json", 1024)?;
     let Pointer { sequence } = serde_json::from_slice(&pointer).map_err(|_| CheckError::Invalid)?;
     if sequence == 0 {
         return Err(CheckError::Invalid);
     }
-    let directory = format!("{DOWNLOADS}ota-macos-{sequence}");
+    let tag = if pointer_tag == NIGHTLY_POINTER_TAG {
+        format!("ota-macos-nightly-{sequence}")
+    } else {
+        format!("ota-macos-{sequence}")
+    };
     Ok(Feed {
-        raw: get(&format!("{directory}/latest.json"), 256 * 1024)?,
-        signature: get(&format!("{directory}/latest.json.sig"), 256)?,
+        raw: get(&tag, "latest.json", 256 * 1024)?,
+        signature: get(&tag, "latest.json.sig", 256)?,
         expected_sequence: Some(sequence),
     })
 }
 
 #[cfg(not(feature = "ota-preview"))]
 fn download(url: &str, limit: usize) -> Result<Vec<u8>, CheckError> {
-    let (code, location, body) = request(url, limit)?;
+    let (code, location, body) = request(url, limit, None)?;
     match code {
         "200" => Ok(body),
         "302" if cdn_url(&location) => {
-            let (code, _, body) = request(&location, limit)?;
+            let (code, _, body) = request(&location, limit, None)?;
             if code == "200" {
                 Ok(body)
             } else {
@@ -114,10 +194,34 @@ fn download(url: &str, limit: usize) -> Result<Vec<u8>, CheckError> {
 }
 
 #[cfg(not(feature = "ota-preview"))]
+fn transfer_public_dmg(
+    artifact: &super::package::Artifact,
+    path: &std::path::Path,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), ()> {
+    transfer_dmg(artifact, path, cancel, None)
+}
+
+#[cfg(not(feature = "ota-preview"))]
+fn transfer_private_dmg(
+    artifact: &super::package::Artifact,
+    path: &std::path::Path,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), ()> {
+    if !private::asset_url(&artifact.url) || cancel.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(());
+    }
+    let service = credential_service().ok_or(())?;
+    let token = private::keychain_token(&service).map_err(|_| ())?;
+    transfer_dmg(artifact, path, cancel, Some(&token))
+}
+
+#[cfg(not(feature = "ota-preview"))]
 fn transfer_dmg(
     artifact: &super::package::Artifact,
     path: &std::path::Path,
     cancel: &std::sync::atomic::AtomicBool,
+    token: Option<&str>,
 ) -> Result<(), ()> {
     use std::{fs, sync::atomic::Ordering, thread, time::Duration};
     let mut url = artifact.url.to_string();
@@ -125,32 +229,31 @@ fn transfer_dmg(
         if cancel.load(Ordering::Acquire) {
             return Err(());
         }
-        let mut child = Command::new("/usr/bin/curl")
-            .args([
-                "-q",
-                "--silent",
-                "--proto",
-                "=https",
-                "--globoff",
-                "--max-time",
-                "900",
-                "--connect-timeout",
-                "8",
-                "--speed-limit",
-                "1024",
-                "--speed-time",
-                "30",
-                "--max-filesize",
-            ])
-            .arg(artifact.size.to_string())
-            .arg("--output")
-            .arg(path)
-            .args(["--write-out", "%{http_code}\n%{redirect_url}", "--", &url])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| ())?;
+        let auth = token
+            .filter(|_| attempt == 0)
+            .map(|token| (token, private::OCTETS));
+        let mut curl = Command::new("/usr/bin/curl");
+        curl.args([
+            "-q",
+            "--silent",
+            "--proto",
+            "=https",
+            "--globoff",
+            "--max-time",
+            "900",
+            "--connect-timeout",
+            "8",
+            "--speed-limit",
+            "1024",
+            "--speed-time",
+            "30",
+            "--max-filesize",
+        ])
+        .arg(artifact.size.to_string())
+        .arg("--output")
+        .arg(path)
+        .args(["--write-out", "%{http_code}\n%{redirect_url}"]);
+        let mut child = spawn_curl(curl, &url, auth).map_err(|_| ())?;
         // Drain the status pipe concurrently so an oversized redirect cannot stall curl.
         let output = child.stdout.take().ok_or(())?;
         let reader = thread::spawn(move || {
@@ -222,30 +325,64 @@ fn cdn_url(raw: &str) -> bool {
 }
 
 #[cfg(not(feature = "ota-preview"))]
-fn request(url: &str, limit: usize) -> Result<(&'static str, String, Vec<u8>), CheckError> {
-    // macOS ships this client. Disable user curl configuration and handle the
-    // one allow-listed redirect explicitly; no shell, cookies or credentials.
-    let mut child = Command::new("/usr/bin/curl")
-        .args([
-            "-q",
-            "--silent",
-            "--proto",
-            "=https",
-            "--globoff",
-            "--max-time",
-            "12",
-            "--connect-timeout",
-            "5",
-            "--write-out",
-            "\n%{http_code}\n%{redirect_url}",
-            "--",
-            url,
-        ])
-        .stdin(Stdio::null())
+fn spawn_curl(
+    mut curl: Command,
+    url: &str,
+    auth: Option<(&str, &str)>,
+) -> Result<Child, CheckError> {
+    // Keep Authorization and signed CDN URLs off the process command line.
+    // curlrc is disabled by the first argument on both callers.
+    if url.chars().any(char::is_control) {
+        return Err(CheckError::Unavailable);
+    }
+    if let Some((token, accept)) = auth
+        && (!private::valid_token(token) || !private::authorization_url(url, accept))
+    {
+        return Err(CheckError::Unavailable);
+    }
+    let url = url.replace('\\', "\\\\").replace('"', "\\\"");
+    let mut child = curl
+        .env_remove("SSLKEYLOGFILE")
+        .args(["--config", "-"])
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| CheckError::Unavailable)?;
+    let write = (|| {
+        let mut input = child.stdin.take().expect("piped stdin");
+        writeln!(input, "url = \"{url}\"")?;
+        if let Some((token, accept)) = auth {
+            writeln!(input, "header = \"Accept: {accept}\"")?;
+            writeln!(input, "header = \"Authorization: Bearer {token}\"")?;
+        }
+        Ok::<_, std::io::Error>(())
+    })();
+    if write.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(CheckError::Unavailable);
+    }
+    Ok(child)
+}
+
+#[cfg(not(feature = "ota-preview"))]
+fn request(url: &str, limit: usize, auth: Option<(&str, &str)>) -> Result<Response, CheckError> {
+    let mut curl = Command::new("/usr/bin/curl");
+    curl.args([
+        "-q",
+        "--silent",
+        "--proto",
+        "=https",
+        "--globoff",
+        "--max-time",
+        "12",
+        "--connect-timeout",
+        "5",
+        "--write-out",
+        "\n%{http_code}\n%{redirect_url}",
+    ]);
+    let mut child = spawn_curl(curl, url, auth)?;
     // Independently bound the body plus status and redirect trailer even if the
     // server sends no Content-Length or sends a misleading one.
     let mut bytes = Vec::new();
@@ -271,6 +408,9 @@ fn request(url: &str, limit: usize) -> Result<(&'static str, String, Vec<u8>), C
     let code = match parts.next() {
         Some(b"200") => "200",
         Some(b"302") => "302",
+        Some(b"401") => "401",
+        Some(b"403") => "403",
+        Some(b"404") => "404",
         _ => "other",
     };
     let body = parts
@@ -288,23 +428,74 @@ mod tests {
     #[test]
     fn pointer_selects_both_assets_in_the_same_release() {
         let urls = RefCell::new(Vec::new());
-        fetch(|url, _| {
-            urls.borrow_mut().push(url.to_owned());
+        fetch(POINTER_TAG, |tag, name, _| {
+            urls.borrow_mut().push(format!("{tag}/{name}"));
             Ok(br#"{"sequence":42}"#.to_vec())
         })
         .unwrap();
         assert_eq!(
             urls.into_inner(),
             [
-                format!("{DOWNLOADS}{POINTER}"),
-                format!("{DOWNLOADS}ota-macos-42/latest.json"),
-                format!("{DOWNLOADS}ota-macos-42/latest.json.sig"),
+                "ota-macos-direct-stable/channel.json",
+                "ota-macos-42/latest.json",
+                "ota-macos-42/latest.json.sig",
             ]
         );
         assert!(matches!(
-            fetch(|_, _| Ok(br#"{"sequence":"../../other"}"#.to_vec())),
+            fetch(POINTER_TAG, |_, _, _| Ok(
+                br#"{"sequence":"../../other"}"#.to_vec()
+            )),
             Err(CheckError::Invalid)
         ));
+    }
+
+    #[test]
+    fn private_release_uses_asset_ids_and_strips_auth_at_the_cdn() {
+        let token = "github_pat_fixture";
+        let cdn = "https://release-assets.githubusercontent.com/path?signature=fixture";
+        let mut requests = Vec::new();
+        let bytes = private::asset_bytes("ota-macos-direct-stable", "channel.json", 1024, token, |url, limit, auth| {
+            requests.push((url.to_owned(), limit, auth));
+            match requests.len() {
+                1 => Ok(("200", String::new(), br#"{"tag_name":"ota-macos-direct-stable","draft":false,"assets":[{"name":"channel.json","id":123}]}"#.to_vec())),
+                2 => Ok(("302", cdn.to_owned(), vec![])),
+                _ => Ok(("200", String::new(), b"channel".to_vec())),
+            }
+        }).unwrap();
+        assert_eq!(bytes, b"channel");
+        assert_eq!(requests, [
+            ("https://api.github.com/repos/TexasOct/Octarium/releases/tags/ota-macos-direct-stable".into(), 256 * 1024, Some((token, "application/vnd.github+json"))),
+            ("https://api.github.com/repos/TexasOct/Octarium/releases/assets/123".into(), 1024, Some((token, "application/octet-stream"))),
+            (cdn.into(), 1024, None),
+        ]);
+    }
+
+    #[test]
+    fn private_release_rejects_ambiguous_assets_and_unsafe_redirects() {
+        let mut count = 0;
+        let duplicate = br#"{"tag_name":"ota-macos-42","draft":false,"assets":[{"name":"latest.json","id":1},{"name":"latest.json","id":2}]}"#;
+        let result =
+            private::asset_bytes("ota-macos-42", "latest.json", 1024, "fixture", |_, _, _| {
+                count += 1;
+                Ok(("200", String::new(), duplicate.to_vec()))
+            });
+        assert!(matches!(result, Err(CheckError::Invalid)));
+        assert_eq!(count, 1);
+
+        let metadata = br#"{"tag_name":"ota-macos-42","draft":false,"assets":[{"name":"latest.json","id":1}]}"#;
+        for response in [("403", ""), ("302", "https://other.example/asset")] {
+            count = 0;
+            let result =
+                private::asset_bytes("ota-macos-42", "latest.json", 1024, "fixture", |_, _, _| {
+                    count += 1;
+                    match count {
+                        1 => Ok(("200", String::new(), metadata.to_vec())),
+                        2 => Ok((response.0, response.1.into(), Vec::new())),
+                        _ => panic!("rejected responses must not trigger an extra request"),
+                    }
+                });
+            assert!(matches!(result, Err(CheckError::Unavailable)));
+        }
     }
 
     #[test]

@@ -64,6 +64,12 @@ pub struct Requests {
     request_counter: RequestCounter,
 }
 
+impl Drop for Requests {
+    fn drop(&mut self) {
+        self.control_lane.owner_dropped();
+    }
+}
+
 impl Requests {
     pub fn new(outbound: Arc<Outbound>, server: ServerIdentity) -> Self {
         Self {

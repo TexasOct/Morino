@@ -18,7 +18,7 @@ use octarium_api::{
 use octarium_sync::PoisonExt;
 
 use crate::{
-    port::{GitCancel, GitCompletion, GitJob, GitProbeJob, GitReadJob, GitService},
+    port::{GitCancel, GitCompletion, GitJobResult, GitService, PreparedGit},
     setup::{GitSetup, SetupStep},
 };
 
@@ -285,36 +285,6 @@ impl Cancel {
     }
 }
 
-enum Work {
-    Observe(Box<dyn GitJob>),
-    Init(Box<dyn GitJob>),
-    Probe(Box<dyn GitProbeJob>),
-    Graph(Box<dyn GitReadJob<GitGraphPage>>),
-    Changes(Box<dyn GitReadJob<GitCommitChanges>>),
-    Diff(Box<dyn GitReadJob<GitCommitDiff>>),
-}
-impl Work {
-    fn cancellation(&self) -> GitCancel {
-        match self {
-            Self::Observe(job) => job.cancellation(),
-            Self::Init(job) => job.cancellation(),
-            Self::Probe(job) => job.cancellation(),
-            Self::Graph(job) => job.cancellation(),
-            Self::Changes(job) => job.cancellation(),
-            Self::Diff(job) => job.cancellation(),
-        }
-    }
-    fn run(self) -> Outcome {
-        match self {
-            Self::Observe(job) | Self::Init(job) => Outcome::Snapshot(job.run()),
-            Self::Probe(job) => Outcome::Probe(job.run()),
-            Self::Graph(job) => Outcome::Graph(job.run()),
-            Self::Changes(job) => Outcome::Changes(job.run()),
-            Self::Diff(job) => Outcome::Diff(job.run()),
-        }
-    }
-}
-
 enum Outcome {
     Snapshot(GitCompletion),
     Probe(Result<GitProbe, BackendError>),
@@ -323,10 +293,71 @@ enum Outcome {
     Diff(Result<GitObservation<GitCommitDiff>, BackendError>),
 }
 
+impl Outcome {
+    fn from_result(action: &GitAction, result: GitJobResult) -> Self {
+        use GitOperationResult as Reply;
+        fn checked<T>(
+            result: GitJobResult,
+            decode: impl FnOnce(GitOperationResult) -> Option<T>,
+        ) -> Result<T, BackendError> {
+            let reply = result?;
+            decode(reply).ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::InvalidInput,
+                    "Unexpected Git read result refused",
+                )
+            })
+        }
+        match action {
+            GitAction::Probe => Self::Probe(checked(result, |reply| match reply {
+                Reply::Probe(probe) => Some(probe),
+                _ => None,
+            })),
+            GitAction::Graph(_) => Self::Graph(checked(result, |reply| match reply {
+                Reply::Graph(page) => Some(page),
+                _ => None,
+            })),
+            GitAction::Changes(_) => Self::Changes(checked(result, |reply| match reply {
+                Reply::CommitChanges(changes) => Some(changes),
+                _ => None,
+            })),
+            GitAction::Diff(..) => Self::Diff(checked(result, |reply| match reply {
+                Reply::CommitDiff(diff) => Some(diff),
+                _ => None,
+            })),
+            GitAction::Init(_) => Self::Snapshot(GitCompletion {
+                mutation: None,
+                observation: checked(result, |reply| match reply {
+                    Reply::Initialized(observation) => Some(observation),
+                    _ => None,
+                }),
+            }),
+            _ => Self::Snapshot(
+                match checked(result, |reply| match reply {
+                    Reply::Snapshot {
+                        mutation,
+                        observation,
+                    } => Some(GitCompletion {
+                        mutation,
+                        observation,
+                    }),
+                    _ => None,
+                }) {
+                    Ok(completion) => completion,
+                    Err(error) => GitCompletion {
+                        mutation: None,
+                        observation: Err(error),
+                    },
+                },
+            ),
+        }
+    }
+}
+
 struct Job {
     scope: GitScope,
     generation: u64,
-    work: Work,
+    work: PreparedGit,
     action: GitAction,
     cancel: Cancel,
 }
@@ -354,7 +385,7 @@ pub struct GitReader {
     active: Option<Cancel>,
     diff_cache:
         std::collections::VecDeque<(GitCommitTarget, GitCommitFile, bool, Arc<GitCommitDiff>)>,
-    service: Option<Arc<dyn GitService>>,
+    service: Option<GitService>,
     workspace_root: Option<std::path::PathBuf>,
     pub view: GitView,
 }
@@ -396,7 +427,7 @@ impl GitReader {
     pub fn attach(
         &mut self,
         scope: GitScope,
-        service: Arc<dyn GitService>,
+        service: GitService,
         workspace_root: std::path::PathBuf,
     ) {
         self.withdraw();
@@ -535,51 +566,34 @@ impl GitReader {
             self.diff_cache.push_back(entry);
             return;
         }
-        // Prepare before retiring the active read: a refused preparation leaves
-        // the current read and view untouched.
-        let work = match &intent.action {
-            GitAction::Observe => Ok(Work::Observe(service.prepare(None))),
-            GitAction::Log(page) => Ok(Work::Observe(match *page {
-                GitLogPage::Latest(count) => service.prepare_log_page(0, count),
-                GitLogPage::Older { skip, count } | GitLogPage::Newer { skip, count } => {
-                    service.prepare_log_page(skip, count)
-                }
-            })),
-            GitAction::Probe => service.prepare_probe().map(Work::Probe),
-            GitAction::Init(request) => service.prepare_init(request.clone()).map(Work::Init),
-            GitAction::Mutate(mutation) => {
-                Ok(Work::Observe(service.prepare(Some(mutation.clone()))))
-            }
-            GitAction::FirstCommit { paths, .. } => {
-                Ok(Work::Observe(service.prepare(Some(GitMutation::Stage {
-                    paths: paths.clone(),
-                }))))
-            }
-            // Local steps return above; no read is prepared for them.
-            GitAction::DismissSetup(_) | GitAction::ReportSetupRefusal(_) => Err(
-                BackendError::new(ErrorCode::Unsupported, "Git setup dismissal needs no read"),
-            ),
-            GitAction::Graph(query) => service.prepare_graph(query.clone()).map(Work::Graph),
-            GitAction::Changes(target) => service
-                .prepare_commit_files(target.clone())
-                .map(Work::Changes),
-            GitAction::Diff(target, file, ignore) => service
-                .prepare_commit_diff(target.clone(), file.clone(), *ignore)
-                .map(Work::Diff),
-        };
-        let work = match work {
-            Ok(work) => work,
-            Err(error) => {
-                match &intent.action {
-                    GitAction::Graph(query) if query.topology => {
-                        self.view.topology_error = Some(error.to_string())
+        let operation = match &intent.action {
+            GitAction::Observe => GitOperation::Observe { skip: 0, log: None },
+            GitAction::Log(page) => {
+                let (skip, count) = match *page {
+                    GitLogPage::Latest(count) => (0, count),
+                    GitLogPage::Older { skip, count } | GitLogPage::Newer { skip, count } => {
+                        (skip, count)
                     }
-                    GitAction::Graph(_) => self.view.graph_error = Some(error.to_string()),
-                    _ => self.view.error = Some(error.to_string()),
+                };
+                GitOperation::Observe {
+                    skip,
+                    log: Some(count),
                 }
-                return;
+            }
+            GitAction::Probe => GitOperation::Probe,
+            GitAction::Init(request) => GitOperation::Init(request.clone()),
+            GitAction::Mutate(mutation) => GitOperation::Mutate(mutation.clone()),
+            GitAction::FirstCommit { paths, .. } => GitOperation::Mutate(GitMutation::Stage {
+                paths: paths.clone(),
+            }),
+            GitAction::DismissSetup(_) | GitAction::ReportSetupRefusal(_) => return,
+            GitAction::Graph(query) => GitOperation::Graph(query.clone()),
+            GitAction::Changes(target) => GitOperation::CommitChanges(target.clone()),
+            GitAction::Diff(target, file, ignore) => {
+                GitOperation::CommitDiff(target.clone(), file.clone(), *ignore)
             }
         };
+        let work = service.prepare(operation);
         if let Some(cancel) = self.active.take() {
             cancel.cancel();
         }
@@ -1133,7 +1147,7 @@ fn run_pending_git_job(pending: &Mutex<Option<Job>>, results: &Mutex<Option<Comp
     if job.cancel.is_cancelled() {
         return;
     }
-    let result = job.work.run();
+    let result = Outcome::from_result(&job.action, job.work.run());
     if !job.cancel.is_cancelled() {
         *results.lock_or_recover() = Some(Completed {
             scope: job.scope,

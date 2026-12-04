@@ -837,7 +837,7 @@ impl Worker {
                 request,
                 incarnation: self.files_incarnation,
             },
-            Arc::new(observation.workspace.git()),
+            observation.workspace.git().service(),
             observation.workspace.workspace_root().to_path_buf(),
         );
         self.model.git = self.git.view.clone();

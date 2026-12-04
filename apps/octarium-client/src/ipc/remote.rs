@@ -163,7 +163,7 @@ pub struct RemoteClient {
     pub(super) output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
     pub(super) output_sequence: Mutex<u64>,
     session: octarium_transport::Session,
-    pub(super) requests: Requests,
+    pub(super) requests: Arc<Requests>,
     control_lane: Arc<ControlLane>,
 }
 
@@ -231,7 +231,7 @@ impl RemoteClient {
                 }
             });
         }
-        let requests = Requests::new(outbound.clone(), session.server.clone());
+        let requests = Arc::new(Requests::new(outbound.clone(), session.server.clone()));
         let client = Arc::new(Self {
             outbound,
             output_scopes,
@@ -603,12 +603,6 @@ impl RemoteClient {
                 .revoke_workspace(&key, "workspace observation retired");
         }
         octarium_client_ipc::workspace::retire(&self.requests, workspace).map_err(RemoteError::from)
-    }
-}
-
-impl Drop for RemoteClient {
-    fn drop(&mut self) {
-        self.control_lane.owner_dropped();
     }
 }
 

@@ -198,7 +198,7 @@ fn reader_sliding_window_pages_both_older_and_newer_commits() {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use crate::{
-        port::{GitCancel, GitCompletion, GitJob, GitService},
+        port::{GitService, PreparedGit},
         reader::{GitReader, LOG_WINDOW_MAX},
     };
 
@@ -209,25 +209,12 @@ fn reader_sliding_window_pages_both_older_and_newer_commits() {
         repository: GitRepository,
         revision: AtomicU64,
     }
-    struct PageJob {
-        snapshot: GitObservation<GitSnapshot>,
-    }
-    impl GitJob for PageJob {
-        fn cancellation(&self) -> GitCancel {
-            Arc::new(|| {})
-        }
-        fn run(self: Box<Self>) -> GitCompletion {
-            GitCompletion {
-                mutation: None,
-                observation: Ok(self.snapshot),
-            }
-        }
-    }
-    impl GitService for PagedService {
-        fn prepare(&self, _: Option<GitMutation>) -> Box<dyn GitJob> {
-            self.prepare_log_page(0, LOG_PAGE)
-        }
-        fn prepare_log_page(&self, skip: usize, log: usize) -> Box<dyn GitJob> {
+    impl PagedService {
+        fn prepare(&self, operation: GitOperation) -> PreparedGit {
+            let GitOperation::Observe { skip, log } = operation else {
+                panic!("unexpected Git operation");
+            };
+            let log = log.unwrap_or(LOG_PAGE);
             let revision = self.revision.fetch_add(1, Ordering::Relaxed) + 1;
             let end = (skip + log).min(self.commits.len());
             let page = if skip < self.commits.len() {
@@ -235,8 +222,9 @@ fn reader_sliding_window_pages_both_older_and_newer_commits() {
             } else {
                 Vec::new()
             };
-            Box::new(PageJob {
-                snapshot: GitObservation {
+            let reply = GitOperationResult::Snapshot {
+                mutation: None,
+                observation: Ok(GitObservation {
                     workspace: self.workspace.clone(),
                     service: self.service.clone(),
                     repository: self.repository.clone(),
@@ -254,8 +242,9 @@ fn reader_sliding_window_pages_both_older_and_newer_commits() {
                         log: page,
                         ..Default::default()
                     },
-                },
-            })
+                }),
+            };
+            PreparedGit::new(Arc::new(|| {}), move || Ok(reply))
         }
     }
 
@@ -279,7 +268,7 @@ fn reader_sliding_window_pages_both_older_and_newer_commits() {
         })
         .collect();
     let mut reader = GitReader::start().unwrap();
-    let svc = Arc::new(PagedService {
+    let fixture = PagedService {
         commits,
         workspace: workspace.clone(),
         service: ServiceId {
@@ -288,7 +277,8 @@ fn reader_sliding_window_pages_both_older_and_newer_commits() {
         },
         repository: repository.clone(),
         revision: AtomicU64::new(0),
-    });
+    };
+    let svc = GitService::new(move |operation| fixture.prepare(operation));
     let scope = GitScope {
         workspace,
         request: 1,

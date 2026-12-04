@@ -22,11 +22,6 @@ use octarium_wire::{
 
 use crate::request::{RequestError, Requests};
 
-/// Holding this owner keeps native I/O alive until a queued cancel is sent.
-pub trait GitLane: Send + Sync + 'static {
-    fn requests(&self) -> &Requests;
-}
-
 pub enum GitError {
     Request(RequestError),
     Operation(BackendError),
@@ -57,7 +52,7 @@ pub fn project_branches(requests: &Requests, root: &Path) -> Result<Vec<GitBranc
 }
 
 pub fn execute(
-    lane: Arc<dyn GitLane>,
+    lane: Arc<Requests>,
     workspace: &WorkspaceKey,
     operation: RemoteGitOperation,
     cancel: &GitCancellation,
@@ -106,7 +101,10 @@ pub fn execute(
             }
         }
     };
-    let reservation: WireGitJob = lane.requests().call(OPERATION_GIT_BEGIN, serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "workspace": WireWorkspaceKey::from(workspace)}))?;
+    let reservation: WireGitJob = lane.call(
+        OPERATION_GIT_BEGIN,
+        serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "workspace": WireWorkspaceKey::from(workspace)}),
+    )?;
     if !octarium_wire::schema_is_supported(reservation.schema) {
         return Err(
             BackendError::new(ErrorCode::Unsupported, "Git reservation schema mismatch").into(),
@@ -134,7 +132,10 @@ pub fn execute(
         )
         .into());
     }
-    let result: WireGitResult = lane.requests().call(OPERATION_GIT_RUN, serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "job": reservation.job, "operation": operation}))?;
+    let result: WireGitResult = lane.call(
+        OPERATION_GIT_RUN,
+        serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "job": reservation.job, "operation": operation}),
+    )?;
     match result {
         WireGitResult::Snapshot {
             mutation,
@@ -174,26 +175,9 @@ pub fn execute(
     }
 }
 
-pub enum RemoteGitOperation {
-    Observe { skip: usize, log: Option<usize> },
-    Graph(octarium_api::git::GitGraphQuery),
-    Probe,
-    Init(GitInitRequest),
-    Mutate(GitMutation),
-    CommitChanges(GitCommitTarget),
-    CommitDiff(GitCommitTarget, GitCommitFile, bool),
-}
-pub enum RemoteGitResult {
-    Probe(GitProbe),
-    Graph(GitObservation<octarium_api::git::GitGraphPage>),
-    Initialized(GitObservation<GitSnapshot>),
-    Snapshot {
-        mutation: Option<Result<GitMutationReceipt, BackendError>>,
-        observation: Result<GitObservation<GitSnapshot>, BackendError>,
-    },
-    CommitChanges(GitObservation<GitCommitChanges>),
-    CommitDiff(GitObservation<GitCommitDiff>),
-}
+pub use octarium_api::git::{
+    GitOperation as RemoteGitOperation, GitOperationResult as RemoteGitResult,
+};
 #[derive(Clone, Default)]
 pub struct GitCancellation(Arc<CancelState>);
 #[derive(Default)]
@@ -201,7 +185,7 @@ struct CancelState {
     cancelled: AtomicBool,
     used: AtomicBool,
     dispatched: AtomicBool,
-    active: Mutex<Option<(Arc<dyn GitLane>, u64)>>,
+    active: Mutex<Option<(Arc<Requests>, u64)>>,
 }
 impl GitCancellation {
     /// May be called on the UI thread: no socket I/O and no process waiting.
@@ -216,7 +200,7 @@ impl GitCancellation {
     pub fn is_cancelled(&self) -> bool {
         self.0.cancelled.load(Ordering::Acquire)
     }
-    fn arm(&self, client: Arc<dyn GitLane>, id: u64) {
+    fn arm(&self, client: Arc<Requests>, id: u64) {
         let mut active = self.0.active.lock_or_recover();
         *active = Some((client.clone(), id));
         // Holding the lock serializes publication with `cancel`; only one of
@@ -225,15 +209,15 @@ impl GitCancellation {
             self.dispatch_cancel_once(client, id);
         }
     }
-    fn dispatch_cancel_once(&self, client: Arc<dyn GitLane>, id: u64) {
+    fn dispatch_cancel_once(&self, client: Arc<Requests>, id: u64) {
         if !self.0.dispatched.swap(true, Ordering::AcqRel) {
             dispatch_cancel(client, id);
         }
     }
 }
-fn dispatch_cancel(client: Arc<dyn GitLane>, id: u64) {
+fn dispatch_cancel(client: Arc<Requests>, id: u64) {
     crate::async_runtime::spawn_blocking(move || {
-        let _ = client.requests().send_without_wait(
+        let _ = client.send_without_wait(
             OPERATION_GIT_CANCEL,
             serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "job": id}),
         );

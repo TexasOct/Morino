@@ -4,7 +4,30 @@
 //! preserves repository-relative Git bytes (including non-UTF-8 names).
 use std::{path::PathBuf, time::SystemTime};
 
+use crate::BackendError;
 use crate::identity::{ServiceId, WorkspaceKey};
+
+/// Work submitted by the Git feature to its acquired workspace.
+pub enum GitOperation {
+    Observe { skip: usize, log: Option<usize> },
+    Graph(GitGraphQuery),
+    Probe,
+    Init(GitInitRequest),
+    Mutate(GitMutation),
+    CommitChanges(GitCommitTarget),
+    CommitDiff(GitCommitTarget, GitCommitFile, bool),
+}
+pub enum GitOperationResult {
+    Probe(GitProbe),
+    Graph(GitObservation<GitGraphPage>),
+    Initialized(GitObservation<GitSnapshot>),
+    Snapshot {
+        mutation: Option<Result<GitMutationReceipt, BackendError>>,
+        observation: Result<GitObservation<GitSnapshot>, BackendError>,
+    },
+    CommitChanges(GitObservation<GitCommitChanges>),
+    CommitDiff(GitObservation<GitCommitDiff>),
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitRepository {

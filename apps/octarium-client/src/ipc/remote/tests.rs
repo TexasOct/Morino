@@ -164,7 +164,7 @@ fn test_client_with_lane(
         session.limits,
         control_lane.clone(),
     ));
-    let requests = Requests::new(outbound.clone(), session.server.clone());
+    let requests = Arc::new(Requests::new(outbound.clone(), session.server.clone()));
     RemoteClient {
         outbound,
         output_scopes,

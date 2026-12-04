@@ -49,4 +49,6 @@ GitHub adapter 用 `GET /repos/{owner}/{repo}/releases/tags/{tag}` 解析固定 
 2. 接入 GitHub API 读取和运行时凭据。用本地 HTTP 测试覆盖 `200`、`302`、无权限、过期 Token、重复资产名、非法重定向和撤销后恢复，并用捕获请求断言 CDN 收到的请求没有授权头。「关于」使用已有的检查、下载和取消操作。
 3. 连接远端 Nightly 发布，验证清单先发布、指针最后推进以及并发完成时的顺序。用两版真实签名 DMG 和只读 PAT 验证从私有 Release 检查、下载、验证并打开磁盘映像。自动替换与重启沿用主 OTA 计划的生产验收条件。
 
-客户端已将私有传输接到 `macos-direct/stable`。私有仓库的 CI 构建选择此传输，正式包使用 `OCTARIUM_OTA_PUBLIC_KEYS`，内部包可通过仓库变量 `OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS` 启用签名清单检查。验证签名、版本排序和回滚保护沿用现有稳定渠道。DMG 下载仍要求正式的 Apple 发布者身份。Nightly 的同 SemVer 更新、签名发布自动化和真实私有 feed 联调仍待完成。
+私有稳定版使用 `OCTARIUM_OTA_PUBLIC_KEYS`。内部 Nightly 使用 `OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS`，以构建号区分相同基础版本，并单独记录渠道序列。首个签名渠道指针 `ota-macos-direct-nightly` 指向构建 8，已从 GitHub 重新获取并校验签名和 DMG 摘要。发布时先上传并验证 `ota-macos-nightly-{sequence}` 的清单和签名，再推进指针。
+
+当前 Nightly 在界面里检查更新并打开对应的发布页，用户从发布页手动下载安装。带真实只读 PAT 的原生界面联调、签名发布自动化、Developer ID 签名与公证以及「安装并重启」仍待完成。

@@ -26,11 +26,7 @@ impl Placements {
     }
 }
 
-#[derive(Clone, Default, PartialEq)]
-pub(crate) struct Destinations {
-    pub(crate) items: Vec<PaneItem>,
-    pub(crate) selected: Option<PaneItem>,
-}
+pub(crate) type Destinations = octarium_ui_surface::window::drag::TabOrder<PaneItem>;
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Placements {

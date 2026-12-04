@@ -5,6 +5,7 @@ use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_ui_files::editor::Editor;
 use octarium_ui_surface::dock::tiling::{Edge, LeafId, Tiling};
+use octarium_ui_surface::window::drag::propose_split_drop;
 
 use super::{
     ViewState,
@@ -37,25 +38,17 @@ pub(crate) struct Capture {
 impl Capture {
     /// The preview and commit use the same off-side topology proposal.
     fn proposal(&self, target: LeafId, edge: Edge) -> Option<(Tiling, LeafId)> {
-        let mut topology = self.topology.clone();
         let source_tabs = self
             .placements
             .destinations
             .get(&(self.workspace.clone(), self.source))?;
-        let leaf = if self.item.is_some() && source_tabs.items.len() == 1 {
-            // A singleton pane moves intact; it must not leave an empty source.
-            if !topology.relocate(self.source, target, edge) {
-                return None;
-            }
-            self.source
-        } else if self.item.is_some() {
-            topology.split_at(target, edge, octarium_domain::workspace::MAX_LAYOUT_NODES)?
-        } else {
-            if !topology.relocate(self.source, target, edge) {
-                return None;
-            }
-            self.source
-        };
+        let (topology, leaf) = propose_split_drop(
+            &self.topology,
+            self.source,
+            target,
+            edge,
+            self.item.as_ref().map(|_| source_tabs.items.len()),
+        )?;
         if let Some(geometry) = &self.geometry
             && !geometry.admits(&self.topology, &topology)
         {
@@ -324,39 +317,19 @@ impl ViewState {
         let source = placements
             .destinations
             .get_mut(&(capture.workspace.clone(), capture.source))?;
-        if !source.items.contains(item) {
-            return None;
-        }
-        source.items.retain(|known| known != item);
+        let old_index = source.remove_dragged(item, source_selected.as_ref())?;
         let moved_selection = source_selected.as_ref() == Some(item);
-        if moved_selection {
-            source.selected = source.items.last().cloned();
-        } else if source.selected.as_ref() == Some(item) {
-            source.selected = None;
-        }
         let source_items = source.items.clone();
         let source_fallback = source.selected.clone();
         let destination = placements
             .destinations
             .entry((capture.workspace.clone(), next))
             .or_default();
-        let mut insertion = index.unwrap_or(destination.items.len());
-        if next == capture.source && index.is_some() {
-            let old_index = capture
-                .placements
-                .destinations
-                .get(&(capture.workspace.clone(), capture.source))?
-                .items
-                .iter()
-                .position(|i| i == item)?;
-            if old_index < insertion {
-                insertion = insertion.saturating_sub(1);
-            }
-        }
-        destination
-            .items
-            .insert(insertion.min(destination.items.len()), item.clone());
-        destination.selected = Some(item.clone());
+        destination.insert_dragged(
+            item.clone(),
+            index,
+            (next == capture.source).then_some(old_index),
+        );
         let resource = capture.resource.clone()?;
         placements.resources.insert(resource.clone(), next);
         if let Some(body) = kinds::native_body(item.kind()) {

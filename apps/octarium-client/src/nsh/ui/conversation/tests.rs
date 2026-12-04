@@ -33,7 +33,7 @@ fn projected(namespace: u64) -> Vec<TranscriptRow> {
     projected_with_roles(namespace, [MessageRole::User, MessageRole::Assistant])
 }
 
-fn projected_with_roles(
+pub(in crate::nsh) fn projected_with_roles(
     namespace: u64,
     roles: impl IntoIterator<Item = MessageRole>,
 ) -> Vec<TranscriptRow> {
@@ -1431,7 +1431,7 @@ fn tab_switch_at_top_keeps_pre_fetch_row_across_large_prepend() {
 }
 
 #[test]
-fn tab_switch_without_saved_anchor_at_top_keeps_pre_fetch_row_and_does_not_jump_to_new_top() {
+fn tab_switch_without_a_resolvable_anchor_follows_the_latest_rows() {
     use nsh_core::{EventKind, EventPayload, element::Root};
     use octarium_ui_message::navigation::{Navigation, NavigationView};
 
@@ -1439,6 +1439,15 @@ fn tab_switch_without_saved_anchor_at_top_keeps_pre_fetch_row_and_does_not_jump_
 
     #[component]
     fn TopWithoutAnchorTab() -> impl IntoElement {
+        tab_with_unrestorable_anchor(false)
+    }
+
+    #[component]
+    fn TopWithMissingAnchorTab() -> impl IntoElement {
+        tab_with_unrestorable_anchor(true)
+    }
+
+    fn tab_with_unrestorable_anchor(missing_anchor: bool) -> impl IntoElement {
         let captured = source("top-without-anchor");
         let transcript_source = captured.clone();
         let complete = projected_with_roles(
@@ -1449,11 +1458,15 @@ fn tab_switch_without_saved_anchor_at_top_keeps_pre_fetch_row_and_does_not_jump_
                 .take(80),
         );
         let initial = complete[60..80].to_vec();
+        let anchor = missing_anchor.then_some(octarium_ui_message::navigation::ViewportAnchor {
+            row: complete[0].id,
+            intra: 0.0,
+        });
         let published = signal(initial);
         let cache_revision = signal(0_u64);
         let nav_state = signal(Some(NavigationView {
             following: false,
-            anchor: None,
+            anchor,
             latest_revision: 0,
         }));
         let reading = ReadingState::new(element_ref());
@@ -1521,42 +1534,31 @@ fn tab_switch_without_saved_anchor_at_top_keeps_pre_fetch_row_and_does_not_jump_
             )
     }
 
-    PAGING_REQUESTS.with(|v| v.set(0));
-    let mut app = MenuHarness::new(&Root::new::<TopWithoutAnchorTab>(|| ()), 900., 500.);
-    let scroll = *app.vertical_scrolls.iter().next().unwrap();
-    let row_y = |app: &MenuHarness| {
-        app.texts.iter().find_map(|(node, text)| {
-            (text == "Synthetic reading 60")
-                .then(|| app.core.measure(*node))
-                .flatten()
-                .map(|m| m.page.y.0)
-        })
-    };
-    let before = row_y(&app).expect("row 60 visible at top");
-    let wheel = WheelEvent::new(
-        point(px(10.), px(10.)),
-        point(px(10.), px(10.)),
-        WheelDelta::Lines(point(0., -1.)),
-        Default::default(),
-    );
-    assert!(
-        app.core
-            .component_event(scroll, EventKind::Wheel, &EventPayload::Wheel(wheel))
-    );
-    app.settle();
-    assert_eq!(PAGING_REQUESTS.with(Cell::get), 1);
-    assert!(app.core.component_event(
-        app.labels["Publish older"],
-        EventKind::Press,
-        &EventPayload::None
-    ));
-    app.settle();
-    let after = row_y(&app).expect("row 60 remains pinned after prepend");
-    let drift = after - before;
-    assert!(
-        drift.abs() <= 1.,
-        "tab at top without saved anchor drifted by {drift}pt"
-    );
+    for (root, missing_anchor) in [
+        (Root::new::<TopWithoutAnchorTab>(|| ()), false),
+        (Root::new::<TopWithMissingAnchorTab>(|| ()), true),
+    ] {
+        let mut app = MenuHarness::new(&root, 900., 500.);
+        let scroll = *app.vertical_scrolls.iter().next().unwrap();
+        let assert_latest = |app: &MenuHarness, stage: &str| {
+            let (_, content, viewport, _) = app.core.scroll_listener(scroll).unwrap();
+            let end = content.height.0 - viewport.height.0;
+            let offset = app.scroll_offsets.get(&scroll).map_or(0., |p| p.y.0);
+            assert!(end > 0.);
+            assert!(
+                (end - offset).abs() < 1.,
+                "{stage}: unrestorable anchor (missing row: {missing_anchor}) left offset {offset}, expected {end}"
+            );
+        };
+        assert_latest(&app, "mount");
+        assert!(app.core.component_event(
+            app.labels["Publish older"],
+            EventKind::Press,
+            &EventPayload::None
+        ));
+        app.settle();
+        assert_latest(&app, "after prepend");
+    }
 }
 
 #[test]

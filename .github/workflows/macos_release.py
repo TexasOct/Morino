@@ -50,16 +50,13 @@ def source():
     if required("GITHUB_EVENT_NAME") != "push":
         raise RuntimeError("Formal release requires a tag push")
     tag = required("GITHUB_REF")
-    if not re.fullmatch(r"refs/tags/v[0-9]+\.[0-9]+\.[0-9]+", tag):
-        raise RuntimeError("Only stable vMAJOR.MINOR.PATCH tags are accepted")
-    version = tag.removeprefix("refs/tags/v")
     workspace = tomllib.loads(Path("Cargo.toml").read_text())
     client = tomllib.loads(Path("apps/octarium-client/Cargo.toml").read_text())
-    if workspace["workspace"]["package"]["version"] != version:
-        raise RuntimeError("Tag differs from workspace Cargo version")
+    version = workspace["workspace"]["package"]["version"]
     if client["package"]["version"] != {"workspace": True}:
         raise RuntimeError("Client Cargo version must inherit the validated version")
     commit = run("git", "rev-parse", "HEAD")
+    channel, identity = release_identity(tag, version, commit)
     if commit != run("git", "rev-parse", required("GITHUB_SHA") + "^{commit}"):
         raise RuntimeError("Checkout differs from event source")
     remote_tag = run("git", "ls-remote", "origin", tag, tag + "^{}")
@@ -73,7 +70,29 @@ def source():
     if run("git", "status", "--porcelain"):
         raise RuntimeError("Release source must be clean")
     with open(required("GITHUB_OUTPUT"), "a") as output:
-        output.write(f"commit={commit}\nversion={version}\n")
+        output.write(f"commit={commit}\nversion={version}\nchannel={channel}\nidentity={identity}\n")
+
+
+def release_identity(ref, version, commit):
+    if re.fullmatch(r"refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", ref):
+        if ref != f"refs/tags/v{version}":
+            raise RuntimeError("Tag differs from workspace Cargo version")
+        return "stable", version
+    match = re.fullmatch(r"refs/tags/nightly-([0-9]{12})-([0-9a-f]{12})", ref)
+    if not match:
+        raise RuntimeError("Use vMAJOR.MINOR.PATCH or nightly-YYYYMMDDHHMM-<12 lowercase SHA digits>")
+    from datetime import datetime, timezone
+
+    stamp, short = match.groups()
+    try:
+        date = datetime.strptime(stamp, "%Y%m%d%H%M").replace(tzinfo=timezone.utc)
+    except ValueError as error:
+        raise RuntimeError("Invalid Nightly UTC timestamp") from error
+    if date.strftime("%Y%m%d%H%M") != stamp or date > datetime.now(timezone.utc):
+        raise RuntimeError("Invalid Nightly UTC timestamp")
+    if short != commit[:12]:
+        raise RuntimeError("Nightly tag does not match the source commit")
+    return "nightly", f"{version}-nightly.{stamp}+{short}"
 
 
 def credential_dir():

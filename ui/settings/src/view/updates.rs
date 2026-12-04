@@ -1,10 +1,12 @@
 //! Update presentation. The client owns validation, scheduling and actions.
 use std::rc::Rc;
 
+use nsh_base::{SelectItem, SelectValue};
 use nsh_core::prelude::*;
 use octarium_ui_component::{
     button::{ButtonSize, ButtonTone, button},
     control::switch,
+    input::select_trigger,
     row::setting_row,
     surface::spinner,
 };
@@ -79,6 +81,8 @@ impl UpdateStatus {
 pub struct UpdateView {
     pub status: UpdateStatus,
     pub automatic: bool,
+    pub nightly_channel: Option<bool>,
+    pub set_nightly_channel: Option<Rc<dyn Fn(bool)>>,
     pub last_success: Option<String>,
     pub check: Option<Rc<dyn Fn()>>,
     pub set_automatic: Option<Rc<dyn Fn(bool)>>,
@@ -160,25 +164,98 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             view()
                 .flex_row()
                 .flex_wrap()
+                .items_center()
                 .justify_end()
                 .gap(px(space::SM))
                 .child(
-                    button(ButtonTone::Secondary, ButtonSize::Default)
-                        .accessibility_label(move || {
-                            Some(copy.text(T::SettingsUpdatesCheck).into())
-                        })
-                        .disabled(move || {
-                            blocked.get()
-                                || updates
-                                    .with(|model| model.check.is_none() || model.status.busy())
-                        })
-                        .on_press(move || {
-                            if let Some(check) = updates.with_untracked(|model| model.check.clone())
-                            {
-                                check();
-                            }
-                        })
-                        .child(text(move || copy.text(T::SettingsUpdatesCheck))),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(space::SM))
+                        .flex_shrink(0.0)
+                        .child(dynamic(move || {
+                            updates.with(|model| model.nightly_channel).map(|_| {
+                                let expanded = signal(false);
+                                style::settings_select()
+                                    .items(|| {
+                                        vec![
+                                            SelectItem::new("stable", "Stable"),
+                                            SelectItem::new("nightly", "Nightly"),
+                                        ]
+                                    })
+                                    .value(move || {
+                                        SelectValue::Controlled(Some(
+                                            channel_key(
+                                                updates.with(|model| model.nightly_channel),
+                                            )
+                                            .into(),
+                                        ))
+                                    })
+                                    .disabled(move || {
+                                        blocked.get()
+                                            || updates.with(|model| {
+                                                model.status.busy()
+                                                    || model.set_nightly_channel.is_none()
+                                            })
+                                    })
+                                    .accessibility_label(move || {
+                                        Some(copy.text(T::SettingsUpdatesChannel).into())
+                                    })
+                                    .on_open_change(move |event: &nsh_base::SelectEvent| {
+                                        if let nsh_base::SelectEvent::OpenChange(open, _) = event {
+                                            expanded.set(*open);
+                                        }
+                                    })
+                                    .on_change(move |value: &Option<SharedString>| {
+                                        if blocked.get() {
+                                            return;
+                                        }
+                                        let nightly = match value.as_deref() {
+                                            Some("stable") => false,
+                                            Some("nightly") => true,
+                                            _ => return,
+                                        };
+                                        if let Some(set) = updates.with_untracked(|model| {
+                                            model.set_nightly_channel.clone()
+                                        }) {
+                                            set(nightly);
+                                        }
+                                    })
+                                    .trigger(select_trigger(
+                                        "settings-2",
+                                        move || {
+                                            if updates.with(|model| model.nightly_channel)
+                                                == Some(true)
+                                            {
+                                                "Nightly".into()
+                                            } else {
+                                                "Stable".into()
+                                            }
+                                        },
+                                        move || expanded.get(),
+                                    ))
+                            })
+                        }))
+                        .child(
+                            button(ButtonTone::Secondary, ButtonSize::Default)
+                                .accessibility_label(move || {
+                                    Some(copy.text(T::SettingsUpdatesCheck).into())
+                                })
+                                .disabled(move || {
+                                    blocked.get()
+                                        || updates.with(|model| {
+                                            model.check.is_none() || model.status.busy()
+                                        })
+                                })
+                                .on_press(move || {
+                                    if let Some(check) =
+                                        updates.with_untracked(|model| model.check.clone())
+                                    {
+                                        check();
+                                    }
+                                })
+                                .child(text(move || copy.text(T::SettingsUpdatesCheck))),
+                        ),
                 )
                 .child({
                     let label = move || {
@@ -268,4 +345,12 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             .border_b_color(style::color(ColorRole::SoftBorder))
         }))
         .child(update_controls)
+}
+
+fn channel_key(nightly: Option<bool>) -> &'static str {
+    if nightly == Some(true) {
+        "nightly"
+    } else {
+        "stable"
+    }
 }

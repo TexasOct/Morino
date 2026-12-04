@@ -273,6 +273,58 @@ fn send_replaces_native_composer_without_replacing_the_reading_scroll() {
 }
 
 #[test]
+fn sending_from_history_scrolls_to_the_latest_message() {
+    use octarium_ui_message::rows;
+
+    let mut app = MenuHarness::new(&Root::new::<ComposerWorkspace>(|| ()), 1180., 660.);
+    run(&mut app, || {
+        STATE.with(|slot| {
+            let borrowed = slot.borrow();
+            let state = &borrowed.as_ref().unwrap().0;
+            let mut next = state.model.get_untracked();
+            let row = &mut next.sessions[0];
+            row.transcript =
+                std::sync::Arc::new(crate::nsh::ui::conversation::projected_with_roles(
+                    rows::next_namespace(),
+                    std::iter::repeat_n(octarium_domain::session::message::MessageRole::User, 36),
+                ));
+            row.composer.mode = Some(octarium_api::commands::PromptMode::Prompt);
+            row.composer.durable_revision = Some(1);
+            publish_fixture_model(state, next);
+        });
+    });
+    emit(&mut app, EditorKind::Adopted, "draft", false, 5);
+    let (scroll, end) = app
+        .vertical_scrolls
+        .iter()
+        .find_map(|scroll| {
+            let (_, content, viewport, _) = app.core.scroll_listener(*scroll)?;
+            let end = content.height.0 - viewport.height.0;
+            (end > 400.).then_some((*scroll, end))
+        })
+        .expect("scrollable transcript");
+    let away = point(px(0.), px(end - 300.));
+    app.scroll_offsets.insert(scroll, away);
+    app.core.set_scroll_offset(scroll, away, 0);
+    assert!(
+        app.core
+            .component_event(scroll, EventKind::Scroll, &EventPayload::Scroll(away))
+    );
+    app.settle();
+    assert!((app.scroll_offsets[&scroll].y.0 - away.y.0).abs() < 1.);
+
+    let [send, _] = composer_actions(&app);
+    assert!(!app.accessibility[&send].state.disabled);
+    assert!(
+        app.core
+            .component_event(send, EventKind::Press, &EventPayload::None)
+    );
+    app.settle();
+    let (_, content, viewport, _) = app.core.scroll_listener(scroll).unwrap();
+    assert!((content.height.0 - viewport.height.0 - app.scroll_offsets[&scroll].y.0).abs() < 1.);
+}
+
+#[test]
 fn marked_text_keeps_sidebar_commands_visually_available_but_protected() {
     use octarium_i18n::message::MessageId;
 

@@ -100,6 +100,7 @@ messages! {
     SettingsUpdatesIdle,
     SettingsUpdatesDisabled,
     SettingsUpdatesAutomatic,
+    SettingsUpdatesChannel,
     SettingsUpdatesCheck,
     SettingsUpdatesChecking,
     SettingsUpdatesCurrent,

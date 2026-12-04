@@ -17,7 +17,7 @@
 
 项目当前的边界：
 
-- [`packaging/distribute.py`](../../packaging/distribute.py) 打包 macOS arm64 的 `.app` 和 DMG，同时打入 `octarium`、`octarium-daemon`、`octarium-supervisor`；正式发布只提供签名、公证的 DMG，并由 [`macos-formal-release.yml`](../../.github/workflows/macos-formal-release.yml) 创建 draft release。没有面向已安装客户端的 feed。
+- [`packaging/distribute.py`](../../packaging/distribute.py) 打包 macOS arm64 的 `.app` 和 DMG，同时打入 `octarium`、`octarium-daemon`、`octarium-supervisor`。[`release.yml`](../../.github/workflows/release.yml) 接收 Stable 和 Nightly tag，随各自的 Release 发布签名、公证的 DMG、Linux App 安装包、独立 daemon 归档和 OTA 签名清单。
 - [iOS 入口](../../apps/octarium-client/ios/main.rs) 是 Rust/UIKit；现有[打包流程](../../packaging/ios_sim_package.py)只产出模拟器 `.app`，没有真实设备发布流程，`CFBundleVersion` 暂为 `1`。模拟器不当作可升级的正式渠道。
 - Linux 有遗留的打包路径，但当前客户端不支持运行；未发现 Windows 或 Android 产品发布链。NSH 支持的平台不等于 Octarium 承诺的平台。
 

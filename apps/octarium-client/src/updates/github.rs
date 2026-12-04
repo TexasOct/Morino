@@ -40,14 +40,16 @@ pub(super) fn publisher() -> Option<super::publisher::Publisher> {
 }
 
 #[cfg(not(feature = "ota-preview"))]
-const NIGHTLY_BUILD: Option<&str> = option_env!("OCTARIUM_OTA_NIGHTLY_BUILD");
+fn nightly_build_marker() -> Option<&'static str> {
+    option_env!("OCTARIUM_OTA_NIGHTLY_BUILD").filter(|value| !value.is_empty())
+}
 
 #[cfg(not(feature = "ota-preview"))]
 pub(super) fn credential_service() -> Option<String> {
     if option_env!("OCTARIUM_OTA_PRIVATE_GITHUB") != Some("1") {
         return None;
     }
-    let channel = if NIGHTLY_BUILD.is_some() {
+    let channel = if installed_nightly() {
         "nightly"
     } else {
         "stable"
@@ -57,14 +59,19 @@ pub(super) fn credential_service() -> Option<String> {
 
 #[cfg(not(feature = "ota-preview"))]
 fn private_token(service: &str) -> Result<std::borrow::Cow<'static, str>, CheckError> {
-    match option_env!("OCTARIUM_NIGHTLY_READ_TOKEN").filter(|_| NIGHTLY_BUILD.is_some()) {
+    match option_env!("OCTARIUM_NIGHTLY_READ_TOKEN") {
         Some(token) if private::valid_token(token) => Ok(std::borrow::Cow::Borrowed(token)),
         _ => private::keychain_token(service).map(std::borrow::Cow::Owned),
     }
 }
 
 #[cfg(not(feature = "ota-preview"))]
-pub(super) fn config() -> Option<Config> {
+pub(super) fn installed_nightly() -> bool {
+    nightly_build_marker().is_some()
+}
+
+#[cfg(not(feature = "ota-preview"))]
+pub(super) fn config(nightly: bool) -> Option<Config> {
     use objc2_foundation::NSProcessInfo;
 
     let app_id = APP_ID.filter(|id| !id.is_empty())?;
@@ -79,10 +86,16 @@ pub(super) fn config() -> Option<Config> {
     let os = NSProcessInfo::processInfo().operatingSystemVersion();
     let service = credential_service();
     let private_feed = service.is_some();
-    let nightly_build = match NIGHTLY_BUILD {
-        Some(value) if private_feed => Some(value.parse::<u64>().ok().filter(|build| *build > 0)?),
-        Some(_) => return None,
-        None => None,
+    let nightly_build = if nightly {
+        if !private_feed {
+            return None;
+        }
+        Some(match nightly_build_marker() {
+            Some(value) => value.parse::<u64>().ok().filter(|build| *build > 0)?,
+            None => 0,
+        })
+    } else {
+        None
     };
     let pointer_tag = if nightly_build.is_some() {
         NIGHTLY_POINTER_TAG
@@ -93,6 +106,9 @@ pub(super) fn config() -> Option<Config> {
         source: Box::new(move || {
             if let Some(service) = &service {
                 let token = private_token(service)?;
+                if let Some(feed) = private::package_feed(nightly, &token, request)? {
+                    return Ok(feed);
+                }
                 fetch(pointer_tag, |tag, name, limit| {
                     private::asset_bytes(tag, name, limit, &token, request)
                 })
@@ -428,6 +444,63 @@ fn request(url: &str, limit: usize, auth: Option<(&str, &str)>) -> Result<Respon
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn stable_reads_the_latest_stable_manifest_without_listing_nightlies() {
+        let mut requests = Vec::new();
+        private::package_feed(false, "fixture", |url, _, _| {
+            requests.push(url.to_owned());
+            let body: &[u8] = match requests.len() {
+                1 => br#"{"tag_name":"v1.2.3","draft":false,"prerelease":false,"assets":[{"name":"latest.json","id":17},{"name":"latest.json.sig","id":18}]}"#,
+                _ => b"metadata",
+            };
+            Ok(("200", String::new(), body.to_vec()))
+        })
+        .unwrap()
+        .expect("published stable feed");
+        assert_eq!(
+            requests,
+            [
+                "https://api.github.com/repos/TexasOct/Octarium/releases/latest",
+                "https://api.github.com/repos/TexasOct/Octarium/releases/assets/17",
+                "https://api.github.com/repos/TexasOct/Octarium/releases/assets/18",
+            ]
+        );
+    }
+
+    #[test]
+    fn nightly_reads_the_manifest_pair_from_the_newest_package_prerelease() {
+        let mut urls = Vec::new();
+        let feed = private::package_feed(true, "fixture", |url, _, auth| {
+            urls.push(url.to_owned());
+            assert!(auth.is_some());
+            let body: &[u8] = match urls.len() {
+                1 => br#"[
+                    {"tag_name":"nightly-202612041930-0200169523b6","draft":true,"prerelease":true,"assets":[]},
+                    {"tag_name":"nightly-202612041929-0200169523b6","draft":false,"prerelease":true,"assets":[]},
+                    {"tag_name":"nightly-202612041918-0200169523b6","draft":false,"prerelease":true,"assets":[{"name":"latest.json","id":1},{"name":"latest.json.sig","id":2}]},
+                    {"tag_name":"nightly-202612041920-0200169523b6","draft":false,"prerelease":true,"assets":[{"name":"latest.json","id":11},{"name":"latest.json.sig","id":12}]}
+                ]"#,
+                2 => b"manifest bytes",
+                3 => b"signature bytes",
+                _ => panic!("unexpected request"),
+            };
+            Ok(("200", String::new(), body.to_vec()))
+        })
+        .unwrap()
+        .expect("published package feed");
+        assert_eq!(
+            urls,
+            [
+                "https://api.github.com/repos/TexasOct/Octarium/releases?per_page=30",
+                "https://api.github.com/repos/TexasOct/Octarium/releases/assets/11",
+                "https://api.github.com/repos/TexasOct/Octarium/releases/assets/12",
+            ]
+        );
+        assert_eq!(feed.raw, b"manifest bytes");
+        assert_eq!(feed.signature, b"signature bytes");
+        assert_eq!(feed.expected_sequence, None);
+    }
 
     #[test]
     fn pointer_selects_both_assets_in_the_same_release() {

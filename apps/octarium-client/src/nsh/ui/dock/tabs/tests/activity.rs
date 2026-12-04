@@ -227,6 +227,11 @@ fn production_tab_keeps_equal_status_brand_and_title_gaps() {
         if group.frame.size.width.0 > dimension::ICON + 0.5 {
             // The light belongs to the brand mark; the title keeps the tab's
             // content rhythm, so the two gaps are deliberately different.
+            let leading_inset = group.page.x.0 - core.measure(tab).unwrap().page.x.0;
+            assert!(
+                (leading_inset - dimension::TAB_INSET_X).abs() <= 0.5,
+                "tab contents start at {leading_inset}pt"
+            );
             let light_to_brand = brand.page.x.0 - group.page.x.0 - dimension::STATUS_DOT;
             let brand_to_title = title.page.x.0 - brand.page.x.0 - brand.frame.size.width.0;
             assert!(

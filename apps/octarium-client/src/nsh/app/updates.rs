@@ -44,6 +44,7 @@ fn view(updates: &Updates, snapshot: Snapshot) -> UpdateView {
     let enabled = !matches!(&snapshot.status, Status::Disabled);
     let mut model = UpdateView {
         automatic: snapshot.automatic,
+        nightly_channel: snapshot.nightly_channel,
         last_success: snapshot
             .last_success
             .map(|last| last.format("%Y-%m-%d %H:%M").to_string()),
@@ -56,6 +57,12 @@ fn view(updates: &Updates, snapshot: Snapshot) -> UpdateView {
         }));
         let automatic = updates.clone();
         model.set_automatic = Some(Rc::new(move |enabled| automatic.set_automatic(enabled)));
+        if snapshot.nightly_channel.is_some() {
+            let service = updates.clone();
+            model.set_nightly_channel = Some(Rc::new(move |nightly| {
+                service.set_nightly_channel(nightly);
+            }));
+        }
     }
     model.status = match snapshot.status {
         Status::Disabled => UpdateStatus::Disabled,

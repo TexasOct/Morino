@@ -1,0 +1,144 @@
+"""Publish the verified packages and OTA metadata together from a tagged build."""
+
+import base64
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+
+import macos_release
+from macos_nightly import (
+    CONTEXT, PUBLIC_DER_PREFIX, REPO, draft_asset_id, gh, newest_package,
+    openssl, require, run, sha, signed_keys, verify_draft, verify_manifest,
+)
+
+DAEMON_TARGETS = ("linux-amd64", "linux-arm64", "macos-amd64", "macos-arm64")
+
+
+def checksums(directory):
+    return {name.removeprefix("./"): digest for digest, name in
+            (line.split(maxsplit=1) for line in (directory / "SHA256SUMS").read_text().splitlines())}
+
+
+def collect(output, version, identity, commit):
+    macos_release.candidate()
+    mac = Path("release-candidate")
+    linux = Path("release-artifacts/linux-app")
+    mac_provenance = json.loads((mac / "build-provenance.json").read_text())
+    linux_provenance = json.loads((linux / "build-provenance.json").read_text())
+    require(linux_provenance["source_commit"] == commit and not linux_provenance["source_dirty"]
+            and linux_provenance["target"] == "linux-x64", "Linux App provenance mismatch")
+    dmgs = list(mac_provenance["artifacts"])
+    require(len(dmgs) == 1, "Expected exactly one macOS App DMG")
+    image, = dmgs
+    packages = []
+
+    def stage(directory, name):
+        source = directory / name
+        expected = checksums(directory).get(name)
+        require(expected is not None and sha(source) == expected, f"Checksum mismatch for {name}")
+        target = output / name.replace(f"-{version}-", f"-{identity}-", 1)
+        require(not target.exists(), f"Duplicate release asset {target.name}")
+        shutil.copyfile(source, target)
+        packages.append((target, expected))
+        return target
+
+    dmg = stage(mac, image)
+    for extension in ("deb", "AppImage"):
+        stage(linux, f"Octarium-{version}-linux-x86_64.{extension}")
+    for target in DAEMON_TARGETS:
+        stage(Path(f"release-artifacts/daemon-host-{target}"),
+              f"octarium-daemon-{version}-{target}.tar.gz")
+    sums = output / "SHA256SUMS"
+    sums.write_text("".join(f"{digest}  {path.name}\n" for path, digest in packages))
+    evidence = []
+    for label, directory in (("darwin-arm64", mac), ("linux-x64", linux)):
+        dest = output / f"build-provenance-{label}.json"
+        shutil.copyfile(directory / "build-provenance.json", dest)
+        evidence.append(dest)
+    for name in ("notary-submit.json", "notary-log.json", "Octarium.app-SHA256SUMS"):
+        evidence.append(Path(shutil.copyfile(mac / name, output / name)))
+    return dmg, mac_provenance, [path for path, _ in packages] + [sums, *evidence]
+
+
+def signer(root):
+    key = root / "key.pem"
+    with open(key, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as stream:
+        stream.write(os.environ.pop("OCTARIUM_NIGHTLY_MANIFEST_KEY").encode())
+    public = run(openssl(), "pkey", "-in", key, "-pubout", "-outform", "DER")
+    require(any(public == PUBLIC_DER_PREFIX + pin for pin in signed_keys()),
+            "Manifest signer does not match a pinned public key")
+    return key
+
+
+def metadata(root, key, tag, image, provenance, version, channel, sequence):
+    asset = draft_asset_id(tag, image.name)
+    extension = {
+        "schema": 1, "channel": f"macos-direct/{channel}", "sequence": sequence,
+        "expires_at": (datetime.now(timezone.utc) + timedelta(days=90)).isoformat(),
+        "manual_url": f"https://github.com/{REPO}/releases/tag/{tag}",
+    }
+    if channel == "nightly":
+        extension["build"] = sequence
+    manifest = {
+        "id": provenance["bundle_id"], "version": version, "octarium": extension,
+        "platforms": {"macos-aarch64": {
+            "url": f"https://api.github.com/repos/{REPO}/releases/assets/{asset}",
+            "size": image.stat().st_size, "sha256": sha(image),
+        }},
+    }
+    raw = json.dumps(manifest, indent=2).encode() + b"\n"
+    latest = root / "latest.json"
+    signature = root / "latest.json.sig"
+    framed = root / "framed"
+    latest.write_bytes(raw)
+    framed.write_bytes(CONTEXT + raw)
+    signature.write_bytes(base64.b64encode(run(openssl(), "pkeyutl", "-sign", "-inkey", key,
+                                              "-rawin", "-in", framed)) + b"\n")
+    verify_manifest(root, raw, signature.read_bytes())
+    return latest, signature
+
+
+def publish():
+    tag = os.environ["RELEASE_TAG"]
+    version = os.environ["RELEASE_VERSION"]
+    commit = os.environ["RELEASE_COMMIT"]
+    channel = os.environ["RELEASE_CHANNEL"]
+    identity = os.environ["RELEASE_IDENTITY"]
+    sequence = int(os.environ["GITHUB_RUN_ID"])
+    nightly = channel == "nightly"
+    require(os.environ["GITHUB_REPOSITORY"] == REPO, "Unexpected publishing repository")
+    if nightly:
+        previous = newest_package()
+        require(previous is None or tag > previous, "Nightly tag must follow the current published tag")
+    else:
+        version_tuple = tuple(map(int, version.split(".")))
+        releases = json.loads(gh("release", "list", "--repo", REPO, "--exclude-drafts",
+                                 "--exclude-pre-releases", "--limit", "100", "--json", "tagName"))
+        for release in releases:
+            previous = release["tagName"].removeprefix("v").split(".")
+            if (release["tagName"].startswith("v") and len(previous) == 3 and
+                    all(part.isascii() and part.isdigit() for part in previous)):
+                require(version_tuple > tuple(map(int, previous)), "Stable tag must increase the published version")
+
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        image, provenance, files = collect(root, version, identity, commit)
+        require(provenance.get("nightly_build") == (sequence if nightly else None), "macOS build channel mismatch")
+        key = signer(root)
+        flags = ["--prerelease"] if nightly else []
+        gh("release", "create", tag, *files, "--repo", REPO, "--verify-tag", "--draft",
+           "--latest=false", *flags, "--title", f"Octarium {identity}",
+           "--notes", f"Octarium {channel} for macOS and Linux. Source: `{commit}`.")
+        verify_draft(tag, files)
+        latest, signature = metadata(root, key, tag, image, provenance, version, channel, sequence)
+        gh("release", "upload", tag, latest, signature, "--repo", REPO)
+        verify_draft(tag, [*files, latest, signature])
+        gh("release", "edit", tag, "--repo", REPO, "--draft=false", *flags,
+           "--latest=false" if nightly else "--latest=true")
+
+
+if __name__ == "__main__":
+    publish()

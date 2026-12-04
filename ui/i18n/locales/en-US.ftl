@@ -75,6 +75,7 @@ settings-updates-action = Update
 settings-updates-idle = No recent update check.
 settings-updates-disabled = Update checks are unavailable.
 settings-updates-automatic = Automatically check for updates
+settings-updates-channel = Update channel
 settings-updates-check = Check for Updates
 settings-updates-checking = Checking for updates…
 settings-updates-current = No newer compatible version is available.

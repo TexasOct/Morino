@@ -361,6 +361,11 @@ impl<M: ComposerModel> Composer<M> {
         self.editor_value
     }
 
+    /// Changes when a user submission is accepted by the session port.
+    pub fn submission_sequence(&self) -> ReadSignal<u64> {
+        self.submission_sequence.read_only()
+    }
+
     pub fn port(&self) -> Option<&Rc<dyn SessionPort>> {
         self.port.as_ref()
     }

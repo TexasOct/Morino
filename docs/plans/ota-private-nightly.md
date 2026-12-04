@@ -20,10 +20,10 @@
 
 ## 发布布局
 
-1. 将 Nightly DMG 上传至私有仓库的 `ota-macos-nightly-<build>` Release。建议用已发布的 prerelease，以便只读客户端通过按 tag 查询发现资产。当前 Nightly 固定一个已确认的客户端宿主。若分别分发 AppKit 与 GPUI，清单须能匹配安装包的宿主。
-2. 清单沿用 `version`、`platforms.macos-aarch64` 和现有 Ed25519 签名域。Nightly 使用 `octarium.build` 存放构建号，并在签名数据中增加构建时间和完整 SHA。平台资产以固定仓库的 Release Asset API URL 标识，签名覆盖该资产 ID 对应的地址、精确字节数及 SHA-256。清单的 `octarium.sequence` 和 `expires_at` 沿用现有字段语义。稳定版和 iOS 按各自既有字段约束解析。
-3. 将清单和 `.sig` 发布至 `ota-macos-nightly-manifest-<sequence>`，校验只读凭据能读取该对文件和关联 DMG，再更新 `ota-macos-direct-nightly` Release 的 `channel.json`。沿用只从指针选择一个明确序号的方式。首次实现可接受替换指针资产时的短暂读失败，客户端保留上次检查时间并允许重试。发布端用单写者串行更新指针，拒绝晚完成的旧构建覆盖更高的构建。撤回或刷新清单应先生成更高序号，再更新指针。
-4. 已发布的清单和 DMG 按引用保留。需要纠错时通过新序号撤回旧版本，并用更高构建号重新发布。Nightly DMG 须通过 Developer ID 签名、预期 Team ID 和 Gatekeeper 检查。
+1. `vMAJOR.MINOR.PATCH` 发布 Stable，且必须匹配 Cargo 版本。`nightly-YYYYMMDDHHMM-<12 位 SHA>` 发布 Nightly prerelease，时间使用 UTC，SHA 必须匹配 tag 指向的提交。两个渠道使用相同的 App 和独立 daemon 打包任务。
+2. 发布任务先上传安装包到草稿，获取 DMG 的资产 ID。使用既有 Ed25519 签名格式签署 `latest.json`，上传清单与 `latest.json.sig`，核对全部资产后公开同一个 Release。Nightly 继续使用 `octarium.build`，两个渠道各自记录 `octarium.sequence` 和 `expires_at`。
+3. Nightly 客户端从仓库 Release 列表选取符合命名规范的最新预发布，并从同一个 Release 按资产 ID 下载签名对。Stable 读取仓库标记的 Latest 正式 Release。「关于」提供与「检查更新」同排的渠道选择，选择保存在客户端本机数据目录，各渠道分别记录已接受的序号。
+4. 已发布的清单和 DMG 按引用保留。Nightly DMG 须通过 Developer ID 签名、预期 Team ID 和 Gatekeeper 检查。
 
 相关实现位于 [现有 OTA 计划](ota-updates.md)、[macOS 包格式](../../packaging/distribute.py) 和 [发布者校验](../../apps/octarium-client/src/updates/publisher.rs)。[GitHub Releases API](https://docs.github.com/en/rest/releases/releases)
 
@@ -50,6 +50,6 @@ GitHub adapter 用 `GET /repos/{owner}/{repo}/releases/tags/{tag}` 解析固定 
 
 私有稳定版使用 `OCTARIUM_OTA_PUBLIC_KEYS`。内部 Nightly 使用 `OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS`，以构建号区分相同基础版本，并单独记录渠道序列。首个签名渠道指针 `ota-macos-direct-nightly` 指向构建 8，已从 GitHub 重新获取并校验签名和 DMG 摘要。发布时先上传并验证 `ota-macos-nightly-{sequence}` 的清单和签名，再推进指针。
 
-现有构建 8 仍从发布页手动安装。准备好 `macos-nightly-release` 环境后，从仓库默认分支运行 [macOS OTA Nightly](../../.github/workflows/macos-nightly-install.yml)，第一次将 `predecessor` 留空，以生成带安装器的签名、公证 AppKit 包。手动安装一次。第二次运行填写第一版的 `nightly-…` 发布 tag，CI 从当前签名清单定位该 DMG，并保留其中的 daemon 和 supervisor。客户端检查并下载后，侧栏提供「安装并重启」及「打开磁盘映像」。
+配置 `macos-nightly-release` 环境的 Apple 签名凭据、清单签名密钥和允许部署的 `v*`、`nightly-*` tag。推送符合约定的 tag 触发 [Publish Octarium](../../.github/workflows/release.yml)。第一次正式 Nightly 生成可手动安装的签名、公证 AppKit 包。此后 CI 从最新的 Nightly 签名清单定位正式 DMG，并在新 App 中保留其中的 daemon 和 supervisor。已安装且仅支持旧渠道入口的构建需要从发布页手动安装一次支持新布局的版本。
 
 工作流复用 [macOS 签名与公证配置](../../packaging/macos-release.md)，并从 `OCTARIUM_NIGHTLY_MANIFEST_KEY` 环境 secret 读取与 `OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS` 匹配的 Ed25519 PEM 私钥。当前分发需先完成两版签名包的实机联调，确认 AppKit 重启、连接原 daemon、恢复已保存窗口，以及安装失败后的旧版恢复。

@@ -6,6 +6,8 @@
 mod flight;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(in crate::nsh) use tests::projected_with_roles;
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
@@ -15,7 +17,7 @@ use octarium_ui_sessions::{
     history_feedback::history_feedback,
     transcript::{
         HistoryLoad, HistoryPaging, HistoryReadStatus, MessageNavigation, ReadingState,
-        TranscriptContext, admitted_source, captured_reading, jump_latest,
+        TranscriptContext, admitted_source, captured_reading, jump_latest, scroll_to_latest,
         transcript_with_handoff_autofill,
     },
 };
@@ -564,6 +566,30 @@ pub(crate) fn conversation_reading(
             if mount_hosts {
                 host.mount();
             }
+            let submission = host.composer.submission_sequence();
+            let last_submission = std::cell::Cell::new(submission.get_untracked());
+            let sending_host = host.id.clone();
+            let send_navigation = message_navigation.clone();
+            effect(move || {
+                let sequence = submission.get();
+                if sequence == last_submission.get() || !reading_active.get() {
+                    return;
+                }
+                if session.with(|session| {
+                    session.as_ref().is_some_and(|row| {
+                        row.key == sending_host.key && row.incarnation == sending_host.incarnation
+                    })
+                }) && let Some(source) = source.get_untracked()
+                {
+                    last_submission.set(sequence);
+                    scroll_to_latest(
+                        source,
+                        reading,
+                        &send_navigation,
+                        history_detached.get_untracked(),
+                    );
+                }
+            });
             let registration = state.clone();
             let observation = state.clone();
             let key = host.id.key.clone();

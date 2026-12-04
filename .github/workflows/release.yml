@@ -1,10 +1,10 @@
-name: Formal macOS DMG (draft only)
+name: Publish Octarium
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', 'nightly-*']
 permissions: {}
 concurrency:
-  group: macos-formal-${{ github.ref }}
+  group: octarium-release-${{ startsWith(github.ref_name, 'nightly-') && 'nightly' || 'stable' }}
   cancel-in-progress: false
 jobs:
   validate:
@@ -14,6 +14,8 @@ jobs:
     outputs:
       commit: ${{ steps.source.outputs.commit }}
       version: ${{ steps.source.outputs.version }}
+      channel: ${{ steps.source.outputs.channel }}
+      identity: ${{ steps.source.outputs.identity }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -26,19 +28,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BRANCH: ${{ github.event.repository.default_branch }}
         run: python3 .github/workflows/macos_release.py source
+  daemon:
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/daemon-artifacts.yml
+  linux:
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop-artifacts.yml
+    with:
+      linux_only: true
   sign:
     needs: validate
     runs-on: macos-15
     timeout-minutes: 90
-    environment: macos-release
+    environment: macos-nightly-release
     permissions:
       contents: read
     env:
       OCTARIUM_SIGN_IDENTITY: ${{ vars.OCTARIUM_SIGN_IDENTITY }}
       OCTARIUM_EXPECTED_TEAM_ID: ${{ vars.OCTARIUM_EXPECTED_TEAM_ID }}
       OCTARIUM_BUNDLE_ID: ${{ vars.OCTARIUM_BUNDLE_ID }}
-      OCTARIUM_OTA_PUBLIC_KEYS: ${{ vars.OCTARIUM_OTA_PUBLIC_KEYS }}
+      OCTARIUM_OTA_PUBLIC_KEYS: ${{ vars.OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS }}
       OCTARIUM_OTA_PRIVATE_GITHUB: ${{ github.event.repository.private && '1' || '0' }}
+      OCTARIUM_OTA_NIGHTLY_BUILD: ${{ needs.validate.outputs.channel == 'nightly' && github.run_id || '' }}
+      OCTARIUM_OTA_NIGHTLY_IDENTITY: ${{ needs.validate.outputs.channel == 'nightly' && needs.validate.outputs.identity || '' }}
       OCTARIUM_NOTARY_PROFILE: octarium-ci-notary
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -77,7 +93,18 @@ jobs:
           OCTARIUM_NOTARY_ISSUER_ID: ${{ secrets.OCTARIUM_NOTARY_ISSUER_ID }}
         run: python3 .github/workflows/macos_release.py credentials
       - name: Formal signed and notarized DMG (no fallback)
-        run: python3 packaging/distribute.py --formal-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_CHANNEL: ${{ needs.validate.outputs.channel }}
+          OCTARIUM_NIGHTLY_READ_TOKEN: ${{ github.event.repository.private && secrets.OCTARIUM_NIGHTLY_READ_TOKEN || '' }}
+        run: |
+          if [ "$RELEASE_CHANNEL" = nightly ]; then
+            export OCTARIUM_OTA_PREDECESSOR
+            OCTARIUM_OTA_PREDECESSOR=$(python3 .github/workflows/macos_nightly.py select)
+            python3 .github/workflows/macos_nightly.py build
+          else
+            python3 packaging/distribute.py --formal-release
+          fi
       - name: Remove owned credential material and restore keychain search list
         if: always()
         run: python3 .github/workflows/macos_release.py cleanup
@@ -103,11 +130,11 @@ jobs:
           path: |
             target/distribution/octarium-only/darwin-arm64/notary-*.json
             target/distribution/octarium-only/darwin-arm64/notary-log-error.txt
-  draft:
-    needs: [validate, sign]
+  publish:
+    needs: [validate, sign, daemon, linux]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    environment: macos-release-draft
+    timeout-minutes: 30
+    environment: macos-nightly-release
     permissions:
       contents: write
     steps:
@@ -125,14 +152,22 @@ jobs:
         with:
           name: Octarium-formal-macos-arm64-${{ needs.validate.outputs.commit }}
           path: release-candidate
-      - name: Check candidate hashes and provenance
-        env:
-          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
-          RELEASE_COMMIT: ${{ needs.validate.outputs.commit }}
-        run: python3 .github/workflows/macos_release.py candidate
-      - name: Create draft only; existing release fails without mutation
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: daemon-host-*
+          path: release-artifacts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: Octarium-internal-linux-x64
+          path: release-artifacts/linux-app
+      - name: Verify, sign and publish the complete Release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          gh release create "$RELEASE_TAG" release-candidate/* --verify-tag --draft --latest=false --title "Octarium $RELEASE_TAG — macOS arm64 candidate" --notes-file release-notes.md
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.validate.outputs.commit }}
+          RELEASE_CHANNEL: ${{ needs.validate.outputs.channel }}
+          RELEASE_IDENTITY: ${{ needs.validate.outputs.identity }}
+          OCTARIUM_OTA_PUBLIC_KEYS: ${{ vars.OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS }}
+          OCTARIUM_NIGHTLY_MANIFEST_KEY: ${{ secrets.OCTARIUM_NIGHTLY_MANIFEST_KEY }}
+        run: python3 .github/workflows/publish_release.py

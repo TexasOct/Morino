@@ -41,6 +41,41 @@ fn signed(ios: bool, change: impl FnOnce(&mut Value)) -> (Policy, Feed) {
 }
 
 #[test]
+fn update_channel_switch_persists_and_uses_the_selected_feed() {
+    let root = tempfile::tempdir().unwrap();
+    let preference = root.path().join("updates/channel-v1");
+    let open = || {
+        let config = |channel| Config {
+            source: Box::new(move || Err(channel)),
+            policy: fixture::policy(false),
+            directory: root.path().to_owned(),
+            now: Box::new(now),
+            transfer: None,
+            verify_publisher: None,
+        };
+        Updates::with_channels(
+            config(CheckError::Offline),
+            config(CheckError::Signature),
+            preference.clone(),
+            false,
+        )
+    };
+    let updates = open();
+    updates.set_automatic(false);
+    assert_eq!(updates.snapshot().nightly_channel, Some(false));
+    assert!(matches!(updates.fetch(), Err(CheckError::Offline)));
+    assert!(updates.set_nightly_channel(true));
+    assert_eq!(updates.snapshot().nightly_channel, Some(true));
+    assert!(matches!(updates.fetch(), Err(CheckError::Signature)));
+    drop(updates);
+    let reopened = open();
+    reopened.set_automatic(false);
+    assert_eq!(reopened.snapshot().nightly_channel, Some(true));
+    assert!(reopened.set_nightly_channel(false));
+    assert_eq!(open().snapshot().nightly_channel, Some(false));
+}
+
+#[test]
 fn same_version_nightly_requires_a_higher_build_and_the_nightly_channel() {
     for (version, build, channel, offered) in [
         ("0.1.0", 9, "macos-direct/nightly", true),

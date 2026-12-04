@@ -55,7 +55,9 @@ fn installed_bundle() -> io::Result<PathBuf> {
 
 impl Updates {
     pub(crate) fn can_install(&self) -> bool {
-        self.0.config.is_some() && github::publisher().is_some() && installed_bundle().is_ok()
+        self.active_config().is_some()
+            && github::publisher().is_some()
+            && installed_bundle().is_ok()
     }
 
     pub(crate) fn can_cancel_install(&self, id: ReleaseId) -> bool {
@@ -79,16 +81,14 @@ impl Updates {
         id: ReleaseId,
         socket: PathBuf,
     ) -> io::Result<Installation> {
-        let config = self
-            .0
-            .config
-            .as_ref()
-            .ok_or_else(|| io::Error::other("updates unavailable"))?;
         let installed = installed_bundle()?;
         let publisher = github::publisher().ok_or_else(|| io::Error::other("missing publisher"))?;
         let cancel = Arc::new(AtomicBool::new(false));
         let (candidate, prepared) = {
             let mut admission = self.0.admission.lock().unwrap();
+            let config = self
+                .active_config()
+                .ok_or_else(|| io::Error::other("updates unavailable"))?;
             let candidate = match &self.0.snapshot.borrow().status {
                 Status::Ready(c) if c.id == id && c.expires_at > (config.now)() => c.clone(),
                 _ => return Err(io::Error::other("update is no longer ready")),

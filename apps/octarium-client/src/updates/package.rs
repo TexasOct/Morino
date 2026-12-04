@@ -93,24 +93,22 @@ enum OpenResult {
 
 impl Updates {
     pub(crate) fn can_download(&self, candidate: &Candidate) -> bool {
-        self.0
-            .config
-            .as_ref()
+        self.active_config()
             .is_some_and(|config| config.transfer.is_some())
-            && candidate
-                .artifact
-                .as_ref()
-                .is_some_and(|asset| asset.size <= MAX_DMG_BYTES)
+            && downloadable_size(candidate)
     }
 
     pub(crate) fn download_dmg(&self, id: ReleaseId) -> bool {
-        let Some(config) = &self.0.config else {
+        let mut admission = self.0.admission.lock().unwrap();
+        let Some(config) = self.active_config() else {
             return false;
         };
-        let mut admission = self.0.admission.lock().unwrap();
         let candidate = match &self.0.snapshot.borrow().status {
             Status::Available(c) | Status::DownloadFailed(c)
-                if c.id == id && c.expires_at > (config.now)() && self.can_download(c) =>
+                if c.id == id
+                    && c.expires_at > (config.now)()
+                    && config.transfer.is_some()
+                    && downloadable_size(c) =>
             {
                 c.clone()
             }
@@ -128,7 +126,7 @@ impl Updates {
             let worker_cancel = cancel.clone();
             let version = candidate.version.clone();
             let result = async_runtime::spawn_blocking(move || {
-                let config = worker.0.config.as_ref().unwrap();
+                let config = worker.active_config().unwrap();
                 let prepared = Prepared::download(
                     &config.directory,
                     &artifact,
@@ -168,10 +166,10 @@ impl Updates {
     }
 
     pub(crate) fn open_dmg(&self, id: ReleaseId) -> bool {
-        let Some(config) = &self.0.config else {
+        let mut admission = self.0.admission.lock().unwrap();
+        let Some(config) = self.active_config() else {
             return false;
         };
-        let mut admission = self.0.admission.lock().unwrap();
         let candidate = match &self.0.snapshot.borrow().status {
             Status::Ready(c) if c.id == id && c.expires_at > (config.now)() => c.clone(),
             _ => return false,
@@ -230,4 +228,11 @@ impl Updates {
         });
         true
     }
+}
+
+fn downloadable_size(candidate: &Candidate) -> bool {
+    candidate
+        .artifact
+        .as_ref()
+        .is_some_and(|asset| asset.size <= MAX_DMG_BYTES)
 }

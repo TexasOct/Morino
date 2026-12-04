@@ -144,6 +144,7 @@ pub(crate) struct Snapshot {
     pub status: Status,
     pub automatic: bool,
     pub last_success: Option<DateTime<Utc>>,
+    pub nightly_channel: Option<bool>,
 }
 
 struct Feed {
@@ -172,6 +173,8 @@ struct Admission {
 
 struct Inner {
     config: Option<Config>,
+    nightly: Option<Config>,
+    channel_file: Option<PathBuf>,
     snapshot: watch::Sender<Snapshot>,
     admission: Mutex<Admission>,
 }
@@ -194,7 +197,19 @@ impl Updates {
             target_os = "macos",
             target_arch = "aarch64"
         ))]
-        return Self::new(github::config());
+        {
+            let stable = github::config(false);
+            let nightly = github::config(true);
+            return match (stable, nightly) {
+                (Some(stable), Some(nightly)) => Self::with_channels(
+                    stable,
+                    nightly,
+                    crate::preferences::client_directory().join("updates/channel-v1"),
+                    github::installed_nightly(),
+                ),
+                (stable, nightly) => Self::new(stable.or(nightly)),
+            };
+        }
         #[cfg(not(any(
             all(target_os = "macos", target_arch = "aarch64"),
             all(feature = "ota-preview", target_os = "ios", target_abi = "sim")
@@ -203,6 +218,32 @@ impl Updates {
     }
 
     fn new(config: Option<Config>) -> Self {
+        Self::new_inner(config, None, None, None)
+    }
+
+    #[cfg(any(
+        test,
+        all(
+            not(feature = "ota-preview"),
+            target_os = "macos",
+            target_arch = "aarch64"
+        )
+    ))]
+    fn with_channels(stable: Config, nightly: Config, file: PathBuf, default: bool) -> Self {
+        let selected = match std::fs::read(&file).as_deref() {
+            Ok(b"stable\n") => false,
+            Ok(b"nightly\n") => true,
+            _ => default,
+        };
+        Self::new_inner(Some(stable), Some(nightly), Some(file), Some(selected))
+    }
+
+    fn new_inner(
+        config: Option<Config>,
+        nightly: Option<Config>,
+        channel_file: Option<PathBuf>,
+        nightly_channel: Option<bool>,
+    ) -> Self {
         let enabled = config.is_some();
         let (snapshot, _) = watch::channel(Snapshot {
             status: if enabled {
@@ -212,9 +253,12 @@ impl Updates {
             },
             automatic: enabled,
             last_success: None,
+            nightly_channel,
         });
         Self(Arc::new(Inner {
             config,
+            nightly,
+            channel_file,
             snapshot,
             admission: Mutex::default(),
         }))
@@ -243,8 +287,49 @@ impl Updates {
         self.0.snapshot.subscribe()
     }
 
+    fn active_config(&self) -> Option<&Config> {
+        if self.0.snapshot.borrow().nightly_channel == Some(true) {
+            self.0.nightly.as_ref()
+        } else {
+            self.0.config.as_ref()
+        }
+    }
+
+    pub(crate) fn set_nightly_channel(&self, nightly: bool) -> bool {
+        let Some(file) = &self.0.channel_file else {
+            return false;
+        };
+        {
+            let mut admission = self.0.admission.lock().unwrap();
+            let snapshot = self.0.snapshot.borrow();
+            if snapshot.nightly_channel == Some(nightly)
+                || matches!(
+                    snapshot.status,
+                    Status::Checking | Status::Downloading(_) | Status::Opening(_)
+                )
+            {
+                return false;
+            }
+            drop(snapshot);
+            if store::save_channel(file, nightly).is_err() {
+                self.0
+                    .snapshot
+                    .send_modify(|s| s.status = Status::Error(CheckError::Storage));
+                return false;
+            }
+            *admission = Admission::default();
+            self.0.snapshot.send_modify(|s| {
+                s.nightly_channel = Some(nightly);
+                s.last_success = None;
+                s.status = Status::Idle;
+            });
+        }
+        self.check_if_due();
+        true
+    }
+
     pub(crate) fn set_automatic(&self, enabled: bool) {
-        if self.0.config.is_some() {
+        if self.active_config().is_some() {
             self.0.snapshot.send_if_modified(|snapshot| {
                 let changed = snapshot.automatic != enabled;
                 snapshot.automatic = enabled;
@@ -261,17 +346,17 @@ impl Updates {
     }
 
     fn check(&self, manual: bool) -> bool {
-        if self.0.config.is_none() {
-            return false;
-        }
         let mut admission = self.0.admission.lock().unwrap();
+        let Some(config) = self.active_config() else {
+            return false;
+        };
         let snapshot = self.0.snapshot.borrow();
         if matches!(
             snapshot.status,
             Status::Checking | Status::Downloading(_) | Status::Opening(_)
         ) || (!manual
             && (!snapshot.automatic
-                || matches!(&snapshot.status, Status::Ready(c) if c.expires_at > (self.0.config.as_ref().unwrap().now)())
+                || matches!(&snapshot.status, Status::Ready(c) if c.expires_at > (config.now)())
                 || admission
                     .last_attempt
                     .is_some_and(|last| last.elapsed() < AUTO_INTERVAL)))
@@ -294,7 +379,7 @@ impl Updates {
     }
 
     fn fetch(&self) -> Result<(Option<Candidate>, DateTime<Utc>), CheckError> {
-        let config = self.0.config.as_ref().unwrap();
+        let config = self.active_config().unwrap();
         let feed = (config.source)()?;
         let now = (config.now)();
         let verified = config.policy.verify(&feed.raw, &feed.signature, now)?;
@@ -332,7 +417,7 @@ impl Updates {
     }
 
     pub(crate) fn perform_primary_action(&self, id: ReleaseId, open: impl FnOnce(Url)) -> bool {
-        let Some(config) = self.0.config.as_ref() else {
+        let Some(config) = self.active_config() else {
             return false;
         };
         let url = match &self.0.snapshot.borrow().status {

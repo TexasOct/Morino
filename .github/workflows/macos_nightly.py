@@ -1,7 +1,6 @@
 """Build and publish private, client-only macOS Nightlies from CI."""
 
 import base64
-from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -10,7 +9,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import tomllib
 
 
 REPO = "TexasOct/Octarium"
@@ -18,6 +16,7 @@ POINTER = "ota-macos-direct-nightly"
 STAGE = Path("target/distribution/octarium-only/darwin-arm64")
 CONTEXT = b"nsh-updater-manifest\0"
 PUBLIC_DER_PREFIX = bytes.fromhex("302a300506032b6570032100")
+NIGHTLY_TAG = re.compile(r"nightly-([0-9]{12})-([0-9a-f]{12})(?:-([1-9][0-9]*))?")
 
 
 def run(*args):
@@ -56,6 +55,8 @@ def signed_keys():
 
 
 def openssl():
+    if sys.platform != "darwin":
+        return "openssl"
     return Path(run("brew", "--prefix", "openssl@3").decode().strip()) / "bin/openssl"
 
 
@@ -74,17 +75,40 @@ def verify_manifest(root, raw, signature):
     raise SystemExit("Nightly manifest signature is not pinned in installer builds")
 
 
-def predecessor(root):
-    sequence = json.loads(download(POINTER, "channel.json", root).read_bytes())["sequence"]
+def newest_package():
+    releases = []
+    for release in api("releases?per_page=30"):
+        match = NIGHTLY_TAG.fullmatch(release["tag_name"])
+        if release["draft"] or not release["prerelease"] or not match:
+            continue
+        if any(asset["name"] in ("latest.json", "latest.json.sig") for asset in release["assets"]):
+            stamp, commit, build = match.groups()
+            releases.append(((stamp, int(build or "0"), commit), release["tag_name"]))
+    return max(releases)[1] if releases else None
+
+def require_earlier(sequence):
     require(type(sequence) is int and 0 < sequence < int(os.environ["OCTARIUM_OTA_NIGHTLY_BUILD"]),
             "The current Nightly must precede this CI run")
-    tag = f"ota-macos-nightly-{sequence}"
+
+def predecessor(root):
+    package_tag = newest_package()
+    if package_tag:
+        sequence = None
+        tag = package_tag
+    else:
+        sequence = json.loads(download(POINTER, "channel.json", root).read_bytes())["sequence"]
+        require_earlier(sequence)
+        tag = f"ota-macos-nightly-{sequence}"
     raw = download(tag, "latest.json", root).read_bytes()
     detached = download(tag, "latest.json.sig", root).read_bytes()
     manifest = verify_manifest(root, raw, detached)
     meta = manifest["octarium"]
-    require(meta["sequence"] == sequence and meta["channel"] == "macos-direct/nightly",
-            "The signed manifest does not match the Nightly pointer")
+    require_earlier(meta["sequence"])
+    require(meta["channel"] == "macos-direct/nightly", "The signed manifest has the wrong channel")
+    if package_tag:
+        require(previous_tag(manifest) == package_tag, "The signed manifest identifies a different release")
+    else:
+        require(meta["sequence"] == sequence, "The signed manifest does not match the Nightly pointer")
     require(not meta.get("withdrawn", False), "The current Nightly has been withdrawn")
     return manifest
 
@@ -120,21 +144,16 @@ def is_internal_build(manifest):
     return re.fullmatch(r"Octarium-[A-Za-z0-9.+-]+-macos-arm64-appkit-unsigned\.dmg", name) is not None
 
 
-def preflight():
-    require(os.environ["GITHUB_REPOSITORY"] == REPO, "Unexpected publishing repository")
-    require(json.loads(gh("api", f"repos/{REPO}"))["private"], "Nightly repository must be private")
-    for name in ("OCTARIUM_SIGN_IDENTITY", "OCTARIUM_EXPECTED_TEAM_ID", "OCTARIUM_BUNDLE_ID"):
-        require(bool(os.environ.get(name)), f"Configure {name} in the macos-nightly-release environment")
-    signed_keys()
+def select():
+    if not newest_package() and not any(
+        release["tag_name"] == POINTER and not release["draft"]
+        for release in api("releases?per_page=30")
+    ):
+        return
     with tempfile.TemporaryDirectory() as work:
         manifest = predecessor(Path(work))
-        tag = os.environ["OCTARIUM_OTA_PREDECESSOR"]
-        if tag:
-            require(tag == previous_tag(manifest) and manifest["id"] == os.environ["OCTARIUM_BUNDLE_ID"],
-                    "Use the currently published signed Nightly as predecessor")
-        else:
-            require(is_internal_build(manifest),
-                    "Provide the currently published signed Nightly as predecessor")
+        if not is_internal_build(manifest):
+            print(previous_tag(manifest))
 
 
 def build():
@@ -163,10 +182,7 @@ def build():
             run("hdiutil", "detach", mount)
 
 
-def create_release(tag, title, files):
-    gh("release", "create", tag, *files, "--repo", REPO, "--target", os.environ["GITHUB_SHA"],
-       "--draft", "--prerelease", "--latest=false", "--title", title,
-       "--notes", "Private macOS AppKit Nightly.")
+def verify_draft(tag, files):
     release = json.loads(gh("release", "view", tag, "--repo", REPO, "--json", "isDraft,assets"))
     require(release["isDraft"], "Expected a draft release")
     assets = {asset["name"]: asset for asset in release["assets"]}
@@ -174,69 +190,15 @@ def create_release(tag, title, files):
         item = assets[path.name]
         require(item["size"] == path.stat().st_size and item["digest"] == f"sha256:{sha(path)}",
                 f"Uploaded asset differs from {path.name}")
-    gh("release", "edit", tag, "--repo", REPO, "--draft=false", "--prerelease", "--latest=false")
 
-
-def publish():
-    number = int(os.environ["OCTARIUM_OTA_NIGHTLY_BUILD"])
-    data = json.loads((STAGE / "build-provenance.json").read_bytes())
-    commit = os.environ["GITHUB_SHA"]
-    require(data["source_commit"] == commit and not data["source_dirty"]
-            and data["client_host"] == "appkit" and data["nightly_build"] == number
-            and data["mode"] == "formal-release", "Unexpected build provenance")
-    require(bool(data.get("retained_service_payload")) == bool(os.environ["OCTARIUM_OTA_PREDECESSOR"]),
-            "Missing predecessor verification")
-    version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
-    image = STAGE / f"Octarium-{version}-macos-arm64-appkit-signed.dmg"
-    require(sha(image) == data["artifacts"][image.name], "Package hash differs from the build record")
-    now = datetime.now(timezone.utc)
-    tag = f"nightly-{now:%Y%m%d%H%M}-{commit[:12]}-{number}"
-    with tempfile.TemporaryDirectory() as work:
-        root = Path(work)
-        previous = predecessor(root)
-        tag_input = os.environ["OCTARIUM_OTA_PREDECESSOR"]
-        require((previous_tag(previous) == tag_input) if tag_input else is_internal_build(previous),
-                "The current signed Nightly changed before publication")
-        key = root / "key.pem"
-        with open(key, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as stream:
-            stream.write(os.environ.pop("OCTARIUM_NIGHTLY_MANIFEST_KEY").encode())
-        public = run(openssl(), "pkey", "-in", key, "-pubout", "-outform", "DER")
-        require(any(public == PUBLIC_DER_PREFIX + pin for pin in signed_keys()),
-                "Manifest signer does not match a pinned public key")
-        create_release(tag, f"Octarium Nightly {number}",
-                       [image, STAGE / "SHA256SUMS", STAGE / "build-provenance.json"])
-        assets = api(f"releases/tags/{tag}")["assets"]
-        asset_id = next(asset["id"] for asset in assets if asset["name"] == image.name)
-        manifest = {
-            "id": data["bundle_id"], "version": version,
-            "platforms": {"macos-aarch64": {
-                "size": image.stat().st_size, "sha256": sha(image),
-                "url": f"https://api.github.com/repos/{REPO}/releases/assets/{asset_id}",
-            }},
-            "octarium": {"schema": 1, "channel": "macos-direct/nightly", "build": number,
-                         "sequence": number, "expires_at": (now + timedelta(days=90)).isoformat(),
-                         "manual_url": f"https://github.com/{REPO}/releases/tag/{tag}"},
-        }
-        metadata = root / "new"
-        metadata.mkdir()
-        raw = json.dumps(manifest, indent=2).encode() + b"\n"
-        latest = metadata / "latest.json"
-        latest.write_bytes(raw)
-        framed = metadata / "framed"
-        framed.write_bytes(CONTEXT + raw)
-        sig = metadata / "latest.json.sig"
-        sig.write_bytes(base64.b64encode(run(openssl(), "pkeyutl", "-sign", "-inkey", key,
-                                             "-rawin", "-in", framed)) + b"\n")
-        verify_manifest(metadata, raw, sig.read_bytes())
-        create_release(f"ota-macos-nightly-{number}", f"Octarium OTA metadata {number}", [latest, sig])
-        pointer = metadata / "channel.json"
-        pointer.write_text(json.dumps({"sequence": number}) + "\n")
-        try:
-            gh("release", "upload", POINTER, pointer, "--repo", REPO, "--clobber")
-        except subprocess.CalledProcessError:
-            gh("release", "upload", POINTER, root / "channel.json", "--repo", REPO, "--clobber")
-            raise
+def draft_asset_id(tag, name):
+    drafts = [item for item in api("releases?per_page=30") if item["tag_name"] == tag and item["draft"]]
+    require(len(drafts) == 1, "Expected exactly one draft for the Nightly tag")
+    assets = [asset["id"] for asset in drafts[0]["assets"] if asset["name"] == name]
+    require(len(assets) == 1, "Expected exactly one DMG in the Nightly draft")
+    return assets[0]
 
 
 if __name__ == "__main__":
+    {"select": select, "build": build}[sys.argv[1]]()
     {"preflight": preflight, "build": build, "publish": publish}[sys.argv[1]]()

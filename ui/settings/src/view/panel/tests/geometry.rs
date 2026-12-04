@@ -124,6 +124,8 @@ fn updates_keep_both_actions_on_the_right_across_source_and_download_states() {
             UpdateView {
                 status: UpdateStatus::Current,
                 check: Some(Rc::new(|| {})),
+                nightly_channel: Some(true),
+                set_nightly_channel: Some(Rc::new(|_| {})),
                 ..Default::default()
             },
             "Update",
@@ -148,6 +150,7 @@ fn updates_keep_both_actions_on_the_right_across_source_and_download_states() {
             false,
         ),
     ] {
+        let has_channel = model.nightly_channel.is_some();
         UPDATES.with(|slot| *slot.borrow_mut() = model);
         let mut core = Core::new(
             ApproxTextEngine,
@@ -191,6 +194,17 @@ fn updates_keep_both_actions_on_the_right_across_source_and_download_states() {
         assert!(check.page.x.0 >= 370.0, "{check:?}");
         assert!(check.page.x.0 + check.frame.size.width.0 <= primary.page.x.0);
         assert!((check.page.y.0 - primary.page.y.0).abs() <= 0.1);
+        if has_channel {
+            let channel = core.measure(buttons["Update channel"].0).unwrap();
+            assert!(channel.page.x.0 + channel.frame.size.width.0 <= check.page.x.0);
+            let center = |y: f32, height: f32| y + height / 2.0;
+            assert!(
+                (center(channel.page.y.0, channel.frame.size.height.0)
+                    - center(check.page.y.0, check.frame.size.height.0))
+                .abs()
+                    <= 1.0
+            );
+        }
     }
 }
 

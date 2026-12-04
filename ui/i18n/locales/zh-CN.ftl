@@ -75,6 +75,7 @@ settings-updates-action = 更新
 settings-updates-idle = 尚未检查更新。
 settings-updates-disabled = 暂时无法检查更新。
 settings-updates-automatic = 自动检查更新
+settings-updates-channel = 更新渠道
 settings-updates-check = 检查更新
 settings-updates-checking = 正在检查更新…
 settings-updates-current = 没有更新的兼容版本。

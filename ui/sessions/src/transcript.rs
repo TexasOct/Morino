@@ -533,6 +533,7 @@ fn transcript_inner<Feedback: IntoElement>(
         });
     });
     let saved_navigation = message_navigation.clone();
+    let saved_paging = paging.clone();
     let saved_source = captured.clone();
     let restored = std::rc::Rc::new(std::cell::Cell::new(false));
     let latest_revision = std::rc::Rc::new(std::cell::Cell::new(
@@ -575,6 +576,7 @@ fn transcript_inner<Feedback: IntoElement>(
         let restored = restored.clone();
         let latest_revision = latest_revision.clone();
         let saved_navigation = saved_navigation.clone();
+        let saved_paging = saved_paging.clone();
         let saved_programmatic = saved_programmatic.clone();
         reading_owner.run(|| {
             spawn(async move {
@@ -643,14 +645,9 @@ fn transcript_inner<Feedback: IntoElement>(
                     {
                         (navigation.send)(Navigation::Follow(false));
                     }
-                } else if jump || saved.following {
-                    set_follow(intents, source_id, true);
-                    let _programmatic = ScrollRestoreGuard::enter(saved_programmatic);
-                    list_ref.scroll_to_end(false);
-                    latest_revision.set(saved.latest_revision);
-                    restored.set(true);
-                    let _ = list_ref.measure_scroll_position().await;
-                } else if let Some(anchor) = saved.anchor
+                } else if !jump
+                    && !saved.following
+                    && let Some(anchor) = saved.anchor
                     && let Some(index) =
                         rows.with_untracked(|rows| rows.iter().position(|row| row.id == anchor.row))
                 {
@@ -663,6 +660,35 @@ fn transcript_inner<Feedback: IntoElement>(
                             && navigation.get_untracked() == generation
                     })
                     .await;
+                } else {
+                    let programmatic = ScrollRestoreGuard::enter(saved_programmatic);
+                    latest_revision.set(saved.latest_revision);
+                    restored.set(true);
+                    set_follow(intents, source_id.clone(), true);
+                    if !jump
+                        && !saved.following
+                        && let Some(navigation) = saved_navigation
+                    {
+                        if saved_paging.is_some_and(|paging| paging.detached.get_untracked()) {
+                            navigation
+                                .local_jump
+                                .update(|epoch| *epoch = epoch.wrapping_add(1));
+                            (navigation.send)(Navigation::JumpLatest);
+                            return;
+                        }
+                        (navigation.send)(Navigation::Follow(true));
+                    }
+                    list_ref.scroll_to_end(false);
+                    let _ = list_ref.measure_scroll_position().await;
+                    drop(programmatic);
+                    // Materializing the last rows can change the virtual extent
+                    // while the programmatic scroll guard is active.
+                    if active.get_untracked()
+                        && source.get_untracked().as_ref() == Some(&source_id)
+                        && navigation.get_untracked() == generation
+                    {
+                        list_ref.scroll_to_end(false);
+                    }
                 }
             })
         });
@@ -1581,17 +1607,30 @@ pub fn jump_latest(
         let Some(source) = source.get_untracked() else {
             return;
         };
-        // Advance the local jump epoch before changing follow or
-        // scrolling: the restore and demand fences see the user's
-        // jump immediately, without waiting for the command round-trip.
-        (navigation.local_jump).update(|epoch| *epoch = epoch.wrapping_add(1));
-        set_follow(reading.intents, source, true);
-        if detached.get_untracked() {
-            (navigation.send)(Navigation::JumpLatest);
-        } else {
-            // An already connected transcript can follow without dropping pages.
-            (navigation.send)(Navigation::Follow(true));
-            reading.list_ref.scroll_to_end(false);
-        }
+        scroll_to_latest(source, reading, &navigation, detached.get_untracked());
     })
+}
+
+/// Resume live follow for an explicit reader action, including sending a message.
+pub fn scroll_to_latest(
+    source: ReadingSource,
+    reading: ReadingState,
+    navigation: &MessageNavigation,
+    detached: bool,
+) {
+    // Cancel any in-flight anchor restore or page demand before moving.
+    navigation
+        .generation
+        .update(|epoch| *epoch = epoch.wrapping_add(1));
+    navigation
+        .local_jump
+        .update(|epoch| *epoch = epoch.wrapping_add(1));
+    set_follow(reading.intents, source, true);
+    if detached {
+        (navigation.send)(Navigation::JumpLatest);
+    } else {
+        // An already connected transcript can follow without dropping pages.
+        (navigation.send)(Navigation::Follow(true));
+        reading.list_ref.scroll_to_end(false);
+    }
 }

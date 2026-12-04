@@ -1128,7 +1128,7 @@ pub fn tab() -> nsh_base::ButtonElement {
     nsh_base::button()
         .flex_row()
         .items_center()
-        .justify_center()
+        .justify_start()
         .flex_none()
         .bg(AdaptiveColor::TRANSPARENT)
         .font_weight(weight::REGULAR)

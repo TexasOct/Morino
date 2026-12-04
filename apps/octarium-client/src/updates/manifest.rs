@@ -180,6 +180,8 @@ impl Policy {
                     })
                 } else {
                     manual.as_str() == release_page
+                        || (asset_ids
+                            && manual.as_str() == format!("{release_page}/tag/v{version}"))
                 };
                 if !allowed {
                     return Err(CheckError::Invalid);

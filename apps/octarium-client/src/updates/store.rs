@@ -16,6 +16,16 @@ pub(super) struct Metadata {
     pub id: ReleaseId,
 }
 
+pub(super) fn save_channel(file: &Path, nightly: bool) -> io::Result<()> {
+    let directory = file.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    ensure_private_directory(directory)?;
+    let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+    temp.write_all(if nightly { b"nightly\n" } else { b"stable\n" })?;
+    temp.as_file().sync_all()?;
+    temp.persist(file)?;
+    Ok(())
+}
+
 /// Hold the lock through the read/compare/write so another local process cannot
 /// race an older manifest past the highest accepted sequence.
 pub(super) fn accept(directory: &Path, verified: &Verified) -> Result<(), CheckError> {

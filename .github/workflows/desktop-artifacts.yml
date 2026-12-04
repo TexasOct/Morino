@@ -1,5 +1,10 @@
 name: Internal desktop artifacts
 on:
+  workflow_call:
+    inputs:
+      linux_only:
+        type: boolean
+        default: false
   workflow_dispatch:
   pull_request:
     paths: ['packaging/**', '.github/workflows/desktop-artifacts.yml', 'Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'apps/**', 'crates/**', 'ui/**']
@@ -10,14 +15,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15
-            native: darwin-arm64
-          - runner: ubuntu-24.04
-            native: linux-x64
+        include: ${{ fromJSON(inputs.linux_only && '[{"runner":"ubuntu-24.04","native":"linux-x64"}]' || '[{"runner":"macos-15","native":"darwin-arm64"},{"runner":"ubuntu-24.04","native":"linux-x64"}]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
       - name: Linux build and packaging dependencies
         if: runner.os == 'Linux'
         run: |

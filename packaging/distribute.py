@@ -15,7 +15,10 @@ import tempfile
 import time
 import tomllib
 import urllib.request
+from contextlib import nullcontext
 from pathlib import Path
+
+import chromium
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "target/distribution/octarium-only"
@@ -261,12 +264,14 @@ def service_payload(app, release):
     return payload
 
 
-def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *, client_only_from=None):
+def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *,
+          client_only_from=None, cef_payload=None, cef_helper=None):
     retained = None
     if client_only_from is not None:
         if not release or client_only_from.name != "Octarium.app":
             raise RuntimeError("Client-only packaging requires a formal predecessor Octarium.app")
-        verify_layout(client_only_from)
+        predecessor_cef = (client_only_from / "Contents/Frameworks" / chromium.FRAMEWORK).is_dir()
+        verify_layout(client_only_from, allow_cef=predecessor_cef)
         retained = service_payload(client_only_from, release)
         verify_publisher(client_only_from, release, release["OCTARIUM_BUNDLE_ID"])
         daemon, supervisor = (client_only_from / "Contents/MacOS" / name for name in BINARIES[1:])
@@ -296,7 +301,9 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
             },
             f,
         )
-    verify_layout(app)
+    if cef_payload is not None:
+        chromium.install(app, cef_payload, cef_helper)
+    verify_layout(app, allow_cef=cef_payload is not None)
     identity = (
         release["OCTARIUM_SIGN_IDENTITY"]
         if release
@@ -304,8 +311,14 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
     )
     if identity:
         retained_paths = {c / "MacOS" / name for name in retained or ()}
+        if cef_payload is not None:
+            framework, helpers = chromium.validate(c / "Frameworks")
+            framework_binary = (framework / "Chromium Embedded Framework").resolve()
+            retained_paths.update(bundle / "Contents/MacOS" / bundle.stem for bundle in helpers)
+        else:
+            framework_binary = None
         for p in sorted(c.rglob("*"), key=lambda p: (-len(p.parts), str(p))):
-            if p in retained_paths:
+            if p in retained_paths or (framework_binary is not None and p.resolve() == framework_binary):
                 continue
             if p.is_file() and not p.is_symlink() and "Mach-O" in run("file", "-b", p):
                 args = [
@@ -318,6 +331,8 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
                     identity,
                 ]
                 run(*args, p)
+        if cef_payload is not None:
+            chromium.sign(framework, helpers, identity, run)
         run(
             "codesign",
             "--force",
@@ -341,7 +356,8 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
     shutil.copytree(app, image / app.name, symlinks=True)
     (image / "Applications").symlink_to("/Applications")
     label = "signed" if identity else "unsigned"
-    dmg = stage / f"Octarium-{VERSION}-macos-arm64-{host}-{label}.dmg"
+    variant = "-chromium-preview" if cef_payload is not None else ""
+    dmg = stage / f"Octarium-{VERSION}-macos-arm64-{host}{variant}-{label}.dmg"
     run(
         "hdiutil",
         "create",
@@ -374,7 +390,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
         run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg)
         try:
             contained_app = mount / app.name
-            verify_layout(contained_app)
+            verify_layout(contained_app, allow_cef=cef_payload is not None)
             verify_publisher(contained_app, release, release["OCTARIUM_BUNDLE_ID"])
             if retained is not None and service_payload(contained_app, release) != retained:
                 raise RuntimeError("Final DMG changed the retained service payload")
@@ -485,7 +501,7 @@ def linux(stage, binary, daemon, supervisor):
     return [deb, image]
 
 
-def verify_layout(root):
+def verify_layout(root, *, allow_cef=False):
     root = root.resolve()
     mac_bundle = root.suffix == ".app"
     mac_executables = root / "Contents/MacOS"
@@ -493,11 +509,19 @@ def verify_layout(root):
     native_payload_suffixes = {
         ".a", ".aar", ".apk", ".app", ".dylib", ".framework", ".ipa", ".so", ".xcframework",
     }
+    cef_framework = None
+    cef_helpers = set()
+    if mac_bundle and allow_cef:
+        cef_framework, cef_helpers = chromium.validate(root / "Contents/Frameworks")
     for p in root.rglob("*"):
         if p.name in {"node_modules", "runtime", "auth.json", "sessions"}:
             raise RuntimeError(f"Forbidden payload: {p}")
         if p.is_symlink() and not p.resolve().is_relative_to(root):
             raise RuntimeError(f"Escaping symlink: {p}")
+        if cef_framework is not None and (
+            p.is_relative_to(cef_framework) or any(p.is_relative_to(helper) for helper in cef_helpers)
+        ):
+            continue
         if mac_bundle and p not in mac_binaries and (
             p.parent == mac_executables
             or p.suffix.lower() in native_payload_suffixes
@@ -520,21 +544,28 @@ def verify_layout(root):
     print(f"Octarium-only layout passed: {root}", flush=True)
 
 
-def build_binaries(host, *, client_only=False):
+def build_binaries(host, *, client_only=False, cef_payload=None):
     """Use Cargo artifact paths for selected binaries, including target-dir overrides.
 
     `host` picks the macOS NSH client host: `gpui` (GPUI Fast) or `appkit`.
     """
     names = BINARIES[:1] if client_only else BINARIES
     packages = ("octarium-client", *BINARIES[1:])[:len(names)]
+    features = f"octarium-client/{host}"
+    env = os.environ.copy()
+    if cef_payload is not None:
+        names += (chromium.HELPER_BINARY,)
+        features += ",octarium-client/cef-browser"
+        env["CEF_PATH"] = str(cef_payload)
     messages = run(
         "cargo", "build", "--profile", "dist", "--locked",
-        *(["--no-default-features", "--features", f"octarium-client/{host}"]
+        *(["--no-default-features", "--features", features]
           if platform.system() == "Darwin" else []),
         *(arg for package in packages for arg in ("-p", package)),
         *(arg for name in names for arg in ("--bin", name)),
         "--message-format=json",
         cwd=ROOT,
+        env=env,
     )
     artifacts = {name: [] for name in names}
     for line in messages.splitlines():
@@ -567,6 +598,10 @@ def main():
         help=f"macOS NSH client host to package (default: {DEFAULT_CLIENT_HOST})",
     )
     parser.add_argument(
+        "--cef-archive", type=Path, metavar="CEF_ARCHIVE",
+        help="Include the pinned macOS arm64 CEF archive in the app bundle",
+    )
+    parser.add_argument(
         "--formal-release",
         action="store_true",
         help="Require macOS Developer ID, expected publisher and notarization",
@@ -584,6 +619,10 @@ def main():
         parser.error("--formal-release requires a native macOS arm64 build")
     if args.client_host and platform.system() != "Darwin":
         parser.error("--client-host picks a macOS NSH host")
+    if args.cef_archive and (
+        args.verify or platform.system() != "Darwin" or platform.machine() != "arm64"
+    ):
+        parser.error("--cef-archive requires a native macOS arm64 build")
     release = release_config() if args.formal_release else None
     if args.verify:
         verify_layout(args.verify)
@@ -595,12 +634,19 @@ def main():
     stage = Path(args.output_dir or OUT) / native
     if stage.exists():
         parser.error(f"Output already exists: {stage}; use a fresh --output-dir")
+    payload = chromium.verified_payload(args.cef_archive) if args.cef_archive else nullcontext()
+    with payload as cef_payload:
+        package(args, release, native, host, stage, cef_payload)
+
+
+def package(args, release, native, host, stage, cef_payload):
     stage.mkdir(parents=True, exist_ok=False)
     if args.client_only_from:
-        (binary,) = build_binaries(host, client_only=True)
+        binary, *helpers = build_binaries(host, client_only=True, cef_payload=cef_payload)
         daemon = supervisor = None  # macos() takes both from the verified predecessor.
     else:
-        binary, daemon, supervisor = build_binaries(host)
+        binary, daemon, supervisor, *helpers = build_binaries(host, cef_payload=cef_payload)
+    cef_helper = helpers[0] if helpers else None
     provenance = {
         "source_commit": run("git", "rev-parse", "HEAD", cwd=ROOT),
         "source_dirty": bool(run("git", "status", "--porcelain", cwd=ROOT)),
@@ -612,14 +658,23 @@ def main():
     }
     if native == "darwin-arm64" and (nightly := os.environ.get("OCTARIUM_OTA_NIGHTLY_BUILD")):
         provenance["nightly_build"] = int(nightly)
+    if cef_payload is not None:
+        provenance.update({
+            "payload": "Octarium client with Chromium preview, daemon and local supervisor",
+            "cef_version": chromium.CEF_VERSION,
+            "chromium_version": chromium.CHROMIUM_VERSION,
+            "cef_archive_sha256": chromium.ARCHIVE_SHA256,
+        })
     collect_notices(stage, native)
     artifacts = (
-        macos(stage, binary, daemon, supervisor, release, host, client_only_from=args.client_only_from)
+        macos(stage, binary, daemon, supervisor, release, host,
+              client_only_from=args.client_only_from, cef_payload=cef_payload, cef_helper=cef_helper)
         if native == "darwin-arm64"
         else linux(stage, binary, daemon, supervisor)
     )
     verify_layout(
-        stage / ("Octarium.app" if native == "darwin-arm64" else "Octarium.AppDir")
+        stage / ("Octarium.app" if native == "darwin-arm64" else "Octarium.AppDir"),
+        allow_cef=cef_payload is not None,
     )
     (stage / "SHA256SUMS").write_text(
         "".join(f"{sha(p)}  {p.name}\n" for p in artifacts)

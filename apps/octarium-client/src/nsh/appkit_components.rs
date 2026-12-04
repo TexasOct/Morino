@@ -11,6 +11,17 @@ use octarium_ui_terminal::view as terminal;
 use serde_json::Value;
 
 pub(super) fn register(components: &Components) {
+    #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+    components.register(
+        super::chromium::COMPONENT,
+        Rc::new(|context| {
+            Box::new(Component(super::chromium::native_host(
+                move |name, value| {
+                    context.emit(name, value);
+                },
+            )))
+        }),
+    );
     components.register(
         composer::NAME,
         Rc::new(|context| {

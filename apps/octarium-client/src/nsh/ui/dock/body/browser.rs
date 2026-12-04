@@ -1,5 +1,6 @@
 //! A client-owned browser tab. Only its logical ID and last loaded address are saved.
 pub(in crate::nsh) mod links;
+mod surface;
 
 use std::any::Any;
 
@@ -132,15 +133,14 @@ pub(in crate::nsh) fn mount(
     let composing = signal(false);
     let nav = signal(WebNavigation::default());
     let available = signal(None::<bool>);
-    let request = web_view_available();
+    let web = surface::Surface::new();
     spawn(async move {
-        available.try_set(Some(request.await));
+        available.try_set(Some(web.available().await));
     });
     let stopped = signal(false);
     let occlusion = use_context::<Occlusion>();
     let covered = move || !interactive.get() || occlusion.is_some_and(Occlusion::modal);
     let blocked = move || available.get() != Some(true) || covered();
-    let web = element_ref();
     let notifications = use_context::<Notifications>();
     let notify = move |id| {
         if let Some(notifications) = notifications {
@@ -160,7 +160,7 @@ pub(in crate::nsh) fn mount(
     let current_for_unavailable = current.clone();
     let toolbar_width = signal(f32::INFINITY);
     let stacked = move || {
-        let count = if links.is_some() { 4.0 } else { 3.0 };
+        let count = 3.0 + u8::from(links.is_some()) as f32 + u8::from(web.has_dev_tools()) as f32;
         let size = if touch() {
             dimension::MOBILE_TOUCH
         } else {
@@ -242,6 +242,15 @@ pub(in crate::nsh) fn mount(
                                 }),
                         )
                         .child(when(
+                            move || web.has_dev_tools(),
+                            move || {
+                                tool_button("code")
+                                    .accessibility_label("Chromium DevTools")
+                                    .disabled(blocked)
+                                    .on_press(move || web.dev_tools())
+                            },
+                        ))
+                        .child(when(
                             move || links.is_some(),
                             move || {
                                 let state = open_links.clone();
@@ -286,9 +295,7 @@ pub(in crate::nsh) fn mount(
                             edited.set(false);
                             address.set(url.as_str().to_owned());
                             stopped.set(false);
-                            if let Some(load) = nsh_core::WebLoad::new(url.as_str(), vec![]) {
-                                web.load(load);
-                            }
+                            web.load(&url);
                         }),
                 ),
         )
@@ -313,26 +320,23 @@ pub(in crate::nsh) fn mount(
                 let current_for_error = current_for_error.clone();
                 let current_for_event = current_for_event.clone();
                 let key = key.clone();
-                web_view(source.clone())
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .min_w(px(0.0))
-                    .style_when(covered, |s| s.hidden())
-                    .element_ref(&web)
-                    .on_unavailable(move |_: &str| {
+                web.render(
+                    source.clone(),
+                    covered,
+                    move |_: &str| {
                         if current_for_unavailable() {
                             available.set(Some(false));
                         }
-                    })
-                    .on_error(move |_: &str| {
+                    },
+                    move |_: &str| {
                         if current_for_error() {
                             nav.update(|n| n.loading = false);
                             if available.get_untracked() == Some(true) && !stopped.get_untracked() {
                                 notify(MessageId::BrowserLoadFailed);
                             }
                         }
-                    })
-                    .on_navigation_state_change({
+                    },
+                    {
                         let current = current_for_event.clone();
                         move |n: &WebNavigation| {
                             if current() {
@@ -342,8 +346,8 @@ pub(in crate::nsh) fn mount(
                                 nav.set(n.clone());
                             }
                         }
-                    })
-                    .on_load(move |n: &WebNavigation| {
+                    },
+                    move |n: &WebNavigation| {
                         if !current_for_event() {
                             return;
                         }
@@ -365,7 +369,8 @@ pub(in crate::nsh) fn mount(
                                 });
                             }
                         }
-                    })
+                    },
+                )
             },
         ))
         .into_element()

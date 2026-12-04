@@ -38,7 +38,10 @@ enum TrayAction {
     #[cfg(feature = "gpui")]
     NativeQuit,
     RetryShutdown,
-    #[cfg(feature = "gpui")]
+    #[cfg(any(
+        feature = "gpui",
+        all(target_arch = "aarch64", feature = "cef-browser")
+    ))]
     RetryQuit,
     KeepRunning,
     QuitWithoutStopping,
@@ -51,7 +54,10 @@ enum Quit {
     Stopping,
     Failed,
     Finishing,
-    #[cfg(feature = "gpui")]
+    #[cfg(any(
+        feature = "gpui",
+        all(target_arch = "aarch64", feature = "cef-browser")
+    ))]
     FinishFailed,
 }
 
@@ -187,9 +193,15 @@ impl Desktop {
             (Quit::Idle, TrayAction::Retry) => self.state.reconnect(),
             (Quit::Idle, TrayAction::CloseClient) => self.request_close_client(),
             (Quit::Failed, TrayAction::RetryShutdown) => self.stop_service_and_quit(),
-            #[cfg(feature = "gpui")]
+            #[cfg(any(
+                feature = "gpui",
+                all(target_arch = "aarch64", feature = "cef-browser")
+            ))]
             (Quit::FinishFailed, TrayAction::RetryQuit) => self.finish_quit(),
-            #[cfg(feature = "gpui")]
+            #[cfg(any(
+                feature = "gpui",
+                all(target_arch = "aarch64", feature = "cef-browser")
+            ))]
             (Quit::FinishFailed, TrayAction::KeepRunning) => self.cancel_quit(),
             (Quit::Failed, TrayAction::KeepRunning) => self.cancel_quit(),
             (Quit::Failed, TrayAction::QuitWithoutStopping) => self.finish_quit(),
@@ -439,6 +451,23 @@ impl Desktop {
 
     fn finish_quit(&self) {
         self.quit.set(Quit::Finishing);
+        #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+        {
+            let desktop = self.clone();
+            spawn_quit_task(&self.app_owner, async move {
+                if !crate::nsh::chromium::shutdown().await {
+                    desktop.cancel_native_quit();
+                    desktop.quit.set(Quit::FinishFailed);
+                    return;
+                }
+                desktop.terminate_host();
+            });
+        }
+        #[cfg(not(all(target_arch = "aarch64", feature = "cef-browser")))]
+        self.terminate_host();
+    }
+
+    fn terminate_host(&self) {
         match self.quit_host {
             QuitHost::Nsh => desktop::quit(),
             #[cfg(feature = "gpui")]
@@ -486,7 +515,10 @@ fn tray_entries(
         Quit::Stopping | Quit::Finishing => {
             return vec![Item(tr(MessageId::WindowTrayStopping), None)];
         }
-        #[cfg(feature = "gpui")]
+        #[cfg(any(
+            feature = "gpui",
+            all(target_arch = "aarch64", feature = "cef-browser")
+        ))]
         Quit::FinishFailed => {
             return vec![
                 Item(tr(MessageId::WindowTrayFinishFailed), None),
@@ -677,7 +709,10 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "gpui")]
+    #[cfg(any(
+        feature = "gpui",
+        all(target_arch = "aarch64", feature = "cef-browser")
+    ))]
     #[test]
     fn native_quit_failure_offers_handoff_retry_not_another_service_stop() {
         let entries = tray_entries(

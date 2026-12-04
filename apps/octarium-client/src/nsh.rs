@@ -1,5 +1,7 @@
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod app;
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "cef-browser"))]
+mod chromium;
 #[cfg(all(target_os = "macos", feature = "gpui"))]
 mod gpui;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -215,6 +217,10 @@ pub fn run() -> std::process::ExitCode {
         "startup profile initialized once"
     );
     prepare_presentation_store();
+    #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+    if let Err(error) = chromium::prepare(objc2::MainThreadMarker::new().unwrap(), false) {
+        eprintln!("Chromium unavailable: {error}");
+    }
     platform::set_components(register_components);
     let started = std::time::Instant::now();
     let code = platform::run_app(

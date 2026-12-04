@@ -201,6 +201,8 @@ pub(super) fn toolbar<M: FilesModel>(
                             };
                             tool()
                                 .element_ref(&trigger)
+                                // The inline form returns keyboard focus here on dismissal.
+                                .focusable(true)
                                 .flex_none()
                                 .label(move || {
                                     if can_create() {

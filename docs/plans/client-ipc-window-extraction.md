@@ -32,5 +32,5 @@
 - `client-workspace` 管理租约索引、释放关联与前台选择发布。Worker 通过实际租约建立观察，接收归属模块产出的结果并更新前台模型。
 - Files 挂载的两个创建入口通过同一准备流程捕获目录。Execute 消费捕获租约上的请求句柄。确认前退出可撤回，准入后只在原通道执行一次，已核对的完成记录只刷新捕获作用域的原父目录。跨工作区往返、结果丢失和租约变更由回归测试覆盖。
 - Sessions 解释创建回执和首条消息的阅读条件，Terminal 保管绑定身份，Git 管理概览需求和本地摘要扫描，`ui/surface` 管理共享关闭与布局策略。窗口装配层继续绑定跨功能资源及原生宿主。
-- AppKit 冒烟测试通过独立的临时用户目录、客户端数据、daemon 数据、会话目录和 Unix socket 启动，已观察到由测试客户端进程创建的真实窗口。两个创建入口的初始焦点、Tab、Escape 后的焦点恢复及 IME 单次提交仍待验证。当前环境的 `CGPreflightPostEventAccess` 返回 `false`。
+- 两次 AppKit 原生测试分别使用独立的临时用户目录、客户端数据、daemon 数据、会话目录和 Unix socket。窗口内的 New file 和 New folder 都通过初始文本输入、Tab 到 Dismiss、Shift-Tab 返回输入、Escape 恢复到原按钮，以及 Return 重开表单的检查。原生第一响应者接收 `NSTextInputClient` 的标记和提交事件，组合中的 Return 未创建条目，提交后再按 Return 各创建一个正确命名的条目。测试覆盖 AppKit 的事件交付与焦点交互。系统输入源的候选窗操作仍需手测。
 - 合并 `4d85f9d7` 后，工作区检查、严格 Clippy 与 47 项架构检查通过。该轮 AppKit 定向测试通过 165 项，Git 概览唤醒超时。另行运行的 Files/Git 慢消费者测试在等待 Files 流第 17 个版本时超时。独立的上游基线 `3a2bed9c` 复现了这两项流超时。

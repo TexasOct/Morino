@@ -711,8 +711,9 @@ impl Worker {
                     let files_changed = std::mem::take(&mut self.pending_files_changed);
                     self.publish_with_files_hint(files_changed);
                 }
-                self.viewport_cache.flush(Instant::now());
-                self.bookmarks.flush(Instant::now());
+                let executor = crate::async_runtime::runtime();
+                self.viewport_cache.flush(executor, Instant::now());
+                self.bookmarks.flush(executor, Instant::now());
                 let next_deadline = self
                     .observation
                     .as_ref()
@@ -741,7 +742,8 @@ impl Worker {
         self.retire_sessions();
         self.daemons.disconnect_all();
         self.backend.disconnect();
-        self.viewport_cache.finish();
-        self.bookmarks.finish();
+        let executor = crate::async_runtime::runtime();
+        self.viewport_cache.finish(executor);
+        self.bookmarks.finish(executor);
     }
 }

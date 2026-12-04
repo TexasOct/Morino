@@ -54,8 +54,10 @@ fn git(state: ViewState, item: PaneItem, copy: TabCopy, _interactive: Memo<bool>
     let toggle = state.clone();
     let navigation = state.clone();
     let workspace_model = state.model;
-    let props: GitDockProps<_> = GitDockProps {
-        model: state.model,
+    let model = state.model;
+    let props = GitDockProps {
+        model: Prop::bind(move || model.with(|m| m.git.clone())),
+        composing: computed(move || model.with(|m| m.files_composing)),
         tile,
         submit,
         active: state.is_active(),

@@ -9,7 +9,7 @@ use super::{
     GitCopy, Submit,
     tiled::{self, GitTile, TileControls},
 };
-use crate::view::GitModel;
+use crate::reader::GitView;
 
 pub const GIT_DOCK: PageDescriptor = PageDescriptor {
     id: PageId("octarium.git/window"),
@@ -19,8 +19,9 @@ pub const GIT_DOCK: PageDescriptor = PageDescriptor {
 
 /// Everything a Git window needs from the leaf that hosts it.
 #[derive(Clone)]
-pub struct GitDockProps<M: GitModel> {
-    pub model: Signal<M>,
+pub struct GitDockProps {
+    pub model: Prop<GitView>,
+    pub composing: Memo<bool>,
     pub tile: Memo<Option<GitTile>>,
     pub submit: Submit,
     pub active: Memo<bool>,
@@ -29,21 +30,20 @@ pub struct GitDockProps<M: GitModel> {
     pub copy: GitCopy,
 }
 
-pub struct GitDockPage<M: GitModel> {
-    pub props: GitDockProps<M>,
+pub struct GitDockPage {
+    pub props: GitDockProps,
 }
 
-impl<M: GitModel> GitDockPage<M> {
+impl GitDockPage {
     /// Build the page under the dock card's provided props.
     pub fn from_context() -> Self {
         Self {
-            props: use_context::<GitDockProps<M>>()
-                .expect("the dock card provides Git window props"),
+            props: use_context::<GitDockProps>().expect("the dock card provides Git window props"),
         }
     }
 }
 
-impl<M: GitModel> Page for GitDockPage<M> {
+impl Page for GitDockPage {
     const DESCRIPTOR: PageDescriptor = GIT_DOCK;
 
     fn mount(self) -> AnyElement {
@@ -51,17 +51,8 @@ impl<M: GitModel> Page for GitDockPage<M> {
     }
 }
 
-impl<M: GitModel> GitDockProps<M> {
+impl GitDockProps {
     pub fn mount(self) -> AnyElement {
-        tiled::pane(
-            self.model,
-            self.tile,
-            self.submit,
-            self.active,
-            self.maximized,
-            self.controls,
-            self.copy,
-        )
-        .into_element()
+        tiled::pane(self).into_element()
     }
 }

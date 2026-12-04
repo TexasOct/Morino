@@ -105,8 +105,8 @@ impl Drafts {
     }
 }
 
-pub(super) fn body<M: GitModel>(
-    model: Signal<M>,
+pub(super) fn body(
+    model: Prop<GitView>,
     requested: Signal<Option<SetupStep>>,
     copy: GitCopy,
     drafts: Drafts,
@@ -133,15 +133,14 @@ pub(super) fn body<M: GitModel>(
         .child(when(
             move || {
                 model.with(|m| {
-                    m.git()
-                        .setup
+                    m.setup
                         .refusal
                         .as_deref()
                         .is_some_and(|refusal| !refusal.is_empty())
                 })
             },
             move || {
-                text(move || model.with(|m| m.git().setup.refusal.clone().unwrap_or_default()))
+                text(move || model.with(|m| m.setup.refusal.clone().unwrap_or_default()))
                     .modern_secondary()
             },
         ))
@@ -150,22 +149,13 @@ pub(super) fn body<M: GitModel>(
 
 /// The step on screen: the one the repository's own facts derive, or the one the
 /// toolbar asked for. A request never invents facts; it only opens a form.
-fn active_step<M: GitModel>(
-    model: &Signal<M>,
-    requested: &Signal<Option<SetupStep>>,
-) -> Option<SetupStep> {
-    requested
-        .get()
-        .or_else(|| model.with(|m| m.git().setup_step()))
+fn active_step(model: &Prop<GitView>, requested: &Signal<Option<SetupStep>>) -> Option<SetupStep> {
+    requested.get().or_else(|| model.with(|m| m.setup_step()))
 }
 
-fn heading<M: GitModel>(
-    model: &Signal<M>,
-    requested: &Signal<Option<SetupStep>>,
-    copy: GitCopy,
-) -> String {
+fn heading(model: &Prop<GitView>, requested: &Signal<Option<SetupStep>>, copy: GitCopy) -> String {
     model.with(|m| {
-        let view = m.git();
+        let view = m;
         match &view.presence {
             GitPresence::Absent => tr(copy, MessageId::GitSetupTitle),
             GitPresence::Unusable(_) => tr(copy, MessageId::GitSetupUnreadableTitle),
@@ -183,13 +173,13 @@ fn heading<M: GitModel>(
     })
 }
 
-fn explanation<M: GitModel>(
-    model: &Signal<M>,
+fn explanation(
+    model: &Prop<GitView>,
     requested: &Signal<Option<SetupStep>>,
     copy: GitCopy,
 ) -> String {
     model.with(|m| {
-        let view = m.git();
+        let view = m;
         match (&view.presence, active_step(model, requested)) {
             // Setup steps state only what they need: a heading, the fields and
             // one action. Explanations belong to states the user cannot fix by
@@ -221,8 +211,8 @@ fn explanation<M: GitModel>(
     })
 }
 
-fn card<M: GitModel>(
-    model: Signal<M>,
+fn card(
+    model: Prop<GitView>,
     requested: Signal<Option<SetupStep>>,
     copy: GitCopy,
     drafts: Drafts,
@@ -252,8 +242,8 @@ fn card<M: GitModel>(
         .child(when(
             move || {
                 model.with(|m| {
-                    matches!(m.git().presence, GitPresence::Absent)
-                        && m.git().setup_step() == Some(SetupStep::Init)
+                    matches!(m.presence, GitPresence::Absent)
+                        && m.setup_step() == Some(SetupStep::Init)
                 })
             },
             move || {
@@ -287,7 +277,7 @@ fn card<M: GitModel>(
                         .accessibility_label(move || {
                             Some(tr(copy, MessageId::GitSetupCreate).into())
                         })
-                        .disabled(move || model.with(|m| m.git().loading))
+                        .disabled(move || model.with(|m| m.loading))
                         .on_press(move || {
                             let branch = drafts.branch_or_default();
                             if branch.is_empty() {
@@ -333,7 +323,7 @@ fn card<M: GitModel>(
                         .accessibility_label(move || {
                             Some(tr(copy, MessageId::GitSetupSaveIdentity).into())
                         })
-                        .disabled(move || model.with(|m| m.git().loading))
+                        .disabled(move || model.with(|m| m.loading))
                         .on_press(move || {
                             let Some(identity) = drafts.identity() else {
                                 return;
@@ -365,9 +355,7 @@ fn card<M: GitModel>(
                     .child(
                         text(move || {
                             let paths = model.with(|m| {
-                                m.git()
-                                    .status()
-                                    .map_or(0, |status| commit_paths(status).len())
+                                m.status().map_or(0, |status| commit_paths(status).len())
                             });
                             if paths == 0 {
                                 tr(copy, MessageId::GitSetupNoFiles)
@@ -387,15 +375,14 @@ fn card<M: GitModel>(
                         })
                         .disabled(move || {
                             model.with(|m| {
-                                m.git().loading
-                                    || m.git()
-                                        .status()
+                                m.loading
+                                    || m.status()
                                         .is_none_or(|status| commit_paths(status).is_empty())
                             })
                         })
                         .on_press(move || {
                             let paths = model.with_untracked(|m| {
-                                m.git().status().map(commit_paths).unwrap_or_default()
+                                m.status().map(commit_paths).unwrap_or_default()
                             });
                             if paths.is_empty() {
                                 return;
@@ -447,7 +434,7 @@ fn card<M: GitModel>(
                                 .disabled({
                                     let drafts = drafts.clone();
                                     move || {
-                                        model.with(|m| m.git().loading)
+                                        model.with(|m| m.loading)
                                             || drafts.worktree_path.get().trim().is_empty()
                                             || drafts.worktree_branch.get().trim().is_empty()
                                     }
@@ -501,9 +488,8 @@ fn card<M: GitModel>(
         .child(when(
             move || {
                 model.with(|m| {
-                    m.git().setup.initialized
-                        && m.git()
-                            .snapshot
+                    m.setup.initialized
+                        && m.snapshot
                             .as_ref()
                             .is_some_and(|s| s.value.worktrees.iter().any(|t| !t.main))
                 })
@@ -536,9 +522,9 @@ fn card<M: GitModel>(
                                 {
                                     let _ = submit(GitIntent {
                                         scope: model
-                                            .with_untracked(|m| m.git().scope.clone())
+                                            .with_untracked(|m| m.scope.clone())
                                             .expect("pane scope"),
-                                        generation: model.with_untracked(|m| m.git().generation),
+                                        generation: model.with_untracked(|m| m.generation),
                                         action: GitAction::ReportSetupRefusal(error),
                                     });
                                 }
@@ -585,7 +571,7 @@ fn card<M: GitModel>(
                                 .disabled({
                                     let drafts = drafts.clone();
                                     move || {
-                                        model.with(|m| m.git().loading)
+                                        model.with(|m| m.loading)
                                             || drafts.remote_url.get().trim().is_empty()
                                     }
                                 })
@@ -633,7 +619,7 @@ fn card<M: GitModel>(
             move || {
                 model.with(|m| {
                     matches!(
-                        m.git().presence,
+                        m.presence,
                         GitPresence::ToolMissing | GitPresence::ToolTooOld { .. }
                     )
                 })
@@ -662,9 +648,9 @@ fn card_frame(copy: GitCopy) -> View {
 }
 
 /// The linked worktree this pane created, from the last observation.
-fn worktree_path<M: GitModel>(model: &Signal<M>) -> Option<std::path::PathBuf> {
+fn worktree_path(model: &Prop<GitView>) -> Option<std::path::PathBuf> {
     model.with_untracked(|m| {
-        m.git().snapshot.as_ref().and_then(|snapshot| {
+        m.snapshot.as_ref().and_then(|snapshot| {
             snapshot
                 .value
                 .worktrees
@@ -676,7 +662,7 @@ fn worktree_path<M: GitModel>(model: &Signal<M>) -> Option<std::path::PathBuf> {
     })
 }
 
-fn created_worktree<M: GitModel>(model: &Signal<M>) -> String {
+fn created_worktree(model: &Prop<GitView>) -> String {
     worktree_path(model).map_or_else(String::new, |path| path.to_string_lossy().into_owned())
 }
 
@@ -697,22 +683,17 @@ fn field(copy: GitCopy, label: MessageId, value: Signal<String>, focus: bool) ->
 }
 
 /// Raw backend detail stays collapsed: it is evidence, not the message.
-fn details<M: GitModel>(model: Signal<M>, copy: GitCopy, submit: Submit) -> impl IntoElement {
+fn details(model: Prop<GitView>, copy: GitCopy, submit: Submit) -> impl IntoElement {
     view()
         .flex_col()
         .w_full()
         .gap(px(space::XS))
         .child(when(
-            move || model.with(|m| m.git().diagnostic.is_some() || m.git().setup.refusal.is_some()),
+            move || model.with(|m| m.diagnostic.is_some() || m.setup.refusal.is_some()),
             move || {
                 text(move || {
-                    let detail = model.with(|m| {
-                        m.git()
-                            .setup
-                            .refusal
-                            .clone()
-                            .or_else(|| m.git().diagnostic.clone())
-                    });
+                    let detail =
+                        model.with(|m| m.setup.refusal.clone().or_else(|| m.diagnostic.clone()));
                     detail.map_or_else(
                         || tr(copy, MessageId::GitSetupDetails),
                         |detail| format!("{}: {detail}", tr(copy, MessageId::GitSetupDetails)),
@@ -722,7 +703,7 @@ fn details<M: GitModel>(model: Signal<M>, copy: GitCopy, submit: Submit) -> impl
             },
         ))
         .child(when(
-            move || model.with(|m| matches!(m.git().presence, GitPresence::Failed)),
+            move || model.with(|m| matches!(m.presence, GitPresence::Failed)),
             move || {
                 let submit = submit.clone();
                 octarium_ui_component::button::button(
@@ -737,12 +718,8 @@ fn details<M: GitModel>(model: Signal<M>, copy: GitCopy, submit: Submit) -> impl
 }
 
 /// Submit one intent for the pane's current scope and generation.
-pub(super) fn admit<M: GitModel>(
-    model: &Signal<M>,
-    submit: &Submit,
-    action: impl FnOnce() -> GitAction,
-) {
-    let view = model.with_untracked(|m| m.git().clone());
+pub(super) fn admit(model: &Prop<GitView>, submit: &Submit, action: impl FnOnce() -> GitAction) {
+    let view = model.with_untracked(|m| m.clone());
     if let Some(scope) = view.scope {
         let _ = submit(GitIntent {
             scope,

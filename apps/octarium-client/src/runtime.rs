@@ -62,7 +62,7 @@ mod tasks;
 mod terminal;
 #[cfg(test)]
 mod tests;
-pub(crate) mod viewport_cache;
+use octarium_ui_sessions::viewport_cache;
 pub(crate) mod workspace;
 pub(crate) use session::closing::SessionCloseResult;
 use workspace::backend::BackendOwner;

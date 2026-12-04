@@ -5,26 +5,30 @@
 //! window is what a switch paints and what the anchor positions inside; an
 //! element alone would restore a pinned row with blank space around it.
 use std::{
+    collections::HashMap,
     path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{
+        Arc,
+        atomic::AtomicBool,
+        mpsc::{self, Receiver},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use octarium_api::snapshots::ViewportSource;
+use octarium_api::{SessionKey, snapshots::ViewportSource};
 use octarium_store::persistence::{PrivateBlobStore, hex_digest};
 use octarium_ui_message::transcripts::CapturedViewport;
 use serde::{Deserialize, Serialize};
 
-use super::*;
-
-pub(crate) type Previews = HashMap<SessionKey, Preview>;
-pub(crate) type Handoffs = HashMap<SessionKey, Handoff>;
+pub type Previews = HashMap<SessionKey, Preview>;
+pub type Handoffs = HashMap<SessionKey, Handoff>;
 
 #[derive(Clone)]
-pub(crate) struct Preview {
-    pub(crate) entry: Arc<Excerpt>,
-    pub(crate) since: Instant,
-    pub(crate) verified_at: Instant,
-    pub(crate) mounted: Arc<AtomicBool>,
+pub struct Preview {
+    pub entry: Arc<Excerpt>,
+    pub since: Instant,
+    pub verified_at: Instant,
+    pub mounted: Arc<AtomicBool>,
 }
 
 impl PartialEq for Preview {
@@ -34,9 +38,9 @@ impl PartialEq for Preview {
 }
 
 #[derive(Clone, PartialEq)]
-pub(crate) struct Handoff {
-    pub(crate) since: Instant,
-    pub(crate) anchor: octarium_ui_message::navigation::ViewportAnchor,
+pub struct Handoff {
+    pub since: Instant,
+    pub anchor: octarium_ui_message::navigation::ViewportAnchor,
 }
 
 const BUDGET: usize = 16 * 1024 * 1024;
@@ -44,10 +48,10 @@ const MAX_ENTRIES: usize = 64;
 const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Excerpt {
+pub struct Excerpt {
     key: SessionKey,
-    pub(crate) source: ViewportSource,
-    pub(crate) capture: Arc<CapturedViewport>,
+    pub source: ViewportSource,
+    pub capture: Arc<CapturedViewport>,
     saved: u64,
     checksum: String,
 }
@@ -88,7 +92,7 @@ fn valid_marker(key: &SessionKey, c: &CapturedViewport) -> bool {
 type Entries = HashMap<SessionKey, Arc<Excerpt>>;
 
 #[derive(Default)]
-pub(super) struct Cache {
+pub struct Cache {
     store: Option<Arc<PrivateBlobStore>>,
     entries: Entries,
     markers: bool,
@@ -98,11 +102,11 @@ pub(super) struct Cache {
 }
 
 impl Cache {
-    pub(super) fn open_bookmarks(root: PathBuf) -> Self {
+    pub fn open_bookmarks(root: PathBuf) -> Self {
         Self::open_document(root, true)
     }
     /// Preview content that never reaches disk.
-    pub(super) fn memory() -> Self {
+    pub fn memory() -> Self {
         Self::default()
     }
     fn open_document(root: PathBuf, markers: bool) -> Self {
@@ -123,13 +127,13 @@ impl Cache {
         }
     }
 
-    pub(super) fn get(&self, key: &SessionKey) -> Option<Arc<Excerpt>> {
+    pub fn get(&self, key: &SessionKey) -> Option<Arc<Excerpt>> {
         self.entries.get(key).cloned()
     }
 
     /// An older prose excerpt may outlive its reading position (notably after
     /// paging). Do not mount it or let its handoff override the newer bookmark.
-    pub(super) fn matches_preview(&self, key: &SessionKey, previews: &Cache) -> bool {
+    pub fn matches_preview(&self, key: &SessionKey, previews: &Cache) -> bool {
         let Some(marker) = self.get(key) else {
             return true;
         };
@@ -142,7 +146,12 @@ impl Cache {
         })
     }
 
-    fn capture(&mut self, key: &SessionKey, capture: &CapturedViewport, source: &ViewportSource) {
+    pub fn capture(
+        &mut self,
+        key: &SessionKey,
+        capture: &CapturedViewport,
+        source: &ViewportSource,
+    ) {
         if self
             .entries
             .get(key)
@@ -180,7 +189,7 @@ impl Cache {
         }
     }
 
-    pub(super) fn flush(&mut self, now: Instant) {
+    pub fn flush(&mut self, runtime: &tokio::runtime::Handle, now: Instant) {
         if let Some(writing) = &self.writing {
             match writing.try_recv() {
                 Ok(Some(batch)) => {
@@ -209,7 +218,7 @@ impl Cache {
         let batch = self.pending.clone();
         let markers = self.markers;
         let (done, result) = mpsc::sync_channel(1);
-        crate::async_runtime::spawn_blocking(move || {
+        runtime.spawn_blocking(move || {
             let ok = store
                 .replace(|bytes| {
                     let mut entries = decode(bytes, markers);
@@ -226,7 +235,7 @@ impl Cache {
         self.writing = Some(result);
     }
 
-    pub(super) fn finish(&mut self) {
+    pub fn finish(&mut self, runtime: &tokio::runtime::Handle) {
         // Best effort on shutdown, off the UI and with a bounded wait even
         // when the filesystem stalls. This cache is never a durability gate.
         if let Some(writing) = &self.writing {
@@ -242,7 +251,7 @@ impl Cache {
             self.writing = None;
         }
         self.flush_at = None;
-        self.flush(Instant::now());
+        self.flush(runtime, Instant::now());
         if let Some(writing) = &self.writing {
             let _ = writing.recv_timeout(Duration::from_millis(100));
         }
@@ -305,7 +314,7 @@ fn trim(entries: &mut HashMap<SessionKey, Arc<Excerpt>>) -> Vec<u8> {
 }
 
 #[cfg(test)]
-pub(crate) fn fixture_preview(key: SessionKey, service: ServiceId, since: Instant) -> Preview {
+fn fixture_preview(key: SessionKey, service: octarium_api::ServiceId, since: Instant) -> Preview {
     use octarium_ui_message::transcripts::{
         CapturedProse, CapturedRow, ProseLocation, ProseSpeaker,
     };
@@ -345,29 +354,16 @@ pub(crate) fn fixture_preview(key: SessionKey, service: ServiceId, since: Instan
 /// Drop the retired content cache from earlier builds. Preview text is
 /// process-local now, so `transcript-cache-v1` holds only stale excerpts; the
 /// durable half lives in `session-bookmarks-v1` and contains no text.
-pub(super) fn remove_legacy_excerpt_cache(root: &std::path::Path) {
+pub fn remove_legacy_excerpt_cache(root: &std::path::Path) {
     // Best effort: a missing directory, a foreign owner or a transient IO error
     // never blocks startup. Nothing but our own discarded cache is removed.
     let _ = std::fs::remove_dir_all(root.join("transcript-cache-v1"));
 }
 
-impl Worker {
-    pub(super) fn remember_viewports(&mut self, keys: impl IntoIterator<Item = SessionKey>) {
-        for key in keys {
-            if let Some((marker, source)) = self.inbox.reading_marker(&key) {
-                self.bookmarks.capture(&key, &marker, source);
-            }
-            // A passive sample of the fallback tail must not erase the old bookmark.
-            if let Some((capture, source)) = self.inbox.stamped_viewport(&key) {
-                self.viewport_cache.capture(&key, capture, source);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use octarium_api::ServiceId;
 
     #[test]
     fn memory_cache_keeps_a_valid_viewport_excerpt_without_scheduling_disk_io() {

@@ -13,12 +13,12 @@ use octarium_i18n::message::MessageId;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::{
-    GitCopy, GitModel, Submit, commit_detail, compact_git_segment, git_field_frame, git_field_icon,
-    git_search_field, head, labels, read_button, tr,
+    GitCopy, commit_detail, compact_git_segment, git_field_frame, git_field_icon, git_search_field,
+    head, labels, read_button, tr,
 };
 use crate::{
     graph::{LaneRow, compute_graph_layout},
-    reader::{GitAction, GitIntent, GitScope},
+    reader::{GitAction, GitIntent, GitScope, GitView},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,23 +60,25 @@ pub struct TileControls {
     pub toggle_maximized: Rc<dyn Fn()>,
 }
 
-pub fn pane<M: GitModel>(
-    model: Signal<M>,
-    tile: Memo<Option<GitTile>>,
-    submit: Submit,
-    active: Memo<bool>,
-    maximized: Memo<bool>,
-    controls: TileControls,
-    copy: GitCopy,
-) -> impl IntoElement {
+pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
+    let super::GitDockProps {
+        model,
+        composing,
+        tile,
+        submit,
+        active,
+        maximized,
+        controls,
+        copy,
+    } = props;
     let scoped = computed(move || {
         let tile = tile.get()?;
-        model.with(|m| (m.git().scope.as_ref() == Some(&tile.scope)).then_some(tile))
+        model.with(|m| (m.scope.as_ref() == Some(&tile.scope)).then_some(tile))
     });
     let topology_open = signal(false);
     let branch = signal(
         model
-            .with_untracked(|m| m.git().graph_filter.clone())
+            .with_untracked(|m| m.graph_filter.clone())
             .and_then(|filter| filter.branch),
     );
     effect(move || {
@@ -91,7 +93,7 @@ pub fn pane<M: GitModel>(
         scoped.with(|tile| {
             tile.as_ref()
                 .and_then(|tile| tile.target.as_ref())
-                .is_some_and(|target| model.with(|m| m.git().target.as_ref() == Some(target)))
+                .is_some_and(|target| model.with(|m| m.target.as_ref() == Some(target)))
         })
     });
     let submit_error = signal(None::<String>);
@@ -101,7 +103,7 @@ pub fn pane<M: GitModel>(
             let Some(tile) = scoped.get_untracked() else {
                 return;
             };
-            let generation = model.with_untracked(|m| m.git().generation);
+            let generation = model.with_untracked(|m| m.generation);
             submit_error.set(
                 submit(GitIntent {
                     scope: tile.scope,
@@ -126,7 +128,7 @@ pub fn pane<M: GitModel>(
                 return;
             };
             let intent = model.with(|m| {
-                let git = m.git();
+                let git = m;
                 if git.loading || git.target.as_ref() == Some(&target) || !git.knows_commit(&target)
                 {
                     return None;
@@ -163,7 +165,7 @@ pub fn pane<M: GitModel>(
                 return;
             }
             let (loading, accepted) = model.with(|m| {
-                let git = m.git();
+                let git = m;
                 (
                     git.loading,
                     git.topology
@@ -247,14 +249,14 @@ pub fn pane<M: GitModel>(
                     .on_press({
                         let open = controls.open.clone();
                         move || {
-                            if let Some((scope, target)) = model.with_untracked(|m| {
-                                m.git().scope.clone().zip(m.git().target.clone())
-                            }) {
+                            if let Some((scope, target)) =
+                                model.with_untracked(|m| m.scope.clone().zip(m.target.clone()))
+                            {
                                 open(scope, Some(target));
                             }
                         }
                     })
-                    .disabled(move || model.with(|m| m.git().target.is_none()))
+                    .disabled(move || model.with(|m| m.target.is_none()))
                     .child(text(move || tr(copy, MessageId::GitTileCommit)).truncate()),
             )
             .child(
@@ -283,21 +285,14 @@ pub fn pane<M: GitModel>(
             );
     let detail_files = computed(move || {
         model.with(|m| {
-            m.git()
-                .changes
+            m.changes
                 .as_ref()
                 .map(|changes| changes.files.len())
                 .unwrap_or(0)
         })
     });
-    let detail_totals = computed(move || {
-        model.with(|m| {
-            m.git()
-                .changes
-                .as_deref()
-                .and_then(super::commit_line_totals)
-        })
-    });
+    let detail_totals =
+        computed(move || model.with(|m| m.changes.as_deref().and_then(super::commit_line_totals)));
     let detail_header = detail_metadata(model, scoped, controls.open.clone(), copy);
     let detail_body = view()
         .flex_col()
@@ -404,7 +399,7 @@ pub fn pane<M: GitModel>(
                 ),
         )
         .child(when(
-            move || detail.get() && model.with(|m| m.git().loading),
+            move || detail.get() && model.with(|m| m.loading),
             move || text(move || tr(copy, MessageId::GitLoading)).modern_secondary(),
         ))
         .child(
@@ -416,7 +411,7 @@ pub fn pane<M: GitModel>(
                 .child(commit_detail(
                     model,
                     submit.clone(),
-                    computed(move || !target_ready.get() || model.with(|m| m.git().loading)),
+                    computed(move || !target_ready.get() || model.with(|m| m.loading)),
                     copy,
                     Some(maximized),
                     None,
@@ -433,7 +428,15 @@ pub fn pane<M: GitModel>(
         branch,
         graph_reload,
     );
-    let topology_body = topology::panel(model, scoped, topology_open, controls, branch, copy);
+    let topology_body = topology::panel(
+        model,
+        composing,
+        scoped,
+        topology_open,
+        controls,
+        branch,
+        copy,
+    );
     view()
         .flex_col()
         .flex_1()
@@ -493,10 +496,9 @@ pub fn pane<M: GitModel>(
                 ),
         )
         .child(when(
-            move || model.with(|m| m.git().error.is_some()),
+            move || model.with(|m| m.error.is_some()),
             move || {
-                text(move || model.with(|m| m.git().error.clone().unwrap_or_default()))
-                    .modern_secondary()
+                text(move || model.with(|m| m.error.clone().unwrap_or_default())).modern_secondary()
             },
         ))
         .child(when(
@@ -505,9 +507,10 @@ pub fn pane<M: GitModel>(
         ))
         .child(when(
             move || {
-                scoped.get().and_then(|t| t.target).is_some_and(|target| {
-                    model.with(|m| !m.git().loading && !m.git().knows_commit(&target))
-                })
+                scoped
+                    .get()
+                    .and_then(|t| t.target)
+                    .is_some_and(|target| model.with(|m| !m.loading && !m.knows_commit(&target)))
             },
             move || text(move || tr(copy, MessageId::GitCommitSelectionExpired)).modern_secondary(),
         ))
@@ -516,8 +519,8 @@ pub fn pane<M: GitModel>(
         .child(topology_body)
 }
 
-fn detail_metadata<M: GitModel>(
-    model: Signal<M>,
+fn detail_metadata(
+    model: Prop<GitView>,
     tile: Memo<Option<GitTile>>,
     open: Open,
     copy: GitCopy,
@@ -525,14 +528,14 @@ fn detail_metadata<M: GitModel>(
     let selected = computed(move || tile.get().and_then(|t| t.target));
     let changes = computed(move || {
         model.with(|m| {
-            (m.git().target.as_ref() == selected.get().as_ref())
-                .then(|| m.git().changes.clone())
+            (m.target.as_ref() == selected.get().as_ref())
+                .then(|| m.changes.clone())
                 .flatten()
         })
     });
     let candidates = computed(move || {
         model.with(|m| {
-            let git = m.git();
+            let git = m;
             let Some(target) = selected.get() else {
                 return Vec::new();
             };
@@ -752,11 +755,10 @@ type Read = Rc<dyn Fn(GitAction)>;
 
 // Live overview proves the repository belongs to this attachment. A retained
 // tile can outlive a repository disappearing and reappearing.
-fn repository_authority<M: GitModel>(model: Signal<M>) -> Memo<Option<GitRepository>> {
+fn repository_authority(model: Prop<GitView>) -> Memo<Option<GitRepository>> {
     computed(move || {
         model.with(|m| {
-            m.git()
-                .overview
+            m.overview
                 .as_deref()
                 .and_then(|overview| overview.repository())
                 .cloned()
@@ -765,8 +767,8 @@ fn repository_authority<M: GitModel>(model: Signal<M>) -> Memo<Option<GitReposit
 }
 
 #[allow(clippy::too_many_arguments)] // Keep graph inputs and actions explicit.
-fn graph<M: GitModel>(
-    model: Signal<M>,
+fn graph(
+    model: Prop<GitView>,
     tile: Memo<Option<GitTile>>,
     detail: Memo<bool>,
     read: Read,
@@ -778,7 +780,7 @@ fn graph<M: GitModel>(
     let width = signal(0.0_f32);
     let table = computed(move || width.get() >= GRAPH_TABLE_AT);
     let initial = model
-        .with_untracked(|m| m.git().graph_filter.clone())
+        .with_untracked(|m| m.graph_filter.clone())
         .unwrap_or_default();
     let linear = signal(initial.first_parent);
     let search = signal(initial.search.unwrap_or_default());
@@ -793,9 +795,7 @@ fn graph<M: GitModel>(
     let repository = repository_authority(model);
     let last_query = signal(None::<(_, _, _, u64)>);
     let graph_ready = computed(move || {
-        model.with(|m| {
-            m.git().graph.is_some() && m.git().graph_filter.as_ref() == Some(&desired.get())
-        })
+        model.with(|m| m.graph.is_some() && m.graph_filter.as_ref() == Some(&desired.get()))
     });
     let scroll = element_ref();
     effect({
@@ -809,7 +809,7 @@ fn graph<M: GitModel>(
                 last_query.set(None);
                 return;
             };
-            if detail.get() || model.with(|m| m.git().loading) {
+            if detail.get() || model.with(|m| m.loading) {
                 return;
             }
             let query = desired.get();
@@ -832,7 +832,7 @@ fn graph<M: GitModel>(
             return vec![];
         }
         model.with(|m| {
-            let Some(snapshot) = &m.git().graph else {
+            let Some(snapshot) = &m.graph else {
                 return vec![];
             };
             let commits = &snapshot.value.commits;
@@ -871,7 +871,7 @@ fn graph<M: GitModel>(
     let branch_tips = computed(move || {
         model.with(|m| {
             let mut tips = std::collections::HashMap::<String, Vec<RefTip>>::new();
-            let head = head::head_of(m.git());
+            let head = head::head_of(m);
             let head_branch = head.and_then(|h| h.branch.as_deref());
             let head_oid = head.and_then(|h| h.oid.as_ref());
             if let Some(oid) = head_oid {
@@ -885,7 +885,7 @@ fn graph<M: GitModel>(
                     }],
                 );
             }
-            if let Some(graph) = &m.git().graph {
+            if let Some(graph) = &m.graph {
                 for branch in &graph.value.branches {
                     if Some(&branch.oid) == head_oid
                         && branch.reference.strip_prefix("refs/heads/") == head_branch
@@ -921,7 +921,7 @@ fn graph<M: GitModel>(
     let can_page = computed(move || {
         graph_ready.get()
             && model.with(|m| {
-                let git = m.git();
+                let git = m;
                 !git.loading
                     && git
                         .graph
@@ -934,7 +934,7 @@ fn graph<M: GitModel>(
         model.with(|m| {
             let mut local = Vec::new();
             let mut all = Vec::new();
-            if let Some(page) = &m.git().graph {
+            if let Some(page) = &m.graph {
                 for branch in &page.value.branches {
                     let entry = (branch.reference.clone(), branch_name(&branch.reference));
                     all.push(entry.clone());
@@ -952,12 +952,12 @@ fn graph<M: GitModel>(
             // Keep the accepted page and cursor available for an explicit
             // retry, but do not spin on backend errors at the scroll edge.
             if !can_page.get_untracked()
-                || (automatic && model.with_untracked(|m| m.git().graph_error.is_some()))
+                || (automatic && model.with_untracked(|m| m.graph_error.is_some()))
             {
                 return;
             }
             if let Some((revision, cursor)) = model.with_untracked(|m| {
-                let graph = m.git().graph.as_ref()?;
+                let graph = m.graph.as_ref()?;
                 Some((graph.revision, graph.value.next.clone()?))
             }) && (!automatic
                 || asked.get_untracked().as_ref() != Some(&(revision, cursor.clone())))
@@ -1234,7 +1234,7 @@ fn graph<M: GitModel>(
                                 tr(copy, MessageId::GitGraphAllBranches),
                             )];
                             model.with(|m| {
-                                if let Some(page) = &m.git().graph {
+                                if let Some(page) = &m.graph {
                                     items.extend(page.value.branches.iter().map(|b| {
                                         SelectItem::new(
                                             b.reference.clone(),
@@ -1281,10 +1281,7 @@ fn graph<M: GitModel>(
                                         } else {
                                             let title = tr(copy, MessageId::GitGraphAllBranches);
                                             let count = model.with(|m| {
-                                                m.git()
-                                                    .graph
-                                                    .as_ref()
-                                                    .map(|g| g.value.branches.len())
+                                                m.graph.as_ref().map(|g| g.value.branches.len())
                                             });
                                             count.filter(|n| *n > 0).map_or_else(
                                                 || title.clone(),
@@ -1415,12 +1412,12 @@ fn graph<M: GitModel>(
                 ),
         )
         .child(when(
-            move || rows.with(Vec::is_empty) && model.with(|m| m.git().graph_error.is_none()),
+            move || rows.with(Vec::is_empty) && model.with(|m| m.graph_error.is_none()),
             move || {
                 text(move || {
                     tr(
                         copy,
-                        if model.with(|m| m.git().loading) {
+                        if model.with(|m| m.loading) {
                             MessageId::GitLoading
                         } else if can_page.get() {
                             MessageId::GitGraphContinueSearch
@@ -1433,9 +1430,9 @@ fn graph<M: GitModel>(
             },
         ))
         .child(when(
-            move || model.with(|m| m.git().graph_error.is_some()),
+            move || model.with(|m| m.graph_error.is_some()),
             move || {
-                text(move || model.with(|m| m.git().graph_error.clone().unwrap_or_default()))
+                text(move || model.with(|m| m.graph_error.clone().unwrap_or_default()))
                     .modern_secondary()
             },
         ))

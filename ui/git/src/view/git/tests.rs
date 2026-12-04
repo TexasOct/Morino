@@ -8,16 +8,6 @@ use super::*;
 
 mod authority;
 
-#[derive(Clone, PartialEq)]
-struct Model {
-    git: GitView,
-    blocked: bool,
-}
-impl GitModel for Model {
-    fn git(&self) -> &GitView {
-        &self.git
-    }
-}
 fn path(name: &str, index: GitChange, worktree: GitChange) -> GitPathStatus {
     GitPathStatus {
         path: GitPath::new(name.as_bytes().to_vec()).unwrap(),
@@ -30,7 +20,7 @@ fn path(name: &str, index: GitChange, worktree: GitChange) -> GitPathStatus {
         worktree_lines: None,
     }
 }
-fn model() -> Model {
+fn model() -> GitView {
     let workspace = WorkspaceKey {
         backend: BackendId::parse("git-view").unwrap(),
         workspace: WorkspaceId::new(),
@@ -63,39 +53,37 @@ fn model() -> Model {
         }],
         ..Default::default()
     };
-    Model {
-        git: GitView {
-            scope: Some(GitScope {
-                workspace: workspace.clone(),
-                request: 1,
-                incarnation: 1,
-            }),
-            generation: 7,
-            overview: Some(Arc::new(
-                octarium_api::observe::resources::GitOverview::Repository {
-                    repository: repository.clone(),
-                    status: snapshot.status.clone(),
-                },
-            )),
-            presence: GitPresence::Repository,
-            snapshot: Some(Arc::new(GitObservation {
-                workspace,
-                service: ServiceId {
-                    backend: BackendId::parse("git-view").unwrap(),
-                    epoch: 1,
-                },
-                repository,
-                revision: 1,
-                observed_at: SystemTime::UNIX_EPOCH,
-                value: snapshot,
-            })),
-            ..Default::default()
-        },
-        blocked: false,
+    GitView {
+        scope: Some(GitScope {
+            workspace: workspace.clone(),
+            request: 1,
+            incarnation: 1,
+        }),
+        generation: 7,
+        overview: Some(Arc::new(
+            octarium_api::observe::resources::GitOverview::Repository {
+                repository: repository.clone(),
+                status: snapshot.status.clone(),
+            },
+        )),
+        presence: GitPresence::Repository,
+        snapshot: Some(Arc::new(GitObservation {
+            workspace,
+            service: ServiceId {
+                backend: BackendId::parse("git-view").unwrap(),
+                epoch: 1,
+            },
+            repository,
+            revision: 1,
+            observed_at: SystemTime::UNIX_EPOCH,
+            value: snapshot,
+        })),
+        ..Default::default()
     }
 }
 thread_local! {
-    static MODEL: RefCell<Option<Signal<Model>>> = const { RefCell::new(None) };
+    static MODEL: RefCell<Option<Signal<GitView>>> = const { RefCell::new(None) };
+    static BLOCKED: RefCell<Option<Signal<bool>>> = const { RefCell::new(None) };
     static TILE: RefCell<Option<Signal<Option<tiled::GitTile>>>> = const { RefCell::new(None) };
     static COPY: RefCell<Option<Signal<Rc<RefCell<I18n>>>>> = const { RefCell::new(None) };
     static STEP: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
@@ -133,13 +121,14 @@ fn build_fixture(tiled: bool) -> impl IntoElement {
     let surface = if tiled {
         let tile = signal(None::<tiled::GitTile>);
         TILE.with(|slot| *slot.borrow_mut() = Some(tile));
-        tiled::pane(
-            model,
-            computed(move || tile.get()),
+        GitDockProps {
+            model: model.into(),
+            composing: computed(|| false),
+            tile: computed(move || tile.get()),
             submit,
-            computed(|| true),
-            computed(|| false),
-            tiled::TileControls {
+            active: computed(|| true),
+            maximized: computed(|| false),
+            controls: tiled::TileControls {
                 open: Rc::new(move |scope, target| {
                     tile.set(Some(tiled::GitTile { scope, target }))
                 }),
@@ -147,9 +136,9 @@ fn build_fixture(tiled: bool) -> impl IntoElement {
                 open_workspace: Rc::new(|_| {}),
                 toggle_maximized: Rc::new(|| {}),
             },
-            copy.read_only(),
-        )
-        .into_element()
+            copy: copy.read_only(),
+        }
+        .mount()
     } else {
         drawer_fixture(model, submit, copy.read_only())
     };
@@ -167,14 +156,16 @@ fn build_fixture(tiled: bool) -> impl IntoElement {
     )
 }
 
-fn drawer_fixture(model: Signal<Model>, submit: Submit, copy: GitCopy) -> AnyElement {
+fn drawer_fixture(model: Signal<GitView>, submit: Submit, copy: GitCopy) -> AnyElement {
     let mut pages = octarium_ui_surface::Registry::default();
-    let blocked = computed(move || model.with(|m| m.blocked));
+    let block = signal(false);
+    BLOCKED.with(|slot| *slot.borrow_mut() = Some(block));
+    let blocked = computed(move || block.get());
     let visible = computed(|| true);
     pages
         .register(octarium_ui_surface::Surface::Drawer, move || {
             GitDrawerPage {
-                model,
+                model: model.into(),
                 submit: submit.clone(),
                 blocked,
                 visible,
@@ -192,14 +183,14 @@ fn git_window_registers_as_a_dock_page() {
 
     let mut pages = Registry::default();
     pages
-        .register(Surface::Dock, super::GitDockPage::<Model>::from_context)
+        .register(Surface::Dock, super::GitDockPage::from_context)
         .expect("unique Git dock page");
     assert_eq!(
         pages.descriptor(Surface::Dock, super::GIT_DOCK.id),
-        Some(<super::GitDockPage<Model> as Page>::DESCRIPTOR)
+        Some(<super::GitDockPage as Page>::DESCRIPTOR)
     );
     assert_eq!(
-        <super::GitDockPage<Model> as Page>::DESCRIPTOR.id,
+        <super::GitDockPage as Page>::DESCRIPTOR.id,
         super::GIT_DOCK.id
     );
 }
@@ -231,7 +222,7 @@ fn mounted_sidebar_shows_admission_failure_until_retry_or_scope_change() {
         MODEL.with(|slot| {
             slot.borrow()
                 .unwrap()
-                .update(|m| m.git.scope.as_mut().unwrap().incarnation += 1);
+                .update(|m| m.scope.as_mut().unwrap().incarnation += 1);
         })
     });
     assert!(!ui.has(BUSY));
@@ -242,7 +233,7 @@ fn tiled_graph_reloads_once_after_repository_authority_returns() {
     let mut ui = Mounted::mount(true);
     ui.update(|| {
         let model = MODEL.with(|slot| slot.borrow().unwrap());
-        let scope = model.with_untracked(|m| m.git.scope.clone().unwrap());
+        let scope = model.with_untracked(|m| m.scope.clone().unwrap());
         TILE.with(|slot| {
             slot.borrow().unwrap().set(Some(tiled::GitTile {
                 scope,
@@ -257,9 +248,9 @@ fn tiled_graph_reloads_once_after_repository_authority_returns() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.generation += 1;
-                m.git.overview = None;
-                m.git.presence = GitPresence::Failed;
+                m.generation += 1;
+                m.overview = None;
+                m.presence = GitPresence::Failed;
             })
         })
     });
@@ -267,8 +258,8 @@ fn tiled_graph_reloads_once_after_repository_authority_returns() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.presence = GitPresence::Repository;
-                m.git.overview = model().git.overview;
+                m.presence = GitPresence::Repository;
+                m.overview = model().overview;
             })
         })
     });
@@ -281,8 +272,8 @@ fn tiled_graph_reloads_once_after_repository_authority_returns() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.generation += 1;
-                m.git.graph_error = Some("Fixture graph failure".into());
+                m.generation += 1;
+                m.graph_error = Some("Fixture graph failure".into());
             })
         })
     });
@@ -292,13 +283,12 @@ fn tiled_graph_reloads_once_after_repository_authority_returns() {
 #[test]
 fn tiled_topology_waits_for_the_reader_and_recovers_with_repository_authority() {
     let mut ui = Mounted::mount(true);
-    let update_git = |change: fn(&mut GitView)| {
-        move || MODEL.with(|slot| slot.borrow().unwrap().update(|m| change(&mut m.git)))
-    };
+    let update_git =
+        |change: fn(&mut GitView)| move || MODEL.with(|slot| slot.borrow().unwrap().update(change));
     ui.update(|| {
         let model = MODEL.with(|slot| slot.borrow().unwrap());
-        let scope = model.with_untracked(|m| m.git.scope.clone().unwrap());
-        model.update(|m| m.git.loading = true);
+        let scope = model.with_untracked(|m| m.scope.clone().unwrap());
+        model.update(|m| m.loading = true);
         TILE.with(|slot| {
             slot.borrow().unwrap().set(Some(tiled::GitTile {
                 scope,
@@ -337,7 +327,7 @@ fn tiled_topology_waits_for_the_reader_and_recovers_with_repository_authority() 
     }));
     assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
     ui.update(update_git(|git| {
-        git.overview = model().git.overview;
+        git.overview = model().overview;
         git.presence = GitPresence::Repository;
     }));
     expect_topology(10);
@@ -348,7 +338,7 @@ fn tiled_topology_rail_scrolls_and_keeps_branch_rows_inside_it() {
     let mut ui = Mounted::mount(true);
     ui.update(|| {
         let model = MODEL.with(|slot| slot.borrow().unwrap());
-        let scope = model.with_untracked(|m| m.git.scope.clone().unwrap());
+        let scope = model.with_untracked(|m| m.scope.clone().unwrap());
         TILE.with(|slot| {
             slot.borrow().unwrap().set(Some(tiled::GitTile {
                 scope,
@@ -359,7 +349,7 @@ fn tiled_topology_rail_scrolls_and_keeps_branch_rows_inside_it() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                let snapshot = m.git.snapshot.as_ref().unwrap();
+                let snapshot = m.snapshot.as_ref().unwrap();
                 let nodes = (0..40)
                     .map(|index| GitBranchNode {
                         branch: GitBranch {
@@ -378,7 +368,7 @@ fn tiled_topology_rail_scrolls_and_keeps_branch_rows_inside_it() {
                         commits: Vec::new(),
                     })
                     .collect();
-                m.git.topology = Some(Arc::new(GitObservation {
+                m.topology = Some(Arc::new(GitObservation {
                     workspace: snapshot.workspace.clone(),
                     service: snapshot.service.clone(),
                     repository: snapshot.repository.clone(),
@@ -442,9 +432,9 @@ fn tiled_native_diff_fills_the_detail_card_as_it_grows() {
     let mut ui = Mounted::mount(true);
     ui.update(|| {
         let model = MODEL.with(|slot| slot.borrow().unwrap());
-        let scope = model.with_untracked(|m| m.git.scope.clone().unwrap());
+        let scope = model.with_untracked(|m| m.scope.clone().unwrap());
         model.update(|m| {
-            let snapshot = m.git.snapshot.as_ref().unwrap();
+            let snapshot = m.snapshot.as_ref().unwrap();
             let commit = snapshot.value.log[0].clone();
             let target = GitCommitTarget {
                 service: snapshot.service.clone(),
@@ -462,8 +452,8 @@ fn tiled_native_diff_fills_the_detail_card_as_it_grows() {
                 old_oid: "a".repeat(40),
                 new_oid: "b".repeat(40),
             };
-            m.git.target = Some(target.clone());
-            m.git.changes = Some(Arc::new(GitCommitChanges {
+            m.target = Some(target.clone());
+            m.changes = Some(Arc::new(GitCommitChanges {
                 commit,
                 base: None,
                 files: vec![file.clone()],
@@ -476,7 +466,7 @@ fn tiled_native_diff_fills_the_detail_card_as_it_grows() {
                     removed: 1,
                 })],
             }));
-            m.git.diff = Some(Arc::new(GitCommitDiff {
+            m.diff = Some(Arc::new(GitCommitDiff {
                 oid: target.commit.oid.clone(),
                 base: None,
                 file,
@@ -535,7 +525,7 @@ fn tiled_graph_continuation_failure_requires_explicit_retry() {
             let scope = slot
                 .borrow()
                 .unwrap()
-                .with_untracked(|m| m.git.scope.clone().unwrap());
+                .with_untracked(|m| m.scope.clone().unwrap());
             TILE.with(|tile| {
                 tile.borrow().unwrap().set(Some(tiled::GitTile {
                     scope,
@@ -560,14 +550,14 @@ fn tiled_graph_continuation_failure_requires_explicit_retry() {
     ui.update(move || {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                let snapshot = m.git.snapshot.as_ref().unwrap();
+                let snapshot = m.snapshot.as_ref().unwrap();
                 let commit = GitCommit {
                     oid: fixture_cursor.tips[0].clone(),
                     subject: "retained graph page".into(),
                     ..snapshot.value.log[0].clone()
                 };
-                m.git.graph_filter = Some(fixture_cursor.filter.clone());
-                m.git.graph = Some(Arc::new(GitObservation {
+                m.graph_filter = Some(fixture_cursor.filter.clone());
+                m.graph = Some(Arc::new(GitObservation {
                     workspace: snapshot.workspace.clone(),
                     service: snapshot.service.clone(),
                     repository: snapshot.repository.clone(),
@@ -600,8 +590,8 @@ fn tiled_graph_continuation_failure_requires_explicit_retry() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.generation += 1;
-                m.git.graph_error = Some("Fixture page failure".into());
+                m.generation += 1;
+                m.graph_error = Some("Fixture page failure".into());
             })
         })
     });
@@ -623,7 +613,7 @@ fn tiled_graph_row_click_focuses_the_window_on_that_commit() {
         let scope = MODEL.with(|slot| {
             slot.borrow()
                 .unwrap()
-                .with_untracked(|m| m.git.scope.clone().unwrap())
+                .with_untracked(|m| m.scope.clone().unwrap())
         });
         TILE.with(|slot| {
             slot.borrow().unwrap().set(Some(tiled::GitTile {
@@ -658,7 +648,7 @@ fn tiled_graph_row_click_focuses_the_window_on_that_commit() {
         move || {
             MODEL.with(|slot| {
                 slot.borrow().unwrap().update(|m| {
-                    let snapshot = m.git.snapshot.as_ref().unwrap();
+                    let snapshot = m.snapshot.as_ref().unwrap();
                     let older = GitCommit {
                         oid: "b".repeat(40),
                         subject: "other commit".into(),
@@ -670,8 +660,8 @@ fn tiled_graph_row_click_focuses_the_window_on_that_commit() {
                         subject: subject.into(),
                         ..older.clone()
                     };
-                    m.git.graph_filter = Some(query.filter);
-                    m.git.graph = Some(Arc::new(GitObservation {
+                    m.graph_filter = Some(query.filter);
+                    m.graph = Some(Arc::new(GitObservation {
                         workspace: snapshot.workspace.clone(),
                         service: snapshot.service.clone(),
                         repository: snapshot.repository.clone(),
@@ -724,7 +714,7 @@ fn graph_preserves_subject_space_and_observed_refs_at_the_table_breakpoint() {
     let mut ui = Mounted::mount(true);
     ui.update(|| {
         let model = MODEL.with(|slot| slot.borrow().unwrap());
-        let scope = model.with_untracked(|m| m.git.scope.clone().unwrap());
+        let scope = model.with_untracked(|m| m.scope.clone().unwrap());
         TILE.with(|slot| {
             slot.borrow().unwrap().set(Some(tiled::GitTile {
                 scope,
@@ -740,12 +730,12 @@ fn graph_preserves_subject_space_and_observed_refs_at_the_table_breakpoint() {
     ui.update(move || {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                let snapshot = m.git.snapshot.as_ref().unwrap();
+                let snapshot = m.snapshot.as_ref().unwrap();
                 let oid = snapshot.value.log[0].oid.clone();
                 let mut commit = snapshot.value.log[0].clone();
                 commit.subject = subject.into();
-                m.git.graph_filter = Some(filter);
-                m.git.graph = Some(Arc::new(GitObservation {
+                m.graph_filter = Some(filter);
+                m.graph = Some(Arc::new(GitObservation {
                     workspace: snapshot.workspace.clone(),
                     service: snapshot.service.clone(),
                     repository: snapshot.repository.clone(),
@@ -799,7 +789,7 @@ fn graph_preserves_subject_space_and_observed_refs_at_the_table_breakpoint() {
             slot.borrow().unwrap().update(|m| {
                 if let octarium_api::observe::resources::GitOverview::Repository {
                     status, ..
-                } = Arc::make_mut(m.git.overview.as_mut().unwrap())
+                } = Arc::make_mut(m.overview.as_mut().unwrap())
                 {
                     status.head.branch = None;
                 }
@@ -819,9 +809,9 @@ fn tiled_detail_stacks_at_narrow_width_without_losing_its_file_controls() {
     ui.update(move || {
         let model = MODEL.with(|slot| slot.borrow().unwrap());
         let tile = model.with_untracked(|m| {
-            let page = m.git.snapshot.as_ref().unwrap();
+            let page = m.snapshot.as_ref().unwrap();
             tiled::GitTile {
-                scope: m.git.scope.clone().unwrap(),
+                scope: m.scope.clone().unwrap(),
                 target: Some(GitCommitTarget {
                     workspace: page.workspace.clone(),
                     service: page.service.clone(),
@@ -842,7 +832,7 @@ fn tiled_detail_stacks_at_narrow_width_without_losing_its_file_controls() {
             new_oid: "c".repeat(40),
         };
         model.update(|m| {
-            m.git.changes = Some(Arc::new(GitCommitChanges {
+            m.changes = Some(Arc::new(GitCommitChanges {
                 commit: target.commit.clone(),
                 base: None,
                 files: vec![file.clone()],
@@ -855,13 +845,13 @@ fn tiled_detail_stacks_at_narrow_width_without_losing_its_file_controls() {
                     removed: 4,
                 })],
             }));
-            m.git.diff = Some(Arc::new(GitCommitDiff {
+            m.diff = Some(Arc::new(GitCommitDiff {
                 oid: target.commit.oid.clone(),
                 base: None,
                 file,
                 content: GitDiffContent::Text("@@ -1 +1 @@\n-old\n+new\n".into()),
             }));
-            m.git.target = Some(target);
+            m.target = Some(target);
         });
         TILE.with(|slot| slot.borrow().unwrap().set(Some(tile)));
     });
@@ -913,7 +903,7 @@ fn tiled_inspector_reads_latest_target_when_competing_read_settles() {
         let model = MODEL.with(|slot| slot.borrow().unwrap());
         let tile = TILE.with(|slot| slot.borrow().unwrap());
         let (scope, older, latest) = model.with_untracked(|m| {
-            let page = m.git.snapshot.as_ref().unwrap();
+            let page = m.snapshot.as_ref().unwrap();
             let older = GitCommitTarget {
                 workspace: page.workspace.clone(),
                 service: page.service.clone(),
@@ -924,13 +914,13 @@ fn tiled_inspector_reads_latest_target_when_competing_read_settles() {
             let mut latest = older.clone();
             latest.commit.oid = "a".repeat(40);
             latest.commit.subject = "latest selection".into();
-            (m.git.scope.clone().unwrap(), older, latest)
+            (m.scope.clone().unwrap(), older, latest)
         });
         model.update(|m| {
-            m.git.loading = true;
-            m.git.generation = 8;
-            m.git.target = Some(older.clone());
-            Arc::make_mut(m.git.snapshot.as_mut().unwrap())
+            m.loading = true;
+            m.generation = 8;
+            m.target = Some(older.clone());
+            Arc::make_mut(m.snapshot.as_mut().unwrap())
                 .value
                 .log
                 .push(latest.commit.clone());
@@ -945,14 +935,13 @@ fn tiled_inspector_reads_latest_target_when_competing_read_settles() {
         }));
     });
     assert!(INTENTS.with(|slot| slot.borrow().is_empty()));
-    ui.update(|| MODEL.with(|slot| slot.borrow().unwrap().update(|m| m.git.loading = false)));
+    ui.update(|| MODEL.with(|slot| slot.borrow().unwrap().update(|m| m.loading = false)));
     INTENTS.with(|slot| {
         let intents = slot.borrow();
         assert_eq!(intents.len(), 1);
         assert_eq!(intents[0].generation, 8);
         assert!(matches!(&intents[0].action, GitAction::Changes(target) if target.commit.subject == "latest selection"));
     });
-    ui.update(|| MODEL.with(|slot| slot.borrow().unwrap().update(|m| m.blocked = true)));
     assert_eq!(INTENTS.with(|slot| slot.borrow().len()), 1);
 }
 
@@ -1125,7 +1114,7 @@ impl Mounted {
 #[test]
 fn groups_keep_index_and_disk_independent_and_conflicts_exclusive() {
     let model = model();
-    let snapshot = &model.git.snapshot.unwrap().value.status;
+    let snapshot = &model.snapshot.unwrap().value.status;
     let unstaged = status::rows(&snapshot.paths, status::Group::Unstaged);
     assert_eq!(unstaged.len(), 2);
     assert_eq!(unstaged[0].path.as_bytes(), b"src/a.rs");
@@ -1186,7 +1175,7 @@ fn mounted_tabs_switch_auto_refresh_and_resize_commit_detail_split() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                let snapshot = m.git.snapshot.as_ref().unwrap();
+                let snapshot = m.snapshot.as_ref().unwrap();
                 let target = GitCommitTarget {
                     service: snapshot.service.clone(),
                     workspace: snapshot.workspace.clone(),
@@ -1194,8 +1183,8 @@ fn mounted_tabs_switch_auto_refresh_and_resize_commit_detail_split() {
                     commit: snapshot.value.log[0].clone(),
                     range_base: None,
                 };
-                m.git.target = Some(target);
-                m.git.changes = Some(Arc::new(GitCommitChanges {
+                m.target = Some(target);
+                m.changes = Some(Arc::new(GitCommitChanges {
                     commit: snapshot.value.log[0].clone(),
                     base: None,
                     files: Vec::new(),
@@ -1232,7 +1221,7 @@ fn mounted_tabs_switch_auto_refresh_and_resize_commit_detail_split() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.log_offset = 100;
+                m.log_offset = 100;
             })
         })
     });
@@ -1261,7 +1250,7 @@ fn mounted_log_scroll_down_loads_older_commits_even_across_busy_refresh() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                let snapshot = Arc::make_mut(m.git.snapshot.as_mut().unwrap());
+                let snapshot = Arc::make_mut(m.snapshot.as_mut().unwrap());
                 snapshot.value.log = (0..100)
                     .map(|i| GitCommit {
                         oid: format!("{i:040x}"),
@@ -1271,8 +1260,8 @@ fn mounted_log_scroll_down_loads_older_commits_even_across_busy_refresh() {
                         subject: format!("commit {i}"),
                     })
                     .collect();
-                m.git.log_has_older = true;
-                m.git.loading = true;
+                m.log_has_older = true;
+                m.loading = true;
             })
         })
     });
@@ -1295,7 +1284,7 @@ fn mounted_log_scroll_down_loads_older_commits_even_across_busy_refresh() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.loading = false;
+                m.loading = false;
             })
         })
     });
@@ -1311,14 +1300,14 @@ fn mounted_log_scroll_down_loads_older_commits_even_across_busy_refresh() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.loading = true;
+                m.loading = true;
             })
         })
     });
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.loading = false;
+                m.loading = false;
             })
         })
     });
@@ -1339,7 +1328,7 @@ fn mounted_log_scroll_down_loads_older_commits_even_across_busy_refresh() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                let snapshot = Arc::make_mut(m.git.snapshot.as_mut().unwrap());
+                let snapshot = Arc::make_mut(m.snapshot.as_mut().unwrap());
                 snapshot.value.log = (0..200)
                     .map(|i| GitCommit {
                         oid: format!("{i:040x}"),
@@ -1349,8 +1338,8 @@ fn mounted_log_scroll_down_loads_older_commits_even_across_busy_refresh() {
                         subject: format!("commit {i}"),
                     })
                     .collect();
-                m.git.log_has_older = true;
-                m.git.loading = false;
+                m.log_has_older = true;
+                m.loading = false;
             })
         })
     });
@@ -1394,7 +1383,7 @@ fn mounted_history_keeps_both_lines_and_head_inside_a_narrow_row() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                let snapshot = Arc::make_mut(m.git.snapshot.as_mut().unwrap());
+                let snapshot = Arc::make_mut(m.snapshot.as_mut().unwrap());
                 snapshot.value.log[0].subject =
                     "history subject with a very long suffix ".repeat(6);
             });
@@ -1452,9 +1441,9 @@ fn history_of_git_status_renders_before_a_fresh_overview() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.cached_overview = m.git.overview.take();
-                m.git.presence = GitPresence::Unknown;
-                m.git.overview_pending = true;
+                m.cached_overview = m.overview.take();
+                m.presence = GitPresence::Unknown;
+                m.overview_pending = true;
             })
         })
     });
@@ -1463,9 +1452,9 @@ fn history_of_git_status_renders_before_a_fresh_overview() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.cached_overview = None;
-                m.git.presence = GitPresence::Absent;
-                m.git.overview_pending = false;
+                m.cached_overview = None;
+                m.presence = GitPresence::Absent;
+                m.overview_pending = false;
             })
         })
     });
@@ -1479,7 +1468,7 @@ fn overview_loading_only_appears_before_the_first_status() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.overview_pending = true;
+                m.overview_pending = true;
             })
         })
     });
@@ -1487,7 +1476,7 @@ fn overview_loading_only_appears_before_the_first_status() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.overview = None;
+                m.overview = None;
             })
         })
     });
@@ -1520,16 +1509,12 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
         assert_eq!(intents[0].generation, 7);
         assert!(matches!(intents[0].action, GitAction::Observe));
     });
-    ui.update(|| MODEL.with(|slot| slot.borrow().unwrap().update(|m| m.blocked = true)));
+    ui.update(|| BLOCKED.with(|slot| slot.borrow().unwrap().set(true)));
     ui.press(refresh);
     INTENTS.with(|slot| assert_eq!(slot.borrow().len(), 1));
     ui.update(|| {
-        MODEL.with(|slot| {
-            slot.borrow().unwrap().update(|m| {
-                m.blocked = false;
-                m.git.loading = true;
-            })
-        })
+        BLOCKED.with(|slot| slot.borrow().unwrap().set(false));
+        MODEL.with(|slot| slot.borrow().unwrap().update(|m| m.loading = true));
     });
     assert!(!ui.has("Reading Git status"));
     ui.press(refresh);
@@ -1537,8 +1522,8 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.loading = false;
-                m.git.error = Some("refresh failed".into());
+                m.loading = false;
+                m.error = Some("refresh failed".into());
             })
         })
     });
@@ -1552,8 +1537,8 @@ fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.error = None;
-                if let Some(overview) = m.git.overview.as_mut()
+                m.error = None;
+                if let Some(overview) = m.overview.as_mut()
                     && let octarium_api::observe::resources::GitOverview::Repository {
                         status, ..
                     } = Arc::make_mut(overview)
@@ -1590,7 +1575,7 @@ fn mounted_status_group_virtualizes_past_200_paths_without_limit_notice() {
                         )
                     })
                     .collect();
-                if let Some(overview) = m.git.overview.as_mut()
+                if let Some(overview) = m.overview.as_mut()
                     && let octarium_api::observe::resources::GitOverview::Repository {
                         status, ..
                     } = Arc::make_mut(overview)
@@ -1610,10 +1595,10 @@ fn absent_root_offers_creation_and_dispatches_an_init_intent() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.snapshot = None;
-                m.git.overview = None;
-                m.git.presence = GitPresence::Absent;
-                m.git.setup = crate::setup::GitSetup::default();
+                m.snapshot = None;
+                m.overview = None;
+                m.presence = GitPresence::Absent;
+                m.setup = crate::setup::GitSetup::default();
             })
         })
     });
@@ -1642,10 +1627,10 @@ fn onboarding_offers_a_linked_worktree_only_until_one_exists() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.presence = GitPresence::Repository;
-                m.git.setup.initialized = true;
-                m.git.setup.worktree_path = "/tmp/repo-wt".into();
-                m.git.setup.worktree_branch = "repo-wt".into();
+                m.presence = GitPresence::Repository;
+                m.setup.initialized = true;
+                m.setup.worktree_path = "/tmp/repo-wt".into();
+                m.setup.worktree_branch = "repo-wt".into();
             })
         })
     });
@@ -1675,7 +1660,7 @@ fn onboarding_offers_a_linked_worktree_only_until_one_exists() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                let snapshot = Arc::make_mut(m.git.snapshot.as_mut().unwrap());
+                let snapshot = Arc::make_mut(m.snapshot.as_mut().unwrap());
                 snapshot.value.worktrees.push(GitWorktree {
                     path: "/tmp/repo-wt".into(),
                     head: None,
@@ -1699,16 +1684,16 @@ fn unborn_repository_offers_the_first_commit_and_stages_what_it_shows() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.presence = GitPresence::Repository;
-                m.git.probe = None;
-                let overview = Arc::make_mut(m.git.overview.as_mut().unwrap());
+                m.presence = GitPresence::Repository;
+                m.probe = None;
+                let overview = Arc::make_mut(m.overview.as_mut().unwrap());
                 if let octarium_api::observe::resources::GitOverview::Repository {
                     status, ..
                 } = overview
                 {
                     status.head.oid = None;
                 }
-                if let Some(snapshot) = m.git.snapshot.as_mut() {
+                if let Some(snapshot) = m.snapshot.as_mut() {
                     Arc::make_mut(snapshot).value.status.head.oid = None;
                 }
             })

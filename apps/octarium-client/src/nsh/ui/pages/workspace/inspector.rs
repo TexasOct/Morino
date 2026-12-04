@@ -402,7 +402,7 @@ fn register_git(
                 crate::nsh::ui::dock::git::tile_opener(&state),
             ));
             GitDrawerPage {
-                model: state.model,
+                model: Prop::bind(move || state.model.with(|m| m.git.clone())),
                 submit: admit.clone(),
                 blocked: computed(|| false),
                 visible: computed(|| true),

@@ -3,7 +3,7 @@ use status::Group;
 
 use super::*;
 
-pub(super) fn status<M: GitModel>(model: Signal<M>, copy: GitCopy) -> impl IntoElement {
+pub(super) fn status(model: Prop<GitView>, copy: GitCopy) -> impl IntoElement {
     // One fold set for the whole pane: a directory the reader collapsed stays
     // collapsed in every group it appears in.
     let folded = signal(std::collections::BTreeSet::<String>::new());
@@ -32,8 +32,7 @@ pub(super) fn status<M: GitModel>(model: Signal<M>, copy: GitCopy) -> impl IntoE
             let expanded = signal(true);
             let paths = computed(move || {
                 model.with(|m| {
-                    m.git()
-                        .displayed_status()
+                    m.displayed_status()
                         .map(|status| status::rows(&status.paths, group))
                         .unwrap_or_default()
                 })

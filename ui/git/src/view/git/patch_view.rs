@@ -4,10 +4,10 @@ use octarium_api::git::{GitCommitFile, GitCommitTarget, GitDiffContent};
 use octarium_i18n::message::MessageId;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
-use super::{GitCopy, GitModel, Submit, presentation, read_button, tiled::icon_action, tr};
+use super::{GitCopy, Submit, presentation, read_button, tiled::icon_action, tr};
 use crate::{
     patch::{self, Kind, Patch, Row},
-    reader::{GitAction, GitIntent},
+    reader::{GitAction, GitIntent, GitView},
 };
 
 pub(super) struct PatchHeader {
@@ -15,8 +15,8 @@ pub(super) struct PatchHeader {
     pub actions: AnyElement,
 }
 
-pub(super) fn patch_parts<M: GitModel>(
-    model: Signal<M>,
+pub(super) fn patch_parts(
+    model: Prop<GitView>,
     copy: GitCopy,
     maximized: Option<Memo<bool>>,
     submit: Submit,
@@ -34,7 +34,7 @@ pub(super) fn patch_parts<M: GitModel>(
         })
     });
     let native = computed(move || split.get() || wrap.get());
-    let ignore = computed(move || model.with(|m| m.git().diff_ignores_whitespace));
+    let ignore = computed(move || model.with(|m| m.diff_ignores_whitespace));
     let allowed = signal(
         None::<(
             crate::reader::GitScope,
@@ -45,7 +45,7 @@ pub(super) fn patch_parts<M: GitModel>(
     );
     let input = computed(move || {
         model.with(|m| {
-            let git = m.git();
+            let git = m;
             let diff = git.diff.as_ref()?;
             if let Some(ready) = ready {
                 let target = git.target.as_ref()?;
@@ -67,8 +67,8 @@ pub(super) fn patch_parts<M: GitModel>(
         input.with(|diff| {
             model.with(|m| {
                 Some((
-                    m.git().scope.clone()?,
-                    m.git().target.clone()?,
+                    m.scope.clone()?,
+                    m.target.clone()?,
                     diff.as_ref()?.file.clone(),
                     ignore.get(),
                 ))
@@ -171,13 +171,13 @@ pub(super) fn patch_parts<M: GitModel>(
                 .child(
                     icon_action("code", copy, MessageId::GitDiffIgnoreWhitespace)
                         .selected(move || ignore.get())
-                        .disabled(move || !has_patch.get() || model.with(|m| m.git().loading))
+                        .disabled(move || !has_patch.get() || model.with(|m| m.loading))
                         .on_press(move || {
                             if !has_patch.get_untracked() {
                                 return;
                             }
                             let request = model.with_untracked(|m| {
-                                let git = m.git();
+                                let git = m;
                                 Some((
                                     git.scope.clone()?,
                                     git.generation,

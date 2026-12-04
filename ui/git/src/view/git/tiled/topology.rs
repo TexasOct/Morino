@@ -10,8 +10,7 @@ use octarium_ui_component::badge::BadgeTone;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::{
-    GitCopy, GitModel, GitTile, TileControls, branch_name, head, icon_action, labels, read_button,
-    tr,
+    GitCopy, GitTile, TileControls, branch_name, head, icon_action, labels, read_button, tr,
 };
 use crate::reader::GitAction;
 
@@ -97,8 +96,9 @@ fn heading(copy: GitCopy, id: MessageId) -> impl IntoElement {
         .text_color(style::color(ColorRole::Text))
 }
 
-pub(super) fn panel<M: GitModel>(
-    model: Signal<M>,
+pub(super) fn panel(
+    model: Prop<crate::reader::GitView>,
+    blocked: Memo<bool>,
     tile: Memo<Option<GitTile>>,
     visible: Signal<bool>,
     controls: TileControls,
@@ -106,7 +106,7 @@ pub(super) fn panel<M: GitModel>(
     copy: GitCopy,
 ) -> impl IntoElement {
     let selected = signal(None::<String>);
-    let entries = computed(move || model.with(|m| m.git().topology.clone()));
+    let entries = computed(move || model.with(|m| m.topology.clone()));
     let active_branch = computed(move || {
         let obs = entries.get()?;
         selected
@@ -119,7 +119,6 @@ pub(super) fn panel<M: GitModel>(
     let rail_size = signal(Size::new(Points(0.0), Points(0.0)));
 
     let rail_ratio = signal(None::<f32>);
-    let blocked = computed(move || model.with(|m| m.composing()));
     let split = computed(move || {
         let size = rail_size.get();
         let seam = if size.width.0 > 0.0 {
@@ -532,9 +531,9 @@ pub(super) fn panel<M: GitModel>(
         .min_h(px(0.0))
         .style_when(move || !visible.get(), |s| s.hidden())
         .child(when(
-            move || model.with(|m| m.git().topology_error.is_some()),
+            move || model.with(|m| m.topology_error.is_some()),
             move || {
-                text(move || model.with(|m| m.git().topology_error.clone().unwrap_or_default()))
+                text(move || model.with(|m| m.topology_error.clone().unwrap_or_default()))
                     .modern_secondary()
                     .p(px(space::SM))
             },

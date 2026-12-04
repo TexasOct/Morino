@@ -20,9 +20,9 @@ pub(super) fn short_oid(oid: &str) -> String {
     oid.chars().take(SHORT_OID).collect()
 }
 
-pub(super) fn title<M: GitModel>(model: Signal<M>, copy: GitCopy) -> String {
+pub(super) fn title(model: Prop<GitView>, copy: GitCopy) -> String {
     model.with(|m| {
-        head_of(m.git()).map_or_else(String::new, |head| {
+        head_of(m).map_or_else(String::new, |head| {
             head.branch
                 .clone()
                 .unwrap_or_else(|| tr(copy, MessageId::GitDetached))
@@ -31,9 +31,9 @@ pub(super) fn title<M: GitModel>(model: Signal<M>, copy: GitCopy) -> String {
 }
 
 /// `a1b2c3d4 · origin/main · ↑2 ↓1`, or `a1b2c3d4 · Local only` without an upstream.
-pub(super) fn detail<M: GitModel>(model: Signal<M>, copy: GitCopy) -> String {
+pub(super) fn detail(model: Prop<GitView>, copy: GitCopy) -> String {
     model.with(|m| {
-        let Some(head) = head_of(m.git()) else {
+        let Some(head) = head_of(m) else {
             return String::new();
         };
         let mut parts = Vec::new();
@@ -61,8 +61,8 @@ pub(super) fn detail<M: GitModel>(model: Signal<M>, copy: GitCopy) -> String {
     })
 }
 
-pub(super) fn is_head<M: GitModel>(model: Signal<M>, oid: &str) -> bool {
-    model.with(|m| head_of(m.git()).and_then(|head| head.oid.as_deref()) == Some(oid))
+pub(super) fn is_head(model: Prop<GitView>, oid: &str) -> bool {
+    model.with(|m| head_of(m).and_then(|head| head.oid.as_deref()) == Some(oid))
 }
 
 /// `a1b2c3d4 · texas · 2 hours ago`.
@@ -92,10 +92,9 @@ pub(super) fn commit_time(copy: GitCopy, committed_at: i64) -> String {
     )
 }
 
-pub(super) fn clean<M: GitModel>(model: Signal<M>) -> bool {
+pub(super) fn clean(model: Prop<GitView>) -> bool {
     model.with(|m| {
-        m.git()
-            .displayed_status()
+        m.displayed_status()
             .is_some_and(octarium_api::git::GitStatus::is_clean)
     })
 }

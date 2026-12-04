@@ -16,6 +16,7 @@ pub mod history_feedback;
 pub mod row;
 pub mod tab;
 pub mod transcript;
+pub mod viewport_cache;
 
 pub(crate) const COMPACT_COMMAND: &str = "compact";
 

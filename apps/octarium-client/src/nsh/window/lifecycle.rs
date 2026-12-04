@@ -358,7 +358,7 @@ impl ViewState {
 
     pub(in crate::nsh) fn mark_preview_mounted(
         &self,
-        preview: &crate::runtime::viewport_cache::Preview,
+        preview: &octarium_ui_sessions::viewport_cache::Preview,
     ) {
         preview
             .mounted

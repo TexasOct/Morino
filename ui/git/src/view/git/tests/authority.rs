@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn immutable_history_and_file_authority_fences_reject_replacements() {
     let mut m = model();
-    let snapshot = Arc::make_mut(m.git.snapshot.as_mut().unwrap());
+    let snapshot = Arc::make_mut(m.snapshot.as_mut().unwrap());
     let commit = GitCommit {
         oid: "a".repeat(40),
         parents: vec![],
@@ -19,8 +19,8 @@ fn immutable_history_and_file_authority_fences_reject_replacements() {
         commit: commit.clone(),
         range_base: None,
     };
-    let identity = HistoryIdentity(m.git.scope.clone().unwrap(), target.clone());
-    assert!(history_available(&m.git, &identity));
+    let identity = HistoryIdentity(m.scope.clone().unwrap(), target.clone());
+    assert!(history_available(&m, &identity));
     let file = GitCommitFile {
         path: GitPath::new(b"src/file.rs".to_vec()).unwrap(),
         original_path: None,
@@ -30,8 +30,8 @@ fn immutable_history_and_file_authority_fences_reject_replacements() {
         old_oid: "b".repeat(40),
         new_oid: "c".repeat(40),
     };
-    m.git.target = Some(target);
-    m.git.changes = Some(Arc::new(GitCommitChanges {
+    m.target = Some(target);
+    m.changes = Some(Arc::new(GitCommitChanges {
         commit,
         base: None,
         files: vec![file.clone()],
@@ -42,23 +42,21 @@ fn immutable_history_and_file_authority_fences_reject_replacements() {
         lines: Vec::new(),
     }));
     let file_identity = FileIdentity(identity.clone(), file);
-    assert!(file_available(&m.git, &file_identity));
-    m.git.loading = true;
-    assert!(!history_available(&m.git, &identity));
-    assert!(!file_available(&m.git, &file_identity));
-    m.git.loading = false;
-    Arc::make_mut(m.git.changes.as_mut().unwrap()).files.clear();
-    assert!(!file_available(&m.git, &file_identity));
-    Arc::make_mut(m.git.snapshot.as_mut().unwrap())
-        .service
-        .epoch += 1;
-    assert!(!history_available(&m.git, &identity));
+    assert!(file_available(&m, &file_identity));
+    m.loading = true;
+    assert!(!history_available(&m, &identity));
+    assert!(!file_available(&m, &file_identity));
+    m.loading = false;
+    Arc::make_mut(m.changes.as_mut().unwrap()).files.clear();
+    assert!(!file_available(&m, &file_identity));
+    Arc::make_mut(m.snapshot.as_mut().unwrap()).service.epoch += 1;
+    assert!(!history_available(&m, &identity));
 }
 
 #[test]
 fn direct_parent_authority_is_exact_and_limited_to_the_observed_comparison() {
     let mut m = model();
-    let snapshot = m.git.snapshot.as_ref().unwrap();
+    let snapshot = m.snapshot.as_ref().unwrap();
     let parent = GitCommit {
         oid: "b".repeat(40),
         parents: vec![],
@@ -83,9 +81,9 @@ fn direct_parent_authority_is_exact_and_limited_to_the_observed_comparison() {
         commit: parent.clone(),
         ..target.clone()
     };
-    m.git.target = Some(target);
-    assert!(!m.git.knows_commit(&candidate));
-    m.git.changes = Some(Arc::new(GitCommitChanges {
+    m.target = Some(target);
+    assert!(!m.knows_commit(&candidate));
+    m.changes = Some(Arc::new(GitCommitChanges {
         commit: child,
         base: Some(parent.oid.clone()),
         files: vec![],
@@ -95,12 +93,12 @@ fn direct_parent_authority_is_exact_and_limited_to_the_observed_comparison() {
         refs: vec![],
         lines: vec![],
     }));
-    assert!(m.git.knows_commit(&candidate));
+    assert!(m.knows_commit(&candidate));
     candidate.commit.subject = "substituted".into();
-    assert!(!m.git.knows_commit(&candidate));
+    assert!(!m.knows_commit(&candidate));
     candidate.commit = parent;
     candidate.service.epoch += 1;
-    assert!(!m.git.knows_commit(&candidate));
+    assert!(!m.knows_commit(&candidate));
 }
 
 #[test]
@@ -132,8 +130,8 @@ fn absence_is_a_pane_state_and_only_failures_interrupt_the_window() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.snapshot = None;
-                m.git.presence = GitPresence::Absent;
+                m.snapshot = None;
+                m.presence = GitPresence::Absent;
             })
         })
     });
@@ -149,9 +147,9 @@ fn absence_is_a_pane_state_and_only_failures_interrupt_the_window() {
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
-                m.git.snapshot = None;
-                m.git.presence = GitPresence::Failed;
-                m.git.diagnostic = Some("Workspace root is unavailable".into());
+                m.snapshot = None;
+                m.presence = GitPresence::Failed;
+                m.diagnostic = Some("Workspace root is unavailable".into());
             })
         })
     });

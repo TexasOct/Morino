@@ -106,7 +106,7 @@ pub(super) fn mount(
     pages
         .borrow_mut()
         .register(Surface::Dock, move || {
-            octarium_ui_git::view::git::GitDockPage::<crate::nsh::window::model::Model>::from_context()
+            octarium_ui_git::view::git::GitDockPage::from_context()
         })
         .expect("unique git dock page");
     let file_family = settings.font_family(FontTarget::File);

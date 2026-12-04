@@ -43,8 +43,6 @@ fn count(copy: GitCopy, id: MessageId, value: usize) -> String {
 use octarium_ui_surface::{Page, PageDescriptor, PageId};
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
-use super::GitModel;
-
 fn compact_git_segment(icon: &str) -> nsh_base::ButtonElement {
     style::equal_segment(icon)
         .modern_type(typography::TAB)
@@ -144,15 +142,15 @@ pub const GIT_DRAWER: PageDescriptor = PageDescriptor {
     icon: "git-branch",
 };
 
-pub struct GitDrawerPage<M> {
-    pub model: Signal<M>,
+pub struct GitDrawerPage {
+    pub model: Prop<GitView>,
     pub submit: Submit,
     pub blocked: Memo<bool>,
     pub visible: Memo<bool>,
     pub copy: GitCopy,
 }
 
-impl<M: GitModel> Page for GitDrawerPage<M> {
+impl Page for GitDrawerPage {
     const DESCRIPTOR: PageDescriptor = GIT_DRAWER;
 
     fn mount(self) -> AnyElement {
@@ -221,8 +219,8 @@ fn history_available(view: &GitView, identity: &HistoryIdentity) -> bool {
         })
 }
 
-fn repository<M: GitModel>(model: &Signal<M>) -> bool {
-    model.with(|m| matches!(m.git().presence, GitPresence::Repository))
+fn repository(model: &Prop<GitView>) -> bool {
+    model.with(|m| matches!(m.presence, GitPresence::Repository))
 }
 
 fn file_available(view: &GitView, identity: &FileIdentity) -> bool {
@@ -239,8 +237,8 @@ fn file_available(view: &GitView, identity: &FileIdentity) -> bool {
 
 /// Locale-aware Git pane. The legacy entry point retains its English fallback;
 /// the App should pass the same locale signal it gives the Files pane here.
-pub fn git_panel_localized<M: GitModel>(
-    model: Signal<M>,
+pub fn git_panel_localized(
+    model: Prop<GitView>,
     admit: Submit,
     blocked: Memo<bool>,
     visible: Memo<bool>,
@@ -265,7 +263,7 @@ pub fn git_panel_localized<M: GitModel>(
     let preferred_history_height = signal(None::<f32>);
     let history_split = computed(move || {
         let size = history_body_size.get();
-        let has_detail = !has_tile && model.with(|m| m.git().target.is_some());
+        let has_detail = !has_tile && model.with(|m| m.target.is_some());
         let seam = if has_detail {
             dimension::RESIZE_HANDLE.min(size.height.0)
         } else {
@@ -299,7 +297,7 @@ pub fn git_panel_localized<M: GitModel>(
     // unusable repository and setup refusals stay inside the pane.
     crate::view::observe_error(move || {
         model.with(|m| {
-            let view = m.git();
+            let view = m;
             if matches!(view.presence, GitPresence::Failed) {
                 return view.diagnostic.clone().or_else(|| view.error.clone());
             }
@@ -310,8 +308,7 @@ pub fn git_panel_localized<M: GitModel>(
     // form that asked for it has nothing left to say.
     effect(move || {
         let remote_set = model.with(|m| {
-            m.git()
-                .snapshot
+            m.snapshot
                 .as_ref()
                 .is_some_and(|s| !s.value.remotes.is_empty())
         });
@@ -324,7 +321,7 @@ pub fn git_panel_localized<M: GitModel>(
         }
         // A dismissal still closes it, and so does leaving the step behind.
         if requested.get() == Some(SetupStep::Worktree)
-            && model.with(|m| m.git().setup.dismissed_worktree)
+            && model.with(|m| m.setup.dismissed_worktree)
         {
             requested.set(None);
         }
@@ -335,7 +332,7 @@ pub fn git_panel_localized<M: GitModel>(
     let seeded = drafts.clone();
     effect(move || {
         let (branch, name, email) = model.with(|m| {
-            let setup = &m.git().setup;
+            let setup = &m.setup;
             (
                 setup.branch.clone(),
                 setup.identity_name.clone(),
@@ -353,10 +350,9 @@ pub fn git_panel_localized<M: GitModel>(
         }
         // The worktree card derives a sibling destination from the repository
         // the pane already resolved.
-        if model.with(|m| m.git().setup_step() == Some(crate::setup::SetupStep::Worktree))
+        if model.with(|m| m.setup_step() == Some(crate::setup::SetupStep::Worktree))
             && let Some(root) = model.with(|m| {
-                m.git()
-                    .snapshot
+                m.snapshot
                     .as_ref()
                     .map(|snapshot| snapshot.repository.worktree_root.clone())
             })
@@ -370,7 +366,7 @@ pub fn git_panel_localized<M: GitModel>(
     let probe_submit = submit.clone();
     effect(move || {
         let needs = model.with(|m| {
-            let view = m.git();
+            let view = m;
             !matches!(
                 view.presence,
                 GitPresence::Repository | GitPresence::Unknown
@@ -391,15 +387,15 @@ pub fn git_panel_localized<M: GitModel>(
             return;
         }
         let needs = model.with(|m| {
-            let view = m.git();
+            let view = m;
             matches!(view.presence, GitPresence::Repository)
                 && view.snapshot.is_none()
                 && !view.loading
                 && view.scope.is_some()
         });
-        if needs && let Some(scope) = model.with(|m| m.git().scope.clone()) {
+        if needs && let Some(scope) = model.with(|m| m.scope.clone()) {
             observed.set(true);
-            let generation = model.with(|m| m.git().generation);
+            let generation = model.with(|m| m.generation);
             let _ = observe_once(GitIntent {
                 scope,
                 generation,
@@ -417,9 +413,8 @@ pub fn git_panel_localized<M: GitModel>(
     let newer_submit = submit.clone();
     let effect_submit = submit.clone();
     let files = submit;
-    let disabled = computed(move || {
-        blocked.get() || model.with(|m| m.git().loading || m.git().scope.is_none())
-    });
+    let disabled =
+        computed(move || blocked.get() || model.with(|m| m.loading || m.scope.is_none()));
 
     // Clear paging edge guards once a read settles, and flush deferred
     // tab-refresh, jump-to-top, or edge-load requests once ready.
@@ -435,7 +430,7 @@ pub fn git_panel_localized<M: GitModel>(
             scope,
             generation,
         ) = model.with(|m| {
-            let view = m.git();
+            let view = m;
             (
                 matches!(view.presence, GitPresence::Repository),
                 view.loading,
@@ -528,7 +523,7 @@ pub fn git_panel_localized<M: GitModel>(
                 return;
             }
             let (loading, has_older, next_skip, scope, generation) = model.with_untracked(|m| {
-                let view = m.git();
+                let view = m;
                 (
                     view.loading,
                     view.log_has_older,
@@ -570,7 +565,7 @@ pub fn git_panel_localized<M: GitModel>(
                 return;
             }
             let (loading, log_offset, scope, generation) = model.with_untracked(|m| {
-                let view = m.git();
+                let view = m;
                 (
                     view.loading,
                     view.log_offset,
@@ -613,7 +608,7 @@ pub fn git_panel_localized<M: GitModel>(
         .pb(px(space::SM))
         .gap(px(space::SM))
         .child(when(
-            move || model.with(|m| m.git().overview_pending && m.git().status().is_none()),
+            move || model.with(|m| m.overview_pending && m.status().is_none()),
             move || text(move || tr(copy, MessageId::GitLoading)).modern_secondary(),
         ))
         .child(when(
@@ -621,8 +616,8 @@ pub fn git_panel_localized<M: GitModel>(
                 // Presence without a repository needs guidance,
                 // and so does a repository that has none of its
                 // own commits yet.
-                (model.with(|m| m.git().cached_overview.is_none()) && !repository(&model))
-                    || model.with(|m| m.git().setup_step().is_some())
+                (model.with(|m| m.cached_overview.is_none()) && !repository(&model))
+                    || model.with(|m| m.setup_step().is_some())
                     || requested.get().is_some()
             },
             move || {
@@ -637,12 +632,12 @@ pub fn git_panel_localized<M: GitModel>(
             },
         ))
         .child(when(
-            move || model.with(|m| m.git().displayed_status().is_some()),
+            move || model.with(|m| m.displayed_status().is_some()),
             move || presentation::status(model, copy),
         ));
     let history_rows = computed(move || {
         model.with(|m| {
-            let view = m.git();
+            let view = m;
             view.scope
                 .as_ref()
                 .zip(view.snapshot.as_ref())
@@ -697,12 +692,11 @@ pub fn git_panel_localized<M: GitModel>(
                         let identity = Rc::new(HistoryIdentity(row.0, row.2));
                         let enabled_identity = identity.clone();
                         let head_commit = move || head::is_head(model, &commit.get().2.commit.oid);
-                        let selected = move || {
-                            model.with(|m| m.git().target.as_ref() == Some(&commit.get().2))
-                        };
+                        let selected =
+                            move || model.with(|m| m.target.as_ref() == Some(&commit.get().2));
                         let totals = computed(move || {
                             model.with(|m| {
-                                let git = m.git();
+                                let git = m;
                                 if git.scope.as_ref() != Some(&commit.get().0) || !selected() {
                                     return None;
                                 }
@@ -726,8 +720,7 @@ pub fn git_panel_localized<M: GitModel>(
                             })
                             .disabled(move || {
                                 disabled.get()
-                                    || !model
-                                        .with(|m| history_available(m.git(), &enabled_identity))
+                                    || !model.with(|m| history_available(m, &enabled_identity))
                             })
                             .px(px(0.0))
                             .selected(selected)
@@ -735,7 +728,7 @@ pub fn git_panel_localized<M: GitModel>(
                             .focus_visible(|s| s.bg(style::tint(style::ColorRole::Focus, 0.15)))
                             .on_press(move || {
                                 let row = commit.get_untracked();
-                                let current = model.with_untracked(|m| m.git().clone());
+                                let current = model.with_untracked(|m| m.clone());
                                 if disabled.get_untracked()
                                     || row.0 != identity.0
                                     || row.2 != identity.1
@@ -926,8 +919,7 @@ pub fn git_panel_localized<M: GitModel>(
         let offset = event.offset.y.0;
         let viewport = event.size.height.0;
         let content = event.content_size.height.0;
-        let away =
-            offset > HISTORY_ROW_HEIGHT * 1.5 || model.with_untracked(|m| m.git().log_offset > 0);
+        let away = offset > HISTORY_ROW_HEIGHT * 1.5 || model.with_untracked(|m| m.log_offset > 0);
         if scrolled.get_untracked() != away {
             scrolled.set(away);
         }
@@ -950,10 +942,7 @@ pub fn git_panel_localized<M: GitModel>(
             .w_full()
             .px(px(dimension::FILE_TREE_INSET_X))
             .py(px(space::XS))
-            .style_when(
-                move || !model.with(|m| m.git().log_has_older),
-                |s| s.hidden(),
-            )
+            .style_when(move || !model.with(|m| m.log_has_older), |s| s.hidden())
             .child(
                 octarium_ui_component::button::labeled_button(
                     octarium_ui_component::button::ButtonTone::Ghost,
@@ -967,7 +956,7 @@ pub fn git_panel_localized<M: GitModel>(
                     Some(
                         tr(
                             copy,
-                            if model.with(|m| m.git().loading) {
+                            if model.with(|m| m.loading) {
                                 MessageId::GitLoadingOlder
                             } else {
                                 MessageId::GitLoadOlder
@@ -980,7 +969,7 @@ pub fn git_panel_localized<M: GitModel>(
                 .child(text(move || {
                     tr(
                         copy,
-                        if model.with(|m| m.git().loading) {
+                        if model.with(|m| m.loading) {
                             MessageId::GitLoadingOlder
                         } else {
                             MessageId::GitLoadOlder
@@ -994,21 +983,14 @@ pub fn git_panel_localized<M: GitModel>(
             .px(px(dimension::FILE_TREE_INSET_X))
             .py(px(space::SM))
             .child(when(
-                move || {
-                    model.with(|m| {
-                        m.git()
-                            .snapshot
-                            .as_ref()
-                            .is_some_and(|s| s.value.log.is_empty())
-                    })
-                },
+                move || model.with(|m| m.snapshot.as_ref().is_some_and(|s| s.value.log.is_empty())),
                 move || text(move || tr(copy, MessageId::GitEmptyLog)).modern_secondary(),
             )),
     );
     let commit_content = commit_detail(model, files, disabled, copy, None, None);
     let admission_error = computed(move || {
         let (scope, error) = refused.get()?;
-        model.with(|m| (m.git().scope.as_ref() == Some(&scope)).then_some(error))
+        model.with(|m| (m.scope.as_ref() == Some(&scope)).then_some(error))
     });
     view()
         .flex_col()
@@ -1066,7 +1048,7 @@ pub fn git_panel_localized<M: GitModel>(
                                             MessageId::GitSetupWorktreeTitle,
                                         )
                                         // A linked worktree needs a commit to branch from.
-                                        .disabled(move || model.with(|m| m.git().unborn()))
+                                        .disabled(move || model.with(|m| m.unborn()))
                                         .selected(move || {
                                             worktree.get() == Some(SetupStep::Worktree)
                                         })
@@ -1114,7 +1096,7 @@ pub fn git_panel_localized<M: GitModel>(
                                     if disabled.get_untracked() {
                                         return;
                                     }
-                                    let view = model.with_untracked(|m| m.git().clone());
+                                    let view = model.with_untracked(|m| m.clone());
                                     if let Some(scope) = view.scope {
                                         // Presence and history are separate reads; a
                                         // missing repository must not submit a history
@@ -1142,7 +1124,7 @@ pub fn git_panel_localized<M: GitModel>(
                                     .on_press(move || {
                                         if let Some((open, scope)) = tile
                                             .as_ref()
-                                            .zip(model.with_untracked(|m| m.git().scope.clone()))
+                                            .zip(model.with_untracked(|m| m.scope.clone()))
                                         {
                                             (open.0)(scope, None);
                                         }
@@ -1238,7 +1220,7 @@ pub fn git_panel_localized<M: GitModel>(
                                                 pending_scroll_top.set(true);
                                                 tab_list_ref.scroll_to_offset(px(0.0), false);
                                                 let ready = model.with_untracked(|m| {
-                                                    let view = m.git();
+                                                    let view = m;
                                                     (!view.loading).then(|| {
                                                         view.scope
                                                             .clone()
@@ -1269,8 +1251,7 @@ pub fn git_panel_localized<M: GitModel>(
                             .child(when(
                                 move || {
                                     active_tab.get() == GitTab::Log
-                                        && (scrolled.get()
-                                            || model.with(|m| m.git().log_offset > 0))
+                                        && (scrolled.get() || model.with(|m| m.log_offset > 0))
                                 },
                                 {
                                     let back_submit = back_submit.clone();
@@ -1298,7 +1279,7 @@ pub fn git_panel_localized<M: GitModel>(
                                                 pending_scroll_top.set(true);
                                                 back_list_ref.scroll_to_offset(px(0.0), false);
                                                 let ready = model.with_untracked(|m| {
-                                                    let view = m.git();
+                                                    let view = m;
                                                     (!view.loading).then(|| {
                                                         view.scope
                                                             .clone()
@@ -1396,7 +1377,7 @@ pub fn git_panel_localized<M: GitModel>(
                                 .flex_col()
                                 .overflow_hidden()
                                 .style_when(
-                                    move || has_tile || model.with(|m| m.git().target.is_none()),
+                                    move || has_tile || model.with(|m| m.target.is_none()),
                                     |s| s.hidden(),
                                 )
                                 .child(
@@ -1407,7 +1388,7 @@ pub fn git_panel_localized<M: GitModel>(
                                 ),
                         )
                         .child(when(
-                            move || !has_tile && model.with(|m| m.git().target.is_some()),
+                            move || !has_tile && model.with(|m| m.target.is_some()),
                             move || {
                                 octarium_ui_surface::dock::splitter::hairline_splitter(
                                     nsh_core::geometry::Axis::Vertical,
@@ -1434,8 +1415,8 @@ struct AttachedCommit {
     header: patch_view::PatchHeader,
 }
 
-fn commit_detail<M: GitModel>(
-    model: Signal<M>,
+fn commit_detail(
+    model: Prop<GitView>,
     files: Submit,
     disabled: Memo<bool>,
     copy: GitCopy,
@@ -1457,11 +1438,10 @@ fn commit_detail<M: GitModel>(
             return Vec::new();
         }
         model.with(|m| {
-            m.git()
-                .scope
+            m.scope
                 .as_ref()
-                .zip(m.git().target.as_ref())
-                .zip(m.git().changes.as_ref())
+                .zip(m.target.as_ref())
+                .zip(m.changes.as_ref())
                 .map(|((scope, target), changes)| {
                     let needle = file_query.get().to_lowercase();
                     changes::rows_with_mode(
@@ -1472,7 +1452,7 @@ fn commit_detail<M: GitModel>(
                     )
                     .into_iter()
                     .filter(|row| needle.is_empty() || row.key.to_lowercase().contains(&needle))
-                    .map(|row| (scope.clone(), m.git().generation, target.clone(), row))
+                    .map(|row| (scope.clone(), m.generation, target.clone(), row))
                     .collect::<Vec<_>>()
                 })
                 .unwrap_or_default()
@@ -1511,8 +1491,7 @@ fn commit_detail<M: GitModel>(
                     // never rescans the list by path.
                     let file = entry.file.and_then(|index| {
                         model.with_untracked(|m| {
-                            m.git()
-                                .changes
+                            m.changes
                                 .as_ref()
                                 .and_then(|changes| changes.files.get(index).cloned())
                         })
@@ -1524,10 +1503,7 @@ fn commit_detail<M: GitModel>(
                         move || {
                             file.clone().is_some_and(|candidate| {
                                 model.with(|m| {
-                                    file_available(
-                                        m.git(),
-                                        &FileIdentity((*identity).clone(), candidate),
-                                    )
+                                    file_available(m, &FileIdentity((*identity).clone(), candidate))
                                 })
                             })
                         }
@@ -1578,7 +1554,7 @@ fn commit_detail<M: GitModel>(
                                             folded.set(next);
                                             return;
                                         }
-                                        let current = model.with_untracked(|m| m.git().clone());
+                                        let current = model.with_untracked(|m| m.clone());
                                         let Some(candidate) = file.clone() else {
                                             return;
                                         };
@@ -1681,10 +1657,10 @@ fn commit_detail<M: GitModel>(
                             text(move || {
                                 tr(
                                     copy,
-                                    if model.with(|m| m.git().loading) {
+                                    if model.with(|m| m.loading) {
                                         MessageId::GitLoading
                                     } else if model.with(|m| {
-                                        m.git().changes.as_ref().is_some_and(|c| c.files.is_empty())
+                                        m.changes.as_ref().is_some_and(|c| c.files.is_empty())
                                     }) && ready.is_some_and(|ready| ready.get())
                                     {
                                         MessageId::GitNoCommitChanges

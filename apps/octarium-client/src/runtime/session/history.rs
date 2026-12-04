@@ -17,6 +17,18 @@ pub(crate) struct HistoryView {
 }
 
 impl Worker {
+    pub(super) fn remember_viewports(&mut self, keys: impl IntoIterator<Item = SessionKey>) {
+        for key in keys {
+            if let Some((marker, source)) = self.inbox.reading_marker(&key) {
+                self.bookmarks.capture(&key, &marker, source);
+            }
+            // A passive sample of the fallback tail must not erase the old bookmark.
+            if let Some((capture, source)) = self.inbox.stamped_viewport(&key) {
+                self.viewport_cache.capture(&key, capture, source);
+            }
+        }
+    }
+
     pub(in crate::runtime) fn project_history(&mut self) -> bool {
         let Some(observation) = &self.observation else {
             return false;

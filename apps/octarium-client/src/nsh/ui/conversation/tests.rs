@@ -184,6 +184,48 @@ fn WaitingWithCachedDetail() -> impl IntoElement {
     waiting_fixture(true)
 }
 
+fn fixture_preview(
+    key: SessionKey,
+    service: octarium_api::ServiceId,
+    since: std::time::Instant,
+) -> octarium_ui_sessions::viewport_cache::Preview {
+    use octarium_api::snapshots::ViewportSource;
+    use octarium_ui_message::transcripts::{
+        CapturedProse, CapturedRow, CapturedViewport, ProseLocation, ProseSpeaker,
+    };
+    use octarium_ui_sessions::viewport_cache::{Cache, Preview};
+
+    let anchor = ProseLocation {
+        entry_id: "cached-entry".into(),
+        block_index: 0,
+    };
+    let capture = CapturedViewport {
+        following: Some(false),
+        bookmark: None,
+        rows: vec![CapturedRow {
+            speaker: ProseSpeaker::User,
+            blocks: vec![CapturedProse {
+                location: anchor.clone(),
+                text: "Verified cached prose".into(),
+            }],
+        }],
+        anchor,
+        intra: 0.0,
+    };
+    let source = ViewportSource {
+        service,
+        publication: std::num::NonZeroU64::MIN,
+    };
+    let mut cache = Cache::memory();
+    cache.capture(&key, &capture, &source);
+    Preview {
+        entry: cache.get(&key).expect("test preview is a valid excerpt"),
+        since,
+        verified_at: std::time::Instant::now(),
+        mounted: Default::default(),
+    }
+}
+
 fn waiting_fixture(cached: bool) -> impl IntoElement {
     use crate::{
         nsh::window::{
@@ -211,10 +253,9 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
         if cached {
             let service = model.service.clone().unwrap();
             let since = connection.set_fixture_visible(model.request, &service, &key);
-            model.viewport_previews.insert(
-                key.clone(),
-                crate::runtime::viewport_cache::fixture_preview(key.clone(), service, since),
-            );
+            model
+                .viewport_previews
+                .insert(key.clone(), fixture_preview(key.clone(), service, since));
         }
     });
     state.connection = Some(Rc::new(connection));

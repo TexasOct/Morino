@@ -7,7 +7,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
-use octarium_api::terminal_agents::TerminalAgentKind;
+use octarium_api::{ErrorCode, identity::ResourceKey, terminal_agents::TerminalAgentKind};
 use octarium_domain::RuntimeState;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_surface::window::{
@@ -19,6 +19,26 @@ use octarium_ui_theme::{
     brand::{self, AgentMark},
     style::{self, StatusLight},
 };
+
+use crate::row::SessionRow;
+
+/// A missing source may retire a saved tab after the dormant session's draft
+/// state is known and empty. The host also checks for unflushed local edits.
+pub fn can_discard_missing_saved_tab(row: &SessionRow) -> bool {
+    row.incarnation.is_some()
+        && row.generation.is_none()
+        && row.state == RuntimeState::Dormant
+        && row.composer.durable_revision.is_some()
+        && row.composer.all_drafts_empty
+        && row.composer.text.is_empty()
+        && row.composer.attachments.is_empty()
+        && row.composer.images.is_empty()
+        && !row.composer.pending
+        && row.history_error.as_ref().is_some_and(|error| {
+            error.code == ErrorCode::SourceMissing
+                && matches!(error.resource.as_deref(), Some(ResourceKey::Session(key)) if key == &row.key)
+        })
+}
 
 pub type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 /// The session's observed settings entry, when the window has one.

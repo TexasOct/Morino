@@ -7,6 +7,8 @@ use octarium_domain::workspace::{
     PanelSnapshotInfo, WorkspacePanelPayload, WorkspaceTabKey, decode_panel_payload,
 };
 
+use super::drag::TabOrder;
+
 #[cfg(test)]
 mod tests;
 
@@ -44,23 +46,43 @@ pub fn snapshot(tree: &Tiling) -> DesktopLayout {
     }
 }
 
-pub struct DockRestore {
+pub struct DockRestore<T> {
     pub tree: Tiling,
-    pub leaves: Vec<SavedLeaf>,
+    pub leaves: Vec<(LeafId, TabOrder<T>)>,
 }
 
-pub struct SavedLeaf {
-    pub id: LeafId,
+struct SavedLeaf {
+    id: LeafId,
     /// Indices refer to the saved leaf, including tabs from newer hosts.
-    pub tabs: Vec<(usize, WorkspacePanelPayload)>,
-    pub selected: Option<usize>,
+    tabs: Vec<(usize, WorkspacePanelPayload)>,
+    selected: Option<usize>,
 }
 
-/// Decode every saved tab before a host creates resources or publishes the Dock.
-pub fn restore_for_dock(layout: &DesktopLayout) -> Result<DockRestore, String> {
+/// Validate the saved layout before binding tabs. Resolve selection against the
+/// original indices and reject duplicate bound tabs before publication.
+pub fn restore_for_dock<T: Clone + Eq + std::hash::Hash>(
+    layout: &DesktopLayout,
+    mut bind_tab: impl FnMut(WorkspacePanelPayload) -> Result<T, String>,
+) -> Result<DockRestore<T>, String> {
     let tree = restore(layout)?;
-    let mut leaves = Vec::new();
-    decode_tabs(&layout.root, &mut HashSet::new(), &mut leaves)?;
+    let mut saved = Vec::new();
+    decode_tabs(&layout.root, &mut HashSet::new(), &mut saved)?;
+    let mut seen = HashSet::new();
+    let mut leaves = Vec::with_capacity(saved.len());
+    for leaf in saved {
+        let mut tabs = TabOrder::default();
+        for (index, payload) in leaf.tabs {
+            let item = bind_tab(payload)?;
+            if !seen.insert(item.clone()) {
+                return Err("duplicate saved desktop tab".into());
+            }
+            if leaf.selected == Some(index) {
+                tabs.selected = Some(item.clone());
+            }
+            tabs.items.push(item);
+        }
+        leaves.push((leaf.id, tabs));
+    }
     Ok(DockRestore { tree, leaves })
 }
 

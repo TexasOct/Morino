@@ -74,28 +74,28 @@ pub(crate) fn decode(
         WorkspaceKey,
         octarium_domain::workspace::WorkspaceFileId,
     )>,
-) -> Result<Option<PaneItem>, String> {
+) -> Result<PaneItem, String> {
     use octarium_domain::workspace::WorkspacePanelPayload;
     match payload {
         WorkspacePanelPayload::Session(session) => {
-            Ok(Some(PaneItem::session(octarium_api::SessionKey {
+            Ok(PaneItem::session(octarium_api::SessionKey {
                 workspace: workspace.clone(),
                 session,
-            })))
+            }))
         }
         WorkspacePanelPayload::File(file) => {
             unopened.insert((workspace.clone(), file.clone()));
-            Ok(Some(PaneItem::file(file)))
+            Ok(PaneItem::file(file))
         }
-        WorkspacePanelPayload::Git => Ok(Some(PaneItem::git_graph(workspace.clone()))),
-        WorkspacePanelPayload::Browser { id, .. } => Ok(Some(PaneItem::browser(id))),
+        WorkspacePanelPayload::Git => Ok(PaneItem::git_graph(workspace.clone())),
+        WorkspacePanelPayload::Browser { id, .. } => Ok(PaneItem::browser(id)),
         WorkspacePanelPayload::Terminal(terminal) => {
             let binding = state
                 .connection
                 .as_ref()
                 .ok_or("Terminal workspace unavailable")?
                 .ensure_terminal(terminal)?;
-            Ok(Some(PaneItem::terminal(binding.request)))
+            Ok(PaneItem::terminal(binding.request))
         }
         WorkspacePanelPayload::ManagedTerminal { id, restore } => {
             let binding = state
@@ -103,7 +103,7 @@ pub(crate) fn decode(
                 .as_ref()
                 .ok_or("Terminal workspace unavailable")?
                 .ensure_managed_terminal(id, restore)?;
-            Ok(Some(PaneItem::terminal(binding.request)))
+            Ok(PaneItem::terminal(binding.request))
         }
         _ => Err("Saved desktop contains unsupported tabs; original layout retained".into()),
     }

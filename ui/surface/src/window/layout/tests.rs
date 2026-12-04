@@ -41,17 +41,41 @@ fn dock_restore_keeps_the_original_index_of_a_known_tab_after_an_unknown_kind() 
     tabs.push(encode_panel_snapshot(&browser));
     *selected = Some(1);
 
-    let restored = restore_for_dock(&layout).unwrap();
-    let [leaf] = restored.leaves.as_slice() else {
+    let restored = restore_for_dock(&layout, |payload| Ok(payload.key())).unwrap();
+    let [(leaf, tabs)] = restored.leaves.as_slice() else {
         panic!("expected one saved leaf");
     };
-    let [(index, restored_tab)] = leaf.tabs.as_slice() else {
-        panic!("expected one known saved tab");
+    assert_eq!(*leaf, LeafId(0));
+    assert!(tabs.items == [browser.key()]);
+    assert!(tabs.selected == Some(browser.key()));
+}
+
+#[test]
+fn dock_restore_rejects_two_saved_tabs_that_bind_the_same_item() {
+    use octarium_domain::workspace::{BrowserTabId, encode_panel_snapshot};
+
+    let mut layout = snapshot(&Tiling::default());
+    let LayoutNode::Leaf { tabs, selected, .. } = &mut layout.root else {
+        unreachable!();
     };
-    assert_eq!(leaf.id, LeafId(0));
-    assert_eq!(leaf.selected, Some(1));
-    assert_eq!(*index, 1);
-    assert_eq!(restored_tab.key(), browser.key());
+    for _ in 0..2 {
+        tabs.push(encode_panel_snapshot(&WorkspacePanelPayload::Browser {
+            id: BrowserTabId::new(),
+            url: None,
+        }));
+    }
+    *selected = Some(0);
+
+    let mut bound = 0;
+    let restored = restore_for_dock(&layout, |_| {
+        bound += 1;
+        Ok("same binding")
+    });
+    assert_eq!(bound, 2);
+    assert_eq!(
+        restored.err().as_deref(),
+        Some("duplicate saved desktop tab")
+    );
 }
 
 #[test]

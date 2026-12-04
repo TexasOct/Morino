@@ -505,7 +505,6 @@ impl ViewState {
         workspace: &WorkspaceKey,
         layout: &DesktopLayout,
     ) -> Result<(), String> {
-        let topology::DockRestore { mut tree, leaves } = topology::restore_for_dock(layout)?;
         let mut placements = self.placements.get_untracked();
         placements
             .destinations
@@ -515,52 +514,35 @@ impl ViewState {
             .retain(|(key, _)| key != workspace);
         let mut browser_urls = self.browser_urls.get_untracked();
         browser_urls.retain(|(key, _), _| key != workspace);
-        for leaf in leaves {
-            let destination = placements
-                .destinations
-                .entry((workspace.clone(), leaf.id))
-                .or_default();
-            for (index, payload) in leaf.tabs {
+        let topology::DockRestore { mut tree, leaves } =
+            topology::restore_for_dock(layout, |payload| {
                 if let WorkspacePanelPayload::Browser { id, url: Some(url) } = &payload {
                     browser_urls.insert((workspace.clone(), id.clone()), url.clone());
                 }
-                let Some(item) = super::kinds::persistence::decode(
+                super::kinds::persistence::decode(
                     self,
                     workspace,
                     payload,
                     &mut placements.unopened_files,
-                )?
-                else {
-                    continue;
-                };
-                if let Some(request) = item.as_terminal() {
-                    placements.resources.insert(
-                        ResourcePlacementId {
-                            workspace: workspace.clone(),
-                            identity: ResourceIdentity::Terminal {
-                                binding_request: request,
-                            },
+                )
+            })?;
+        let mut restored_terminals = Vec::new();
+        for (leaf, tabs) in leaves {
+            for request in tabs.items.iter().filter_map(PaneItem::as_terminal) {
+                placements.resources.insert(
+                    ResourcePlacementId {
+                        workspace: workspace.clone(),
+                        identity: ResourceIdentity::Terminal {
+                            binding_request: request,
                         },
-                        leaf.id,
-                    );
-                }
-                if leaf.selected == Some(index) {
-                    destination.selected = Some(item.clone());
-                }
-                destination.items.push(item);
+                    },
+                    leaf,
+                );
+                restored_terminals.push(request);
             }
-        }
-        let mut seen = Vec::new();
-        for ((key, _), tabs) in &placements.destinations {
-            if key != workspace {
-                continue;
-            }
-            for item in &tabs.items {
-                if seen.contains(item) {
-                    return Err("duplicate saved desktop tab".into());
-                }
-                seen.push(item.clone());
-            }
+            placements
+                .destinations
+                .insert((workspace.clone(), leaf), tabs);
         }
         let count = tree.leaves().iter().map(|id| id.0 + 1).max().unwrap_or(1);
         while self.leaves.with_untracked(Vec::len) < count {
@@ -633,12 +615,11 @@ impl ViewState {
         // Restore is an explicit logical open, not a native mount. Admit only
         // after the complete validated layout has been published. The controller
         // retains original launch/attach custody across hydration/reconciliation.
-        for tab in seen {
-            if let Some(request) = tab.as_terminal()
-                && let Some(binding) = self
-                    .connection
-                    .as_ref()
-                    .and_then(|c| c.retained_terminal(request))
+        for request in restored_terminals {
+            if let Some(binding) = self
+                .connection
+                .as_ref()
+                .and_then(|c| c.retained_terminal(request))
                 && let Err(error) =
                     binding
                         .controller
@@ -840,34 +821,20 @@ impl ViewState {
         let select_default = !self.first_send_waiting_for_session(model);
         for row in &model.sessions {
             let is_tab = |item: &PaneItem| item.as_session() == Some(&row.key);
-            // Only the adapter's exact-source verdict can remove a stale tab.
-            // NotOpen, a missing snapshot, disconnect and read failures cannot.
+            // Preserve native edits that have not reached the session projection.
             if &row.key.workspace == workspace
                 && model.service.is_some()
-                && row.incarnation.is_some()
-                && row.generation.is_none()
-                && matches!(row.state, octarium_domain::RuntimeState::Dormant)
-                && row.composer.durable_revision.is_some()
-                && row.composer.all_drafts_empty
-                && row.composer.text.is_empty()
-                && row.composer.attachments.is_empty()
-                && row.composer.images.is_empty()
-                && !row.composer.pending
+                && octarium_ui_sessions::tab::can_discard_missing_saved_tab(row)
                 && !self
                     .session_hosts()
                     .iter()
                     .any(|host| host.id.key == row.key && host.composer.retention_pending())
-                && row.history_error.as_ref().is_some_and(|error| {
-                    error.code == octarium_api::ErrorCode::SourceMissing
-                        && matches!(error.resource.as_deref(),
-                            Some(octarium_api::identity::ResourceKey::Session(key)) if key == &row.key)
-                })
             {
-                let matches_resource = |resource: &ResourcePlacementId| {
-                    matches!(&resource.identity, ResourceIdentity::Session { key, .. } if key == &row.key)
-                };
+                let matches_resource = |resource: &ResourcePlacementId| matches!(&resource.identity, ResourceIdentity::Session { key, .. } if key == &row.key);
                 let has_tab = next.destinations.iter().any(|((key, _), tabs)| {
-                    key == workspace && (tabs.items.iter().any(is_tab) || tabs.selected.as_ref().is_some_and(is_tab))
+                    key == workspace
+                        && (tabs.items.iter().any(is_tab)
+                            || tabs.selected.as_ref().is_some_and(is_tab))
                 });
                 if has_tab || next.resources.keys().any(matches_resource) {
                     let next = next.to_mut();
@@ -882,7 +849,8 @@ impl ViewState {
                             tabs.selected = tabs.items.first().cloned();
                         }
                     }
-                    next.resources.retain(|resource, _| !matches_resource(resource));
+                    next.resources
+                        .retain(|resource, _| !matches_resource(resource));
                 }
                 if !self.dock_session_closed(workspace, &row.key) {
                     self.closed_tabs.update(|closed| {

@@ -1135,7 +1135,7 @@ pub fn tab() -> nsh_base::ButtonElement {
         .active(|style| style.bg(raised_surface()))
         .disabled_style(|style| style.opacity(disabled_opacity()))
         .role(AccessibilityRole::Tab)
-        .min_w(px(0.0))
+        .min_w(px(dimension::TAB_MIN))
         .max_w(px(dimension::TAB_MAX))
         .px(px(dimension::TAB_INSET_X))
         .h(px(dimension::COMPOSER_ACTION))

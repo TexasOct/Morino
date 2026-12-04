@@ -752,6 +752,7 @@ pub mod dimension {
     pub const GIT_GRAPH_FILTER_MAX: f32 = 152.0;
     pub const GIT_GRAPH_FILTER_POPUP: f32 = 204.0;
     pub const GIT_GRAPH_SEARCH_MAX: f32 = 224.0;
+    pub const TAB_MIN: f32 = 120.0;
     pub const TAB_MAX: f32 = 290.0;
     pub const TAB_INSET_X: f32 = 8.0;
     pub const TAB_INSET_Y: f32 = 5.25;
@@ -859,6 +860,7 @@ pub mod dimension {
     pub const BRAND_INSET_X: f32 = super::space::SM;
     pub const BREADCRUMB_INSET_LEFT: f32 = super::space::MD;
     pub const BREADCRUMB_GAP: f32 = super::space::SM;
+    pub const TITLEBAR_LABEL_MAX: f32 = 320.0;
     pub const BRANCH_INSET_X: f32 = super::space::SM;
     pub const PROJECT_LIST_INSET_X: f32 = 8.25;
     pub const SIDEBAR_ROW_INSET_X: f32 = 8.25;

@@ -378,8 +378,11 @@ pub(crate) fn titlebar(
                                             }
                                         }
                                     })
+                                    .test_id("shell-titlebar-primary-title")
                                     .modern_type(typography::BREADCRUMB)
                                     .font_weight(weight::EMPHASIS)
+                                    .max_w(px(dimension::TITLEBAR_LABEL_MAX))
+                                    .flex_shrink(1.0)
                                     .style_when(
                                         move || compact.get(),
                                         |s| {
@@ -401,7 +404,8 @@ pub(crate) fn titlebar(
                                             view()
                                                 .flex_row()
                                                 .items_center()
-                                                .flex_none()
+                                                .flex_shrink(1.0)
+                                                .min_w(px(0.0))
                                                 .gap(px(style::space::XXS))
                                                 .px(px(dimension::BRANCH_INSET_X))
                                                 .py(px(style::space::XXS))
@@ -414,7 +418,8 @@ pub(crate) fn titlebar(
                                                 .child(
                                                     style::icon("git-branch")
                                                         .size(px(typography::BRANCH.size))
-                                                        .text_color(style::color(ColorRole::Muted)),
+                                                        .text_color(style::color(ColorRole::Muted))
+                                                        .flex_none(),
                                                 )
                                                 .child(
                                                     title_label(move || {
@@ -422,7 +427,8 @@ pub(crate) fn titlebar(
                                                     })
                                                     .modern_type(typography::BRANCH)
                                                     .text_color(style::color(ColorRole::Muted))
-                                                    .flex_none(),
+                                                    .flex_shrink(1.0)
+                                                    .min_w(px(0.0)),
                                                 )
                                         }
                                     },
@@ -438,14 +444,14 @@ pub(crate) fn titlebar(
                                             view()
                                                 .flex_row()
                                                 .items_center()
-                                                .flex_none()
+                                                .flex_shrink(1.0)
+                                                .min_w(px(0.0))
                                                 .gap(px(style::space::XXS))
                                                 .child(
                                                     style::icon("worktree")
                                                         .size(px(dimension::FILE_TREE_ICON))
-                                                        .text_color(style::color(
-                                                            ColorRole::Accent,
-                                                        )),
+                                                        .text_color(style::color(ColorRole::Accent))
+                                                        .flex_none(),
                                                 )
                                                 .child(
                                                     title_label(move || {
@@ -453,7 +459,8 @@ pub(crate) fn titlebar(
                                                     })
                                                     .modern_type(typography::SECONDARY)
                                                     .text_color(style::color(ColorRole::Quiet))
-                                                    .flex_none(),
+                                                    .flex_shrink(1.0)
+                                                    .min_w(px(0.0)),
                                                 )
                                         }
                                     },
@@ -489,6 +496,8 @@ pub(crate) fn titlebar(
                             .modern_type(typography::SECONDARY)
                             .text_color(style::color(ColorRole::Quiet))
                             .flex_none()
+                            .min_w(px(0.0))
+                            .max_w(px(dimension::TITLEBAR_LABEL_MAX))
                             .style_when(
                                 move || {
                                     !compact.get()

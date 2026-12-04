@@ -256,6 +256,11 @@ fn terminal_tabs_render_only_the_title_and_keep_status_in_accessibility() {
                 .find(|(_, label)| label.starts_with(&prefix))
                 .expect("terminal accessibility keeps its title and status");
             assert!(label.len() > prefix.len(), "status remains accessible");
+            let width = core.measure(*tab).unwrap().frame.size.width.0;
+            assert!(
+                width >= dimension::TAB_MIN - 0.5,
+                "terminal tab {title} has a {width}-point click target"
+            );
             let visible: Vec<_> = texts
                 .iter()
                 .filter(|(id, _)| {

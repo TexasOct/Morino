@@ -103,7 +103,13 @@ fn wordmark_breadcrumb_and_actions_share_the_header_axis() {
             y
         };
         assert_eq!(ui.frames[&bar].size.height.0, height);
-        let align = |id| assert!((center(id) - height / 2.0).abs() <= 0.6);
+        let align = |id| {
+            let offset = center(id) - height / 2.0;
+            assert!(
+                offset.abs() <= 0.6,
+                "node {id:?} at {width} pt: {offset} pt off axis"
+            );
+        };
         align(ui.labels["Theme"]);
         align(
             ui.labels[if compact {
@@ -119,13 +125,18 @@ fn wordmark_breadcrumb_and_actions_share_the_header_axis() {
                 "Hide sidebar"
             }],
         );
-        for label in if compact {
-            &["Old name"][..]
-        } else {
-            &["octarium", "Project", "/", "Old name"][..]
-        } {
-            let (&id, _) = ui.texts.iter().find(|(_, text)| text == label).unwrap();
-            align(id);
+        let title = ui.test_ids["shell-titlebar-primary-title"];
+        assert_eq!(ui.texts[&title], "Old name");
+        align(title);
+        if !compact {
+            for label in ["octarium", "Project", "/"] {
+                let (&id, _) = ui
+                    .texts
+                    .iter()
+                    .find(|(_, text)| text.as_str() == label)
+                    .unwrap();
+                align(id);
+            }
         }
     }
 }
@@ -285,10 +296,19 @@ fn status_action_reopens_the_same_hidden_original_even_after_selection_disappear
     assert!(ui.accessibility[&ui.labels["Save"]].state.disabled);
 }
 
+const BRANCH: &str = "octarium/finch-larch-oak-jade";
+const WORKTREE: &str = "finch-larch-oak-jade";
+
+#[derive(Clone, PartialEq, Props)]
+struct BranchFactsProps {
+    title: String,
+}
+
 #[component]
-fn BranchFactsFixture() -> impl IntoElement {
+fn BranchFactsFixture(props: BranchFactsProps) -> impl IntoElement {
     let state = ViewState::fixture(CONNECTION.with(|s| s.borrow_mut().take().unwrap()));
     let (mut facts, capture) = model();
+    facts.workspaces[0].title = props.title;
     state.select_workspace(capture.workspace.clone());
     let request = state.model.with_untracked(|m| m.request);
     facts.request = request;
@@ -297,8 +317,8 @@ fn BranchFactsFixture() -> impl IntoElement {
     facts.workspace_git.insert(
         capture.workspace,
         crate::runtime::snapshot::WorkspaceGitSummary {
-            branch: Some("main".into()),
-            worktree: "/tmp/linked".into(),
+            branch: Some(BRANCH.into()),
+            worktree: std::path::Path::new("/tmp").join(WORKTREE),
             linked_worktree: true,
         },
     );
@@ -325,7 +345,10 @@ fn branch_and_worktree_follow_the_workspace_title_on_the_header_axis() {
     let peer = peer(|_| None);
     let mut harness = Harness::new(peer.control.clone());
     CONNECTION.with(|s| *s.borrow_mut() = Some(harness.detach()));
-    let ui = MenuHarness::without_motion(&Root::new::<BranchFactsFixture>(|| ()), 1180.0, 700.0);
+    let root = Root::new::<BranchFactsFixture>(|| BranchFactsProps {
+        title: "Old name".into(),
+    });
+    let ui = MenuHarness::without_motion(&root, 1180.0, 700.0);
     let bar = ui.test_ids["shell-titlebar"];
     let id_of = |text: &str| {
         *ui.texts
@@ -334,9 +357,9 @@ fn branch_and_worktree_follow_the_workspace_title_on_the_header_axis() {
             .map(|(id, _)| id)
             .unwrap_or_else(|| panic!("missing {text}: {:?}", ui.texts))
     };
-    let title = id_of("Old name");
-    let branch = id_of("main");
-    let worktree = id_of("linked");
+    let title = ui.test_ids["shell-titlebar-primary-title"];
+    let branch = id_of(BRANCH);
+    let worktree = id_of(WORKTREE);
     let theme = ui.labels["Theme"];
     let x = |mut id| {
         let mut x = 0.0;
@@ -380,4 +403,42 @@ fn branch_and_worktree_follow_the_workspace_title_on_the_header_axis() {
         right(worktree) < x(theme),
         "facts stay next to the title instead of drifting into the actions"
     );
+}
+
+#[test]
+fn long_workspace_title_respects_its_cap_and_shrinks_on_resize() {
+    const TITLE: &str = "An extremely long workspace title that would otherwise push the branch badge and worktree name into the right side of the window";
+    let peer = peer(|_| None);
+    let mut harness = Harness::new(peer.control.clone());
+    CONNECTION.with(|s| *s.borrow_mut() = Some(harness.detach()));
+    let root = Root::new::<BranchFactsFixture>(|| BranchFactsProps {
+        title: TITLE.into(),
+    });
+    let mut ui = MenuHarness::without_motion(&root, 1440.0, 700.0);
+    let measure = |ui: &MenuHarness| {
+        let left = |mut id| {
+            let mut x = 0.0;
+            while id != ui.test_ids["shell-titlebar"] {
+                x += ui.frames[&id].origin.x.0;
+                id = ui.parents[&id];
+            }
+            x
+        };
+        let id_of = |label: &str| *ui.texts.iter().find(|(_, text)| *text == label).unwrap().0;
+        let title = ui.test_ids["shell-titlebar-primary-title"];
+        assert_eq!(ui.texts[&title], TITLE);
+        let worktree = id_of(WORKTREE);
+        let width = ui.frames[&title].size.width.0;
+        assert!(left(title) + width <= left(id_of(BRANCH)));
+        assert!(left(worktree) + ui.frames[&worktree].size.width.0 < left(ui.labels["Theme"]));
+        width
+    };
+    let wide = measure(&ui);
+    assert!(wide <= 320.5, "title width was {wide}");
+
+    ui.core
+        .set_viewport(nsh_core::Size::new(px(580.0), px(700.0)));
+    ui.settle();
+    let narrow = measure(&ui);
+    assert!(narrow > 0.0 && narrow < wide, "{wide} -> {narrow}");
 }

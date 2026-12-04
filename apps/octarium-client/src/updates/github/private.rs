@@ -23,7 +23,9 @@ const ACCOUNT: &str = "TexasOct/Octarium";
 #[allow(deprecated, reason = "update login keychain generic passwords")]
 pub(super) fn save_token(service: &str, token: &str) -> Result<(), CheckError> {
     use objc2_core_foundation::CFRetained;
-    use objc2_security::{SecKeychain, SecKeychainItem, errSecItemNotFound};
+    use objc2_security::{
+        SecKeychain, SecKeychainItem, errSecItemNotFound as ERR_SEC_ITEM_NOT_FOUND,
+    };
     use std::ptr::{self, NonNull};
 
     if !valid_token(token) {
@@ -57,7 +59,7 @@ pub(super) fn save_token(service: &str, token: &str) -> Result<(), CheckError> {
                 )
             }
         }
-        errSecItemNotFound => {
+        ERR_SEC_ITEM_NOT_FOUND => {
             // SAFETY: all buffers are live and token has been validated as nonempty.
             unsafe {
                 SecKeychain::add_generic_password(

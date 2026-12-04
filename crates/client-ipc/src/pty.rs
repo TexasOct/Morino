@@ -79,7 +79,7 @@ pub fn read(
     )
 }
 
-pub fn attach_output(
+fn attach_output(
     requests: &Requests,
     request: WirePtyOutputAttach,
 ) -> Result<WirePtyOutputGrant, RequestError> {

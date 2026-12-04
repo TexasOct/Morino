@@ -46,10 +46,11 @@ workspace commands and queries using the sequence reserved by the app's
 scheduler, which retains admission order and capability checks.
 
 `pty.rs` types PTY lookup, open, mapping, read, attach, resize and close on the
-original control lane. `pty/output.rs` validates incoming frames and writes
-parser credit before input when both are ready. The app checks lease scope,
-serializes output grant issuance, connects the binary streams, and owns credit
-accounting and terminal input settlement.
+original control lane. `pty/output/attach.rs` serializes grant issuance on that
+lane and checks the first Ready frame after dialing. `pty/output.rs` validates
+incoming frames and writes parser credit before input when both are ready. The
+app selects the connector, binds lease scope, and owns credit accounting and
+terminal input settlement.
 `git.rs` owns reservation, execution, and one-shot cancellation on the same
 lane. The app binds the acquired workspace to the Git feature ports.
 

@@ -1,4 +1,5 @@
 use std::sync::{
+    Mutex,
     atomic::{AtomicU64, Ordering},
     mpsc,
 };
@@ -169,7 +170,9 @@ fn test_client_with_lane(
         outbound,
         output_scopes,
         output_connector: None,
-        output_sequence: Mutex::new(0),
+        output_attachments: octarium_client_ipc::pty::output::attach::Attachments::new(
+            requests.clone(),
+        ),
         session,
         requests,
         control_lane,

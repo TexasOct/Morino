@@ -5,8 +5,10 @@ use std::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
+use octarium_protocol::{OutputGrant, OutputMessage};
 use octarium_transport::{
     DuplexTransport, OutputConnector, OutputLane, TransportError, UnixTransport,
 };

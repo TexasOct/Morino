@@ -8,6 +8,8 @@ use octarium_wire::{pty::WirePtyOutputMetadata, schema_is_supported};
 
 use crate::UnixHalf;
 
+pub mod attach;
+
 #[cfg(test)]
 mod tests;
 
@@ -36,6 +38,7 @@ pub async fn send(
 
 pub enum OutputEvent {
     Ready {
+        stream: u64,
         generation: u64,
         first: u64,
         cursor: u64,
@@ -70,6 +73,7 @@ impl Decoder {
         let message = OutputMessage::decode(frame)
             .map_err(|_| BackendError::new(ErrorCode::InvalidInput, "invalid PTY output Ready"))?;
         let OutputMessage::Ready {
+            stream,
             generation,
             first,
             cursor,
@@ -96,6 +100,7 @@ impl Decoder {
                 ended: false,
             },
             OutputEvent::Ready {
+                stream,
                 generation,
                 first,
                 cursor,

@@ -4,7 +4,7 @@
 //! even while another caller is waiting; every request is keyed by its protocol
 //! id and only the matching result releases the waiter.
 use std::{
-    sync::{Arc, Mutex},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -164,7 +164,7 @@ pub struct RemoteClient {
     outbound: Arc<Outbound>,
     output_scopes: Arc<OutputScopes>,
     pub(super) output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
-    pub(super) output_sequence: Mutex<u64>,
+    pub(super) output_attachments: octarium_client_ipc::pty::output::attach::Attachments,
     session: octarium_transport::Session,
     pub(super) requests: Arc<Requests>,
     control_lane: Arc<ControlLane>,
@@ -227,7 +227,9 @@ impl RemoteClient {
             outbound: lane.outbound,
             output_scopes,
             output_connector,
-            output_sequence: Mutex::new(0),
+            output_attachments: octarium_client_ipc::pty::output::attach::Attachments::new(
+                lane.requests.clone(),
+            ),
             session: lane.session,
             requests: lane.requests,
             control_lane: lane.control_lane,

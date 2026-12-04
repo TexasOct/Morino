@@ -2,21 +2,22 @@
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use octarium_api::{BackendError, ErrorCode};
-use octarium_client_ipc::pty::output::{self as binary, Decoder, OutputEvent};
-use octarium_protocol::{OUTPUT_DATA_BYTES, OUTPUT_WINDOW_BYTES, OutputGrant};
+use octarium_client_ipc::pty::output::{
+    self as binary, OutputEvent,
+    attach::{AttachError, Attached},
+};
+use octarium_protocol::{OUTPUT_DATA_BYTES, OUTPUT_WINDOW_BYTES};
 use octarium_sync::PoisonExt;
 use octarium_transport::Transport;
 use tokio::sync::Notify;
 
-use octarium_client_ipc::{UnixHalf, pty};
+use octarium_client_ipc::UnixHalf;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     pty::{WirePtyOutputAttach, WirePtyOutputMetadata, WirePtyStatus},
-    schema_is_supported,
 };
 
 use super::{PtyOutput, RemoteClient};
@@ -124,14 +125,6 @@ fn enqueue_output(queue: &mut VecDeque<OutputEvent>, message: OutputEvent) {
 pub(super) struct OutputStream {
     shared: Arc<Shared>,
 }
-struct CancelOnDrop(Option<Box<dyn Transport>>);
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        if let Some(cancel) = &mut self.0 {
-            let _ = cancel.shutdown();
-        }
-    }
-}
 impl OutputStream {
     pub(super) fn open(
         client: &RemoteClient,
@@ -147,43 +140,27 @@ impl OutputStream {
                 "PTY binary output endpoint is unavailable",
             )
         })?;
-        // QUIC does not order independent streams; keep attach issuance serial
-        // through its original response. Never replay a lost grant response.
-        let mut seq = client.output_sequence.lock_or_recover();
-        *seq = seq
-            .checked_add(1)
-            .ok_or_else(|| BackendError::new(ErrorCode::Closed, "PTY attach sequence exhausted"))?;
-        let request = WirePtyOutputAttach {
-            attach_seq: *seq,
-            ..request
-        };
-        let grant = pty::attach_output(&client.requests, request)
-            .map_err(|error| super::super::backend::remote_failed(error.into()))?;
-        drop(seq);
-        if !schema_is_supported(grant.schema) {
-            return Err(BackendError::new(
-                ErrorCode::Unsupported,
-                "PTY output schema mismatch",
-            ));
-        }
-        let lane = connector
-            .connect(OutputGrant(grant.grant))
-            .map_err(|_| BackendError::new(ErrorCode::Closed, "PTY output connect failed"))?;
+        let Attached {
+            lane,
+            mut decoder,
+            ready,
+            binary_input,
+        } = client
+            .output_attachments
+            .open(connector.as_ref(), request)
+            .map_err(|error| match error {
+                AttachError::Request(error) => super::super::backend::remote_failed(error.into()),
+                AttachError::Output(error) => error,
+            })?;
         let octarium_transport::OutputLane {
-            mut reader,
+            reader,
             writer,
             cancel,
         } = lane;
-        let mut cancel = CancelOnDrop(Some(cancel));
-        // A stalled/malicious server cannot block launch indefinitely.
-        let ready = reader
-            .receive_timeout(Duration::from_secs(5))
-            .map_err(|_| BackendError::new(ErrorCode::Closed, "PTY output Ready timed out"))?;
-        let (mut decoder, message) = Decoder::ready(&ready)?;
         let next = decoder.cursor();
         let shared = Arc::new(Shared {
             inbox: Mutex::new(Inbox {
-                queue: VecDeque::from([message]),
+                queue: VecDeque::from([ready]),
                 error: None,
                 wake: None,
                 ack: None,
@@ -203,8 +180,8 @@ impl OutputStream {
                 },
             }),
             credit: Notify::new(),
-            cancel: Mutex::new(cancel.0.take().expect("output cancellation handle")),
-            input: input::InputFlow::new(grant.binary_input),
+            cancel: Mutex::new(cancel),
+            input: input::InputFlow::new(binary_input),
         });
         if let Err(error) = scope.register(&shared) {
             shared.revoke(error.clone());

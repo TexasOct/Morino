@@ -2,15 +2,16 @@
 use super::*;
 
 mod closed;
-use std::{os::unix::fs::PermissionsExt, path::PathBuf, thread, time::Instant};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
 
 use octarium_domain::workspace::WorkspaceTerminalId;
-use octarium_protocol::{ClientIdentity, OutputMessage};
-use octarium_wire::{
-    catalog::WireWorkspaceDefinition,
-    ids::WirePath,
-    pty::{OPERATION_PTY_OUTPUT_ATTACH, WirePtyOutputGrant},
-};
+use octarium_protocol::ClientIdentity;
+use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 use super::super::PtySize;
 use crate::{LocalDaemon, RemoteWorkspace};
@@ -394,7 +395,7 @@ fn unix_managed_restore_without_locator_only_attaches_and_never_spawns_on_miss()
 #[cfg(target_os = "macos")]
 #[test]
 fn unix_idle_observers_of_one_terminal_do_not_add_daemon_threads() {
-    use octarium_transport::{OutputConnector, UnixOutputConnector};
+    use octarium_transport::UnixOutputConnector;
 
     let fixture = Fixture::new();
     let remote = fixture.terminal();
@@ -429,30 +430,25 @@ fn unix_idle_observers_of_one_terminal_do_not_add_daemon_threads() {
     // Use the existing origin and same physical PTY. Hold Ready lanes open
     // without reading any further, so the count measures only extra observers.
     let mut lanes = Vec::new();
-    let mut sequence = remote.client.output_sequence.lock_or_recover();
     for _ in 0..16 {
-        *sequence += 1;
-        let grant: WirePtyOutputGrant = remote
+        let attached = remote
             .client
-            .call(
-                OPERATION_PTY_OUTPUT_ATTACH,
-                serde_json::to_value(WirePtyOutputAttach {
+            .output_attachments
+            .open(
+                &connector,
+                WirePtyOutputAttach {
                     target: remote.target.clone(),
                     service: (&remote.service).into(),
                     cursor: remote.mapped_cursor(),
-                    attach_seq: *sequence,
-                })
-                .unwrap(),
+                    attach_seq: 0,
+                },
             )
             .unwrap();
-        let mut lane = connector.connect(OutputGrant(grant.grant)).unwrap();
-        let frame = lane.reader.receive_timeout(Duration::from_secs(5)).unwrap();
         assert!(
-            matches!(OutputMessage::decode(&frame).unwrap(), OutputMessage::Ready { stream, .. } if stream == remote.id())
+            matches!(attached.ready, OutputEvent::Ready { stream, .. } if stream == remote.id())
         );
-        lanes.push(lane);
+        lanes.push(attached.lane);
     }
-    drop(sequence);
     let loaded = thread_count();
     eprintln!("daemon threads with 1 -> 17 PTY lanes: {baseline} -> {loaded}");
     assert!(

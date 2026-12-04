@@ -1,18 +1,10 @@
 //! Explicit local TLS attachment. The owner-only Unix lane is the trust root
 //! and stays independent of the optional listener. There is no fallback dial.
-use std::{
-    path::PathBuf,
-    sync::{Arc, mpsc},
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc};
 
 use octarium_api::ServiceId;
-use octarium_protocol::{ClientIdentity, OutputGrant, OutputMessage};
-use octarium_transport::{OutputConnector, OutputLane, Transport, TransportError, loopback_tls};
-use octarium_wire::{
-    local_tls::{OPERATION_LOCAL_TLS_ENROLL, WireLocalTlsEnroll, WireLocalTlsEnrollment},
-    schema_is_supported,
-};
+use octarium_client_ipc::local_tls::{EnrollError, TlsLane};
+use octarium_protocol::ClientIdentity;
 
 use crate::ipc::{
     BusinessConnection, BusinessConnector, ClientControl, RemoteClient, RemoteError, hello,
@@ -49,78 +41,18 @@ impl ClientControl {
         let unix = Self::connect_socket(socket, identity.name.clone(), identity.version.clone())?;
         let service = unix.daemon_service_id()?;
         let lane = unix.registry_client_at(&service)?;
-        let (key, csr) = loopback_tls::ClientKey::generate().map_err(TransportError::Io)?;
-        let enrollment: WireLocalTlsEnrollment = lane.call(
-            OPERATION_LOCAL_TLS_ENROLL,
-            serde_json::to_value(WireLocalTlsEnroll {
-                schema: lane.schema(),
-                service: (&service).into(),
-                csr,
-            })?,
-        )?;
-        require_schema(enrollment.schema)?;
-        let client = key
-            .enroll(
-                enrollment.port,
-                enrollment.server_cert,
-                enrollment.client_cert,
-            )
-            .map_err(TransportError::Io)?;
+        let tls =
+            TlsLane::enroll(&lane.requests, lane.schema(), &service).map_err(
+                |error| match error {
+                    EnrollError::Request(error) => RemoteError::from(error),
+                    EnrollError::Transport(error) => RemoteError::from(error),
+                },
+            )?;
         Self::connect_with_connector(Arc::new(Connector {
-            tls: Arc::new(TlsLane(client)),
+            tls: Arc::new(tls),
             service,
             identity,
         }))
-    }
-}
-
-fn require_schema(schema: u32) -> Result<(), RemoteError> {
-    if schema_is_supported(schema) {
-        Ok(())
-    } else {
-        Err(RemoteError::Operation(octarium_api::BackendError::new(
-            octarium_api::ErrorCode::Unsupported,
-            "unsupported secure listener schema",
-        )))
-    }
-}
-
-struct TlsLane(loopback_tls::Client);
-
-impl TlsLane {
-    fn dial(&self) -> Result<OutputLane, TransportError> {
-        // Synchronous connectors run off the UI. Run the handshake and relay
-        // on the independent IO reactor, not the caller's business runtime.
-        use tokio::runtime::{Handle, RuntimeFlavor};
-
-        let client = self.0.clone();
-        let (sender, receiver) = mpsc::sync_channel(1);
-        crate::async_runtime::io_runtime().spawn(async move {
-            let _ = sender.send(client.connect(Duration::from_secs(2)).await);
-        });
-        let wait = || receiver.recv().map_err(|_| TransportError::Closed)?;
-        if Handle::try_current()
-            .is_ok_and(|handle| handle.runtime_flavor() == RuntimeFlavor::MultiThread)
-        {
-            tokio::task::block_in_place(wait)
-        } else {
-            wait()
-        }
-    }
-}
-
-impl OutputConnector for TlsLane {
-    fn connect(&self, grant: OutputGrant) -> Result<OutputLane, TransportError> {
-        let frame = OutputMessage::Bind {
-            grant,
-            credential: Vec::new(),
-        }
-        .encode()
-        .map_err(|_| TransportError::Closed)?;
-        let mut lane = self.dial()?;
-        // A grant is consumed on its first bind; do not retry after a write.
-        lane.send(&frame)?;
-        Ok(lane)
     }
 }
 

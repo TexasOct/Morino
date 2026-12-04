@@ -67,6 +67,10 @@ fn components(focus_gate: native::FocusGate) -> Components {
 }
 
 pub(super) fn run() -> ExitCode {
+    #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
+    if let Some(code) = crate::updates::install::run_helper() {
+        return code;
+    }
     #[cfg(feature = "ota-preview")]
     if let Some(code) = crate::updates::exit_probe::run_helper() {
         return code;
@@ -103,7 +107,7 @@ pub(super) fn run() -> ExitCode {
         }
     };
     #[cfg(feature = "ota-preview")]
-    if let Err(error) = super::install_exit::configure_preview(socket.is_some()) {
+    if let Err(error) = super::install_exit::configure_preview(socket.as_deref()) {
         eprintln!("{error}");
         return ExitCode::FAILURE;
     }

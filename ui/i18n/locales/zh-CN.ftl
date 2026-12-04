@@ -96,6 +96,7 @@ settings-updates-downloading = 正在下载更新…
 settings-updates-cancel-download = 取消下载
 settings-updates-dmg-ready = 已校验下载。打开磁盘映像继续安装。
 settings-updates-open-dmg = 打开磁盘映像
+settings-updates-install-restart = 安装并重启
 settings-updates-opening-dmg = 正在检查并打开磁盘映像…
 settings-updates-dmg-failed = 无法准备磁盘映像。
 settings-syntax-preview = Rust 高亮预览

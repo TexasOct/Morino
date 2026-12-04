@@ -35,6 +35,11 @@ type Response = (&'static str, String, Vec<u8>);
 const APP_ID: Option<&str> = option_env!("OCTARIUM_BUNDLE_ID");
 
 #[cfg(not(feature = "ota-preview"))]
+pub(super) fn publisher() -> Option<super::publisher::Publisher> {
+    super::publisher::Publisher::formal(option_env!("OCTARIUM_EXPECTED_TEAM_ID")?, APP_ID?)
+}
+
+#[cfg(not(feature = "ota-preview"))]
 const NIGHTLY_BUILD: Option<&str> = option_env!("OCTARIUM_OTA_NIGHTLY_BUILD");
 
 #[cfg(not(feature = "ota-preview"))]
@@ -60,8 +65,7 @@ pub(super) fn config() -> Option<Config> {
     use objc2_foundation::NSProcessInfo;
 
     let app_id = APP_ID.filter(|id| !id.is_empty())?;
-    let publisher = option_env!("OCTARIUM_EXPECTED_TEAM_ID")
-        .and_then(|team| super::publisher::Publisher::formal(team, app_id));
+    let publisher = publisher();
     let keys = option_env!("OCTARIUM_OTA_PUBLIC_KEYS")?
         .split(',')
         .map(|key| STANDARD.decode(key.trim()).ok()?.try_into().ok())
@@ -128,16 +132,13 @@ pub(super) fn config() -> Option<Config> {
         directory: crate::preferences::client_directory()
             .join("updates")
             .join(pointer_tag),
-        transfer: publisher
-            .as_ref()
-            .filter(|_| nightly_build.is_none())
-            .map(|_| {
-                if private_feed {
-                    transfer_private_dmg as super::package::Transfer
-                } else {
-                    transfer_public_dmg
-                }
-            }),
+        transfer: publisher.as_ref().map(|_| {
+            if private_feed {
+                transfer_private_dmg as super::package::Transfer
+            } else {
+                transfer_public_dmg
+            }
+        }),
         verify_publisher: publisher.map(|publisher| {
             Box::new(
                 move |image: &std::path::Path,

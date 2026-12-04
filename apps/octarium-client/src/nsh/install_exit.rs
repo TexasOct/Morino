@@ -7,6 +7,24 @@ use std::{
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 static CHECKPOINT_FAILED: AtomicBool = AtomicBool::new(false);
 
+#[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
+#[derive(Clone)]
+pub(super) struct InstallAction(pub std::rc::Rc<dyn Fn(crate::updates::ReleaseId)>);
+
+#[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
+static INSTALLATION: std::sync::Mutex<Option<crate::updates::install::Installation>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
+pub(super) fn stop_for_install(installation: crate::updates::install::Installation) -> bool {
+    let mut pending = INSTALLATION.lock().unwrap();
+    if pending.is_some() || !stop_native_loop() {
+        return false;
+    }
+    *pending = Some(installation);
+    true
+}
+
 pub(super) fn record_checkpoint_failure() {
     if STOP_REQUESTED.load(Ordering::Acquire) {
         CHECKPOINT_FAILED.store(true, Ordering::Release);
@@ -30,10 +48,21 @@ pub(super) fn finish(code: ExitCode) -> ExitCode {
 }
 
 pub(super) fn handoff(code: ExitCode) -> ExitCode {
+    #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
+    if code == ExitCode::SUCCESS
+        && STOP_REQUESTED.load(Ordering::Acquire)
+        && let Some(installation) = INSTALLATION.lock().unwrap().take()
+        && let Err(error) = installation.exec_after_save()
+    {
+        eprintln!("OTA installer handoff: {error}");
+        return ExitCode::FAILURE;
+    }
     #[cfg(feature = "ota-preview")]
     if code == ExitCode::SUCCESS
         && STOP_REQUESTED.load(Ordering::Acquire)
-        && let Err(error) = crate::updates::exit_probe::exec_after_save()
+        && let Err(error) = crate::updates::exit_probe::exec_after_save(
+            PREVIEW_SOCKET.get().expect("preview socket configured"),
+        )
     {
         eprintln!("OTA preview helper handoff: {error}");
         return ExitCode::FAILURE;
@@ -45,18 +74,24 @@ pub(super) fn handoff(code: ExitCode) -> ExitCode {
 static PREVIEW_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(feature = "ota-preview")]
-pub(super) fn configure_preview(attach_only: bool) -> Result<(), &'static str> {
+static PREVIEW_SOCKET: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(feature = "ota-preview")]
+pub(super) fn configure_preview(socket: Option<&std::path::Path>) -> Result<(), &'static str> {
     if std::env::var_os("OCTARIUM_OTA_PREVIEW_EXIT").is_none_or(|value| value != "1") {
         return Ok(());
     }
-    if !attach_only
-        || !std::env::var_os("OCTARIUM_CLIENT_DATA_DIR")
-            .is_some_and(|dir| std::path::Path::new(&dir).is_absolute())
+    let socket = socket.ok_or("OTA exit preview requires an explicit --socket")?;
+    if !std::env::var_os("OCTARIUM_CLIENT_DATA_DIR")
+        .is_some_and(|dir| std::path::Path::new(&dir).is_absolute())
     {
         return Err(
             "OTA exit preview requires --socket and an explicit absolute OCTARIUM_CLIENT_DATA_DIR",
         );
     }
+    PREVIEW_SOCKET
+        .set(socket.to_owned())
+        .map_err(|_| "OTA exit preview was already configured")?;
     PREVIEW_REQUESTED.store(true, Ordering::Release);
     Ok(())
 }
@@ -68,7 +103,7 @@ pub(super) fn take_preview_request() -> bool {
 
 /// The AppKit event loop must return to Rust. GPUI's ordinary terminate call
 /// can exit the process inside AppKit before the persistence barrier runs.
-#[cfg(feature = "ota-preview")]
+#[cfg(any(feature = "ota-preview", target_arch = "aarch64"))]
 pub(super) fn stop_native_loop() -> bool {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};

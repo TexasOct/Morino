@@ -121,6 +121,7 @@ messages! {
     SettingsUpdatesCancelDownload,
     SettingsUpdatesDmgReady,
     SettingsUpdatesOpenDmg,
+    SettingsUpdatesInstallRestart,
     SettingsUpdatesOpeningDmg,
     SettingsUpdatesDmgFailed,
     SettingsSyntaxPreview,

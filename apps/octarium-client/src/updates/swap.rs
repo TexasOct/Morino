@@ -89,6 +89,20 @@ impl<'a> Swap<'a> {
         self.swap_names()
     }
 
+    pub(super) fn exchange_and_check(
+        &self,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let result = self
+            .exchange()
+            .and_then(|()| check())
+            .and_then(|()| self.accept());
+        if result.is_err() {
+            self.recover()?;
+        }
+        result
+    }
+
     /// A missing acceptance receipt means the old bundle wins. Keep both
     /// directories and the journal; this method is repeatable after interruption.
     pub(super) fn recover(&self) -> io::Result<()> {
@@ -100,10 +114,20 @@ impl<'a> Swap<'a> {
         }
     }
 
+    #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
+    pub(super) fn recover_failed_exec(&self) -> io::Result<()> {
+        let mut record = self.read()?;
+        if !record.accepted || self.layout(record)? != Layout::Exchanged {
+            return Err(io::Error::other("no accepted candidate to restore"));
+        }
+        record.accepted = false;
+        self.persist(record, false)?;
+        self.recover()
+    }
+
     /// Called only after the owner has obtained startup and compatibility proof.
     /// The predecessor deliberately remains in the workspace after acceptance.
-    #[cfg(test)]
-    fn accept(&self) -> io::Result<()> {
+    pub(super) fn accept(&self) -> io::Result<()> {
         let mut record = self.read()?;
         if self.layout(record)? != Layout::Exchanged {
             return Err(io::Error::other("candidate is not installed"));
@@ -153,14 +177,10 @@ impl<'a> Swap<'a> {
     // replace the bundle. Client OTA may not indirectly change that binary.
     fn check_service_payload(&self) -> io::Result<()> {
         self.validate_directories()?;
-        let left = service_directory(&self.directory.join(BUNDLE))?;
-        let right = service_directory(&self.directory.join(WORKSPACE).join(BUNDLE))?;
-        for name in ["octarium-daemon", "octarium-supervisor"] {
-            if !same_service_executable(&left.join(name), &right.join(name))? {
-                return Err(io::Error::other(format!("client OTA cannot change {name}")));
-            }
-        }
-        Ok(())
+        check_service_pair(
+            &self.directory.join(BUNDLE),
+            &self.directory.join(WORKSPACE).join(BUNDLE),
+        )
     }
 
     fn swap_names(&self) -> io::Result<()> {
@@ -204,6 +224,17 @@ impl<'a> Swap<'a> {
         }
         self.workspace.sync_all()
     }
+}
+
+pub(super) fn check_service_pair(left: &Path, right: &Path) -> io::Result<()> {
+    let left = service_directory(left)?;
+    let right = service_directory(right)?;
+    for name in ["octarium-daemon", "octarium-supervisor"] {
+        if !same_service_executable(&left.join(name), &right.join(name))? {
+            return Err(io::Error::other(format!("client OTA cannot change {name}")));
+        }
+    }
+    Ok(())
 }
 
 fn service_directory(bundle: &Path) -> io::Result<PathBuf> {
@@ -516,6 +547,45 @@ mod tests {
         drop(swap);
         Swap::open(&path, &desktop).unwrap().recover().unwrap();
         assert_eq!(versions(root.path()), (b"new".to_vec(), b"old".to_vec()));
+    }
+
+    #[test]
+    fn unsuccessful_candidate_check_restores_the_predecessor_before_startup() {
+        let root = fixture();
+        let path = root.path().canonicalize().unwrap();
+        let desktop = StoppedDesktop::reserve(&path).unwrap();
+        let swap = Swap::open(&path, &desktop).unwrap();
+        begin_fixture(&swap).unwrap();
+
+        let error = swap.exchange_and_check(|| {
+            assert_eq!(versions(&path), (b"new".to_vec(), b"old".to_vec()));
+            Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "daemon check timed out",
+            ))
+        });
+
+        assert_eq!(error.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(versions(&path), (b"old".to_vec(), b"new".to_vec()));
+        assert!(
+            super::super::startup::check_installed_bundle(
+                &path.join(BUNDLE).join("Contents/MacOS/octarium")
+            )
+            .is_ok()
+        );
+    }
+
+    #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
+    #[test]
+    fn failed_exec_restores_the_predecessor_under_the_install_lock() {
+        let root = fixture();
+        let path = root.path().canonicalize().unwrap();
+        let desktop = StoppedDesktop::reserve(&path).unwrap();
+        let swap = Swap::open(&path, &desktop).unwrap();
+        begin_fixture(&swap).unwrap();
+        swap.exchange_and_check(|| Ok(())).unwrap();
+        swap.recover_failed_exec().unwrap();
+        assert_eq!(versions(&path), (b"old".to_vec(), b"new".to_vec()));
     }
 
     #[test]

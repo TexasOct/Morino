@@ -45,7 +45,9 @@
 
 ## 4. macOS 自安装的开放条件
 
-AppKit 和 GPUI 在打开展示状态存储前获取同一个桌面启动锁。两个宿主的预览构建均可走安装退出路径，关闭事件循环后冻结展示状态写入，等待已接收的状态和偏好落盘。布局仍在恢复、保存失败或退出异常时无法完成交接。预览使用独立客户端数据目录和显式 `--socket`，保存成功后通过 `exec` 进入预览 helper。该 helper 仅对临时目录中的测试包执行换包和回退，期间 daemon 保持运行。正式签名 helper、侧栏按钮、真实候选包重启检查和自动恢复待接入。
+签名 Nightly 已接入侧栏安装入口、同卷暂存、安装专用退出和重启助手。助手交换前复验候选签名及配套程序，交换后检查候选能否连接原 daemon。实际签名包仍需验证重启后的窗口和客户端状态恢复。运行方式见[私有 Nightly](ota-private-nightly.md)。
+
+AppKit 和 GPUI 在打开展示状态存储前获取同一个桌面启动锁。预览在独立客户端数据目录使用同样的锁协议。关闭事件循环后冻结展示状态写入，等待已接收的状态和偏好落盘。布局仍在恢复、保存失败或退出异常时无法完成交接。预览使用显式 `--socket`，保存成功后通过 `exec` 进入预览 helper。helper 对临时包换包，启动候选可执行文件检查原 daemon 的 IPC 握手和服务身份。检查通过后重新启动客户端，检查失败则恢复并启动旧客户端。如果预览 helper 在候选包验收前中断，下次启动会在打开客户端状态前恢复旧包。正式签名 helper、侧栏按钮、重启后的窗口验收和正式包的自动恢复待接入。
 
 1. **先暂存再申请退出。** 将整套 `.app` 放在目标同卷暂存位置，验证签名清单、制品摘要、Bundle ID、Team ID、原生签名、公证及架构，并复验同卷副本。下载或验签失败不触碰旧包；替换前可取消。旧版未集成 updater 的用户需先安装带 updater 的版本。
 2. **整包替换不等于 daemon 升级。** 当前 supervisor 可按 bundle 内的原路径再次拉起 worker，客户端也会从该路径使用两个配套程序。因此 client OTA 要求 `octarium-daemon` 和 `octarium-supervisor` 的相对路径、完整字节和权限位与已安装版本一致，缺失、不一致或无法证明时不换包。正式 client-only 发版使用[打包流程的 `--client-only-from`](../../packaging/macos-release.md)，直接继承已发布、已签名的两个文件并核对最终 DMG；发布前还要验证二者不依赖随客户端更换的 bundle 内容。daemon 的交付与迁移另行设计，不在此流程中补做。
@@ -67,7 +69,7 @@ AppKit 和 GPUI 在打开展示状态存储前获取同一个桌面启动锁。�
 - 正式构建沿用 `OCTARIUM_BUNDLE_ID`；用 Actions 变量 `OCTARIUM_OTA_PUBLIC_KEYS` 注入一个或两个标准 Base64 编码的原始 32 字节 Ed25519 公钥，以逗号分隔。未配置时不开启正式检查。macOS 客户端可在侧栏手动下载清单中指定的 DMG；下载和校验可取消，打开前会刷新清单并重新校验制品。下载失败可回退至官方 Releases 页面。仍不替换应用、不停止服务、不自动重启。iOS 真机待分发渠道确定后才开放。
 - 后续可用 Cloudflare R2 作为另一种托管后端。R2 适配器需使用预先信任的固定来源，返回同一协议的清单、签名和预期序号；客户端沿用相同验签和序号记录。旧客户端会继续访问 GitHub，迁移时需要保留 GitHub 渠道或随新版下发新的信任配置。
 - 本地预览：`cargo run -p octarium-client --features ota-preview --bin octarium`，打开「设置 → 软件更新」。预览使用独立签名样例和序号目录，不访问正式 feed；iOS 模拟器只有提示，没有商店跳转和安装动作。
-- 验证 macOS 安装退出时，设置 `OCTARIUM_OTA_PREVIEW_EXIT=1`，将 `OCTARIUM_CLIENT_DATA_DIR` 指向一个独立的绝对临时路径，并以 `--socket` 连接现有测试 daemon。首次窗口挂载后走客户端退出，交换并恢复临时目录里的测试包。验证 GPUI 时用 `--no-default-features --features gpui,ota-preview`。
+- 验证 macOS 安装退出时，设置 `OCTARIUM_OTA_PREVIEW_EXIT=1`，将 `OCTARIUM_CLIENT_DATA_DIR` 指向一个独立的绝对临时路径，并以 `--socket` 连接现有测试 daemon。首次窗口挂载后保存并退出客户端，交换临时目录里的测试包并从候选路径重启。验证 GPUI 时用 `--no-default-features --features gpui,ota-preview`。
 
 [nsh-ota]: https://github.com/longbridge/nsh/blob/9a8afffa70042b74600217e0862ae7e364635e61/website/docs/ota-updates.md
 [nsh-ios]: https://github.com/longbridge/nsh/blob/9a8afffa70042b74600217e0862ae7e364635e61/crates/nsh-ios-app/src/lib.rs

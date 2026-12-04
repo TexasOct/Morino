@@ -51,4 +51,6 @@ GitHub adapter 用 `GET /repos/{owner}/{repo}/releases/tags/{tag}` 解析固定 
 
 私有稳定版使用 `OCTARIUM_OTA_PUBLIC_KEYS`。内部 Nightly 使用 `OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS`，以构建号区分相同基础版本，并单独记录渠道序列。首个签名渠道指针 `ota-macos-direct-nightly` 指向构建 8，已从 GitHub 重新获取并校验签名和 DMG 摘要。发布时先上传并验证 `ota-macos-nightly-{sequence}` 的清单和签名，再推进指针。
 
-当前 Nightly 在界面里检查更新并打开对应的发布页，用户从发布页手动下载安装。带真实只读 PAT 的原生界面联调、签名发布自动化、Developer ID 签名与公证以及「安装并重启」仍待完成。
+现有构建 8 仍从发布页手动安装。准备好 `macos-nightly-release` 环境后，从仓库默认分支运行 [macOS OTA Nightly](../../.github/workflows/macos-nightly-install.yml)，第一次将 `predecessor` 留空，以生成带安装器的签名、公证 AppKit 包。手动安装一次。第二次运行填写第一版的 `nightly-…` 发布 tag，CI 从当前签名清单定位该 DMG，并保留其中的 daemon 和 supervisor。客户端检查并下载后，侧栏提供「安装并重启」及「打开磁盘映像」。
+
+工作流复用 [macOS 签名与公证配置](../../packaging/macos-release.md)，并从 `OCTARIUM_NIGHTLY_MANIFEST_KEY` 环境 secret 读取与 `OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS` 匹配的 Ed25519 PEM 私钥。当前分发需先完成两版签名包的实机联调，确认 AppKit 重启、连接原 daemon、恢复已保存窗口，以及安装失败后的旧版恢复。

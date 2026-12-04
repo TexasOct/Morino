@@ -53,8 +53,11 @@ impl Publisher {
         self.with_verified_app(image, expected, cancel, |_| Ok(()))
     }
 
-    #[cfg(all(test, target_os = "macos"))]
-    fn stage_verified_app(
+    #[cfg(all(
+        target_os = "macos",
+        any(test, all(target_arch = "aarch64", not(feature = "ota-preview")))
+    ))]
+    pub(super) fn stage_verified_app(
         &self,
         image: &Path,
         installed: &Path,
@@ -63,7 +66,8 @@ impl Publisher {
     ) -> Result<super::stage::StagedBundle, ()> {
         self.with_verified_app(image, expected, cancel, |source| {
             super::stage::StagedBundle::copy(installed, source, cancel, |copied| {
-                self.verify_app(copied, expected, cancel)
+                self.verify_app(copied, expected, cancel)?;
+                super::swap::check_service_pair(installed, copied).map_err(|_| ())
             })
         })
     }
@@ -126,7 +130,12 @@ impl Publisher {
         inspected
     }
 
-    fn verify_app(&self, app: &Path, expected: &Version, cancel: &AtomicBool) -> Result<(), ()> {
+    pub(super) fn verify_app(
+        &self,
+        app: &Path,
+        expected: &Version,
+        cancel: &AtomicBool,
+    ) -> Result<(), ()> {
         for dir in [
             app.to_path_buf(),
             app.join("Contents"),
@@ -136,13 +145,7 @@ impl Publisher {
                 return Err(());
             }
         }
-        codesign(app, &self.app_requirement, cancel)?;
-        run(
-            Command::new("/usr/sbin/spctl")
-                .args(["--assess", "--type", "execute"])
-                .arg(app),
-            cancel,
-        )?;
+        self.verify_identity(app, cancel)?;
         let info = app.join("Contents/Info.plist");
         if !info
             .symlink_metadata()
@@ -190,6 +193,17 @@ impl Publisher {
             codesign(&path, &self.image_requirement, cancel)?;
         }
         Ok(())
+    }
+
+    #[cfg(any(target_arch = "aarch64", test))]
+    pub(super) fn verify_identity(&self, app: &Path, cancel: &AtomicBool) -> Result<(), ()> {
+        codesign(app, &self.app_requirement, cancel)?;
+        run(
+            Command::new("/usr/sbin/spctl")
+                .args(["--assess", "--type", "execute"])
+                .arg(app),
+            cancel,
+        )
     }
 }
 

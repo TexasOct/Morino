@@ -163,7 +163,10 @@ impl ViewState {
         }
     }
 
-    #[cfg(all(target_os = "macos", feature = "ota-preview"))]
+    #[cfg(all(
+        target_os = "macos",
+        any(feature = "ota-preview", target_arch = "aarch64")
+    ))]
     pub(in crate::nsh) fn checkpoint_for_install(&self) -> Result<(), String> {
         let checkpoint = self.layout_checkpoint.borrow().clone();
         checkpoint.ok_or("presentation store is unavailable")?(true)

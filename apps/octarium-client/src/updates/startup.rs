@@ -11,8 +11,27 @@ const STARTUP_LOCK: &str = "desktop.lock";
 /// fence is per-user, not per profile: another window may use a different
 /// daemon or client data root while still running the same application bundle.
 pub(crate) fn enter() -> io::Result<DeploymentLock> {
-    let guard = enter_in(octarium_paths::UserPaths::discover().root())?;
-    let executable = std::env::current_exe()?;
+    #[cfg(feature = "ota-preview")]
+    if let Some(root) = super::exit_probe::preview_lock_root()? {
+        let executable = std::env::current_exe()?.canonicalize()?;
+        let guard = enter_in(&root)?;
+        if let Err(error) = check_installed_bundle(&executable) {
+            drop(guard);
+            super::exit_probe::recover_on_startup(&executable, &root)?;
+            return Err(error);
+        }
+        return Ok(guard);
+    }
+    let user = octarium_paths::UserPaths::discover();
+    let guard = enter_in(user.root())?;
+    let executable = std::env::current_exe()?.canonicalize()?;
+    #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
+    if let Err(error) = check_installed_bundle(&executable) {
+        drop(guard);
+        super::install::recover_on_startup(&executable, user.root())?;
+        return Err(error);
+    }
+    #[cfg(not(all(target_arch = "aarch64", not(feature = "ota-preview"))))]
     check_installed_bundle(&executable)?;
     Ok(guard)
 }
@@ -73,12 +92,10 @@ pub(super) fn enter_in(user_root: &Path) -> io::Result<DeploymentLock> {
     DeploymentLock::acquire_shared(&directory.join(STARTUP_LOCK))
 }
 
-#[cfg(any(test, feature = "ota-preview"))]
 pub(super) struct StoppedDesktop {
     _lock: DeploymentLock,
 }
 
-#[cfg(any(test, feature = "ota-preview"))]
 impl StoppedDesktop {
     pub(super) fn reserve(user_root: &Path) -> io::Result<Self> {
         let directory = user_root.join("update-coordination");

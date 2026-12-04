@@ -96,6 +96,7 @@ settings-updates-downloading = Downloading update…
 settings-updates-cancel-download = Cancel Download
 settings-updates-dmg-ready = Download verified. Open the disk image to install.
 settings-updates-open-dmg = Open Disk Image
+settings-updates-install-restart = Install and Restart
 settings-updates-opening-dmg = Checking and opening disk image…
 settings-updates-dmg-failed = Could not prepare the disk image.
 settings-syntax-preview = Rust highlighting preview

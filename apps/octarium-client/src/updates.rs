@@ -30,8 +30,14 @@ mod fixture;
     any(test, not(feature = "ota-preview"))
 ))]
 mod github;
-#[cfg(all(target_os = "macos", any(test, feature = "ota-preview")))]
+#[cfg(target_os = "macos")]
 mod handoff;
+#[cfg(all(
+    target_os = "macos",
+    target_arch = "aarch64",
+    not(feature = "ota-preview")
+))]
+pub(crate) mod install;
 #[cfg(target_os = "macos")]
 mod journal;
 mod manifest;
@@ -45,13 +51,16 @@ mod package;
     )
 ))]
 mod publisher;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(
+    target_os = "macos",
+    any(test, all(target_arch = "aarch64", not(feature = "ota-preview")))
+))]
 mod stage;
 #[cfg(target_os = "macos")]
 pub(crate) mod startup;
 mod store;
 // The preview exercises exchange and recovery only on disposable bundles.
-#[cfg(all(target_os = "macos", any(test, feature = "ota-preview")))]
+#[cfg(target_os = "macos")]
 mod swap;
 #[cfg(test)]
 mod tests;

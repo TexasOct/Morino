@@ -100,6 +100,16 @@ pub(super) fn app_view(
         };
         main_window(desktop.open, move || {
             desktop.bind_window();
+            #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
+            {
+                let desktop = desktop.clone();
+                let updates = updates.clone();
+                provide_context(crate::nsh::install_exit::InstallAction(std::rc::Rc::new(
+                    move |id| {
+                        desktop.stage_install(updates.clone(), id);
+                    },
+                )));
+            }
             mount_window(
                 state.clone(),
                 settings.clone(),

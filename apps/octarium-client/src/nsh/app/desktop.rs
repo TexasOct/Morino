@@ -282,6 +282,37 @@ impl Desktop {
 
     #[cfg(feature = "ota-preview")]
     fn request_install_exit(&self) {
+        self.confirm_install_exit(None);
+    }
+
+    #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
+    pub(super) fn stage_install(
+        &self,
+        updates: crate::updates::Updates,
+        id: crate::updates::ReleaseId,
+    ) {
+        if self.quit.get_untracked() != Quit::Idle {
+            return;
+        }
+        let socket = crate::nsh::profile().socket().to_owned();
+        let desktop = self.clone();
+        spawn_quit_task(&self.app_owner, async move {
+            match blocking(move || updates.prepare_install(id, socket)).await {
+                Ok(Ok(install)) => desktop.confirm_install_exit(Some(install)),
+                Ok(Err(error)) => eprintln!("OTA staging: {error}"),
+                Err(error) => eprintln!("OTA staging worker: {error:?}"),
+            }
+        });
+    }
+
+    #[cfg(any(feature = "ota-preview", target_arch = "aarch64"))]
+    fn confirm_install_exit(
+        &self,
+        #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))] install: Option<
+            crate::updates::install::Installation,
+        >,
+        #[cfg(feature = "ota-preview")] _install: Option<()>,
+    ) {
         if self.quit.get_untracked() != Quit::Idle
             || self.state.window_close.with_untracked(Option::is_some)
         {
@@ -291,15 +322,29 @@ impl Desktop {
         self.quit.set(Quit::Confirming);
         let desktop = self.clone();
         let cancelled = self.clone();
+        #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
+        let install = std::cell::RefCell::new(install);
         self.state.request_window_close(
             WindowCloseKind::QuitApp,
-            Rc::new(move || desktop.finish_install_exit()),
+            Rc::new(move || {
+                desktop.finish_install_exit(
+                    #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
+                    install.borrow_mut().take(),
+                )
+            }),
             Rc::new(move || cancelled.cancel_quit()),
         );
     }
 
-    #[cfg(feature = "ota-preview")]
-    fn finish_install_exit(&self) {
+    #[cfg(any(feature = "ota-preview", target_arch = "aarch64"))]
+    fn finish_install_exit(
+        &self,
+        #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))] install: Option<
+            crate::updates::install::Installation,
+        >,
+    ) {
+        #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
+        let Some(install) = install else { return };
         if let Err(error) = self.state.checkpoint_for_install() {
             eprintln!("OTA client exit: {error}");
             self.cancel_quit();
@@ -308,10 +353,11 @@ impl Desktop {
         self.quit.set(Quit::Finishing);
         let desktop = self.clone();
         spawn_quit_task(&self.app_owner, async move {
-            if !matches!(
-                run_on_main_thread(crate::nsh::install_exit::stop_native_loop).await,
-                Ok(true)
-            ) {
+            #[cfg(feature = "ota-preview")]
+            let stop = crate::nsh::install_exit::stop_native_loop;
+            #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
+            let stop = move || crate::nsh::install_exit::stop_for_install(install);
+            if !matches!(run_on_main_thread(stop).await, Ok(true)) {
                 eprintln!("OTA client exit: native application loop could not stop");
                 desktop.cancel_quit();
             }

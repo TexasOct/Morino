@@ -3,22 +3,22 @@
 //! Exec, rather than a pre-launched helper watching a PID, is the commit to
 //! leaving the client. Until exec succeeds there is no helper that can act on
 //! the receipt. No authorization is persisted across a crash or ordinary quit.
+#[cfg(any(test, feature = "ota-preview"))]
+use std::path::Path;
 use std::{
     io::{self, Read, Write},
     os::{
         fd::OwnedFd,
         unix::{net::UnixStream, process::CommandExt},
     },
-    path::Path,
     process::{Command, Stdio},
 };
 
 use serde::{Deserialize, Serialize};
 
-use super::{
-    journal::{BUNDLE, Identity, WORKSPACE, identity},
-    startup::StoppedDesktop,
-};
+#[cfg(any(test, feature = "ota-preview"))]
+use super::journal::{BUNDLE, WORKSPACE, identity};
+use super::{journal::Identity, startup::StoppedDesktop};
 
 const MAX_RECEIPT_LEN: u64 = 512;
 
@@ -38,6 +38,7 @@ pub(super) struct SwapPermit<'a> {
 
 impl Handoff {
     /// Explicit install intent. This is not permission to exchange the bundle.
+    #[cfg(any(test, feature = "ota-preview"))]
     pub(super) fn prepare(parent: &Path) -> io::Result<Self> {
         let old = identity(&parent.join(BUNDLE))?;
         let candidate = identity(&parent.join(WORKSPACE).join(BUNDLE))?;

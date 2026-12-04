@@ -9,6 +9,12 @@ pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl
         return view().into_element();
     };
     let initial = service.snapshot();
+    #[cfg(all(
+        target_os = "macos",
+        target_arch = "aarch64",
+        not(feature = "ota-preview")
+    ))]
+    let install = use_context::<crate::nsh::install_exit::InstallAction>();
     if matches!(initial.status, Status::Disabled) {
         return view().into_element();
     }
@@ -41,11 +47,37 @@ pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl
         }
         let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
         let service = service.clone();
+        #[cfg(all(
+            target_os = "macos",
+            target_arch = "aarch64",
+            not(feature = "ota-preview")
+        ))]
+        let install = install
+            .clone()
+            .filter(|_| matches!(phase, Status::Ready(_)) && service.can_install());
         let primary = match phase {
             Status::Downloading(_) => {
                 Some((T::SettingsUpdatesCancelDownload, "x", ButtonTone::Secondary))
             }
+            #[cfg(all(
+                target_os = "macos",
+                target_arch = "aarch64",
+                not(feature = "ota-preview")
+            ))]
+            Status::Opening(_) if service.can_cancel_install(id) => {
+                Some((T::SettingsUpdatesTokenCancel, "x", ButtonTone::Secondary))
+            }
             Status::Opening(_) => None,
+            #[cfg(all(
+                target_os = "macos",
+                target_arch = "aarch64",
+                not(feature = "ota-preview")
+            ))]
+            Status::Ready(_) if install.is_some() => Some((
+                T::SettingsUpdatesInstallRestart,
+                "download",
+                ButtonTone::Primary,
+            )),
             Status::Ready(_) => Some((
                 T::SettingsUpdatesOpenDmg,
                 "external-link",
@@ -61,6 +93,26 @@ pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl
         };
         let later = service.clone();
         let can_remind = !matches!(phase, Status::Opening(_) | Status::Downloading(_));
+        #[cfg(all(
+            target_os = "macos",
+            target_arch = "aarch64",
+            not(feature = "ota-preview")
+        ))]
+        let manual_image = install.is_some().then(|| {
+            let service = service.clone();
+            labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "external-link")
+                .accessibility_label(move || Some(tr(T::SettingsUpdatesOpenDmg).into()))
+                .on_press(move || {
+                    service.open_dmg(id);
+                })
+                .child(text(move || tr(T::SettingsUpdatesOpenDmg)))
+        });
+        #[cfg(not(all(
+            target_os = "macos",
+            target_arch = "aarch64",
+            not(feature = "ota-preview")
+        )))]
+        let manual_image = None::<AnyElement>;
         let fallback = (matches!(phase, Status::DownloadFailed(_))
             && service.can_download(&candidate))
         .then(|| {
@@ -100,6 +152,22 @@ pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl
                         labeled_button(tone, ButtonSize::Compact, icon)
                             .accessibility_label(move || Some(tr(label).into()))
                             .on_press(move || match label {
+                                #[cfg(all(
+                                    target_os = "macos",
+                                    target_arch = "aarch64",
+                                    not(feature = "ota-preview")
+                                ))]
+                                T::SettingsUpdatesTokenCancel => service.cancel_install(id),
+                                #[cfg(all(
+                                    target_os = "macos",
+                                    target_arch = "aarch64",
+                                    not(feature = "ota-preview")
+                                ))]
+                                T::SettingsUpdatesInstallRestart => {
+                                    if let Some(install) = &install {
+                                        (install.0)(id);
+                                    }
+                                }
                                 T::SettingsUpdatesCancelDownload => service.cancel_download(id),
                                 T::SettingsUpdatesOpenDmg => {
                                     service.open_dmg(id);
@@ -121,7 +189,8 @@ pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl
                             .on_press(move || later.remind_later(id))
                             .child(text(move || tr(T::SettingsUpdatesLater)))
                     }))
-                    .child(fallback),
+                    .child(fallback)
+                    .child(manual_image),
             )
             .into_element()
     })

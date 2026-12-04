@@ -109,6 +109,7 @@ impl StagedBundle {
         Ok(Handoff::for_bundles(self.old, self.candidate))
     }
 
+    #[cfg(test)]
     fn app(&self) -> &Path {
         &self.app
     }

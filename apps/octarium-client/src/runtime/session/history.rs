@@ -9,6 +9,7 @@ use crate::runtime::*;
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct HistoryView {
+    pub(crate) initial_loading: bool,
     pub(crate) status: crate::HistoryStatus,
     pub(crate) join: HistoryJoin,
     pub(crate) has_earlier: bool,
@@ -57,7 +58,12 @@ impl Worker {
                         )
                         .is_some()
             });
-            if !self.model.history.contains_key(&key)
+            if self
+                .model
+                .history
+                .get(&key)
+                .is_none_or(|view| view.initial_loading)
+                && !self.inbox.initial_history_loading(&key)
                 && !handoff_mounted
                 && self.snapshots.contains_key(&key)
                 && self.inbox.reading_available(&key)
@@ -103,6 +109,7 @@ impl Worker {
             }
             let paging = self.inbox.history_paging(&row.key);
             let view = HistoryView {
+                initial_loading: self.inbox.initial_history_loading(&row.key),
                 status: history_status(paging, row.incarnation.unwrap_or_default()),
                 join: self
                     .inbox

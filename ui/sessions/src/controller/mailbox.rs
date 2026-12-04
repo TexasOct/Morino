@@ -699,6 +699,13 @@ impl SessionInbox {
         session.poll_inspections(request, service, aggregate, &self.reading_details)
     }
 
+    pub fn initial_history_loading(&self, key: &SessionKey) -> bool {
+        self.reading_details
+            .get(key)
+            .and_then(|detail| detail.opening.as_ref())
+            .is_some_and(|opening| opening.history_loading)
+    }
+
     pub fn reading_available(&self, key: &SessionKey) -> bool {
         self.reading_details.contains_key(key)
     }

@@ -304,8 +304,39 @@ pub(crate) fn workspace_selection(
     }
 }
 
+static SESSION_READING: EventSpec = EventSpec::new(
+    "octarium::client::session",
+    Level::Info,
+    "client.session.reading_ready",
+    "Session reading viewport became ready after showing its loading state",
+    &[
+        FieldSpec::new("selection_id", FieldKind::Unsigned),
+        FieldSpec::new("pane", FieldKind::Unsigned),
+        FieldSpec::new("source", FieldKind::Label(&["preview", "live"])),
+        FieldSpec::new("duration_us", FieldKind::Unsigned),
+    ],
+);
+
+pub(crate) fn session_reading_ready(
+    selection_id: u64,
+    pane: u64,
+    source: &'static str,
+    duration: Duration,
+) {
+    if let Some(logger) = logger() {
+        logger.emit(&SESSION_READING, &LogContext::new(), |fields| {
+            fields
+                .unsigned("selection_id", selection_id)
+                .unsigned("pane", pane)
+                .label("source", source)
+                .unsigned("duration_us", duration.as_micros() as u64);
+        });
+    }
+}
+
 static INVENTORY: &[&EventSpec] = &[
     &WORKSPACE_SELECTION,
+    &SESSION_READING,
     &HISTORY_QUERY,
     &MESSAGE_WINDOW,
     &UI_FEEDBACK,

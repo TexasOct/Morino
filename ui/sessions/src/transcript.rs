@@ -270,6 +270,10 @@ impl ReadingState {
     }
 }
 
+/// Optional host callback when the visible transcript has laid out rows.
+#[derive(Clone)]
+pub struct ReadingViewportReady(pub std::rc::Rc<dyn Fn()>);
+
 pub struct TranscriptContext {
     pub source: Memo<Option<ReadingSource>>,
     pub rows: Memo<Vec<TranscriptRow>>,
@@ -1475,9 +1479,18 @@ fn transcript_inner<Feedback: IntoElement>(
             scroll_reporting();
         }
     })
-    .on_viewable_items_change(move |event: &nsh_core::element::ViewableItems| {
-        viewable.set(event.viewable);
-        report_viewport();
+    .on_viewable_items_change({
+        let ready = use_context::<ReadingViewportReady>();
+        move |event: &nsh_core::element::ViewableItems| {
+            if active.get_untracked()
+                && event.viewable.is_some()
+                && let Some(ready) = &ready
+            {
+                (ready.0)();
+            }
+            viewable.set(event.viewable);
+            report_viewport();
+        }
     })
     .on_scroll_drag_start({
         let phase = scroll_phase.clone();

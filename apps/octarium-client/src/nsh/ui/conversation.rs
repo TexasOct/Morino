@@ -110,22 +110,9 @@ pub(crate) fn conversation_reading(
         })
     });
     let live = state.connection.is_some();
-    let reading_active = computed(move || {
-        reading_visible.get()
-            && (!live
-                || session_key.get().is_some_and(|key| {
-                    model.with(|model| model.service.is_some() && model.history.contains_key(&key))
-                }))
-    });
-    let admitted = admitted_source(source, reading_active);
-    // A selected composer can be ready before its exact detail baseline. An
-    // already mounted (parked) transcript continues to own the reading space.
-    let waiting_for_detail = computed(move || {
-        live && reading_visible.get() && session.get().is_some() && admitted.get().is_none()
-    });
     let preview_connection = state.connection.clone();
-    let preview = computed(move || {
-        if !waiting_for_detail.get() {
+    let verified_preview = computed(move || {
+        if !reading_visible.get() {
             return None;
         }
         let key = session_key.get()?;
@@ -142,11 +129,52 @@ pub(crate) fn conversation_reading(
                 .cloned()
         })
     });
+    let reading_active = computed(move || {
+        reading_visible.get()
+            && (!live
+                || session.get().is_some_and(|row| {
+                    model.with(|model| {
+                        model.service.is_some()
+                            && model.history.get(&row.key).is_some_and(|history| {
+                                !history.initial_loading
+                                    || (!row.transcript.is_empty()
+                                        && verified_preview.get().is_none())
+                            })
+                    })
+                }))
+    });
+    let admitted = admitted_source(source, reading_active);
+    let waiting_for_detail = computed(move || {
+        live && reading_visible.get() && session.get().is_some() && admitted.get().is_none()
+    });
+    let preview = computed(move || {
+        waiting_for_detail
+            .get()
+            .then(|| verified_preview.get())
+            .flatten()
+    });
+    let wait = stored(std::cell::RefCell::new(
+        None::<(u64, octarium_api::SessionKey, std::time::Instant)>,
+    ));
+    let pane = state.leaf_id().0 as u64;
+    let report_ready = move |kind| {
+        let request = model.with_untracked(|model| model.request);
+        wait.with(|wait| {
+            let mut wait = wait.borrow_mut();
+            if wait.as_ref().is_some_and(|(expected, key, _)| {
+                *expected == request && session_key.get_untracked().as_ref() == Some(key)
+            }) && let Some((_, _, since)) = wait.take()
+            {
+                crate::logging::session_reading_ready(request, pane, kind, since.elapsed());
+            }
+        });
+    };
     // Only the pane that actually mounted this preview can transfer its anchor.
     let shown = signal(None);
     let preview_moved = signal(false);
     effect(move || {
         if !reading_visible.get() {
+            wait.with(|wait| wait.borrow_mut().take());
             shown.set(None);
         }
     });
@@ -397,6 +425,22 @@ pub(crate) fn conversation_reading(
                 octarium_ui_component::surface::loading_state(move || {
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionReadingLoading, &[]))
                 })
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    if bounds.size.width.0 > 0.0
+                        && bounds.size.height.0 > 0.0
+                        && let Some(key) = session_key.get_untracked()
+                    {
+                        let request = model.with_untracked(|model| model.request);
+                        wait.with(|wait| {
+                            let mut wait = wait.borrow_mut();
+                            if wait.as_ref().is_none_or(|(expected, session, _)| {
+                                *expected != request || *session != key
+                            }) {
+                                *wait = Some((request, key, std::time::Instant::now()));
+                            }
+                        });
+                    }
+                })
             },
         ))
         .child({
@@ -424,6 +468,7 @@ pub(crate) fn conversation_reading(
                         move || {
                             shown.set(Some((key.clone(), since)));
                             mount_state.mark_preview_mounted(&preview);
+                            report_ready("preview");
                         },
                         move || preview_moved.set(true),
                     )
@@ -444,6 +489,9 @@ pub(crate) fn conversation_reading(
                 let link_feedback = link_feedback.clone();
                 let window = link_window.clone();
                 provide_context(window.image_source_host(&link_source.0.workspace));
+                provide_context(octarium_ui_sessions::transcript::ReadingViewportReady(
+                    std::rc::Rc::new(move || report_ready("live")),
+                ));
                 provide_context(octarium_ui_text::markdown::FileOpenHost {
                     label: "session".into(),
                     anchor: None,

@@ -234,10 +234,14 @@ impl Lane {
             .as_ref()
             .map(|check| check.deadline)
             .or_else(|| {
-                self.shown
-                    .as_ref()
-                    .filter(|shown| !shown.preview.mounted.load(Ordering::Acquire))
-                    .map(|shown| shown.at + PREVIEW_MOUNT_BUDGET)
+                self.shown.as_ref().map(|shown| {
+                    let budget = if shown.preview.mounted.load(Ordering::Acquire) {
+                        PREVIEW_LIFETIME
+                    } else {
+                        PREVIEW_MOUNT_BUDGET
+                    };
+                    shown.at + budget
+                })
             });
         match (warm, preview) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -579,11 +583,13 @@ impl Worker {
                         lane.stream_projected = true;
                         lane.warm_projected = None;
                         lane.warm_check = None;
-                        lane.checking = None;
-                        if let Some(shown) = lane.shown.take() {
-                            handoffs.push((key.clone(), shown.preview));
-                        }
                         let source = stream.viewport_source();
+                        if !history_loading(view) {
+                            lane.checking = None;
+                            if let Some(shown) = lane.shown.take() {
+                                handoffs.push((key.clone(), shown.preview));
+                            }
+                        }
                         if !history_loading(view)
                             && let Some(source) = source.clone()
                         {
@@ -661,8 +667,10 @@ impl Worker {
                     }
                 }
             }
-            let has_live_detail = lane.stream_projected || lane.warm_projected.is_some();
-            if !has_live_detail {
+            let initial_loading = self.inbox.initial_history_loading(key);
+            let has_readable_detail =
+                (lane.stream_projected && !initial_loading) || lane.warm_projected.is_some();
+            if !has_readable_detail {
                 // A warm check already covers the same source. An excerpt
                 // from a different publication can be verified independently.
                 let has_preview_candidate =

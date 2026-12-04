@@ -220,6 +220,22 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
     state.connection = Some(Rc::new(connection));
     let model = state.model;
     let layout = Layout::new(&state, &Pane::new(&state));
+    let baseline = |initial_loading| HistoryView {
+        initial_loading,
+        status: crate::HistoryStatus {
+            load: crate::HistoryLoad::NotLoaded,
+            stale: false,
+            pages: 0,
+            has_older: false,
+            cached_bytes: 0,
+            cache_revision: 0,
+            reader_revision: 1,
+        },
+        join: octarium_ui_message::transcripts::HistoryJoin::NoBoundary,
+        has_earlier: false,
+        navigation: Default::default(),
+    };
+    let pending_key = key.clone();
     view()
         .flex_col()
         .w_full()
@@ -229,24 +245,17 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
                 .optional_label(Some("Publish detail baseline".into()))
                 .on_press(move || {
                     model.update(|model| {
-                        model.history.insert(
-                            key.clone(),
-                            HistoryView {
-                                status: crate::HistoryStatus {
-                                    load: crate::HistoryLoad::NotLoaded,
-                                    stale: false,
-                                    pages: 0,
-                                    has_older: false,
-                                    cached_bytes: 0,
-                                    cache_revision: 0,
-                                    reader_revision: 1,
-                                },
-                                join: octarium_ui_message::transcripts::HistoryJoin::NoBoundary,
-                                has_earlier: false,
-                                navigation: Default::default(),
-                            },
-                        );
+                        model.history.insert(key.clone(), baseline(false));
                     });
+                }),
+        )
+        .child(
+            view()
+                .optional_label(Some("Begin detail history load".into()))
+                .on_press(move || {
+                    model.update(|model| {
+                        model.history.insert(pending_key.clone(), baseline(true));
+                    })
                 }),
         )
         .child(conversation(
@@ -325,6 +334,15 @@ fn verified_preview_occupies_the_body_until_live_detail_without_moving_composer(
             .values()
             .any(|text| text == "Loading messages…" || text == "No conversation yet")
     );
+    app.press("Begin detail history load");
+    assert!(
+        app.texts
+            .values()
+            .any(|text| text == "Verified cached prose")
+    );
+    assert!(!app.texts.values().any(|text| text == "No conversation yet"));
+    assert_eq!(reading_scrolls(&app), 1);
+    assert_eq!(app.components, editors);
     app.press("Publish detail baseline");
     assert!(
         !app.texts

@@ -143,11 +143,10 @@ impl Cache {
     }
 
     fn capture(&mut self, key: &SessionKey, capture: &CapturedViewport, source: &ViewportSource) {
-        if self.store.is_none()
-            || self
-                .entries
-                .get(key)
-                .is_some_and(|entry| entry.source == *source && *entry.capture == *capture)
+        if self
+            .entries
+            .get(key)
+            .is_some_and(|entry| entry.source == *source && *entry.capture == *capture)
             || !(if self.markers {
                 valid_marker(key, capture)
             } else {
@@ -369,6 +368,27 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_cache_keeps_a_valid_viewport_excerpt_without_scheduling_disk_io() {
+        let backend = octarium_api::BackendId::parse("viewport-memory").unwrap();
+        let key = SessionKey {
+            workspace: octarium_api::WorkspaceKey {
+                backend: backend.clone(),
+                workspace: octarium_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
+            },
+            session: octarium_domain::SessionId::new("session"),
+        };
+        let preview = fixture_preview(key.clone(), ServiceId { backend, epoch: 1 }, Instant::now());
+        let mut cache = Cache::memory();
+        cache.capture(&key, &preview.entry.capture, &preview.entry.source);
+        let captured = cache
+            .get(&key)
+            .expect("valid excerpt is available on return");
+        assert!(captured.capture.as_ref() == preview.entry.capture.as_ref());
+        assert_eq!(captured.source, preview.entry.source);
+        assert!(cache.pending.is_empty());
+    }
 
     #[test]
     fn the_retired_excerpt_cache_is_removed_and_bookmarks_survive() {

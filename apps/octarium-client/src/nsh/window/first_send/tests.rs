@@ -23,6 +23,7 @@ use crate::{
 
 pub(super) fn baseline() -> HistoryView {
     HistoryView {
+        initial_loading: false,
         status: crate::HistoryStatus {
             load: crate::HistoryLoad::NotLoaded,
             stale: false,

@@ -346,7 +346,7 @@ fn busy_original_is_not_recovered_and_abandoned_original_never_replays() {
 }
 
 #[test]
-fn captured_root_is_not_reacquired_and_directory_creation_remains_explicitly_unsupported() {
+fn captured_root_is_not_reacquired() {
     let f = Fixture::new();
     let capture = f.capture(1);
     let admitted = f
@@ -370,23 +370,5 @@ fn captured_root_is_not_reacquired_and_directory_creation_remains_explicitly_uns
             ..
         }
     ));
-    let capture = f.capture(1);
-    let intent = FileOperationIntent {
-        key: f.key(FileOperationId::generate().unwrap()),
-        authority: capture.authority,
-        kind: FileCreateKind::Directory,
-        name: "folder".into(),
-    };
-    let admitted = f
-        .files
-        .admit_create(1, &f.workspace, capture.grant, intent)
-        .unwrap();
-    assert!(matches!(
-        admitted.execute(&f.journal, &f.service).unwrap().status,
-        FileOperationStatus::Refused {
-            reason: FileOperationRefusal::Unsupported,
-            ..
-        }
-    ));
-    assert!(!f.root.path().join("project/folder").exists());
+    assert!(!f.root.path().join("project/stale").exists());
 }

@@ -48,6 +48,7 @@ pub use drafts::{
 pub mod closing;
 mod inspections;
 pub mod mailbox;
+pub mod naming;
 mod permissions;
 pub use permissions::{DecisionIntent, PermissionTarget, PermissionView};
 mod queue;

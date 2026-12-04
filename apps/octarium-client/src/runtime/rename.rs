@@ -1,5 +1,8 @@
 //! Captured workspace/session rename, original request custody and non-replaying probes.
 use octarium_sync::PoisonExt;
+pub(crate) use octarium_ui_sessions::controller::naming::SessionCapture;
+use octarium_ui_sessions::controller::naming::SessionTicket;
+pub(crate) use octarium_ui_surface::window::rename::RenamePhase as Phase;
 
 use super::*;
 use crate::ipc::{RegistryCommandObservation, RegistryCommandOutcome};
@@ -9,7 +12,6 @@ pub(crate) mod tests;
 
 pub(crate) use super::{
     project::ProjectCapture,
-    session::naming::SessionCapture,
     workspace::controller::naming::{Capture, validate_name},
 };
 
@@ -43,21 +45,12 @@ impl RegistryCapture {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Phase {
-    Pending,
-    Completed,
-    Failed(String),
-    Unknown(String),
-}
-
 #[derive(Clone)]
 pub(crate) struct Ticket(Arc<Mutex<State>>);
 struct State {
     phase: Phase,
     observation: Option<RegistryCommandObservation>,
     checking: bool,
-    session_original: Option<SessionOriginal>,
     expected: Option<(RegistryCapture, String)>,
     results: Arc<Mutex<Option<RegistryCommandOutcome>>>,
 }
@@ -68,7 +61,6 @@ impl Ticket {
             phase: Phase::Pending,
             observation: None,
             checking: false,
-            session_original: None,
             expected: None,
             results: Arc::new(Mutex::new(None)),
         })))
@@ -91,10 +83,6 @@ impl Ticket {
         let mut state = self.0.lock_or_recover();
         if !matches!(state.phase, Phase::Unknown(_)) || state.checking {
             return Err("The original rename is not available for observation".into());
-        }
-        if let Some(original) = &state.session_original {
-            state.phase = session_phase(original.handle.try_poll());
-            return Ok(());
         }
         let observation = state
             .observation
@@ -421,20 +409,12 @@ fn session_current(capture: &SessionCapture, model: &Snapshot) -> bool {
     capture.current(model.request, model.observed_scope(), &model.sessions)
 }
 
-struct SessionOriginal {
-    handle: RequestHandle<CommandResult>,
-    // Both survive navigation, reconnect and worker teardown. No replacement lane
-    // or later public incarnation is consulted after original dispatch admission.
-    _backend: BackendHandle,
-    _workspace: Arc<RemoteWorkspace>,
-}
+pub(super) struct SessionQueued(Option<(SessionCapture, String, SessionTicket)>);
 
-pub(super) struct SessionQueued(Option<(SessionCapture, String, Ticket)>);
 impl Drop for SessionQueued {
     fn drop(&mut self) {
         if let Some((_, _, ticket)) = self.0.take() {
-            ticket.0.lock_or_recover().phase =
-                Phase::Failed("The connection closed before the rename was sent".into());
+            ticket.fail_before_dispatch("The connection closed before the rename was sent".into());
         }
     }
 }
@@ -442,72 +422,31 @@ impl Drop for SessionQueued {
 impl SessionQueued {
     pub(super) fn dispatch(mut self, worker: &mut Worker) {
         let (capture, name, ticket) = self.0.take().expect("queued rename consumed once");
-        let session_key = capture.session.clone();
-        let admitted = (|| {
-            if worker.stop.load(Ordering::Acquire)
-                || worker.request.load(Ordering::Acquire) != capture.request
-                || !session_current(&capture, &worker.model)
-            {
-                return Err("The captured session observation changed".to_owned());
-            }
-            worker
-                .session_renames
-                .retain(|_, ticket| matches!(ticket.phase(), Phase::Pending | Phase::Unknown(_)));
-            if worker.session_renames.contains_key(&session_key) {
-                return Err("An original session rename is still unresolved".into());
-            }
-
-            if worker.session_renames.len() >= MAX_UNRESOLVED_RENAMES {
-                return Err("Too many unresolved session renames".into());
-            }
-            let observation = worker
-                .observation
-                .as_ref()
-                .filter(|observation| {
-                    observation.service == capture.service
-                        && observation.workspace.key() == &capture.session.workspace
-                })
-                .ok_or("The captured acquired workspace is unavailable")?;
-            let backend = observation.backend.clone();
-            let workspace = observation.workspace.clone();
-            let command = capture.rename(name)?;
-            let original = ticket.clone();
-            // The acquired Backend's bounded command mailbox is the only dispatch
-            // path. No registry control, Open, Create, Ensure or reacquisition.
-            crate::async_runtime::spawn(async move {
-                let handle = match backend.command(command) {
-                    Ok(handle) => handle,
-                    Err(error) => {
-                        original.0.lock_or_recover().phase = Phase::Failed(error.to_string());
-                        return;
-                    }
-                };
-                {
-                    let mut state = original.0.lock_or_recover();
-                    state.session_original = Some(SessionOriginal {
-                        handle: handle.clone(),
-                        _backend: backend,
-                        _workspace: workspace,
-                    });
-                }
-                loop {
-                    let result = handle.try_poll();
-                    if matches!(result, Ok(RequestPoll::Pending)) {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                        continue;
-                    }
-                    let phase = session_phase(result);
-                    original.0.lock_or_recover().phase = phase;
-                    break;
-                }
-            });
-            Ok(())
-        })();
-        match admitted {
-            Ok(()) => {
-                worker.session_renames.insert(session_key, ticket);
-            }
-            Err(error) => ticket.0.lock_or_recover().phase = Phase::Failed(error),
+        if worker.stop.load(Ordering::Acquire)
+            || worker.request.load(Ordering::Acquire) != capture.request
+            || !session_current(&capture, &worker.model)
+        {
+            ticket.fail_before_dispatch("The captured session observation changed".into());
+            return;
+        }
+        let workspace = capture.session.workspace.clone();
+        let service = capture.service.clone();
+        if let Err(error) = worker.session_renames.start(
+            crate::async_runtime::runtime(),
+            capture,
+            name,
+            ticket.clone(),
+            || {
+                let observation = worker.observation.as_ref()?;
+                (observation.service == service && observation.workspace.key() == &workspace).then(
+                    || {
+                        let owner: Arc<dyn Send + Sync> = observation.workspace.clone();
+                        (observation.backend.clone(), owner)
+                    },
+                )
+            },
+        ) {
+            ticket.fail_before_dispatch(error);
         }
     }
 }
@@ -517,13 +456,13 @@ impl Connection {
         &self,
         capture: SessionCapture,
         name: String,
-    ) -> Result<Ticket, String> {
+    ) -> Result<SessionTicket, String> {
         if self.stop.load(Ordering::Acquire)
             || self.request.load(Ordering::Acquire) != capture.request
         {
             return Err("The captured session observation changed".into());
         }
-        let ticket = Ticket::pending();
+        let ticket = SessionTicket::default();
         self.panes
             .try_send(PaneIntent::RenameSession(SessionQueued(Some((
                 capture,
@@ -532,31 +471,5 @@ impl Connection {
             )))))
             .map_err(|_| "The rename command mailbox is busy or unavailable".to_owned())?;
         Ok(ticket)
-    }
-}
-
-fn session_phase(result: Result<RequestPoll<CommandResult>, octarium_api::BackendError>) -> Phase {
-    match result {
-        Ok(RequestPoll::Pending) => Phase::Pending,
-        Ok(RequestPoll::Ready(Ok(CommandResult::Applied { .. }))) => Phase::Completed,
-        Ok(RequestPoll::Ready(Ok(_))) => {
-            Phase::Unknown("The original reply does not prove this session rename".into())
-        }
-        Ok(RequestPoll::Ready(Err(error)))
-            if matches!(
-                error.code,
-                ErrorCode::InvalidInput
-                    | ErrorCode::Unsupported
-                    | ErrorCode::Denied
-                    | ErrorCode::NotOpen
-                    | ErrorCode::Rejected
-                    | ErrorCode::StaleGeneration
-                    | ErrorCode::Busy
-                    | ErrorCode::QueueFull
-            ) =>
-        {
-            Phase::Failed(error.to_string())
-        }
-        Ok(RequestPoll::Ready(Err(error))) | Err(error) => Phase::Unknown(error.to_string()),
     }
 }

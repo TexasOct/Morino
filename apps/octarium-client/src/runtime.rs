@@ -374,7 +374,7 @@ struct Worker {
         session::FirstPromptReceipt,
     )>,
     renames: HashMap<octarium_api::BackendId, rename::Job>,
-    session_renames: HashMap<SessionKey, rename::Ticket>,
+    session_renames: octarium_ui_sessions::controller::naming::Renames,
     session_closes: octarium_ui_sessions::controller::closing::Closes,
     workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
     // This weak handle carries no draft state or original request ownership.

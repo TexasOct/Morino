@@ -10,3 +10,11 @@ pub enum RenameError {
     Duplicate,
     Unavailable,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RenamePhase {
+    Pending,
+    Completed,
+    Failed(String),
+    Unknown(String),
+}

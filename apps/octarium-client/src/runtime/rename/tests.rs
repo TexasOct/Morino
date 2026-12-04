@@ -752,27 +752,11 @@ fn session_capture_requires_original_observation_but_not_an_agent() {
 }
 
 #[test]
-fn pending_or_unknown_session_rename_refuses_a_duplicate_before_dispatch() {
-    for phase in [Phase::Pending, Phase::Unknown("lost reply".into())] {
-        let (model, capture) = session_model();
-        let mut worker = session::closing::tests::worker();
-        worker.model = model;
-        let original = Ticket::pending();
-        original.0.lock().unwrap().phase = phase;
-        worker
-            .session_renames
-            .insert(capture.session.clone(), original);
-        let ticket = Ticket::pending();
-        SessionQueued(Some((capture, "New name".into(), ticket.clone()))).dispatch(&mut worker);
-        assert!(matches!(
-            ticket.phase(),
-            Phase::Failed(message) if message == "An original session rename is still unresolved"
-        ));
-    }
+fn stale_session_rename_and_missing_acquired_workspace_are_refused() {
     let (model, capture) = session_model();
     let mut worker = session::closing::tests::worker();
     worker.model = model;
-    let ticket = Ticket::pending();
+    let ticket = SessionTicket::default();
     SessionQueued(Some((capture.clone(), "New name".into(), ticket.clone()))).dispatch(&mut worker);
     assert!(matches!(
         ticket.phase(),
@@ -799,37 +783,13 @@ fn pending_or_unknown_session_rename_refuses_a_duplicate_before_dispatch() {
         let (model, _) = session_model();
         let mut worker = session::closing::tests::worker();
         worker.model = model;
-        let ticket = Ticket::pending();
+        let ticket = SessionTicket::default();
         SessionQueued(Some((changed, "New name".into(), ticket.clone()))).dispatch(&mut worker);
         assert!(matches!(
             ticket.phase(),
             Phase::Failed(message) if message == "The captured session observation changed"
         ));
-        assert!(
-            worker.session_renames.is_empty(),
-            "a stale capture must not leave a ticket or dispatch"
-        );
     }
-}
-
-#[test]
-fn unknown_session_rename_does_not_block_another_session() {
-    let (model, capture) = session_model();
-    let mut worker = session::closing::tests::worker();
-    worker.model = model;
-    let mut other = capture.session.clone();
-    other.session = octarium_domain::SessionId("unrelated".into());
-    let original = Ticket::pending();
-    original.0.lock().unwrap().phase = Phase::Unknown("lost reply".into());
-    worker.session_renames.insert(other, original);
-    let ticket = Ticket::pending();
-    SessionQueued(Some((capture, "New name".into(), ticket.clone()))).dispatch(&mut worker);
-    // Proceeds to its own lease check; no live daemon in this fixture.
-    assert_eq!(
-        ticket.phase(),
-        Phase::Failed("The captured acquired workspace is unavailable".into())
-    );
-    assert_eq!(worker.session_renames.len(), 1);
 }
 
 #[test]
@@ -851,56 +811,6 @@ fn workspace_rename_rejects_ambiguous_rows_but_not_other_backends_names() {
             .command(true, &model.workspaces, "Elsewhere")
             .is_err()
     );
-}
-
-#[test]
-fn session_reply_maps_a_registry_applied_receipt_to_completion() {
-    assert_eq!(session_phase(Ok(RequestPoll::Pending)), Phase::Pending);
-    assert_eq!(
-        session_phase(Ok(RequestPoll::Ready(Ok(CommandResult::Applied {
-            revision: 9
-        })))),
-        Phase::Completed
-    );
-    let (_, capture) = model();
-    let ambiguous = [
-        receipt(&capture),
-        CommandResult::SessionOpened(SessionKey {
-            workspace: capture.workspace.clone(),
-            session: octarium_domain::SessionId::new("other"),
-        }),
-    ];
-    for result in ambiguous {
-        assert!(matches!(
-            session_phase(Ok(RequestPoll::Ready(Ok(result)))),
-            Phase::Unknown(_)
-        ));
-    }
-    for code in [
-        ErrorCode::InvalidInput,
-        ErrorCode::Unsupported,
-        ErrorCode::Denied,
-        ErrorCode::NotOpen,
-        ErrorCode::StaleGeneration,
-        ErrorCode::Busy,
-        ErrorCode::QueueFull,
-    ] {
-        assert!(matches!(
-            session_phase(Ok(RequestPoll::Ready(Err(BackendError::new(
-                code, "refused"
-            ))))),
-            Phase::Failed(_)
-        ));
-    }
-    for result in [
-        Ok(RequestPoll::Ready(Err(BackendError::new(
-            ErrorCode::DeadlineExceeded,
-            "late",
-        )))),
-        Err(BackendError::new(ErrorCode::Closed, "gone")),
-    ] {
-        assert!(matches!(session_phase(result), Phase::Unknown(_)));
-    }
 }
 
 #[test]

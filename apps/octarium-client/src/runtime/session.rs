@@ -6,7 +6,6 @@ pub(super) mod details;
 pub(crate) use details::INITIAL_DETAIL_TIMELINE_LIMIT;
 pub(crate) mod history;
 pub(crate) mod lane;
-pub(crate) mod naming;
 
 use octarium_api::commands::{PromptMode, SessionInitialState};
 use octarium_domain::session::PromptImage;

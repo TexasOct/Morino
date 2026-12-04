@@ -1,9 +1,32 @@
 //! Window-owned naming interaction; effects and original receipts stay runtime-owned.
 use super::*;
+use crate::runtime::rename::Ticket as RegistryTicket;
 pub(crate) use crate::runtime::rename::{
-    Capture, NameError, Phase, ProjectCapture, SessionCapture, Ticket, validate_name,
+    Capture, NameError, Phase, ProjectCapture, SessionCapture, validate_name,
     validate_registry_name,
 };
+
+#[derive(Clone)]
+enum Ticket {
+    Registry(RegistryTicket),
+    Session(octarium_ui_sessions::controller::naming::SessionTicket),
+}
+
+impl Ticket {
+    fn phase(&self) -> Phase {
+        match self {
+            Self::Registry(ticket) => ticket.phase(),
+            Self::Session(ticket) => ticket.phase(),
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        match self {
+            Self::Registry(ticket) => ticket.check(),
+            Self::Session(ticket) => ticket.check(),
+        }
+    }
+}
 
 #[derive(Clone)]
 pub(crate) enum Target {
@@ -212,9 +235,15 @@ impl ViewState {
             return;
         };
         let result = match naming.capture.clone() {
-            Target::Project(capture) => connection.rename_project(capture, name),
-            Target::Workspace(capture) => connection.rename_workspace(capture, name),
-            Target::Session(capture) => connection.rename_session(capture, name),
+            Target::Project(capture) => connection
+                .rename_project(capture, name)
+                .map(Ticket::Registry),
+            Target::Workspace(capture) => connection
+                .rename_workspace(capture, name)
+                .map(Ticket::Registry),
+            Target::Session(capture) => connection
+                .rename_session(capture, name)
+                .map(Ticket::Session),
         };
         match result {
             Ok(ticket) => {

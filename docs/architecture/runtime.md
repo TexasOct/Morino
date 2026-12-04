@@ -73,7 +73,10 @@ daemon 与客户端必须从同一套路径推导出同一个 socket，不能有
 
 ## 安装与启动解析
 
-生产布局把 `octarium`、`octarium-daemon`、`octarium-supervisor` 放在同一个目录
+独立 daemon 由系统服务或容器运行时直接管理，客户端只连接。独立打包和配置见
+[部署指南](../../packaging/daemon/README.md)。
+
+桌面工件把 `octarium`、`octarium-daemon`、`octarium-supervisor` 放在同一个目录
 （macOS `Octarium.app/Contents/MacOS`，Linux `usr/lib/octarium-ui`）。这三个二进制是包的
 一部分，不是用户配置：
 

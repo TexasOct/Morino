@@ -101,6 +101,8 @@ macOS 上 `release` 会生成配套 `.dSYM`，采样/LLDB/`atos` 需要把可执
 
 ## 打包
 
+独立 daemon 使用单独的 [CI 打包与部署流程](../packaging/daemon/README.md)，不依赖桌面工件。
+
 ```sh
 python3 packaging/distribute.py                                  # 内部 macOS arm64 .app / .dmg（AppKit 宿主）
 python3 packaging/distribute.py --client-host gpui \

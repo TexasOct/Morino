@@ -15,6 +15,7 @@ use std::{
 
 mod agents;
 mod backend;
+mod health;
 mod ipc;
 mod local_tls;
 mod logging;
@@ -50,6 +51,10 @@ fn main() -> Result<()> {
     // Native agent hooks run the daemon executable, never a UI entrypoint.
     if octarium_terminal_agents::run_hook_helper() || octarium_terminal_agents::run_shell_helper() {
         return Ok(());
+    }
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("health")) {
+        return health::run(args);
     }
     let listen = listen_config()?;
 
@@ -120,7 +125,7 @@ fn serve(listen: ListenConfig, runtime: &Runtime) -> Result<()> {
     let mut state =
         DaemonState::new(owner, info, capabilities, service).with_store_lock(store_lock);
     // Never advertise opt-in TLS when this process also exposes development TCP.
-    let mut local_tls = if listen.unix.is_some() && listen.remote.is_none() {
+    let mut local_tls = if !listen.unix_only && listen.unix.is_some() && listen.remote.is_none() {
         let (control, listener) =
             local_tls::Service::new(state.data_root().join("secure-listener.enabled"));
         state.local_tls = Some(control);
@@ -505,6 +510,7 @@ fn ensure_private_dir(path: &Path) -> Result<()> {
 struct ListenConfig {
     unix: Option<PathBuf>,
     remote: Option<String>,
+    unix_only: bool,
 }
 
 fn parse_remote_listen_target(raw: &str) -> Result<String> {
@@ -531,15 +537,17 @@ fn listen_config() -> Result<ListenConfig> {
     let mut unix = None;
     let mut remote = None;
     let mut explicit_listen = false;
+    let mut unix_only = false;
     let mut index = 0;
     while index < arguments.len() {
         match arguments[index].as_str() {
             "--help" | "-h" => {
                 println!(
-                    "usage: octarium-daemon [--listen <socket path | tcp://host:port>] [--listen-remote <tcp://host:port | host:port>]\n\
+                    "usage: octarium-daemon [--listen <socket path | tcp://host:port>] [--listen-remote <tcp://host:port | host:port>] [--unix-only]\n\
+                     \x20      octarium-daemon health --socket <absolute path>\n\
                      \n\
-                     Runs the backend daemon. The default socket lives in the\n\
-                     private per-user runtime directory (or a per-uid temporary fallback)."
+                     --unix-only ignores OCTARIUM_LISTEN_REMOTE and disables all TCP listeners.\n\
+                     The default socket lives in the private per-user runtime directory."
                 );
                 std::process::exit(0);
             }
@@ -557,6 +565,10 @@ fn listen_config() -> Result<ListenConfig> {
                 }
                 index += 2;
             }
+            "--unix-only" => {
+                unix_only = true;
+                index += 1;
+            }
             "--listen-remote" => {
                 let value = arguments.get(index + 1).ok_or_else(|| {
                     anyhow!("--listen-remote needs host:port or scheme://host:port")
@@ -570,11 +582,19 @@ fn listen_config() -> Result<ListenConfig> {
     if !explicit_listen {
         unix = Some(default_unix());
     }
-    if remote.is_none()
+    if unix_only && remote.is_some() {
+        bail!("--unix-only cannot be used with a TCP listener");
+    }
+    if !unix_only
+        && remote.is_none()
         && let Ok(env_remote) = std::env::var("OCTARIUM_LISTEN_REMOTE")
         && !env_remote.trim().is_empty()
     {
         remote = Some(parse_remote_listen_target(&env_remote)?);
     }
-    Ok(ListenConfig { unix, remote })
+    Ok(ListenConfig {
+        unix,
+        remote,
+        unix_only,
+    })
 }

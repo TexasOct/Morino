@@ -1,0 +1,20 @@
+[Unit]
+Description=Octarium standalone daemon
+
+[Service]
+Type=exec
+RuntimeDirectory=octarium-daemon
+RuntimeDirectoryMode=0700
+UMask=0077
+Environment=OCTARIUM_UI_DATA_DIR=%h/.octarium-standalone/data
+Environment=OCTARIUM_LOG_DIR=%h/.octarium-standalone/logs
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+EnvironmentFile=-%h/.config/octarium-daemon/daemon.env
+ExecStart=%h/.local/bin/octarium-daemon --unix-only --listen %t/octarium-daemon/daemon.sock
+Restart=on-failure
+RestartSec=3s
+KillMode=mixed
+TimeoutStopSec=30s
+
+[Install]
+WantedBy=default.target

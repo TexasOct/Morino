@@ -68,8 +68,8 @@ def sums(root):
     )
 
 
-def collect_notices(stage, native):
-    triple = (
+def collect_notices(stage, native=None, *, target=None):
+    triple = target or (
         "aarch64-apple-darwin"
         if native == "darwin-arm64"
         else "x86_64-unknown-linux-gnu"

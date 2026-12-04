@@ -84,8 +84,8 @@ restore the same window. Quitting the client does not stop the local service.
 Users supply compatible Node, a Pi agent newer than 1.2.0, and plugins. See
 [macOS release](packaging/macos-release.md).
 
-Only macOS is currently supported; historical Linux packaging does not establish a
-supported build.
+The desktop client is supported on macOS only. For a separate daemon on Linux or
+macOS, or for a Linux container, see [standalone daemon deployment](packaging/daemon/README.md).
 
 ## Documentation
 

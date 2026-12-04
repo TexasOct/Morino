@@ -39,8 +39,11 @@ Persistence: [持久化与身份](../../docs/architecture/persistence.md).
 ## Run
 
 ```sh
-octarium-daemon [--listen <socket path | tcp://host:port>] [--listen-remote <host:port>]
+octarium-daemon [--listen <socket path | tcp://host:port>] [--listen-remote <host:port>] [--unix-only]
+octarium-daemon health --socket <absolute path>
 ```
+
+See [standalone deployment](../../packaging/daemon/README.md) for supported packaging and service configurations.
 
 ## Secure listener
 

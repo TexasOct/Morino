@@ -54,8 +54,10 @@ fn isolated_daemon() -> (tempfile::TempDir, std::path::PathBuf, Daemon) {
     let data = dir.path().join("data");
     let daemon = Daemon(
         Command::new(env!("CARGO_BIN_EXE_octarium-daemon"))
+            .arg("--unix-only")
             .arg("--listen")
             .arg(&socket)
+            .env("OCTARIUM_LISTEN_REMOTE", "invalid-for-a-tcp-listener")
             .env("OCTARIUM_UI_DATA_DIR", &data)
             .env("OCTARIUM_SESSION_DIR", data.join("sessions"))
             .env("OCTARIUM_LOG_DIR", data.join("logs"))
@@ -85,6 +87,41 @@ fn hello_frame(socket: &Path, limits: Limits) -> Vec<u8> {
         &limits,
     )
     .unwrap()
+}
+
+#[test]
+fn health_requires_authenticated_ready_and_unix_only_refuses_tcp_flags() {
+    let (_dir, socket, mut daemon) = isolated_daemon();
+    drop(connect(&socket, &mut daemon));
+    let probe = || {
+        Command::new(env!("CARGO_BIN_EXE_octarium-daemon"))
+            .args(["health", "--socket"])
+            .arg(&socket)
+            .output()
+            .unwrap()
+    };
+    assert!(probe().status.success());
+    let token_path = octarium_bootstrap::token_path(&socket);
+    let wrong_token = if std::fs::read_to_string(&token_path).unwrap().trim() == "deadbeef" {
+        "baadf00d"
+    } else {
+        "deadbeef"
+    };
+    std::fs::write(&token_path, wrong_token).unwrap();
+    let refused = probe();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("readiness handshake failed"));
+    stop(&mut daemon, &socket);
+    assert!(!probe().status.success());
+
+    for flag in ["--listen", "--listen-remote"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_octarium-daemon"))
+            .args(["--unix-only", flag, "tcp://127.0.0.1:0"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("--unix-only"));
+    }
 }
 
 #[test]

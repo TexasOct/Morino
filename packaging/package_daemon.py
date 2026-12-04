@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Build the standalone archive and stage the same native binary for the image."""
+
+import argparse
+import hashlib
+import json
+import platform
+import shutil
+import subprocess
+import tarfile
+from pathlib import Path
+
+from distribute import ROOT, VERSION, collect_notices, js, run
+
+TEMPLATES = Path(__file__).resolve().parent / "daemon"
+TARGETS = {
+    ("Linux", "x86_64"): ("linux-amd64", "x86_64-unknown-linux-gnu", "ELF 64-bit", "x86-64"),
+    ("Linux", "aarch64"): ("linux-arm64", "aarch64-unknown-linux-gnu", "ELF 64-bit", "ARM aarch64"),
+    ("Darwin", "x86_64"): ("macos-amd64", "x86_64-apple-darwin", "Mach-O 64-bit", "x86_64"),
+    ("Darwin", "arm64"): ("macos-arm64", "aarch64-apple-darwin", "Mach-O 64-bit", "arm64"),
+}
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def build(output, expected):
+    native = TARGETS.get((platform.system(), platform.machine()))
+    if native is None or native[0] != expected:
+        raise SystemExit(f"not running natively on {expected}: {platform.system()} {platform.machine()}")
+    target, triple, kind, cpu = native
+    output.mkdir(parents=True, exist_ok=False)
+    messages = subprocess.check_output(
+        ["cargo", "build", "--locked", "--profile", "dist", "--target", triple,
+         "-p", "octarium-daemon", "--bin", "octarium-daemon", "--message-format=json-render-diagnostics"],
+        cwd=ROOT, text=True,
+    )
+    binaries = [Path(record["executable"]) for line in messages.splitlines()
+                if (record := json.loads(line)).get("reason") == "compiler-artifact"
+                and record.get("executable") and record["target"]["name"] == "octarium-daemon"]
+    if len(binaries) != 1:
+        raise SystemExit(f"Cargo did not report exactly one daemon executable: {binaries}")
+    binary, = binaries
+    description = run("file", "-b", binary)
+    if kind not in description or cpu not in description:
+        raise SystemExit(f"unexpected binary for {target}: {description}")
+    subprocess.run([binary, "--help"], check=True)
+
+    linux = target.startswith("linux-")
+    name = f"octarium-daemon-{VERSION}-{target}"
+    stage = output / name
+    (stage / "bin").mkdir(parents=True)
+    (stage / "config").mkdir()
+    shutil.copy2(binary, stage / "bin" / "octarium-daemon")
+    binary = stage / "bin" / "octarium-daemon"
+    config = ["octarium-daemon.service", "daemon.env.example"] if linux else ["dev.octarium.daemon.plist"]
+    for filename in config:
+        shutil.copy2(TEMPLATES / filename, stage / "config" / filename)
+    shutil.copy2(TEMPLATES / "README.md", stage / "README.md")
+    collect_notices(stage, target=triple)
+    js(stage / "build.json", {
+        "version": VERSION,
+        "target": triple,
+        "commit": run("git", "rev-parse", "HEAD", cwd=ROOT),
+        "lock_sha256": digest(ROOT / "Cargo.lock"),
+        "binary_sha256": digest(binary),
+        "rustc": run("rustc", "--version", cwd=ROOT),
+    })
+    dist = output / "host"
+    dist.mkdir()
+    with tarfile.open(dist / f"{name}.tar.gz", "w:gz") as archive:
+        archive.add(stage, arcname=name)
+    if linux:
+        context = output / "image"
+        context.mkdir()
+        shutil.copy2(TEMPLATES / "Dockerfile", context / "Dockerfile")
+        shutil.copy2(binary, context / binary.name)
+        shutil.copytree(stage / "licenses", context / "licenses")
+        (output / "image-tag").write_text(f"octarium-daemon:{VERSION}-{target}\n")
+        (output / "binary-sha256").write_text(f"{digest(binary)}\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", required=True, choices=[value[0] for value in TARGETS.values()])
+    parser.add_argument("--output-dir", required=True, type=Path)
+    args = parser.parse_args()
+    build(args.output_dir.resolve(), args.target)
+
+
+if __name__ == "__main__":
+    main()

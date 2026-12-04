@@ -68,7 +68,7 @@ pub struct RemoteWorkspace {
     root: PathBuf,
     connector: Arc<dyn BusinessConnector>,
     retired: bool,
-    shared: Option<shared_observation::Lease>,
+    shared: Option<octarium_client_workspace::shared_observation::Lease<Self>>,
 }
 
 #[derive(Clone, Copy)]
@@ -662,7 +662,14 @@ impl Drop for RemoteWorkspace {
         }
         self.retired = true;
         if let Some(lease) = self.shared.take() {
-            lease.release(self.backend.clone(), self.client.clone(), self.key.clone());
+            let backend = self.backend.clone();
+            let client = self.client.clone();
+            let key = WireWorkspaceKey::from(&self.key);
+            lease.release(
+                crate::async_runtime::runtime(),
+                async move { backend.shutdown_async().await },
+                async move { shared_observation::release(&client, &key).await },
+            );
             return;
         }
         self.backend.shutdown();

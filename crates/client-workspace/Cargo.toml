@@ -7,3 +7,4 @@ version.workspace = true
 octarium-api.workspace  = true
 octarium-domain.workspace = true
 octarium-sync.workspace = true
+tokio.workspace = true

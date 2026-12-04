@@ -8,6 +8,8 @@ use std::{
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
 
+pub mod shared_observation;
+
 /// Identity and liveness reported by an actual acquired lease.
 pub trait WorkspaceLease {
     type Error;

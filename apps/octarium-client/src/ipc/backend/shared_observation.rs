@@ -1,62 +1,12 @@
-//! Per-origin workspace observations. The driver owns an acquisition until it
-//! can hand off the lease or settle it, even when selection no longer needs it.
-use std::{
-    collections::HashMap,
-    sync::{
-        Weak,
-        atomic::{AtomicBool, Ordering},
-    },
-};
-
-use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
+//! Bind shared lease custody to one daemon origin.
+use octarium_client_workspace::shared_observation::{Lease, OpenError, SharedObservations};
 
 use super::*;
 
 const ACQUIRE_DEADLINE: Duration = Duration::from_secs(65);
 const RELEASE_DEADLINE: Duration = Duration::from_secs(5);
 
-#[derive(Default)]
-pub(in crate::ipc) struct SharedObservations {
-    slots: Mutex<HashMap<WorkspaceKey, Weak<Slot>>>,
-}
-
-#[derive(Default)]
-struct Slot {
-    opening: AsyncMutex<Weak<RemoteWorkspace>>,
-    archived: AtomicBool,
-    // Held until the last owner acknowledges release or invalidates the lane.
-    lifetime: Arc<AsyncMutex<()>>,
-}
-
-pub(super) struct Lease {
-    slot: Arc<Slot>,
-    _lifetime: OwnedMutexGuard<()>,
-}
-
-impl Lease {
-    pub(super) fn mark_archived(&self) {
-        self.slot.archived.store(true, Ordering::Release);
-    }
-
-    pub(super) fn release(
-        self,
-        backend: Arc<RemoteBackend>,
-        client: Arc<RemoteClient>,
-        key: WorkspaceKey,
-    ) {
-        crate::async_runtime::spawn(async move {
-            backend.shutdown_async().await;
-            // The daemon removed this lease during archive. A key-only release
-            // could withdraw an observation acquired after restore.
-            if !self.slot.archived.load(Ordering::Acquire) {
-                release(&client, &WireWorkspaceKey::from(&key)).await;
-            }
-            drop(self);
-        });
-    }
-}
-
-async fn release(client: &RemoteClient, key: &WireWorkspaceKey) {
+pub(super) async fn release(client: &RemoteClient, key: &WireWorkspaceKey) {
     if client.closed_reason().is_none()
         && !matches!(
             tokio::time::timeout(RELEASE_DEADLINE, client.release_workspace_async(key)).await,
@@ -68,63 +18,8 @@ async fn release(client: &RemoteClient, key: &WireWorkspaceKey) {
     }
 }
 
-impl SharedObservations {
-    pub(in crate::ipc) async fn open(
-        &self,
-        client: Arc<RemoteClient>,
-        bootstrap: WireBootstrap,
-        connector: Arc<dyn BusinessConnector>,
-        key: WorkspaceKey,
-        project: Option<ProjectId>,
-        selection_id: u64,
-    ) -> Result<Arc<RemoteWorkspace>, RemoteError> {
-        let slot = {
-            let mut slots = self.slots.lock_or_recover();
-            slots.retain(|_, slot| slot.strong_count() > 0);
-            let entry = slots.entry(key.clone()).or_default();
-            entry
-                .upgrade()
-                .filter(|slot| !slot.archived.load(Ordering::Acquire))
-                .unwrap_or_else(|| {
-                    let slot = Arc::new(Slot::default());
-                    *entry = Arc::downgrade(&slot);
-                    slot
-                })
-        };
-        let (send, result) = tokio::sync::oneshot::channel();
-        crate::async_runtime::spawn(async move {
-            // When the receiver goes away, sending a completed workspace drops
-            // it here and releases the original lease. Queued opens can stop
-            // before touching the wire.
-            let mut observed = slot.opening.lock().await;
-            if !send.is_closed() {
-                let opened = open(
-                    &slot,
-                    &observed,
-                    client,
-                    bootstrap,
-                    connector,
-                    key,
-                    project,
-                    selection_id,
-                )
-                .await;
-                if let Ok(workspace) = &opened {
-                    *observed = Arc::downgrade(workspace);
-                }
-                let _ = send.send(opened);
-            }
-        });
-        result
-            .await
-            .map_err(|_| RemoteError::Closed("workspace observation driver stopped".into()))?
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn open(
-    slot: &Arc<Slot>,
-    observed: &Weak<RemoteWorkspace>,
+pub(in crate::ipc) async fn open(
+    observations: &SharedObservations<RemoteWorkspace>,
     client: Arc<RemoteClient>,
     bootstrap: WireBootstrap,
     connector: Arc<dyn BusinessConnector>,
@@ -132,40 +27,70 @@ async fn open(
     project: Option<ProjectId>,
     selection_id: u64,
 ) -> Result<Arc<RemoteWorkspace>, RemoteError> {
-    if let Some(reason) = client.closed_reason() {
-        return Err(RemoteError::Closed(reason));
-    }
-    let options = KeyAcquisition {
-        project: project.as_ref(),
-        retry_busy: true,
-        selection_id: Some(selection_id),
-    };
-    let root = tokio::time::timeout(
-        RELEASE_DEADLINE,
-        RemoteWorkspace::resolve_key_async(&client, &bootstrap, &key, options, tokio::time::sleep),
-    )
-    .await
-    .map_err(|_| RemoteError::Closed("workspace registry snapshot deadline expired".into()))??;
-    if slot.archived.load(Ordering::Acquire) {
-        return Err(RemoteError::Closed(
-            "workspace observation was archived".into(),
-        ));
-    }
-    if let Some(workspace) = observed.upgrade() {
-        if root == workspace.root && workspace.invalidation().is_none() {
-            return Ok(workspace);
-        }
-        client.disconnect("retained workspace observation became stale");
-        return Err(RemoteError::Closed(
-            "retained workspace observation became stale".into(),
-        ));
-    }
-    let lifetime = slot.lifetime.clone().lock_owned().await;
-    if slot.archived.load(Ordering::Acquire) {
-        return Err(RemoteError::Closed(
-            "workspace observation was archived".into(),
-        ));
-    }
+    let resolve_client = client.clone();
+    let resolve_bootstrap = bootstrap.clone();
+    let resolve_key = key.clone();
+    let retained_client = client.clone();
+    observations
+        .open(
+            crate::async_runtime::runtime(),
+            key.clone(),
+            async move {
+                if let Some(reason) = resolve_client.closed_reason() {
+                    return Err(RemoteError::Closed(reason));
+                }
+                let options = KeyAcquisition {
+                    project: project.as_ref(),
+                    retry_busy: true,
+                    selection_id: Some(selection_id),
+                };
+                tokio::time::timeout(
+                    RELEASE_DEADLINE,
+                    RemoteWorkspace::resolve_key_async(
+                        &resolve_client,
+                        &resolve_bootstrap,
+                        &resolve_key,
+                        options,
+                        tokio::time::sleep,
+                    ),
+                )
+                .await
+                .map_err(|_| {
+                    RemoteError::Closed("workspace registry snapshot deadline expired".into())
+                })?
+            },
+            move |workspace, root| {
+                if *root == workspace.root && workspace.invalidation().is_none() {
+                    return Ok(());
+                }
+                retained_client.disconnect("retained workspace observation became stale");
+                Err(RemoteError::Closed(
+                    "retained workspace observation became stale".into(),
+                ))
+            },
+            move |root, lease| {
+                acquire(client, bootstrap, connector, key, root, selection_id, lease)
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            OpenError::DriverStopped => {
+                RemoteError::Closed("workspace observation driver stopped".into())
+            }
+            OpenError::Archived => RemoteError::Closed("workspace observation was archived".into()),
+            OpenError::Backend(error) => error,
+        })
+}
+
+async fn acquire(
+    client: Arc<RemoteClient>,
+    bootstrap: WireBootstrap,
+    connector: Arc<dyn BusinessConnector>,
+    key: WorkspaceKey,
+    root: PathBuf,
+    selection_id: u64,
+    lease: Lease<RemoteWorkspace>,
+) -> Result<Arc<RemoteWorkspace>, RemoteError> {
     let wire_key = WireWorkspaceKey::from(&key);
     let mut may_have_interest = false;
     let started = Instant::now();
@@ -234,9 +159,6 @@ async fn open(
             return Err(error);
         }
     };
-    workspace.shared = Some(Lease {
-        slot: slot.clone(),
-        _lifetime: lifetime,
-    });
+    workspace.shared = Some(lease);
     Ok(Arc::new(workspace))
 }

@@ -5267,6 +5267,7 @@ dependencies = [
  "octarium-api",
  "octarium-domain",
  "octarium-sync",
+ "tokio",
 ]
 
 [[package]]

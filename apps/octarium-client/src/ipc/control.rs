@@ -21,7 +21,7 @@ use octarium_wire::{
     },
 };
 
-use super::{BusinessConnector, RemoteClient, RemoteError, RemoteSubscription};
+use super::{BusinessConnector, RemoteClient, RemoteError, RemoteSubscription, RemoteWorkspace};
 
 mod import;
 mod permission;
@@ -45,7 +45,8 @@ pub struct ClientControl {
     control_lane: Arc<Mutex<Arc<RemoteClient>>>,
     bootstrap: octarium_wire::catalog::WireBootstrap,
     connector: Arc<dyn BusinessConnector>,
-    observations: Arc<super::backend::shared_observation::SharedObservations>,
+    observations:
+        Arc<octarium_client_workspace::shared_observation::SharedObservations<RemoteWorkspace>>,
 }
 
 impl ClientControl {
@@ -480,16 +481,16 @@ impl ClientControl {
                 "workspace destination belongs to a different daemon service",
             )));
         }
-        self.observations
-            .open(
-                self.client.clone(),
-                self.bootstrap.clone(),
-                self.connector.clone(),
-                key,
-                expected.map(|(_, project)| project.clone()),
-                selection_id,
-            )
-            .await
+        super::backend::shared_observation::open(
+            &self.observations,
+            self.client.clone(),
+            self.bootstrap.clone(),
+            self.connector.clone(),
+            key,
+            expected.map(|(_, project)| project.clone()),
+            selection_id,
+        )
+        .await
     }
 
     /// Hold a permission consumer interest for this connection until released.

@@ -9,7 +9,7 @@ use octarium_transport::Transport;
 
 use crate::inbound::{Invalidation, LaneInbox};
 
-type Wake = Arc<dyn Fn() + Send + Sync>;
+pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
 type RevokeOutput = Box<dyn Fn(&str) -> Vec<Wake> + Send + Sync>;
 
 pub struct ControlLane {

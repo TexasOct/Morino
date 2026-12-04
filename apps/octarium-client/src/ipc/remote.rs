@@ -10,13 +10,16 @@ use std::{
 };
 
 use octarium_api::{BackendError, ErrorCode, requests::RequestCounter};
+use octarium_client_ipc::LaneHandshakeError;
+use octarium_client_ipc::bootstrap::{ConnectError, ConnectedLane};
 use octarium_client_ipc::control_lane::ControlLane;
-use octarium_client_ipc::inbound::{ReaderStartError, spawn_reader};
-use octarium_client_ipc::{Connection, LaneHandshakeError, negotiate_lane};
+use octarium_client_ipc::inbound::ReaderStartError;
 use octarium_protocol::{CodecError, Hello, RequestId, ServerIdentity};
-use octarium_transport::{DuplexTransport, FrameLane, HandshakeError, Transport, TransportError};
+#[cfg(test)]
+use octarium_transport::Transport;
+use octarium_transport::{DuplexTransport, FrameLane, HandshakeError, TransportError};
 use octarium_wire::{
-    catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireWorkspaceDefinition},
+    catalog::{WireBootstrap, WireWorkspaceDefinition},
     error::WireBackendError,
     ids::WireWorkspaceKey,
     lifecycle::{WireSubscribeReply, WireSubscriptionResource, WireUnsubscribed},
@@ -204,71 +207,32 @@ impl RemoteClient {
         output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
         expected: Option<&octarium_api::ServiceId>,
     ) -> Result<(Arc<Self>, WireBootstrap), RemoteError> {
-        let (session, lane) =
-            negotiate_lane(lane, hello, expected).map_err(|error| match error {
-                LaneHandshakeError::Transport(error) => RemoteError::from(error),
-                LaneHandshakeError::ServiceChanged => tls_service_changed(),
-            })?;
-        let FrameLane {
-            reader,
-            writer,
-            cancel,
-        } = lane;
-        let connection = Connection::from_parts(reader, session.clone());
         let output_scopes = Arc::new(OutputScopes::default());
-        let control_lane = control_lane(cancel, &output_scopes);
-        let outbound = Arc::new(Outbound::new(writer, session.limits, control_lane.clone()));
-        if let Err(error) = spawn_reader(
-            connection,
-            control_lane.clone(),
-            outbound.heartbeat_events(),
-        ) {
-            control_lane.cancel_io();
-            return Err(match error {
-                ReaderStartError::Transport(error) => error.into(),
-                ReaderStartError::Thread(error) => {
-                    RemoteError::Closed(format!("starting the reader failed: {error}"))
-                }
-            });
-        }
-        let requests = Arc::new(Requests::new(outbound.clone(), session.server.clone()));
+        let scopes = output_scopes.clone();
+        let (lane, bootstrap) = ConnectedLane::connect(
+            lane,
+            hello,
+            expected,
+            move |reason| scopes.revoke_all_deferred(reason),
+            |server, snapshot| {
+                crate::logging::heartbeat_degraded(
+                    server,
+                    snapshot.health,
+                    snapshot.consecutive_misses,
+                );
+            },
+        )
+        .map_err(RemoteError::from)?;
         let client = Arc::new(Self {
-            outbound,
+            outbound: lane.outbound,
             output_scopes,
             output_connector,
             output_sequence: Mutex::new(0),
-            session,
-            requests,
-            control_lane,
+            session: lane.session,
+            requests: lane.requests,
+            control_lane: lane.control_lane,
         });
-        let server = client.server().clone();
-        client.outbound.start_monitor(move |snapshot| {
-            crate::logging::heartbeat_degraded(
-                &server,
-                snapshot.health,
-                snapshot.consecutive_misses,
-            );
-        });
-        let bootstrap = (|| {
-            let bootstrap: WireBootstrap =
-                client.call(OPERATION_BOOTSTRAP, serde_json::json!({}))?;
-            bootstrap.check_schema()?;
-            if let Some(expected) = expected
-                && &bootstrap.service.to_api()? != expected
-            {
-                return Err(tls_service_changed());
-            }
-            Ok::<_, RemoteError>(bootstrap)
-        })();
-        match bootstrap {
-            Ok(bootstrap) => Ok((client, bootstrap)),
-            Err(error) => {
-                // A detached reader owns independent native I/O. Dropping just
-                // the writer need not terminate it after bootstrap refusal.
-                client.disconnect("backend bootstrap was refused");
-                Err(error)
-            }
-        }
+        Ok((client, bootstrap))
     }
 
     pub fn session(&self) -> &octarium_transport::Session {
@@ -606,6 +570,7 @@ impl RemoteClient {
     }
 }
 
+#[cfg(test)]
 fn control_lane(cancel: Box<dyn Transport>, output_scopes: &Arc<OutputScopes>) -> Arc<ControlLane> {
     let output_scopes = output_scopes.clone();
     Arc::new(ControlLane::new(cancel, move |reason| {
@@ -630,6 +595,21 @@ fn tls_service_changed() -> RemoteError {
         ErrorCode::StaleService,
         "secure connection belongs to a different daemon service",
     ))
+}
+
+impl From<ConnectError> for RemoteError {
+    fn from(error: ConnectError) -> Self {
+        match error {
+            ConnectError::Handshake(LaneHandshakeError::Transport(error)) => error.into(),
+            ConnectError::Reader(ReaderStartError::Transport(error)) => error.into(),
+            ConnectError::Handshake(LaneHandshakeError::ServiceChanged)
+            | ConnectError::ServiceChanged => tls_service_changed(),
+            ConnectError::Reader(ReaderStartError::Thread(error)) => {
+                Self::Closed(format!("starting the reader failed: {error}"))
+            }
+            ConnectError::Bootstrap(error) => error.into(),
+        }
+    }
 }
 
 impl From<RequestError> for RemoteError {

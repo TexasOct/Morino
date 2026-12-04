@@ -20,7 +20,7 @@ pub enum OutputEvent {
         next: u64,
         prelude: Vec<u8>,
     },
-    Metadata(WirePtyOutputMetadata),
+    Metadata(Box<WirePtyOutputMetadata>),
     End,
     InputResult {
         sequence: u64,
@@ -126,7 +126,7 @@ impl Decoder {
                 if !schema_is_supported(metadata.schema) {
                     return Err("PTY output metadata schema mismatch".into());
                 }
-                Ok(OutputEvent::Metadata(metadata))
+                Ok(OutputEvent::Metadata(Box::new(metadata)))
             }
             OutputMessage::End { generation, next }
                 if !self.ended && generation == self.generation && next == self.next =>

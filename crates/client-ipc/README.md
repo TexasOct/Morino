@@ -3,6 +3,11 @@
 UI-independent daemon communication mechanisms. The app supplies an open lane
 and decides which backend to connect to and whether to start a managed daemon.
 
+- `bootstrap.rs` establishes the live control lane, starts its reader and
+  monitor, and validates the served catalog against pinned daemon identity.
+- `pty/output.rs` validates the binary receive cursor and decodes typed PTY
+  output events for the host adapter.
+
 - `handshake.rs` negotiates the production control lane, including optional
   backend and epoch pinning.
 - `framed_connection.rs` handles framed requests and raw reads.

@@ -640,13 +640,13 @@ fn fragmented_output_and_metadata_stay_bounded_without_skipping_bytes() {
         );
         enqueue_output(
             &mut queue,
-            OutputEvent::Metadata(WirePtyOutputMetadata {
+            OutputEvent::Metadata(Box::new(WirePtyOutputMetadata {
                 schema: WIRE_SCHEMA_VERSION,
                 status: WirePtyStatus::Exited {
                     code: offset as u32,
                 },
                 agent: None,
-            }),
+            })),
         );
         offset += count as u64;
     }
@@ -660,9 +660,8 @@ fn fragmented_output_and_metadata_stay_bounded_without_skipping_bytes() {
     let last_offset = (end - 1) / 509 * 509;
     assert!(matches!(
         queue.pop_back(),
-        Some(OutputEvent::Metadata(WirePtyOutputMetadata {
-            status: WirePtyStatus::Exited { code }, ..
-        })) if u64::from(code) == last_offset
+        Some(OutputEvent::Metadata(metadata))
+            if matches!(metadata.status, WirePtyStatus::Exited { code } if u64::from(code) == last_offset)
     ));
     let mut cursor = 0;
     for message in queue {

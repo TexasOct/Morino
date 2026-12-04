@@ -403,7 +403,7 @@ impl OutputStream {
                 output.bytes = bytes;
             }
             OutputEvent::Metadata(metadata) => {
-                inbox.metadata = metadata;
+                inbox.metadata = *metadata;
                 if octarium_ui_terminal::perf::trace() {
                     // Presence only: which half of the pipeline has the agent.
                     eprintln!("pty-metadata agent={}", inbox.metadata.agent.is_some());

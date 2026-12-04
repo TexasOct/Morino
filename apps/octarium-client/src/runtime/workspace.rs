@@ -53,6 +53,7 @@ impl Connection {
         self.submit(None, Action::Connect)
     }
 
+    #[cfg(test)]
     pub(crate) fn select(&self, key: WorkspaceKey) -> Result<u64, String> {
         self.select_with_hints(key, Vec::new())
     }
@@ -277,8 +278,7 @@ impl Worker {
             self.terminals
                 .lock()
                 .map_err(|_| "Terminal registry unavailable")?
-                .current
-                .clear();
+                .clear_current();
             self.withdraw_files();
             self.session.withdraw();
             self.withdraw_sessions();
@@ -847,25 +847,16 @@ impl Worker {
             .terminals
             .lock()
             .map_err(|_| "Terminal registry unavailable")?;
-        registry.prune_retired();
-        for binding in registry.bindings.values_mut() {
-            if binding.adoptable(&observation.workspace, &expected_daemon) {
-                binding.authority_request = request;
-            }
-        }
-        let reusable = registry
-            .current
-            .get(observation.workspace.key())
-            .and_then(|id| registry.bindings.get(id))
-            .filter(|binding| binding.reusable(&observation.workspace, &expected_daemon))
-            .cloned();
-        let terminal = if let Some(mut binding) = reusable {
-            // Keep controller, terminal ID, opener and original lease. Only the
-            // current projection's authority changes; captured closes stay exact.
-            binding.authority_request = request;
+        let reusable = registry.adopt(
+            request,
+            observation.workspace.key(),
+            observation.workspace.workspace_root(),
+            &expected_daemon,
+            |owner| owner.invalidation().is_none(),
+        );
+        let terminal = if let Some(binding) = reusable {
             binding
         } else {
-            registry.reserve_binding()?;
             TerminalBinding {
                 request,
                 authority_request: request,
@@ -876,8 +867,7 @@ impl Worker {
                     observation.workspace.key().clone(),
                     observation.workspace.workspace_root().to_path_buf(),
                     registry
-                        .restore_ids
-                        .remove(observation.workspace.key())
+                        .take_restore_identity(observation.workspace.key())
                         .unwrap_or_default(),
                 ),
                 opener: Arc::new(observation.workspace.pty_opener()),
@@ -889,10 +879,7 @@ impl Worker {
         // No view is necessarily mounted yet. Parking must gate the controller
         // itself, not depend on a native view eventually running its cleanup.
         terminal.controller.set_display_active(false);
-        registry
-            .current
-            .insert(terminal.scope.workspace().clone(), terminal.request);
-        registry.bindings.insert(terminal.request, terminal.clone());
+        registry.publish(terminal.clone());
         drop(registry);
         *self
             .terminal

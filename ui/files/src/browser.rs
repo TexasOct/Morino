@@ -23,7 +23,6 @@ pub use replica::Disclosure;
 use crate::{DirectoryWatch, WorkspaceError, WorkspaceNode};
 use crate::{
     FilesTreeModel, FilesTreePath, TreeLoadRequest, TreeProjectionItem, TreeProjectionKey,
-    TreeProjectionModel,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

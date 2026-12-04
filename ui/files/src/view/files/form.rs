@@ -30,6 +30,87 @@ pub struct MutationFields {
     pub error: Signal<Option<String>>,
 }
 
+use crate::mutate::MutationTarget;
+
+#[derive(Clone)]
+pub enum FileMutation {
+    Rename {
+        token: Rc<()>,
+        target: MutationTarget,
+        tab_guard: Option<Rc<dyn Fn() -> bool>>,
+        value: Signal<String>,
+        composing: Signal<bool>,
+        pending: Signal<bool>,
+        error: Signal<Option<String>>,
+        restore_focus: Rc<dyn Fn()>,
+    },
+    Delete {
+        token: Rc<()>,
+        target: MutationTarget,
+        pending: Signal<bool>,
+        error: Signal<Option<String>>,
+        restore_focus: Rc<dyn Fn()>,
+    },
+}
+
+impl FileMutation {
+    pub fn token(&self) -> &Rc<()> {
+        match self {
+            Self::Rename { token, .. } | Self::Delete { token, .. } => token,
+        }
+    }
+
+    pub fn is_pending(&self) -> bool {
+        match self {
+            Self::Rename { pending, .. } | Self::Delete { pending, .. } => pending.get_untracked(),
+        }
+    }
+
+    pub fn dismissal(&self) -> Option<&dyn Fn()> {
+        if self.is_pending() {
+            return None;
+        }
+        match self {
+            Self::Rename { composing, .. } if composing.get_untracked() => None,
+            Self::Rename { restore_focus, .. } | Self::Delete { restore_focus, .. } => {
+                Some(restore_focus.as_ref())
+            }
+        }
+    }
+}
+
+impl MutationFields {
+    pub fn open_rename(
+        self,
+        target: MutationTarget,
+        tab_guard: Option<Rc<dyn Fn() -> bool>>,
+        restore_focus: Rc<dyn Fn()>,
+    ) -> FileMutation {
+        self.reset(target.entry_name.clone());
+        FileMutation::Rename {
+            token: Rc::new(()),
+            target,
+            tab_guard,
+            value: self.name.value,
+            composing: self.name.composing,
+            pending: self.pending,
+            error: self.error,
+            restore_focus,
+        }
+    }
+
+    pub fn open_delete(self, target: MutationTarget, restore_focus: Rc<dyn Fn()>) -> FileMutation {
+        self.reset(String::new());
+        FileMutation::Delete {
+            token: Rc::new(()),
+            target,
+            pending: self.pending,
+            error: self.error,
+            restore_focus,
+        }
+    }
+}
+
 impl Default for MutationFields {
     fn default() -> Self {
         Self {

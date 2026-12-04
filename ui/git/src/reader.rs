@@ -13,7 +13,7 @@ use std::sync::{
 };
 
 use octarium_api::{
-    BackendError, ErrorCode, WorkspaceKey, git::*, observe::resources::GitOverview,
+    BackendError, ErrorCode, ServiceId, WorkspaceKey, git::*, observe::resources::GitOverview,
 };
 use octarium_sync::PoisonExt;
 
@@ -27,6 +27,44 @@ pub struct GitScope {
     pub workspace: WorkspaceKey,
     pub request: u64,
     pub incarnation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceGitSummary {
+    pub branch: Option<String>,
+    pub worktree: std::path::PathBuf,
+    pub linked_worktree: bool,
+}
+
+/// Coalesce visibility changes and fence an observation across hide/show,
+/// even when the workspace request and daemon service haven't changed.
+#[derive(Clone, Default)]
+pub struct OverviewDemand(Arc<Mutex<Demand>>);
+
+#[derive(Default)]
+struct Demand {
+    wanted: Option<(u64, ServiceId)>,
+    generation: u64,
+}
+
+impl OverviewDemand {
+    pub fn set(&self, request: u64, service: Option<ServiceId>) -> bool {
+        let wanted = service.map(|service| (request, service));
+        let mut state = self.0.lock_or_recover();
+        if state.wanted == wanted {
+            return false;
+        }
+        state.wanted = wanted;
+        state.generation = state.generation.wrapping_add(1);
+        true
+    }
+
+    pub fn wanted(&self, request: u64, service: &ServiceId) -> Option<u64> {
+        let state = self.0.lock_or_recover();
+        state.wanted.as_ref().and_then(|(wanted, origin)| {
+            (*wanted == request && origin == service).then_some(state.generation)
+        })
+    }
 }
 
 pub const LOG_PAGE: usize = 100;
@@ -459,6 +497,70 @@ impl GitReader {
         self.view.graph_filter = None;
         self.view.topology = None;
         self.diff_cache.clear();
+    }
+
+    pub fn accept_overview(
+        &mut self,
+        overview: &GitOverview,
+        root: &std::path::Path,
+    ) -> Option<WorkspaceGitSummary> {
+        self.view.cached_overview = None;
+        self.view.overview_pending = false;
+        self.reconcile_repository(match overview {
+            GitOverview::Repository { repository, .. } if repository.workspace_root == root => {
+                Some(repository)
+            }
+            _ => None,
+        });
+        if let GitOverview::Repository { repository, status } = overview {
+            if repository.workspace_root != root {
+                self.fail_overview("Foreign Git workspace authority refused");
+                return None;
+            }
+            self.view.presence = GitPresence::Repository;
+            self.view.overview = Some(Arc::new(overview.clone()));
+            self.view.diagnostic = None;
+            return Some(WorkspaceGitSummary {
+                branch: status.head.branch.clone(),
+                worktree: repository.worktree_root.clone(),
+                linked_worktree: repository.git_directory != repository.common_directory,
+            });
+        }
+        self.view.overview = None;
+        self.view.diagnostic = None;
+        self.view.presence = match overview {
+            GitOverview::Absent { root: reported } if reported == root => GitPresence::Absent,
+            GitOverview::Unusable {
+                root: reported,
+                reason,
+            } if reported == root => GitPresence::Unusable(*reason),
+            GitOverview::Unavailable {
+                tool: GitTool::Missing,
+            } => GitPresence::ToolMissing,
+            GitOverview::Unavailable {
+                tool:
+                    GitTool::TooOld {
+                        version,
+                        requirement,
+                    },
+            } => GitPresence::ToolTooOld {
+                version: version.clone(),
+                requirement: requirement.clone(),
+            },
+            _ => GitPresence::Failed,
+        };
+        None
+    }
+
+    pub fn fail_overview(&mut self, detail: &str) {
+        if self.view.presence != GitPresence::Failed
+            || self.view.loading
+            || self.view.diagnostic.as_deref() != Some(detail)
+        {
+            self.invalidate_repository();
+        }
+        self.view.presence = GitPresence::Failed;
+        self.view.diagnostic = Some(detail.to_owned());
     }
 
     pub fn reconcile_repository(&mut self, repository: Option<&GitRepository>) {

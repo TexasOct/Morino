@@ -31,7 +31,9 @@ use octarium_ui_files::{
     browser::{FileBrowser, FilesIntent, FilesScope},
     editor::Editor,
 };
-use octarium_ui_git::reader::{GitAction, GitIntent, GitPresence, GitReader, GitScope};
+#[cfg(test)]
+use octarium_ui_git::reader::GitPresence;
+use octarium_ui_git::reader::{GitAction, GitIntent, GitReader, GitScope};
 use octarium_ui_sessions::{
     controller::{
         DraftFactory, SessionController, SessionHandle,
@@ -201,30 +203,8 @@ pub(crate) struct Connection {
     workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
 }
 
-/// Stable bindings keep receipt identity; only the workspace index is revoked
-/// on reconnect. Never choose an arbitrary historical binding for reuse.
-#[derive(Default)]
-struct TerminalRegistry {
-    bindings: HashMap<u64, TerminalBinding>,
-    current: HashMap<WorkspaceKey, u64>,
-    /// Logical disk identity is consumed only when allocating a fresh controller.
-    restore_ids: HashMap<WorkspaceKey, octarium_domain::workspace::WorkspaceTerminalId>,
-}
-
-#[derive(Clone)]
-pub(crate) struct TerminalBinding {
-    /// Binding identity, not the workspace observation request.
-    pub(crate) request: u64,
-    pub(crate) authority_request: u64,
-    pub(crate) retired: Arc<AtomicBool>,
-    pub(crate) controller: octarium_ui_terminal::controller::TerminalController,
-    pub(crate) scope: octarium_ui_terminal::controller::TerminalScope,
-    pub(crate) opener: octarium_ui_terminal::pty::PtyOpener,
-    pub(crate) agent_intent: Option<octarium_api::terminal_agents::TerminalAgentRestore>,
-    // The opener holds a transport, not its acquired workspace lease.
-    owner: Arc<RemoteWorkspace>,
-    control_service: ServiceId,
-}
+type TerminalRegistry = octarium_ui_terminal::binding::Registry<Arc<RemoteWorkspace>>;
+pub(crate) type TerminalBinding = octarium_ui_terminal::binding::Binding<Arc<RemoteWorkspace>>;
 
 struct Creation {
     request: u64,

@@ -9,6 +9,7 @@ use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
 
 pub mod registry_naming;
+pub mod selection;
 pub mod shared_observation;
 
 /// Identity and liveness reported by an actual acquired lease.

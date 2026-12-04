@@ -5,9 +5,7 @@ use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceId;
 
 use super::*;
-use crate::{
-    FilesTreeModel, FilesTreePath, TreeProjectionModel, WorkspaceNode, browser::FilesView,
-};
+use crate::{FilesTreeModel, FilesTreePath, WorkspaceNode, browser::FilesView};
 
 mod invalidation;
 mod open;

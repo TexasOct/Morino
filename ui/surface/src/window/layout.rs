@@ -3,14 +3,83 @@ use crate::dock::tiling::{Axis, LeafId, Tiling, Topology};
 use std::collections::HashSet;
 
 use octarium_domain::workspace::{
-    DecodedPanelPayload, DesktopLayout, LayoutAxis, LayoutNode, MAX_LAYOUT_NODES,
-    PanelSnapshotInfo, WorkspacePanelPayload, WorkspaceTabKey, decode_panel_payload,
+    DecodedPanelPayload, DesktopLayout, FocusTarget, LayoutAxis, LayoutFocus, LayoutNode,
+    MAX_LAYOUT_NODES, PanelSnapshotInfo, WorkspacePanelPayload, WorkspaceTabKey,
+    decode_panel_payload,
 };
 
 use super::drag::TabOrder;
 
 #[cfg(test)]
 mod tests;
+
+/// Publication fence and pending presentation effects of an applied layout.
+pub struct RestorePublication<W> {
+    active: Option<(W, u64)>,
+    navigation_pending: Option<W>,
+    focus_pending: Option<LayoutFocus>,
+}
+
+impl<W> Default for RestorePublication<W> {
+    fn default() -> Self {
+        Self {
+            active: None,
+            navigation_pending: None,
+            focus_pending: None,
+        }
+    }
+}
+
+impl<W: Clone + PartialEq> RestorePublication<W> {
+    pub fn workspace(&self) -> Option<&W> {
+        self.active.as_ref().map(|(workspace, _)| workspace)
+    }
+
+    pub fn matches(&self, workspace: &W, request: u64) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|(known, authority)| known == workspace && *authority == request)
+    }
+
+    pub fn applied(&mut self, workspace: &W, request: u64, layout: &DesktopLayout) {
+        self.active = Some((workspace.clone(), request));
+        self.navigation_pending = Some(workspace.clone());
+        self.focus_pending = Some(layout.focus.clone().unwrap_or(LayoutFocus {
+            leaf: layout.active_leaf,
+            target: FocusTarget::Pane,
+        }));
+    }
+
+    pub fn save_navigation<E>(&mut self, save: impl FnOnce(&W) -> Result<(), E>) -> Result<(), E> {
+        if let Some(workspace) = self.navigation_pending.as_ref() {
+            save(workspace)?;
+            self.navigation_pending = None;
+        }
+        Ok(())
+    }
+
+    pub fn restore_focus(
+        &mut self,
+        active_leaf: u32,
+        content_focused: bool,
+        restore: impl FnOnce(&LayoutFocus) -> bool,
+    ) {
+        if let Some(focus) = &self.focus_pending
+            && (active_leaf != focus.leaf || content_focused || restore(focus))
+        {
+            self.focus_pending = None;
+        }
+    }
+
+    pub fn preserve_focus(&self, layout: &mut DesktopLayout, content_focused: bool) {
+        if let Some(focus) = &self.focus_pending
+            && focus.leaf == layout.active_leaf
+            && !content_focused
+        {
+            layout.focus = Some(focus.clone());
+        }
+    }
+}
 
 pub fn snapshot(tree: &Tiling) -> DesktopLayout {
     fn encode(node: Topology) -> LayoutNode {

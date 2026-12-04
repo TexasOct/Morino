@@ -4,7 +4,7 @@ use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
 use super::{FileNodeState, FilesTreeModel, FilesTreePath};
 use crate::{
-    navigator::projection::{TreeProjectionKey, TreeProjectionKind, TreeProjectionModel as _},
+    navigator::projection::{TreeProjectionKey, TreeProjectionKind},
     ports::{WorkspaceError, WorkspaceNode},
 };
 

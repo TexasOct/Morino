@@ -23,7 +23,6 @@ pub(in crate::nsh) mod model;
 pub(crate) mod pane;
 mod persistence;
 pub(crate) mod rename;
-mod selection;
 pub(crate) mod session;
 pub(super) mod tab_activity;
 mod workspace;
@@ -46,11 +45,11 @@ pub(crate) use octarium_domain::workspace::FocusTarget;
 pub(in crate::nsh) use octarium_domain::workspace::SessionTabLabels;
 
 pub(in crate::nsh) use crate::persistence::client_store as presentation_contract;
+use octarium_client_workspace::selection::{SelectionPublication, WorkspaceSelection};
 use octarium_ui_sessions::composer::{port::SessionPort, state::ComposerSequencer};
 #[cfg(test)]
 use octarium_ui_sessions::controller::AgentIntent;
 use octarium_ui_surface::dock::tiling::{Axis, LeafId, Tiling};
-use selection::{SelectionPublication, WorkspaceSelection};
 pub(crate) use workspace::DraftProjectAdd;
 
 use self::{closing::CloseQueue, pane::placement::Placements};
@@ -168,7 +167,7 @@ pub(crate) struct ViewState {
     naming_fields: rename::Fields,
     pub(crate) file_creation: octarium_ui_files::create::CreateController,
     pub(crate) file_mutation: Signal<Option<files::mutate::FileMutation>>,
-    file_mutation_fields: files::mutate::Fields,
+    file_mutation_fields: octarium_ui_files::view::files::form::MutationFields,
     pub(crate) closes: Signal<CloseQueue>,
     close_jobs: closing::Jobs,
     pub(crate) close_decisions: Signal<Vec<u64>>,

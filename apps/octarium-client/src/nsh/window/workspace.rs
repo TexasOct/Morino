@@ -95,11 +95,10 @@ impl ViewState {
             return;
         }
         if let Some(connection) = &self.connection {
-            let mut selection = self.workspace_selection.get_untracked();
-            match selection.reconnect(connection.as_ref()) {
-                Ok(()) => {
-                    let request = selection.request();
-                    self.workspace_selection.set(selection);
+            match connection.reconnect() {
+                Ok(request) => {
+                    self.workspace_selection
+                        .set(WorkspaceSelection::connecting(request));
                     // Navigation ends every leaf's wait without replaying requests.
                     self.clear_leaf_selections();
                     self.model.set(Model::connecting(request));
@@ -642,10 +641,10 @@ impl ViewState {
                 }
                 hints
             });
-            let mut selection = self.workspace_selection.get_untracked();
-            match selection.select_workspace_with_hints(connection.as_ref(), key, hints) {
-                Ok(()) => {
-                    let request = selection.request();
+            match connection.select_with_hints(key.clone(), hints) {
+                Ok(request) => {
+                    let mut selection = self.workspace_selection.get_untracked();
+                    selection.record_admitted(request, key);
                     batch(|| {
                         self.abandon_first_send();
                         self.present_workspace_selection(selection);

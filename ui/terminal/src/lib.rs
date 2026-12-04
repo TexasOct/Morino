@@ -24,6 +24,7 @@ mod images;
 mod termini;
 pub use executor::install_background_runtime;
 
+pub mod binding;
 pub mod controller;
 pub mod focus;
 pub mod frame;

@@ -33,12 +33,8 @@ pub struct TreeProjectionItem {
     pub children: Vec<TreeProjectionItem>,
 }
 
-pub trait TreeProjectionModel {
-    fn projection(&self) -> Option<TreeProjectionItem>;
-}
-
-impl TreeProjectionModel for FilesTreeModel {
-    fn projection(&self) -> Option<TreeProjectionItem> {
+impl FilesTreeModel {
+    pub fn projection(&self) -> Option<TreeProjectionItem> {
         self.node(&FilesTreePath::Root)
             .map(|_| project_node(self, &FilesTreePath::Root))
     }

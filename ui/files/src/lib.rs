@@ -25,6 +25,6 @@ pub use navigator::{
         FileNode, FileNodeKind, FileNodeState, FilesTreeModel, FilesTreePath, TreeLoadRequest,
         TreeModelError,
     },
-    projection::{TreeProjectionItem, TreeProjectionKey, TreeProjectionKind, TreeProjectionModel},
+    projection::{TreeProjectionItem, TreeProjectionKey, TreeProjectionKind},
 };
 pub use ports::*;

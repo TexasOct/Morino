@@ -4,6 +4,7 @@ use std::rc::Rc;
 use nsh_core::prelude::*;
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_i18n::message::UiText;
+pub(crate) use octarium_ui_files::view::files::form::FileMutation;
 use octarium_ui_files::{
     FilesTreePath, TreeProjectionKey, TreeProjectionKind,
     browser::FilesScope,
@@ -12,76 +13,6 @@ use octarium_ui_files::{
 };
 
 use super::super::*;
-
-#[derive(Clone)]
-pub(crate) enum FileMutation {
-    Rename {
-        token: Rc<()>,
-        target: MutationTarget,
-        tab_guard: Option<Rc<dyn Fn() -> bool>>,
-        value: Signal<String>,
-        composing: Signal<bool>,
-        pending: Signal<bool>,
-        error: Signal<Option<String>>,
-        restore_focus: Rc<dyn Fn()>,
-    },
-    Delete {
-        token: Rc<()>,
-        target: MutationTarget,
-        pending: Signal<bool>,
-        error: Signal<Option<String>>,
-        restore_focus: Rc<dyn Fn()>,
-    },
-}
-
-impl FileMutation {
-    pub(crate) fn token(&self) -> &Rc<()> {
-        match self {
-            Self::Rename { token, .. } | Self::Delete { token, .. } => token,
-        }
-    }
-
-    fn is_pending(&self) -> bool {
-        match self {
-            Self::Rename { pending, .. } | Self::Delete { pending, .. } => pending.get_untracked(),
-        }
-    }
-}
-
-/// Bounded window-owned state: a transient context menu must never own the form's signals.
-#[derive(Clone, Copy)]
-pub(in crate::nsh::window) struct Fields(octarium_ui_files::view::files::form::MutationFields);
-
-impl Fields {
-    pub(in crate::nsh::window) fn new() -> Self {
-        Self(Default::default())
-    }
-
-    fn open_rename(self, target: MutationTarget, trigger: ElementRef) -> FileMutation {
-        self.0.reset(target.entry_name.clone());
-        FileMutation::Rename {
-            token: Rc::new(()),
-            target,
-            tab_guard: None,
-            value: self.0.name.value,
-            composing: self.0.name.composing,
-            pending: self.0.pending,
-            error: self.0.error,
-            restore_focus: Rc::new(move || trigger.focus()),
-        }
-    }
-
-    fn open_delete(self, target: MutationTarget, trigger: ElementRef) -> FileMutation {
-        self.0.reset(String::new());
-        FileMutation::Delete {
-            token: Rc::new(()),
-            target,
-            pending: self.0.pending,
-            error: self.0.error,
-            restore_focus: Rc::new(move || trigger.focus()),
-        }
-    }
-}
 
 impl ViewState {
     pub(crate) fn file_mutation_visible(&self) -> bool {
@@ -110,7 +41,11 @@ impl ViewState {
         let target = self.admit_tree_mutation(&target)?;
         batch(|| {
             self.dismiss_file_name();
-            let next = self.file_mutation_fields.open_rename(target, trigger);
+            let next = self.file_mutation_fields.open_rename(
+                target,
+                None,
+                Rc::new(move || trigger.focus()),
+            );
             self.file_mutation.set(Some(next));
         });
         Ok(())
@@ -138,10 +73,11 @@ impl ViewState {
         let target = self.admit_tree_mutation(&target)?;
         batch(|| {
             self.dismiss_file_name();
-            let mut form = self.file_mutation_fields.open_rename(target, trigger);
-            if let FileMutation::Rename { tab_guard, .. } = &mut form {
-                *tab_guard = Some(guard);
-            }
+            let form = self.file_mutation_fields.open_rename(
+                target,
+                Some(guard),
+                Rc::new(move || trigger.focus()),
+            );
             self.file_mutation.set(Some(form));
         });
         Ok(())
@@ -155,7 +91,9 @@ impl ViewState {
         let target = self.admit_tree_mutation(&target)?;
         batch(|| {
             self.dismiss_file_name();
-            let next = self.file_mutation_fields.open_delete(target, trigger);
+            let next = self
+                .file_mutation_fields
+                .open_delete(target, Rc::new(move || trigger.focus()));
             self.file_mutation.set(Some(next));
         });
         Ok(())
@@ -199,30 +137,9 @@ impl ViewState {
         let Some(current) = self.file_mutation.with_untracked(|m| m.clone()) else {
             return;
         };
-        match &current {
-            FileMutation::Rename {
-                composing,
-                pending,
-                restore_focus,
-                ..
-            } => {
-                if composing.get_untracked() || pending.get_untracked() {
-                    return;
-                }
-                self.file_mutation.set(None);
-                restore_focus();
-            }
-            FileMutation::Delete {
-                pending,
-                restore_focus,
-                ..
-            } => {
-                if pending.get_untracked() {
-                    return;
-                }
-                self.file_mutation.set(None);
-                restore_focus();
-            }
+        if let Some(restore_focus) = current.dismissal() {
+            self.file_mutation.set(None);
+            restore_focus();
         }
     }
 
@@ -244,7 +161,7 @@ impl ViewState {
         else {
             return;
         };
-        if !Rc::ptr_eq(original, token) || !self.file_mutation_fields.0.available() {
+        if !Rc::ptr_eq(original, token) || !self.file_mutation_fields.available() {
             return;
         }
         if !self.file_mutation_scope_current(&target.scope) {
@@ -278,7 +195,7 @@ impl ViewState {
         else {
             return;
         };
-        if !self.file_mutation_fields.0.begin() {
+        if !self.file_mutation_fields.begin() {
             return;
         }
         self.start_tree_mutation(token, target, restore_focus, TreeMutation::Rename(new_name));
@@ -306,7 +223,7 @@ impl ViewState {
             error.set(Some("The original file scope is no longer current".into()));
             return;
         }
-        if !self.file_mutation_fields.0.begin() {
+        if !self.file_mutation_fields.begin() {
             return;
         }
         self.start_tree_mutation(token, target, restore_focus, TreeMutation::Delete);
@@ -361,7 +278,7 @@ impl ViewState {
             .try_get()
             .flatten()
             .map(|form| form.token().clone());
-        let dismiss = self.file_mutation_fields.0.finish(
+        let dismiss = self.file_mutation_fields.finish(
             current.as_ref(),
             &token,
             result.as_ref().err().map(ToString::to_string),

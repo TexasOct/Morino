@@ -283,7 +283,7 @@ impl Worker {
     /// [`Self::release`] (an explicit release) or an authoritative snapshot.
     fn withdraw_link_authority(&mut self) {
         if let Ok(mut registry) = self.terminals.lock() {
-            registry.current.clear();
+            registry.clear_current();
         }
         self.warm_readings.clear();
         self.pending_files_changed = false;

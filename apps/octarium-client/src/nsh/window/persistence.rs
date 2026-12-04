@@ -74,16 +74,13 @@ fn dock_receipts<'a>(
 
 #[derive(Default)]
 struct Retained {
-    active: Option<WorkspaceKey>,
-    authority_request: Option<u64>,
+    publication: topology::RestorePublication<WorkspaceKey>,
     content: Option<ContentLayout>,
     controller: WorkspaceController,
     saved: Option<DesktopLayout>,
     pending: Option<(DesktopLayout, Instant)>,
     startup_checked: bool,
     terminal_hints_loaded: bool,
-    focus_pending: Option<LayoutFocus>,
-    navigation_pending: Option<WorkspaceKey>,
 }
 impl Retained {
     fn restore_observed(
@@ -93,7 +90,7 @@ impl Retained {
         workspace: &WorkspaceKey,
         request: u64,
     ) -> Result<(), String> {
-        if self.active.as_ref() == Some(workspace) && self.authority_request == Some(request) {
+        if self.publication.matches(workspace, request) {
             return Ok(());
         }
         if let Err(error) = self.capture(store) {
@@ -104,16 +101,10 @@ impl Retained {
         let content = ContentLayout::read(store, workspace);
         let layout = content.desktop()?;
         state.restore_dock(workspace, &layout)?;
-        self.navigation_pending = Some(workspace.clone());
         state.focused_content.set(None);
-        self.focus_pending = Some(layout.focus.clone().unwrap_or(LayoutFocus {
-            leaf: layout.active_leaf,
-            target: FocusTarget::Pane,
-        }));
+        self.publication.applied(workspace, request, &layout);
         self.saved = Some(layout);
         self.content = Some(content);
-        self.active = Some(workspace.clone());
-        self.authority_request = Some(request);
         self.pending = None;
         Ok(())
     }
@@ -125,19 +116,15 @@ impl Retained {
         super::kinds::persistence::remember_labels(state, workspace, &layout.session_tab_labels);
         // Mounting a native target and its focus acknowledgement are asynchronous.
         // A temporary pane fallback must not overwrite the saved content target.
-        if let Some(focus) = &self.focus_pending
-            && focus.leaf == layout.active_leaf
-            && state
-                .focused_content
-                .with_untracked(|focused| focused.is_none())
-        {
-            layout.focus = Some(focus.clone());
-        }
+        self.publication.preserve_focus(
+            &mut layout,
+            state.focused_content.with_untracked(Option::is_some),
+        );
         Some(layout)
     }
 
     fn capture(&mut self, store: &ClientStore) -> Result<(), String> {
-        let Some(_) = self.active.as_ref() else {
+        let Some(_) = self.publication.workspace() else {
             return Ok(());
         };
         let Some((layout, _)) = self.pending.as_ref() else {
@@ -209,9 +196,9 @@ impl ViewState {
         let checkpoint_local = store.clone();
         *self.layout_checkpoint.borrow_mut() = Some(Rc::new(move |for_install| {
             let mut retained = checkpoint_retained.borrow_mut();
-            let selected_matches = checkpoint_state
-                .model
-                .with_untracked(|model| model.selected == retained.active);
+            let selected_matches = checkpoint_state.model.with_untracked(|model| {
+                model.selected.as_ref() == retained.publication.workspace()
+            });
             if !selected_matches {
                 return if for_install {
                     Err("Workspace layout is still being restored".into())
@@ -219,7 +206,7 @@ impl ViewState {
                     Ok(())
                 };
             }
-            if let Some(workspace) = retained.active.as_ref() {
+            if let Some(workspace) = retained.publication.workspace() {
                 if let Some(layout) = retained.snapshot(&checkpoint_state, workspace) {
                     retained.pending = Some((layout, Instant::now()));
                     return retained.capture(&checkpoint_local);
@@ -235,7 +222,7 @@ impl ViewState {
         let final_state = self.clone();
         cleanup(move || {
             let mut retained = closing.borrow_mut();
-            if let Some(workspace) = retained.active.as_ref()
+            if let Some(workspace) = retained.publication.workspace()
                 && final_state
                     .model
                     .with_untracked(|model| model.selected.as_ref() == Some(workspace))
@@ -273,9 +260,7 @@ impl ViewState {
                 return;
             };
             let mut retained = restoring.borrow_mut();
-            if retained.active.as_ref() == Some(&workspace)
-                && retained.authority_request == Some(request)
-            {
+            if retained.publication.matches(&workspace, request) {
                 drop(retained);
                 state.reconcile_dock_tabs();
                 return;
@@ -353,7 +338,7 @@ impl ViewState {
                     .map(|failure| failure.error.to_string())
                     .or_else(|| local.as_ref().and_then(|local| local.error())),
             );
-            if retained.active != selected
+            if retained.publication.workspace() != selected.as_ref()
                 && let Err(error) = retained.capture(&store)
             {
                 // A superseded window must not retry its stale CAS forever or block navigation.
@@ -378,23 +363,18 @@ impl ViewState {
             }
             if navigation.is_some()
                 && let Some(local) = &local
-                && let Some(workspace) = retained.navigation_pending.as_ref()
+                && let Err(error) = retained
+                    .publication
+                    .save_navigation(|workspace| local.save_active_workspace(workspace.clone()))
             {
-                match local.save_active_workspace(workspace.clone()) {
-                    Ok(()) => retained.navigation_pending = None,
-                    Err(error) => state.model.update(|m| m.error = Some(error)),
-                }
+                state.model.update(|m| m.error = Some(error));
             }
             state.reconcile_dock_tabs();
-            if let Some(focus) = &retained.focus_pending
-                && (state.topology.with_untracked(|tree| tree.active().0 as u32) != focus.leaf
-                    || state
-                        .focused_content
-                        .with_untracked(|focused| focused.is_some())
-                    || state.restore_content_focus(&workspace, focus))
-            {
-                retained.focus_pending = None;
-            }
+            retained.publication.restore_focus(
+                state.topology.with_untracked(|tree| tree.active().0 as u32),
+                state.focused_content.with_untracked(Option::is_some),
+                |focus| state.restore_content_focus(&workspace, focus),
+            );
             let Some(layout) = retained.snapshot(&state, &workspace) else {
                 return;
             };

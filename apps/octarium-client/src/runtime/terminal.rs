@@ -2,70 +2,6 @@
 
 use crate::runtime::*;
 
-impl TerminalRegistry {
-    pub(super) fn prune_retired(&mut self) {
-        // Retirement is written only after an observed successful close or a
-        // never-started close. Unknown/pending receipts are never evicted.
-        self.bindings
-            .retain(|_, binding| !binding.retired.load(Ordering::Acquire));
-        self.current.retain(|_, id| self.bindings.contains_key(id));
-    }
-
-    pub(super) fn reserve_binding(&mut self) -> Result<(), String> {
-        self.prune_retired();
-        Ok(())
-    }
-}
-
-impl TerminalBinding {
-    pub(super) fn reusable(&self, workspace: &RemoteWorkspace, control: &ServiceId) -> bool {
-        use octarium_ui_terminal::controller::TerminalState;
-        self.scope.workspace() == workspace.key()
-            && self.scope.root() == workspace.workspace_root()
-            && &self.control_service == control
-            && !self.retired.load(Ordering::Acquire)
-            && self.owner.invalidation().is_none()
-            && self.controller.latest().is_none_or(|view| {
-                matches!(
-                    view.state,
-                    TerminalState::Idle
-                        | TerminalState::Launching
-                        | TerminalState::Running
-                        | TerminalState::Exited
-                )
-            })
-    }
-}
-
-impl TerminalBinding {
-    /// Identity custody across a workspace reacquisition. Wider than `reusable`:
-    /// a binding whose observation merely `Failed` (for example while its
-    /// workspace was parked) keeps its saved identity and can be restarted, so a
-    /// saved layout may re-adopt it. Close-pending or closed bindings never are.
-    pub(super) fn adoptable(&self, workspace: &RemoteWorkspace, control: &ServiceId) -> bool {
-        use octarium_ui_terminal::controller::TerminalState;
-        self.scope.workspace() == workspace.key()
-            && self.scope.root() == workspace.workspace_root()
-            && &self.control_service == control
-            && !self.retired.load(Ordering::Acquire)
-            && self.owner.invalidation().is_none()
-            && self.controller.latest().is_none_or(|view| {
-                !matches!(
-                    view.state,
-                    TerminalState::Closing | TerminalState::Closed | TerminalState::CloseFailed
-                )
-            })
-    }
-}
-
-impl PartialEq for TerminalBinding {
-    fn eq(&self, other: &Self) -> bool {
-        self.request == other.request
-            && self.authority_request == other.authority_request
-            && self.scope == other.scope
-    }
-}
-
 impl Connection {
     pub(crate) fn restore_terminal_identity(
         &self,
@@ -73,7 +9,7 @@ impl Connection {
         id: octarium_domain::workspace::WorkspaceTerminalId,
     ) {
         if let Ok(mut registry) = self.terminals.try_lock() {
-            registry.restore_ids.insert(workspace, id);
+            registry.restore_identity(workspace, id);
         }
     }
 
@@ -110,19 +46,7 @@ impl Connection {
             .terminals
             .try_lock()
             .map_err(|_| "Terminal registry is busy")?;
-        let retained = registry.bindings.values().find(|binding| {
-            binding.scope.workspace() == current.scope.workspace() && binding.scope.terminal() == id
-        });
-        if let Some(binding) = retained
-            && (binding.authority_request != current.authority_request
-                || binding.scope.root() != current.scope.root()
-                || binding.control_service != current.control_service
-                || binding.retired.load(Ordering::Acquire)
-                || binding.owner.invalidation().is_some())
-        {
-            return Err("Saved terminal identity belongs to an unavailable retained owner".into());
-        }
-        Ok(retained.cloned())
+        registry.retained_identity(&current, id, |owner| owner.invalidation().is_none())
     }
 
     pub(crate) fn ensure_terminal(
@@ -229,11 +153,7 @@ impl Connection {
             .terminals
             .try_lock()
             .map_err(|_| "Terminal registry is busy")?;
-        registry.reserve_binding()?;
-        registry
-            .current
-            .insert(binding.scope.workspace().clone(), binding.request);
-        registry.bindings.insert(binding.request, binding.clone());
+        registry.publish(binding.clone());
         *slot = Some(binding.clone());
         Ok(binding)
     }
@@ -241,27 +161,12 @@ impl Connection {
     pub(crate) fn terminal_bindings(&self) -> Option<Vec<TerminalBinding>> {
         self.terminals
             .try_lock()
-            .map(|mut registry| {
-                registry.prune_retired();
-                let mut bindings: Vec<_> = registry
-                    .bindings
-                    .values()
-                    .filter(|b| !b.retired.load(Ordering::Acquire))
-                    .cloned()
-                    .collect();
-                bindings.sort_by_key(|binding| binding.request);
-                bindings
-            })
+            .map(|mut registry| registry.active_bindings())
             .ok()
     }
 
     pub(crate) fn retained_terminal(&self, request: u64) -> Option<TerminalBinding> {
-        self.terminals
-            .try_lock()
-            .ok()?
-            .bindings
-            .get(&request)
-            .cloned()
+        self.terminals.try_lock().ok()?.retained(request)
     }
 
     pub(crate) fn terminal(&self) -> Option<TerminalBinding> {

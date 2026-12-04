@@ -174,7 +174,7 @@ impl ViewState {
             naming_fields: rename::Fields::new(),
             file_creation: Default::default(),
             file_mutation: signal_with(None, SignalEquals::Never),
-            file_mutation_fields: files::mutate::Fields::new(),
+            file_mutation_fields: Default::default(),
             closes: signal(CloseQueue::default()),
             close_jobs: Default::default(),
             close_decisions: signal(Vec::new()),

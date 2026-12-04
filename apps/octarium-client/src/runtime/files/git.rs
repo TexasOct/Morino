@@ -1,19 +1,11 @@
 //! Coalesced, visibility-scoped demand for the Git overview replica.
 use octarium_sync::PoisonExt;
+pub(in crate::runtime) use octarium_ui_git::reader::OverviewDemand as DemandSlot;
 
 use super::*;
 use crate::ipc::remote::git_overview::Overview;
 
 pub(in crate::runtime) type StatusCache = ReadCache<octarium_api::observe::resources::GitOverview>;
-
-#[derive(Clone, Default)]
-pub(in crate::runtime) struct DemandSlot(Arc<Mutex<Demand>>);
-
-#[derive(Default)]
-struct Demand {
-    wanted: Option<(u64, ServiceId)>,
-    generation: u64,
-}
 
 #[derive(Default)]
 pub(in crate::runtime) struct Observation {
@@ -26,26 +18,17 @@ impl Connection {
         if self.stop.load(Ordering::Acquire) || self.request.load(Ordering::Acquire) != request {
             return;
         }
-        let next = service.map(|service| (request, service));
-        let mut slot = self.git_demand.0.lock_or_recover();
-        if slot.wanted == next {
-            return;
+        if self.git_demand.set(request, service) {
+            self.wake_worker();
         }
-        slot.wanted = next;
-        slot.generation = slot.generation.wrapping_add(1);
-        drop(slot);
-        self.wake_worker();
     }
 }
 
 impl Worker {
     pub(super) fn git_is_wanted(&self, request: u64) -> bool {
-        let slot = self.git_demand.0.lock_or_recover();
         self.observation.as_ref().is_some_and(|observation| {
-            observation.git_overview.generation == Some(slot.generation)
-                && slot.wanted.as_ref().is_some_and(|(wanted, service)| {
-                    *wanted == request && *service == observation.service
-                })
+            let wanted = self.git_demand.wanted(request, &observation.service);
+            wanted.is_some() && wanted == observation.git_overview.generation
         })
     }
 
@@ -65,14 +48,11 @@ impl Worker {
         let Some(observation) = &mut self.observation else {
             return;
         };
-        let wanted = {
-            let slot = self.git_demand.0.lock_or_recover();
-            slot.wanted.as_ref().and_then(|(request, service)| {
-                (*request == self.model.request
-                    && *request == self.request.load(Ordering::Acquire)
-                    && *service == observation.service)
-                    .then_some(slot.generation)
-            })
+        let request = self.model.request;
+        let wanted = if self.request.load(Ordering::Acquire) == request {
+            self.git_demand.wanted(request, &observation.service)
+        } else {
+            None
         };
         let (hide, open, failure, polled) = {
             let tracked = &mut observation.git_overview;
@@ -126,13 +106,11 @@ impl Worker {
         };
         // A result polled while the user switched, hid, or reopened the pane
         // belongs to the old demand, even if the service and request match.
+        if wanted.is_none()
+            || wanted != self.git_demand.wanted(request, &observation.service)
+            || self.request.load(Ordering::Acquire) != request
         {
-            let slot = self.git_demand.0.lock_or_recover();
-            if wanted != Some(slot.generation)
-                || self.request.load(Ordering::Acquire) != self.model.request
-            {
-                return;
-            }
+            return;
         }
         match result {
             Ok(Some(overview)) => {
@@ -156,84 +134,15 @@ impl Worker {
         workspace: &WorkspaceKey,
         root: &std::path::Path,
     ) {
-        use octarium_api::{git::GitTool, observe::resources::GitOverview};
-        self.git.view.cached_overview = None;
-        self.git.view.overview_pending = false;
-        self.git.reconcile_repository(match overview {
-            GitOverview::Repository { repository, .. } if repository.workspace_root == root => {
-                Some(repository)
-            }
-            _ => None,
-        });
-        match overview {
-            GitOverview::Repository { repository, status } => {
-                if repository.workspace_root != root {
-                    self.fail_git_presence("Foreign Git workspace authority refused");
-                    return;
-                }
-                let summary = snapshot::WorkspaceGitSummary {
-                    branch: status.head.branch.clone(),
-                    worktree: repository.worktree_root.clone(),
-                    linked_worktree: repository.git_directory != repository.common_directory,
-                };
-                self.model.workspace_git.insert(workspace.clone(), summary);
-                self.git.view.presence = GitPresence::Repository;
-                self.git.view.overview = Some(Arc::new(overview.clone()));
-                self.git.view.diagnostic = None;
-            }
-            GitOverview::Absent { root: reported } => {
-                self.git.view.overview = None;
-                self.git.view.diagnostic = None;
-                self.model.workspace_git.remove(workspace);
-                self.git.view.presence = if reported == root {
-                    GitPresence::Absent
-                } else {
-                    GitPresence::Failed
-                };
-            }
-            GitOverview::Unusable {
-                root: reported,
-                reason,
-            } => {
-                self.git.view.overview = None;
-                self.git.view.diagnostic = None;
-                self.model.workspace_git.remove(workspace);
-                self.git.view.presence = if reported == root {
-                    GitPresence::Unusable(*reason)
-                } else {
-                    GitPresence::Failed
-                };
-            }
-            GitOverview::Unavailable { tool } => {
-                self.git.view.overview = None;
-                self.git.view.diagnostic = None;
-                self.model.workspace_git.remove(workspace);
-                self.git.view.presence = match tool {
-                    GitTool::Missing => GitPresence::ToolMissing,
-                    GitTool::TooOld {
-                        version,
-                        requirement,
-                    } => GitPresence::ToolTooOld {
-                        version: version.clone(),
-                        requirement: requirement.clone(),
-                    },
-                    // A tool that answered but produced no presence is a real
-                    // failure, not a missing installation.
-                    GitTool::Available { .. } => GitPresence::Failed,
-                };
-            }
+        if let Some(summary) = self.git.accept_overview(overview, root) {
+            self.model.workspace_git.insert(workspace.clone(), summary);
+        } else {
+            self.model.workspace_git.remove(workspace);
         }
     }
 
     fn fail_git_presence(&mut self, detail: &str) {
-        if self.git.view.presence != GitPresence::Failed
-            || self.git.view.loading
-            || self.git.view.diagnostic.as_deref() != Some(detail)
-        {
-            self.git.invalidate_repository();
-        }
-        self.git.view.presence = GitPresence::Failed;
-        self.git.view.diagnostic = Some(detail.to_owned());
+        self.git.fail_overview(detail);
         if let Some(scope) = &self.git.view.scope {
             self.model.workspace_git.remove(&scope.workspace);
         }

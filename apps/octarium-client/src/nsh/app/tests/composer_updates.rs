@@ -2,7 +2,6 @@
 use std::collections::HashSet;
 
 use nsh_core::{EventKind, EventPayload, NodeId};
-use octarium_ui_files::TreeProjectionModel;
 use octarium_ui_sessions::composer::{
     port::SessionPort,
     protocol::{EditorEvent, EditorSnapshot, EventKind as EditorKind, Selection},

@@ -4,17 +4,11 @@ use octarium_api::{BackendId, ServiceId, WorkspaceKey, snapshots::RegistrySnapsh
 use octarium_domain::workspace::ProjectId;
 use octarium_ui_files::browser::FilesView;
 use octarium_ui_git::reader::GitView;
+pub(crate) use octarium_ui_git::reader::WorkspaceGitSummary;
 use octarium_ui_sessions::{controller::mailbox::Watermarks, row::SessionRow};
 
 mod tab;
 pub(crate) use tab::{NativeTab, Outcome};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct WorkspaceGitSummary {
-    pub(crate) branch: Option<String>,
-    pub(crate) worktree: std::path::PathBuf,
-    pub(crate) linked_worktree: bool,
-}
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct WorkspaceRow {

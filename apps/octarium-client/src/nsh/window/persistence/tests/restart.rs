@@ -766,10 +766,12 @@ fn unacknowledged_native_focus_is_not_replaced_by_pane_fallback() {
             leaf: 0,
             target: FocusTarget::Reading,
         };
-        let retained = Retained {
-            focus_pending: Some(focus.clone()),
-            ..Default::default()
-        };
+        let mut retained = Retained::default();
+        let mut layout = retained.snapshot(&state, &selected.workspace).unwrap();
+        layout.focus = Some(focus.clone());
+        retained
+            .publication
+            .applied(&selected.workspace, 1, &layout);
         assert_eq!(
             retained
                 .snapshot(&state, &selected.workspace)

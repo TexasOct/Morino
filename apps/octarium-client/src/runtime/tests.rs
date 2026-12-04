@@ -262,7 +262,7 @@ fn link_loss_retains_model_and_selection_for_link_recovery() {
     assert!(failed.registry_request.is_some());
     assert!(!failed.sessions_reset);
     assert!(failed.history.is_empty());
-    assert!(connection.terminals.lock().unwrap().current.is_empty());
+    assert!(connection.terminals.lock().unwrap().current(&key).is_none());
     assert!(connection.terminal.lock().unwrap().is_none());
     connection.stop();
 }

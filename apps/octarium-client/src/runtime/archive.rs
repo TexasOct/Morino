@@ -451,7 +451,7 @@ impl Worker {
             self.retire_sessions();
             self.snapshots.clear();
             if let Ok(mut terminals) = self.terminals.lock() {
-                terminals.current.remove(key);
+                terminals.withdraw_current(key);
             }
             self.model.archive.deselected = Some(key.clone());
             self.model.selected = None;
@@ -493,7 +493,7 @@ impl Worker {
         self.retire_sessions();
         self.snapshots.clear();
         if let Ok(mut terminals) = self.terminals.lock() {
-            terminals.current.remove(key);
+            terminals.withdraw_current(key);
         }
         self.model.archive.deselected = Some(key.clone());
         self.model.selected = None;

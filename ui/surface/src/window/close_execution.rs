@@ -1,8 +1,102 @@
-//! Poll one captured close in its caller-supplied admission order.
-use super::close::{CloseHandle, CloseProgress};
+//! Retain and poll captured window closes.
+use std::cell::RefCell;
+
+use super::close::{CloseDecision, CloseHandle, CloseOrder, CloseProgress};
 
 #[cfg(test)]
 mod tests;
+
+pub struct CloseJobs<C, R> {
+    jobs: RefCell<Vec<Job<C, R>>>,
+}
+
+struct Job<C, R> {
+    id: u64,
+    capture: C,
+    execution: CloseExecution<R>,
+}
+
+impl<C, R> Default for CloseJobs<C, R> {
+    fn default() -> Self {
+        Self {
+            jobs: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl<C, R> CloseJobs<C, R> {
+    pub fn contains(&self, id: u64) -> bool {
+        self.jobs.borrow().iter().any(|job| job.id == id)
+    }
+
+    pub fn start(
+        &self,
+        id: u64,
+        capture: C,
+        prepare: impl FnOnce(&C) -> Vec<(CloseOrder, R)>,
+    ) -> bool {
+        if self.contains(id) {
+            return false;
+        }
+        let mut resources = prepare(&capture);
+        // Preserve the window's existing stack order, including equal ranks.
+        resources.sort_by_key(|(order, _)| *order);
+        self.jobs.borrow_mut().push(Job {
+            id,
+            capture,
+            execution: CloseExecution::new(
+                resources
+                    .into_iter()
+                    .map(|(_, resource)| resource)
+                    .collect(),
+            ),
+        });
+        true
+    }
+
+    pub fn poll(
+        &self,
+        mut poll_job: impl FnMut(u64, &C, &mut CloseExecution<R>) -> bool,
+    ) -> Vec<u64> {
+        let mut jobs = self.jobs.take();
+        jobs.retain_mut(|job| poll_job(job.id, &job.capture, &mut job.execution));
+        *self.jobs.borrow_mut() = jobs;
+        self.jobs
+            .borrow()
+            .iter()
+            .filter(|job| job.decision().is_some())
+            .map(|job| job.id)
+            .collect()
+    }
+
+    /// Returns true when the decision failed and removed the job.
+    pub fn decide(&self, id: u64, decision: CloseDecision, fail: impl FnOnce(&C, String)) -> bool {
+        {
+            let jobs = self.jobs.borrow();
+            let Some(job) = jobs.iter().find(|job| job.id == id) else {
+                return false;
+            };
+            let Some(handle) = job.decision() else {
+                return false;
+            };
+            let Err(error) = handle.decide(decision) else {
+                return false;
+            };
+            fail(&job.capture, error);
+        }
+        self.jobs.borrow_mut().retain(|job| job.id != id);
+        true
+    }
+}
+
+impl<C, R> Job<C, R> {
+    fn decision(&self) -> Option<&CloseHandle> {
+        self.execution
+            .active()
+            .map(|(_, handle)| handle)
+            .filter(|handle| handle.needs_decision())
+    }
+}
 
 pub struct CloseExecution<R> {
     remaining: Vec<R>,

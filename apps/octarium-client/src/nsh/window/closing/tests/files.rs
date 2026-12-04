@@ -141,10 +141,13 @@ fn decision(action: EditorAction) {
         );
         wait(|| {
             state.poll_close_jobs();
-            state.close_needs_decision(id)
+            state.close_decisions.get_untracked().contains(&id)
         });
         assert_eq!(
-            state.closes.with(|q| q.foreground(&[id]).map(|r| r.id)),
+            state.closes.with(|q| {
+                q.foreground(&state.close_decisions.get_untracked())
+                    .map(|r| r.id)
+            }),
             Some(id),
         );
         assert!(editor.view().documents.iter().any(|d| d.file == file));

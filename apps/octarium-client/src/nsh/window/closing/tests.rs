@@ -272,13 +272,10 @@ fn partial_success(drift: bool) {
             vec![PaneItem::session(surviving.clone())]
         );
         assert!(state.topology.get().contains(LeafId(0)));
-        let jobs = state.close_jobs.borrow();
-        assert_eq!(jobs[0].execution.completed().len(), 1);
-        assert!(jobs[0].execution.active().is_some());
-        drop(jobs);
+        assert!(state.close_jobs.contains(id));
         pane.cancel_close(id);
         state.poll_close_jobs();
-        assert!(state.close_jobs.borrow().is_empty());
+        assert!(!state.close_jobs.contains(id));
         pane.close_leaf();
         let id2 = state.closes.get().requests[0].id;
         pane.confirm_close(id2).unwrap();
@@ -474,7 +471,7 @@ fn expired_admission(commit: bool) {
             state.closes.get().requests.is_empty(),
             "dismiss must release presentation lock"
         );
-        assert!(state.close_jobs.borrow().is_empty());
+        assert!(!state.close_jobs.contains(id));
         assert!(!state.for_leaf(0).leaf_close_locked());
         if commit {
             // Dismissal drops only presentation. Pending cleanup retains the
@@ -531,8 +528,7 @@ fn actual_unknown_keeps_window_capture_original_operation_and_blocks_second_subm
             harness.pump();
         }
         assert_eq!(state.closes.get().requests[0].capture, capture);
-        assert_eq!(state.close_jobs.borrow().len(), 1);
-        assert!(state.close_jobs.borrow()[0].execution.active().is_some());
+        assert!(state.close_jobs.contains(request.id));
         assert_eq!(transport.commands.lock().unwrap().len(), 2);
         assert_eq!(pane.items().get().len(), 2);
     });

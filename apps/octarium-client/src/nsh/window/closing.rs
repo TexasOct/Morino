@@ -4,7 +4,7 @@ pub(crate) use kinds::{CloseBehavior, FILE_CLOSE, SESSION_CLOSE, TERMINAL_CLOSE}
 
 use super::kinds as tab_kinds;
 
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiText};
@@ -14,7 +14,7 @@ use octarium_ui_surface::{
     dock::tiling::LeafId,
     window::{
         close::{CloseDecision, CloseHandle, CloseOrder, ClosePromptItem},
-        close_execution::{CloseExecution, CloseHost},
+        close_execution::{CloseHost, CloseJobs},
     },
 };
 
@@ -145,56 +145,41 @@ fn assess_window_close(state: &ViewState, copy: WindowCloseCopy) -> CloseKind {
     )
 }
 
-/// Unsaved-file decisions settle before any session or process stops; the
-/// order is a surface contract, not a client-local ranking.
-pub(super) type Jobs = Rc<RefCell<Vec<Job>>>;
-pub(super) struct Job {
-    id: u64,
-    capture: CloseCapture,
-    execution: CloseExecution<ResourcePlacementId>,
+pub(super) type Jobs = Rc<CloseJobs<CloseCapture, ResourcePlacementId>>;
+
+fn captured_resources(capture: &CloseCapture) -> Vec<(CloseOrder, ResourcePlacementId)> {
+    let mut resources = Vec::new();
+    if let Some(workspace) = &capture.workspace {
+        resources.extend(
+            capture
+                .resources
+                .iter()
+                .map(|(_, identity)| ResourcePlacementId {
+                    workspace: workspace.clone(),
+                    identity: identity.clone(),
+                }),
+        );
+    }
+    for resource in &capture.background {
+        if !resources.contains(resource) {
+            resources.push(resource.clone());
+        }
+    }
+    resources
+        .into_iter()
+        .map(|resource| (close_order(&resource.identity), resource))
+        .collect()
 }
+
 #[cfg(test)]
 mod queue_tests;
 #[cfg(test)]
 mod tests;
 impl ViewState {
     pub(crate) fn start_close(&self, id: u64, capture: CloseCapture) {
-        if self.close_jobs.borrow().iter().any(|job| job.id == id) {
-            return;
+        if self.close_jobs.start(id, capture, captured_resources) {
+            self.poll_close_jobs();
         }
-        let mut remaining = Vec::new();
-        if let Some(workspace) = &capture.workspace {
-            remaining.extend(
-                capture
-                    .resources
-                    .iter()
-                    .map(|(_, identity)| ResourcePlacementId {
-                        workspace: workspace.clone(),
-                        identity: identity.clone(),
-                    }),
-            );
-        }
-        for resource in &capture.background {
-            if !remaining.contains(resource) {
-                remaining.push(resource.clone());
-            }
-        }
-        remaining.sort_by_key(|resource| close_order(&resource.identity));
-        self.close_jobs.borrow_mut().push(Job {
-            id,
-            capture,
-            execution: CloseExecution::new(remaining),
-        });
-        self.poll_close_jobs();
-    }
-    pub(crate) fn close_needs_decision(&self, id: u64) -> bool {
-        self.close_jobs.borrow().iter().any(|job| {
-            job.id == id
-                && job
-                    .execution
-                    .active()
-                    .is_some_and(|(_, handle)| handle.needs_decision())
-        })
     }
     pub(crate) fn decide_file_close(&self, id: u64, action: EditorAction) {
         let decision = match action {
@@ -203,23 +188,9 @@ impl ViewState {
             EditorAction::CancelClose => CloseDecision::KeepOpen,
             _ => return,
         };
-        let mut failed = false;
-        for job in self.close_jobs.borrow().iter().filter(|job| job.id == id) {
-            if let Some((_, active)) = job.execution.active()
-                && active.needs_decision()
-                && let Err(error) = active.decide(decision)
-            {
-                failed = true;
-                Pane::new(&self.for_leaf(job.capture.leaf.0)).fail_close(
-                    id,
-                    &job.capture,
-                    error,
-                    false,
-                );
-            }
-        }
-        if failed {
-            self.close_jobs.borrow_mut().retain(|job| job.id != id);
+        if self.close_jobs.decide(id, decision, |capture, error| {
+            Pane::new(&self.for_leaf(capture.leaf.0)).fail_close(id, capture, error, false);
+        }) {
             self.close_decisions
                 .update(|waiting| waiting.retain(|job| *job != id));
         }
@@ -228,25 +199,17 @@ impl ViewState {
         let Some(connection) = &self.connection else {
             return;
         };
-        let mut jobs = self.close_jobs.take();
-        jobs.retain_mut(|job| {
+        let waiting = self.close_jobs.poll(|id, capture, execution| {
             let host = CapturedCloseHost {
                 view: self,
-                pane: Pane::new(&self.for_leaf(job.capture.leaf.0)),
+                pane: Pane::new(&self.for_leaf(capture.leaf.0)),
                 connection,
-                id: job.id,
-                capture: &job.capture,
+                id,
+                capture,
             };
-            job.execution.poll(&host)
+            execution.poll(&host)
         });
-        *self.close_jobs.borrow_mut() = jobs;
         // Publish only the decision flag, not an entire operation on every tick.
-        let waiting = self
-            .close_jobs
-            .borrow()
-            .iter()
-            .filter_map(|job| self.close_needs_decision(job.id).then_some(job.id))
-            .collect::<Vec<_>>();
         if self.close_decisions.get_untracked() != waiting {
             self.close_decisions.set(waiting);
         }
@@ -369,10 +332,8 @@ mod order_tests {
 
     use super::*;
 
-    /// A window close must offer unsaved-file decisions before it stops any
-    /// session or terminal process.
     #[test]
-    fn unsaved_files_settle_before_processes() {
+    fn files_and_processes_supply_distinct_close_ranks() {
         let file = ResourceIdentity::File {
             file: WorkspaceFileId::new("notes.md").unwrap(),
             incarnation: 0,

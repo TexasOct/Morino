@@ -92,3 +92,31 @@ fn settlement_precedes_the_next_admission_and_unknown_does_not_replay() {
     host.retained.set(false);
     assert!(!close.poll(&host));
 }
+
+#[test]
+fn duplicate_start_cannot_replace_a_job_with_an_uncertain_outcome() {
+    let host = Host::default();
+    host.retained.set(true);
+    let jobs = CloseJobs::default();
+    jobs.start(3, "original", |_| vec![(CloseOrder::Process, 1)]);
+    let poll = |id, capture: &&str, execution: &mut CloseExecution<u8>| {
+        assert_eq!((id, *capture), (3, "original"));
+        execution.poll(&host)
+    };
+    jobs.poll(poll);
+    jobs.poll(poll);
+    jobs.start(3, "replacement", |_| {
+        panic!("a retained ID must not prepare again")
+    });
+    jobs.poll(poll);
+    assert_eq!(*host.calls.borrow(), [("admit", 1), ("fail", 1)]);
+
+    host.retained.set(false);
+    jobs.poll(poll);
+    jobs.start(3, "new", |_| vec![(CloseOrder::Process, 2)]);
+    jobs.poll(|id, capture, execution| {
+        assert_eq!((id, *capture), (3, "new"));
+        execution.poll(&host)
+    });
+    assert_eq!(host.calls.borrow().last(), Some(&("admit", 2)));
+}

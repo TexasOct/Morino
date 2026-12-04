@@ -25,7 +25,7 @@ use super::{
     model::Model,
     pane::{
         item::PaneItem,
-        placement::{BrowserUrls, Placements, ResourceIdentity, ResourcePlacementId},
+        placement::{Placements, ResourceIdentity, ResourcePlacementId},
         projection::Pane,
     },
 };

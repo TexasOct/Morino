@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use octarium_api::{Command, CommandResult, ErrorCode, WorkspaceKey};
 use octarium_protocol::{OperationRequest, Outcome};
 use octarium_wire::{
-    catalog::WireCommandResult,
+    WIRE_SCHEMA_VERSION,
+    catalog::{OPERATION_REGISTRY_COMMAND, WireCommandResult},
     lifecycle::{
         OPERATION_REQUEST_OUTCOME, WireCommandOutcome, WireRequestOutcomeRequest,
         WireRetainedOutcome,

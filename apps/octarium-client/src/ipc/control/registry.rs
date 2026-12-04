@@ -7,12 +7,10 @@
 use std::sync::Arc;
 
 use octarium_api::{BackendError, Command, CommandResult, ServiceId};
+use octarium_client_ipc::registry::RegistryCommand;
 use octarium_protocol::RequestId;
 use octarium_wire::{
-    WIRE_SCHEMA_VERSION,
-    catalog::{
-        OPERATION_REGISTRY_COMMAND, WireCommand, WireCommandResult, WireRegistryCommandRequest,
-    },
+    catalog::WireCommandResult,
     lifecycle::{WireCommandOutcome, WireRetainedOutcome},
 };
 
@@ -40,7 +38,7 @@ pub struct RegistryCommandObservation {
 /// An immutable, not-yet-sent command. Intentionally not Clone.
 pub struct PreparedRegistryCommand {
     observation: RegistryCommandObservation,
-    arguments: serde_json::Value,
+    command: RegistryCommand,
 }
 
 impl ClientControl {
@@ -51,10 +49,7 @@ impl ClientControl {
         expected: &ServiceId,
         command: &Command,
     ) -> Result<PreparedRegistryCommand, RemoteError> {
-        let arguments = serde_json::to_value(WireRegistryCommandRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            command: WireCommand::try_from(command)?,
-        })?;
+        let command = RegistryCommand::encode(command)?;
         let lane = self.control_client()?;
         if lane.server().backend_id != expected.backend.as_str()
             || lane.server().epoch.0 != expected.epoch
@@ -66,7 +61,7 @@ impl ClientControl {
         let id = lane.reserve_request()?;
         Ok(PreparedRegistryCommand {
             observation: RegistryCommandObservation { lane, id },
-            arguments,
+            command,
         })
     }
 }
@@ -79,25 +74,26 @@ impl PreparedRegistryCommand {
 
     /// Sends at most once. Dropping the observer does not cancel the mutation.
     pub fn execute(self) -> RegistryCommandOutcome {
-        let result = self.observation.lane.call_at::<WireCommandResult>(
-            self.observation.id.sequence,
-            OPERATION_REGISTRY_COMMAND,
-            self.arguments,
-        );
+        let result = self
+            .command
+            .call_at(
+                &self.observation.lane.requests,
+                self.observation.id.sequence,
+            )
+            .map_err(RemoteError::from);
         decode_execute_outcome(result)
     }
 
     /// Sends at most once asynchronously. Dropping the observer does not cancel the mutation.
     pub(crate) async fn execute_async(self) -> RegistryCommandOutcome {
         let result = self
-            .observation
-            .lane
-            .call_at_async::<WireCommandResult>(
+            .command
+            .call_at_async(
+                &self.observation.lane.requests,
                 self.observation.id.sequence,
-                OPERATION_REGISTRY_COMMAND,
-                self.arguments,
             )
-            .await;
+            .await
+            .map_err(RemoteError::from);
         decode_execute_outcome(result)
     }
 }

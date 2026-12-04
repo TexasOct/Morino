@@ -12,17 +12,15 @@ use std::{
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
-        OPERATION_REGISTRY_REGISTER_PROJECT, WireProjectRegistered, WireRegisterProjectRequest,
-        WireRegistrySnapshot, WireWorkspaceDefinition, WireWorkspaceRegistered,
+        WireProjectRegistered, WireRegistrySnapshot, WireWorkspaceDefinition,
+        WireWorkspaceRegistered,
     },
     ids::{WirePath, WireWorkspaceKey},
     lifecycle::{
-        OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_PROJECT_SELECT_AGENT,
-        OPERATION_PROJECT_SETTINGS, WireCancelReply, WirePermissionAcquireRequest,
-        WirePermissionGrant, WirePermissionReleaseRequest, WirePermissionReleased,
-        WireProjectAgentSelected, WireProjectAgentSelectionRequest, WireProjectAgentSettings,
-        WireProjectSettingsRequest, WireRetainedOutcome, WireSubscribeReply,
-        WireSubscriptionResource, WireUnsubscribed,
+        OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, WireCancelReply,
+        WirePermissionAcquireRequest, WirePermissionGrant, WirePermissionReleaseRequest,
+        WirePermissionReleased, WireProjectAgentSelected, WireProjectAgentSettings,
+        WireRetainedOutcome, WireSubscribeReply, WireSubscriptionResource, WireUnsubscribed,
     },
 };
 
@@ -250,14 +248,8 @@ impl RemoteClient {
         &self,
         command: &octarium_api::Command,
     ) -> Result<octarium_api::CommandResult, RemoteError> {
-        let request = octarium_wire::catalog::WireRegistryCommandRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            command: octarium_wire::catalog::WireCommand::try_from(command)?,
-        };
-        let result: octarium_wire::catalog::WireCommandResult = self.call(
-            octarium_wire::catalog::OPERATION_REGISTRY_COMMAND,
-            serde_json::to_value(request)?,
-        )?;
+        let result = octarium_client_ipc::registry::RegistryCommand::encode(command)?
+            .call(&self.requests)?;
         Ok(result.to_api()?)
     }
 
@@ -265,13 +257,9 @@ impl RemoteClient {
         &self,
         path: &Path,
     ) -> Result<octarium_domain::workspace::ProjectMetadata, RemoteError> {
-        let request = octarium_wire::registry::WireProjectValidation {
-            schema: WIRE_SCHEMA_VERSION,
-            path: WirePath::from_path(path)?,
-        };
-        let project: octarium_wire::catalog::WireProjectMetadata = self.call(
-            octarium_wire::registry::OPERATION_PROJECT_VALIDATE,
-            serde_json::to_value(request)?,
+        let project = octarium_client_ipc::registry::validate_project(
+            &self.requests,
+            WirePath::from_path(path)?,
         )?;
         Ok(project.to_api()?)
     }
@@ -282,12 +270,13 @@ impl RemoteClient {
         display_name: String,
         description: Option<String>,
     ) -> Result<WireProjectRegistered, RemoteError> {
-        let request =
-            WireRegisterProjectRequest::new(WirePath::from_path(root)?, display_name, description);
-        self.call(
-            OPERATION_REGISTRY_REGISTER_PROJECT,
-            serde_json::to_value(request)?,
+        octarium_client_ipc::registry::register_project(
+            &self.requests,
+            WirePath::from_path(root)?,
+            display_name,
+            description,
         )
+        .map_err(RemoteError::from)
     }
 }
 
@@ -372,13 +361,10 @@ impl ClientControl {
         project: impl AsRef<Path>,
         agent: Option<String>,
     ) -> Result<WireProjectAgentSettings, RemoteError> {
-        let request = WireProjectSettingsRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            project: WirePath::from_path(project.as_ref())?,
-            agent,
-        };
-        self.control_client()?
-            .call(OPERATION_PROJECT_SETTINGS, serde_json::to_value(request)?)
+        let project = WirePath::from_path(project.as_ref())?;
+        let client = self.control_client()?;
+        octarium_client_ipc::registry::project_settings(&client.requests, project, agent)
+            .map_err(RemoteError::from)
     }
 
     /// Decode the project read model at the IPC seam without acquiring a workspace.
@@ -398,15 +384,11 @@ impl ClientControl {
         project: impl AsRef<Path>,
         agent: impl Into<String>,
     ) -> Result<WireProjectAgentSelected, RemoteError> {
-        let request = WireProjectAgentSelectionRequest {
-            schema: WIRE_SCHEMA_VERSION,
-            project: WirePath::from_path(project.as_ref())?,
-            agent: agent.into(),
-        };
-        self.control_client()?.call(
-            OPERATION_PROJECT_SELECT_AGENT,
-            serde_json::to_value(request)?,
-        )
+        let project = WirePath::from_path(project.as_ref())?;
+        let agent = agent.into();
+        let client = self.control_client()?;
+        octarium_client_ipc::registry::select_project_agent(&client.requests, project, agent)
+            .map_err(RemoteError::from)
     }
 
     /// Retain a workspace scope; returns the service that owns it.

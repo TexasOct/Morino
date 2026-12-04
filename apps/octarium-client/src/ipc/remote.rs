@@ -154,16 +154,6 @@ impl RemoteReceipt {
     ) -> Result<T, RemoteError> {
         self.0.wait(&client.requests).map_err(RemoteError::from)
     }
-
-    pub(crate) fn poll_result<T: serde::de::DeserializeOwned>(
-        &self,
-        client: &RemoteClient,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Result<T, RemoteError>> {
-        self.0
-            .poll_result(&client.requests, cx)
-            .map_err(RemoteError::from)
-    }
 }
 
 /// One live connection to a daemon, shared by every remote backend it serves.
@@ -328,16 +318,6 @@ impl RemoteClient {
             .call_async(operation, arguments)
             .await
             .map_err(RemoteError::from)
-    }
-
-    pub(crate) async fn call_at_async<T: serde::de::DeserializeOwned>(
-        &self,
-        sequence: u64,
-        operation: &str,
-        arguments: serde_json::Value,
-    ) -> Result<T, RemoteError> {
-        let receipt = self.start_call_at(sequence, operation, arguments, None)?;
-        std::future::poll_fn(move |cx| receipt.poll_result(self, cx)).await
     }
 
     /// Send one operation and return its completed body without interpreting it.

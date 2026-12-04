@@ -104,14 +104,14 @@ fn typed_project_settings_decode_at_the_ipc_seam_and_preserve_domain_errors() {
             if request.name.as_str() != OPERATION_PROJECT_SETTINGS {
                 return None;
             }
-            assert_eq!(request.arguments["agent"], "pi");
-            observed.fetch_add(1, Ordering::SeqCst);
+            match observed.fetch_add(1, Ordering::SeqCst) {
+                0 => assert!(request.arguments.get("agent").is_none()),
+                1 => assert_eq!(request.arguments["agent"], "pi"),
+                _ => panic!("unexpected project settings request"),
+            }
             Some(Outcome::Completed { body: body.clone() })
         });
-        let raw = peer
-            .control
-            .project_settings(root.path(), Some("pi".into()))
-            .unwrap();
+        let raw = peer.control.project_settings(root.path(), None).unwrap();
         let typed = peer
             .control
             .project_settings_snapshot(root.path(), Some("pi".into()));

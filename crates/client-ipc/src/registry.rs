@@ -1,22 +1,71 @@
 //! Registry reads on the caller's authenticated connection.
-use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
+use octarium_api::{Command, ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
-        OPERATION_REGISTRY_REGISTER_WORKSPACE, WireRegisterWorkspaceRequest, WireRegistrySnapshot,
-        WireRegistryVersion, WireWorkspaceDefinition, WireWorkspaceRegistered,
+        OPERATION_REGISTRY_COMMAND, OPERATION_REGISTRY_REGISTER_PROJECT,
+        OPERATION_REGISTRY_REGISTER_WORKSPACE, WireCommand, WireCommandResult, WireProjectMetadata,
+        WireProjectRegistered, WireRegisterProjectRequest, WireRegisterWorkspaceRequest,
+        WireRegistryCommandRequest, WireRegistrySnapshot, WireRegistryVersion,
+        WireWorkspaceDefinition, WireWorkspaceRegistered,
     },
     ids::WirePath,
-    lifecycle::{OPERATION_REGISTRY_SNAPSHOT, WireRegistrySnapshotRequest},
+    lifecycle::{
+        OPERATION_PROJECT_SELECT_AGENT, OPERATION_PROJECT_SETTINGS, OPERATION_REGISTRY_SNAPSHOT,
+        WireProjectAgentSelected, WireProjectAgentSelectionRequest, WireProjectAgentSettings,
+        WireProjectSettingsRequest, WireRegistrySnapshotRequest,
+    },
     registry::{
-        OPERATION_REGISTRY_AUTHORITY, OPERATION_REMOVE_PROJECT, OPERATION_SET_HOST_NAME,
-        OPERATION_SET_PROJECT_ARCHIVED, OPERATION_SET_WORKSPACE_ARCHIVED,
-        OPERATION_WORKSPACE_ARCHIVES, WireCapturedRegistryAuthority, WireRemoveProject,
-        WireSetHostName, WireSetProjectArchived, WireSetWorkspaceArchived, WireWorkspaceArchives,
+        OPERATION_PROJECT_VALIDATE, OPERATION_REGISTRY_AUTHORITY, OPERATION_REMOVE_PROJECT,
+        OPERATION_SET_HOST_NAME, OPERATION_SET_PROJECT_ARCHIVED, OPERATION_SET_WORKSPACE_ARCHIVED,
+        OPERATION_WORKSPACE_ARCHIVES, WireCapturedRegistryAuthority, WireProjectValidation,
+        WireRemoveProject, WireSetHostName, WireSetProjectArchived, WireSetWorkspaceArchived,
+        WireWorkspaceArchives,
     },
 };
 
-use crate::request::{RequestError, Requests};
+use crate::request::{Receipt, RequestError, Requests};
+
+/// Encoded registry mutation. Sending consumes the original arguments.
+#[must_use]
+pub struct RegistryCommand(serde_json::Value);
+
+impl RegistryCommand {
+    pub fn encode(command: &Command) -> Result<Self, RequestError> {
+        let command = WireCommand::try_from(command)
+            .map_err(|error| RequestError::Operation(error.to_api()))?;
+        let arguments = serde_json::to_value(WireRegistryCommandRequest {
+            schema: WIRE_SCHEMA_VERSION,
+            command,
+        })?;
+        Ok(Self(arguments))
+    }
+
+    pub fn call(self, requests: &Requests) -> Result<WireCommandResult, RequestError> {
+        requests.call(OPERATION_REGISTRY_COMMAND, self.0)
+    }
+
+    pub fn call_at(
+        self,
+        requests: &Requests,
+        sequence: u64,
+    ) -> Result<WireCommandResult, RequestError> {
+        self.start(requests, sequence)?.wait(requests)
+    }
+
+    pub async fn call_at_async(
+        self,
+        requests: &Requests,
+        sequence: u64,
+    ) -> Result<WireCommandResult, RequestError> {
+        let receipt = self.start(requests, sequence)?;
+        std::future::poll_fn(move |cx| receipt.poll_result(requests, cx)).await
+    }
+
+    fn start(self, requests: &Requests, sequence: u64) -> Result<Receipt, RequestError> {
+        requests.start_call_at(sequence, OPERATION_REGISTRY_COMMAND, self.0, None)
+    }
+}
 
 /// Send on the lane selected by the caller. A lost reply leaves the result uncertain.
 pub fn register_workspace(
@@ -28,6 +77,59 @@ pub fn register_workspace(
     request.worktree_base = worktree_base;
     requests.call(
         OPERATION_REGISTRY_REGISTER_WORKSPACE,
+        serde_json::to_value(request)?,
+    )
+}
+
+pub fn validate_project(
+    requests: &Requests,
+    path: WirePath,
+) -> Result<WireProjectMetadata, RequestError> {
+    let request = WireProjectValidation {
+        schema: WIRE_SCHEMA_VERSION,
+        path,
+    };
+    requests.call(OPERATION_PROJECT_VALIDATE, serde_json::to_value(request)?)
+}
+
+pub fn register_project(
+    requests: &Requests,
+    path: WirePath,
+    display_name: String,
+    description: Option<String>,
+) -> Result<WireProjectRegistered, RequestError> {
+    let request = WireRegisterProjectRequest::new(path, display_name, description);
+    requests.call(
+        OPERATION_REGISTRY_REGISTER_PROJECT,
+        serde_json::to_value(request)?,
+    )
+}
+
+pub fn project_settings(
+    requests: &Requests,
+    project: WirePath,
+    agent: Option<String>,
+) -> Result<WireProjectAgentSettings, RequestError> {
+    let request = WireProjectSettingsRequest {
+        schema: WIRE_SCHEMA_VERSION,
+        project,
+        agent,
+    };
+    requests.call(OPERATION_PROJECT_SETTINGS, serde_json::to_value(request)?)
+}
+
+pub fn select_project_agent(
+    requests: &Requests,
+    project: WirePath,
+    agent: String,
+) -> Result<WireProjectAgentSelected, RequestError> {
+    let request = WireProjectAgentSelectionRequest {
+        schema: WIRE_SCHEMA_VERSION,
+        project,
+        agent,
+    };
+    requests.call(
+        OPERATION_PROJECT_SELECT_AGENT,
         serde_json::to_value(request)?,
     )
 }

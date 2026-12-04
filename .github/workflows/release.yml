@@ -109,14 +109,23 @@ jobs:
           else
             python3 packaging/distribute.py --formal-release
           fi
-      - name: Private Nightly for manual installation
+      - name: Provision private Nightly signing identity
+        if: needs.validate.outputs.manual_nightly == 'true'
+        env:
+          OCTARIUM_SELF_SIGNED_FINGERPRINT: ${{ vars.OCTARIUM_SELF_SIGNED_FINGERPRINT }}
+          OCTARIUM_SELF_SIGNED_P12_BASE64: ${{ secrets.OCTARIUM_SELF_SIGNED_P12_BASE64 }}
+          OCTARIUM_SELF_SIGNED_PASSWORD: ${{ secrets.OCTARIUM_SELF_SIGNED_PASSWORD }}
+        run: python3 .github/workflows/macos_release.py self-signed-credentials
+      - name: Package self-signed private Nightly
         if: needs.validate.outputs.manual_nightly == 'true'
         env:
           OCTARIUM_NIGHTLY_READ_TOKEN: ${{ secrets.OCTARIUM_NIGHTLY_READ_TOKEN }}
           OCTARIUM_EXPECTED_TEAM_ID: ''
+          OCTARIUM_NOTARY_PROFILE: ''
+          OCTARIUM_SELF_SIGNED_FINGERPRINT: ${{ vars.OCTARIUM_SELF_SIGNED_FINGERPRINT }}
         run: python3 packaging/distribute.py
       - name: Remove owned credential material and restore keychain search list
-        if: always() && needs.validate.outputs.manual_nightly != 'true'
+        if: always()
         run: python3 .github/workflows/macos_release.py cleanup
       - name: Upload successful release candidate and review evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -180,6 +189,7 @@ jobs:
           RELEASE_IDENTITY: ${{ needs.validate.outputs.identity }}
           RELEASE_MANUAL_NIGHTLY: ${{ needs.validate.outputs.manual_nightly }}
           OCTARIUM_BUNDLE_ID: ${{ vars.OCTARIUM_BUNDLE_ID }}
+          OCTARIUM_SELF_SIGNED_FINGERPRINT: ${{ vars.OCTARIUM_SELF_SIGNED_FINGERPRINT }}
           OCTARIUM_OTA_PUBLIC_KEYS: ${{ vars.OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS }}
           OCTARIUM_NIGHTLY_MANIFEST_KEY: ${{ secrets.OCTARIUM_NIGHTLY_MANIFEST_KEY }}
         run: python3 .github/workflows/publish_release.py

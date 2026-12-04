@@ -303,6 +303,15 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
         if release
         else os.environ.get("OCTARIUM_SIGN_IDENTITY")
     )
+    fingerprint = os.environ.get("OCTARIUM_SELF_SIGNED_FINGERPRINT")
+    keychain = os.environ.get("OCTARIUM_SELF_SIGNED_KEYCHAIN")
+    if fingerprint or keychain:
+        if release or not fingerprint or not re.fullmatch(r"[A-F0-9]{40}", fingerprint) or not keychain:
+            raise RuntimeError("Self-signed Nightly requires its certificate fingerprint and keychain")
+        identity = fingerprint
+        sign_args = ["--timestamp=none", "--keychain", keychain]
+    else:
+        sign_args = ["--timestamp", "--options", "runtime"]
     if identity:
         retained_paths = {c / "MacOS" / name for name in retained or ()}
         for p in sorted(c.rglob("*"), key=lambda p: (-len(p.parts), str(p))):
@@ -312,9 +321,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
                 args = [
                     "codesign",
                     "--force",
-                    "--timestamp",
-                    "--options",
-                    "runtime",
+                    *sign_args,
                     "--sign",
                     identity,
                 ]
@@ -322,9 +329,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
         run(
             "codesign",
             "--force",
-            "--timestamp",
-            "--options",
-            "runtime",
+            *sign_args,
             "--sign",
             identity,
             app,
@@ -341,7 +346,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
     image.mkdir()
     shutil.copytree(app, image / app.name, symlinks=True)
     (image / "Applications").symlink_to("/Applications")
-    label = "signed" if identity else "unsigned"
+    label = "self-signed" if fingerprint else "signed" if identity else "unsigned"
     dmg = stage / f"Octarium-{VERSION}-macos-arm64-{host}-{label}.dmg"
     run(
         "hdiutil",
@@ -355,7 +360,21 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
         dmg,
     )
     profile = os.environ.get("OCTARIUM_NOTARY_PROFILE")
-    if release:
+    if fingerprint:
+        requirement = f'=certificate leaf = H"{fingerprint}"'
+        run("codesign", "--force", *sign_args, "--sign", fingerprint, dmg)
+        run("codesign", "--verify", "--strict", "-R", requirement, dmg)
+        mount = stage / "dmg-mount"
+        mount.mkdir()
+        run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg)
+        try:
+            contained_app = mount / app.name
+            verify_layout(contained_app)
+            for signed in (contained_app, *(contained_app / "Contents/MacOS" / name for name in BINARIES)):
+                run("codesign", "--verify", "--strict", "-R", requirement, signed)
+        finally:
+            run("hdiutil", "detach", mount)
+    elif release:
         run("codesign", "--force", "--timestamp", "--sign", identity, dmg)
         verify_publisher(dmg, release)
         notarize(dmg, stage, release["OCTARIUM_NOTARY_PROFILE"])
@@ -632,6 +651,8 @@ def main():
     }
     if identity:
         provenance["nightly_identity"] = identity
+    if native == "darwin-arm64" and (fingerprint := os.environ.get("OCTARIUM_SELF_SIGNED_FINGERPRINT")):
+        provenance["self_signed_fingerprint"] = fingerprint
     if native == "darwin-arm64" and (nightly := os.environ.get("OCTARIUM_OTA_NIGHTLY_BUILD")):
         provenance["nightly_build"] = int(nightly)
     collect_notices(stage, native)

@@ -141,7 +141,7 @@ def predecessor_artifact(manifest):
 
 def is_internal_build(manifest):
     _, name = predecessor_artifact(manifest)
-    return re.fullmatch(r"Octarium-[A-Za-z0-9.+-]+-macos-arm64-appkit-unsigned\.dmg", name) is not None
+    return re.fullmatch(r"Octarium-[A-Za-z0-9.+-]+-macos-arm64-appkit-(unsigned|self-signed)\.dmg", name) is not None
 
 
 def select():

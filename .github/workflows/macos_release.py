@@ -106,6 +106,32 @@ def credential_dir():
     return path
 
 
+def self_signed_credentials():
+    fingerprint = required("OCTARIUM_SELF_SIGNED_FINGERPRINT")
+    if not re.fullmatch(r"[A-F0-9]{40}", fingerprint):
+        raise RuntimeError("Invalid private Nightly signing certificate fingerprint")
+    path = credential_dir()
+    path.mkdir(mode=0o700)
+    os.umask(0o077)
+    keychain = str(path / "signing.keychain-db")
+    password = secrets.token_urlsafe(48)
+    bundle = path / "certificate.p12"
+    bundle.write_bytes(base64.b64decode(required("OCTARIUM_SELF_SIGNED_P12_BASE64"), validate=True))
+    run("security", "create-keychain", "-p", password, keychain)
+    run("security", "set-keychain-settings", "-lut", "7200", keychain)
+    run("security", "unlock-keychain", "-p", password, keychain)
+    run("security", "import", str(bundle), "-k", keychain,
+        "-P", required("OCTARIUM_SELF_SIGNED_PASSWORD"), "-T", "/usr/bin/codesign")
+    run("security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:",
+        "-s", "-k", password, keychain)
+    bundle.unlink()
+    identities = run("security", "find-identity", "-p", "codesigning", keychain)
+    if fingerprint not in re.findall(r'\b([0-9A-F]{40}) "', identities):
+        raise RuntimeError("Nightly keychain does not contain the expected signing identity")
+    with open(required("GITHUB_ENV"), "a") as output:
+        output.write(f"OCTARIUM_SELF_SIGNED_KEYCHAIN={keychain}\n")
+
+
 def credentials():
     names = (
         "OCTARIUM_CERTIFICATE_P12_BASE64",
@@ -275,6 +301,7 @@ if __name__ == "__main__":
         {
             "source": source,
             "credentials": credentials,
+            "self-signed-credentials": self_signed_credentials,
             "cleanup": cleanup,
             "candidate": candidate,
         }[sys.argv[1]]()

@@ -28,12 +28,13 @@ def collect(output, version, identity, commit):
     mac_provenance = json.loads((mac / "build-provenance.json").read_text())
     manual = os.environ.get("RELEASE_MANUAL_NIGHTLY") == "true"
     if manual:
-        image = f"Octarium-{version}-macos-arm64-appkit-unsigned.dmg"
+        image = f"Octarium-{version}-macos-arm64-appkit-self-signed.dmg"
         require(mac_provenance["source_commit"] == commit and not mac_provenance["source_dirty"]
                 and mac_provenance["target"] == "darwin-arm64"
                 and mac_provenance["client_host"] == "appkit"
                 and mac_provenance.get("mode") is None
                 and mac_provenance.get("nightly_identity") == identity
+                and mac_provenance.get("self_signed_fingerprint") == os.environ["OCTARIUM_SELF_SIGNED_FINGERPRINT"]
                 and set(mac.glob("*.dmg")) == {mac / image}, "Manual Nightly provenance mismatch")
         require(os.environ.get("OCTARIUM_BUNDLE_ID") == "dev.octarium.ui", "Unexpected internal bundle ID")
         mac_provenance["bundle_id"] = os.environ["OCTARIUM_BUNDLE_ID"]
@@ -152,7 +153,7 @@ def publish():
         flags = ["--prerelease"] if nightly else []
         notes = f"Octarium {channel} for macOS and Linux. Source: `{commit}`."
         if manual:
-            notes += "\n\nThe macOS AppKit DMG uses ad-hoc signing and requires manual installation."
+            notes += "\n\nThe macOS AppKit DMG uses the TexasOct self-signed certificate and requires manual installation."
         gh("release", "create", tag, *files, "--repo", REPO, "--verify-tag", "--draft",
            "--latest=false", *flags, "--title", f"Octarium {identity}", "--notes", notes)
         verify_draft(tag, files)

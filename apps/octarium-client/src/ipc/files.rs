@@ -28,7 +28,7 @@ mod tests;
 pub struct RemoteFiles {
     client: Arc<RemoteClient>,
     workspace: WorkspaceKey,
-    create_target: FileCreateTarget<RemoteClient>,
+    create_target: FileCreateTarget,
     directory_patches: bool,
 }
 impl RemoteFiles {
@@ -38,7 +38,11 @@ impl RemoteFiles {
         bootstrap: &octarium_wire::catalog::WireBootstrap,
     ) -> Self {
         Self {
-            create_target: FileCreateTarget::new(client.clone(), workspace.clone(), bootstrap),
+            create_target: FileCreateTarget::new(
+                client.requests.clone(),
+                workspace.clone(),
+                bootstrap,
+            ),
             client,
             workspace,
             directory_patches: [

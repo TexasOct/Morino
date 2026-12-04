@@ -210,7 +210,7 @@ impl Coordinator {
                 .map_err(remote_error)?;
             let prepared = captured
                 .prepare(FileOperationId::generate()?, name)
-                .map_err(remote_error)?;
+                .map_err(|error| remote_error(error.into()))?;
             // Retain the whole acquired owner, not just its RemoteFiles clone.
             Ok((prepared, Some(workspace)))
         })
@@ -775,7 +775,7 @@ impl Job {
             check_deadline(deadline)?;
             let prepared = captured
                 .prepare_kind(intent.key.operation, intent.name, intent.kind)
-                .map_err(remote_error)?;
+                .map_err(|error| remote_error(error.into()))?;
             let execution = Ticket::pending();
             let completion = Completion(execution.clone());
             {

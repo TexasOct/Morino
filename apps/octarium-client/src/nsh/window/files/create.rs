@@ -10,26 +10,16 @@ use octarium_ui_files::{
 use super::super::*;
 use crate::runtime::files::create::{Capture, RootTicket};
 
-impl Preparation for RootTicket {
-    fn progress(&self) -> Result<Option<PreparationSnapshot>, BackendError> {
-        RootTicket::progress(self).map(|progress| {
-            progress.map(|p| PreparationSnapshot {
-                phase: p.phase,
-                has_authority: p.authority.is_some(),
-                ready_until: p.ready_until,
-                error: p.error,
-                execution: p.execution.map(|t| t.progress()),
-            })
+fn preparation_snapshot(ticket: &RootTicket) -> Result<Option<PreparationSnapshot>, BackendError> {
+    ticket.progress().map(|progress| {
+        progress.map(|p| PreparationSnapshot {
+            phase: p.phase,
+            has_authority: p.authority.is_some(),
+            ready_until: p.ready_until,
+            error: p.error,
+            execution: p.execution.map(|t| t.progress()),
         })
-    }
-
-    fn confirm(&self, name: String, kind: FileCreateKind) -> Result<(), BackendError> {
-        self.confirm_kind(name, kind)
-    }
-
-    fn withdraw(&self) {
-        RootTicket::withdraw(self);
-    }
+    })
 }
 
 impl ViewState {
@@ -122,7 +112,14 @@ impl ViewState {
             || {
                 let ticket = connection.prepare_file_directory(capture, parent)?;
                 self.dismiss_file_mutation();
-                Ok(Rc::new(ticket))
+                Ok(Preparation::bind(
+                    Rc::new(ticket),
+                    preparation_snapshot,
+                    RootTicket::confirm_kind,
+                    |ticket| {
+                        ticket.withdraw();
+                    },
+                ))
             },
         )
     }

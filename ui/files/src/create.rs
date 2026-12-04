@@ -37,11 +37,41 @@ pub struct PreparationSnapshot {
     pub execution: Option<Progress>,
 }
 
-/// Nonblocking handle to one preparation. Confirmation cannot replace its target.
-pub trait Preparation {
-    fn progress(&self) -> Result<Option<PreparationSnapshot>, BackendError>;
-    fn confirm(&self, name: String, kind: FileCreateKind) -> Result<(), BackendError>;
-    fn withdraw(&self);
+/// Nonblocking handle to one preparation. Every callback addresses the same
+/// captured ticket, so confirmation cannot replace its target.
+pub struct Preparation {
+    progress: Box<dyn Fn() -> Result<Option<PreparationSnapshot>, BackendError>>,
+    confirm: Box<dyn Fn(String, FileCreateKind) -> Result<(), BackendError>>,
+    withdraw: Box<dyn Fn()>,
+}
+
+impl Preparation {
+    pub fn bind<T: 'static>(
+        ticket: Rc<T>,
+        progress: fn(&T) -> Result<Option<PreparationSnapshot>, BackendError>,
+        confirm: fn(&T, String, FileCreateKind) -> Result<(), BackendError>,
+        withdraw: fn(&T),
+    ) -> Rc<Self> {
+        let progress_ticket = ticket.clone();
+        let confirm_ticket = ticket.clone();
+        Rc::new(Self {
+            progress: Box::new(move || progress(&progress_ticket)),
+            confirm: Box::new(move |name, kind| confirm(&confirm_ticket, name, kind)),
+            withdraw: Box::new(move || withdraw(&ticket)),
+        })
+    }
+
+    fn progress(&self) -> Result<Option<PreparationSnapshot>, BackendError> {
+        (self.progress)()
+    }
+
+    fn confirm(&self, name: String, kind: FileCreateKind) -> Result<(), BackendError> {
+        (self.confirm)(name, kind)
+    }
+
+    fn withdraw(&self) {
+        (self.withdraw)();
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Default)]
@@ -57,11 +87,11 @@ struct Fields {
     form: CreateFields,
     report: Signal<Report>,
     /// Cleanup must not read signals after their reactive owner is disposed.
-    custody: Rc<std::cell::RefCell<Option<Rc<dyn Preparation>>>>,
+    custody: Rc<std::cell::RefCell<Option<Rc<Preparation>>>>,
 }
 impl Fields {
     fn new() -> Self {
-        let custody = Rc::new(std::cell::RefCell::new(None::<Rc<dyn Preparation>>));
+        let custody = Rc::new(std::cell::RefCell::new(None::<Rc<Preparation>>));
         let cleanup_custody = custody.clone();
         cleanup(move || {
             if let Some(ticket) = cleanup_custody.borrow_mut().take() {
@@ -80,7 +110,7 @@ impl Fields {
         target: CreateTarget,
         parent_key: TreeProjectionKey,
         restore_focus: Rc<dyn Fn()>,
-        ticket: Rc<dyn Preparation>,
+        ticket: Rc<Preparation>,
     ) -> Naming {
         self.form.reset();
         self.report.set(Report::default());
@@ -112,7 +142,7 @@ pub struct Naming {
     target: CreateTarget,
     parent_key: TreeProjectionKey,
     restore_focus: Rc<dyn Fn()>,
-    ticket: Rc<dyn Preparation>,
+    ticket: Rc<Preparation>,
     pub value: Signal<String>,
     pub composing: Signal<bool>,
     pub visible: Signal<bool>,
@@ -274,7 +304,7 @@ impl CreateController {
         target: CreateTarget,
         parent_key: TreeProjectionKey,
         restore_focus: Rc<dyn Fn()>,
-        prepare: impl FnOnce() -> Result<Rc<dyn Preparation>, BackendError>,
+        prepare: impl FnOnce() -> Result<Rc<Preparation>, BackendError>,
     ) -> Result<(), BackendError> {
         if self.active.with_untracked(Option::is_some) {
             return Err(BackendError::new(

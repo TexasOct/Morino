@@ -14,7 +14,7 @@ struct Ticket {
     sent: RefCell<Vec<(String, FileCreateKind)>>,
 }
 
-impl Preparation for Ticket {
+impl Ticket {
     fn progress(&self) -> Result<Option<PreparationSnapshot>, BackendError> {
         Ok(Some(PreparationSnapshot {
             phase: if self.withdrawn.get() {
@@ -66,7 +66,14 @@ fn start(controller: &CreateController, ticket: Rc<Ticket>) -> Naming {
             target,
             key,
             Rc::new(|| {}),
-            || Ok(ticket),
+            || {
+                Ok(Preparation::bind(
+                    ticket,
+                    Ticket::progress,
+                    Ticket::confirm,
+                    Ticket::withdraw,
+                ))
+            },
         )
         .unwrap();
     let naming = controller.active().get_untracked().unwrap();

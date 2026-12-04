@@ -45,6 +45,41 @@ pub enum RequestError {
     Closed(String),
 }
 
+impl std::fmt::Display for RequestError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Write(WriteError::Transport(error)) => {
+                write!(formatter, "the daemon lane failed: {error}")
+            }
+            Self::Write(WriteError::Protocol(error)) => {
+                write!(formatter, "the daemon frame was refused: {error}")
+            }
+            Self::Write(WriteError::Oversized { limit }) => write!(
+                formatter,
+                "the request is larger than the {limit}-byte chunked-operation limit"
+            ),
+            Self::Operation(error) => {
+                write!(formatter, "the daemon refused the operation: {error}")
+            }
+            Self::Decode(error) => {
+                write!(formatter, "the daemon answer could not be read: {error}")
+            }
+            Self::Timeout => {
+                formatter.write_str("the daemon did not answer before the client deadline")
+            }
+            Self::PendingFull { limit } => write!(
+                formatter,
+                "the client already waits for {limit} daemon answers; finish or drop one first"
+            ),
+            Self::Unsupported(detail)
+            | Self::Closed(detail)
+            | Self::Write(WriteError::Unsupported(detail) | WriteError::Closed(detail)) => {
+                formatter.write_str(detail)
+            }
+        }
+    }
+}
+
 impl From<WriteError> for RequestError {
     fn from(error: WriteError) -> Self {
         Self::Write(error)

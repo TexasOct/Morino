@@ -6,6 +6,7 @@ use std::{
 };
 
 use octarium_api::{BackendError, ErrorCode};
+use octarium_client_ipc::pty::output::{Decoder, OutputEvent};
 use octarium_protocol::{OUTPUT_DATA_BYTES, OUTPUT_WINDOW_BYTES, OutputGrant, OutputMessage};
 use octarium_sync::PoisonExt;
 use octarium_transport::Transport;
@@ -29,7 +30,7 @@ pub(crate) mod fixture;
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 struct Inbox {
-    queue: VecDeque<OutputMessage>,
+    queue: VecDeque<OutputEvent>,
     error: Option<String>,
     wake: Option<Wake>,
     ack: Option<(u64, u64)>,
@@ -79,11 +80,11 @@ impl Shared {
 /// Pack a validated, contiguous byte stream within the receive window. Only
 /// the latest pending metadata snapshot matters. Removing its predecessor
 /// also lets us pack the two byte runs on either side of it again.
-fn enqueue_output(queue: &mut VecDeque<OutputMessage>, message: OutputMessage) {
-    if matches!(message, OutputMessage::Metadata(_))
+fn enqueue_output(queue: &mut VecDeque<OutputEvent>, message: OutputEvent) {
+    if matches!(message, OutputEvent::Metadata(_))
         && let Some(index) = queue
             .iter()
-            .position(|event| matches!(event, OutputMessage::Metadata(_)))
+            .position(|event| matches!(event, OutputEvent::Metadata(_)))
     {
         queue.remove(index);
         let suffix = queue.split_off(index);
@@ -92,12 +93,12 @@ fn enqueue_output(queue: &mut VecDeque<OutputMessage>, message: OutputMessage) {
         }
     }
     if let (
-        Some(OutputMessage::Data {
+        Some(OutputEvent::Data {
             generation: previous,
             offset: start,
             bytes: pending,
         }),
-        OutputMessage::Data {
+        OutputEvent::Data {
             generation,
             offset,
             bytes,
@@ -109,7 +110,7 @@ fn enqueue_output(queue: &mut VecDeque<OutputMessage>, message: OutputMessage) {
         let take = (OUTPUT_DATA_BYTES - pending.len()).min(bytes.len());
         pending.extend_from_slice(&bytes[..take]);
         if take < bytes.len() {
-            queue.push_back(OutputMessage::Data {
+            queue.push_back(OutputEvent::Data {
                 generation: *generation,
                 offset: *offset + take as u64,
                 bytes: bytes[take..].to_vec(),
@@ -178,28 +179,8 @@ impl OutputStream {
         let ready = reader
             .receive_timeout(Duration::from_secs(5))
             .map_err(|_| BackendError::new(ErrorCode::Closed, "PTY output Ready timed out"))?;
-        let message = OutputMessage::decode(&ready)
-            .map_err(|_| BackendError::new(ErrorCode::InvalidInput, "invalid PTY output Ready"))?;
-        let OutputMessage::Ready {
-            generation,
-            cursor,
-            window,
-            ..
-        } = &message
-        else {
-            return Err(BackendError::new(
-                ErrorCode::Closed,
-                "PTY output attach refused",
-            ));
-        };
-        if *generation != 1 || *window != OUTPUT_WINDOW_BYTES {
-            return Err(BackendError::new(
-                ErrorCode::Unsupported,
-                "unsupported PTY output window",
-            ));
-        }
-        let mut next = *cursor;
-        let mut generation = *generation;
+        let (mut decoder, message) = Decoder::ready(&ready)?;
+        let next = decoder.cursor();
         let shared = Arc::new(Shared {
             inbox: Mutex::new(Inbox {
                 queue: VecDeque::from([message]),
@@ -238,11 +219,10 @@ impl OutputStream {
         let receive = shared.clone();
         crate::async_runtime::io_runtime().spawn(async move {
             let result: Result<(), String> = async {
-                let mut ended = false;
                 loop {
                     let bytes = match reader.receive().await {
                         Ok(bytes) => bytes,
-                        Err(octarium_transport::TransportError::Closed) if ended => {
+                        Err(octarium_transport::TransportError::Closed) if decoder.ended() => {
                             // End seals the byte stream. Preserve queued tail and
                             // End on a clean EOF; control/scope revocation still
                             // clears them immediately through Shared::revoke.
@@ -260,54 +240,20 @@ impl OutputStream {
                         }
                         Err(_) => return Err("PTY output disconnected".into()),
                     };
-                    let message =
-                        OutputMessage::decode(&bytes).map_err(|_| "invalid PTY output frame")?;
-                    if let OutputMessage::InputResult { sequence, result } = message {
+                    let message = decoder.decode(&bytes)?;
+                    if let OutputEvent::InputResult { sequence, result } = message {
                         receive.input.settle(sequence, result)?;
                         continue;
-                    }
-                    match &message {
-                        OutputMessage::Data {
-                            generation: g,
-                            offset,
-                            bytes,
-                        } if !ended && *g == generation && *offset == next => {
-                            next += bytes.len() as u64
-                        }
-                        OutputMessage::Gap {
-                            generation: g,
-                            from,
-                            next: start,
-                            ..
-                        } if !ended && *g == generation + 1 && *from == next && *start >= next => {
-                            generation = *g;
-                            next = *start;
-                        }
-                        OutputMessage::Metadata(bytes) => {
-                            let metadata: WirePtyOutputMetadata = serde_json::from_slice(bytes)
-                                .map_err(|_| "invalid PTY output metadata")?;
-                            if !schema_is_supported(metadata.schema) {
-                                return Err("PTY output metadata schema mismatch".into());
-                            }
-                        }
-                        OutputMessage::End {
-                            generation: g,
-                            next: end,
-                        } if !ended && *g == generation && *end == next => ended = true,
-                        OutputMessage::Error(code) => {
-                            return Err(format!("PTY output refused: {code:?}"));
-                        }
-                        _ => return Err("PTY output cursor or message order violation".into()),
                     }
                     let wake = {
                         let mut inbox = receive.inbox.lock_or_recover();
                         if inbox.stopping {
                             return Ok(());
                         }
-                        if matches!(message, OutputMessage::End { .. }) {
+                        if matches!(message, OutputEvent::End) {
                             inbox.received_end = true;
                         }
-                        if let OutputMessage::Data { bytes, .. } = &message {
+                        if let OutputEvent::Data { bytes, .. } = &message {
                             if inbox.outstanding + bytes.len() > OUTPUT_WINDOW_BYTES as usize {
                                 return Err("PTY output receive window exceeded".into());
                             }
@@ -315,20 +261,18 @@ impl OutputStream {
                         }
                         // A gap deliberately discards old-generation queued bytes.
                         // A parser-owned batch is released when the gap is pulled.
-                        if let OutputMessage::Gap { .. } = &message {
+                        if let OutputEvent::Gap { generation, .. } = &message {
                             // Retain the latest semantic metadata even when the
                             // byte history is explicitly skipped.
-                            let metadata = inbox
-                                .queue
-                                .iter()
-                                .rev()
-                                .find(|event| matches!(event, OutputMessage::Metadata(_)))
-                                .cloned();
+                            let metadata = inbox.queue.iter().rev().find_map(|event| match event {
+                                OutputEvent::Metadata(metadata) => Some(metadata.clone()),
+                                _ => None,
+                            });
                             inbox.queue.clear();
                             if let Some(metadata) = metadata {
-                                inbox.queue.push_back(metadata);
+                                inbox.queue.push_back(OutputEvent::Metadata(metadata));
                             }
-                            inbox.received_generation = generation;
+                            inbox.received_generation = *generation;
                             inbox.outstanding = 0;
                         }
                         // Pending bytes stay charged until the parser acknowledges
@@ -428,7 +372,7 @@ impl OutputStream {
             agent: None,
         };
         match message {
-            OutputMessage::Ready {
+            OutputEvent::Ready {
                 generation,
                 first,
                 cursor,
@@ -441,7 +385,7 @@ impl OutputStream {
                 output.next = cursor;
                 output.replay_prelude = prelude;
             }
-            OutputMessage::Gap {
+            OutputEvent::Gap {
                 generation,
                 next,
                 prelude,
@@ -454,21 +398,19 @@ impl OutputStream {
                 output.gap = true;
                 output.replay_prelude = prelude;
             }
-            OutputMessage::Data { offset, bytes, .. } => {
+            OutputEvent::Data { offset, bytes, .. } => {
                 output.next = offset + bytes.len() as u64;
                 output.bytes = bytes;
             }
-            OutputMessage::Metadata(bytes) => {
-                inbox.metadata = serde_json::from_slice(&bytes).map_err(|_| {
-                    BackendError::new(ErrorCode::InvalidInput, "invalid PTY metadata")
-                })?;
+            OutputEvent::Metadata(metadata) => {
+                inbox.metadata = metadata;
                 if octarium_ui_terminal::perf::trace() {
                     // Presence only: which half of the pipeline has the agent.
                     eprintln!("pty-metadata agent={}", inbox.metadata.agent.is_some());
                 }
             }
-            OutputMessage::End { .. } => inbox.ended = true,
-            _ => {
+            OutputEvent::End => inbox.ended = true,
+            OutputEvent::InputResult { .. } => {
                 return Err(BackendError::new(
                     ErrorCode::InvalidInput,
                     "unexpected PTY output event",

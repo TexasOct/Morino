@@ -28,7 +28,7 @@ impl OutputFixture {
         }
         let shared = Arc::new(Shared {
             inbox: Mutex::new(Inbox {
-                queue: VecDeque::from([OutputMessage::Data {
+                queue: VecDeque::from([OutputEvent::Data {
                     generation: 1,
                     offset: 0,
                     bytes: vec![1],

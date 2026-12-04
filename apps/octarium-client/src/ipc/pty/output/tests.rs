@@ -632,7 +632,7 @@ fn fragmented_output_and_metadata_stay_bounded_without_skipping_bytes() {
         let count = (end - offset).min(509) as usize;
         enqueue_output(
             &mut queue,
-            OutputMessage::Data {
+            OutputEvent::Data {
                 generation: 1,
                 offset,
                 bytes: vec![(offset % 251) as u8; count],
@@ -640,43 +640,39 @@ fn fragmented_output_and_metadata_stay_bounded_without_skipping_bytes() {
         );
         enqueue_output(
             &mut queue,
-            OutputMessage::Metadata(offset.to_le_bytes().to_vec()),
+            OutputEvent::Metadata(WirePtyOutputMetadata {
+                schema: WIRE_SCHEMA_VERSION,
+                status: WirePtyStatus::Exited {
+                    code: offset as u32,
+                },
+                agent: None,
+            }),
         );
         offset += count as u64;
     }
-    enqueue_output(
-        &mut queue,
-        OutputMessage::End {
-            generation: 1,
-            next: end,
-        },
-    );
+    enqueue_output(&mut queue, OutputEvent::End);
 
     assert_eq!(
         queue.len(),
         OUTPUT_WINDOW_BYTES as usize / OUTPUT_DATA_BYTES + 2
     );
-    assert_eq!(
-        queue.pop_back(),
-        Some(OutputMessage::End {
-            generation: 1,
-            next: end
-        })
-    );
+    assert!(matches!(queue.pop_back(), Some(OutputEvent::End)));
     let last_offset = (end - 1) / 509 * 509;
-    assert_eq!(
+    assert!(matches!(
         queue.pop_back(),
-        Some(OutputMessage::Metadata(last_offset.to_le_bytes().to_vec()))
-    );
+        Some(OutputEvent::Metadata(WirePtyOutputMetadata {
+            status: WirePtyStatus::Exited { code }, ..
+        })) if u64::from(code) == last_offset
+    ));
     let mut cursor = 0;
     for message in queue {
-        let OutputMessage::Data {
+        let OutputEvent::Data {
             generation: 1,
             offset,
             bytes,
         } = message
         else {
-            panic!("unexpected output event: {message:?}");
+            panic!("expected a queued PTY data event");
         };
         assert_eq!(offset, cursor);
         for byte in bytes {

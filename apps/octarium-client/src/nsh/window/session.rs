@@ -378,16 +378,18 @@ impl ViewState {
     /// Open the awaited created session once it is listed; drop the wait
     /// when the request settled without one (the worker reported the error).
     pub(super) fn follow_created_session(&self, next: &Model) {
+        use octarium_ui_sessions::first_prompt::{CreationFollow, creation_follow};
+
         let Some(submission) = self.session_awaiting.get_untracked() else {
             return;
         };
-        let created = next
-            .created
-            .as_ref()
-            .filter(|(created, _)| *created == submission)
-            .map(|(_, key)| key.clone());
-        match created {
-            Some(key) if let Some(row) = next.sessions.iter().find(|row| row.key == key) => {
+        match creation_follow(
+            submission,
+            next.created.as_ref(),
+            next.creation_settled,
+            &next.sessions,
+        ) {
+            CreationFollow::Ready(row) => {
                 if self.navigation_blocked() {
                     return;
                 }
@@ -396,16 +398,12 @@ impl ViewState {
                     return;
                 }
                 self.session_awaiting.set(None);
-                if self.admit_session(key.clone()) {
-                    self.first_send_followed(submission, key, row.incarnation);
+                if self.admit_session(row.key.clone()) {
+                    self.first_send_followed(submission, row.key.clone(), row.incarnation);
                 }
             }
-            // Created, but the observation has not listed it yet.
-            Some(_) => {}
-            // Settled without this session: the worker reported why.
-            None if next.creation_settled >= submission => self.session_awaiting.set(None),
-            // Not yet admitted, or still open.
-            None => {}
+            CreationFollow::Settled => self.session_awaiting.set(None),
+            CreationFollow::Waiting => {}
         }
     }
 }

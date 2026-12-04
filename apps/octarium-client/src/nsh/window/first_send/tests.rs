@@ -1,4 +1,5 @@
 use nsh_core::element::reactive::Runtime;
+use octarium_api::ServiceId;
 use octarium_domain::{
     TimelineItem,
     session::message::{ContentBlock, MessageRole, NormalizedMessage},

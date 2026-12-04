@@ -2,16 +2,17 @@
 //! custody of the original operation independently of what the window shows.
 use std::{sync::Arc, time::Instant};
 
-use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_api::WorkspaceKey;
 use octarium_sync::PoisonExt;
-use octarium_ui_sessions::first_prompt::FirstPromptReading;
+#[cfg(test)]
+use octarium_ui_sessions::first_prompt::READING_GRACE;
+use octarium_ui_sessions::first_prompt::{
+    FirstPromptReading, LeafSelection, Observation, Scope, Stage, reading_handoff_finished,
+};
 
 use super::*;
 use crate::runtime::session::FirstPromptReceipt;
 
-// Delivery can precede the listed tab or its transcript indefinitely (for
-// example if an observation is lost). Give way to ordinary navigation then.
-const READING_GRACE: Duration = Duration::from_secs(3);
 pub(in crate::nsh) const FIRST_SEND_DOCK_TIME: Duration = Duration::from_millis(240);
 
 #[derive(Clone)]
@@ -23,65 +24,20 @@ pub(super) struct Handoff {
     delivered_at: Option<Instant>,
 }
 
-#[derive(Clone)]
-enum Stage {
-    Registering,
-    Opening {
-        request: u64,
-        workspace: WorkspaceKey,
-    },
-    Creating {
-        scope: Scope,
-        source: LeafSelection,
-        submission: u64,
-    },
-    Reading {
-        scope: Scope,
-        leaf: LeafId,
-        reading: FirstPromptReading,
-    },
-    Abandoned,
-}
-
-/// Compare the actual selection, not a revision updated by a deferred
-/// effect after the workspace switch that started this send.
-#[derive(Clone)]
-struct LeafSelection {
-    leaf: LeafId,
-    primary_surface: bool,
-    selected: Option<SessionKey>,
-}
-
-impl LeafSelection {
-    fn capture(owner: &ViewState) -> Self {
-        Self {
-            leaf: owner.leaf_id(),
-            primary_surface: owner.primary_surface.get_untracked(),
-            selected: owner.selected.get_untracked(),
-        }
-    }
-
-    fn matches(&self, state: &ViewState) -> bool {
-        let active = state.active();
-        active.leaf_id() == self.leaf
-            && active.primary_surface.get_untracked() == self.primary_surface
-            && active.selected.get_untracked() == self.selected
+fn leaf_selection(owner: &ViewState) -> LeafSelection {
+    LeafSelection {
+        leaf: owner.leaf_id(),
+        primary_surface: owner.primary_surface.get_untracked(),
+        selected: owner.selected.get_untracked(),
     }
 }
 
-#[derive(Clone)]
-struct Scope {
-    request: u64,
-    service: ServiceId,
-    workspace: WorkspaceKey,
-}
-
-impl Scope {
-    fn matches(&self, model: &Model) -> bool {
-        model.request == self.request
-            && model.selected.as_ref() == Some(&self.workspace)
-            && model.service.as_ref() == Some(&self.service)
-            && model.status == Status::Observing
+fn observation(model: &Model) -> Observation<'_> {
+    Observation {
+        request: model.request,
+        workspace: model.selected.as_ref(),
+        service: model.service.as_ref(),
+        observing: model.status == Status::Observing,
     }
 }
 
@@ -195,7 +151,7 @@ impl ViewState {
         }) else {
             return;
         };
-        let source = LeafSelection::capture(self);
+        let source = leaf_selection(self);
         self.first_send.update(|send| {
             if let Some(send) = send.as_mut() {
                 send.stage = Stage::Creating {
@@ -208,17 +164,16 @@ impl ViewState {
     }
 
     pub(super) fn first_send_can_follow(&self, submission: u64, model: &Model) -> bool {
-        self.first_send
-            .with_untracked(|send| match send.as_ref().map(|send| &send.stage) {
-                Some(Stage::Creating {
-                    scope,
-                    source,
-                    submission: expected,
-                }) if *expected == submission && source.leaf == self.leaf_id() => {
-                    scope.matches(model) && source.matches(self)
-                }
-                _ => true,
+        self.first_send.with_untracked(|send| {
+            send.as_ref().is_none_or(|send| {
+                send.stage.allows_follow(
+                    submission,
+                    self.leaf_id(),
+                    observation(model),
+                    &leaf_selection(&self.active()),
+                )
             })
+        })
     }
 
     pub(super) fn first_send_followed(
@@ -251,14 +206,10 @@ impl ViewState {
 
     /// Do not let default dock selection race the correlated creation receipt.
     pub(super) fn first_send_waiting_for_session(&self, model: &Model) -> bool {
-        self.first_send
-            .with_untracked(|send| match send.as_ref().map(|send| &send.stage) {
-                Some(Stage::Opening { request, workspace }) => {
-                    model.request == *request && model.selected.as_ref() == Some(workspace)
-                }
-                Some(Stage::Creating { scope, .. }) => scope.matches(model),
-                _ => false,
-            })
+        self.first_send.with_untracked(|send| {
+            send.as_ref()
+                .is_some_and(|send| send.stage.waits_for_creation(observation(model)))
+        })
     }
 
     /// Drop only automatic presentation/navigation, not an admitted command.
@@ -288,7 +239,7 @@ impl ViewState {
             self.first_send
                 .with(|send| match send.as_ref().map(|send| &send.stage) {
                     Some(Stage::Creating { scope, .. } | Stage::Reading { scope, .. }) => {
-                        scope.matches(model)
+                        scope.matches(observation(model))
                     }
                     _ => false,
                 })
@@ -319,7 +270,7 @@ impl ViewState {
         let Stage::Reading { scope, reading, .. } = send.stage else {
             return None;
         };
-        (scope.matches(model) && reading.observed(&model.sessions).is_some())
+        (scope.matches(observation(model)) && reading.observed(&model.sessions).is_some())
             .then_some(reading.session)
     }
 
@@ -341,25 +292,13 @@ impl ViewState {
             }
             return;
         }
-        let valid = self.model.with_untracked(|model| match &send.stage {
-            Stage::Registering => self.page.get_untracked() == Page::LocalDraft,
-            Stage::Opening { request, workspace } => {
-                model.request == *request && model.selected.as_ref() == Some(workspace)
-            }
-            Stage::Creating { scope, source, .. } => scope.matches(model) && source.matches(self),
-            Stage::Reading {
-                scope,
-                leaf,
-                reading,
-            } => {
-                let owner = self.active();
-                scope.matches(model)
-                    && owner.leaf_id() == *leaf
-                    && owner.primary_surface.get_untracked()
-                    && owner.selected.get_untracked().as_ref() == Some(&reading.session)
-                    && reading.observed(&model.sessions).is_some()
-            }
-            Stage::Abandoned => true,
+        let valid = self.model.with_untracked(|model| {
+            send.stage.remains_current(
+                observation(model),
+                self.page.get_untracked() == Page::LocalDraft,
+                &leaf_selection(&self.active()),
+                &model.sessions,
+            )
         });
         if !valid {
             self.abandon_first_send();
@@ -389,11 +328,7 @@ impl ViewState {
         } else {
             false
         };
-        if (ready && progress == 1.0)
-            || send
-                .delivered_at
-                .is_some_and(|at| now.saturating_duration_since(at) >= READING_GRACE)
-        {
+        if reading_handoff_finished(ready, progress == 1.0, send.delivered_at, now) {
             if !ready {
                 self.abandon_first_send();
             }

@@ -12,6 +12,11 @@ pub(crate) mod controller;
 #[cfg(test)]
 mod tests;
 
+use octarium_client_workspace::{
+    Acquisition, ObservationError, SourceError,
+    prewarm::Claim,
+    selection::{Opening, SelectionRequest, retain_readings, validate_snapshot},
+};
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
 
@@ -391,9 +396,13 @@ impl Worker {
         // its rows until the new observation supplies a snapshot is what makes
         // a link failure non-destructive; a different workspace still replaces
         // the scope immediately.
-        let retain = self.model.selected.as_ref() == Some(&key)
-            && (self.model.service.is_none() || !self.model.connected)
-            && !self.snapshots.is_empty();
+        let retain = retain_readings(
+            self.model.selected.as_ref(),
+            &key,
+            self.model.service.is_some(),
+            self.model.connected,
+            !self.snapshots.is_empty(),
+        );
         if retain && self.retained_service.is_none() {
             self.retained_service = self.model.service.clone();
         }
@@ -502,12 +511,16 @@ impl Worker {
                 });
         }
         let started = Instant::now();
-        if expected.is_none() {
-            match self
-                .prewarm
-                .claim(&key, &expected_daemon, request, hints.clone())
-            {
-                prewarm::Claim::Ready(observation) => {
+        let foreground = SelectionRequest {
+            request,
+            key,
+            hints,
+        };
+        let foreground = if expected.is_none() {
+            match self.prewarm.claim(foreground, &expected_daemon, |ready| {
+                ready.observation.workspace.invalidation().is_none()
+            }) {
+                Claim::Ready(foreground, ready) => {
                     crate::logging::workspace_selection(
                         request,
                         "prewarmed_lane",
@@ -515,48 +528,45 @@ impl Worker {
                         started.elapsed(),
                     );
                     return self.finish_workspace_observation(
-                        request,
-                        key,
+                        foreground,
                         expected_daemon,
-                        hints,
-                        *observation,
+                        ready.observation,
                     );
                 }
-                prewarm::Claim::Pending => return Ok(()),
-                prewarm::Claim::Miss => {}
+                Claim::Pending => return Ok(()),
+                Claim::Miss(foreground) => foreground,
             }
-        }
-        // A provisioned selection must validate its parent against the registry,
-        // not against a retained lane’s checkout directory.
-        let open = match selection.from_daemon(expected_daemon, expected.is_some())? {
-            octarium_client_workspace::Acquisition::Retained(binding) => {
+        } else {
+            foreground
+        };
+        // A provisioned selection validates its parent against the registry.
+        match selection.from_daemon(expected_daemon, expected.is_some())? {
+            Acquisition::Retained(binding) => {
                 crate::logging::workspace_selection(
                     request,
                     "retained_lane",
                     "ready",
                     started.elapsed(),
                 );
-                return self.finish_workspace_acquired(request, key, hints, binding);
+                self.finish_workspace_acquired(foreground, binding)
             }
-            octarium_client_workspace::Acquisition::Fresh(open) => open,
-        };
-
-        self.spawn_workspace_acquisition(request, key, open, hints, control, expected);
-        Ok(())
+            Acquisition::Fresh(open) => {
+                self.spawn_workspace_acquisition(foreground, open, control, expected);
+                Ok(())
+            }
+        }
     }
 
     fn spawn_workspace_acquisition(
         &mut self,
-        request: u64,
-        key: WorkspaceKey,
+        selection: SelectionRequest,
         open: octarium_client_workspace::WorkspaceOpen,
-        hints: Vec<SessionKey>,
         control: ClientControl,
         expected: Option<ProvisionedWorkspace>,
     ) {
         let started = Instant::now();
         let acq_outcomes = self.task_outcomes.clone();
-        let acq_key = key.clone();
+        let request = selection.request;
         self.tasks
             .spawn(tasks::TaskGroup::Select(request), async move {
                 let result = open
@@ -577,9 +587,7 @@ impl Worker {
                 acq_outcomes
                     .lock_or_recover()
                     .push_back(TaskOutcome::WorkspaceAcquired {
-                        request,
-                        key: acq_key,
-                        hints,
+                        selection,
                         started,
                         result,
                     });
@@ -588,23 +596,18 @@ impl Worker {
 
     fn retry_workspace_acquisition(
         &mut self,
-        request: u64,
-        key: WorkspaceKey,
+        selection: SelectionRequest,
         daemon: ServiceId,
-        hints: Vec<SessionKey>,
     ) -> Result<(), Failure> {
         let control = self
             .daemons
-            .control_for_backend(&self.backend, &key.backend)?
+            .control_for_backend(&self.backend, &selection.key.backend)?
             .clone();
-        let octarium_client_workspace::Acquisition::Fresh(open) = self
+        let open = self
             .workspace_lanes
-            .select(key.clone())
-            .from_daemon(daemon, true)?
-        else {
-            unreachable!("forced fresh selection never retains a lane");
-        };
-        self.spawn_workspace_acquisition(request, key, open, hints, control, None);
+            .select(selection.key.clone())
+            .fresh_from(daemon);
+        self.spawn_workspace_acquisition(selection, open, control, None);
         Ok(())
     }
 
@@ -625,23 +628,16 @@ impl Worker {
                     changed |= self.finish_workspace_prewarm(key, ticket, daemon, result);
                 }
                 TaskOutcome::WorkspaceAcquired {
-                    request,
-                    key,
-                    hints,
+                    selection,
                     started,
                     result,
                 } => {
-                    if self.model.request != request
-                        || self.request.load(Ordering::Acquire) != request
+                    if !opening(&self.model, &self.request).accepts(&selection) {
+                        continue;
+                    }
+                    match result
+                        .and_then(|remote| self.finish_workspace_acquired(selection, remote))
                     {
-                        continue;
-                    }
-                    if self.model.status != Status::OpeningWorkspace {
-                        continue;
-                    }
-                    match result.and_then(|remote| {
-                        self.finish_workspace_acquired(request, key, hints, remote)
-                    }) {
                         Ok(()) => changed = true,
                         Err(error) => {
                             self.report_failure("select", error, started.elapsed());
@@ -743,50 +739,37 @@ impl Worker {
 
     fn finish_workspace_acquired(
         &mut self,
-        request: u64,
-        key: WorkspaceKey,
-        hints: Vec<SessionKey>,
+        selection: SelectionRequest,
         binding: Binding<RemoteWorkspace>,
     ) -> Result<(), Failure> {
-        let (remote, expected_daemon) = binding.validate().map_err(|error| match error {
-            octarium_client_workspace::SourceError::Lease(error) => Failure::from(error),
-            octarium_client_workspace::SourceError::Changed => Failure::new(
-                crate::logging::FailureCause::Link(
-                    crate::InvalidationReason::StaleEpoch,
-                    Some(octarium_api::ErrorCode::StaleService),
-                ),
-                "Daemon service changed. Reconnect explicitly.",
-            ),
-        })?;
+        let (remote, expected_daemon) = binding.validate().map_err(source_failure)?;
         let observation = Observation::subscribe(remote)?;
-        self.finish_workspace_observation(request, key, expected_daemon, hints, observation)
+        self.finish_workspace_observation(selection, expected_daemon, observation)
     }
 
     fn finish_workspace_observation(
         &mut self,
-        request: u64,
-        key: WorkspaceKey,
+        selection: SelectionRequest,
         expected_daemon: ServiceId,
-        hints: Vec<SessionKey>,
         mut observation: Observation,
     ) -> Result<(), Failure> {
-        let workspace_lane_daemon = observation.workspace.daemon_service_id()?;
-        if workspace_lane_daemon != expected_daemon || observation.workspace.key() != &key {
-            return Err(Failure::new(
-                crate::logging::FailureCause::Link(
-                    crate::InvalidationReason::StaleEpoch,
-                    Some(octarium_api::ErrorCode::StaleService),
-                ),
-                "Daemon service changed. Reconnect explicitly.",
-            ));
-        }
-        if let Some(snapshot) = observation.snapshot() {
-            validate_snapshot(snapshot, &observation.service, &key)?;
-        }
-        // The acquired workspace owns a distinct service epoch. Its full
-        // identity is validated against its own snapshot, not the daemon's
-        // control-lane bootstrap identity.
-        self.workspace_lanes.remember(&observation.workspace);
+        let SelectionRequest {
+            request,
+            key,
+            hints,
+        } = selection;
+        self.workspace_lanes
+            .accept_observation(
+                &observation.workspace,
+                &key,
+                &expected_daemon,
+                &observation.service,
+                observation.snapshot(),
+            )
+            .map_err(|error| match error {
+                ObservationError::Source(error) => source_failure(error),
+                ObservationError::Snapshot(error) => error.into(),
+            })?;
         self.session_closes.register(
             request,
             octarium_ui_sessions::controller::closing::CloseAuthority {
@@ -1074,20 +1057,26 @@ impl Worker {
     }
 }
 
-fn validate_snapshot(
-    snapshot: &BackendSnapshot,
-    service: &ServiceId,
-    key: &WorkspaceKey,
-) -> Result<(), String> {
-    if &snapshot.cursor.service != service
-        || service.epoch == 0
-        || service.backend != key.backend
-        || snapshot
-            .sessions
-            .iter()
-            .any(|session| session.key.workspace != *key)
-    {
-        return Err("Daemon returned a foreign service or workspace snapshot".into());
+fn opening<'a>(model: &'a Snapshot, request: &AtomicU64) -> Opening<'a> {
+    Opening {
+        admitted_request: request.load(Ordering::Acquire),
+        worker_request: model.request,
+        target: model
+            .selected
+            .as_ref()
+            .filter(|_| model.status == Status::OpeningWorkspace),
     }
-    Ok(())
+}
+
+fn source_failure<E: Into<Failure>>(error: SourceError<E>) -> Failure {
+    match error {
+        SourceError::Lease(error) => error.into(),
+        SourceError::Changed => Failure::new(
+            crate::logging::FailureCause::Link(
+                crate::InvalidationReason::StaleEpoch,
+                Some(octarium_api::ErrorCode::StaleService),
+            ),
+            "Daemon service changed. Reconnect explicitly.",
+        ),
+    }
 }

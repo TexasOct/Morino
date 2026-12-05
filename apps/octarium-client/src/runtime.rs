@@ -237,9 +237,7 @@ pub(in crate::runtime) enum TaskOutcome {
         result: Result<Arc<RemoteWorkspace>, Failure>,
     },
     WorkspaceAcquired {
-        request: u64,
-        key: WorkspaceKey,
-        hints: Vec<SessionKey>,
+        selection: octarium_client_workspace::selection::SelectionRequest,
         started: Instant,
         result: Result<Binding<RemoteWorkspace>, Failure>,
     },
@@ -316,7 +314,7 @@ impl ReconnectState {
 }
 
 struct Worker {
-    prewarm: workspace::prewarm::Prewarm,
+    prewarm: octarium_client_workspace::prewarm::Prewarm<workspace::prewarm::Ready>,
     prewarm_window_ready: Arc<AtomicBool>,
     presentation: Arc<std::sync::OnceLock<octarium_client_store::ClientStore>>,
     terminal: Arc<Mutex<Option<TerminalBinding>>>,

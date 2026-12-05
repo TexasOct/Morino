@@ -1,4 +1,4 @@
-//! Client custody of acquired workspace bindings, not foreground selection.
+//! Client custody of workspace selection, observations and acquired leases.
 use std::{
     collections::HashMap,
     future::Future,
@@ -8,6 +8,7 @@ use std::{
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
 
+pub mod prewarm;
 pub mod registry_naming;
 pub mod selection;
 pub mod shared_observation;
@@ -38,6 +39,29 @@ impl<W: WorkspaceLease> WorkspaceOwner<W> {
         leases.retain(|_, lease| lease.strong_count() > 0);
         let retained = leases.get(&key).and_then(Weak::upgrade);
         Selection { key, retained }
+    }
+
+    /// Check the real source and workspace stream before making the lease reusable.
+    pub fn accept_observation(
+        &self,
+        lease: &Arc<W>,
+        key: &WorkspaceKey,
+        daemon: &ServiceId,
+        service: &ServiceId,
+        snapshot: Option<&octarium_api::BackendSnapshot>,
+    ) -> Result<(), ObservationError<W::Error>> {
+        let actual = lease
+            .daemon_service()
+            .map_err(|error| ObservationError::Source(SourceError::Lease(error)))?;
+        if lease.key() != key || &actual != daemon {
+            return Err(ObservationError::Source(SourceError::Changed));
+        }
+        if let Some(snapshot) = snapshot {
+            selection::validate_snapshot(snapshot, service, key)
+                .map_err(ObservationError::Snapshot)?;
+        }
+        self.remember(lease);
+        Ok(())
     }
 
     /// Commit to the weak index only after the caller accepts the acquisition.
@@ -107,6 +131,15 @@ pub fn resolve_root(
     Ok(definition.root().to_path_buf())
 }
 
+impl<W> Selection<W> {
+    pub fn fresh_from(self, daemon: ServiceId) -> WorkspaceOpen {
+        WorkspaceOpen {
+            key: self.key,
+            daemon,
+        }
+    }
+}
+
 impl<W: WorkspaceLease> Selection<W> {
     pub fn from_daemon(self, daemon: ServiceId, fresh: bool) -> Result<Acquisition<W>, W::Error> {
         let source = WorkspaceOpen {
@@ -169,6 +202,11 @@ pub struct Binding<W> {
 pub enum SourceError<E> {
     Lease(E),
     Changed,
+}
+
+pub enum ObservationError<E> {
+    Source(SourceError<E>),
+    Snapshot(String),
 }
 
 impl<W: WorkspaceLease> Binding<W> {

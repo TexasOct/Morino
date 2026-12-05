@@ -29,6 +29,7 @@ fn superseded_workspace_acquisition_releases_without_indexing_or_publishing() {
         ))
     }))
     .unwrap();
+    worker.model.selected = Some(key.clone());
     worker.model.request = 2;
     worker.request.store(2, Ordering::Release);
     worker.model.status = Status::OpeningWorkspace;
@@ -36,9 +37,11 @@ fn superseded_workspace_acquisition_releases_without_indexing_or_publishing() {
         .task_outcomes
         .lock_or_recover()
         .push_back(TaskOutcome::WorkspaceAcquired {
-            request: 1,
-            key: key.clone(),
-            hints: Vec::new(),
+            selection: SelectionRequest {
+                request: 1,
+                key: key.clone(),
+                hints: Vec::new(),
+            },
             started: Instant::now(),
             result: Ok(binding),
         });

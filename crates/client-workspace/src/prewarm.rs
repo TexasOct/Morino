@@ -1,0 +1,188 @@
+//! Owns background workspace opens and their handoff to foreground selection.
+use std::collections::{HashMap, VecDeque};
+
+use octarium_api::{ServiceId, WorkspaceKey};
+
+use crate::selection::{Opening, SelectionRequest};
+
+const CONCURRENT: usize = 2;
+const RETAINED: usize = 4;
+
+pub struct Prewarm<O> {
+    next: u64,
+    attempted: HashMap<WorkspaceKey, ServiceId>,
+    acquiring: HashMap<WorkspaceKey, Acquire>,
+    ready: VecDeque<Ready<O>>,
+}
+
+impl<O> Default for Prewarm<O> {
+    fn default() -> Self {
+        Self {
+            next: 0,
+            attempted: HashMap::new(),
+            acquiring: HashMap::new(),
+            ready: VecDeque::new(),
+        }
+    }
+}
+
+struct Ready<O> {
+    key: WorkspaceKey,
+    daemon: ServiceId,
+    observation: O,
+    settled: bool,
+}
+
+struct Acquire {
+    ticket: u64,
+    selection: Option<SelectionRequest>,
+}
+
+pub enum Claim<O> {
+    Miss(SelectionRequest),
+    Pending,
+    Ready(SelectionRequest, O),
+}
+
+pub enum Completion {
+    Discard,
+    Foreground(SelectionRequest),
+    Background,
+}
+
+impl<O> Prewarm<O> {
+    pub fn admit(
+        &mut self,
+        key: &WorkspaceKey,
+        daemon: &ServiceId,
+        selected: Option<&WorkspaceKey>,
+    ) -> Option<u64> {
+        if selected == Some(key)
+            || self.attempted.contains_key(key)
+            || self.acquiring.len() + self.ready.iter().filter(|ready| !ready.settled).count()
+                >= CONCURRENT
+        {
+            return None;
+        }
+        self.next += 1;
+        self.attempted.insert(key.clone(), daemon.clone());
+        self.acquiring.insert(
+            key.clone(),
+            Acquire {
+                ticket: self.next,
+                selection: None,
+            },
+        );
+        Some(self.next)
+    }
+
+    pub fn claim(
+        &mut self,
+        selection: SelectionRequest,
+        daemon: &ServiceId,
+        live: impl FnOnce(&O) -> bool,
+    ) -> Claim<O> {
+        let key = &selection.key;
+        if self.attempted.get(key) != Some(daemon) {
+            return Claim::Miss(selection);
+        }
+        if let Some(acquire) = self.acquiring.get_mut(key) {
+            acquire.selection = Some(selection);
+            return Claim::Pending;
+        }
+        if let Some(index) = self
+            .ready
+            .iter()
+            .position(|candidate| &candidate.key == key)
+            && let Some(ready) = self.ready.remove(index)
+            && live(&ready.observation)
+        {
+            return Claim::Ready(selection, ready.observation);
+        }
+        Claim::Miss(selection)
+    }
+
+    pub fn complete(
+        &mut self,
+        key: &WorkspaceKey,
+        daemon: &ServiceId,
+        ticket: u64,
+        opening: Opening<'_>,
+        current_daemon: Option<&ServiceId>,
+    ) -> Completion {
+        if self.attempted.get(key) != Some(daemon)
+            || self
+                .acquiring
+                .get(key)
+                .is_none_or(|entry| entry.ticket != ticket)
+        {
+            return Completion::Discard;
+        }
+        let entry = self
+            .acquiring
+            .remove(key)
+            .expect("matched acquisition ticket");
+        if let Some(selection) = entry
+            .selection
+            .filter(|selection| opening.accepts(selection))
+        {
+            return Completion::Foreground(selection);
+        }
+        if current_daemon == Some(daemon) {
+            Completion::Background
+        } else {
+            Completion::Discard
+        }
+    }
+
+    pub fn retain(&mut self, key: WorkspaceKey, daemon: ServiceId, observation: O) {
+        self.ready.push_back(Ready {
+            key,
+            daemon,
+            observation,
+            settled: false,
+        });
+    }
+
+    /// Poll the host's feature warmups with their original observation. A `None`
+    /// result drops it. Settled observations are evicted by activity, oldest first.
+    pub fn poll_ready(
+        &mut self,
+        current: impl Fn(&WorkspaceKey, &ServiceId) -> bool,
+        mut poll: impl FnMut(&mut O) -> Option<bool>,
+        running: impl Fn(&WorkspaceKey) -> bool,
+    ) -> Vec<O> {
+        self.ready.retain_mut(|ready| {
+            if !current(&ready.key, &ready.daemon) {
+                return false;
+            }
+            let Some(settled) = poll(&mut ready.observation) else {
+                return false;
+            };
+            ready.settled = settled;
+            true
+        });
+        self.attempted
+            .retain(|key, daemon| self.acquiring.contains_key(key) || current(key, daemon));
+        let mut evicted = Vec::new();
+        while self.ready.iter().filter(|ready| ready.settled).count() > RETAINED {
+            let (index, _) = self
+                .ready
+                .iter()
+                .enumerate()
+                .filter(|(_, ready)| ready.settled)
+                .min_by_key(|(_, ready)| running(&ready.key))
+                .expect("settled observation");
+            evicted.push(
+                self.ready
+                    .remove(index)
+                    .expect("matched observation")
+                    .observation,
+            );
+        }
+        evicted
+    }
+}
+
+#[cfg(test)]
+mod tests;

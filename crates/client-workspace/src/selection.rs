@@ -61,3 +61,53 @@ impl WorkspaceSelection {
             })
     }
 }
+
+/// Identity and restore demand carried with a foreground open, including when
+/// the work was originally started by prewarm.
+pub struct SelectionRequest {
+    pub request: u64,
+    pub key: WorkspaceKey,
+    pub hints: Vec<octarium_api::SessionKey>,
+}
+
+pub struct Opening<'a> {
+    pub admitted_request: u64,
+    pub worker_request: u64,
+    pub target: Option<&'a WorkspaceKey>,
+}
+
+impl Opening<'_> {
+    pub fn accepts(&self, selection: &SelectionRequest) -> bool {
+        self.admitted_request == selection.request
+            && self.worker_request == selection.request
+            && self.target == Some(&selection.key)
+    }
+}
+
+pub fn validate_snapshot(
+    snapshot: &octarium_api::BackendSnapshot,
+    service: &ServiceId,
+    key: &WorkspaceKey,
+) -> Result<(), String> {
+    if &snapshot.cursor.service != service
+        || service.epoch == 0
+        || service.backend != key.backend
+        || snapshot
+            .sessions
+            .iter()
+            .any(|session| session.key.workspace != *key)
+    {
+        return Err("Daemon returned a foreign service or workspace snapshot".into());
+    }
+    Ok(())
+}
+
+pub fn retain_readings(
+    selected: Option<&WorkspaceKey>,
+    target: &WorkspaceKey,
+    has_service: bool,
+    connected: bool,
+    has_readings: bool,
+) -> bool {
+    selected == Some(target) && (!has_service || !connected) && has_readings
+}

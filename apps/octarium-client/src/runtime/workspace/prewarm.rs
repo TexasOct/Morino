@@ -2,20 +2,10 @@ use super::super::*;
 use super::controller::content::ContentLayout;
 use octarium_sync::PoisonExt;
 
-const CONCURRENT: usize = 2;
-const RETAINED: usize = 4;
+use octarium_client_workspace::prewarm::Completion;
 
-#[derive(Default)]
-pub(in crate::runtime) struct Prewarm {
-    next: u64,
-    attempted: HashMap<WorkspaceKey, ServiceId>,
-    acquiring: HashMap<WorkspaceKey, Acquire>,
-    ready: VecDeque<Ready>,
-}
-
-struct Ready {
-    key: WorkspaceKey,
-    observation: Box<Observation>,
+pub(in crate::runtime) struct Ready {
+    pub(super) observation: Observation,
     hints: Vec<SessionKey>,
     empty_layout: Option<ContentLayout>,
     detail_deadline: Instant,
@@ -72,74 +62,6 @@ impl Resources {
     }
 }
 
-pub(super) struct Selection {
-    pub(super) request: u64,
-    pub(super) hints: Vec<SessionKey>,
-}
-
-struct Acquire {
-    ticket: u64,
-    selection: Option<Selection>,
-}
-
-pub(super) enum Claim {
-    Miss,
-    Pending,
-    Ready(Box<Observation>),
-}
-
-impl Prewarm {
-    fn start(&mut self, key: WorkspaceKey, daemon: ServiceId) -> u64 {
-        self.next += 1;
-        self.attempted.insert(key.clone(), daemon);
-        self.acquiring.insert(
-            key,
-            Acquire {
-                ticket: self.next,
-                selection: None,
-            },
-        );
-        self.next
-    }
-
-    fn finish(&mut self, key: &WorkspaceKey, ticket: u64) -> Option<Acquire> {
-        if self.acquiring.get(key)?.ticket != ticket {
-            return None;
-        }
-        self.acquiring.remove(key)
-    }
-
-    fn in_flight(&self) -> usize {
-        self.acquiring.len() + self.ready.iter().filter(|ready| !ready.settled()).count()
-    }
-
-    pub(super) fn claim(
-        &mut self,
-        key: &WorkspaceKey,
-        daemon: &ServiceId,
-        request: u64,
-        hints: Vec<SessionKey>,
-    ) -> Claim {
-        if self.attempted.get(key) != Some(daemon) {
-            return Claim::Miss;
-        }
-        if let Some(acquire) = self.acquiring.get_mut(key) {
-            acquire.selection = Some(Selection { request, hints });
-            return Claim::Pending;
-        }
-        if let Some(index) = self
-            .ready
-            .iter()
-            .position(|candidate| &candidate.key == key)
-            && let Some(ready) = self.ready.remove(index)
-            && ready.observation.workspace.invalidation().is_none()
-        {
-            return Claim::Ready(ready.observation);
-        }
-        Claim::Miss
-    }
-}
-
 impl Worker {
     pub(in crate::runtime) fn poll_workspace_prewarm(&mut self) {
         if !self.prewarm_window_ready.load(Ordering::Acquire) || self.presentation.get().is_none() {
@@ -171,25 +93,17 @@ impl Worker {
                 (daemon.backend == row.key.backend).then_some((row, control, daemon))
             })
             .collect();
-        self.prewarm.ready.retain_mut(|ready| {
-            if ready.observation.workspace.invalidation().is_some() {
-                return false;
-            }
-            ready.observation.sessions.poll();
-            let state = ready.observation.sessions.workspace_observation();
-            !state.closed
-                && !state.released
-                && candidates.iter().any(|(row, _, daemon)| {
-                    row.key == ready.key && *daemon == ready.observation.daemon_service
-                })
-        });
-        self.prewarm.attempted.retain(|key, daemon| {
-            self.prewarm.acquiring.contains_key(key)
-                || candidates
-                    .iter()
-                    .any(|(row, _, current)| row.key == *key && current == daemon)
-        });
-        for ready in &mut self.prewarm.ready {
+        let evicted = self.prewarm.poll_ready(
+            |key, current| candidates.iter().any(|(row, _, daemon)| &row.key == key && daemon == current),
+            |ready| {
+                if ready.observation.workspace.invalidation().is_some() {
+                    return None;
+                }
+                ready.observation.sessions.poll();
+                let state = ready.observation.sessions.workspace_observation();
+                if state.closed || state.released {
+                    return None;
+                }
             if let Some(snapshot) = ready.observation.snapshot()
                 && let Some(layout) = ready.empty_layout.take()
                 && let Some(key) = layout.first_session_in_empty_dock(
@@ -217,12 +131,12 @@ impl Worker {
                 ));
             }
             let Some(resources) = ready.resources.as_mut() else {
-                continue;
+                return Some(ready.settled());
             };
             if Instant::now() >= resources.deadline {
                 resources.files = None;
                 resources.git = None;
-                continue;
+                return Some(ready.settled());
             }
             if let Some(view) = resources.files.as_ref().and_then(FileBrowser::take) {
                 if let Some(tree) = view
@@ -243,35 +157,14 @@ impl Worker {
                 &mut resources.git,
                 self.tasks.waker(),
             );
-        }
-        while self
-            .prewarm
-            .ready
-            .iter()
-            .filter(|ready| ready.settled())
-            .count()
-            > RETAINED
-        {
-            let Some((index, _)) = self
-                .prewarm
-                .ready
-                .iter()
-                .enumerate()
-                .filter(|(_, ready)| ready.settled())
-                .min_by_key(|(_, ready)| {
-                    self.model
-                        .member_activity
-                        .get(&ready.key)
-                        .is_some_and(|activity| activity.running > 0)
-                })
-            else {
-                break;
-            };
-            if let Some(ready) = self.prewarm.ready.remove(index) {
-                ready
-                    .observation
-                    .cache_prewarmed_details(&mut self.warm_readings);
-            }
+            Some(ready.settled())
+        },
+        |key| self.model.member_activity.get(key).is_some_and(|activity| activity.running > 0),
+        );
+        for ready in evicted {
+            ready
+                .observation
+                .cache_prewarmed_details(&mut self.warm_readings);
         }
         candidates.sort_by_key(|(row, _, _)| {
             std::cmp::Reverse(
@@ -282,17 +175,14 @@ impl Worker {
             )
         });
         for (row, control, daemon) in candidates {
-            if self.prewarm.in_flight() >= CONCURRENT {
-                break;
-            }
-            if self.model.selected.as_ref() == Some(&row.key)
-                || self.prewarm.attempted.contains_key(&row.key)
-            {
-                continue;
-            }
             let key = row.key.clone();
+            let Some(ticket) = self
+                .prewarm
+                .admit(&key, &daemon, self.model.selected.as_ref())
+            else {
+                continue;
+            };
             let project = row.project_id.clone();
-            let ticket = self.prewarm.start(key.clone(), daemon.clone());
             let outcomes = self.task_outcomes.clone();
             self.tasks.spawn(tasks::TaskGroup::Prewarm, async move {
                 let result = match tokio::time::timeout(
@@ -329,57 +219,56 @@ impl Worker {
         daemon: ServiceId,
         result: Result<Arc<RemoteWorkspace>, Failure>,
     ) -> bool {
-        let Some(acquire) = self.prewarm.finish(&key, ticket) else {
-            return false;
-        };
-        let selected = acquire
-            .selection
-            .filter(|selection| selection.request == self.request.load(Ordering::Acquire));
-        let result = result.and_then(Observation::subscribe);
-        if let Some(selection) = selected {
-            let result = match result {
-                Ok(observation) => self.finish_workspace_observation(
-                    selection.request,
-                    key,
-                    daemon,
-                    selection.hints,
-                    observation,
-                ),
-                Err(_) => self.retry_workspace_acquisition(
-                    selection.request,
-                    key,
-                    daemon,
-                    selection.hints,
-                ),
-            };
-            if let Err(error) = result {
-                self.report_failure("select", error, Duration::ZERO);
+        let current_daemon = workspace_rows(&self.model)
+            .any(|row| row.key == key)
+            .then(|| {
+                self.daemons
+                    .control_for_backend(&self.backend, &key.backend)
+                    .ok()
+            })
+            .flatten()
+            .and_then(|control| control.daemon_service_id().ok());
+        match self.prewarm.complete(
+            &key,
+            &daemon,
+            ticket,
+            super::opening(&self.model, &self.request),
+            current_daemon.as_ref(),
+        ) {
+            Completion::Discard => return false,
+            Completion::Foreground(selection) => {
+                let result = match result.and_then(Observation::subscribe) {
+                    Ok(observation) => {
+                        self.finish_workspace_observation(selection, daemon, observation)
+                    }
+                    Err(_) => self.retry_workspace_acquisition(selection, daemon),
+                };
+                if let Err(error) = result {
+                    self.report_failure("select", error, Duration::ZERO);
+                }
+                return true;
             }
-            return true;
+            Completion::Background => {}
         }
-        if let Ok(mut observation) = result
+        if let Ok(mut observation) = result.and_then(Observation::subscribe)
             && observation.daemon_service == daemon
-            && workspace_rows(&self.model).any(|row| row.key == key)
-            && self
-                .daemons
-                .control_for_backend(&self.backend, &key.backend)
-                .ok()
-                .and_then(|control| control.daemon_service_id().ok())
-                .as_ref()
-                == Some(&daemon)
+            && observation.workspace.key() == &key
             && let Some(store) = self.presentation.get()
         {
             let layout = ContentLayout::read(store, &key);
             let hints = layout.selected_sessions();
             observation.poll_prewarm_details(&hints, self.tasks.waker());
-            self.prewarm.ready.push_back(Ready {
+            self.prewarm.retain(
                 key,
-                observation: Box::new(observation),
-                empty_layout: hints.is_empty().then_some(layout),
-                hints,
-                detail_deadline: Instant::now() + Duration::from_secs(2),
-                resources: None,
-            });
+                daemon,
+                Ready {
+                    observation,
+                    empty_layout: hints.is_empty().then_some(layout),
+                    hints,
+                    detail_deadline: Instant::now() + Duration::from_secs(2),
+                    resources: None,
+                },
+            );
         }
         false
     }
@@ -402,6 +291,3 @@ fn workspace_rows(model: &Snapshot) -> impl Iterator<Item = &snapshot::Workspace
             .flat_map(|daemon| &daemon.workspaces),
     )
 }
-
-#[cfg(test)]
-mod tests;

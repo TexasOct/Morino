@@ -81,7 +81,7 @@ jobs:
           node-version: '24'
       - name: Regressions before credential provisioning
         run: |
-          python3 -B -m unittest discover -s .github/workflows -p 'test_macos_release.py' -v
+          python3 -B -m unittest discover -s .github/workflows -p 'test_macos_*.py' -v
           python3 -m unittest discover -s packaging -p 'test_*.py' -v
           node --test agents/pi/tests/node/*.test.mjs
           cargo test -p octarium-pi --all-targets --locked -- --test-threads=1

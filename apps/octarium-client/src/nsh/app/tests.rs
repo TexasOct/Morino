@@ -245,6 +245,12 @@ fn landing_and_selected_workspace_use_the_same_inset_frame() {
     );
 
     let grip = app.labels["Resize workspace sidebar"];
+    let grip_frame = app.core.measure(grip).unwrap();
+    let breadcrumb = app.core.measure(app.labels["Hide sidebar"]).unwrap();
+    assert_eq!(
+        breadcrumb.page.x,
+        grip_frame.page.x + grip_frame.frame.size.width + Points(dimension::BREADCRUMB_INSET_LEFT)
+    );
     assert_eq!(
         app.frames[&grip].size.width,
         Points(dimension::DRAWER_RESIZE_TARGET)

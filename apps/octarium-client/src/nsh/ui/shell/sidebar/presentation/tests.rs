@@ -69,12 +69,9 @@ fn Fixture(props: FixtureProps) -> impl IntoElement {
         Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,
     );
-    view().w(px(props.width.get())).child(row_content(
-        row.read_only(),
-        false,
-        copy.read_only(),
-        || false,
-    ))
+    view()
+        .w(px(props.width.get()))
+        .child(row_content(row.read_only(), false, copy.read_only()))
 }
 
 #[test]
@@ -163,12 +160,9 @@ fn unobserved_git_metadata_omits_dash_placeholders() {
             Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
             SignalEquals::Never,
         );
-        view().w(px(260.0)).child(row_content(
-            row.read_only(),
-            false,
-            copy.read_only(),
-            || false,
-        ))
+        view()
+            .w(px(260.0))
+            .child(row_content(row.read_only(), false, copy.read_only()))
     }
     let size = Size::new(px(260.0), px(100.0));
     let mut core = Core::new(ApproxTextEngine, size);
@@ -229,12 +223,9 @@ fn main_checkout_uses_localized_project_dir_and_renders_agent_icons() {
             Rc::new(RefCell::new(I18n::new(SupportedLocale::ZhCn))),
             SignalEquals::Never,
         );
-        view().w(px(260.0)).child(row_content(
-            row.read_only(),
-            false,
-            copy.read_only(),
-            || false,
-        ))
+        view()
+            .w(px(260.0))
+            .child(row_content(row.read_only(), false, copy.read_only()))
     }
     let size = Size::new(px(260.0), px(100.0));
     let mut core = Core::new(ApproxTextEngine, size);

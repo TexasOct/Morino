@@ -138,6 +138,7 @@ pub(crate) fn titlebar(
     });
     let compact = layout.compact;
     let navigation_visible = layout.navigation_visible;
+    let navigation_width = layout.navigation_width;
     let height = layout.header_height;
     let inspector_open = layout.inspector_open();
     let compact_detail = layout.compact_detail();
@@ -222,17 +223,27 @@ pub(crate) fn titlebar(
         .pl(move || window::title_bar().left)
         .pr(move || window::title_bar().right)
         .child(
-            title_label(move || tr(MessageId::ShellBrand))
-                .translate_y(px(BRAND_OPTICAL_OFFSET_Y))
-                .modern_type(typography::BRAND)
-                .font_weight(weight::BRAND)
-                .text_color(style::color(ColorRole::Text))
+            view()
+                .flex_row()
                 .flex_none()
-                // The wordmark leads the breadcrumb, not the resizable sidebar.
+                .items_center()
+                // The drawer width starts at the window content edge and includes the grip.
+                .w(move || {
+                    (px(navigation_width.get()) - window::title_bar().left).max(Points::ZERO)
+                })
                 .pl(px(dimension::BRAND_INSET_X))
+                .pr(px(dimension::DRAWER_RESIZE_TARGET))
                 .style_when(
                     move || compact.get() || !navigation_visible.get(),
                     |s| s.hidden(),
+                )
+                .child(
+                    title_label(move || tr(MessageId::ShellBrand))
+                        .min_w(px(0.0))
+                        .translate_y(px(BRAND_OPTICAL_OFFSET_Y))
+                        .modern_type(typography::BRAND)
+                        .font_weight(weight::BRAND)
+                        .text_color(style::color(ColorRole::Text)),
                 ),
         )
         .child(

@@ -1,5 +1,7 @@
+import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -45,33 +47,80 @@ class ReleaseTagTests(unittest.TestCase):
             release_identity("refs/tags/nightly-202402301230-0200169523b6", "0.1.0", commit)
 
     def test_package_and_manifest_share_one_draft_before_publication(self):
-        for channel, tag in (("stable", "v0.1.0"), ("nightly", "nightly-202410011230-0200169523b6")):
-            with self.subTest(channel=channel):
-                env = {"RELEASE_TAG": tag, "RELEASE_VERSION": "0.1.0", "RELEASE_CHANNEL": channel,
-                       "RELEASE_IDENTITY": "fixture", "RELEASE_COMMIT": "0200169523b6",
-                       "GITHUB_RUN_ID": "12", "GITHUB_REPOSITORY": nightly.REPO}
-                dmg = Path("Octarium.dmg")
-                manifest_pair = [Path("latest.json"), Path("latest.json.sig")]
-                provenance = {"ota_transport": "public-github"}
-                if channel == "nightly":
-                    env["RELEASE_MANUAL_NIGHTLY"] = "true"
-                    provenance["nightly_build"] = 12
-                with patch.dict(os.environ, env), \
-                        patch.object(publish_release, "newest_package", return_value=None), \
-                        patch.object(publish_release, "collect", return_value=(dmg, provenance, [dmg])), \
-                        patch.object(publish_release, "signer"), \
-                        patch.object(publish_release, "metadata", return_value=manifest_pair), \
-                        patch.object(publish_release, "verify_draft") as verify, \
-                        patch.object(publish_release, "gh", return_value=b"[]") as gh:
-                    publish_release.publish()
-                    calls = [call.args for call in gh.call_args_list
-                             if call.args[0] == "release" and call.args[1] != "list"]
-                    self.assertEqual([call[:3] for call in calls],
-                                     [("release", operation, tag) for operation in ("create", "upload", "edit")])
-                    self.assertIn("--draft", calls[0])
-                    self.assertEqual(calls[1][3:5], tuple(manifest_pair))
-                    self.assertIn("--latest=false" if channel == "nightly" else "--latest=true", calls[2])
-                    self.assertEqual(verify.call_args.args, (tag, [dmg, *manifest_pair]))
+        repo = tempfile.TemporaryDirectory()
+        self.addCleanup(repo.cleanup)
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-C", repo.name, "-c", "user.name=Release Test", "-c", "user.email=release@example.com",
+                 "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args], text=True,
+            ).strip()
+
+        git("init", "--quiet")
+        git("commit", "--quiet", "--allow-empty", "-m", "Previous release work")
+        git("tag", "--no-sign", "-a", "v0.0.9", "-m", "Previous stable")
+        git("commit", "--quiet", "--allow-empty", "-m", "Fix startup after an upgrade")
+        commit = git("rev-parse", "HEAD")
+        git("tag", "--no-sign", "v0.0.10")  # This tag has no published release.
+        earlier_nightly = f"nightly-202410011200-{commit[:12]}"
+        git("tag", "--no-sign", earlier_nightly)
+        git("commit", "--quiet", "--allow-empty", "-m", "Work after the source commit")
+
+        tag = f"nightly-202410011230-{commit[:12]}"
+        release = {"tag_name": earlier_nightly, "draft": False, "prerelease": True,
+                   "assets": [{"name": "latest.json"}, {"name": "latest.json.sig"}]}
+        with patch.dict(os.environ, {"GIT_DIR": str(Path(repo.name) / ".git")}):
+            self.assert_release_draft("stable", "v0.1.0", commit, ["Fix startup after an upgrade"],
+                                      "compare/v0.0.9...v0.1.0", stable_releases=[{"tagName": "v0.0.9"}])
+            self.assert_release_draft("nightly", tag, commit, ["Fix startup after an upgrade", "Previous release work"],
+                                      f"commits/{commit}", manual=True)
+            self.assert_release_draft("nightly", tag, commit, [], f"compare/{earlier_nightly}...{tag}",
+                                      nightly_releases=[release])
+
+    def assert_release_draft(self, channel, tag, commit, expected_subjects, history,
+                             *, stable_releases=(), nightly_releases=(), manual=False):
+        with self.subTest(channel=channel, history=history):
+            env = {"RELEASE_TAG": tag, "RELEASE_VERSION": "0.1.0", "RELEASE_CHANNEL": channel,
+                   "RELEASE_IDENTITY": "fixture", "RELEASE_COMMIT": commit,
+                   "RELEASE_MANUAL_NIGHTLY": str(manual).lower(),
+                   "GITHUB_RUN_ID": "12", "GITHUB_REPOSITORY": nightly.REPO}
+            dmg = Path("Octarium.dmg")
+            manifest_pair = [Path("latest.json"), Path("latest.json.sig")]
+            provenance = {"ota_transport": "public-github", "nightly_build": 12 if channel == "nightly" else None}
+            notes = []
+
+            def gh_response(*args):
+                if args[:2] == ("release", "create"):
+                    notes.append(Path(args[args.index("--notes-file") + 1]).read_text(encoding="utf-8"))
+                return json.dumps(stable_releases).encode()
+
+            with patch.dict(os.environ, env), \
+                    patch.object(nightly, "api", return_value=nightly_releases), \
+                    patch.object(publish_release, "collect", return_value=(dmg, provenance, [dmg])), \
+                    patch.object(publish_release, "signer"), \
+                    patch.object(publish_release, "metadata", return_value=manifest_pair), \
+                    patch.object(publish_release, "verify_draft") as verify, \
+                    patch.object(publish_release, "gh", side_effect=gh_response) as gh:
+                publish_release.publish()
+
+            calls = [call.args for call in gh.call_args_list
+                     if call.args[0] == "release" and call.args[1] != "list"]
+            self.assertEqual([call[:3] for call in calls],
+                             [("release", operation, tag) for operation in ("create", "upload", "edit")])
+            self.assertIn("--draft", calls[0])
+            self.assertEqual(calls[1][3:5], tuple(manifest_pair))
+            self.assertIn("--latest=false" if channel == "nightly" else "--latest=true", calls[2])
+            self.assertEqual(verify.call_args.args, (tag, [dmg, *manifest_pair]))
+            body, = notes
+            self.assertIn(f"Source: `{commit}`", body)
+            self.assertIn("## Changelog", body)
+            subjects = [line[2:].rsplit(" (`", 1)[0] for line in body.splitlines() if line.startswith("- ")]
+            self.assertEqual(subjects, expected_subjects)
+            self.assertIn(f"[Full history](https://github.com/{nightly.REPO}/{history})", body)
+            if manual:
+                self.assertIn("requires manual installation", body)
+            if not expected_subjects:
+                self.assertIn("No new commits in this release.", body)
 
 
 class NightlyPredecessorTests(unittest.TestCase):

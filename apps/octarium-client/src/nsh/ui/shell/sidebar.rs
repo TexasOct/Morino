@@ -315,22 +315,19 @@ pub(crate) fn navigation(
                             .w_full()
                             .min_w(px(0.0))
                             .min_h(px(if project {
-                                28.0
+                                dimension::PROJECT_ROW_MIN
                             } else {
                                 dimension::WORKSPACE_ROW_MIN
                             }))
                             .style_when(move || compact.get(), |s| s.min_h(px(dimension::MOBILE_TOUCH)))
+                            .style_when(move || project, |s| s.justify_center())
                             .flex_col()
                             .items_start()
                             .gap(px(3.0))
-                            .py(px(if project {
-                                4.0
-                            } else {
-                                dimension::SIDEBAR_ROW_INSET_Y
-                            }))
+                            .py(px(dimension::SIDEBAR_ROW_INSET_Y))
                             .pr(move || {
                                 px(dimension::SIDEBAR_ROW_INSET_X
-                                    + if !project && show_options() {
+                                    + if show_options() {
                                         dimension::SIDEBAR_ROW_ACTION_RESERVE
                                     } else {
                                         0.0
@@ -347,7 +344,7 @@ pub(crate) fn navigation(
                             .border(px(dimension::BORDER))
                             .border_color(AdaptiveColor::TRANSPARENT)
                             .modern_type(if project {
-                                typography::SIDEBAR_HEADING
+                                typography::PROJECT_TITLE
                             } else {
                                 typography::WORKSPACE
                             })
@@ -430,7 +427,7 @@ pub(crate) fn navigation(
                             .child(if placeholder {
                                 presentation::new_workspace(copy).into_element()
                             } else {
-                                presentation::row_content(row, project, copy, move || hovered.get() || show_options()).into_element()
+                                presentation::row_content(row, project, copy).into_element()
                             })
                             .child(when(
                                 move || row.get().diagnostic.is_some(),

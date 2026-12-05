@@ -43,6 +43,8 @@
 
 先上传版本固定的制品和不可变的清单/签名对，再更新可变的渠道指针；指针只负责选取清单目录，不参与信任。客户端仅从允许的源解析指针，并在安装前刷新清单确认候选仍有效；签名文件仍可使用上游固定命名 `latest.json.sig`。CI 以同一个最终签名、公证并 stapled 的 `.app` 生成 DMG 与归档，验收解包后的签名和身份、校验上传后的字节，再推进渠道指针。保留现有 draft / 人工发布门禁，不使用 GitHub 的全局 `releases/latest` 当渠道。iOS 仅在目标 App Store 或 TestFlight 渠道确实可获取对应 build 后发布提示。[App Review Guidelines §2.5.2][apple-review] 则是 iOS 不做应用内下载执行更新的额外政策依据。
 
+GitHub Release 正文在创建草稿时自动生成 `Changelog`。Stable 以上一个已发布的 Stable 版本为基线，Nightly 以上一个已发布的 Nightly 安装包为基线。首发列出截至发布提交的历史，后续发版列出基线之后的非合并提交。没有新提交时会明确标注。正文附有完整历史链接，过长的记录可通过该链接查看。
+
 ## 4. macOS 自安装的开放条件
 
 签名 Nightly 已接入侧栏安装入口、同卷暂存、安装专用退出和重启助手。助手交换前复验候选签名及配套程序，交换后检查候选能否连接原 daemon。实际签名包仍需验证重启后的窗口和客户端状态恢复。运行方式见 [Nightly OTA](ota-private-nightly.md)。

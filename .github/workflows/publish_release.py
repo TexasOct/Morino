@@ -2,9 +2,11 @@
 
 import base64
 from datetime import datetime, timedelta, timezone
+from html import escape
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -115,6 +117,29 @@ def metadata(root, key, tag, image, provenance, version, channel, sequence):
     return latest, signature
 
 
+def changelog(tag, commit, previous):
+    revision = f"refs/tags/{previous}..{commit}" if previous else commit
+    commits = run("git", "log", "--no-merges", "--format=%h %s", revision, "--")
+    entries = []
+    # Leave room for the release summary and history link within GitHub's body limit.
+    remaining = 120_000
+    for record in commits.decode("utf-8", errors="replace").split("\n"):
+        if not record:
+            continue
+        sha, _, title = record.partition(" ")
+        title = re.sub(r"([\\`*_~\[\]])", r"\\\1", escape(title, quote=False))
+        entry = f"- {title} (`{sha}`)"
+        remaining -= len(entry) + 1
+        if remaining < 0:
+            entries.append("\nAdditional commits are available in the full history.")
+            break
+        entries.append(entry)
+    if not entries:
+        entries.append("No new commits in this release.")
+    history = f"compare/{previous}...{tag}" if previous else f"commits/{commit}"
+    return "\n".join(["## Changelog", "", *entries, "", f"[Full history](https://github.com/{REPO}/{history})", ""])
+
+
 def publish():
     tag = os.environ["RELEASE_TAG"]
     version = os.environ["RELEASE_VERSION"]
@@ -133,11 +158,16 @@ def publish():
         version_tuple = tuple(map(int, version.split(".")))
         releases = json.loads(gh("release", "list", "--repo", REPO, "--exclude-drafts",
                                  "--exclude-pre-releases", "--limit", "100", "--json", "tagName"))
+        stable_tags = []
         for release in releases:
-            previous = release["tagName"].removeprefix("v").split(".")
-            if (release["tagName"].startswith("v") and len(previous) == 3 and
-                    all(part.isascii() and part.isdigit() for part in previous)):
-                require(version_tuple > tuple(map(int, previous)), "Stable tag must increase the published version")
+            published_tag = release["tagName"]
+            parts = published_tag.removeprefix("v").split(".")
+            if (published_tag.startswith("v") and len(parts) == 3 and
+                    all(part.isascii() and part.isdigit() for part in parts)):
+                published_version = tuple(map(int, parts))
+                require(version_tuple > published_version, "Stable tag must increase the published version")
+                stable_tags.append((published_version, published_tag))
+        previous = max(stable_tags)[1] if stable_tags else None
 
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
@@ -149,13 +179,15 @@ def publish():
         require(provenance.get("ota_transport") == "public-github",
                 "Releases require a package built for anonymous updates")
         require(provenance.get("nightly_build") == (sequence if nightly else None), "macOS build channel mismatch")
-        key = signer(root)
         flags = ["--prerelease"] if nightly else []
         notes = f"Octarium {channel} for macOS and Linux. Source: `{commit}`."
         if manual:
             notes += "\n\nThe macOS AppKit DMG uses the TexasOct self-signed certificate and requires manual installation."
+        notes_file = root / "release-notes.md"
+        notes_file.write_text(f"{notes}\n\n{changelog(tag, commit, previous)}", encoding="utf-8")
+        key = signer(root)
         gh("release", "create", tag, *files, "--repo", REPO, "--verify-tag", "--draft",
-           "--latest=false", *flags, "--title", f"Octarium {identity}", "--notes", notes)
+           "--latest=false", *flags, "--title", f"Octarium {identity}", "--notes-file", notes_file)
         verify_draft(tag, files)
         latest, signature = metadata(root, key, tag, image, provenance, version, channel, sequence)
         gh("release", "upload", tag, latest, signature, "--repo", REPO)

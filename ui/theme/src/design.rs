@@ -533,6 +533,10 @@ pub mod typography {
         size: 12.75,
         line_height: 18.0,
     };
+    pub const PROJECT_TITLE: TypeRole = TypeRole {
+        size: 13.5,
+        line_height: 18.0,
+    };
     pub const SIDEBAR_HEADING: TypeRole = TypeRole {
         size: 11.5,
         line_height: 15.0,
@@ -845,6 +849,7 @@ pub mod dimension {
     pub const READING_HEADING_TOP: f32 = 19.0;
     pub const READING_HEADING_BOTTOM: f32 = 7.0;
     pub const GIT_STAT_GAP: f32 = 6.0;
+    pub const PROJECT_ROW_MIN: f32 = 36.0;
     pub const WORKSPACE_ROW_MIN: f32 = 34.5;
     /// Trailing actions stay clear of a row's title and metadata.
     pub const SIDEBAR_ROW_ACTION: f32 = 26.0;

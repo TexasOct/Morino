@@ -19,7 +19,7 @@ impl BindingOwner for RemoteWorkspace {
 }
 
 impl Connection {
-    fn terminal_admission(&self) -> Admission<'_, RemoteWorkspace> {
+    pub(crate) fn terminal_admission(&self) -> Admission<'_, RemoteWorkspace> {
         Admission::new(&self.request, &self.terminal, &self.terminals)
     }
 
@@ -31,15 +31,9 @@ impl Connection {
         self.terminal_admission().restore_identity(workspace, id);
     }
 
+    #[cfg(test)]
     pub(crate) fn create_terminal(&self) -> Result<TerminalBinding, String> {
         self.terminal_admission().create(None)
-    }
-
-    pub(crate) fn create_agent_terminal(
-        &self,
-        kind: octarium_api::terminal_agents::TerminalAgentKind,
-    ) -> Result<TerminalBinding, String> {
-        self.terminal_admission().create(Some(kind))
     }
 
     pub(crate) fn restore_terminal(
@@ -75,6 +69,7 @@ impl Connection {
         self.terminal_admission().retained(request)
     }
 
+    #[cfg(test)]
     pub(crate) fn terminal(&self) -> Option<TerminalBinding> {
         self.terminal_admission().current()
     }

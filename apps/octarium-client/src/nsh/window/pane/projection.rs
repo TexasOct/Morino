@@ -221,45 +221,41 @@ impl Pane {
     }
 
     pub(crate) fn open_terminal(&self) {
-        if self.state.navigation_blocked() || self.state.leaf_close_locked() {
-            return;
-        }
-        let Some(connection) = &self.state.connection else {
-            return;
-        };
-        if !self.terminal_creation_ready(connection) {
-            return;
-        }
-        match connection.create_terminal() {
-            Ok(binding) => self.open_new_terminal(binding),
-            Err(error) => self.state.model.update(|m| m.error = Some(error)),
-        }
+        self.open_terminal_kind(None);
     }
     pub(crate) fn open_agent(&self, kind: octarium_api::terminal_agents::TerminalAgentKind) {
+        self.open_terminal_kind(Some(kind));
+    }
+
+    fn open_terminal_kind(&self, agent: Option<octarium_api::terminal_agents::TerminalAgentKind>) {
         if self.state.navigation_blocked() || self.state.leaf_close_locked() {
             return;
         }
         let Some(connection) = &self.state.connection else {
             return;
         };
-        if !self.terminal_creation_ready(connection) {
+        let model = self.state.model.get_untracked();
+        if !self
+            .state
+            .topology
+            .with_untracked(|tree| tree.contains(self.state.leaf_id()))
+            || !matches!(model.status, crate::nsh::window::model::Status::Observing)
+        {
             return;
         }
-        match connection.create_agent_terminal(kind) {
-            Ok(binding) => self.open_new_terminal(binding),
-            Err(error) => self.state.model.update(|m| m.error = Some(error)),
-        }
-    }
-    fn open_new_terminal(&self, binding: crate::runtime::TerminalBinding) {
-        let item = PaneItem::terminal(binding.request);
-        let Some(next) = self.plan_navigation(item) else {
-            return;
-        };
-        self.publish_navigation(next);
-        self.state.request_terminal_focus(binding.request);
-        // Logical opens share one-shot admission with restored tabs. Native
-        // mounts remain observation-only.
-        if let Err(error) = binding.launch() {
+        if let Err(error) = connection.terminal_admission().open(
+            model.request,
+            model.selected.as_ref(),
+            agent,
+            |request| {
+                let Some(next) = self.plan_navigation(PaneItem::terminal(request)) else {
+                    return false;
+                };
+                self.publish_navigation(next);
+                self.state.request_terminal_focus(request);
+                true
+            },
+        ) {
             self.state.model.update(|m| m.error = Some(error));
         }
     }
@@ -283,17 +279,6 @@ impl Pane {
         {
             (projection.actions.launch)();
         }
-    }
-    fn terminal_creation_ready(&self, connection: &crate::runtime::Connection) -> bool {
-        let model = self.state.model.get_untracked();
-        self.state
-            .topology
-            .with_untracked(|tree| tree.contains(self.state.leaf_id()))
-            && matches!(model.status, crate::nsh::window::model::Status::Observing)
-            && connection.terminal().is_some_and(|binding| {
-                model.selected.as_ref() == Some(binding.scope.workspace())
-                    && model.request == binding.authority_request
-            })
     }
     #[cfg(test)]
     pub(crate) fn open(&self, item: PaneItem) {

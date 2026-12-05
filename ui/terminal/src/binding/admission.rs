@@ -49,6 +49,30 @@ impl<'a, O: BindingOwner> Admission<'a, O> {
         })
     }
 
+    /// An interactive open launches after the host accepts placement. Neither
+    /// failed placement nor a later reactive mount repeats the launch.
+    pub fn open(
+        &self,
+        request: u64,
+        workspace: Option<&WorkspaceKey>,
+        agent: Option<TerminalAgentKind>,
+        place_and_focus: impl FnOnce(u64) -> bool,
+    ) -> Result<(), String>
+    where
+        O: 'static,
+    {
+        if !self.current().is_some_and(|binding| {
+            workspace == Some(binding.scope.workspace()) && request == binding.authority_request
+        }) {
+            return Ok(());
+        }
+        let binding = self.create(agent)?;
+        if place_and_focus(binding.request) {
+            binding.launch()?;
+        }
+        Ok(())
+    }
+
     pub fn restore(
         &self,
         request: u64,

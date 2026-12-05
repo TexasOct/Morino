@@ -10,6 +10,7 @@ use octarium_sync::PoisonExt;
 
 pub mod prewarm;
 pub mod registry;
+pub mod registry_archive;
 pub mod registry_naming;
 pub mod registry_rename;
 pub mod selection;

@@ -1,23 +1,24 @@
 # Client Workspace
 
-The production client Worker resolves an acquired workspace through this crate.
+The production Worker uses `selection` to correlate foreground completions with
+an admitted request and workspace, and `prewarm` to manage background opens,
+observation retention, and promotion to the foreground. The app supplies daemon
+routing, task scheduling, and the adapters for session, Files, and Git warmups.
+
 `WorkspaceOwner` shares a weak index keyed by the full workspace identity.
-Reuse checks the original daemon identity and lease liveness. The exact
-registered root and optional provisioned parent project are checked before
-acquisition.
+It checks the original daemon identity, workspace key, and observation snapshot
+before indexing. Reuse also checks lease liveness. `shared_observation`
+serializes acquisition per key on one origin. The last holder hands shutdown
+and release to the lease, which retains the gate until settlement. The app
+supplies the selected backend and fresh-open adapter. Client IPC sends acquire
+and polls the same physical lane.
 
-The app supplies the selected backend and a fresh-open adapter. Client IPC
-sends acquire and polls the same physical lane. The acquired binding carries
-the source that the Worker checks before attaching an observation. Workspace
-publication and foreground request ordering belong to the Worker and Shell.
-
-An observation, a feature binding, or an admitted operation can hold the
-lease. `shared_observation` serializes acquisition per key on one origin.
-The last holder hands shutdown and release to the lease, which retains the
-gate until settlement. The remote adapter supplies the original-lane calls.
-Weak index entries do not extend the lifetime of a workspace observation.
-
-`registry_naming` verifies captured rename receipts and decides whether the
-observed registry covers the rename or needs a row patch or readback.
+`registry` owns project registration, workspace creation and exact-identity
+readback, and project discovery. `registry_rename` retains the original mutation
+and read-only receipt inspection across navigation. `registry_naming` verifies
+receipts and decides whether the observed registry covers a rename or needs a
+patch or readback. `registry_archive` checks versions and chooses the original
+workspace or control lane for archives and removal. The app projects registry
+updates and coordinates editor and layout cleanup.
 
 Run `cargo nextest run -p octarium-client-workspace --lib --locked --offline`.

@@ -1,5 +1,6 @@
 //! Background archive management for the authenticated daemon registry.
 use octarium_api::snapshots::RegistryVersion;
+use octarium_client_workspace::registry_archive::{self, ProjectRemoval};
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
 
 use super::*;
@@ -151,28 +152,10 @@ impl Worker {
         use octarium_client_store::{FlushOutcome, Patch, Selector};
         let control = self.daemons.control_for_service(&self.backend, service)?;
         let registry = control.registry_snapshot_at(service).map_err(detail)?;
-        if registry.version.as_ref() != Some(&version) {
-            return Err("The project registry changed; refresh and try again".into());
-        }
-        let (archive_version, archives) = control
-            .control_client()
-            .map_err(detail)?
-            .workspace_archives()?;
-        if archive_version != version {
-            return Err("The project registry changed; refresh and try again".into());
-        }
-        let keys: Vec<_> = registry
-            .workspaces
-            .into_iter()
-            .chain(archives)
-            .filter(|row| &row.project_id == project)
-            .map(|row| WorkspaceKey {
-                backend: service.backend.clone(),
-                workspace: row.id,
-            })
-            .collect();
+        let lane = control.registry_client_at(service).map_err(detail)?;
+        let removal = ProjectRemoval::prepare(lane, registry, service, project, version)?;
         let mut guards = Vec::new();
-        for key in &keys {
+        for key in removal.keys() {
             let editor = self
                 .editors
                 .lock()
@@ -191,19 +174,8 @@ impl Worker {
         {
             return Err("Unable to save client state before removing the project".into());
         }
-        let selected = self.model.selected.clone().filter(|key| keys.contains(key));
-        let lane = selected
-            .as_ref()
-            .and_then(|key| self.workspace_lanes.live_for_daemon(key, service));
-        if let Some(lane) = lane {
-            lane.archive_client()
-                .remove_project(service, project, version)?;
-        } else {
-            control
-                .control_client()
-                .map_err(detail)?
-                .remove_project(service, project, version)?;
-        }
+        let (keys, selected) =
+            removal.commit(&self.workspace_lanes, lane, self.model.selected.as_ref())?;
         for guard in guards {
             guard.commit();
         }
@@ -391,11 +363,10 @@ impl Worker {
         service: &ServiceId,
     ) -> Result<(RegistryVersion, Vec<WorkspaceDefinition>), String> {
         let control = self.daemons.control_for_service(&self.backend, service)?;
-        if control.daemon_service_id().map_err(detail)? != *service {
-            return Err("Daemon service changed".into());
-        }
-        let client = control.control_client().map_err(detail)?;
-        client.workspace_archives()
+        control
+            .registry_client_at(service)
+            .map_err(detail)?
+            .workspace_archives()
     }
 
     fn change_workspace_archive(
@@ -406,9 +377,7 @@ impl Worker {
         archived: bool,
     ) -> Result<(), String> {
         let control = self.daemons.control_for_service(&self.backend, service)?;
-        if control.daemon_service_id().map_err(detail)? != *service {
-            return Err("Daemon service changed".into());
-        }
+        let lane = control.registry_client_at(service).map_err(detail)?;
         let archive_guard = if archived {
             let editor = self
                 .editors
@@ -420,20 +389,14 @@ impl Worker {
         } else {
             None
         };
-        let lane = archived
-            .then(|| self.workspace_lanes.live_for_daemon(key, service))
-            .flatten();
-        if let Some(workspace) = lane {
-            workspace
-                .archive_client()
-                .set_workspace_archived(service, key, version, archived)?;
-            workspace.mark_archived();
-        } else {
-            control
-                .control_client()
-                .map_err(detail)?
-                .set_workspace_archived(service, key, version, archived)?;
-        }
+        registry_archive::change_archive(
+            &self.workspace_lanes,
+            lane,
+            service,
+            key,
+            version,
+            archived,
+        )?;
         if let Some(guard) = archive_guard {
             guard.commit();
         }
@@ -442,23 +405,7 @@ impl Worker {
             self.retire_close_workspace(key);
         }
         if archived && self.model.selected.as_ref() == Some(key) {
-            self.withdraw_files();
-            self.session.withdraw();
-            self.withdraw_sessions();
-            self.retire_sessions();
-            self.snapshots.clear();
-            if let Ok(mut terminals) = self.terminals.lock() {
-                terminals.withdraw_current(key);
-            }
-            self.model.archive.deselected = Some(key.clone());
-            self.model.selected = None;
-            self.model.service = None;
-            self.model.sessions.clear();
-            self.model.session_tabs.clear();
-            self.model.sessions_reset = true;
-            self.model.git = Default::default();
-            self.model.files = Default::default();
-            self.model.status = Status::SelectWorkspace;
+            self.clear_archived_selection(key);
         }
         // The daemon has already confirmed the change. Fence outstanding layout captures
         // independently of whether this workspace happened to be selected in a window.

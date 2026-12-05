@@ -1,6 +1,7 @@
 //! Adapt the typed registry calls for the app's archive and settings flows.
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_client_ipc::registry;
+use octarium_client_workspace::registry_archive::{ArchiveLane, ArchiveLease};
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
 
 use super::remote::{RemoteClient, RemoteError};
@@ -75,4 +76,41 @@ impl RemoteClient {
 
 fn registry_error(error: octarium_client_ipc::request::RequestError) -> String {
     RemoteError::from(error).to_string()
+}
+
+impl ArchiveLane for RemoteClient {
+    fn archives(&self) -> Result<(RegistryVersion, Vec<WorkspaceDefinition>), String> {
+        self.workspace_archives()
+    }
+
+    fn change_archive(
+        &self,
+        service: &ServiceId,
+        key: &WorkspaceKey,
+        version: RegistryVersion,
+        archived: bool,
+    ) -> Result<(), String> {
+        self.set_workspace_archived(service, key, version, archived)
+    }
+
+    fn remove_project(
+        &self,
+        service: &ServiceId,
+        project: &ProjectId,
+        version: RegistryVersion,
+    ) -> Result<(), String> {
+        Self::remove_project(self, service, project, version)
+    }
+}
+
+impl ArchiveLease for super::RemoteWorkspace {
+    type Lane = RemoteClient;
+
+    fn archive_lane(&self) -> &Self::Lane {
+        self.archive_client()
+    }
+
+    fn mark_archived(&self) {
+        Self::mark_archived(self);
+    }
 }

@@ -1,6 +1,6 @@
-//! Pre-close behavior per built-in kind. A restored file that was never
-//! opened owns no native body, so it closes logically instead of through the
-//! resource queue; other kinds have no pre-close step.
+//! Close behavior registered for built-in Dock kinds.
+pub(super) mod registered;
+
 use nsh_core::prelude::batch;
 
 use crate::nsh::window::{
@@ -8,6 +8,7 @@ use crate::nsh::window::{
     pane::{item::PaneItem, placement::ResourceIdentity},
 };
 
+/// A restored file without a native editor can close logically.
 pub(super) fn unopened_file(state: &ViewState, item: &PaneItem) -> bool {
     let Some(file) = item.as_file() else {
         return false;

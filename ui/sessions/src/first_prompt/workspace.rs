@@ -3,10 +3,23 @@ use std::sync::{Arc, Mutex};
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_surface::window::close::ClosePromptItem;
 
 use crate::controller::creation::FirstSession;
 
 pub type RegistrationReceipt = Arc<Mutex<Option<Result<(WorkspaceKey, ProjectId), String>>>>;
+
+pub fn close_summary(
+    first_prompt_pending: bool,
+    creation_pending: impl FnOnce() -> bool,
+) -> Option<ClosePromptItem> {
+    (first_prompt_pending || creation_pending()).then(|| ClosePromptItem {
+        icon: "loader-circle",
+        label: UiText::message(MessageId::WindowCloseWorkspacePending),
+        danger: false,
+    })
+}
 
 #[derive(Clone)]
 pub enum Creation {

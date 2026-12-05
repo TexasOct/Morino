@@ -6,6 +6,42 @@ use super::*;
 struct Capture(u64);
 
 #[test]
+fn window_requirement_reports_unsettled_closes_after_registered_items() {
+    let mut queue = CloseQueue::default();
+    let prompt = ClosePrompt::default();
+    let capture = Capture(1);
+    let id = queue.request(3, capture.clone(), prompt.clone()).unwrap();
+    assert!(matches!(
+        queue.window_requirement(prompt.clone(), vec![]),
+        CloseKind::Direct
+    ));
+    assert_eq!(queue.confirm(id), Some(capture.clone()));
+    assert!(queue.fail(id, &capture, "receipt lost".into(), true));
+
+    let registered = ClosePromptItem {
+        icon: "loader-circle",
+        label: UiText::verbatim("Pending work"),
+        danger: false,
+    };
+    let CloseKind::Confirm(requirement) =
+        queue.window_requirement(prompt, vec![registered.clone()])
+    else {
+        panic!("an unresolved close must require confirmation");
+    };
+    assert_eq!(
+        requirement.items,
+        [
+            registered,
+            ClosePromptItem {
+                icon: "clock",
+                label: UiText::message(MessageId::WindowCloseClosingPending),
+                danger: false,
+            }
+        ]
+    );
+}
+
+#[test]
 fn unknown_close_keeps_the_original_and_does_not_admit_a_replacement() {
     let scope = 3;
     let original = Capture(1);

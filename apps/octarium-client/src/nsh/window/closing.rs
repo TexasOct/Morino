@@ -1,7 +1,4 @@
 //! Window-retained close operations, independent of the mounted pane body.
-mod kinds;
-pub(crate) use kinds::{CloseBehavior, FILE_CLOSE, SESSION_CLOSE, TERMINAL_CLOSE};
-
 use super::kinds as tab_kinds;
 
 impl super::ViewState {
@@ -28,7 +25,7 @@ pub(crate) use octarium_ui_surface::window::close::{CloseKind, ClosePhase, Close
 use octarium_ui_surface::{
     dock::tiling::LeafId,
     window::{
-        close::{CloseDecision, CloseHandle, CloseOrder, ClosePromptItem},
+        close::{CloseDecision, CloseHandle, CloseOrder},
         close_execution::{CloseHost, CloseJobs},
     },
 };
@@ -72,7 +69,7 @@ pub(crate) enum WindowCloseKind {
 }
 
 impl WindowCloseKind {
-    fn copy(self) -> WindowCloseCopy {
+    fn prompt(self) -> ClosePrompt {
         let (title, detail, action) = match self {
             Self::CloseWindow => (
                 MessageId::WindowConfirmCloseTitle,
@@ -90,59 +87,9 @@ impl WindowCloseKind {
                 MessageId::WindowConfirmQuitServiceAction,
             ),
         };
-        WindowCloseCopy {
-            title: UiText::message(title),
-            detail: UiText::message(detail),
-            action: UiText::message(action),
-        }
+        ClosePrompt::new(UiText::message(title), UiText::message(detail))
+            .with_confirm_label(UiText::message(action))
     }
-}
-
-/// The copy for a window-scoped close, supplied by the caller.
-struct WindowCloseCopy {
-    pub(crate) title: UiText,
-    pub(crate) detail: UiText,
-    pub(crate) action: UiText,
-}
-
-/// Assesses a window-wide close without knowing which window action asked:
-/// the caller supplies the prompt copy, the tabs supply the live state.
-fn assess_window_close(state: &ViewState, copy: WindowCloseCopy) -> CloseKind {
-    let pending_close = state.closes.with_untracked(|q| {
-        q.requests
-            .iter()
-            .any(|r| matches!(r.phase, ClosePhase::Pending | ClosePhase::Unknown(_)))
-    });
-    let creating_workspace =
-        state.first_send_pending() || state.workspace_creation.with_untracked(|c| c.is_some());
-
-    let mut items = tab_kinds::close_rows(state, None);
-    if creating_workspace {
-        items.push(ClosePromptItem {
-            icon: "loader-circle",
-            label: UiText::message(MessageId::WindowCloseWorkspacePending),
-            danger: false,
-        });
-    }
-    if pending_close {
-        items.push(ClosePromptItem {
-            icon: "clock",
-            label: UiText::message(MessageId::WindowCloseClosingPending),
-            danger: false,
-        });
-    }
-
-    if items.is_empty() {
-        return CloseKind::Direct;
-    }
-
-    CloseKind::Confirm(
-        ClosePrompt::new(copy.title, copy.detail)
-            .with_confirm_label(copy.action)
-            .with_danger(true)
-            .with_icon("triangle-alert")
-            .with_items(items),
-    )
 }
 
 pub(super) type Jobs = Rc<CloseJobs<CloseCapture, ResourcePlacementId>>;
@@ -222,7 +169,10 @@ impl ViewState {
         on_confirm: Rc<dyn Fn()>,
         on_cancel: Rc<dyn Fn()>,
     ) {
-        let requirement = assess_window_close(self, kind.copy());
+        let rows = tab_kinds::window_close_rows(self);
+        let requirement = self
+            .closes
+            .with_untracked(|queue| queue.window_requirement(kind.prompt(), rows));
         self.request_window_close_with(requirement, on_confirm, on_cancel);
     }
 

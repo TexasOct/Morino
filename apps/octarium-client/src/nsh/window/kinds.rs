@@ -18,9 +18,9 @@ use octarium_ui_surface::{
     },
 };
 
+use self::close::registered::{CloseBehavior, FILE_CLOSE, SESSION_CLOSE, TERMINAL_CLOSE};
 use super::{
     ViewState,
-    closing::{CloseBehavior, FILE_CLOSE, SESSION_CLOSE, TERMINAL_CLOSE},
     drag::{Activation, Capture},
     pane::{item::PaneItem, projection::Pane},
 };
@@ -266,6 +266,17 @@ pub(crate) fn close_rows(state: &ViewState, pane: Option<&[PaneItem]>) -> Vec<Cl
         .filter_map(|entry| entry.close.as_ref())
         .filter_map(|close| (close.summary)(state, pane))
         .collect()
+}
+
+pub(super) fn window_close_rows(state: &ViewState) -> Vec<ClosePromptItem> {
+    let mut rows = close_rows(state, None);
+    rows.extend(
+        octarium_ui_sessions::first_prompt::workspace::close_summary(
+            state.first_send_pending(),
+            || state.workspace_creation.with_untracked(Option::is_some),
+        ),
+    );
+    rows
 }
 
 #[cfg(test)]

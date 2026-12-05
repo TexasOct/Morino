@@ -63,13 +63,13 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 | --- | --- | --- |
 | 页面挂载 | [`Page`](../../ui/surface/src/lib.rs) 提供 `DESCRIPTOR` 与 `mount`；宿主用 `Registry::register(Surface, factory)` 指定位置 | 功能 crate 提供页面；[`Registry`](../../ui/surface/src/registry.rs) 由 Shell 持有，按 `Surface` 和 `PageId` 调用工厂。 |
 | 标签外观与种类策略 | [`Tab`](../../ui/surface/src/window/tab.rs) 提供标题、关闭标题、无障碍信息、脏状态和装饰；`TabKind` 按资源身份与宿主事实返回对应的 `Tab`，并声明持久化、后端依赖、原生内容和合并策略 | 会话、文件、终端和 Git 提供各自的 kind；[`window/kinds.rs`](../../apps/octarium-client/src/nsh/window/kinds.rs) 集中注册，[`tabs/dispatch.rs`](../../apps/octarium-client/src/nsh/ui/dock/tabs/dispatch.rs) 按 kind 查找。外观 trait 不负责选择、拖放或完成关闭。 |
-| 关闭排队与执行 | [`CloseJob`](../../ui/surface/src/window/close.rs) 通过 `poll`、`decide`、`needs_decision` 暴露关闭工作的进度和决策点 | [`Pane`](../../apps/octarium-client/src/nsh/window/pane/projection.rs) 受理标签或分栏关闭；Shell 的 [`closing.rs`](../../apps/octarium-client/src/nsh/window/closing.rs) 统一排队、确认、轮询和更新布局，按 [`CloseBehavior`](../../apps/octarium-client/src/nsh/window/closing/kinds.rs) 描述符选择工作。用户同意不等于关闭作业已经完成。 |
+| 关闭排队与执行 | [`CloseJob`](../../ui/surface/src/window/close.rs) 通过 `poll`、`decide`、`needs_decision` 暴露关闭工作的进度和决策点 | [`Pane`](../../apps/octarium-client/src/nsh/window/pane/projection.rs) 受理标签或分栏关闭；Shell 的 [`closing.rs`](../../apps/octarium-client/src/nsh/window/closing.rs) 统一排队、确认、轮询和更新布局，按 [`CloseBehavior`](../../apps/octarium-client/src/nsh/window/kinds/close/registered.rs) 描述符选择工作。用户同意不等于关闭作业已经完成。 |
 
 ### 由回调、数据或描述符承担的行为
 
 | 行为 | 当前接入点 | 代码归属 |
 | --- | --- | --- |
-| 关闭判断与确认汇总 | `CloseBehavior` 在同一条注册记录中提供单标签确认、多目标汇总和执行入口；确认与执行仍各自独立 | [`closing/kinds.rs`](../../apps/octarium-client/src/nsh/window/closing/kinds.rs) 按资源收集具体类型的数据。分栏只看其标签；整窗还看保留的编辑器和终端控制器。汇总按会话、终端、文件排列，无需提示的项不显示。 |
+| 关闭判断与确认汇总 | `CloseBehavior` 在同一条注册记录中提供单标签确认、多目标汇总和执行入口；确认与执行仍各自独立 | [`kinds/close/registered.rs`](../../apps/octarium-client/src/nsh/window/kinds/close/registered.rs) 按资源收集具体类型的数据。分栏只看其标签；整窗还看保留的编辑器和终端控制器。汇总按会话、终端、文件排列，无需提示的项不显示。 |
 | 关闭请求去重 | `CloseQueue` 接收显式的分栏键；结果仍按完整捕获目标核对 | [`Pane`](../../apps/octarium-client/src/nsh/window/pane/projection.rs) 提供键，[`CloseQueue`](../../ui/surface/src/window/close.rs) 管理请求。 |
 | 重命名 | 功能提供名称校验，Shell 核对当前目标后提交 | [会话](../../ui/sessions/src/tab.rs)和[文件](../../ui/files/src/view/files/tab.rs)提供校验规则；Shell 管理[会话重命名](../../apps/octarium-client/src/nsh/window/rename.rs)和[文件重命名](../../apps/octarium-client/src/nsh/window/files/mutate.rs)的弹窗与请求。 |
 | 调整分栏尺寸 | 拖柄通过回调报告限制范围内的比例 | 共享[分栏拖柄](../../ui/surface/src/dock/splitter.rs)负责拖动和键盘调整；调用方保存状态。原生窗口尺寸仍走 `WindowRef`。 |

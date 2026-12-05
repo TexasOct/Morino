@@ -124,6 +124,30 @@ impl<C> Default for CloseQueue<C> {
 }
 
 impl<C: Clone + PartialEq> CloseQueue<C> {
+    /// Append retained close work after the registered window summaries.
+    pub fn window_requirement(
+        &self,
+        prompt: ClosePrompt,
+        mut items: Vec<ClosePromptItem>,
+    ) -> CloseKind {
+        if self
+            .requests
+            .iter()
+            .any(|request| matches!(request.phase, ClosePhase::Pending | ClosePhase::Unknown(_)))
+        {
+            items.push(ClosePromptItem {
+                icon: "clock",
+                label: UiText::message(MessageId::WindowCloseClosingPending),
+                danger: false,
+            });
+        }
+        if items.is_empty() {
+            CloseKind::Direct
+        } else {
+            CloseKind::Confirm(prompt.with_items(items))
+        }
+    }
+
     /// Admits a close whose prompt stays visible while it settles.
     pub fn request(&mut self, scope: u64, capture: C, prompt: ClosePrompt) -> Option<u64> {
         self.enqueue(scope, capture, prompt, true)

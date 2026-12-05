@@ -1,6 +1,4 @@
-//! Close admission per built-in native kind. The queue, polling and settlement
-//! stay in `closing`; this file is the only place that knows how a session,
-//! file or terminal is asked to close.
+//! Register consent, summaries, admission and settlement for each native kind.
 use octarium_api::WorkspaceKey;
 use octarium_ui_sessions::controller::closing::{CloseIntent, ClosedSession};
 use octarium_ui_surface::window::close::{CloseHandle, CloseOrder, ClosePromptItem};

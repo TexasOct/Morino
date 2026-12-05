@@ -400,45 +400,11 @@ impl Worker {
         {
             let directory_lane = observation.workspace.files().directory_lane();
             let wake = self.tasks.waker().clone();
-            use octarium_client_store::{Patch, Selector};
-            let store = self.presentation.get().cloned();
-            let workspace = scope.workspace.clone();
-            let record = store
-                .as_ref()
-                .map(|s| s.read(&Selector::layout(workspace.clone())).value)
-                .unwrap_or_default();
-            let request = self.request.clone();
-            let captured = scope.request;
-            let disclosure = octarium_ui_files::browser::Disclosure {
-                expanded: record.layout.expanded_directories,
-                save: Box::new(move |before, after| {
-                    if request.load(Ordering::Acquire) != captured {
-                        return Err("File observation changed".into());
-                    }
-                    let store = store
-                        .as_ref()
-                        .ok_or("Workspace presentation store unavailable")?;
-                    let opened = after
-                        .iter()
-                        .filter(|p| before.binary_search(p).is_err())
-                        .cloned()
-                        .collect();
-                    let closed = before
-                        .iter()
-                        .filter(|p| after.binary_search(p).is_err())
-                        .cloned()
-                        .collect();
-                    store
-                        .submit(Patch::Disclosure {
-                            workspace: workspace.clone(),
-                            epoch: record.epoch,
-                            opened,
-                            closed,
-                        })
-                        .map(|_| ())
-                        .map_err(|e| e.to_string())
-                }),
-            };
+            let disclosure = octarium_ui_files::browser::Disclosure::stored(
+                &scope,
+                self.presentation.get().cloned(),
+                self.request.clone(),
+            );
             match FileBrowser::subscribe(
                 scope,
                 observation.workspace.workspace_root().display().to_string(),

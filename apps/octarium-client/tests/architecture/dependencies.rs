@@ -559,6 +559,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "nsh-core",
                 "octarium-api",
                 "octarium-client-ipc",
+                "octarium-client-store",
                 "octarium-domain",
                 "octarium-i18n",
                 "octarium-store",

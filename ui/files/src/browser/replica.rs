@@ -1,4 +1,5 @@
 //! Projection owner for the push-only directory source. No filesystem IO here.
+use octarium_client_store::{ClientStore, Patch, Selector};
 use octarium_domain::workspace::WorkspaceFileId;
 
 use super::*;
@@ -11,6 +12,47 @@ type SaveDisclosure =
 pub struct Disclosure {
     pub expanded: Vec<WorkspaceFileId>,
     pub save: SaveDisclosure,
+}
+
+impl Disclosure {
+    pub fn stored(scope: &FilesScope, store: Option<ClientStore>, request: Arc<AtomicU64>) -> Self {
+        let workspace = scope.workspace.clone();
+        let record = store
+            .as_ref()
+            .map(|store| store.read(&Selector::layout(workspace.clone())).value)
+            .unwrap_or_default();
+        let captured_request = scope.request;
+        Self {
+            expanded: record.layout.expanded_directories,
+            save: Box::new(move |before, after| {
+                if request.load(Ordering::Acquire) != captured_request {
+                    return Err("File observation changed".into());
+                }
+                let store = store
+                    .as_ref()
+                    .ok_or("Workspace presentation store unavailable")?;
+                let opened = after
+                    .iter()
+                    .filter(|path| before.binary_search(path).is_err())
+                    .cloned()
+                    .collect();
+                let closed = before
+                    .iter()
+                    .filter(|path| after.binary_search(path).is_err())
+                    .cloned()
+                    .collect();
+                store
+                    .submit(Patch::Disclosure {
+                        workspace: workspace.clone(),
+                        epoch: record.epoch,
+                        opened,
+                        closed,
+                    })
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            }),
+        }
+    }
 }
 impl FileBrowser {
     pub fn subscribe(

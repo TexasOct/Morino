@@ -64,7 +64,7 @@ fn files_tree_refuses_missing_capabilities_before_opening_a_stream() {
         bootstrap.capabilities.features = features.into_iter().map(str::to_owned).collect();
         let files = RemoteFiles::new(peer.control.client().clone(), workspace.clone(), &bootstrap);
         assert!(
-            matches!(files.directory_replica(), Err(detail) if detail.contains("does not support Files directory patches"))
+            matches!(files.directory_lane().replica(), Err(detail) if detail.contains("does not support Files directory patches"))
         );
     }
 }

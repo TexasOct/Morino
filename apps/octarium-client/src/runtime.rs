@@ -59,7 +59,6 @@ pub(crate) mod files;
 mod git;
 mod lifecycle;
 use failure::Failure;
-mod project;
 mod projection;
 pub(crate) mod rename;
 pub(crate) mod session;

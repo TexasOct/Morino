@@ -20,7 +20,9 @@ and the foreground request still matches.
 
 `registry` owns project registration, branch discovery, workspace creation and
 exact-identity readback. `registry/rename.rs` retains the original mutation
-and read-only receipt inspection across navigation. Its private `naming`
+and read-only receipt inspection across navigation. Project and workspace
+rename validation lives beside it, with the projected rows under `registry`.
+The private `naming`
 module verifies receipts and decides whether the observed registry covers a rename
 or needs a patch or readback. `registry/archive.rs` checks versions and chooses the original
 workspace or control lane for archives and removal. The app projects registry

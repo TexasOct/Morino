@@ -1,23 +1,20 @@
 //! Registry actions against a captured project, independent of selected workspace.
 use octarium_api::{Command, ServiceId};
 
-use super::{rename::validate_registry_name, snapshot};
+use super::validate_registry_name;
+use crate::registry::ProjectRow;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ProjectCapture {
-    pub(crate) request: u64,
-    pub(crate) service: ServiceId,
-    pub(crate) project: octarium_domain::workspace::ProjectId,
-    pub(crate) title: String,
-    pub(crate) version: octarium_api::snapshots::RegistryVersion,
+pub struct ProjectCapture {
+    pub request: u64,
+    pub service: ServiceId,
+    pub project: octarium_domain::workspace::ProjectId,
+    pub title: String,
+    pub version: octarium_api::snapshots::RegistryVersion,
 }
 
 impl ProjectCapture {
-    pub(crate) fn current(
-        &self,
-        matches_registry: bool,
-        projects: &[snapshot::ProjectRow],
-    ) -> bool {
+    pub fn current(&self, matches_registry: bool, projects: &[ProjectRow]) -> bool {
         let mut matching = projects.iter().filter(|row| row.id == self.project);
         matches_registry
             && matching.next().is_some_and(|row| {
@@ -28,10 +25,10 @@ impl ProjectCapture {
 }
 
 impl ProjectCapture {
-    pub(super) fn rename(
+    pub fn rename(
         &self,
         registry_matches: bool,
-        rows: &[snapshot::ProjectRow],
+        rows: &[ProjectRow],
         name: &str,
     ) -> Result<Command, String> {
         if !self.current(registry_matches, rows) {

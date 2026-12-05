@@ -1,6 +1,7 @@
 //! Worker-owned publication facts. Native display state and presentation-only
 //! errors never enter the mailbox or the worker's authority checks.
 use octarium_api::{BackendId, ServiceId, WorkspaceKey, snapshots::RegistrySnapshot};
+#[cfg(test)]
 use octarium_domain::workspace::ProjectId;
 use octarium_ui_files::browser::FilesView;
 use octarium_ui_git::reader::GitView;
@@ -9,31 +10,7 @@ use octarium_ui_sessions::{controller::mailbox::Watermarks, row::SessionRow};
 
 pub(crate) use octarium_ui_sessions::tab::SessionTabSnapshot;
 
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct WorkspaceRow {
-    pub(crate) key: WorkspaceKey,
-    pub(crate) title: String,
-    pub(crate) project: String,
-    pub(crate) project_id: ProjectId,
-    pub(crate) checkout: Option<std::path::PathBuf>,
-    pub(crate) naming: Option<octarium_domain::workspace::WorkspaceNaming>,
-}
-
-impl WorkspaceRow {
-    pub(crate) fn root(&self) -> &std::path::Path {
-        self.checkout
-            .as_deref()
-            .unwrap_or_else(|| self.project_id.as_path())
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct ProjectRow {
-    pub(crate) id: ProjectId,
-    pub(crate) title: String,
-    pub(crate) archived: bool,
-    pub(crate) version: Option<octarium_api::snapshots::RegistryVersion>,
-}
+pub(crate) use octarium_client_workspace::registry::{ProjectRow, WorkspaceRow};
 
 /// Connection-recovery progress published to the UI without leaking timer internals.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -239,64 +216,7 @@ impl Snapshot {
     }
 }
 
-pub(super) fn project_registry_rows(
-    backend: &BackendId,
-    registry: &RegistrySnapshot,
-) -> (Vec<ProjectRow>, Vec<WorkspaceRow>) {
-    let mut projects: Vec<ProjectRow> = registry
-        .projects
-        .iter()
-        .map(|project| ProjectRow {
-            id: project.id.clone(),
-            title: project.display_name.clone(),
-            archived: registry.archived_projects.contains(&project.id),
-            version: registry.version.clone(),
-        })
-        .collect();
-    // Keep registry project order, including empty projects. An unlisted
-    // parent still gets a group, in first-workspace order, without inventing
-    // a label-based identity or hiding a registered workspace.
-    for workspace in &registry.workspaces {
-        if !projects
-            .iter()
-            .any(|project| project.id == workspace.project_id)
-        {
-            projects.push(ProjectRow {
-                id: workspace.project_id.clone(),
-                title: workspace.project_id.as_path().display().to_string(),
-                archived: false,
-                version: None,
-            });
-        }
-    }
-    let workspaces = registry
-        .workspaces
-        .iter()
-        .map(|workspace| WorkspaceRow {
-            key: WorkspaceKey {
-                backend: backend.clone(),
-                workspace: workspace.id.clone(),
-            },
-            title: workspace.name.clone(),
-            naming: registry.workspace_naming.get(&workspace.id).cloned(),
-            project_id: workspace.project_id.clone(),
-            checkout: workspace.checkout.clone(),
-            project: registry
-                .projects
-                .iter()
-                .find(|project| project.id == workspace.project_id)
-                .map(|project| project.display_name.clone())
-                .unwrap_or_else(|| workspace.project_id.as_path().display().to_string()),
-        })
-        .collect();
-    // Keep the active prefix contiguous for the draft picker, preserving order within each group.
-    projects.sort_by_key(|row| row.archived);
-    (projects, workspaces)
-}
-
-pub(crate) fn active_projects(projects: &[ProjectRow]) -> &[ProjectRow] {
-    &projects[..projects.partition_point(|row| !row.archived)]
-}
+pub(crate) use octarium_client_workspace::registry::{active_projects, project_registry_rows};
 
 #[cfg(test)]
 mod tests {

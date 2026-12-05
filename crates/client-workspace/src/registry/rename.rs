@@ -10,9 +10,15 @@ use octarium_api::{BackendError, BackendId, CommandResult, ServiceId};
 use octarium_sync::PoisonExt;
 
 mod naming;
+mod project;
+mod validation;
+mod workspace;
 
 use naming::project_failure_needs_readback;
 pub use naming::{AppliedRename, Target};
+pub use project::ProjectCapture;
+pub use validation::{NameError, validate_registry_name};
+pub use workspace::{WorkspaceCapture, validate_name};
 
 const MAX_UNRESOLVED_RENAMES: usize = 8;
 

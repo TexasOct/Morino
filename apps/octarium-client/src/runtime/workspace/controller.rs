@@ -10,7 +10,6 @@ pub(crate) mod content;
 pub(crate) mod creation;
 pub(crate) mod layout;
 pub(crate) mod lifecycle;
-pub(crate) mod naming;
 pub(crate) mod navigation;
 pub(crate) mod order;
 

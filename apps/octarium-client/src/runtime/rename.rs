@@ -12,9 +12,8 @@ use crate::ipc::RegistryCommandObservation;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub(crate) use super::{
-    project::ProjectCapture,
-    workspace::controller::naming::{Capture, validate_name},
+pub(crate) use octarium_client_workspace::registry::rename::{
+    NameError, ProjectCapture, WorkspaceCapture as Capture, validate_name, validate_registry_name,
 };
 
 #[derive(Clone)]
@@ -189,34 +188,6 @@ impl Worker {
             crate::async_runtime::spawn(executor);
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NameError {
-    Invalid,
-    Duplicate,
-    Unavailable,
-}
-
-impl std::fmt::Display for NameError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Invalid => "Use a trimmed name of 1–256 bytes without control characters",
-            Self::Duplicate => "A workspace in this project already has that name",
-            Self::Unavailable => "Workspace unavailable",
-        })
-    }
-}
-
-pub(crate) fn validate_registry_name(name: &str) -> Result<(), NameError> {
-    if name.trim().is_empty()
-        || name.trim() != name
-        || name.len() > 256
-        || name.chars().any(char::is_control)
-    {
-        return Err(NameError::Invalid);
-    }
-    Ok(())
 }
 
 fn session_current(capture: &SessionCapture, model: &Snapshot) -> bool {

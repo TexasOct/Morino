@@ -15,6 +15,9 @@ use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition
 pub mod archive;
 mod exchange;
 pub mod rename;
+mod rows;
+
+pub use rows::{ProjectRow, WorkspaceRow, active_projects, project_registry_rows};
 
 pub use exchange::{
     RegistryCommand, archives, authority, project_branches, project_settings,

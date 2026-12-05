@@ -2,21 +2,19 @@
 use octarium_api::{Command, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceNaming;
 
-use crate::runtime::{
-    rename::{NameError, validate_registry_name},
-    snapshot,
-};
+use super::{NameError, validate_registry_name};
+use crate::registry::WorkspaceRow;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Capture {
-    pub(crate) request: u64,
-    pub(crate) service: ServiceId,
-    pub(crate) workspace: WorkspaceKey,
-    pub(crate) naming: WorkspaceNaming,
+pub struct WorkspaceCapture {
+    pub request: u64,
+    pub service: ServiceId,
+    pub workspace: WorkspaceKey,
+    pub naming: WorkspaceNaming,
 }
 
-impl Capture {
-    pub(crate) fn current(&self, registry_matches: bool, rows: &[snapshot::WorkspaceRow]) -> bool {
+impl WorkspaceCapture {
+    pub fn current(&self, registry_matches: bool, rows: &[WorkspaceRow]) -> bool {
         let mut targets = rows.iter().filter(|row| row.key == self.workspace);
         registry_matches
             && self.workspace.backend == self.service.backend
@@ -25,10 +23,10 @@ impl Capture {
                 .is_some_and(|row| row.naming.as_ref() == Some(&self.naming))
             && targets.next().is_none()
     }
-    pub(crate) fn command(
+    pub fn command(
         &self,
         registry_matches: bool,
-        rows: &[snapshot::WorkspaceRow],
+        rows: &[WorkspaceRow],
         name: &str,
     ) -> Result<Command, String> {
         if !self.current(registry_matches, rows) {
@@ -43,8 +41,8 @@ impl Capture {
     }
 }
 
-pub(crate) fn validate_name(
-    workspaces: &[snapshot::WorkspaceRow],
+pub fn validate_name(
+    workspaces: &[WorkspaceRow],
     workspace: &WorkspaceKey,
     name: &str,
 ) -> Result<(), NameError> {

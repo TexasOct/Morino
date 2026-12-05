@@ -815,24 +815,7 @@ impl Pane {
                 p.canonical
                     .retain(|_, known| !known.same_close_owner(resource));
                 // Any remaining same-key placement really is a replacement.
-                let replacement = p.resources.keys().any(|known| {
-                    known.workspace == resource.workspace
-                        && match (&known.identity, &resource.identity) {
-                            (
-                                ResourceIdentity::Session { key: a, .. },
-                                ResourceIdentity::Session { key: b, .. },
-                            ) => a == b,
-                            (
-                                ResourceIdentity::File { file: a, .. },
-                                ResourceIdentity::File { file: b, .. },
-                            ) => a == b,
-                            (
-                                ResourceIdentity::Terminal { binding_request: a },
-                                ResourceIdentity::Terminal { binding_request: b },
-                            ) => a == b,
-                            _ => false,
-                        }
-                });
+                let replacement = p.resources.keys().any(|known| resource.replaces(known));
                 if !replacement
                     && let Some(item) = item.as_ref()
                     && let Some(known) = p
@@ -851,29 +834,10 @@ impl Pane {
                     });
                 }
             });
-            let leaf = self.state.for_leaf(capture.leaf.0);
-            if let ResourceIdentity::Session {
-                key,
-                authority_request,
-                service,
-                incarnation,
-                generation,
-                ..
-            } = &resource.identity
-                && self.state.model.with_untracked(|m| {
-                    m.selected.as_ref() != Some(&key.workspace)
-                        || (m.request == *authority_request
-                            && m.service == *service
-                            && !m.sessions.iter().any(|row| {
-                                row.key == *key
-                                    && (row.incarnation != *incarnation
-                                        || row.generation != *generation)
-                            }))
-                })
-                && leaf.selected.get_untracked().as_ref() == Some(key)
+            if let Some(settle) = crate::nsh::window::kinds::closer(resource.identity.kind())
+                .and_then(|closer| closer.settle_selection)
             {
-                leaf.selected.set(None);
-                leaf.primary_surface.set(true);
+                settle(&self.state.for_leaf(capture.leaf.0), resource);
             }
         });
         true

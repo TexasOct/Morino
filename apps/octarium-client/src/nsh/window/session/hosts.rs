@@ -411,30 +411,6 @@ impl ViewState {
             .with(|model| reconcile_selection(model, state.selected, state.selection_revision));
     }
 
-    /// An old close can settle without removing a replacement placement. Native
-    /// identity is key/incarnation, so a new authority sharing that body must not
-    /// be retired by the old successful operation.
-    pub(in crate::nsh::window) fn settle_session_host(&self, closed: &ResourcePlacementId) {
-        let ResourceIdentity::Session {
-            key, incarnation, ..
-        } = &closed.identity
-        else {
-            return;
-        };
-        let replacement = self.placements.with_untracked(|placements| {
-            placements.resources.keys().any(|known| {
-                known.workspace == closed.workspace
-                    && matches!(&known.identity,
-                        ResourceIdentity::Session { key: current, incarnation: current_incarnation, .. }
-                            if current == key && current_incarnation == incarnation)
-                    && !known.same_close_owner(closed)
-            })
-        });
-        if !replacement {
-            self.close_session_host(key, *incarnation);
-        }
-    }
-
     pub(in crate::nsh::window) fn close_session_host(
         &self,
         key: &SessionKey,

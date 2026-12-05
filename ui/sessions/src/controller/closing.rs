@@ -13,6 +13,50 @@ use octarium_api::{
 use octarium_sync::PoisonExt;
 use octarium_ui_surface::window::close::{CloseDecision, CloseHandle, CloseJob, CloseProgress};
 
+use crate::row::SessionRow;
+
+pub struct ClosedSession<'a> {
+    pub key: &'a SessionKey,
+    pub incarnation: Option<u64>,
+    pub generation: Option<u64>,
+    pub request: u64,
+    pub service: Option<&'a ServiceId>,
+}
+
+impl ClosedSession<'_> {
+    pub fn clears_selection(
+        &self,
+        workspace: Option<&WorkspaceKey>,
+        request: u64,
+        service: Option<&ServiceId>,
+        rows: &[SessionRow],
+        selected: Option<&SessionKey>,
+    ) -> bool {
+        selected == Some(self.key)
+            && (workspace != Some(&self.key.workspace)
+                || (request == self.request
+                    && service == self.service
+                    && !rows.iter().any(|row| {
+                        &row.key == self.key
+                            && (row.incarnation != self.incarnation
+                                || row.generation != self.generation)
+                    })))
+    }
+
+    /// The native identity is the session key and incarnation. A replacement
+    /// authority can still use that same body.
+    pub fn retires_host<'a>(
+        &self,
+        placements: impl IntoIterator<Item = (&'a SessionKey, Option<u64>, bool)>,
+    ) -> bool {
+        !placements
+            .into_iter()
+            .any(|(key, incarnation, same_owner)| {
+                key == self.key && incarnation == self.incarnation && !same_owner
+            })
+    }
+}
+
 pub type SessionCloseResult = Arc<Mutex<Option<Result<(), (String, bool)>>>>;
 
 /// Captured tab authority, queued by the window and consumed by the session owner.

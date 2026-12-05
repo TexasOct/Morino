@@ -2,7 +2,7 @@
 //! stay in `closing`; this file is the only place that knows how a session,
 //! file or terminal is asked to close.
 use octarium_api::WorkspaceKey;
-use octarium_ui_sessions::controller::closing::CloseIntent;
+use octarium_ui_sessions::controller::closing::{CloseIntent, ClosedSession};
 use octarium_ui_surface::window::close::{CloseHandle, CloseOrder, ClosePromptItem};
 
 use octarium_ui_surface::window::close::CloseKind;
@@ -10,19 +10,25 @@ use octarium_ui_surface::window::close::CloseKind;
 use crate::{
     nsh::window::{
         ViewState,
-        pane::{item::PaneItem, placement::ResourceIdentity},
+        pane::{
+            item::PaneItem,
+            placement::{ResourceIdentity, ResourcePlacementId},
+        },
     },
     runtime::Connection,
 };
 
 type CloseAdmit =
     fn(&Connection, u64, &WorkspaceKey, &ResourceIdentity) -> Result<Option<CloseHandle>, String>;
+type Settle = fn(&ViewState, &ResourcePlacementId);
 
 /// A kind's consent, summary and execution share registration, not state.
 pub(crate) struct CloseBehavior {
     pub(crate) requirement: fn(&ViewState, &PaneItem) -> CloseKind,
     pub(crate) summary: fn(&ViewState, Option<&[PaneItem]>) -> Option<ClosePromptItem>,
     pub(crate) admit: CloseAdmit,
+    pub(crate) settle_selection: Option<Settle>,
+    pub(crate) settle_host: Option<Settle>,
     pub(crate) order: CloseOrder,
     pub(crate) checkpoint: bool,
 }
@@ -31,6 +37,8 @@ pub(crate) const SESSION_CLOSE: CloseBehavior = CloseBehavior {
     requirement: session_requirement,
     summary: session_summary,
     admit: session,
+    settle_selection: Some(session_selection),
+    settle_host: Some(session_host),
     order: CloseOrder::Process,
     checkpoint: false,
 };
@@ -39,6 +47,8 @@ pub(crate) const TERMINAL_CLOSE: CloseBehavior = CloseBehavior {
     requirement: terminal_requirement,
     summary: terminal_summary,
     admit: terminal,
+    settle_selection: None,
+    settle_host: None,
     order: CloseOrder::Process,
     checkpoint: true,
 };
@@ -47,9 +57,74 @@ pub(crate) const FILE_CLOSE: CloseBehavior = CloseBehavior {
     requirement: file_requirement,
     summary: file_summary,
     admit: file,
+    settle_selection: None,
+    settle_host: None,
     order: CloseOrder::Decision,
     checkpoint: false,
 };
+
+fn closed_session(resource: &ResourcePlacementId) -> Option<ClosedSession<'_>> {
+    let ResourceIdentity::Session {
+        key,
+        incarnation,
+        generation,
+        authority_request,
+        service,
+        ..
+    } = &resource.identity
+    else {
+        return None;
+    };
+    Some(ClosedSession {
+        key,
+        incarnation: *incarnation,
+        generation: *generation,
+        request: *authority_request,
+        service: service.as_ref(),
+    })
+}
+
+fn session_selection(leaf: &ViewState, resource: &ResourcePlacementId) {
+    let Some(session) = closed_session(resource) else {
+        return;
+    };
+    let clear = leaf.model.with_untracked(|model| {
+        session.clears_selection(
+            model.selected.as_ref(),
+            model.request,
+            model.service.as_ref(),
+            &model.sessions,
+            leaf.selected.get_untracked().as_ref(),
+        )
+    });
+    if clear {
+        leaf.selected.set(None);
+        leaf.primary_surface.set(true);
+    }
+}
+
+fn session_host(view: &ViewState, resource: &ResourcePlacementId) {
+    let Some(session) = closed_session(resource) else {
+        return;
+    };
+    let retire = view.placements.with_untracked(|placements| {
+        session.retires_host(placements.resources.keys().filter_map(|known| {
+            if known.workspace != resource.workspace {
+                return None;
+            }
+            let ResourceIdentity::Session {
+                key, incarnation, ..
+            } = &known.identity
+            else {
+                return None;
+            };
+            Some((key, *incarnation, known.same_close_owner(resource)))
+        }))
+    });
+    if retire {
+        view.close_session_host(session.key, session.incarnation);
+    }
+}
 
 fn session(
     connection: &Connection,

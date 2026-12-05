@@ -302,7 +302,11 @@ impl CloseHost<ResourcePlacementId> for CapturedCloseHost<'_> {
     }
 
     fn settle_host(&self, resource: &ResourcePlacementId) {
-        self.view.settle_session_host(resource);
+        if let Some(settle) =
+            tab_kinds::closer(resource.identity.kind()).and_then(|closer| closer.settle_host)
+        {
+            settle(self.view, resource);
+        }
     }
 
     fn cancel(&self) -> bool {

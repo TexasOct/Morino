@@ -30,7 +30,17 @@ pub struct MutationFields {
     pub error: Signal<Option<String>>,
 }
 
-use crate::mutate::MutationTarget;
+use crate::{
+    browser::FilesScope,
+    mutate::{MutationTarget, TreeMutation},
+};
+
+pub struct PendingMutation {
+    pub token: Rc<()>,
+    pub target: MutationTarget,
+    pub restore_focus: Rc<dyn Fn()>,
+    pub operation: TreeMutation,
+}
 
 #[derive(Clone)]
 pub enum FileMutation {
@@ -76,6 +86,79 @@ impl FileMutation {
                 Some(restore_focus.as_ref())
             }
         }
+    }
+    pub fn confirm_rename(
+        self,
+        original: &Rc<()>,
+        fields: MutationFields,
+        scope_current: impl FnOnce(&FilesScope) -> bool,
+    ) -> Option<PendingMutation> {
+        use super::{file_entry_name, validate_entry_rename};
+
+        let Self::Rename {
+            token,
+            target,
+            tab_guard,
+            value,
+            error,
+            restore_focus,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if !Rc::ptr_eq(original, &token) || !fields.available() {
+            return None;
+        }
+        if !scope_current(&target.scope) {
+            error.set(Some("The original file scope is no longer current".into()));
+            return None;
+        }
+        let new_name = value.get_untracked();
+        if tab_guard.as_ref().is_some_and(|guard| !guard()) {
+            error.set(Some("The original file tab is no longer current".into()));
+            return None;
+        }
+        let guarded_name = tab_guard.as_ref().map(|_| file_entry_name(&target.file));
+        let current_name = guarded_name.as_deref().unwrap_or(&target.entry_name);
+        validate_entry_rename(current_name, &new_name).ok()?;
+        fields.begin().then_some(PendingMutation {
+            token,
+            target,
+            restore_focus,
+            operation: TreeMutation::Rename(new_name),
+        })
+    }
+
+    pub fn confirm_delete(
+        self,
+        original: &Rc<()>,
+        fields: MutationFields,
+        scope_current: impl FnOnce(&FilesScope) -> bool,
+    ) -> Option<PendingMutation> {
+        let Self::Delete {
+            token,
+            target,
+            pending,
+            error,
+            restore_focus,
+        } = self
+        else {
+            return None;
+        };
+        if !Rc::ptr_eq(original, &token) || pending.get_untracked() {
+            return None;
+        }
+        if !scope_current(&target.scope) {
+            error.set(Some("The original file scope is no longer current".into()));
+            return None;
+        }
+        fields.begin().then_some(PendingMutation {
+            token,
+            target,
+            restore_focus,
+            operation: TreeMutation::Delete,
+        })
     }
 }
 

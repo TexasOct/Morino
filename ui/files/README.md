@@ -16,6 +16,7 @@ Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 | `create.rs` | retained New File / New Folder controller: preparation, queued confirmation and withdrawal |
 | `create/coordinator.rs` | bounded capture and dispatch on the supplied workspace lease, mailbox tickets and admission fence |
 | `create_receipts.rs` | correlation of the original create result before accepting success |
+| `mutate.rs` | captured rename and delete targets, typed execution and success follow-ups |
 | `ports.rs` | the seams the client implements (source files, drafts, Git) |
 | `view/` | NSH file panes |
 

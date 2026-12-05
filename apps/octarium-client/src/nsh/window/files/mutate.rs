@@ -8,8 +8,8 @@ pub(crate) use octarium_ui_files::view::files::form::FileMutation;
 use octarium_ui_files::{
     FilesTreePath, TreeProjectionKey, TreeProjectionKind,
     browser::FilesScope,
-    mutate::{CaptureError, MutationTarget, TreeMutation},
-    view::files::{ResourceError, ResourceMutators, ResourceTarget},
+    mutate::MutationTarget,
+    view::files::{ResourceError, ResourceMutators, ResourceTarget, form::PendingMutation},
 };
 
 use super::super::*;
@@ -112,16 +112,7 @@ impl ViewState {
         if !self.file_mutation_scope_current(&target.scope) {
             return Err(ResourceError::Stale.message());
         }
-        MutationTarget::capture(
-            target.scope.clone(),
-            target.key.clone(),
-            &target.path,
-            target.kind == TreeProjectionKind::Directory,
-        )
-        .map_err(|error| match error {
-            CaptureError::Stale => ResourceError::Stale.message(),
-            CaptureError::PathEncoding => ResourceError::PathEncoding.message(),
-        })
+        target.mutation_target()
     }
 
     fn file_mutation_scope_current(&self, scope: &FilesScope) -> bool {
@@ -144,98 +135,36 @@ impl ViewState {
     }
 
     pub(crate) fn confirm_file_rename(&self, original: &Rc<()>) {
-        use octarium_ui_files::view::files::{file_entry_name, validate_entry_rename};
-
-        let Some(mutation @ FileMutation::Rename { .. }) = self.file_mutation.get_untracked()
-        else {
-            return;
-        };
-        let FileMutation::Rename {
-            token,
-            target,
-            tab_guard,
-            value,
-            error,
-            ..
-        } = &mutation
-        else {
-            return;
-        };
-        if !Rc::ptr_eq(original, token) || !self.file_mutation_fields.available() {
-            return;
-        }
-        if !self.file_mutation_scope_current(&target.scope) {
-            error.set(Some("The original file scope is no longer current".into()));
-            return;
-        }
-        let new_name = value.get_untracked();
-        if let Some(guard) = tab_guard
-            && !guard()
+        if self.owner.is_live()
+            && let Some(form) = self.file_mutation.get_untracked()
+            && let Some(pending) =
+                form.confirm_rename(original, self.file_mutation_fields, |scope| {
+                    self.file_mutation_scope_current(scope)
+                })
         {
-            error.set(Some("The original file tab is no longer current".into()));
-            return;
+            self.start_tree_mutation(pending);
         }
-        let guarded_name = tab_guard.as_ref().map(|_| file_entry_name(&target.file));
-        let current_name = guarded_name.as_deref().unwrap_or(&target.entry_name);
-        if validate_entry_rename(current_name, &new_name).is_ok() {
-            self.submit_file_rename(mutation, new_name);
-        }
-    }
-
-    fn submit_file_rename(&self, mutation: FileMutation, new_name: String) {
-        if !self.owner.is_live() {
-            return;
-        }
-        let FileMutation::Rename {
-            token,
-            target,
-            restore_focus,
-            ..
-        } = mutation
-        else {
-            return;
-        };
-        if !self.file_mutation_fields.begin() {
-            return;
-        }
-        self.start_tree_mutation(token, target, restore_focus, TreeMutation::Rename(new_name));
     }
 
     pub(crate) fn confirm_file_delete(&self, original: &Rc<()>) {
-        if !self.owner.is_live() {
-            return;
+        if self.owner.is_live()
+            && let Some(form) = self.file_mutation.get_untracked()
+            && let Some(pending) =
+                form.confirm_delete(original, self.file_mutation_fields, |scope| {
+                    self.file_mutation_scope_current(scope)
+                })
+        {
+            self.start_tree_mutation(pending);
         }
-        let Some(FileMutation::Delete {
-            token,
-            target,
-            pending,
-            error,
-            restore_focus,
-            ..
-        }) = self.file_mutation.with_untracked(|m| m.clone())
-        else {
-            return;
-        };
-        if !Rc::ptr_eq(original, &token) || pending.get_untracked() {
-            return;
-        }
-        if !self.file_mutation_scope_current(&target.scope) {
-            error.set(Some("The original file scope is no longer current".into()));
-            return;
-        }
-        if !self.file_mutation_fields.begin() {
-            return;
-        }
-        self.start_tree_mutation(token, target, restore_focus, TreeMutation::Delete);
     }
 
-    fn start_tree_mutation(
-        &self,
-        token: Rc<()>,
-        target: MutationTarget,
-        restore_focus: Rc<dyn Fn()>,
-        mutation: TreeMutation,
-    ) {
+    fn start_tree_mutation(&self, pending: PendingMutation) {
+        let PendingMutation {
+            token,
+            target,
+            restore_focus,
+            operation,
+        } = pending;
         use octarium_domain::files::FileOperationError;
 
         let started = self
@@ -247,7 +176,7 @@ impl ViewState {
                     .model
                     .with_untracked(|model| model.service.clone())
                     .ok_or(FileOperationError::Denied)?;
-                connection.start_file_mutation(target, &service, mutation)
+                connection.start_file_mutation(target, &service, operation)
             });
         let completion = match started {
             Ok(completion) => completion,

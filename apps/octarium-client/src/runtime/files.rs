@@ -95,7 +95,6 @@ impl Connection {
         octarium_domain::files::FileOperationError,
     > {
         use octarium_domain::files::FileOperationError;
-        use octarium_ui_files::mutate::TreeMutation;
 
         let workspace = self
             .workspace_lane(&target.scope.workspace)
@@ -113,13 +112,7 @@ impl Connection {
         let notify = self.worker_notify.clone();
         Ok(crate::async_runtime::spawn(async move {
             let files = workspace.files();
-            let result = match mutation {
-                TreeMutation::Rename(name) => files
-                    .rename_entry_async(&target.file, &name)
-                    .await
-                    .map(|_| ()),
-                TreeMutation::Delete => files.delete_entry_async(&target.file).await,
-            };
+            let result = mutation.execute(files.access(), &target.file).await;
             let settled = target.complete(result, editor.as_ref(), |refresh| {
                 if !stop.load(Ordering::Acquire)
                     && request.load(Ordering::Acquire) == refresh.scope.request

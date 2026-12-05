@@ -291,6 +291,7 @@ fn rename_and_delete_entry_async_round_trip_over_wire() {
 
     use octarium_api::BackendId;
     use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
+    use octarium_ui_files::mutate::TreeMutation;
 
     let workspace = WorkspaceKey {
         backend: BackendId::parse("local").unwrap(),
@@ -334,8 +335,10 @@ fn rename_and_delete_entry_async_round_trip_over_wire() {
         peer.control.bootstrap(),
     );
     let old = WorkspaceFileId::new("old.txt").unwrap();
-    let renamed =
-        crate::async_runtime::block_on(files.rename_entry_async(&old, "new.txt")).unwrap();
-    assert_eq!(renamed.as_path(), Path::new("new.txt"));
-    crate::async_runtime::block_on(files.delete_entry_async(&renamed)).unwrap();
+    let renamed = WorkspaceFileId::new("new.txt").unwrap();
+    crate::async_runtime::block_on(
+        TreeMutation::Rename("new.txt".into()).execute(files.access(), &old),
+    )
+    .unwrap();
+    crate::async_runtime::block_on(TreeMutation::Delete.execute(files.access(), &renamed)).unwrap();
 }

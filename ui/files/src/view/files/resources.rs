@@ -2,6 +2,7 @@
 use octarium_ui_theme::occlusion::{ExitState, Occlusion, Popup, PopupExit};
 
 use super::*;
+use crate::mutate::{CaptureError, MutationTarget};
 
 type CopySignal = ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>;
 
@@ -31,6 +32,19 @@ pub struct ResourceTarget {
     pub is_symlink: bool,
 }
 impl ResourceTarget {
+    pub fn mutation_target(&self) -> Result<MutationTarget, UiText> {
+        MutationTarget::capture(
+            self.scope.clone(),
+            self.key.clone(),
+            &self.path,
+            self.kind == TreeProjectionKind::Directory,
+        )
+        .map_err(|error| match error {
+            CaptureError::Stale => ResourceError::Stale.message(),
+            CaptureError::PathEncoding => ResourceError::PathEncoding.message(),
+        })
+    }
+
     pub(super) fn new(scope: FilesScope, item: &TreeProjectionItem) -> Self {
         Self {
             scope,

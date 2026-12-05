@@ -550,15 +550,15 @@ fn shared_production_paths_cannot_point_back_to_features() {
             "octarium-ui-syntax",
             &["nsh-base", "octarium-sync", "syntect"],
         ),
-        // Files owns tree/editor/Git and their views; Remote/Wire encoding stays
-        // in the client's IPC adapters. Direct calls into `octarium-store` are
-        // permitted when a feature crate manages its own persisted state.
+        // Files owns tree and editor behavior. Creation uses typed client IPC on
+        // the acquired lane supplied by the app. Features may manage their own storage.
         (
             "octarium-ui-files",
             &[
                 "nsh-base",
                 "nsh-core",
                 "octarium-api",
+                "octarium-client-ipc",
                 "octarium-domain",
                 "octarium-i18n",
                 "octarium-store",

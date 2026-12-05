@@ -17,7 +17,6 @@ pub use create_port::{
 };
 
 mod image;
-mod mutate;
 mod source;
 mod tree;
 
@@ -99,7 +98,7 @@ impl RemoteFiles {
         .map_err(|error| error.to_string())
     }
 
-    fn access(&self) -> FileAccess<'_> {
+    pub(crate) fn access(&self) -> FileAccess<'_> {
         FileAccess::new(&self.client.requests, &self.workspace)
     }
 }

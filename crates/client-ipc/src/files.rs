@@ -15,6 +15,43 @@ use octarium_wire::{
 };
 
 use crate::request::{RequestError, Requests};
+use octarium_api::files::FileOperationError;
+
+impl AccessError {
+    pub fn into_file_error(
+        self,
+        call_failed: impl FnOnce(String) -> FileOperationError,
+    ) -> FileOperationError {
+        match self {
+            Self::Call(error) => call_failed(error.to_string()),
+            Self::File(error) => failure(error),
+            Self::Unexpected => {
+                FileOperationError::ReadFailed("Unexpected daemon editor response".into())
+            }
+        }
+    }
+}
+
+fn failure(error: WireFileFailure) -> FileOperationError {
+    match error {
+        WireFileFailure::Denied => FileOperationError::Denied,
+        WireFileFailure::Missing => FileOperationError::Missing,
+        WireFileFailure::NotRegularFile => FileOperationError::NotRegularFile,
+        WireFileFailure::UnsupportedEncoding => FileOperationError::UnsupportedEncoding,
+        WireFileFailure::Binary => FileOperationError::Binary,
+        WireFileFailure::Oversized { size, limit } => FileOperationError::Oversized { size, limit },
+        WireFileFailure::TooManyLines { lines, limit } => FileOperationError::TooManyLines {
+            lines: lines.min(usize::MAX as u64) as usize,
+            limit: limit.min(usize::MAX as u64) as usize,
+        },
+        WireFileFailure::Conflict { expected, actual } => {
+            FileOperationError::conflict(expected.as_ref().into(), actual.as_ref().into())
+        }
+        WireFileFailure::ChangedDuringOperation => FileOperationError::ChangedDuringOperation,
+        WireFileFailure::ReadFailed { detail } => FileOperationError::ReadFailed(detail),
+        WireFileFailure::WriteFailed { detail } => FileOperationError::WriteFailed(detail),
+    }
+}
 
 pub mod tree;
 

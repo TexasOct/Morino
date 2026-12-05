@@ -3,6 +3,7 @@
 //! workspace's file lane at call time, so a separate acquisition stays owned by
 //! the editor's in-flight operation, independent of the connection worker's
 //! session observation.
+use crate::RemoteWorkspace;
 use octarium_api::files::SaveTarget;
 use octarium_client_ipc::files::{AccessError, LoadedText};
 use octarium_domain::workspace::WorkspaceFileId;
@@ -10,10 +11,6 @@ use octarium_store::files::{
     EditableText, FileFingerprint, FileImage, FileOperationError, FileSaveRequest, FileSaveTarget,
 };
 use octarium_ui_files::editor::source::SourceFiles;
-use octarium_wire::files::WireFileFailure;
-
-use super::super::remote::RemoteError;
-use crate::RemoteWorkspace;
 
 impl SourceFiles for RemoteWorkspace {
     fn resolve(&self, file: WorkspaceFileId) -> Result<WorkspaceFileId, String> {
@@ -92,37 +89,5 @@ pub(super) fn unexpected() -> FileOperationError {
     FileOperationError::ReadFailed("Unexpected daemon editor response".into())
 }
 pub(super) fn read_error(error: AccessError) -> FileOperationError {
-    access_error(error, FileOperationError::ReadFailed)
-}
-
-pub(super) fn access_error(
-    error: AccessError,
-    call_failed: impl FnOnce(String) -> FileOperationError,
-) -> FileOperationError {
-    match error {
-        AccessError::Call(error) => call_failed(RemoteError::from(error).to_string()),
-        AccessError::File(error) => failure(error),
-        AccessError::Unexpected => unexpected(),
-    }
-}
-
-fn failure(error: WireFileFailure) -> FileOperationError {
-    match error {
-        WireFileFailure::Denied => FileOperationError::Denied,
-        WireFileFailure::Missing => FileOperationError::Missing,
-        WireFileFailure::NotRegularFile => FileOperationError::NotRegularFile,
-        WireFileFailure::UnsupportedEncoding => FileOperationError::UnsupportedEncoding,
-        WireFileFailure::Binary => FileOperationError::Binary,
-        WireFileFailure::Oversized { size, limit } => FileOperationError::Oversized { size, limit },
-        WireFileFailure::TooManyLines { lines, limit } => FileOperationError::TooManyLines {
-            lines: lines.min(usize::MAX as u64) as usize,
-            limit: limit.min(usize::MAX as u64) as usize,
-        },
-        WireFileFailure::Conflict { expected, actual } => {
-            FileOperationError::conflict(expected.as_ref().into(), actual.as_ref().into())
-        }
-        WireFileFailure::ChangedDuringOperation => FileOperationError::ChangedDuringOperation,
-        WireFileFailure::ReadFailed { detail } => FileOperationError::ReadFailed(detail),
-        WireFileFailure::WriteFailed { detail } => FileOperationError::WriteFailed(detail),
-    }
+    error.into_file_error(FileOperationError::ReadFailed)
 }

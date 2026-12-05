@@ -1,4 +1,5 @@
 //! Captured file-tree mutation target and the refreshes it calls for on success.
+use octarium_client_ipc::files::FileAccess;
 use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
 
 use crate::{
@@ -10,6 +11,31 @@ use crate::{
 pub enum TreeMutation {
     Rename(String),
     Delete,
+}
+
+impl TreeMutation {
+    pub async fn execute(
+        self,
+        access: FileAccess<'_>,
+        file: &WorkspaceFileId,
+    ) -> Result<(), FileOperationError> {
+        let write_error = |error: octarium_client_ipc::files::AccessError| {
+            error.into_file_error(FileOperationError::WriteFailed)
+        };
+        match self {
+            Self::Rename(name) => {
+                let renamed = access
+                    .rename(file.as_path(), &name)
+                    .await
+                    .map_err(write_error)?;
+                if renamed.is_absolute() || WorkspaceFileId::new(renamed).is_err() {
+                    return Err(FileOperationError::Denied);
+                }
+                Ok(())
+            }
+            Self::Delete => access.delete(file.as_path()).await.map_err(write_error),
+        }
+    }
 }
 
 #[derive(Debug)]

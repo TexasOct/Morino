@@ -4,14 +4,13 @@ use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::DesktopLayout;
 
 use octarium_client_store::{
-    ClientStore, LayoutRecord, Patch, Selector, Versioned, WorkspaceLayout,
+    ClientStore, LayoutRecord, Patch, Selector, Versioned, WorkspaceLayout, dock,
 };
 
 use super::{
     Refusal, WorkspaceController,
     layout::{LayoutEffect, LayoutFence, LayoutIntent, LayoutPlan},
 };
-mod projection;
 
 #[derive(Clone)]
 pub(crate) struct ContentLayout {
@@ -104,7 +103,7 @@ impl ContentLayout {
     }
 
     pub(crate) fn desktop(&self) -> Result<DesktopLayout, String> {
-        projection::desktop(&self.record.value.layout)
+        dock::desktop(&self.record.value.layout)
     }
     pub(crate) fn commit(
         &mut self,
@@ -114,16 +113,7 @@ impl ContentLayout {
     ) -> Result<(), String> {
         let selector = Selector::layout(self.key.clone());
         let current = store.read(&selector);
-        // Auxiliary decisions update independent fields on the same record; rebase only if
-        // the dock this window restored has not changed.
-        if (current.revision != self.record.revision
-            && projection::desktop(&current.value.layout)?
-                != projection::desktop(&self.record.value.layout)?)
-            || current.value.cleared
-            || current.value.epoch != self.record.value.epoch
-        {
-            return Err("Workspace layout has changed; reopen the workspace".into());
-        }
+        dock::admits_checkpoint(&self.record, &current)?;
         let tabs = controller
             .tab_fence(&self.key)
             .map_err(|e| format!("Workspace layout: {e:?}"))?;
@@ -132,7 +122,7 @@ impl ContentLayout {
             revision: current.revision.0,
             tabs,
         };
-        let layout = projection::update(&current.value.layout, desktop)?;
+        let layout = dock::update(&current.value.layout, desktop)?;
         if layout == current.value.layout {
             return Ok(());
         }

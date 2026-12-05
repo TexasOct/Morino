@@ -7,7 +7,7 @@ use octarium_domain::workspace::{
     encode_panel_snapshot,
 };
 
-use octarium_client_store::*;
+use crate::*;
 
 fn pane(id: u32) -> PaneId {
     PaneId(NonZeroU64::new(u64::from(id) + 1).unwrap())
@@ -67,7 +67,7 @@ fn project_tree(node: &PaneTree) -> Result<LayoutNode, String> {
         },
     })
 }
-pub(super) fn desktop(layout: &WorkspaceLayout) -> Result<DesktopLayout, String> {
+pub fn desktop(layout: &WorkspaceLayout) -> Result<DesktopLayout, String> {
     layout.validate().map_err(|e| e.to_string())?;
     let active_leaf = leaf(layout.active_pane)?;
     let result = DesktopLayout {
@@ -173,7 +173,22 @@ impl Ids {
         })
     }
 }
-pub(super) fn update(
+/// Rebase only over changes that leave the restored Dock and epoch intact.
+pub fn admits_checkpoint(
+    restored: &Versioned<LayoutRecord>,
+    current: &Versioned<LayoutRecord>,
+) -> Result<(), String> {
+    if (current.revision != restored.revision
+        && desktop(&current.value.layout)? != desktop(&restored.value.layout)?)
+        || current.value.cleared
+        || current.value.epoch != restored.value.epoch
+    {
+        return Err("Workspace layout has changed; reopen the workspace".into());
+    }
+    Ok(())
+}
+
+pub fn update(
     current: &WorkspaceLayout,
     source: &DesktopLayout,
 ) -> Result<WorkspaceLayout, String> {

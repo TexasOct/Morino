@@ -675,15 +675,17 @@ impl Worker {
                         self.pending_preferences = Some((request, workspace, result));
                     }
                 }
-                TaskOutcome::WorkspaceGitReady { entries } => {
-                    for (key, summary) in entries {
-                        if self.model.workspaces.iter().any(|row| row.key == key)
-                            && self.model.workspace_git.get(&key) != Some(&summary)
-                        {
-                            self.model.workspace_git.insert(key, summary);
-                            changed = true;
-                        }
-                    }
+                TaskOutcome::WorkspaceGitReady { sweep } => {
+                    changed |= self.git_probe.apply(
+                        sweep,
+                        |key, path| {
+                            self.model
+                                .workspaces
+                                .iter()
+                                .any(|row| &row.key == key && row.root() == path)
+                        },
+                        &mut self.model.workspace_git,
+                    );
                 }
             }
         }
@@ -1008,7 +1010,10 @@ impl Worker {
         }
         observation.admit_prewarmed_details(&hints, &mut self.inbox, &mut self.warm_readings);
         self.prepare_workspace_details(observation, self.model.request, hints);
-        self.reveal_cached_git_status(observation);
+        self.git_status_cache.reveal(
+            &crate::runtime::git::overview_key(observation),
+            &mut self.git,
+        );
         self.model.files.cached_tree = self
             .files_tree_cache
             .restore(&files::ReadKey::from_observation(observation));

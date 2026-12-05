@@ -597,6 +597,25 @@ impl GitReader {
         self.view = GitView::default();
     }
 
+    /// A dispatched write can change sidebar facts without a registry change.
+    pub fn submit_and_invalidate_summary(
+        &mut self,
+        intent: GitIntent,
+        sweep: &mut crate::local_summary::Sweep,
+    ) -> bool {
+        let writes = matches!(
+            intent.action,
+            GitAction::Init(_) | GitAction::Mutate(_) | GitAction::FirstCommit { .. }
+        );
+        let previous_generation = self.view.generation;
+        self.submit(intent);
+        if writes && self.view.generation != previous_generation {
+            sweep.invalidate();
+            return true;
+        }
+        false
+    }
+
     pub fn submit(&mut self, intent: GitIntent) {
         if self.view.scope.as_ref() != Some(&intent.scope)
             || intent.generation != self.view.generation

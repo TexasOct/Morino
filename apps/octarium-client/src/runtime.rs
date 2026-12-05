@@ -31,9 +31,10 @@ use octarium_ui_files::{
     browser::{FileBrowser, FilesIntent, FilesScope},
     editor::Editor,
 };
+use octarium_ui_git::overview::OverviewCache;
 #[cfg(test)]
 use octarium_ui_git::reader::GitPresence;
-use octarium_ui_git::reader::{GitAction, GitIntent, GitReader, GitScope};
+use octarium_ui_git::reader::{GitIntent, GitReader, GitScope, OverviewDemand};
 use octarium_ui_sessions::{
     controller::{
         DraftFactory, SessionController, SessionHandle,
@@ -53,6 +54,7 @@ pub(crate) const DAEMON_DISCONNECTED: &str = "Daemon connection was disconnected
 mod dispatch;
 mod failure;
 pub(crate) mod files;
+mod git;
 mod lifecycle;
 use failure::Failure;
 mod project;
@@ -190,7 +192,7 @@ pub(crate) struct Connection {
     locale: Arc<Mutex<SupportedLocale>>,
     panes: SyncSender<PaneIntent>,
     reading_demand: session::details::DemandSlot,
-    git_demand: files::git::DemandSlot,
+    git_demand: OverviewDemand,
     #[cfg(test)]
     registry_refreshes: workspace::registry::Refreshes,
     file_creates: files::create::Owner,
@@ -229,7 +231,7 @@ struct Observation {
     pending_hints: HashSet<SessionKey>,
     /// Restore hints waiting for an accepted initial workspace snapshot.
     initial_hints: Option<Vec<SessionKey>>,
-    git_overview: files::git::Observation,
+    git_overview: octarium_ui_git::overview::Observation,
     // Last field to drop: acquired transport lifetime stays on the worker.
     workspace: Arc<RemoteWorkspace>,
 }
@@ -254,7 +256,7 @@ pub(in crate::runtime) enum TaskOutcome {
         result: Result<Option<octarium_store::persistence::ClientStateV4>, String>,
     },
     WorkspaceGitReady {
-        entries: Vec<(WorkspaceKey, snapshot::WorkspaceGitSummary)>,
+        sweep: octarium_ui_git::local_summary::CompletedSweep,
     },
 }
 
@@ -352,7 +354,7 @@ struct Worker {
     viewport_handoffs: viewport_cache::Previews,
     pane_intents: Receiver<PaneIntent>,
     reading_demand: session::details::DemandSlot,
-    git_demand: files::git::DemandSlot,
+    git_demand: OverviewDemand,
     file_creates: files::create::Owner,
     project_roots: Receiver<workspace::AddProject>,
     creation_intents: Receiver<(WorkspaceKey, u64, Option<session::FirstSession>)>,
@@ -378,7 +380,7 @@ struct Worker {
     local_preferences: Arc<Mutex<Option<octarium_ui_settings::preferences::LocalStateHandle>>>,
     files: Option<FileBrowser>,
     git: GitReader,
-    git_status_cache: files::git::StatusCache,
+    git_status_cache: OverviewCache,
     files_tree_cache: files::ReadCache<octarium_ui_files::TreeProjectionItem>,
     files_incarnation: u64,
     files_admission_error: Option<(FilesScope, String)>,

@@ -8,6 +8,7 @@
 pub(crate) mod graph;
 pub mod ipc;
 pub mod local_summary;
+pub mod overview;
 pub(crate) mod patch;
 pub mod port;
 pub mod reader;

@@ -1,7 +1,6 @@
 //! Runtime adapter for the workspace file browser, editors and Git reader.
 //! File creation and original receipt recovery share this feature owner.
 pub(crate) mod create;
-pub(super) mod git;
 pub(crate) mod wake;
 
 use super::*;
@@ -193,11 +192,7 @@ impl Worker {
         {
             binding.controller.set_display_active(false);
         }
-        if let Some(observation) = &mut self.observation {
-            observation.git_overview = Default::default();
-        }
-        self.git.withdraw();
-        self.model.git = Default::default();
+        self.withdraw_git();
         if let Some(workspace) = &self.model.selected
             && let Some(editor) = self
                 .editors
@@ -224,27 +219,6 @@ impl Worker {
         self.files = None;
         self.files_admission_error = None;
         self.model.files = Default::default();
-    }
-
-    pub(super) fn submit_git_intent(&mut self, intent: GitIntent) {
-        if self.request.load(Ordering::Acquire) == intent.scope.request
-            && self.git_is_wanted(intent.scope.request)
-        {
-            // A write can change what the navigator and the pane header promise
-            // about this workspace: a branch after the first commit, a new
-            // linked worktree, a new remote. The cached probe key would keep
-            // the old answer until the workspace list itself changed.
-            let writes = matches!(
-                intent.action,
-                GitAction::Init(_) | GitAction::Mutate(_) | GitAction::FirstCommit { .. }
-            );
-            self.git.submit(intent);
-            self.model.git = self.git.view.clone();
-            if writes {
-                self.invalidate_workspace_git();
-                self.maybe_probe_workspace_git();
-            }
-        }
     }
 
     pub(super) fn submit_files_intent(&mut self, intent: FilesIntent) {

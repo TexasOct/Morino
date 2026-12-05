@@ -238,22 +238,11 @@ impl Worker {
                     resources.files = None;
                 }
             }
-            if let Some(stream) = &mut resources.git {
-                match stream.poll_woken(self.tasks.waker()) {
-                    Ok(Some(overview)) => {
-                        if matches!(overview, octarium_api::observe::resources::GitOverview::Repository { repository, .. } if repository.workspace_root == ready.observation.workspace.workspace_root())
-                        {
-                            self.git_status_cache.replace(
-                                files::ReadKey::from_observation(&ready.observation),
-                                Some(Arc::new(overview.clone())),
-                            );
-                        }
-                        resources.git = None;
-                    }
-                    Err(_) => resources.git = None,
-                    Ok(None) => {}
-                }
-            }
+            self.git_status_cache.poll_prewarm(
+                crate::runtime::git::overview_key(&ready.observation),
+                &mut resources.git,
+                self.tasks.waker(),
+            );
         }
         while self
             .prewarm

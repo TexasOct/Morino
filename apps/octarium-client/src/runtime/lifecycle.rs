@@ -91,7 +91,7 @@ impl Connection {
         let (panes, pane_intents) = mpsc::sync_channel(16);
         let reading_demand = session::details::DemandSlot::default();
         let worker_reading_demand = reading_demand.clone();
-        let git_demand = files::git::DemandSlot::default();
+        let git_demand = OverviewDemand::default();
         let worker_git_demand = git_demand.clone();
         let (projects, project_roots) = mpsc::sync_channel(2);
         let (creations, creation_intents) = mpsc::sync_channel(1);
@@ -662,7 +662,7 @@ impl Worker {
                 changed |= self.poll_workspace_rename();
                 let files_changed = self.project_files() || self.model.files.error != files_error;
                 changed |= files_changed;
-                changed |= self.git.tick();
+                changed |= self.tick_git();
                 if self.model.git != self.git.view {
                     self.model.git = self.git.view.clone();
                     changed = true;

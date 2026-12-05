@@ -316,8 +316,10 @@ fn files_and_git_slow_consumers_lose_only_their_own_streams() {
         matches!(slow_files.try_next(), Some(SubscriptionFrame::Resync(event))
         if event.reason.contains("client buffer overflowed"))
     );
-    assert!(matches!(slow_git.poll(), Err(RemoteError::Closed(reason))
-        if reason.contains("client buffer overflowed")));
+    assert!(
+        matches!(slow_git.poll(), Err(octarium_client_ipc::request::RequestError::Closed(reason))
+        if reason.contains("client buffer overflowed"))
+    );
 
     drop((slow_files, slow_git));
     let replacement = open_root(&files_a);
@@ -402,7 +404,11 @@ fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match a_git.poll() {
-            Err(RemoteError::Closed(reason)) if reason.contains("lease ended") => break,
+            Err(octarium_client_ipc::request::RequestError::Closed(reason))
+                if reason.contains("lease ended") =>
+            {
+                break;
+            }
             Ok(None) => {}
             result => panic!("archived Git observer did not terminate: {result:?}"),
         }
@@ -415,7 +421,7 @@ fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
 }
 
 fn wait_git(
-    stream: &mut crate::ipc::remote::git_overview::Overview,
+    stream: &mut octarium_ui_git::ipc::overview::Overview,
     accepts: impl Fn(&octarium_api::observe::resources::GitOverview) -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(10);

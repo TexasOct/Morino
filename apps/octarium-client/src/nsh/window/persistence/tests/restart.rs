@@ -1,3 +1,5 @@
+use octarium_api::ServiceId;
+
 use crate::nsh::window::persistence::*;
 
 #[test]
@@ -450,10 +452,10 @@ fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
                         &workspace,
                         &cold.topology.with_untracked(Tiling::leaves),
                         placements,
-                        |request, observed_service, session| {
-                            assert_eq!(request, 7);
-                            assert_eq!(observed_service, &service);
-                            sent.push(session.clone());
+                        |action| {
+                            assert_eq!(action.request, 7);
+                            assert_eq!(action.service, &service);
+                            sent.push(action.key.clone());
                         },
                     );
                 });

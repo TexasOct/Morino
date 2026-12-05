@@ -28,7 +28,7 @@ use octarium_ui_theme::{
     style::{self, StatusLight},
 };
 
-use crate::row::SessionRow;
+use crate::{controller::mailbox::SessionMailbox, row::SessionRow};
 
 /// A missing source may retire a saved tab after the dormant session's draft
 /// state is known and empty. The host also checks for unflushed local edits.
@@ -48,26 +48,57 @@ pub fn can_discard_missing_saved_tab(row: &SessionRow) -> bool {
         })
 }
 
-/// Restore may request a reading only against the currently observed service for the layout.
-pub fn saved_tab_restore_service<'a>(
-    workspace: &WorkspaceKey,
-    observed: Option<(&'a ServiceId, &WorkspaceKey)>,
-) -> Option<&'a ServiceId> {
-    let (service, selected) = observed?;
-    (selected == workspace && service.backend == workspace.backend && service.epoch != 0)
-        .then_some(service)
+pub struct SavedTabRestore<'a> {
+    workspace: &'a WorkspaceKey,
+    request: u64,
+    service: &'a ServiceId,
+    sessions: &'a [SessionRow],
 }
 
-/// The window calls this for the selected tab in each live leaf.
-pub fn saved_tab_needs_open(
-    workspace: &WorkspaceKey,
-    key: &SessionKey,
-    sessions: &[SessionRow],
-    explicitly_closed: impl FnOnce() -> bool,
-) -> bool {
-    &key.workspace == workspace
-        && !sessions.iter().any(|row| &row.key == key)
-        && !explicitly_closed()
+impl<'a> SavedTabRestore<'a> {
+    /// Restore may request a reading only against the currently observed service for the layout.
+    pub fn register(
+        workspace: &'a WorkspaceKey,
+        request: u64,
+        observed: Option<(&'a ServiceId, &WorkspaceKey)>,
+        sessions: &'a [SessionRow],
+    ) -> Option<Self> {
+        let (service, selected) = observed?;
+        (selected == workspace && service.backend == workspace.backend && service.epoch != 0)
+            .then_some(Self {
+                workspace,
+                request,
+                service,
+                sessions,
+            })
+    }
+
+    pub fn selected<'b>(
+        &self,
+        key: &'b SessionKey,
+        explicitly_closed: impl FnOnce() -> bool,
+    ) -> Option<RestoreAction<'a, 'b>> {
+        (&key.workspace == self.workspace
+            && !self.sessions.iter().any(|row| &row.key == key)
+            && !explicitly_closed())
+        .then_some(RestoreAction {
+            request: self.request,
+            service: self.service,
+            key,
+        })
+    }
+}
+
+pub struct RestoreAction<'a, 'b> {
+    pub request: u64,
+    pub service: &'a ServiceId,
+    pub key: &'b SessionKey,
+}
+
+impl RestoreAction<'_, '_> {
+    pub fn submit(self, mailbox: &SessionMailbox) -> Result<(), String> {
+        mailbox.restore(self.request, self.service.clone(), self.key.clone())
+    }
 }
 
 pub fn restore_saved_tab(

@@ -10,11 +10,12 @@ use std::{
 };
 
 use nsh_core::prelude::*;
-use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
+use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{
     DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels, WorkspacePanelPayload,
     encode_panel_snapshot,
 };
+use octarium_ui_sessions::tab::{RestoreAction, SavedTabRestore};
 
 use octarium_client_store::ClientStore;
 use octarium_ui_settings::preferences::LocalStateHandle;
@@ -634,13 +635,11 @@ impl ViewState {
             || self.leaf_close_locked()
             || !self.topology.with_untracked(|tree| tree.contains(leaf))
             || !self.model.with_untracked(|model| {
-                Self::session_restore_service(model, workspace).is_some()
-                    && octarium_ui_sessions::tab::saved_tab_needs_open(
-                        workspace,
-                        key,
-                        &model.sessions,
-                        || self.dock_session_closed(workspace, key),
-                    )
+                Self::register_saved_tab_restore(model, workspace).is_some_and(|restore| {
+                    restore
+                        .selected(key, || self.dock_session_closed(workspace, key))
+                        .is_some()
+                })
             })
         {
             return false;
@@ -692,13 +691,10 @@ impl ViewState {
                     workspace,
                     &leaves,
                     current,
-                    |request, service, key| {
+                    |action| {
                         // Full mailbox: retry on the next pass. The mailbox
                         // and worker deduplicate admitted attempts.
-                        let _ =
-                            connection
-                                .sessions()
-                                .restore(request, service.clone(), key.clone());
+                        let _ = action.submit(connection.sessions());
                     },
                 );
             }
@@ -713,15 +709,17 @@ impl ViewState {
         self.restore_selected_hosts(workspace, leaves);
     }
 
-    fn session_restore_service<'a>(
+    fn register_saved_tab_restore<'a>(
         model: &'a Model,
-        workspace: &WorkspaceKey,
-    ) -> Option<&'a ServiceId> {
-        octarium_ui_sessions::tab::saved_tab_restore_service(
+        workspace: &'a WorkspaceKey,
+    ) -> Option<SavedTabRestore<'a>> {
+        SavedTabRestore::register(
             workspace,
+            model.request,
             matches!(model.status, Status::Observing)
                 .then(|| model.observed_scope())
                 .flatten(),
+            &model.sessions,
         )
     }
 
@@ -731,23 +729,19 @@ impl ViewState {
         workspace: &WorkspaceKey,
         leaves: &[LeafId],
         placements: &Placements,
-        mut request: impl FnMut(u64, &ServiceId, &SessionKey),
+        mut request: impl FnMut(RestoreAction<'_, '_>),
     ) {
-        let Some(service) = Self::session_restore_service(model, workspace) else {
+        let Some(restore) = Self::register_saved_tab_restore(model, workspace) else {
             return;
         };
         for ((owner, leaf), tabs) in &placements.destinations {
             if owner == workspace
                 && leaves.contains(leaf)
                 && let Some(key) = tabs.selected.as_ref().and_then(PaneItem::as_session)
-                && octarium_ui_sessions::tab::saved_tab_needs_open(
-                    workspace,
-                    key,
-                    &model.sessions,
-                    || self.dock_session_closed(workspace, key),
-                )
+                && let Some(action) =
+                    restore.selected(key, || self.dock_session_closed(workspace, key))
             {
-                request(model.request, service, key);
+                request(action);
             }
         }
     }

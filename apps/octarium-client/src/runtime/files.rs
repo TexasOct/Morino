@@ -1,7 +1,6 @@
 //! Runtime adapter for the workspace file browser, editors and Git reader.
 //! File creation and original receipt recovery share this feature owner.
 pub(crate) mod create;
-pub(crate) mod wake;
 
 use super::*;
 

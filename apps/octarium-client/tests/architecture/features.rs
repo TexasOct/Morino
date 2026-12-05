@@ -144,7 +144,7 @@ fn session_controller_observes_without_execution_authority() {
 #[test]
 fn moved_feature_owners_stay_in_their_crates() {
     let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/runtime");
-    for retired in ["session/lane.rs", "session/lane"] {
+    for retired in ["session/lane.rs", "session/lane", "files/wake.rs"] {
         let path = runtime.join(retired);
         assert!(!path.exists(), "{} must stay retired", path.display());
     }

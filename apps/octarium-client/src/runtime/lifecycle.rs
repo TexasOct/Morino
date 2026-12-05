@@ -152,7 +152,6 @@ impl Connection {
                 retain_content: false,
                 inbox,
                 warm_readings: Default::default(),
-                pending_files_changed: false,
                 pane_intents,
                 reading_demand: worker_reading_demand,
                 git_demand: worker_git_demand,
@@ -243,11 +242,7 @@ impl Connection {
         self.latest.try_lock().ok()?.take()
     }
 
-    pub(crate) fn files_wake(&self) -> Arc<super::files::wake::FilesWake> {
-        self.latest.lock_or_recover().files_wake.clone()
-    }
-
-    pub(crate) fn model_wake(&self) -> Arc<super::files::wake::FilesWake> {
+    pub(crate) fn model_wake(&self) -> Arc<tokio::sync::Notify> {
         self.latest.lock_or_recover().model_wake.clone()
     }
 
@@ -265,29 +260,18 @@ impl Drop for Connection {
 
 impl Worker {
     pub(super) fn publish(&mut self) {
-        self.publish_with_files_hint(false);
-    }
-
-    pub(super) fn publish_with_files_hint(&mut self, files_changed: bool) {
         if !self.stop.load(Ordering::Acquire)
             && self.request.load(Ordering::Acquire) == self.model.request
         {
             let dirty = std::mem::take(&mut self.model.sessions_dirty);
             let reset = std::mem::take(&mut self.model.sessions_reset);
             let model = self.model.clone();
-            let (files_wake, model_wake) = {
+            let model_wake = {
                 let mut latest = self.latest.lock_or_recover();
                 latest.publish(model, dirty, reset);
-                latest.files_pending |= files_changed;
-                (
-                    latest.files_pending.then(|| latest.files_wake.clone()),
-                    latest.model_wake.clone(),
-                )
+                latest.model_wake.clone()
             };
-            if let Some(wake) = files_wake {
-                wake.notify();
-            }
-            model_wake.notify();
+            model_wake.notify_one();
         }
     }
 
@@ -299,7 +283,6 @@ impl Worker {
             registry.clear_current();
         }
         self.warm_readings.clear();
-        self.pending_files_changed = false;
         self.retain_content = false;
         self.withdraw_files();
         self.workspace_lanes.prune();
@@ -711,10 +694,8 @@ impl Worker {
                 }
                 // Publish paging availability from the same snapshot as the reading.
                 changed |= self.project_history();
-                self.pending_files_changed |= files_changed;
                 if changed {
-                    let files_changed = std::mem::take(&mut self.pending_files_changed);
-                    self.publish_with_files_hint(files_changed);
+                    self.publish();
                 }
                 let executor = crate::async_runtime::runtime();
                 self.viewport_cache.flush(executor, Instant::now());

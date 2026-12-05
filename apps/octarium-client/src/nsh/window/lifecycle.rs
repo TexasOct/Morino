@@ -209,15 +209,6 @@ impl ViewState {
         let composing = state.terminal_composing;
         effect(move || composing.set(pins.with(|pins| pins.iter().any(|(_, pin)| pin.get()))));
         if let Some(connection) = &state.connection {
-            let files_wake = connection.files_wake();
-            let files_poller = state.clone();
-            let files_task = spawn(async move {
-                loop {
-                    files_wake.notified().await;
-                    batch(|| files_poller.poll_connection());
-                }
-            });
-            cleanup(move || files_task.cancel());
             let model_wake = connection.model_wake();
             let model_poller = state.clone();
             let model_task = spawn(async move {

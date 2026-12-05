@@ -96,7 +96,6 @@ pub(in crate::runtime) fn worker() -> Worker {
         retain_content: false,
         inbox,
         warm_readings: Default::default(),
-        pending_files_changed: false,
         pane_intents: mpsc::sync_channel(1).1,
         reading_demand: Default::default(),
         git_demand: Default::default(),

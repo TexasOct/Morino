@@ -290,7 +290,6 @@ impl Worker {
             self.pending_editor = None;
             self.pending_preferences = None;
             self.warm_readings.clear();
-            self.pending_files_changed = false;
             // Reconnection revokes preparation authority, not original request custody.
             self.session_closes.revoke_authorities();
             self.terminals
@@ -422,7 +421,6 @@ impl Worker {
             .retain(|outcome| matches!(outcome, TaskOutcome::WorkspacePrewarmed { .. }));
         self.pending_editor = None;
         self.pending_preferences = None;
-        self.pending_files_changed = false;
         // Replace the request authority, not a healthy leased lane still
         // retained by the editor, terminal or an outstanding receipt.
         self.withdraw_files();

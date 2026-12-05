@@ -287,7 +287,7 @@ pub(crate) struct MountedHarness {
 impl MountedHarness {
     pub(crate) fn publish_files_error(&mut self, error: &str) {
         self.worker.model.files.error = Some(error.into());
-        self.worker.publish_with_files_hint(true);
+        self.worker.publish();
     }
 
     pub(crate) fn pump(&mut self) {

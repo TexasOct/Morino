@@ -121,11 +121,9 @@ struct PublicationScope {
 
 #[derive(Default)]
 pub(crate) struct Latest {
-    files_wake: Arc<files::wake::FilesWake>,
-    model_wake: Arc<files::wake::FilesWake>,
+    model_wake: Arc<tokio::sync::Notify>,
     // Keep the hint live until the window takes a snapshot. A racing publish
     // can make the window’s nonblocking take miss, so it must wake it again.
-    files_pending: bool,
     model: Option<Snapshot>,
     /// Keys dirtied since the last `take`, bounded by the observed scope's
     /// sessions plus locally touched keys. The UI normally takes every frame;
@@ -166,7 +164,6 @@ impl Latest {
 
     fn take(&mut self) -> Option<Snapshot> {
         let mut model = self.model.take()?;
-        self.files_pending = false;
         model.sessions_dirty = self.dirty.drain().collect();
         model.sessions_reset = std::mem::take(&mut self.reset);
         Some(model)
@@ -336,7 +333,6 @@ struct Worker {
     /// The session intents' worker half: edits, dispatch, watermarks, rows.
     inbox: SessionInbox,
     warm_readings: session::details::WarmReadings,
-    pending_files_changed: bool,
     viewport_cache: viewport_cache::Cache,
     bookmarks: viewport_cache::Cache,
     viewport_handoffs: viewport_cache::Previews,

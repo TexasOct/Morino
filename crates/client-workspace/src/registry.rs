@@ -103,7 +103,45 @@ pub fn register_project(
     Ok((project, snapshot))
 }
 
-pub fn create_workspace<'a>(
+pub struct DraftCreation<'a> {
+    pub service: &'a ServiceId,
+    pub project: ProjectId,
+    pub title: &'a str,
+    pub worktree_base: Option<String>,
+}
+
+impl DraftCreation<'_> {
+    pub fn execute<'a, 't, T: RegistryTransport + 't>(
+        self,
+        admitted: bool,
+        projects: impl IntoIterator<Item = (&'a ProjectId, bool)>,
+        workspaces: impl IntoIterator<Item = (&'a ProjectId, &'a str)>,
+        transport: impl FnOnce(&ServiceId) -> Result<&'t T, &'t str>,
+    ) -> Result<(WorkspaceKey, ProjectId), String> {
+        if !admitted
+            || !projects
+                .into_iter()
+                .any(|(id, archived)| !archived && id == &self.project)
+        {
+            return Err("The project registry changed before workspace creation".into());
+        }
+        let transport = transport(self.service)?;
+        let titles = workspaces
+            .into_iter()
+            .filter(|(project, _)| *project == &self.project)
+            .map(|(_, title)| title);
+        create_workspace(
+            transport,
+            self.service,
+            self.project.clone(),
+            self.title,
+            self.worktree_base,
+            titles,
+        )
+    }
+}
+
+fn create_workspace<'a>(
     transport: &impl RegistryTransport,
     service: &ServiceId,
     project: ProjectId,

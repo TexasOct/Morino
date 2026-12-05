@@ -215,33 +215,28 @@ impl Worker {
         title: &str,
         worktree_base: Option<String>,
     ) -> Result<(WorkspaceKey, octarium_domain::workspace::ProjectId), String> {
-        if self.stop.load(Ordering::Acquire) || !self.current_registry(request, service) {
-            return Err("The project registry changed before workspace creation".into());
-        }
+        let admitted =
+            !self.stop.load(Ordering::Acquire) && self.current_registry(request, service);
         let projects = self
             .daemons
             .projects_for_backend(&service.backend, &self.model.projects);
-        if !projects
-            .iter()
-            .any(|row| !row.archived && row.id == project)
-        {
-            return Err("The project registry changed before workspace creation".into());
-        }
         let workspaces = self
             .daemons
             .workspaces_for_backend(&service.backend, &self.model.workspaces);
 
-        let control = self.daemons.control_for_service(&self.backend, service)?;
-        let result = registry::create_workspace(
-            control,
+        let result = registry::DraftCreation {
             service,
-            project.clone(),
+            project,
             title,
             worktree_base,
+        }
+        .execute(
+            admitted,
+            projects.iter().map(|row| (&row.id, row.archived)),
             workspaces
                 .iter()
-                .filter(|row| row.project_id == project)
-                .map(|row| row.title.as_str()),
+                .map(|row| (&row.project_id, row.title.as_str())),
+            |service| self.daemons.control_for_service(&self.backend, service),
         )?;
         self.refresh_registry(request, service);
         Ok(result)

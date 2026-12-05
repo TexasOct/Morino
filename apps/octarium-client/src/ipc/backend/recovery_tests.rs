@@ -1,10 +1,12 @@
 use std::{
     num::NonZeroUsize,
-    sync::atomic::AtomicBool,
+    sync::{atomic::AtomicBool, mpsc},
     time::{Duration, Instant},
 };
 
-use octarium_api::{BackendId, ServiceId, SessionKey, identity::RuntimeLease};
+use octarium_api::{
+    BackendId, QueueRecoveryConsumer, ServiceId, SessionKey, identity::RuntimeLease,
+};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_transport::{Transport, TransportError};
 use octarium_wire::{
@@ -16,7 +18,7 @@ use octarium_wire::{
 };
 
 use super::{
-    super::permissions::tests::{pair, reply, request, workspace},
+    permissions::tests::{pair, reply, request, workspace},
     *,
 };
 
@@ -138,7 +140,11 @@ fn final_drop_uses_the_control_lane_even_when_business_admission_is_full() {
         );
     });
     let scope = scope();
-    let recoveries = Arc::new(Recoveries::start(client.clone(), scope.clone()).unwrap());
+    let recoveries = Arc::new(Recoveries::start(
+        client.requests.clone(),
+        scope.clone(),
+        request_failed,
+    ));
     let (queue, receiver) = commands();
     let stop = Arc::new(AtomicBool::new(false));
     let first = recoveries
@@ -218,7 +224,7 @@ fn drop_during_registration_withdraws_before_a_replacement_can_acquire() {
         );
     });
     let scope = scope();
-    let lane = Recoveries::start(client.clone(), scope.clone()).unwrap();
+    let lane = Recoveries::start(client.requests.clone(), scope.clone(), request_failed);
     let (queue, receiver) = commands();
     let stop = Arc::new(AtomicBool::new(false));
     let first = lane.acquire(&scope, queue.clone(), stop.clone()).unwrap();
@@ -259,7 +265,7 @@ fn mismatched_recovery_release_ack_closes_the_connection() {
         assert!(matches!(lane.receive(), Err(TransportError::Closed)));
     });
     let scope = scope();
-    let lane = Recoveries::start(client.clone(), scope.clone()).unwrap();
+    let lane = Recoveries::start(client.requests.clone(), scope.clone(), request_failed);
     let (queue, _receiver) = commands();
     let consumer = lane
         .acquire(&scope, queue, Arc::new(AtomicBool::new(false)))
@@ -293,7 +299,7 @@ fn invalid_recovery_registration_is_not_published() {
             reply(&mut lane, &session, acquire, serde_json::json!(invalid));
             assert!(matches!(lane.receive(), Err(TransportError::Closed)));
         });
-        let lane = Recoveries::start(client, scope.clone()).unwrap();
+        let lane = Recoveries::start(client.requests.clone(), scope.clone(), request_failed);
         let (queue, _receiver) = commands();
         let consumer = lane
             .acquire(&scope, queue, Arc::new(AtomicBool::new(false)))

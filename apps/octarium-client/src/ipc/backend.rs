@@ -24,7 +24,7 @@ use octarium_api::{
     snapshots::SessionSnapshot,
     terminal_agents::TerminalAgentSnapshot,
 };
-use octarium_client_ipc::observe::ViewportVerification;
+use octarium_client_ipc::{observe::ViewportVerification, request::RequestError};
 use octarium_domain::{
     session::{
         permission::{PermissionConsumer, PermissionConsumerGuard},
@@ -36,6 +36,10 @@ use octarium_domain::{
     workspace::{ProjectId, WorkspaceId},
 };
 use octarium_sync::PoisonExt;
+use octarium_ui_sessions::transport::{
+    commands::{Commands, QueuedCommand},
+    recovery::Recoveries,
+};
 use octarium_wire::{
     catalog::WireBootstrap,
     ids::WireWorkspaceKey,
@@ -52,12 +56,12 @@ use super::{
     },
 };
 
-mod commands;
 mod history;
 pub use history::{HistoryDemand, HistoryLoad, HistoryStatus};
 mod permissions;
 mod queries;
-mod recovery;
+#[cfg(all(test, unix))]
+mod recovery_tests;
 pub(super) mod shared_observation;
 
 /// A connection-scoped handle to one workspace served by a daemon.
@@ -687,7 +691,7 @@ impl Drop for RemoteWorkspace {
 pub struct RemoteBackend {
     service: ServiceId,
     capabilities: Capabilities,
-    commands: commands::Commands,
+    commands: Commands,
     queries: queries::Queries,
     bootstrap: WireBootstrap,
     events: Arc<SubscriptionSource<BackendEvent>>,
@@ -697,7 +701,7 @@ pub struct RemoteBackend {
     permissions: PermissionConsumer,
     wire_workspace: WireWorkspaceKey,
     permission_control: permissions::Permissions,
-    recovery_control: recovery::Recoveries,
+    recovery_control: Recoveries,
     next_typed_request: AtomicU64,
     client: Arc<RemoteClient>,
     output_scope: Arc<super::pty::output::OutputScope>,
@@ -725,8 +729,13 @@ impl RemoteBackend {
         let capabilities = bootstrap.capabilities.api_capabilities();
         let capacity = capabilities.request_capacity;
         let sequence = RequestSequence::with_counter(service.clone(), client.request_counter());
-        let commands =
-            commands::Commands::start(sequence.clone(), capacity, client.clone(), key.clone())?;
+        let commands = Commands::start(
+            sequence.clone(),
+            capacity,
+            client.requests.clone(),
+            key.clone(),
+            request_failed,
+        );
         let queries = queries::Queries::start_async(
             sequence,
             capacity,
@@ -751,7 +760,8 @@ impl RemoteBackend {
             permissions.clone(),
             stop.clone(),
         )?;
-        let recovery_control = recovery::Recoveries::start(client.clone(), key.clone())?;
+        let recovery_control =
+            Recoveries::start(client.requests.clone(), key.clone(), request_failed);
         let snapshot = Arc::new(Mutex::new(snapshot));
         let events = Arc::new(SubscriptionSource::new(
             snapshot.lock_or_recover().cursor.clone(),
@@ -1099,10 +1109,8 @@ impl Backend for RemoteBackend {
 
 const WORKER_IDLE: Duration = Duration::from_millis(200);
 
-struct QueuedCommand {
-    command: Command,
-    permission_grant: Option<u64>,
-    recovery_grant: Option<u64>,
+fn request_failed(error: RequestError) -> BackendError {
+    remote_failed(error.into())
 }
 
 #[cfg(test)]

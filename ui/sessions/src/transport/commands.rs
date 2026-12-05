@@ -6,16 +6,28 @@ use std::{
     num::NonZeroUsize,
     sync::{Arc, Mutex},
     task::{Wake, Waker},
+    time::Duration,
 };
 
 use octarium_api::{
-    SessionKey,
-    requests::{AdmittedRequest, Completion},
+    BackendError, Command, CommandResult, ErrorCode, RequestHandle, SessionKey, WorkspaceKey,
+    requests::{AdmittedRequest, Completion, RequestQueue, RequestReceiver, RequestSequence},
 };
-use octarium_client_ipc::session::{CommandReceipt, ExchangeError};
+use octarium_client_ipc::{
+    async_runtime,
+    request::{RequestError, Requests},
+    session::{CommandReceipt, ExchangeError},
+};
+use octarium_sync::PoisonExt;
 use tokio::sync::Notify;
 
-use super::*;
+const WORKER_IDLE: Duration = Duration::from_millis(200);
+
+pub struct QueuedCommand {
+    pub command: Command,
+    pub permission_grant: Option<u64>,
+    pub recovery_grant: Option<u64>,
+}
 
 type Key = Option<SessionKey>;
 type Request = AdmittedRequest<QueuedCommand, CommandResult>;
@@ -95,7 +107,7 @@ impl Slots {
 }
 
 #[derive(Clone)]
-pub(super) struct Commands {
+pub struct Commands {
     queue: RequestQueue<QueuedCommand, CommandResult>,
     slots: Arc<Mutex<Slots>>,
     capacity: usize,
@@ -103,29 +115,38 @@ pub(super) struct Commands {
 }
 
 impl Commands {
-    pub(super) fn start(
+    pub fn start(
         sequence: RequestSequence,
         capacity: NonZeroUsize,
-        client: Arc<RemoteClient>,
+        requests: Arc<Requests>,
         workspace: WorkspaceKey,
-    ) -> Result<Self, RemoteError> {
+        request_failed: fn(RequestError) -> BackendError,
+    ) -> Self {
         let (queue, receiver) = RequestQueue::bounded_with_sequence(sequence, capacity);
         let slots = Arc::new(Mutex::new(Slots::default()));
         let counts = slots.clone();
         let notify = Arc::new(Notify::new());
         let task_notify = notify.clone();
-        crate::async_runtime::spawn(async move {
-            run_async(client, workspace, receiver, counts, task_notify).await;
+        async_runtime::spawn(async move {
+            run_async(
+                requests,
+                workspace,
+                receiver,
+                counts,
+                task_notify,
+                request_failed,
+            )
+            .await;
         });
-        Ok(Self {
+        Self {
             queue,
             slots,
             capacity: capacity.get(),
             notify,
-        })
+        }
     }
 
-    pub(super) fn submit(
+    pub fn submit(
         &self,
         command: QueuedCommand,
     ) -> Result<RequestHandle<CommandResult>, BackendError> {
@@ -165,20 +186,18 @@ impl Wake for NotifyWaker {
     }
 }
 
-fn exchange_failed(error: ExchangeError) -> BackendError {
-    match error {
-        ExchangeError::Encode(error) | ExchangeError::Decode(error) => error,
-        ExchangeError::Request(error) => remote_failed(error.into()),
-    }
-}
-
 async fn run_async(
-    client: Arc<RemoteClient>,
+    requests: Arc<Requests>,
     workspace: WorkspaceKey,
     receiver: RequestReceiver<QueuedCommand, CommandResult>,
     slots: Arc<Mutex<Slots>>,
     notify: Arc<Notify>,
+    request_failed: fn(RequestError) -> BackendError,
 ) {
+    let exchange_failed = |error| match error {
+        ExchangeError::Encode(error) | ExchangeError::Decode(error) => error,
+        ExchangeError::Request(error) => request_failed(error),
+    };
     let waker = Waker::from(Arc::new(NotifyWaker(notify.clone())));
     let mut waiting = VecDeque::<(Key, Request)>::new();
     let mut active = HashMap::<Key, (CommandReceipt, Completion<CommandResult>)>::new();
@@ -186,7 +205,7 @@ async fn run_async(
     loop {
         active.retain(|key, (receipt, completion)| {
             receipt.register_waker(&waker);
-            let result = match receipt.try_result(&client.requests) {
+            let result = match receipt.try_result(&requests) {
                 Ok(None) => return true,
                 Ok(Some(result)) => Ok(result),
                 Err(error) => Err(exchange_failed(error)),
@@ -210,7 +229,7 @@ async fn run_async(
             let (key, req) = waiting.remove(i).unwrap();
             if matches!(req.completion.begin_execution(), Ok(true)) {
                 match CommandReceipt::start(
-                    &client.requests,
+                    &requests,
                     &workspace,
                     req.completion.id().sequence,
                     &req.payload.command,

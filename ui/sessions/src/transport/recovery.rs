@@ -1,9 +1,5 @@
 //! Independent controller-lifetime recovery grants. Destruction queues cleanup
 //! on a control lane, never on the bounded business command queue.
-#[cfg(all(test, unix))]
-mod tests;
-#[cfg(test)]
-use std::sync::mpsc;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -13,11 +9,14 @@ use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, QueueRecoveryConsumer, RequestHandle,
     WorkspaceKey,
 };
-use octarium_client_ipc::recovery;
+use octarium_client_ipc::{
+    async_runtime, recovery,
+    request::{RequestError, Requests},
+};
 use octarium_sync::PoisonExt;
 use tokio::sync::mpsc as async_mpsc;
 
-use super::{QueuedCommand, RemoteClient, remote_failed};
+use super::commands::QueuedCommand;
 
 enum Registration {
     Pending,
@@ -31,30 +30,31 @@ enum Operation {
     Release(u64),
 }
 
-pub(super) struct Recoveries {
+pub struct Recoveries {
     sender: async_mpsc::UnboundedSender<Operation>,
     workspace: WorkspaceKey,
 }
 
 impl Recoveries {
-    pub(super) fn start(
-        client: Arc<RemoteClient>,
+    pub fn start(
+        requests: Arc<Requests>,
         workspace: WorkspaceKey,
-    ) -> Result<Self, super::RemoteError> {
+        request_failed: fn(RequestError) -> BackendError,
+    ) -> Self {
         let (sender, mut receiver) = async_mpsc::unbounded_channel();
         let registered_workspace = workspace.clone();
-        crate::async_runtime::spawn(async move {
+        async_runtime::spawn(async move {
             while let Some(operation) = receiver.recv().await {
                 match operation {
                     Operation::Acquire(registration) => {
                         if matches!(*registration.lock_or_recover(), Registration::Withdrawn) {
                             continue;
                         }
-                        let result = recovery::acquire(&client.requests, &registered_workspace)
+                        let result = recovery::acquire(&requests, &registered_workspace)
                             .await
-                            .map_err(|error| remote_failed(error.into()));
+                            .map_err(request_failed);
                         if result.is_err() {
-                            client.disconnect("recovery registration did not complete");
+                            requests.disconnect("recovery registration did not complete");
                         }
                         let withdrawn = {
                             let mut state = registration.lock_or_recover();
@@ -71,17 +71,17 @@ impl Recoveries {
                         if let Some(grant) = withdrawn {
                             // Drop during an in-flight acquire cannot leak custody
                             // or let a replacement overtake its withdrawal ACK.
-                            release_async(&client, grant).await;
+                            release_async(&requests, grant).await;
                         }
                     }
-                    Operation::Release(grant) => release_async(&client, grant).await,
+                    Operation::Release(grant) => release_async(&requests, grant).await,
                 }
             }
         });
-        Ok(Self { sender, workspace })
+        Self { sender, workspace }
     }
 
-    pub(super) fn acquire(
+    pub fn acquire(
         &self,
         workspace: &WorkspaceKey,
         submit: impl Fn(QueuedCommand) -> Result<RequestHandle<CommandResult>, BackendError>
@@ -156,9 +156,9 @@ impl Recoveries {
     }
 }
 
-async fn release_async(client: &RemoteClient, grant: u64) {
-    if recovery::release(&client.requests, grant).await.is_err() {
-        client.disconnect("recovery withdrawal could not be acknowledged");
+async fn release_async(requests: &Requests, grant: u64) {
+    if recovery::release(requests, grant).await.is_err() {
+        requests.disconnect("recovery withdrawal could not be acknowledged");
     }
 }
 fn closed() -> BackendError {

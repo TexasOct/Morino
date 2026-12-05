@@ -119,6 +119,15 @@ impl Requests {
         &self.control_lane
     }
 
+    /// Fail closed when connection-owned resource custody is uncertain.
+    pub fn disconnect(&self, reason: &str) {
+        self.control_lane.close(Invalidation {
+            reason: InvalidationReason::Transport,
+            error_code: None,
+            detail: reason.to_owned(),
+        });
+    }
+
     pub fn server(&self) -> &ServerIdentity {
         &self.server
     }

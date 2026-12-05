@@ -520,7 +520,7 @@ impl RemoteClient {
     /// The daemon reclaims connection-owned interests on EOF; accepted business
     /// work is not cancelled or replayed.
     pub(crate) fn disconnect(&self, reason: &str) {
-        self.mark_invalidated(InvalidationReason::Transport, None, reason.to_owned());
+        self.requests.disconnect(reason);
     }
 
     pub(super) fn workspace_output_scope(
@@ -537,19 +537,6 @@ impl RemoteClient {
     /// The typed reason this connection became unusable, if it has.
     pub fn invalidation(&self) -> Option<Invalidation> {
         self.control_lane.first_failure()
-    }
-
-    fn mark_invalidated(
-        &self,
-        reason: InvalidationReason,
-        error_code: Option<ErrorCode>,
-        detail: String,
-    ) {
-        self.control_lane.close(Invalidation {
-            reason,
-            error_code,
-            detail,
-        });
     }
 
     /// Drop one observation lease without stopping daemon-owned execution.

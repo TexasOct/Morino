@@ -21,6 +21,7 @@ use octarium_wire::{
 use crate::{
     control_lane::ControlLane,
     inbound::{LaneInbox, SubscriptionQueue},
+    request::Requests,
 };
 
 pub struct LocalSubscription {
@@ -69,6 +70,40 @@ impl LocalSubscription {
 }
 
 impl Drop for LocalSubscription {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// A registration whose withdrawal is sent on its original request lane.
+pub struct BoundSubscription {
+    requests: Arc<Requests>,
+    local: LocalSubscription,
+}
+
+impl BoundSubscription {
+    pub fn register(requests: Arc<Requests>, id: u64, waker: Option<&std::task::Waker>) -> Self {
+        let local = LocalSubscription::register(requests.lane(), id, waker);
+        Self { requests, local }
+    }
+
+    pub fn requests(&self) -> &Requests {
+        &self.requests
+    }
+
+    pub fn queue(&self) -> &SubscriptionQueue {
+        self.local.queue()
+    }
+
+    pub fn stop(&self) {
+        if self.local.stop() {
+            let (operation, arguments) = self.local.unsubscribe_request();
+            let _ = self.requests.send_without_wait(operation, arguments);
+        }
+    }
+}
+
+impl Drop for BoundSubscription {
     fn drop(&mut self) {
         self.stop();
     }

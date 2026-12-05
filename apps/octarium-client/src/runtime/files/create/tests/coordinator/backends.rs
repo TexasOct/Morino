@@ -39,6 +39,7 @@ fn prepared_at(peer: &ScriptedControl, backend: &BackendId) -> PreparedFileCreat
         },
         &bootstrap,
     )
+    .create_target()
     .capture_file_directory(
         &ServiceId {
             backend: backend.clone(),

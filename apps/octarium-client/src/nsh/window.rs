@@ -124,7 +124,7 @@ pub(crate) struct ViewState {
         )>,
     >,
     pub(crate) terminal_projection:
-        Signal<std::collections::HashMap<u64, crate::nsh::window::pane::terminal::Projection>>,
+        Signal<std::collections::HashMap<u64, octarium_ui_terminal::view::TabProjection>>,
     pub(crate) connection: Option<Rc<Connection>>,
     #[cfg(test)]
     pub(in crate::nsh) fixture_editors: Rc<

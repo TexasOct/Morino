@@ -407,7 +407,7 @@ fn terminal_fixture_content() -> impl IntoElement {
     state.terminal_projection.update(|p| {
         p.insert(
             712,
-            crate::nsh::ui::hosts::terminal::Projection {
+            octarium_ui_terminal::view::TabProjection {
                 request: 712,
                 actions: actions.clone(),
                 state: terminal_tab_state(leaf.clone(), None, terminal_copy.clone()),

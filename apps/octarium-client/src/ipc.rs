@@ -11,11 +11,9 @@ mod dial;
 mod files;
 #[cfg(test)]
 pub(crate) mod fixtures;
-mod git;
 #[cfg(all(test, unix))]
-mod pty;
+mod pty_tests;
 pub(crate) mod remote;
-mod workspace;
 
 pub use backend::{HistoryDemand, HistoryLoad, HistoryStatus, RemoteBackend, RemoteWorkspace};
 pub use connect::{BusinessConnection, BusinessConnector};
@@ -31,18 +29,15 @@ pub use dial::{
     LocalDaemon,
     connector::{default_socket_path, hello_for_socket},
 };
-pub use files::{
-    CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, PreparedFileCreate, RemoteFiles,
+pub use files::RemoteFiles;
+pub use octarium_client_ipc::file_create::{
+    CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, PreparedFileCreate,
 };
-pub use git::{GitCancellation, RemoteGit, RemoteGitOperation, RemoteGitResult};
 pub use octarium_client_ipc::{Connection, ConnectionError, hello};
+pub use octarium_ui_git::ipc::{GitCancellation, RemoteGit, RemoteGitOperation, RemoteGitResult};
 pub use octarium_ui_terminal::daemon::{PtyOpener, PtyOutput, PtySize, PtyStatus, RemotePty};
 pub use remote::{
     CALL_TIMEOUT, Invalidation, InvalidationReason, LinkHealth, LinkHealthSnapshot,
     MAX_SUBSCRIPTION_EVENTS, RemoteClient, RemoteError, RemoteSubscription, SubscriptionFrame,
     session_detail::SessionDetail,
-};
-pub use workspace::{
-    OwnerAdmissionToken, OwnerShutdownPoll, WorkspaceAcquirePoll, WorkspaceAcquireToken,
-    WorkspaceBinding, WorkspaceClient,
 };

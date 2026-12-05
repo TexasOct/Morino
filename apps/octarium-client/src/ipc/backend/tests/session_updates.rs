@@ -91,7 +91,7 @@ fn exercise_control_patch_recovery(at_capacity: bool) {
         session::WireSessionSnapshot,
     };
 
-    use crate::ipc::backend::permissions::tests::{pair, reply, request, workspace};
+    use crate::ipc::backend::permission_tests::{pair, reply, request, workspace};
 
     let mut before = snapshot();
     before.key.workspace = workspace().to_api().unwrap();

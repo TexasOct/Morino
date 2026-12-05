@@ -7,8 +7,8 @@ use octarium_ui_terminal::view::{
     terminal_actions, terminal_body, terminal_input_recovery, terminal_tab_state,
 };
 
-pub(crate) use crate::nsh::window::pane::terminal::Projection;
 use crate::nsh::window::{ViewState, pane::projection::Pane};
+use octarium_ui_terminal::view::TabProjection as Projection;
 
 /// One permanently parented native host per exact binding, never per active tab.
 pub(crate) fn retained(

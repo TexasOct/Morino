@@ -19,7 +19,7 @@ use octarium_wire::{
     lifecycle::WireSubscriptionEventBody,
 };
 
-use super::super::RemoteFiles;
+use super::RemoteFiles;
 use crate::ipc::remote::SubscriptionFrame;
 use crate::{LocalDaemon, RemoteWorkspace, ipc::remote::RemoteError};
 use octarium_ui_files::DirectoryReplica;

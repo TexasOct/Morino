@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, mpsc};
 
 use octarium_api::{
-    BackendId, WorkspaceKey,
+    BackendId, ServiceId, WorkspaceKey,
     files::operations::{
         FileCreateKind, FileObjectIdentity, FileOperationAuthority, FileOperationId,
         FileOperationIntent, FileOperationRecord, FileOperationStatus,
@@ -23,7 +23,7 @@ use octarium_wire::{
 };
 
 use super::*;
-use crate::ipc::fixtures::ScriptedControl;
+use crate::{CapturedFileDirectory, ipc::fixtures::ScriptedControl};
 
 fn completed(value: impl serde::Serialize) -> Outcome {
     Outcome::Completed {
@@ -124,6 +124,7 @@ fn files(peer: &ScriptedControl) -> RemoteFiles {
 }
 fn capture(files: &RemoteFiles) -> CapturedFileDirectory {
     files
+        .create_target()
         .capture_file_directory(
             &ServiceId {
                 backend: workspace().backend,
@@ -171,7 +172,7 @@ fn capture_and_prepare_do_not_execute_and_the_consumed_request_matches_the_froze
         }))
     });
     let files = files(&peer);
-    assert!(files.supports_file_create());
+    assert!(files.create_target().supports_file_create());
     let captured = capture(&files);
     assert_eq!(
         captured.authority().parent_relative,
@@ -215,9 +216,10 @@ fn absent_capability_stale_epoch_and_damaged_capture_are_refused_before_execute(
         None
     });
     let files = files(&peer);
-    assert!(!files.supports_file_create());
+    assert!(!files.create_target().supports_file_create());
     assert!(
         files
+            .create_target()
             .capture_file_directory(&peer.control.daemon_service_id().unwrap(), String::new())
             .is_err()
     );
@@ -256,10 +258,16 @@ fn absent_capability_stale_epoch_and_damaged_capture_are_refused_before_execute(
         let files = self::files(&peer);
         let mut stale = peer.control.daemon_service_id().unwrap();
         stale.epoch += 1;
-        assert!(files.capture_file_directory(&stale, String::new()).is_err());
+        assert!(
+            files
+                .create_target()
+                .capture_file_directory(&stale, String::new())
+                .is_err()
+        );
         assert_eq!(*count.lock().unwrap(), 0);
         assert!(
             files
+                .create_target()
                 .capture_file_directory(&peer.control.daemon_service_id().unwrap(), String::new())
                 .is_err()
         );

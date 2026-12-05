@@ -4,9 +4,7 @@ mod close;
 pub(super) mod drag;
 pub(crate) mod pane;
 pub(crate) mod persistence;
-mod primary;
 mod restore;
-mod select;
 
 use std::{any::Any, cell::RefCell, rc::Rc};
 
@@ -24,7 +22,7 @@ use super::{
     ViewState,
     closing::{CloseBehavior, FILE_CLOSE, SESSION_CLOSE, TERMINAL_CLOSE},
     drag::{Activation, Capture},
-    pane::item::PaneItem,
+    pane::{item::PaneItem, projection::Pane},
 };
 pub(in crate::nsh) use browser::KIND as BROWSER_KIND;
 pub(crate) use drag::{PollResult, Preparation};
@@ -73,21 +71,21 @@ impl TabBehavior {
 // Declaration order also determines the session, terminal, file order in close summaries.
 const BUILT_INS: &[TabBehavior] = &[
     TabBehavior {
-        select: Some(select::session),
-        primary: Some(primary::session),
+        select: Some(select_session),
+        primary: Some(primary_session),
         restore_selection: Some(restore::session_selection),
         restore_host: Some(restore::session_host),
         close: Some(SESSION_CLOSE),
         ..TabBehavior::new(&octarium_ui_sessions::tab::KIND, persistence::SESSION)
     },
     TabBehavior {
-        select: Some(select::terminal),
+        select: Some(select_terminal),
         restore_host: Some(restore::terminal_host),
         close: Some(TERMINAL_CLOSE),
         ..TabBehavior::new(&octarium_ui_terminal::view::KIND, persistence::TERMINAL)
     },
     TabBehavior {
-        select: Some(select::file),
+        select: Some(select_file),
         restore_host: Some(restore::file_host),
         pre_close: Some(close::unopened_file),
         drag: Some(DragBehavior {
@@ -127,6 +125,42 @@ pub(crate) fn native_body(kind: &str) -> Option<&'static str> {
 
 pub(crate) fn merge_key(kind: &str, identity: &dyn Any) -> Option<String> {
     behavior(kind)?.tab.merge_key(identity)
+}
+
+fn select_session(state: &ViewState, item: &PaneItem) {
+    let Some(key) = item.as_session().cloned() else {
+        return;
+    };
+    if !state.select_unobserved_session_tab(&key) {
+        state.select_session(key);
+    }
+}
+
+fn select_file(state: &ViewState, item: &PaneItem) {
+    let Some(file) = item.as_file().cloned() else {
+        return;
+    };
+    state.select_file(file);
+}
+
+fn select_terminal(state: &ViewState, item: &PaneItem) {
+    let Some(request) = item.as_terminal() else {
+        return;
+    };
+    let pane = Pane::new(state);
+    if let Some(next) = pane.plan_navigation(item.clone()) {
+        pane.publish_navigation(next);
+        pane.launch_idle_terminal(request);
+        state.request_terminal_focus(request);
+    }
+}
+
+fn primary_session(state: &ViewState, workspace: Option<&WorkspaceKey>) -> Option<PaneItem> {
+    let key = state.selected.get()?;
+    if workspace.is_some_and(|workspace| &key.workspace != workspace) {
+        return None;
+    }
+    Some(PaneItem::session(key))
 }
 
 pub(crate) fn selection(kind: &str) -> Option<Select> {

@@ -63,9 +63,7 @@ fn primary_button(
 }
 
 fn terminal_prompt(
-    projection: Signal<
-        std::collections::HashMap<u64, crate::nsh::window::pane::terminal::Projection>,
-    >,
+    projection: Signal<std::collections::HashMap<u64, octarium_ui_terminal::view::TabProjection>>,
     id: u64,
 ) -> ClosePrompt {
     projection.with(|entries| octarium_ui_terminal::view::terminal_close_prompt(entries.get(&id)))

@@ -823,7 +823,7 @@ fn terminal_projection(state: &ViewState, request: u64) {
     state.terminal_projection.update(|p| {
         p.insert(
             request,
-            crate::nsh::ui::hosts::terminal::Projection {
+            octarium_ui_terminal::view::TabProjection {
                 request,
                 state: computed(|| TerminalTabState::Running),
                 agent_kind: None,

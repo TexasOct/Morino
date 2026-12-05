@@ -4,7 +4,7 @@ use octarium_api::{BackendId, RequestPoll, SessionKey};
 use octarium_client_ipc::query_queue::Queries;
 use octarium_domain::SessionId;
 
-use super::super::*;
+use super::*;
 
 #[test]
 fn count_bounded_history_page_roundtrips_in_fragments() {
@@ -14,7 +14,7 @@ fn count_bounded_history_page_roundtrips_in_fragments() {
     use octarium_transport::Transport as _;
     use octarium_wire::catalog::{OPERATION_QUERY, WireQueryRequest, WireQueryResult};
 
-    use super::super::permissions::tests::{pair, request, workspace};
+    use super::permission_tests::{pair, request, workspace};
     let workspace = workspace();
     let key = SessionKey {
         workspace: workspace.to_api().unwrap(),

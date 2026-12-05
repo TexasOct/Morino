@@ -59,9 +59,9 @@ use super::{
 
 pub use octarium_ui_sessions::history::{HistoryDemand, HistoryLoad, HistoryStatus};
 #[cfg(all(test, unix))]
-mod permissions;
+mod permission_tests;
 #[cfg(test)]
-mod queries;
+mod query_tests;
 pub(super) mod shared_observation;
 
 /// A connection-scoped handle to one workspace served by a daemon.
@@ -607,14 +607,6 @@ impl RemoteWorkspace {
         self.backend.shutdown();
         self.client
             .release_workspace(&WireWorkspaceKey::from(&self.key))
-    }
-
-    pub(crate) async fn shutdown_async(mut self) -> Result<(), RemoteError> {
-        self.retired = true;
-        self.backend.shutdown_async().await;
-        self.client
-            .release_workspace_async(&WireWorkspaceKey::from(&self.key))
-            .await
     }
 
     /// Explicit destructive workspace retirement. Closing a view should use

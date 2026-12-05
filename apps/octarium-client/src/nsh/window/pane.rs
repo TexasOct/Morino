@@ -4,7 +4,6 @@ use super::*;
 pub(crate) mod item;
 pub(crate) mod placement;
 pub(crate) mod projection;
-pub(crate) mod terminal;
 
 impl ViewState {
     pub(super) fn leaf(&self) -> LeafState {

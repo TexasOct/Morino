@@ -17,7 +17,7 @@ use octarium_wire::{
 use serde_json::json;
 
 use super::{observation::bootstrap, session_updates::snapshot, *};
-use crate::ipc::backend::permissions::tests::{pair, reply, request, workspace};
+use crate::ipc::backend::permission_tests::{pair, reply, request, workspace};
 
 #[test]
 fn a_slow_session_preserves_its_fifo_without_blocking_events_or_another_session() {

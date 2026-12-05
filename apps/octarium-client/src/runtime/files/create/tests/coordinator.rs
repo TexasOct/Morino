@@ -137,6 +137,7 @@ fn original_reply(record: &FileOperationRecord) -> Outcome {
 }
 fn prepared(peer: &ScriptedControl) -> PreparedFileCreate {
     RemoteFiles::new(peer.control.client().clone(), workspace(), &bootstrap())
+        .create_target()
         .capture_file_directory(&service(), "alias".into())
         .unwrap()
         .prepare(FileOperationId::generate().unwrap(), "new.rs".into())

@@ -50,7 +50,7 @@ fn MetadataFixture() -> impl IntoElement {
         state.terminal_projection.update(|projections| {
             projections.insert(
                 request,
-                crate::nsh::ui::hosts::terminal::Projection {
+                octarium_ui_terminal::view::TabProjection {
                     request,
                     state: computed(move || {
                         if request == 10 {

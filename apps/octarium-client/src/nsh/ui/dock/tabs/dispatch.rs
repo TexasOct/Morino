@@ -6,7 +6,7 @@ use octarium_ui_surface::window::tab::Tab;
 use octarium_ui_theme::style::StatusLight;
 
 use super::*;
-use crate::nsh::window::pane::terminal::Projection;
+use octarium_ui_terminal::view::TabProjection as Projection;
 
 type Locale = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 

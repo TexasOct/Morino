@@ -124,7 +124,7 @@ fn terminal(state: &ViewState) {
     state.terminal_projection.update(|p| {
         p.insert(
             10,
-            crate::nsh::ui::hosts::terminal::Projection {
+            octarium_ui_terminal::view::TabProjection {
                 request: 10,
                 state: computed(|| TerminalTabState::NotStarted),
                 agent_kind: None,

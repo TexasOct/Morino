@@ -8,7 +8,7 @@ use octarium_store::files::{
 };
 use tokio::sync::Semaphore;
 
-use super::{RemoteFiles, source::read_error};
+use super::{CapturedSource, read_error};
 
 /// Daemon `FileService` reserves `MAX_IMAGE_BYTES` (32 MiB) per in-flight open
 /// against a 64 MiB daemon memory budget. Bounding client-side concurrency to
@@ -16,7 +16,7 @@ use super::{RemoteFiles, source::read_error};
 static IMAGE_LOAD_SLOTS: Semaphore = Semaphore::const_new(2);
 
 struct CloseGuard {
-    files: RemoteFiles,
+    files: CapturedSource,
     image: Option<u64>,
 }
 
@@ -30,15 +30,15 @@ impl Drop for CloseGuard {
     fn drop(&mut self) {
         if let Some(image) = self.image.take() {
             let files = self.files.clone();
-            crate::async_runtime::spawn(async move {
+            octarium_client_ipc::async_runtime::spawn(async move {
                 let _ = files.access().close_image(image).await;
             });
         }
     }
 }
 
-impl RemoteFiles {
-    pub(crate) async fn load_image_async(
+impl CapturedSource {
+    pub async fn load_image_async(
         &self,
         file: &WorkspaceFileId,
     ) -> Result<FileImage, FileOperationError> {

@@ -16,7 +16,6 @@ pub use create_port::{
     CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, PreparedFileCreate,
 };
 
-mod image;
 mod source;
 #[cfg(all(test, unix))]
 mod tree;
@@ -32,6 +31,20 @@ pub struct RemoteFiles {
     directory_patches: bool,
 }
 impl RemoteFiles {
+    fn editor_source(&self) -> octarium_ui_files::editor::source::CapturedSource {
+        octarium_ui_files::editor::source::CapturedSource::new(
+            self.client.requests.clone(),
+            self.workspace.clone(),
+        )
+    }
+
+    pub(crate) async fn load_image_async(
+        &self,
+        file: &octarium_domain::workspace::WorkspaceFileId,
+    ) -> Result<octarium_store::files::FileImage, octarium_store::files::FileOperationError> {
+        self.editor_source().load_image_async(file).await
+    }
+
     pub(crate) fn directory_lane(self) -> octarium_ui_files::directory_stream::DirectoryLane {
         octarium_ui_files::directory_stream::DirectoryLane::new(
             self.client.requests.clone(),

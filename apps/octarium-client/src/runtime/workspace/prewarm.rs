@@ -94,7 +94,11 @@ impl Worker {
             })
             .collect();
         let evicted = self.prewarm.poll_ready(
-            |key, current| candidates.iter().any(|(row, _, daemon)| &row.key == key && daemon == current),
+            |key, current| {
+                candidates
+                    .iter()
+                    .any(|(row, _, daemon)| &row.key == key && daemon == current)
+            },
             |ready| {
                 if ready.observation.workspace.invalidation().is_some() {
                     return None;
@@ -104,62 +108,67 @@ impl Worker {
                 if state.closed || state.released {
                     return None;
                 }
-            if let Some(snapshot) = ready.observation.snapshot()
-                && let Some(layout) = ready.empty_layout.take()
-                && let Some(key) = layout.first_session_in_empty_dock(
-                    snapshot.sessions.iter().map(|session| &session.key),
-                )
-            {
-                ready.hints.push(key.clone());
-            }
-            ready
-                .observation
-                .poll_prewarm_details(&ready.hints, self.tasks.waker());
-            if ready.resources.is_none()
-                && (ready.observation.prewarm_details_ready(&ready.hints)
-                    || Instant::now() >= ready.detail_deadline)
-            {
-                let preferences = self
-                    .local_preferences
-                    .lock_or_recover()
-                    .as_ref()
-                    .and_then(|local| local.file_tree());
-                ready.resources = Some(Resources::start(
-                    &ready.observation,
-                    preferences,
-                    self.tasks.waker(),
-                ));
-            }
-            let Some(resources) = ready.resources.as_mut() else {
-                return Some(ready.settled());
-            };
-            if Instant::now() >= resources.deadline {
-                resources.files = None;
-                resources.git = None;
-                return Some(ready.settled());
-            }
-            if let Some(view) = resources.files.as_ref().and_then(FileBrowser::take) {
-                if let Some(tree) = view
-                    .tree
-                    .filter(|_| view.error.is_none() && view.loading.is_none())
+                if let Some(snapshot) = ready.observation.snapshot()
+                    && let Some(layout) = ready.empty_layout.take()
+                    && let Some(key) = layout.first_session_in_empty_dock(
+                        snapshot.sessions.iter().map(|session| &session.key),
+                    )
                 {
-                    self.files_tree_cache.replace(
-                        files::ReadKey::from_observation(&ready.observation),
-                        Some(Arc::new(tree)),
-                    );
-                    resources.files = None;
-                } else if view.error.is_some() {
-                    resources.files = None;
+                    ready.hints.push(key.clone());
                 }
-            }
-            self.git_status_cache.poll_prewarm(
-                crate::runtime::git::overview_key(&ready.observation),
-                &mut resources.git,
-                self.tasks.waker(),
-            );
-            Some(ready.settled())
-        },
-        |key| self.model.member_activity.get(key).is_some_and(|activity| activity.running > 0),
+                ready
+                    .observation
+                    .poll_prewarm_details(&ready.hints, self.tasks.waker());
+                if ready.resources.is_none()
+                    && (ready.observation.prewarm_details_ready(&ready.hints)
+                        || Instant::now() >= ready.detail_deadline)
+                {
+                    let preferences = self
+                        .local_preferences
+                        .lock_or_recover()
+                        .as_ref()
+                        .and_then(|local| local.file_tree());
+                    ready.resources = Some(Resources::start(
+                        &ready.observation,
+                        preferences,
+                        self.tasks.waker(),
+                    ));
+                }
+                let Some(resources) = ready.resources.as_mut() else {
+                    return Some(ready.settled());
+                };
+                if Instant::now() >= resources.deadline {
+                    resources.files = None;
+                    resources.git = None;
+                    return Some(ready.settled());
+                }
+                if let Some(view) = resources.files.as_ref().and_then(FileBrowser::take) {
+                    if let Some(tree) = view
+                        .tree
+                        .filter(|_| view.error.is_none() && view.loading.is_none())
+                    {
+                        self.files_tree_cache.replace(
+                            files::ReadKey::from_observation(&ready.observation),
+                            Some(Arc::new(tree)),
+                        );
+                        resources.files = None;
+                    } else if view.error.is_some() {
+                        resources.files = None;
+                    }
+                }
+                self.git_status_cache.poll_prewarm(
+                    crate::runtime::git::overview_key(&ready.observation),
+                    &mut resources.git,
+                    self.tasks.waker(),
+                );
+                Some(ready.settled())
+            },
+            |key| {
+                self.model
+                    .member_activity
+                    .get(key)
+                    .is_some_and(|activity| activity.running > 0)
+            },
         );
         for ready in evicted {
             ready

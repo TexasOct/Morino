@@ -48,6 +48,11 @@ struct Demand {
 }
 
 impl OverviewDemand {
+    /// The host supplies the live request, or `None` after stopping.
+    pub fn update(&self, live: Option<u64>, request: u64, service: Option<ServiceId>) -> bool {
+        live == Some(request) && self.set(request, service)
+    }
+
     pub fn set(&self, request: u64, service: Option<ServiceId>) -> bool {
         let wanted = service.map(|service| (request, service));
         let mut state = self.0.lock_or_recover();
@@ -595,25 +600,6 @@ impl GitReader {
         self.service = None;
         self.workspace_root = None;
         self.view = GitView::default();
-    }
-
-    /// A dispatched write can change sidebar facts without a registry change.
-    pub fn submit_and_invalidate_summary(
-        &mut self,
-        intent: GitIntent,
-        sweep: &mut crate::local_summary::Sweep,
-    ) -> bool {
-        let writes = matches!(
-            intent.action,
-            GitAction::Init(_) | GitAction::Mutate(_) | GitAction::FirstCommit { .. }
-        );
-        let previous_generation = self.view.generation;
-        self.submit(intent);
-        if writes && self.view.generation != previous_generation {
-            sweep.invalidate();
-            return true;
-        }
-        false
     }
 
     pub fn submit(&mut self, intent: GitIntent) {

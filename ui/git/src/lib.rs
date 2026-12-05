@@ -12,5 +12,6 @@ pub mod overview;
 pub(crate) mod patch;
 pub mod port;
 pub mod reader;
+pub mod runtime;
 pub mod setup;
 pub mod view;

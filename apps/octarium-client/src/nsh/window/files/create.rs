@@ -2,9 +2,11 @@
 use octarium_api::{BackendError, ErrorCode, ServiceId};
 #[cfg(test)]
 use octarium_ui_files::TreeProjectionKey;
+#[cfg(test)]
+use octarium_ui_files::view::files::FileCreateKind;
 use octarium_ui_files::{
     create::{CreateController, Preparation},
-    view::files::{CreateTarget, FileCreateKind},
+    view::files::CreateTarget,
 };
 
 use super::super::*;
@@ -23,12 +25,7 @@ impl ViewState {
                 && m.request == target.scope.request
                 && m.selected.as_ref() == Some(&target.scope.workspace)
                 && m.service.as_ref() == Some(service)
-                && m.files.scope.as_ref() == Some(&target.scope)
-                && (target.create_kind == FileCreateKind::File || m.files.can_create_directory)
-                && m.files
-                    .tree
-                    .as_ref()
-                    .is_some_and(|root| target.matches(root))
+                && target.current_in(&m.files)
         })
     }
     /// Compatibility root seam for internal fixtures.

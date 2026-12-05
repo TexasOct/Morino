@@ -79,6 +79,12 @@ pub struct CreateTarget {
     pub create_kind: FileCreateKind,
 }
 impl CreateTarget {
+    pub fn current_in(&self, files: &crate::browser::FilesView) -> bool {
+        files.scope.as_ref() == Some(&self.scope)
+            && (self.create_kind == FileCreateKind::File || files.can_create_directory)
+            && files.tree.as_ref().is_some_and(|root| self.matches(root))
+    }
+
     fn new(scope: FilesScope, item: &TreeProjectionItem) -> Self {
         Self {
             scope,

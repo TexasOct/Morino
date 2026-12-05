@@ -94,7 +94,6 @@ impl Connection {
         let git_demand = OverviewDemand::default();
         let worker_git_demand = git_demand.clone();
         let (projects, project_roots) = mpsc::sync_channel(2);
-        let (creations, creation_intents) = mpsc::sync_channel(1);
         let git = {
             let _guard = crate::async_runtime::runtime().enter();
             GitReader::start()?
@@ -159,7 +158,6 @@ impl Connection {
                 git_demand: worker_git_demand,
                 file_creates: worker_file_creates,
                 project_roots,
-                creation_intents,
                 creations: Default::default(),
                 renames: Default::default(),
                 session_renames: Default::default(),
@@ -226,7 +224,6 @@ impl Connection {
             registry_refreshes: Default::default(),
             file_creates,
             projects,
-            creations,
         })
     }
 

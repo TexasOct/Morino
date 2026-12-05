@@ -199,7 +199,6 @@ pub(crate) struct Connection {
     /// Project roots the user chose to register; never a selection.
     projects: SyncSender<workspace::AddProject>,
     /// Explicit "new session" presses: the workspace and the App's submission.
-    creations: SyncSender<(WorkspaceKey, u64, Option<session::FirstSession>)>,
     /// Workspace-owned file buffers survive session and workspace navigation.
     editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
     /// Active workspace lanes, keyed by backend + workspace so cross-daemon
@@ -346,7 +345,6 @@ struct Worker {
     git_demand: OverviewDemand,
     file_creates: files::create::Owner,
     project_roots: Receiver<workspace::AddProject>,
-    creation_intents: Receiver<(WorkspaceKey, u64, Option<session::FirstSession>)>,
     creations: octarium_ui_sessions::controller::creation::Creations,
     renames: rename::Renames,
     session_renames: octarium_ui_sessions::controller::naming::Renames,

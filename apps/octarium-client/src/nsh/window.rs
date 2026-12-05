@@ -148,7 +148,6 @@ pub(crate) struct ViewState {
     selection_revision: Signal<u64>,
     agent_awaiting: Signal<Option<u64>>,
     /// Explicit "new session" submissions and the one the App awaits.
-    session_sequence: Signal<u64>,
     session_awaiting: Signal<Option<u64>>,
     leaves: Signal<Vec<LeafState>>,
     pub(crate) topology: Signal<Tiling>,

@@ -22,6 +22,31 @@ use octarium_ui_message::navigation::PublishedProjection;
 use serde_json::json;
 
 use super::*;
+
+#[test]
+fn creation_sequence_advances_only_on_admission() {
+    use octarium_api::BackendId;
+    use octarium_domain::workspace::WorkspaceId;
+
+    let (mailbox, inbox) = channel();
+    let workspace = |key| WorkspaceKey {
+        backend: BackendId::parse("create-mailbox").unwrap(),
+        workspace: WorkspaceId::parse(key).unwrap(),
+    };
+    assert_eq!(mailbox.try_create(workspace("first"), None), Ok(1));
+    assert!(mailbox.try_create(workspace("other"), None).is_err());
+    let first = inbox.take_creation().unwrap();
+    assert_eq!((first.workspace, first.submission), (workspace("first"), 1));
+    assert_eq!(mailbox.try_create(workspace("other"), None), Ok(2));
+    let second = inbox.take_creation().unwrap();
+    assert_eq!(
+        (second.workspace, second.submission),
+        (workspace("other"), 2)
+    );
+    mailbox.close();
+    assert!(mailbox.try_create(workspace("other"), None).is_err());
+    assert!(inbox.take_creation().is_none());
+}
 use crate::controller::{
     DraftFactory, drafts::composer::test_snapshot, workspace::client::tests::CommandBackend,
 };

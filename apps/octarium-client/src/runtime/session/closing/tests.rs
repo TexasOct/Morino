@@ -102,7 +102,6 @@ pub(in crate::runtime) fn worker() -> Worker {
         git_demand: Default::default(),
         file_creates: files::create::Owner::default(),
         project_roots: mpsc::sync_channel(1).1,
-        creation_intents: mpsc::sync_channel(1).1,
         creations: Default::default(),
         renames: Default::default(),
         session_renames: Default::default(),
@@ -176,7 +175,6 @@ impl Harness {
             registry_refreshes: Default::default(),
             file_creates: worker.file_creates.clone(),
             projects: mpsc::sync_channel(1).0,
-            creations: mpsc::sync_channel(1).0,
             editors: worker.editors.clone(),
             workspace_lanes: worker.workspace_lanes.clone(),
         };
@@ -220,7 +218,6 @@ impl Harness {
                 registry_refreshes: Default::default(),
                 file_creates: files::create::Owner::default(),
                 projects: mpsc::sync_channel(1).0,
-                creations: mpsc::sync_channel(1).0,
                 editors: Arc::default(),
                 workspace_lanes: Arc::default(),
             },

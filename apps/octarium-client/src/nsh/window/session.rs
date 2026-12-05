@@ -331,13 +331,9 @@ impl ViewState {
         ) else {
             return false;
         };
-        let Some(submission) = self.session_sequence.get_untracked().checked_add(1) else {
-            return false;
-        };
         let first_receipt = first.as_ref().map(|first| first.receipt.clone());
-        match connection.create_session(workspace, submission, first) {
-            Ok(()) => {
-                self.session_sequence.set(submission);
+        match connection.sessions().try_create(workspace, first) {
+            Ok(submission) => {
                 self.session_awaiting.set(Some(submission));
                 if let Some(receipt) = first_receipt {
                     self.first_send_creating(&receipt, submission);

@@ -214,7 +214,6 @@ impl Harness {
             registry_refreshes: Default::default(),
             file_creates: worker.file_creates.clone(),
             projects: mpsc::sync_channel(1).0,
-            creations: mpsc::sync_channel(1).0,
             editors: worker.editors.clone(),
             workspace_lanes: worker.workspace_lanes.clone(),
         };

@@ -152,6 +152,7 @@ pub struct SessionInboxInit {
     created: Arc<Mutex<Vec<CreatedSession>>>,
     composing: CompositionPins,
     commands: Receiver<Command>,
+    creations: Receiver<CreateSession>,
     viewports: PendingViewports,
     restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
     logger: Option<Logger>,
@@ -185,6 +186,7 @@ impl SessionInboxInit {
             created: self.created,
             composing: self.composing,
             commands: self.commands,
+            creations: self.creations,
             viewports: self.viewports,
             watermarks: Watermarks::default(),
             dirty: HashSet::new(),
@@ -208,6 +210,7 @@ pub fn channel_init() -> (SessionMailbox, SessionInboxInit) {
     let created = Arc::new(Mutex::new(Vec::new()));
     let composing = CompositionPins::default();
     let (commands, received) = mpsc::sync_channel(COMMANDS);
+    let (creations, creation_intents) = mpsc::sync_channel(1);
     let viewports = PendingViewports::default();
     let restore_queued = Arc::new(Mutex::new(HashMap::new()));
     (
@@ -219,6 +222,8 @@ pub fn channel_init() -> (SessionMailbox, SessionInboxInit) {
             created: created.clone(),
             composing: composing.clone(),
             commands,
+            creations,
+            creation_sequence: Mutex::new(0),
             viewports: viewports.clone(),
             restore_queued: restore_queued.clone(),
         },
@@ -228,6 +233,7 @@ pub fn channel_init() -> (SessionMailbox, SessionInboxInit) {
             created,
             composing,
             commands: received,
+            creations: creation_intents,
             viewports,
             restore_queued,
             logger: None,
@@ -246,11 +252,38 @@ pub struct SessionMailbox {
     created: Arc<Mutex<Vec<CreatedSession>>>,
     composing: CompositionPins,
     commands: SyncSender<Command>,
+    creations: SyncSender<CreateSession>,
+    creation_sequence: Mutex<u64>,
     viewports: PendingViewports,
     restore_queued: Arc<Mutex<HashMap<SessionKey, (u64, ServiceId)>>>,
 }
 
 impl SessionMailbox {
+    /// Submit to the dedicated creation slot and return its publication sequence.
+    pub fn try_create(
+        &self,
+        workspace: WorkspaceKey,
+        first: Option<super::creation::FirstSession>,
+    ) -> Result<u64, String> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err("The connection worker has stopped".into());
+        }
+        let busy = || "A session is already being created; try again shortly".to_owned();
+        let mut sequence = self.creation_sequence.try_lock().map_err(|_| busy())?;
+        let submission = sequence
+            .checked_add(1)
+            .ok_or("Session creation sequence exhausted")?;
+        self.creations
+            .try_send(CreateSession {
+                workspace,
+                submission,
+                first,
+            })
+            .map_err(|_| busy())?;
+        *sequence = submission;
+        Ok(submission)
+    }
+
     /// The worker is stopping: later edits are refused so the editor keeps
     /// its text. Already queued intents are still processed.
     pub fn close(&self) {
@@ -565,6 +598,7 @@ pub struct SessionInbox {
     created: Arc<Mutex<Vec<CreatedSession>>>,
     composing: CompositionPins,
     commands: Receiver<Command>,
+    creations: Receiver<CreateSession>,
     viewports: PendingViewports,
     watermarks: Watermarks,
     /// Local edits, ACKs and receipts that changed a row's controller views
@@ -581,7 +615,17 @@ pub struct SessionInbox {
     detail_sources: HashMap<SessionKey, ViewportSource>,
 }
 
+pub struct CreateSession {
+    pub workspace: WorkspaceKey,
+    pub submission: u64,
+    pub first: Option<super::creation::FirstSession>,
+}
+
 impl SessionInbox {
+    pub fn take_creation(&self) -> Option<CreateSession> {
+        self.creations.try_recv().ok()
+    }
+
     /// Re-admit a selected saved tab under the worker's current workspace
     /// observation. Acquisition and dock reconciliation share one attempt per
     /// service and the same composer-owned Open receipt.

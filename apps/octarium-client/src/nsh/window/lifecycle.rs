@@ -106,7 +106,6 @@ impl ViewState {
         let agent_selection = signal(agent::Selection::default());
         let selection_revision = signal(0_u64);
         let agent_awaiting = signal(None::<u64>);
-        let session_sequence = signal(0_u64);
         let session_awaiting = signal(None::<u64>);
         let connection = match start() {
             Ok(connection) => Some(Rc::new(connection)),
@@ -166,7 +165,6 @@ impl ViewState {
             agent_selection,
             selection_revision,
             agent_awaiting,
-            session_sequence,
             session_awaiting,
             leaves: signal_with(Vec::new(), SignalEquals::Never),
             topology: signal(Tiling::default()),

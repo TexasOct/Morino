@@ -19,23 +19,6 @@ impl Connection {
     pub(crate) fn sessions(&self) -> &Rc<SessionMailbox> {
         &self.sessions
     }
-
-    /// Ask the daemon for one new session in `workspace`. `submission` is the
-    /// App's sequence; the outcome is published as `Snapshot::{creating, created}`
-    /// and the original request is never replayed.
-    pub(crate) fn create_session(
-        &self,
-        workspace: WorkspaceKey,
-        submission: u64,
-        first: Option<FirstSession>,
-    ) -> Result<(), String> {
-        if self.stop.load(Ordering::Acquire) {
-            return Err("The connection worker has stopped".into());
-        }
-        self.creations
-            .try_send((workspace, submission, first))
-            .map_err(|_| "A session is already being created; try again shortly".into())
-    }
 }
 
 impl Worker {
@@ -131,7 +114,12 @@ impl Worker {
     /// Admit at most one explicit creation, and only for the workspace this
     /// worker observes at the App's current request.
     pub(super) fn create_sessions(&mut self) -> bool {
-        let Ok((workspace, submission, first)) = self.creation_intents.try_recv() else {
+        let Some(mailbox::CreateSession {
+            workspace,
+            submission,
+            first,
+        }) = self.inbox.take_creation()
+        else {
             return false;
         };
         let observed = self
@@ -148,7 +136,7 @@ impl Worker {
         ) {
             Ok(()) => self.model.creating = Some(submission),
             Err(error) => {
-                self.model.creation_settled = submission;
+                self.model.creation_settled = self.model.creation_settled.max(submission);
                 self.model.error = Some(error);
             }
         }
@@ -163,7 +151,7 @@ impl Worker {
             .poll_registered(model.request, |update| match update {
                 CreationUpdate::Settled(submission) => {
                     model.creating = None;
-                    model.creation_settled = submission;
+                    model.creation_settled = model.creation_settled.max(submission);
                 }
                 CreationUpdate::Created(submission, session) => {
                     model.created = Some((submission, session))

@@ -24,7 +24,7 @@ use octarium_api::{
     snapshots::SessionSnapshot,
     terminal_agents::TerminalAgentSnapshot,
 };
-use octarium_client_ipc::{observe::ViewportVerification, request::RequestError};
+use octarium_client_ipc::request::RequestError;
 use octarium_domain::{
     session::{
         permission::{PermissionConsumer, PermissionConsumerGuard},
@@ -36,6 +36,7 @@ use octarium_domain::{
     workspace::{ProjectId, WorkspaceId},
 };
 use octarium_sync::PoisonExt;
+use octarium_ui_sessions::controller::details::DetailWorkspace;
 use octarium_ui_sessions::transport::{
     commands::{Commands, QueuedCommand},
     recovery::Recoveries,
@@ -56,8 +57,7 @@ use super::{
     },
 };
 
-mod history;
-pub use history::{HistoryDemand, HistoryLoad, HistoryStatus};
+pub use octarium_ui_sessions::history::{HistoryDemand, HistoryLoad, HistoryStatus};
 mod permissions;
 mod queries;
 #[cfg(all(test, unix))]
@@ -146,27 +146,6 @@ impl RemoteWorkspace {
             .observe_session_detail(&self.backend.identity(), key, timeline_limit)
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    pub(crate) fn observe_session_detail_woken(
-        &self,
-        key: octarium_api::SessionKey,
-        timeline_limit: std::num::NonZeroU64,
-        waker: &std::task::Waker,
-    ) -> Result<super::remote::session_detail::SessionDetail, RemoteError> {
-        if key.workspace != self.key {
-            return Err(RemoteError::Operation(BackendError::new(
-                ErrorCode::Denied,
-                "session does not belong to this workspace",
-            )));
-        }
-        self.client.observe_session_detail_woken(
-            &self.backend.identity(),
-            key,
-            timeline_limit,
-            waker,
-        )
-    }
-
     /// Revalidate a display-only proof on the original leased connection.
     /// This does not open a reading, acquire a lease or fetch history.
     pub fn verify_viewport_source(
@@ -174,7 +153,10 @@ impl RemoteWorkspace {
         key: &octarium_api::SessionKey,
         source: &octarium_api::snapshots::ViewportSource,
     ) -> Result<bool, RemoteError> {
-        let Some(receipt) = self.start_viewport_verification(key, source)? else {
+        let Some(receipt) = self
+            .session_detail_workspace()
+            .start_viewport_verification(key, source)?
+        else {
             return Ok(false);
         };
         receipt
@@ -182,30 +164,13 @@ impl RemoteWorkspace {
             .map_err(RemoteError::from)
     }
 
-    pub(crate) fn start_viewport_verification(
-        &self,
-        key: &octarium_api::SessionKey,
-        source: &octarium_api::snapshots::ViewportSource,
-    ) -> Result<Option<ViewportVerification>, RemoteError> {
-        if self.retired || key.workspace != self.key || source.service != self.backend.identity() {
-            return Ok(None);
+    pub(crate) fn session_detail_workspace(&self) -> DetailWorkspace<'_> {
+        DetailWorkspace {
+            requests: &self.client.requests,
+            key: &self.key,
+            service: &self.backend.service,
+            retired: self.retired,
         }
-        ViewportVerification::start(&self.client.requests, key, source)
-            .map(Some)
-            .map_err(RemoteError::from)
-    }
-
-    pub(crate) fn poll_viewport_verification(
-        &self,
-        receipt: &ViewportVerification,
-    ) -> Result<Option<bool>, RemoteError> {
-        receipt
-            .try_result(&self.client.requests)
-            .map_err(RemoteError::from)
-    }
-
-    pub(crate) fn viewport_connection_live(&self) -> bool {
-        !self.retired && self.client.closed_reason().is_none()
     }
 
     /// Filesystem work is evaluated by the daemon on this acquired lane.

@@ -46,6 +46,8 @@ pub use drafts::{
     load_workspace_attachment,
 };
 pub mod closing;
+pub mod creation;
+pub mod details;
 mod inspections;
 pub mod mailbox;
 pub mod naming;

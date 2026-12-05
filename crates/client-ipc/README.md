@@ -22,14 +22,14 @@ settles pending replies and subscriptions, and cancels native I/O. The app
 supplies PTY revocation. The lane defers PTY callbacks until settlement.
 
 `subscription.rs` owns local stream registration and the typed workspace
-subscribe and unsubscribe exchanges. The app binds each stream to its original
-client and owns resource-specific stream interpretation.
+subscribe and unsubscribe exchanges. A bound registration withdraws on its
+original request lane. The observing feature interprets its resource stream.
 
 `request.rs` owns sequence reservation, reply registration, receipt decoding
 and stale-epoch invalidation. A receipt is valid only on its original lane.
 
 `recovery.rs` validates queue recovery grants and release acknowledgements.
-The app serializes their lifecycle and closes the lane when custody is uncertain.
+Sessions serializes their lifecycle and closes the lane when custody is uncertain.
 `client_import.rs` validates the migration artifact envelope and returns opaque
 bytes to the app. `local_tls.rs` reads and updates the listener setting over the
 management lane selected by the app.
@@ -42,8 +42,8 @@ record. `files.rs` owns the typed editor, rename, delete and image exchanges.
 The app binds the editor, assembles images, and applies directory patches.
 `observe.rs` opens Members, Session Detail, and Git Overview streams and
 correlates their acknowledgements with local subscriptions. `session.rs` sends
-workspace commands and queries using the sequence reserved by the app's
-scheduler, which retains admission order and capability checks.
+workspace commands and queries using the sequence reserved by the command scheduler. Sessions owns command
+admission and ordering.
 
 `pty.rs` types PTY lookup, open, mapping, read, attach, resize and close on the
 original control lane. `pty/output/attach.rs` serializes grant issuance on that

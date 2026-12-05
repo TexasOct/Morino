@@ -9,7 +9,10 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 
 | Module | Owns |
 | --- | --- |
-| `controller/` | workspace observation, permission responding interest, draft/queue/action custody, `SessionHandle` |
+| `controller/` | workspace and detail demand, creation and first-prompt receipts, close authority, draft/queue/action custody, `SessionHandle` |
+| `transport/` | command admission order and capacity, queue recovery grants, and detail observation on the acquired lane |
+| `history.rs`, `viewport_cache.rs` | publication of saved-history paging status and persistence of reading positions |
+| `tab.rs` | session tab presentation, close checks, and saved layout payload and label |
 | `transcript/` | retained transcript view: window, scroll, paging, follow |
 | `composer/` | composer protocol between UI thread and controller |
 | `row.rs` | session list rows |

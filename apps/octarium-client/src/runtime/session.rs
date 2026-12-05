@@ -1,27 +1,18 @@
 //! Session mailbox wiring, creation receipts and retired observer custody.
 
 pub(crate) mod closing;
+#[cfg(test)]
+mod creation_tests;
 pub(super) mod details;
 #[cfg(test)]
 pub(crate) use details::INITIAL_DETAIL_TIMELINE_LIMIT;
 pub(crate) mod history;
 pub(crate) mod lane;
 
-use octarium_api::commands::{PromptMode, SessionInitialState};
-use octarium_domain::session::PromptImage;
 use octarium_sync::PoisonExt;
+pub(crate) use octarium_ui_sessions::controller::creation::{FirstPromptReceipt, FirstSession};
 
 use crate::runtime::*;
-
-pub(crate) type FirstPromptReceipt = Arc<Mutex<Option<bool>>>;
-
-#[derive(Clone, Debug)]
-pub(crate) struct FirstSession {
-    pub(crate) initial: SessionInitialState,
-    pub(crate) text: String,
-    pub(crate) images: Vec<PromptImage>,
-    pub(crate) receipt: FirstPromptReceipt,
-}
 
 impl Connection {
     /// The session mailbox: the composer's `SessionPort`, and focus,
@@ -161,147 +152,52 @@ impl Worker {
         let Ok((workspace, submission, first)) = self.creation_intents.try_recv() else {
             return false;
         };
-        let result = if self.creation.is_some() {
-            Err("A session is already being created".to_owned())
-        } else if self.request.load(Ordering::Acquire) != self.model.request
-            || self.model.selected.as_ref() != Some(&workspace)
-        {
-            Err("The workspace changed before the session was requested".to_owned())
-        } else {
-            match self.observation.as_ref() {
-                Some(observation) if observation.workspace.key() == &workspace => {
-                    let command = match &first {
-                        Some(first) => Command::CreateSessionInitialized {
-                            workspace: workspace.clone(),
-                            initial: first.initial.clone(),
-                        },
-                        None => Command::CreateSession {
-                            workspace: workspace.clone(),
-                        },
-                    };
-                    observation
-                        .backend
-                        .command(command)
-                        .map(|handle| (handle, observation.backend.clone()))
-                        .map_err(|error| error.to_string())
-                }
-                _ => Err("This workspace is not observed yet".to_owned()),
-            }
-        };
-        match result {
-            Ok((handle, backend)) => {
-                self.model.creating = Some(submission);
-                self.creation = Some(Creation {
-                    request: self.model.request,
-                    submission,
-                    workspace,
-                    handle,
-                    first,
-                    backend,
-                });
-            }
+        let observed = self
+            .observation
+            .as_ref()
+            .map(|observation| (observation.workspace.key(), &observation.backend));
+        match self.creations.begin(
+            workspace,
+            submission,
+            first,
+            (self.request.load(Ordering::Acquire), self.model.request),
+            self.model.selected.as_ref(),
+            observed,
+        ) {
+            Ok(()) => self.model.creating = Some(submission),
             Err(error) => {
-                if let Some(first) = first {
-                    *first.receipt.lock_or_recover() = Some(false);
-                }
                 self.model.creation_settled = submission;
-                self.model.error = Some(format!("Could not create a session: {error}"));
+                self.model.error = Some(error);
             }
         }
         true
     }
 
-    /// Settle the original creation once: a correlated receipt names the new
-    /// session; any other outcome is reported and never replayed.
     pub(super) fn poll_creation(&mut self) -> bool {
-        let Some(creation) = &self.creation else {
-            return false;
-        };
-        let result = match creation.handle.try_poll() {
-            Ok(RequestPoll::Pending) => return false,
-            Err(error) if error.code == ErrorCode::Busy => return false,
-            Err(error) => Err(format!("its outcome could not be observed ({error})")),
-            Ok(RequestPoll::Ready(Ok(CommandResult::SessionCreated(session))))
-                if session.workspace == creation.workspace =>
-            {
-                Ok(session)
-            }
-            Ok(RequestPoll::Ready(Err(error))) => Err(error.to_string()),
-            Ok(RequestPoll::Ready(Ok(_))) => Err("the daemon returned an unexpected result".into()),
-        };
-        let Some(creation) = self.creation.take() else {
+        let Some(settled) = self.creations.poll_creation() else {
             return false;
         };
         self.model.creating = None;
-        self.model.creation_settled = creation.submission;
-        match result {
-            Ok(session) => {
-                // Publish ordinary tab creation independently of prompt delivery.
-                self.model.created = Some((creation.submission, session.clone()));
-                if let Some(first) = creation.first {
-                    let command = if first.images.is_empty() {
-                        Command::Prompt {
-                            session,
-                            text: first.text,
-                            mode: PromptMode::Prompt,
-                        }
-                    } else {
-                        Command::PromptWithImages {
-                            session,
-                            text: first.text,
-                            images: first.images,
-                            mode: PromptMode::Prompt,
-                        }
-                    };
-                    // Keep each admitted outcome, but never replay an uncertain send.
-                    match creation.backend.command(command) {
-                        Ok(handle) => {
-                            self.first_prompts
-                                .push((creation.request, handle, first.receipt))
-                        }
-                        Err(error) => {
-                            *first.receipt.lock_or_recover() = Some(false);
-                            if self.model.request == creation.request {
-                                self.model.error =
-                                    Some(format!("Could not send the first message: {error}"));
-                            }
-                        }
-                    }
+        self.model.creation_settled = settled.submission;
+        match settled.result {
+            Ok((session, first)) => {
+                self.model.created = Some((settled.submission, session));
+                if let Some(first) = first
+                    && let Some(error) = self.creations.send_first(first, self.model.request)
+                {
+                    self.model.error = Some(error);
                 }
             }
-            Err(error) => {
-                if let Some(first) = creation.first {
-                    *first.receipt.lock_or_recover() = Some(false);
-                }
-                self.model.error = Some(format!(
-                    "Could not create a session: {error}. It was not retried."
-                ))
-            }
+            Err(error) => self.model.error = Some(error),
         }
         true
     }
 
     pub(super) fn poll_first_prompts(&mut self) -> bool {
-        let mut changed = false;
-        self.first_prompts.retain(|(request, handle, receipt)| {
-            let error = match handle.try_poll() {
-                Ok(RequestPoll::Pending) => return true,
-                Err(error) if error.code == ErrorCode::Busy => return true,
-                Ok(RequestPoll::Ready(Ok(CommandResult::Delivered(_)))) => None,
-                Ok(RequestPoll::Ready(Err(error))) | Err(error) => Some(error.to_string()),
-                Ok(RequestPoll::Ready(Ok(_))) => Some("unexpected prompt result".into()),
-            };
-            *receipt.lock_or_recover() = Some(error.is_none());
-            if *request == self.model.request
-                && let Some(error) = error
-            {
-                self.model.error = Some(format!(
-                    "First message not confirmed: {error}. It was not retried."
-                ));
-                changed = true;
-            }
-            false
-        });
-        changed
+        if let Some(error) = self.creations.poll_first_prompts(self.model.request) {
+            self.model.error = Some(error);
+            return true;
+        }
+        false
     }
 }

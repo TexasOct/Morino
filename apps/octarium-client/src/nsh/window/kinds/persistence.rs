@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_domain::SessionId;
-use octarium_domain::workspace::{SessionTabLabel, SessionTabLabels, WorkspacePanelPayload};
+use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
 
 use crate::nsh::window::{ViewState, model::Model, pane::item::PaneItem};
 
@@ -68,26 +68,15 @@ fn unsupported() -> String {
 pub(super) const SESSION: Codec = Codec {
     encode: |_, model, workspace, item, saved, labels| {
         let key = item.as_session()?;
-        if &key.workspace != workspace {
-            return None;
-        }
         let cached = saved.and_then(|labels| labels.get(&key.session.0));
-        let (title, agent) = model.session_tab_label(key, cached);
-        // The saved label predates the key and only carries adapted agents.
-        let agent = agent.and_then(|mark| mark.adapted);
-        if let Some(label) = SessionTabLabel::new(&title, agent) {
-            labels.insert(key.session.0.clone(), label);
-        }
-        Some(WorkspacePanelPayload::Session(key.session.clone()))
+        model
+            .session_tab_facts(key, cached)
+            .saved_tab(key, workspace, labels)
     },
     decode: |_, workspace, payload, _| {
-        let WorkspacePanelPayload::Session(session) = payload else {
-            return Err(unsupported());
-        };
-        Ok(PaneItem::session(SessionKey {
-            workspace: workspace.clone(),
-            session,
-        }))
+        octarium_ui_sessions::tab::restore_saved_tab(workspace, payload)
+            .map(PaneItem::session)
+            .ok_or_else(unsupported)
     },
 };
 

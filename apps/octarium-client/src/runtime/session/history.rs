@@ -122,7 +122,10 @@ impl Worker {
             let paging = self.inbox.history_paging(&row.key);
             let view = HistoryView {
                 initial_loading: self.inbox.initial_history_loading(&row.key),
-                status: history_status(paging, row.incarnation.unwrap_or_default()),
+                status: crate::HistoryStatus::from_paging(
+                    paging,
+                    row.incarnation.unwrap_or_default(),
+                ),
                 join: self
                     .inbox
                     .history_join(&row.key)
@@ -156,46 +159,5 @@ impl Worker {
         }
         self.model.sessions_dirty.extend(dirtied);
         changed
-    }
-}
-
-fn history_status(
-    paging: Option<octarium_ui_sessions::controller::mailbox::PagingView>,
-    reader_revision: u64,
-) -> crate::HistoryStatus {
-    let (load, pages, has_older, cache_revision, stale) = match paging {
-        None => (crate::HistoryLoad::NotLoaded, 0, false, 0, false),
-        Some(paging) => {
-            let load = match (
-                paging.error,
-                paging.loading,
-                paging.loading_tail,
-                paging.loading_newer,
-                paging.pages,
-            ) {
-                (Some(code), _, _, _, _) => crate::HistoryLoad::Failed(code),
-                (None, true, true, _, _) => crate::HistoryLoad::LoadingTail,
-                (None, true, false, true, _) => crate::HistoryLoad::LoadingNewer,
-                (None, true, false, false, _) => crate::HistoryLoad::LoadingOlder,
-                (None, false, _, _, 0) => crate::HistoryLoad::NotLoaded,
-                (None, false, _, _, _) => crate::HistoryLoad::Ready,
-            };
-            (
-                load,
-                paging.pages,
-                paging.has_older,
-                paging.revision,
-                paging.stale,
-            )
-        }
-    };
-    crate::HistoryStatus {
-        load,
-        stale,
-        pages,
-        has_older,
-        cached_bytes: 0,
-        cache_revision,
-        reader_revision,
     }
 }

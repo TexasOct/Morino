@@ -7,8 +7,13 @@
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
-use octarium_api::{ErrorCode, identity::ResourceKey, terminal_agents::TerminalAgentKind};
-use octarium_domain::RuntimeState;
+use octarium_api::{
+    ErrorCode, SessionKey, WorkspaceKey, identity::ResourceKey, terminal_agents::TerminalAgentKind,
+};
+use octarium_domain::{
+    RuntimeState,
+    workspace::{SessionTabLabel, SessionTabLabels, WorkspacePanelPayload},
+};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_surface::window::{
     close::{CloseKind, ClosePrompt},
@@ -38,6 +43,19 @@ pub fn can_discard_missing_saved_tab(row: &SessionRow) -> bool {
             error.code == ErrorCode::SourceMissing
                 && matches!(error.resource.as_deref(), Some(ResourceKey::Session(key)) if key == &row.key)
         })
+}
+
+pub fn restore_saved_tab(
+    workspace: &WorkspaceKey,
+    payload: WorkspacePanelPayload,
+) -> Option<SessionKey> {
+    let WorkspacePanelPayload::Session(session) = payload else {
+        return None;
+    };
+    Some(SessionKey {
+        workspace: workspace.clone(),
+        session,
+    })
 }
 
 pub type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
@@ -75,6 +93,23 @@ impl SessionTabFacts {
             settings,
             saved,
         }
+    }
+
+    /// Persist the same label the tab shows. Saved labels only carry adapted agents.
+    pub fn saved_tab(
+        &self,
+        key: &SessionKey,
+        workspace: &WorkspaceKey,
+        labels: &mut SessionTabLabels,
+    ) -> Option<WorkspacePanelPayload> {
+        if &key.workspace != workspace {
+            return None;
+        }
+        let (title, agent) = self.merged();
+        if let Some(label) = SessionTabLabel::new(&title, agent.and_then(|mark| mark.adapted)) {
+            labels.insert(key.session.0.clone(), label);
+        }
+        Some(WorkspacePanelPayload::Session(key.session.clone()))
     }
 
     /// The close title and identity mark this session shows: an observed row

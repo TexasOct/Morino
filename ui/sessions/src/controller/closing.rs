@@ -15,7 +15,64 @@ use octarium_ui_surface::window::close::{CloseDecision, CloseHandle, CloseJob, C
 
 pub type SessionCloseResult = Arc<Mutex<Option<Result<(), (String, bool)>>>>;
 
-pub fn close_handle(result: SessionCloseResult) -> CloseHandle {
+/// Captured tab authority, queued by the window and consumed by the session owner.
+pub struct CloseIntent {
+    workspace: WorkspaceKey,
+    key: SessionKey,
+    incarnation: u64,
+    generation: Option<u64>,
+    authority: (u64, ServiceId),
+    result: SessionCloseResult,
+}
+
+impl CloseIntent {
+    pub fn capture(
+        workspace: WorkspaceKey,
+        key: SessionKey,
+        incarnation: Option<u64>,
+        generation: Option<u64>,
+        authority_request: u64,
+        service: Option<ServiceId>,
+    ) -> Result<(Self, CloseHandle), String> {
+        let incarnation = incarnation.ok_or("Session opening is unavailable")?;
+        let service = service.ok_or("Session service is unavailable")?;
+        let result = Arc::new(Mutex::new(None));
+        let handle = close_handle(result.clone());
+        Ok((
+            Self {
+                workspace,
+                key,
+                incarnation,
+                generation,
+                authority: (authority_request, service),
+                result,
+            },
+            handle,
+        ))
+    }
+
+    pub fn dispatch(self, closes: &mut Closes) {
+        if let Err(error) = closes.begin_close_session(
+            self.workspace,
+            self.key,
+            self.incarnation,
+            self.generation,
+            self.authority,
+            self.result.clone(),
+        ) {
+            *self.result.lock_or_recover() = Some(Err((error, false)));
+        }
+    }
+
+    pub fn refuse(self) {
+        *self.result.lock_or_recover() = Some(Err((
+            "The connection closed before the close command was sent".into(),
+            false,
+        )));
+    }
+}
+
+fn close_handle(result: SessionCloseResult) -> CloseHandle {
     CloseHandle::new(SessionJob(result))
 }
 

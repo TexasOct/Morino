@@ -22,9 +22,11 @@ use std::{
 };
 
 use octarium_api::{
-    BackendHandle, BackendId, BackendSnapshot, Command, CommandResult, ErrorCode, RequestHandle,
-    RequestPoll, ServiceId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot,
+    BackendHandle, BackendId, BackendSnapshot, Command, ErrorCode, ServiceId, SessionKey,
+    WorkspaceKey, snapshots::SessionSnapshot,
 };
+#[cfg(test)]
+use octarium_api::{CommandResult, RequestHandle, RequestPoll};
 use octarium_client_workspace::{Binding, WorkspaceOwner};
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_files::{
@@ -85,7 +87,7 @@ enum PaneIntent {
     HostChange(archive::HostAction),
     LocalTls(archive::LocalTlsAction),
     RenameSession(rename::SessionQueued),
-    CloseSession(session::closing::Queued),
+    CloseSession(octarium_ui_sessions::controller::closing::CloseIntent),
     Files(FilesIntent),
     Git(Box<GitIntent>),
     Registry(workspace::registry::Queued),
@@ -209,15 +211,6 @@ pub(crate) struct Connection {
 
 type TerminalRegistry = octarium_ui_terminal::binding::Registry<Arc<RemoteWorkspace>>;
 pub(crate) type TerminalBinding = octarium_ui_terminal::binding::Binding<Arc<RemoteWorkspace>>;
-
-struct Creation {
-    request: u64,
-    submission: u64,
-    workspace: WorkspaceKey,
-    handle: RequestHandle<CommandResult>,
-    first: Option<session::FirstSession>,
-    backend: BackendHandle,
-}
 
 struct Observation {
     backend: BackendHandle,
@@ -358,13 +351,7 @@ struct Worker {
     file_creates: files::create::Owner,
     project_roots: Receiver<workspace::AddProject>,
     creation_intents: Receiver<(WorkspaceKey, u64, Option<session::FirstSession>)>,
-    /// The one original CreateSession request; it outlives navigation.
-    creation: Option<Creation>,
-    first_prompts: Vec<(
-        u64,
-        RequestHandle<CommandResult>,
-        session::FirstPromptReceipt,
-    )>,
+    creations: octarium_ui_sessions::controller::creation::Creations,
     renames: HashMap<octarium_api::BackendId, rename::Job>,
     session_renames: octarium_ui_sessions::controller::naming::Renames,
     session_closes: octarium_ui_sessions::controller::closing::Closes,

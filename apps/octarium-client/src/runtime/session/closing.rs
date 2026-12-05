@@ -1,61 +1,13 @@
-//! Worker-owned original session close requests. Navigation cannot replace them.
-use octarium_sync::PoisonExt;
-use octarium_ui_sessions::controller::closing::SessionCloseResult;
+//! Thread-bound delivery of captured Sessions close intents.
+use octarium_ui_sessions::controller::closing::CloseIntent;
 
 use crate::runtime::*;
 
-pub(in crate::runtime) struct Queued {
-    workspace: WorkspaceKey,
-    key: SessionKey,
-    incarnation: u64,
-    generation: Option<u64>,
-    authority: (u64, ServiceId),
-    result: SessionCloseResult,
-}
-
-impl Queued {
-    pub(in crate::runtime) fn dispatch(self, worker: &mut Worker) {
-        if let Err(error) = worker.session_closes.begin_close_session(
-            self.workspace,
-            self.key,
-            self.incarnation,
-            self.generation,
-            self.authority,
-            self.result.clone(),
-        ) {
-            *self.result.lock_or_recover() = Some(Err((error, false)));
-        }
-    }
-
-    pub(in crate::runtime) fn refuse(self) {
-        *self.result.lock_or_recover() = Some(Err((
-            "The connection closed before the close command was sent".into(),
-            false,
-        )));
-    }
-}
-
 impl Connection {
-    pub(crate) fn close_session(
-        &self,
-        workspace: WorkspaceKey,
-        key: SessionKey,
-        incarnation: u64,
-        generation: Option<u64>,
-        authority: (u64, ServiceId),
-    ) -> Result<SessionCloseResult, String> {
-        let result = Arc::new(Mutex::new(None));
+    pub(crate) fn close_session(&self, intent: CloseIntent) -> Result<(), String> {
         self.panes
-            .try_send(PaneIntent::CloseSession(Queued {
-                workspace,
-                key,
-                incarnation,
-                generation,
-                authority,
-                result: result.clone(),
-            }))
-            .map_err(|e| format!("Session close not admitted: {e}"))?;
-        Ok(result)
+            .try_send(PaneIntent::CloseSession(intent))
+            .map_err(|e| format!("Session close not admitted: {e}"))
     }
 }
 

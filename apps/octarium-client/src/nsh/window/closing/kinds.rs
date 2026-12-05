@@ -3,7 +3,7 @@
 //! file or terminal is asked to close.
 use octarium_api::WorkspaceKey;
 use octarium_ui_files::editor::{CloseStatus, Editor, EditorAction, FileClose};
-use octarium_ui_sessions::controller::closing::close_handle;
+use octarium_ui_sessions::controller::closing::CloseIntent;
 use octarium_ui_surface::window::close::{
     CloseDecision, CloseHandle, CloseJob, CloseOrder, CloseProgress, ClosePromptItem,
 };
@@ -72,19 +72,16 @@ fn session(
     else {
         return Err("Session close identity mismatch".into());
     };
-    let incarnation = incarnation.ok_or("Session opening is unavailable")?;
-    connection
-        .close_session(
-            workspace.clone(),
-            key.clone(),
-            incarnation,
-            *generation,
-            (
-                *authority_request,
-                service.clone().ok_or("Session service is unavailable")?,
-            ),
-        )
-        .map(|receipt| Some(close_handle(receipt)))
+    let (intent, handle) = CloseIntent::capture(
+        workspace.clone(),
+        key.clone(),
+        *incarnation,
+        *generation,
+        *authority_request,
+        service.clone(),
+    )?;
+    connection.close_session(intent)?;
+    Ok(Some(handle))
 }
 
 fn file(

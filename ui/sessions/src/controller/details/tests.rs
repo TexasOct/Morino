@@ -1,3 +1,4 @@
+use octarium_api::BackendId;
 use octarium_domain::{SessionId, workspace::WorkspaceId};
 
 use super::*;

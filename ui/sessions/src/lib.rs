@@ -13,6 +13,7 @@ pub mod context_usage;
 pub mod controller;
 pub mod draft;
 pub mod first_prompt;
+pub mod history;
 pub mod history_feedback;
 pub mod row;
 pub mod tab;

@@ -119,6 +119,10 @@ impl Requests {
         &self.control_lane
     }
 
+    pub fn is_live(&self) -> bool {
+        self.control_lane.first_failure().is_none()
+    }
+
     /// Fail closed when connection-owned resource custody is uncertain.
     pub fn disconnect(&self, reason: &str) {
         self.control_lane.close(Invalidation {

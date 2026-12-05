@@ -169,6 +169,7 @@ pub(crate) struct ViewState {
     pub(crate) file_creation: octarium_ui_files::create::window::Registration,
     pub(crate) file_mutation: Signal<Option<files::mutate::FileMutation>>,
     file_mutation_fields: octarium_ui_files::view::files::form::MutationFields,
+    file_mutation_registration: octarium_ui_files::view::files::form::MutationRegistration,
     pub(crate) closes: Signal<CloseQueue>,
     close_jobs: closing::Jobs,
     pub(crate) close_decisions: Signal<Vec<u64>>,

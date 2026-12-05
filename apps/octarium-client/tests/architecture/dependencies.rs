@@ -142,7 +142,11 @@ fn files_creation_uses_the_feature_coordinator() {
         );
     }
     let mounted = source(&root.join("apps/octarium-client/src/nsh/window/files/create.rs"));
-    assert!(mounted.contains("Preparation::from_ticket"));
+    let registration = source(&root.join("ui/files/src/create/window.rs"));
+    assert!(mounted.contains("self.file_creation.start"));
+    assert!(mounted.contains("connection.prepare_file_directory"));
+    assert!(!mounted.contains("Preparation::from_ticket"));
+    assert!(registration.contains("Preparation::from_ticket"));
     assert!(!runtime.with_extension("").join("coordinator.rs").exists());
 }
 

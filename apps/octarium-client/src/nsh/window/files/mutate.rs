@@ -159,62 +159,16 @@ impl ViewState {
     }
 
     fn start_tree_mutation(&self, pending: PendingMutation) {
-        let PendingMutation {
-            token,
-            target,
-            restore_focus,
-            operation,
-        } = pending;
         use octarium_domain::files::FileOperationError;
 
-        let started = self
-            .connection
-            .as_ref()
-            .ok_or(FileOperationError::Denied)
-            .and_then(|connection| {
+        self.file_mutation_registration
+            .submit(pending, |target, operation| {
+                let connection = self.connection.as_ref().ok_or(FileOperationError::Denied)?;
                 let service = self
                     .model
                     .with_untracked(|model| model.service.clone())
                     .ok_or(FileOperationError::Denied)?;
                 connection.start_file_mutation(target, &service, operation)
             });
-        let completion = match started {
-            Ok(completion) => completion,
-            Err(error) => {
-                self.finish_tree_mutation(token, restore_focus, Err(error));
-                return;
-            }
-        };
-        let state = self.clone();
-        self.owner.run(|| {
-            spawn(async move {
-                let result = completion.await.unwrap_or_else(|error| {
-                    Err(FileOperationError::WriteFailed(error.to_string()))
-                });
-                state.finish_tree_mutation(token, restore_focus, result);
-            })
-        });
-    }
-
-    fn finish_tree_mutation(
-        &self,
-        token: Rc<()>,
-        restore_focus: Rc<dyn Fn()>,
-        result: Result<(), octarium_domain::files::FileOperationError>,
-    ) {
-        let current = self
-            .file_mutation
-            .try_get()
-            .flatten()
-            .map(|form| form.token().clone());
-        let dismiss = self.file_mutation_fields.finish(
-            current.as_ref(),
-            &token,
-            result.as_ref().err().map(ToString::to_string),
-        );
-        if dismiss && self.file_mutation_is_current(&token) {
-            let _ = self.file_mutation.try_set(None);
-            restore_focus();
-        }
     }
 }

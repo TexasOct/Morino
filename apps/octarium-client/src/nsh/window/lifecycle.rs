@@ -125,8 +125,11 @@ impl ViewState {
         let (leaf_owner, ()) = create_root(|| ());
         // create_root is detached from parent disposal in NSH 0.5.0.
         cleanup(move || leaf_owner.dispose());
+        let owner = Owner::current();
+        let file_mutation = signal_with(None, SignalEquals::Never);
+        let file_mutation_fields = octarium_ui_files::view::files::form::MutationFields::default();
         let state = Self {
-            owner: Owner::current(),
+            owner,
             model,
             selected_workspace,
             page: signal(Page::Workspace),
@@ -174,8 +177,13 @@ impl ViewState {
             naming: signal_with(None, SignalEquals::Never),
             naming_fields: rename::Fields::new(),
             file_creation: octarium_ui_files::create::window::register(),
-            file_mutation: signal_with(None, SignalEquals::Never),
-            file_mutation_fields: Default::default(),
+            file_mutation,
+            file_mutation_fields,
+            file_mutation_registration: octarium_ui_files::view::files::form::register_mutations(
+                owner,
+                file_mutation,
+                file_mutation_fields,
+            ),
             closes: signal(CloseQueue::default()),
             close_jobs: Default::default(),
             close_decisions: signal(Vec::new()),

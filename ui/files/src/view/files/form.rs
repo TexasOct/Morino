@@ -42,6 +42,87 @@ pub struct PendingMutation {
     pub operation: TreeMutation,
 }
 
+type MutationResult = Result<(), octarium_domain::files::FileOperationError>;
+
+#[derive(Clone, Copy)]
+pub struct MutationRegistration {
+    owner: Owner,
+    active: Signal<Option<FileMutation>>,
+    fields: MutationFields,
+}
+
+pub fn register_mutations(
+    owner: Owner,
+    active: Signal<Option<FileMutation>>,
+    fields: MutationFields,
+) -> MutationRegistration {
+    MutationRegistration {
+        owner,
+        active,
+        fields,
+    }
+}
+
+impl MutationRegistration {
+    pub fn submit(
+        self,
+        pending: PendingMutation,
+        start: impl FnOnce(
+            MutationTarget,
+            TreeMutation,
+        ) -> Result<
+            tokio::task::JoinHandle<MutationResult>,
+            octarium_domain::files::FileOperationError,
+        >,
+    ) {
+        let PendingMutation {
+            token,
+            target,
+            restore_focus,
+            operation,
+        } = pending;
+        let completion = match start(target, operation) {
+            Ok(completion) => completion,
+            Err(error) => {
+                self.finish(token, restore_focus, Err(error));
+                return;
+            }
+        };
+        self.owner.run(|| {
+            spawn(async move {
+                let result = completion.await.unwrap_or_else(|error| {
+                    Err(octarium_domain::files::FileOperationError::WriteFailed(
+                        error.to_string(),
+                    ))
+                });
+                self.finish(token, restore_focus, result);
+            });
+        });
+    }
+
+    fn finish(self, token: Rc<()>, restore_focus: Rc<dyn Fn()>, result: MutationResult) {
+        let current = self
+            .active
+            .try_get()
+            .flatten()
+            .map(|form| form.token().clone());
+        let dismiss = self.fields.finish(
+            current.as_ref(),
+            &token,
+            result.as_ref().err().map(ToString::to_string),
+        );
+        if dismiss
+            && self.active.with_untracked(|form| {
+                form.as_ref()
+                    .is_some_and(|form| Rc::ptr_eq(form.token(), &token))
+            })
+        {
+            let _ = self.active.try_set(None);
+            restore_focus();
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum FileMutation {
     Rename {

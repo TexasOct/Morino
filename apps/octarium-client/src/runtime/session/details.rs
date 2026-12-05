@@ -1,22 +1,17 @@
 //! Wire the worker's current workspace and view publication to Sessions detail observation.
+#[cfg(test)]
 use octarium_sync::PoisonExt;
 #[cfg(test)]
 pub(crate) use octarium_ui_sessions::controller::details::INITIAL_DETAIL_TIMELINE_LIMIT;
-use octarium_ui_sessions::controller::details::{Demand, DetailProjection, DetailRestore};
 pub(in crate::runtime) use octarium_ui_sessions::controller::details::{
     DemandSlot, Details, WarmReadings,
 };
+use octarium_ui_sessions::controller::details::{DetailProjection, DetailRestore, MountedDemand};
 
 use crate::runtime::{viewport_cache::Preview, *};
 
+#[cfg(test)]
 impl Observation {
-    pub(in crate::runtime) fn cache_prewarmed_details(&self, warm_readings: &mut WarmReadings) {
-        if let Some(snapshot) = self.snapshot() {
-            self.details
-                .cache_prewarmed_details(snapshot, &self.service, warm_readings);
-        }
-    }
-
     pub(in crate::runtime) fn prewarm_details_ready(&self, hints: &[SessionKey]) -> bool {
         self.snapshot()
             .is_some_and(|snapshot| self.details.prewarm_details_ready(snapshot, hints))
@@ -43,19 +38,21 @@ impl Observation {
         inbox: &mut SessionInbox,
         warm_readings: &mut WarmReadings,
     ) {
-        if let Some(snapshot) = self.sessions.workspace_observation().snapshot {
-            self.details.admit_prewarmed_details(
-                snapshot,
-                &self.service,
-                hints,
-                inbox,
-                warm_readings,
-            );
-        }
+        self.details.admit_prewarmed_details(
+            self.sessions.workspace_observation().snapshot,
+            &self.service,
+            hints,
+            inbox,
+            warm_readings,
+        );
     }
 }
 
 impl Connection {
+    fn register_reading_demand(&self) -> MountedDemand<'_> {
+        MountedDemand::register(&self.reading_demand, &self.request, &self.stop)
+    }
+
     #[cfg(test)]
     pub(crate) fn set_fixture_visible(
         &self,
@@ -83,13 +80,8 @@ impl Connection {
         key: &SessionKey,
         preview: &Preview,
     ) -> bool {
-        self.request.load(Ordering::Acquire) == request
-            && !self.stop.load(Ordering::Acquire)
-            && self
-                .reading_demand
-                .lock_or_recover()
-                .as_ref()
-                .is_some_and(|demand| demand.preview_is_current(request, key, preview))
+        self.register_reading_demand()
+            .preview_is_current(request, key, preview)
     }
 
     pub(crate) fn set_reading_demand(
@@ -99,23 +91,10 @@ impl Connection {
         visible: HashSet<SessionKey>,
         inspector: Option<SessionKey>,
     ) {
-        if self.request.load(Ordering::Acquire) != request || self.stop.load(Ordering::Acquire) {
-            return;
-        }
-        let mut slot = self.reading_demand.lock_or_recover();
-        let next = service.map(|service| {
-            Demand::replace(
-                slot.as_ref(),
-                request,
-                service,
-                visible,
-                inspector,
-                Instant::now(),
-            )
-        });
-        if *slot != next {
-            *slot = next;
-            drop(slot);
+        if self
+            .register_reading_demand()
+            .publish(request, service, visible, inspector)
+        {
             self.wake_worker();
         }
     }

@@ -4,7 +4,7 @@ use std::{
     num::NonZeroU64,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     task::Waker,
     time::{Duration, Instant},
@@ -19,6 +19,7 @@ use octarium_client_ipc::{
     observe::ViewportVerification,
     request::{RequestError, Requests},
 };
+use octarium_client_store::LayoutRecord;
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
 
@@ -28,6 +29,7 @@ use crate::{
         mailbox::{Admission, SessionInbox},
     },
     row::SessionRow,
+    tab::saved,
     transport::detail::SessionDetail,
     viewport_cache::{self, Excerpt, Preview},
 };
@@ -168,6 +170,63 @@ impl Demand {
 
 pub type DemandSlot = Arc<Mutex<Option<Demand>>>;
 
+pub struct MountedDemand<'a> {
+    slot: &'a DemandSlot,
+    request: &'a AtomicU64,
+    stop: &'a AtomicBool,
+}
+
+impl<'a> MountedDemand<'a> {
+    pub fn register(slot: &'a DemandSlot, request: &'a AtomicU64, stop: &'a AtomicBool) -> Self {
+        Self {
+            slot,
+            request,
+            stop,
+        }
+    }
+
+    fn accepts(&self, request: u64) -> bool {
+        self.request.load(Ordering::Acquire) == request && !self.stop.load(Ordering::Acquire)
+    }
+
+    pub fn preview_is_current(&self, request: u64, key: &SessionKey, preview: &Preview) -> bool {
+        self.accepts(request)
+            && self
+                .slot
+                .lock_or_recover()
+                .as_ref()
+                .is_some_and(|demand| demand.preview_is_current(request, key, preview))
+    }
+
+    pub fn publish(
+        &self,
+        request: u64,
+        service: Option<ServiceId>,
+        visible: HashSet<SessionKey>,
+        inspector: Option<SessionKey>,
+    ) -> bool {
+        if !self.accepts(request) {
+            return false;
+        }
+        let mut slot = self.slot.lock_or_recover();
+        let next = service.map(|service| {
+            Demand::replace(
+                slot.as_ref(),
+                request,
+                service,
+                visible,
+                inspector,
+                Instant::now(),
+            )
+        });
+        if *slot == next {
+            return false;
+        }
+        *slot = next;
+        true
+    }
+}
+
 #[derive(Clone)]
 struct WarmReading {
     detail: Arc<SessionSnapshot>,
@@ -256,6 +315,61 @@ struct WarmVerification {
 
 #[derive(Default)]
 pub struct Details(HashMap<SessionKey, Lane>);
+
+/// Saved readers borrowed speculatively while the workspace remains in the
+/// background. The lease and scheduling of the workspace stay with the host.
+pub struct PrewarmDetails {
+    hints: Vec<SessionKey>,
+    fallback: Option<LayoutRecord>,
+    deadline: Instant,
+}
+
+impl PrewarmDetails {
+    pub fn register(
+        layout: LayoutRecord,
+        snapshot: Option<&BackendSnapshot>,
+        workspace: &DetailWorkspace<'_>,
+        details: &mut Details,
+        waker: &Waker,
+    ) -> Self {
+        let hints = saved::readers(workspace.key, &layout, true);
+        if let Some(snapshot) = snapshot {
+            details.poll_prewarm_details(snapshot, workspace, &hints, waker);
+        }
+        Self {
+            fallback: hints.is_empty().then_some(layout),
+            hints,
+            deadline: Instant::now() + Duration::from_secs(2),
+        }
+    }
+
+    /// Return readiness only after consuming the first observed layout fallback
+    /// and polling the set of detail streams it selected.
+    pub fn poll(
+        &mut self,
+        snapshot: Option<&BackendSnapshot>,
+        workspace: &DetailWorkspace<'_>,
+        details: &mut Details,
+        waker: &Waker,
+    ) -> bool {
+        if let Some(snapshot) = snapshot {
+            if let Some(layout) = self.fallback.take()
+                && let Some(key) = saved::first_in_empty_dock(
+                    workspace.key,
+                    &layout,
+                    snapshot.sessions.iter().map(|session| &session.key),
+                )
+            {
+                self.hints.push(key.clone());
+            }
+            details.poll_prewarm_details(snapshot, workspace, &self.hints, waker);
+            if details.prewarm_details_ready(snapshot, &self.hints) {
+                return true;
+            }
+        }
+        Instant::now() >= self.deadline
+    }
+}
 
 #[derive(Default)]
 struct Lane {
@@ -423,10 +537,11 @@ impl Details {
 impl Details {
     pub fn cache_prewarmed_details(
         &self,
-        snapshot: &BackendSnapshot,
+        snapshot: Option<&BackendSnapshot>,
         service: &ServiceId,
         warm_readings: &mut WarmReadings,
     ) {
+        let Some(snapshot) = snapshot else { return };
         for control in &snapshot.sessions {
             if let Some(stream) = self
                 .0
@@ -506,12 +621,13 @@ impl Details {
 
     pub fn admit_prewarmed_details(
         &mut self,
-        snapshot: &BackendSnapshot,
+        snapshot: Option<&BackendSnapshot>,
         service: &ServiceId,
         hints: &[SessionKey],
         inbox: &mut SessionInbox,
         warm_readings: &mut WarmReadings,
     ) {
+        let Some(snapshot) = snapshot else { return };
         for key in hints {
             let Some(lane) = self.0.get_mut(key) else {
                 continue;

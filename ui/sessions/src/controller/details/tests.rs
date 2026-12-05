@@ -4,6 +4,33 @@ use octarium_domain::{SessionId, workspace::WorkspaceId};
 use super::*;
 
 #[test]
+fn mounted_demand_does_not_publish_stale_or_stopped_requests() {
+    let slot = DemandSlot::default();
+    let request = AtomicU64::new(7);
+    let stop = AtomicBool::new(false);
+    let mounted = MountedDemand::register(&slot, &request, &stop);
+    let service = ServiceId {
+        backend: BackendId::parse("mounted-detail").unwrap(),
+        epoch: 1,
+    };
+
+    assert!(mounted.publish(7, Some(service.clone()), HashSet::new(), None));
+    assert!(!mounted.publish(7, Some(service.clone()), HashSet::new(), None));
+    assert!(!mounted.publish(6, None, HashSet::new(), None));
+    stop.store(true, Ordering::Release);
+    assert!(!mounted.publish(7, None, HashSet::new(), None));
+    assert!(
+        slot.lock_or_recover()
+            .as_ref()
+            .unwrap()
+            .matches(7, Some(&service))
+    );
+    stop.store(false, Ordering::Release);
+    assert!(mounted.publish(7, None, HashSet::new(), None));
+    assert!(slot.lock_or_recover().is_none());
+}
+
+#[test]
 fn viewport_measurements_cannot_cross_a_hide_and_reveal_with_inspector_open() {
     let key = SessionKey {
         workspace: WorkspaceKey {

@@ -1,14 +1,12 @@
 use super::super::*;
-use super::controller::content::ContentLayout;
 use octarium_sync::PoisonExt;
+use octarium_ui_sessions::controller::details::PrewarmDetails;
 
 use octarium_client_workspace::prewarm::Completion;
 
 pub(in crate::runtime) struct Ready {
     pub(super) observation: Observation,
-    hints: Vec<SessionKey>,
-    empty_layout: Option<ContentLayout>,
-    detail_deadline: Instant,
+    readers: PrewarmDetails,
     resources: Option<Resources>,
 }
 
@@ -101,21 +99,13 @@ impl Worker {
                 if state.closed || state.released {
                     return None;
                 }
-                if let Some(snapshot) = ready.observation.snapshot()
-                    && let Some(layout) = ready.empty_layout.take()
-                    && let Some(key) = layout.first_session_in_empty_dock(
-                        snapshot.sessions.iter().map(|session| &session.key),
-                    )
-                {
-                    ready.hints.push(key.clone());
-                }
-                ready
-                    .observation
-                    .poll_prewarm_details(&ready.hints, self.tasks.waker());
-                if ready.resources.is_none()
-                    && (ready.observation.prewarm_details_ready(&ready.hints)
-                        || Instant::now() >= ready.detail_deadline)
-                {
+                let readers_ready = ready.readers.poll(
+                    state.snapshot,
+                    &ready.observation.workspace.session_detail_workspace(),
+                    &mut ready.observation.details,
+                    self.tasks.waker(),
+                );
+                if ready.resources.is_none() && readers_ready {
                     let preferences = self
                         .local_preferences
                         .lock_or_recover()
@@ -162,9 +152,12 @@ impl Worker {
             },
         );
         for ready in evicted {
-            ready
-                .observation
-                .cache_prewarmed_details(&mut self.warm_readings);
+            let observation = &ready.observation;
+            observation.details.cache_prewarmed_details(
+                observation.snapshot(),
+                &observation.service,
+                &mut self.warm_readings,
+            );
         }
         candidates.sort_by_key(|(row, _, _)| {
             std::cmp::Reverse(
@@ -255,17 +248,20 @@ impl Worker {
             && observation.workspace.key() == &key
             && let Some(store) = self.presentation.get()
         {
-            let layout = ContentLayout::read(store, &key);
-            let hints = layout.selected_sessions();
-            observation.poll_prewarm_details(&hints, self.tasks.waker());
+            let layout = store.read(&octarium_client_store::Selector::layout(key.clone()));
+            let readers = PrewarmDetails::register(
+                layout.value,
+                observation.sessions.workspace_observation().snapshot,
+                &observation.workspace.session_detail_workspace(),
+                &mut observation.details,
+                self.tasks.waker(),
+            );
             self.prewarm.retain(
                 key,
                 daemon,
                 Ready {
                     observation,
-                    empty_layout: hints.is_empty().then_some(layout),
-                    hints,
-                    detail_deadline: Instant::now() + Duration::from_secs(2),
+                    readers,
                     resources: None,
                 },
             );

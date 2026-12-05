@@ -993,7 +993,13 @@ impl Worker {
         {
             hints.push(key.clone());
         }
-        observation.admit_prewarmed_details(&hints, &mut self.inbox, &mut self.warm_readings);
+        observation.details.admit_prewarmed_details(
+            observation.sessions.workspace_observation().snapshot,
+            &observation.service,
+            &hints,
+            &mut self.inbox,
+            &mut self.warm_readings,
+        );
         self.prepare_workspace_details(observation, self.model.request, hints);
         self.git_status_cache.reveal(
             &crate::runtime::git::overview_key(observation),

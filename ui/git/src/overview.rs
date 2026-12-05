@@ -7,7 +7,10 @@ use std::{
 };
 
 use octarium_api::{ServiceId, WorkspaceKey, observe::resources::GitOverview};
-use octarium_client_ipc::request::RequestError;
+use octarium_client_ipc::{
+    control_lane::ControlLane,
+    request::{RequestError, Requests},
+};
 
 use crate::{
     ipc::overview::Overview,
@@ -19,6 +22,71 @@ pub struct OverviewKey {
     pub service: ServiceId,
     pub workspace: WorkspaceKey,
     pub root: PathBuf,
+}
+
+pub struct WorkspaceRegistration<'a> {
+    requests: &'a Arc<Requests>,
+    lane: &'a ControlLane,
+    service: ServiceId,
+    workspace: &'a WorkspaceKey,
+}
+
+pub fn register_workspace<'a>(
+    requests: &'a Arc<Requests>,
+    lane: &'a ControlLane,
+    service: ServiceId,
+    workspace: &'a WorkspaceKey,
+) -> WorkspaceRegistration<'a> {
+    WorkspaceRegistration {
+        requests,
+        lane,
+        service,
+        workspace,
+    }
+}
+
+impl WorkspaceRegistration<'_> {
+    fn open(self) -> Result<Overview, RequestError> {
+        Overview::open(
+            self.requests.clone(),
+            self.lane,
+            &self.service,
+            self.workspace.clone(),
+        )
+    }
+
+    pub fn prewarm(self, key: OverviewKey) -> Prewarm {
+        Prewarm(self.open().ok().map(|stream| (key, stream)))
+    }
+}
+
+/// A speculative stream can supply one cached baseline without granting intent authority.
+pub struct Prewarm(Option<(OverviewKey, Overview)>);
+
+impl Prewarm {
+    pub fn is_settled(&self) -> bool {
+        self.0.is_none()
+    }
+
+    pub fn cancel(&mut self) {
+        self.0 = None;
+    }
+
+    pub fn poll(&mut self, cache: &mut OverviewCache, waker: &Waker) {
+        let Some((key, mut stream)) = self.0.take() else {
+            return;
+        };
+        match stream.poll_woken(waker) {
+            Ok(Some(overview)) => {
+                if matches!(overview, GitOverview::Repository { repository, .. } if repository.workspace_root == key.root)
+                {
+                    cache.replace(key, Some(Arc::new(overview.clone())));
+                }
+            }
+            Err(_) => {}
+            Ok(None) => self.0 = Some((key, stream)),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -43,22 +111,6 @@ impl OverviewCache {
             .find(|(saved, _)| saved == key)
             .map(|(_, value)| value.clone());
         reader.view.overview_pending = reader.view.cached_overview.is_some();
-    }
-
-    /// Prewarm at most one baseline for later display; it grants no intent authority.
-    pub fn poll_prewarm(&mut self, key: OverviewKey, stream: &mut Option<Overview>, waker: &Waker) {
-        let Some(open) = stream else { return };
-        match open.poll_woken(waker) {
-            Ok(Some(overview)) => {
-                if matches!(overview, GitOverview::Repository { repository, .. } if repository.workspace_root == key.root)
-                {
-                    self.replace(key, Some(Arc::new(overview.clone())));
-                }
-                *stream = None;
-            }
-            Err(_) => *stream = None,
-            Ok(None) => {}
-        }
     }
 }
 
@@ -91,7 +143,18 @@ impl Observation {
         wanted.is_some() && wanted == self.generation
     }
 
-    pub fn poll(
+    pub fn poll_registered(
+        &mut self,
+        turn: ObservationTurn<'_>,
+        source: WorkspaceRegistration<'_>,
+        reader: &mut GitReader,
+        cache: &mut OverviewCache,
+        summaries: &mut HashMap<WorkspaceKey, WorkspaceGitSummary>,
+    ) {
+        self.poll(turn, || source.open(), reader, cache, summaries);
+    }
+
+    pub(crate) fn poll(
         &mut self,
         turn: ObservationTurn<'_>,
         open: impl FnOnce() -> Result<Overview, RequestError>,

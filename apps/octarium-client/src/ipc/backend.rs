@@ -199,6 +199,11 @@ impl RemoteWorkspace {
     pub(crate) async fn subscribe_files(&self) -> Result<RemoteSubscription, RemoteError> {
         self.client.subscribe_files_async(&self.key).await
     }
+    pub(crate) fn subscription_lane(&self) -> &octarium_client_ipc::control_lane::ControlLane {
+        self.client.subscription_lane()
+    }
+
+    #[cfg(all(test, unix))]
     pub(crate) fn observe_git_overview(
         &self,
     ) -> Result<octarium_ui_git::ipc::overview::Overview, octarium_client_ipc::request::RequestError>

@@ -38,7 +38,7 @@
 | 工作区和其他功能 | Registry 的注册、发现、更名、归档和移除已迁移，启动选择及项目注册回执也由 `client-workspace` 管理 | 应用提供已发布的 registry 行并执行启动选择、打开草稿等界面动作。公开 Reserve/Execute 接口仍缺生产调用。 |
 | 持久化和窗口注册 | 共享存储、Dock 转换及 checkpoint 防抖已迁出，保存和恢复按标签注册分派 | Dock 使用已接纳的工作区观察。Terminal 注册项在原授权锁内验证绑定。窗口提供宿主、快照时机与布局写入授权。 |
 | 边界收尾 | 正在验收 | 全量串行测试及 AppKit 验收仍有未通过或待核验项。 |
-| 客户端模块整理 | 已拆除迁移后遗留的转发层和重复路径 | 删除无调用的 `ipc::WorkspaceClient`，保留 Worker 的生产获取路径。移除仅转导类型或测试的中间模块，把 Files 通道适配集中到 `ipc/files.rs`，把标签选择回调合并到注册处。 |
+| 客户端模块整理 | 已拆除迁移后遗留的转发层和重复路径 | 删除 `ipc::WorkspaceClient`、`RemoteFiles` 和 `ipc/files.rs`，保留 Worker 的生产获取路径。移除仅转导类型或测试的中间模块，把标签选择回调合并到注册处。 |
 
 ## 验收
 
@@ -79,3 +79,13 @@
 - 用 `7d1898da` 串行门禁产物分别在系统 `TMPDIR` 和规范化的 `/private/tmp` 目录重跑原生唤醒。Git 在两处分别失败 2/3 和 3/3，Files scoped replacement 同样失败 2/3 和 3/3。更换临时目录仍可复现超时。待确认失败时 FSEvents 回调是否到达并携带预期的路径和事件类型。
 - 客户端模块整理删除 11 个模块。迁移后的协议与宿主用例仍由原测试套件覆盖，测试文件归入 `tests/` 目录。工作区检查、严格 Clippy、49 项架构检查、173 项定向回归与 macOS 宿主检查通过。串行门禁仍退出 101。一轮在客户端库出现 8 项失败，另一轮在 Claude 宿主的 `steering_is_delivered_at_the_childs_next_tool_boundary` 因日志文件缺失提前停止。该 Claude 用例在分支单独重跑时失败，在 `origin/main` 的 `fc6d4990` 单独运行时通过。
 - 删除 client 的 `RemoteFiles`。目录订阅从捕获通道注册 Files 浏览器，编辑器源持有原工作区租约。Files 执行文件改名和删除，按原请求结算回执并安排刷新。前台浏览和预热使用 Files 的注册入口，Files 决定缓存树、根路径和错误如何进入浏览投影。
+- `113317ee` 将已挂载的阅读意图、书签、视口摘录、详情准入和命令完成轮询接入 Sessions 的 `SessionInbox`。`2e614bf4` 将 Terminal 绑定准入、保留挂载、恢复校验及 Resume 交给 Terminal 的注册入口。
+- `8cf6fb62` 与 `30ffe2ff` 将已挂载的 Files 新建、改名、删除表单交给 `ui/files`，包括原目标校验、确认、撤回和回执结算。编辑器关闭也由 Files 将原文档回执转换成通用关闭句柄。
+- `4fbc4ca4` 将 Git Drawer 和 Dock 提交统一绑定到 `register_intents`。两个挂载入口共享一次非阻塞入队的准入规则，Worker 继续校验处理时的请求、前台服务及读取代际。前台与预热概览通过 `overview::register_workspace` 注册原工作区通道，Git 管理预热订阅、基线校验及撤回。
+- `4fbc4ca4` 的格式、工作区检查、严格 Clippy、50 项架构检查、151 项定向回归、macOS 宿主检查及 daemon 残留检查通过。`6e713ee8` 全量串行门禁退出 101，客户端库 676 通过、8 失败、1 忽略。上游已复现的七项覆盖 Files/Git 原生唤醒、紧凑导航焦点、Terminal 触摸 Escape、历史向下翻页及首发关闭。另有 worktree 创建因 registry `Busy` 失败，在合并本地 `main` 后于 `4fbc4ca4` 单独重跑通过。
+
+### 待完成的生产入口
+
+- Sessions 的预热调度、接管及预览判定仍有宿主侧规则。检查 Dock 的 Sessions 和 Terminal 已保存载荷是否由功能注册项完成解码与资源准入。
+- 检查 Git 标签的挂载和打开、共享的工作区租约发布、Files 目录预热及各标签的关闭联动，迁移在模块注册外直接调用的业务入口。公开 Reserve/Execute 仍缺生产调用。
+- 完成合并版本的 AppKit 跨功能恢复与输入源候选窗验收，继续核对原生唤醒和全量串行门禁失败。

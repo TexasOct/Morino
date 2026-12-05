@@ -499,6 +499,11 @@ impl RemoteClient {
             .map_err(RemoteError::from)
     }
 
+    pub(crate) fn subscription_lane(&self) -> &ControlLane {
+        &self.control_lane
+    }
+
+    #[cfg(all(test, unix))]
     pub(crate) fn observe_git_overview(
         &self,
         service: &octarium_api::ServiceId,

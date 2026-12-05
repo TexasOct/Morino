@@ -14,7 +14,7 @@ pub(in crate::runtime) struct Ready {
 
 struct Resources {
     files: Option<FileBrowser>,
-    git: Option<octarium_ui_git::ipc::overview::Overview>,
+    git: octarium_ui_git::overview::Prewarm,
     deadline: Instant,
 }
 
@@ -22,7 +22,7 @@ impl Ready {
     fn settled(&self) -> bool {
         self.resources
             .as_ref()
-            .is_some_and(|resources| resources.files.is_none() && resources.git.is_none())
+            .is_some_and(|resources| resources.files.is_none() && resources.git.is_settled())
     }
 }
 
@@ -48,7 +48,8 @@ impl Resources {
         });
         Self {
             files,
-            git: observation.workspace.observe_git_overview().ok(),
+            git: crate::runtime::git::register_overview(&observation.workspace)
+                .prewarm(crate::runtime::git::overview_key(observation)),
             deadline: Instant::now() + Duration::from_secs(2),
         }
     }
@@ -131,7 +132,7 @@ impl Worker {
                 };
                 if Instant::now() >= resources.deadline {
                     resources.files = None;
-                    resources.git = None;
+                    resources.git.cancel();
                     return Some(ready.settled());
                 }
                 if let Some(view) = resources.files.as_ref().and_then(FileBrowser::take) {
@@ -148,11 +149,9 @@ impl Worker {
                         resources.files = None;
                     }
                 }
-                self.git_status_cache.poll_prewarm(
-                    crate::runtime::git::overview_key(&ready.observation),
-                    &mut resources.git,
-                    self.tasks.waker(),
-                );
+                resources
+                    .git
+                    .poll(&mut self.git_status_cache, self.tasks.waker());
                 Some(ready.settled())
             },
             |key| {

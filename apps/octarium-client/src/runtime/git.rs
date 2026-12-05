@@ -1,7 +1,7 @@
 //! Bind Git's runtime to the host workspace and task driver.
 use octarium_ui_git::{
     local_summary::WorkspaceLocation,
-    overview::{ObservationTurn, OverviewKey},
+    overview::{ObservationTurn, OverviewKey, WorkspaceRegistration, register_workspace},
     runtime::{Foreground, Registration},
 };
 
@@ -15,6 +15,15 @@ pub(super) fn overview_key(observation: &Observation) -> OverviewKey {
         workspace: observation.workspace.key().clone(),
         root: observation.workspace.workspace_root().to_path_buf(),
     }
+}
+
+pub(super) fn register_overview(workspace: &RemoteWorkspace) -> WorkspaceRegistration<'_> {
+    register_workspace(
+        workspace.requests(),
+        workspace.subscription_lane(),
+        workspace.backend().identity(),
+        workspace.key(),
+    )
 }
 
 impl Connection {
@@ -46,7 +55,7 @@ impl Worker {
         let Some(observation) = &mut self.observation else {
             return;
         };
-        observation.git_overview.poll(
+        observation.git_overview.poll_registered(
             ObservationTurn {
                 key: overview_key(observation),
                 request: self.model.request,
@@ -54,7 +63,7 @@ impl Worker {
                 current_request: &|| self.request.load(Ordering::Acquire),
                 waker: self.tasks.waker(),
             },
-            || observation.workspace.observe_git_overview(),
+            register_overview(&observation.workspace),
             &mut self.git,
             &mut self.git_status_cache,
             &mut self.model.workspace_git,

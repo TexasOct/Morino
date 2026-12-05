@@ -225,13 +225,20 @@ fn production_backend_and_receipt_exchanges_stay_in_client_ipc() {
 #[test]
 fn app_ipc_composes_typed_operations() {
     let ipc = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ipc");
+    let local_listener = ipc.join("dial/local_tls/exchange.rs");
     for path in rust_files(&ipc).into_iter().filter(|path| {
         !is_test_module_file(path) && path.file_name().is_none_or(|name| name != "fixtures.rs")
     }) {
         for word in tokens(&source(&path)) {
+            // Listener enrollment and configuration belong to the platform dialer.
+            let listener_operation = path == local_listener
+                && matches!(
+                    word.as_str(),
+                    "OPERATION_LOCAL_TLS_ENROLL" | "OPERATION_LOCAL_TLS_SETTINGS"
+                );
             assert!(
-                !word.starts_with("OPERATION_"),
-                "{} should compose typed client IPC calls ({word})",
+                !word.starts_with("OPERATION_") || listener_operation,
+                "{} should compose feature-owned calls ({word})",
                 path.display()
             );
             assert_ne!(

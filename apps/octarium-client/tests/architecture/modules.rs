@@ -153,10 +153,12 @@ fn extracted_implementation_stays_under_its_owner_module() {
     for (owner, children) in [
         ("ui/files/src/browser", &["directory_stream"][..]),
         ("ui/files/src/create", &["exchange", "receipts"]),
+        ("ui/files/src/editor", &["drag"]),
         ("ui/git/src/ipc", &["exchange"]),
         ("ui/sessions/src/transport", &["exchange"]),
         ("ui/sessions/src/transport/permissions", &["exchange"]),
         ("ui/sessions/src/transport/recovery", &["exchange"]),
+        ("ui/sessions/src/tab", &["drag"]),
         ("ui/terminal/src/daemon", &["exchange"]),
         ("crates/client-workspace/src/registry", &["exchange"]),
         ("crates/client-workspace/src/registry/rename", &["naming"]),

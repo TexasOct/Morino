@@ -4,7 +4,10 @@
 //! The merge rules live here so the window persists exactly what this tab
 //! shows: an observed row wins once it is not loading history, a saved label
 //! carries a cold or still-loading session.
+mod drag;
 pub mod saved;
+
+pub use drag::source_selection_after_drag;
 
 use std::{cell::RefCell, rc::Rc};
 

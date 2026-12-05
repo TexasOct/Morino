@@ -3,7 +3,7 @@ mod gesture;
 pub(crate) use gesture::{Coordinator, overlay, tab};
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_ui_files::editor::Editor;
+use octarium_ui_files::editor::DragAuthority;
 use octarium_ui_surface::dock::tiling::{Edge, LeafId, Tiling};
 use octarium_ui_surface::window::drag::propose_split_drop;
 
@@ -31,7 +31,7 @@ pub(crate) struct Capture {
     closes: CloseQueue,
     selections: Vec<(Option<octarium_api::SessionKey>, bool, u64)>,
     observed: Vec<(PaneItem, ResourcePlacementId)>,
-    file_authority: Option<(Editor, octarium_ui_files::browser::FilesScope)>,
+    file_authority: Option<DragAuthority>,
     geometry: Option<gesture::Geometry>,
 }
 
@@ -61,9 +61,7 @@ impl Capture {
         &self.workspace
     }
 
-    pub(in crate::nsh::window) fn file_authority(
-        &self,
-    ) -> Option<&(Editor, octarium_ui_files::browser::FilesScope)> {
+    pub(in crate::nsh::window) fn file_authority(&self) -> Option<&DragAuthority> {
         self.file_authority.as_ref()
     }
 
@@ -185,16 +183,7 @@ impl ViewState {
                     && m.request == capture.request
                     && m.service == capture.service
             })
-            && capture
-                .file_authority
-                .as_ref()
-                .is_none_or(|(editor, scope)| {
-                    self.file_editor(&capture.workspace).as_ref() == Some(editor)
-                        && editor.view().scope.as_ref() == Some(scope)
-                        && self
-                            .model
-                            .with(|model| model.files.scope.as_ref() == Some(scope))
-                })
+            && kinds::drag::file_authority_is_current(self, capture)
             && self.topology.get() == capture.topology
             && self.placements.get() == capture.placements
             && self.closes.get() == capture.closes
@@ -350,51 +339,17 @@ impl ViewState {
         let origin = self.for_leaf(capture.source.0);
         let destination = self.for_leaf(next.0);
         batch(|| {
-            let removed_session = origin
-                .selected
-                .get_untracked()
-                .as_ref()
-                .is_some_and(|key| item.as_session() == Some(key));
-            if moved_selection {
-                if let Some(key) = source_fallback
-                    .as_ref()
-                    .and_then(super::kinds::drag::session_key)
-                {
-                    origin.selected.set(Some(key.clone()));
-                } else if removed_session {
-                    origin
-                        .selected
-                        .set(super::kinds::drag::last_session(&source_items));
-                }
-                origin.primary_surface.set(
-                    source_fallback
-                        .as_ref()
-                        .and_then(super::kinds::drag::session_key)
-                        .is_some(),
-                );
-            } else if removed_session {
-                origin
-                    .selected
-                    .set(super::kinds::drag::last_session(&source_items));
-            }
-            origin.selection_revision.update(|revision| *revision += 1);
-            if let Some(key) = super::kinds::drag::session_key(item) {
-                destination.selected.set(Some(key.clone()));
-                destination.primary_surface.set(true);
-            } else {
-                destination.primary_surface.set(false);
-            }
-            destination
-                .selection_revision
-                .update(|revision| *revision += 1);
+            kinds::drag::publish_selection(
+                &origin,
+                &destination,
+                item,
+                moved_selection,
+                source_fallback.as_ref(),
+                &source_items,
+            );
             self.placements.set(placements);
             self.topology.set(topology);
-            if item.kind() == "terminal" {
-                // An explicit move/split activates the terminal. Finish before
-                // this batch flushes: removing the source tab can dispose the
-                // running drag listener's owner, invalidating new Pane memos.
-                Pane::new(&destination).select(item.clone());
-            }
+            kinds::after_drop(&destination, item);
         });
         // A settled placement can be checkpointed now; previews and refused editor moves never
         // reach here.

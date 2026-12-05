@@ -35,6 +35,12 @@ type RestoreHost = fn(&ViewState, &PaneItem, &WorkspaceKey);
 type LocalClose = fn(&ViewState, &PaneItem, &WorkspaceKey);
 type Prepare = fn(&ViewState, &Capture, LeafId, Option<Edge>, Option<usize>) -> Preparation;
 type Poll = fn(&ViewState, &dyn Any, &Capture) -> PollResult;
+type DragIdentity = fn(
+    &ViewState,
+    &super::model::Model,
+    &PaneItem,
+    &WorkspaceKey,
+) -> Option<super::pane::placement::ResourceIdentity>;
 
 struct DragBehavior {
     prepare: Prepare,
@@ -50,7 +56,9 @@ struct TabBehavior {
     restore_host: Option<RestoreHost>,
     pre_close: Option<Logical>,
     local_close: Option<LocalClose>,
+    drag_identity: Option<DragIdentity>,
     drag: Option<DragBehavior>,
+    after_drop: Option<Select>,
     close: Option<CloseBehavior>,
 }
 
@@ -65,7 +73,9 @@ impl TabBehavior {
             restore_host: None,
             pre_close: None,
             local_close: None,
+            drag_identity: None,
             drag: None,
+            after_drop: None,
             close: None,
         }
     }
@@ -78,12 +88,14 @@ const BUILT_INS: &[TabBehavior] = &[
         primary: Some(primary_session),
         restore_selection: Some(restore::session_selection),
         restore_host: Some(restore::session_host),
+        drag_identity: Some(drag::session_identity),
         close: Some(SESSION_CLOSE),
         ..TabBehavior::new(&octarium_ui_sessions::tab::KIND, persistence::SESSION)
     },
     TabBehavior {
         select: Some(select_terminal),
         restore_host: Some(restore::terminal_host),
+        after_drop: Some(drag::activate_terminal),
         close: Some(TERMINAL_CLOSE),
         ..TabBehavior::new(&octarium_ui_terminal::view::KIND, persistence::TERMINAL)
     },
@@ -91,6 +103,7 @@ const BUILT_INS: &[TabBehavior] = &[
         select: Some(select_file),
         restore_host: Some(restore::file_host),
         pre_close: Some(close::unopened_file),
+        drag_identity: Some(drag::file_identity),
         drag: Some(DragBehavior {
             prepare: drag::file_prepare,
             poll: drag::file_poll,
@@ -225,6 +238,12 @@ pub(crate) fn poll(state: &ViewState, activation: &Activation) -> PollResult {
         .map_or(PollResult::Ready, |drag| {
             (drag.poll)(state, activation.pending.as_ref(), &activation.capture)
         })
+}
+
+pub(crate) fn after_drop(state: &ViewState, item: &PaneItem) {
+    if let Some(activate) = behavior(item.kind()).and_then(|entry| entry.after_drop) {
+        activate(state, item);
+    }
 }
 
 pub(crate) fn closer(kind: &str) -> Option<&'static CloseBehavior> {

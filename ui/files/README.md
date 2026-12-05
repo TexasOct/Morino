@@ -17,6 +17,7 @@ Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 | `editor/navigation.rs` | file-open receipt custody and exact editor activation |
 | `editor/restore.rs` | admission for selected logical file tabs |
 | `editor/draft_scope.rs` | draft namespace selection from the acquired workspace and restored dock |
+| `editor/drag.rs` | captured editor authority and activation for a document moved between Dock leaves |
 | `copy.rs` | copy/move/reveal actions |
 | `create.rs` | retained New File / New Folder controller: preparation, queued confirmation and withdrawal |
 | `create/coordinator.rs` | bounded capture and dispatch on the supplied workspace lease, mailbox tickets and admission fence |

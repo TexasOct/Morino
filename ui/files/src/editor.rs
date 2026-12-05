@@ -30,6 +30,8 @@ mod document;
 mod navigation;
 use closing::TrackedClose;
 pub use closing::{CloseStatus, FileClose, confirms_close, register_close};
+mod drag;
+pub use drag::DragAuthority;
 use navigation::{ActivationState, PreparedOpen, TicketState};
 pub use navigation::{
     ActivationTicket, FileNavigation, NavigationOrigin, OpenReceipt, OpenTicket, OpenedFile,

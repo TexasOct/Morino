@@ -190,6 +190,16 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
     state
         .restore_dock(&workspace, &topology::snapshot(&Tiling::default()))
         .unwrap();
+    let before = state.dock_snapshot(&workspace);
+    let accepted = state.model.get_untracked();
+    state.model.update(|model| {
+        model.service.as_mut().unwrap().epoch += 1;
+    });
+    let count = connection.terminal_bindings().unwrap().len();
+    assert!(state.restore_dock(&workspace, &saved).is_err());
+    assert_eq!(state.dock_snapshot(&workspace), before);
+    assert_eq!(connection.terminal_bindings().unwrap().len(), count);
+    state.model.set(accepted);
     state.restore_dock(&workspace, &saved).unwrap();
     assert_eq!(state.dock_snapshot(&workspace), saved);
     assert_eq!(

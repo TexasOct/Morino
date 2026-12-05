@@ -305,6 +305,58 @@ fn startup_waits_for_saved_backends_live_registry_even_with_matching_ids() {
 }
 
 #[test]
+fn accepted_workspace_restores_terminal_free_dock_without_terminal_authority() {
+    use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root};
+
+    #[component]
+    fn RestoreProbe() -> impl IntoElement {
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            ClientStore::open_on(directory.path(), crate::async_runtime::runtime()).unwrap();
+        let state = ViewState::fixture_unavailable();
+        let workspace = WorkspaceKey {
+            backend: octarium_api::BackendId::parse("dock-restore").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("observed").unwrap(),
+        };
+        let mut saved = topology::snapshot(&Tiling::default());
+        let LayoutNode::Leaf { tabs, selected, .. } = &mut saved.root else {
+            unreachable!()
+        };
+        tabs.push(encode_panel_snapshot(&WorkspacePanelPayload::Browser {
+            id: octarium_domain::workspace::BrowserTabId::new(),
+            url: Some(
+                octarium_domain::workspace::BrowserUrl::parse("https://example.com").unwrap(),
+            ),
+        }));
+        *selected = Some(0);
+        ContentLayout::read(&store, &workspace)
+            .commit(&mut WorkspaceController::default(), &store, &saved)
+            .unwrap();
+        state.install_local_topology(None, store);
+        cleanup(move || drop(directory));
+        assert!(state.connection.is_none());
+        let mut model = state.model.get_untracked();
+        model.request = 7;
+        model.selected = Some(workspace.clone());
+        model.connected = true;
+        model.status = Status::Observing;
+        state.publish_accepted_model(model.clone());
+        assert_ne!(state.dock_snapshot(&workspace).root, saved.root);
+        model.service = Some(ServiceId {
+            backend: workspace.backend.clone(),
+            epoch: 17,
+        });
+        state.publish_accepted_model(model);
+        assert_eq!(state.dock_snapshot(&workspace).root, saved.root);
+        view()
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(900.0), Points(700.0)));
+    core.mount_root(&Root::new::<RestoreProbe>(|| ()));
+    core.commit().unwrap();
+}
+
+#[test]
 fn accepted_workspace_restores_both_selected_leaves_once_per_request() {
     tests::run(|state, a, b| {
         let directory = tempfile::tempdir().unwrap();

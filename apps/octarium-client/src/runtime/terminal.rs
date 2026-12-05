@@ -16,7 +16,7 @@ impl Connection {
     }
 
     pub(crate) fn create_terminal(&self) -> Result<TerminalBinding, String> {
-        self.with_terminal_authority(|registry, current, opener| {
+        self.with_terminal_authority(None, |registry, current, opener| {
             Self::check_terminal_owner(&current.owner)?;
             registry.create(current, opener, None)
         })
@@ -26,18 +26,27 @@ impl Connection {
         &self,
         kind: octarium_api::terminal_agents::TerminalAgentKind,
     ) -> Result<TerminalBinding, String> {
-        self.with_terminal_authority(|registry, current, opener| {
+        self.with_terminal_authority(None, |registry, current, opener| {
             Self::check_terminal_owner(&current.owner)?;
             registry.create(current, opener, Some(kind))
         })
     }
 
-    pub(crate) fn restore_terminal(&self, saved: SavedTerminal) -> Result<TerminalBinding, String> {
-        self.with_terminal_authority(|registry, current, opener| {
-            registry.ensure_saved(current, opener, saved, |owner| {
-                Self::check_terminal_owner(owner)
-            })
-        })
+    pub(crate) fn restore_terminal(
+        &self,
+        request: u64,
+        workspace: &WorkspaceKey,
+        observation_service: &ServiceId,
+        saved: SavedTerminal,
+    ) -> Result<TerminalBinding, String> {
+        self.with_terminal_authority(
+            Some((request, workspace, observation_service)),
+            |registry, current, opener| {
+                registry.ensure_saved(current, opener, saved, |owner| {
+                    Self::check_terminal_owner(owner)
+                })
+            },
+        )
     }
 
     #[cfg(test)]
@@ -56,6 +65,7 @@ impl Connection {
 
     fn with_terminal_authority(
         &self,
+        observation: Option<(u64, &WorkspaceKey, &ServiceId)>,
         apply: impl FnOnce(
             &mut TerminalRegistry,
             &mut TerminalBinding,
@@ -67,7 +77,13 @@ impl Connection {
             .try_lock()
             .map_err(|_| "Terminal owner is busy")?;
         let current = slot.as_mut().ok_or("Terminal workspace is unavailable")?;
-        if current.authority_request != self.request.load(Ordering::Acquire) {
+        if current.authority_request != self.request.load(Ordering::Acquire)
+            || observation.is_some_and(|(request, workspace, observation_service)| {
+                current.authority_request != request
+                    || current.scope.workspace() != workspace
+                    || &current.owner.backend().identity() != observation_service
+            })
+        {
             return Err(
                 "Terminal workspace acquisition changed; wait for the selected workspace".into(),
             );

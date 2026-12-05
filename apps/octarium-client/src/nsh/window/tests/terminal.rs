@@ -117,18 +117,21 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     let managed_id = WorkspaceTerminalId::new();
     let intent = TerminalAgentRestore::new(TerminalAgentKind::Pi)
         .with_locator(Some("saved-native-session".into()));
-    let restore_managed =
-        |id, restore| connection.restore_terminal(SavedTerminal::Managed { id, restore });
+    let service = original.owner.backend().identity();
+    let restore =
+        |saved| connection.restore_terminal(original.authority_request, &a, &service, saved);
+    let restore_managed = |id, intent| {
+        restore(SavedTerminal::Managed {
+            id,
+            restore: intent,
+        })
+    };
     let managed = restore_managed(managed_id.clone(), intent.clone()).unwrap();
     let same = restore_managed(managed_id.clone(), intent.clone()).unwrap();
     assert_eq!(same.request, managed.request);
     assert_eq!(same.agent_intent, Some(intent));
     assert_eq!(same.controller.generation(), 0);
-    assert!(
-        connection
-            .restore_terminal(SavedTerminal::Shell(managed_id.clone()))
-            .is_err()
-    );
+    assert!(restore(SavedTerminal::Shell(managed_id.clone())).is_err());
     assert!(
         restore_managed(
             managed_id,
@@ -178,17 +181,24 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     assert_eq!(restored.scope, original.scope);
     assert_ne!(restored.authority_request, original.authority_request);
     // Restoring a saved layout re-ensures every terminal identity after the return.
-    assert_eq!(
+    let service = restored.owner.backend().identity();
+    let shell = || SavedTerminal::Shell(original.scope.terminal().clone());
+    assert!(
         connection
-            .restore_terminal(SavedTerminal::Shell(original.scope.terminal().clone()))
-            .unwrap()
-            .request,
-        original.request
+            .restore_terminal(original.authority_request, &a, &service, shell())
+            .is_err()
     );
+    assert!(
+        connection
+            .restore_terminal(restored.authority_request, &b, &service, shell())
+            .is_err()
+    );
+    let restore =
+        |saved| connection.restore_terminal(restored.authority_request, &a, &service, saved);
+    assert_eq!(restore(shell()).unwrap().request, original.request);
     for binding in &extra {
         assert_eq!(
-            connection
-                .restore_terminal(SavedTerminal::Shell(binding.scope.terminal().clone()))
+            restore(SavedTerminal::Shell(binding.scope.terminal().clone()))
                 .unwrap()
                 .request,
             binding.request

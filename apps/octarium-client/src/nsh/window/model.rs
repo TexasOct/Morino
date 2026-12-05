@@ -87,6 +87,14 @@ impl Model {
             .filter(|_| self.connected)
     }
 
+    pub(super) fn workspace_observation(&self) -> Option<(u64, &WorkspaceKey, &ServiceId)> {
+        if self.status != Status::Observing {
+            return None;
+        }
+        let (service, workspace) = self.observed_scope()?;
+        Some((self.request, workspace, service))
+    }
+
     /// Live title and mark win once known. A cold-open row can precede its saved
     /// title, so a placeholder on that row must not erase the display fallback.
     /// The tab's merged close title and identity mark: an observed row wins

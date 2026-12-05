@@ -234,22 +234,17 @@ impl ViewState {
         });
         let restoring = retained.clone();
         let restore_store = store.clone();
-        // The accepted model already carries its terminal authority. Restore in
-        // that frame so selected leaves can request detail before the save tick.
+        // Restore in the accepted observation frame so selected leaves can
+        // request detail before the save tick.
         *self.restore_observed_layout.borrow_mut() = Some(Rc::new(move |state| {
             if state.navigation_blocked() || !state.closes.with_untracked(|q| q.requests.is_empty())
             {
                 return;
             }
             let Some((workspace, request)) = state.model.with_untracked(|model| {
-                let workspace = model.selected.as_ref()?;
-                (matches!(model.status, Status::Observing)
-                    && state
-                        .connection
-                        .as_ref()
-                        .and_then(|c| c.terminal())
-                        .is_some_and(|binding| binding.authority_request == model.request))
-                .then(|| (workspace.clone(), model.request))
+                model
+                    .workspace_observation()
+                    .map(|(request, workspace, _)| (workspace.clone(), request))
             }) else {
                 return;
             };
@@ -275,7 +270,7 @@ impl ViewState {
                 return;
             }
             let mut retained = retained.borrow_mut();
-            let (selected, observing, request, startup_selection) =
+            let (selected, observation_request, startup_selection) =
                 state.model.with_untracked(|model| {
                     if !retained.terminal_hints_loaded && !model.workspaces.is_empty() {
                         if let Some(connection) = &state.connection {
@@ -311,8 +306,7 @@ impl ViewState {
                     }
                     (
                         model.selected.clone(),
-                        matches!(model.status, Status::Observing),
-                        model.request,
+                        model.workspace_observation().map(|(request, _, _)| request),
                         startup_selection,
                     )
                 });
@@ -343,18 +337,9 @@ impl ViewState {
                 state.model.update(|m| m.error = Some(error));
                 retained.saves.discard_pending();
             }
-            if !observing {
-                return;
-            }
-            let Some(workspace) = selected else {
+            let (Some(workspace), Some(request)) = (selected, observation_request) else {
                 return;
             };
-            let Some(binding) = state.connection.as_ref().and_then(|c| c.terminal()) else {
-                return;
-            };
-            if binding.authority_request != request {
-                return;
-            }
             if let Err(error) = retained.restore_observed(&state, &store, &workspace, request) {
                 state.model.update(|m| m.error = Some(error));
                 return;

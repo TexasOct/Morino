@@ -128,15 +128,21 @@ pub(super) const TERMINAL: Codec = Codec {
         let binding = state.connection.as_ref()?.retained_terminal(request)?;
         Some(binding.saved().encode())
     },
-    decode: |state, _, payload, _| {
+    decode: |state, workspace, payload, _| {
+        let saved = octarium_ui_terminal::binding::SavedTerminal::decode(payload)
+            .ok_or_else(unsupported)?;
         let connection = state
             .connection
             .as_ref()
             .ok_or("Terminal workspace unavailable")?;
-        let saved = octarium_ui_terminal::binding::SavedTerminal::decode(payload)
-            .ok_or_else(unsupported)?;
-        let binding = connection.restore_terminal(saved)?;
-        Ok(PaneItem::terminal(binding.request))
+        state.model.with_untracked(|model| {
+            let (request, _, service) = model
+                .workspace_observation()
+                .filter(|(_, selected, _)| *selected == workspace)
+                .ok_or("Terminal workspace observation unavailable")?;
+            let binding = connection.restore_terminal(request, workspace, service, saved)?;
+            Ok(PaneItem::terminal(binding.request))
+        })
     },
 };
 

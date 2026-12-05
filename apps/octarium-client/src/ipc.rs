@@ -34,7 +34,7 @@ pub use dial::{
     connector::{default_socket_path, hello_for_socket},
 };
 pub use octarium_client_ipc::{Connection, ConnectionError, hello};
-pub use octarium_ui_files::create::exchange::{
+pub use octarium_ui_files::create::{
     CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, PreparedFileCreate,
 };
 pub use octarium_ui_git::ipc::{GitCancellation, RemoteGit, RemoteGitOperation, RemoteGitResult};

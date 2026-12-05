@@ -1,7 +1,6 @@
 //! Captured workspace/session rename, original request custody and non-replaying probes.
-use octarium_client_workspace::{
-    registry_naming::{AppliedRename, Target},
-    registry_rename::{self, Capture as _, Publication},
+use octarium_client_workspace::registry::rename::{
+    self as registry_rename, AppliedRename, Capture as _, Publication, Target,
 };
 pub(crate) use octarium_ui_sessions::controller::naming::SessionCapture;
 use octarium_ui_sessions::controller::naming::SessionTicket;

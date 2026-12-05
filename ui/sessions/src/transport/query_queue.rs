@@ -1,18 +1,33 @@
 //! Bounded client-side query scheduling. Projected session snapshots must not
 //! wait behind discovery, history loading or other deferred backend reads.
 //! Transport work stays off the UI thread; commands retain their ordered lane.
-use std::{future::Future, num::NonZeroUsize, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    num::NonZeroUsize,
+    pin::Pin,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use tokio::sync::Notify;
 
 use octarium_api::{
-    BackendError, Query, QueryResult, RequestHandle,
+    BackendError, ErrorCode, Query, QueryResult, RequestHandle, WorkspaceKey,
     requests::{RequestQueue, RequestReceiver, RequestSequence},
 };
+use octarium_client_ipc::{
+    outbound::WriteError,
+    request::{RequestError, Requests},
+};
+
+use super::exchange::{self, ExchangeError};
+
+#[cfg(test)]
+mod tests;
 
 const WORKER_IDLE: Duration = Duration::from_millis(200);
 
-pub type AsyncQueryExecutor = Arc<
+type AsyncQueryExecutor = Arc<
     dyn Fn(u64, Query) -> Pin<Box<dyn Future<Output = Result<QueryResult, BackendError>> + Send>>
         + Send
         + Sync,
@@ -26,7 +41,55 @@ pub struct Queries {
 }
 
 impl Queries {
-    pub fn start_async(
+    pub fn start(
+        sequence: RequestSequence,
+        capacity: NonZeroUsize,
+        requests: Arc<Requests>,
+        workspace: WorkspaceKey,
+        failed: fn(RequestError) -> BackendError,
+        history_query: fn(u64, bool, bool, &'static str, Option<ErrorCode>, Duration),
+    ) -> Self {
+        Self::start_async(
+            sequence,
+            capacity,
+            Arc::new(move |sequence, query| {
+                let requests = requests.clone();
+                let workspace = workspace.clone();
+                Box::pin(async move {
+                    let start = Instant::now();
+                    let (result, stage) =
+                        match exchange::query(&requests, &workspace, sequence, &query).await {
+                            Ok(result) => (Ok(result), "complete"),
+                            Err(ExchangeError::Encode(error)) => (Err(error), "encode"),
+                            Err(ExchangeError::Decode(error)) => (Err(error), "decode"),
+                            Err(ExchangeError::Request(error)) => {
+                                let stage = match &error {
+                                    RequestError::Operation(_) => "daemon_reply",
+                                    RequestError::Decode(_)
+                                    | RequestError::Write(WriteError::Protocol(_)) => "decode",
+                                    RequestError::Timeout => "timeout",
+                                    _ => "transport",
+                                };
+                                (Err(failed(error)), stage)
+                            }
+                        };
+                    if let Query::SessionHistoryPage { before, anchor, .. } = query {
+                        history_query(
+                            sequence,
+                            before.is_some(),
+                            anchor.is_some(),
+                            stage,
+                            result.as_ref().err().map(|error| error.code),
+                            start.elapsed(),
+                        );
+                    }
+                    result
+                })
+            }),
+        )
+    }
+
+    fn start_async(
         sequence: RequestSequence,
         capacity: NonZeroUsize,
         execute: AsyncQueryExecutor,

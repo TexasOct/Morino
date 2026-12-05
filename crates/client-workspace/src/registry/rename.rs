@@ -9,7 +9,10 @@ use std::{
 use octarium_api::{BackendError, BackendId, CommandResult, ServiceId};
 use octarium_sync::PoisonExt;
 
-use crate::registry_naming::{AppliedRename, Target, project_failure_needs_readback};
+mod naming;
+
+use naming::project_failure_needs_readback;
+pub use naming::{AppliedRename, Target};
 
 const MAX_UNRESOLVED_RENAMES: usize = 8;
 

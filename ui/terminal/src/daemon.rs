@@ -20,11 +20,11 @@ use octarium_wire::{
 };
 
 mod adapter;
-pub mod exchange;
+mod exchange;
 use exchange::{self as pty, output::attach::Attachments};
 mod output;
 #[cfg(feature = "test-support")]
-pub use output::fixture as test_support;
+pub mod test_support;
 pub use output::{OutputScope, OutputScopes};
 
 /// The request and output capabilities of one authenticated control lane.

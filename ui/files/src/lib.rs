@@ -13,8 +13,6 @@
 pub mod browser;
 pub mod copy;
 pub mod create;
-pub mod create_receipts;
-pub mod directory_stream;
 pub mod editor;
 mod file_access;
 #[cfg(feature = "test-support")]

@@ -31,7 +31,7 @@ fn prepared_at(peer: &ScriptedControl, backend: &BackendId) -> PreparedFileCreat
     bootstrap.service.backend = WireBackendId {
         value: backend.as_str().into(),
     };
-    octarium_ui_files::create::exchange::FileCreateTarget::new(
+    octarium_ui_files::create::FileCreateTarget::new(
         peer.control.client().requests().clone(),
         WorkspaceKey {
             backend: backend.clone(),

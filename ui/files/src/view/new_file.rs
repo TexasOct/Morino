@@ -9,7 +9,7 @@ use super::FileCopy;
 use crate::{
     TreeProjectionKey,
     browser::{FilesAction, FilesIntent, FilesScope},
-    create_receipts::Settlement,
+    create::Settlement,
 };
 
 #[cfg(test)]

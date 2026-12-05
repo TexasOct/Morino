@@ -67,7 +67,7 @@ fn project_tree(node: &PaneTree) -> Result<LayoutNode, String> {
         },
     })
 }
-pub fn desktop(layout: &WorkspaceLayout) -> Result<DesktopLayout, String> {
+pub(super) fn desktop(layout: &WorkspaceLayout) -> Result<DesktopLayout, String> {
     layout.validate().map_err(|e| e.to_string())?;
     let active_leaf = leaf(layout.active_pane)?;
     let result = DesktopLayout {
@@ -174,7 +174,7 @@ impl Ids {
     }
 }
 /// Rebase only over changes that leave the restored Dock and epoch intact.
-pub fn admits_checkpoint(
+pub(super) fn admits_checkpoint(
     restored: &Versioned<LayoutRecord>,
     current: &Versioned<LayoutRecord>,
 ) -> Result<(), String> {
@@ -188,7 +188,7 @@ pub fn admits_checkpoint(
     Ok(())
 }
 
-pub fn update(
+pub(super) fn update(
     current: &WorkspaceLayout,
     source: &DesktopLayout,
 ) -> Result<WorkspaceLayout, String> {

@@ -17,7 +17,8 @@ use octarium_sync::PoisonExt;
 use tokio::sync::mpsc as async_mpsc;
 
 use super::commands::QueuedCommand;
-use super::recovery_exchange as recovery;
+mod exchange;
+use exchange as recovery;
 
 enum Registration {
     Pending,

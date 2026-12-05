@@ -13,15 +13,21 @@ use std::{
     thread,
 };
 
+mod directory_stream;
 mod replica;
 pub mod workspace;
+pub use directory_stream::DirectoryUpdate;
+pub use directory_stream::{DirectoryEntry as WorkspaceNode, DirectoryFailure as WorkspaceError};
+pub use directory_stream::{
+    DirectoryLane, open as open_directory_stream, supports_directory_patches,
+};
 use octarium_api::WorkspaceKey;
 use octarium_domain::settings::file_tree::{FileTreePreferenceChange, FileTreePreferences};
 use octarium_sync::PoisonExt;
 pub use replica::Disclosure;
 
 #[cfg(test)]
-use crate::{DirectoryWatch, WorkspaceError, WorkspaceNode};
+use crate::DirectoryWatch;
 use crate::{
     FilesTreeModel, FilesTreePath, TreeLoadRequest, TreeProjectionItem, TreeProjectionKey,
 };

@@ -148,6 +148,44 @@ fn production_modules_are_declared_by_matching_file_names() {
 }
 
 #[test]
+fn extracted_implementation_stays_under_its_owner_module() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (owner, children) in [
+        ("ui/files/src/browser", &["directory_stream"][..]),
+        ("ui/files/src/create", &["exchange", "receipts"]),
+        ("ui/git/src/ipc", &["exchange"]),
+        ("ui/sessions/src/transport", &["exchange"]),
+        ("ui/sessions/src/transport/permissions", &["exchange"]),
+        ("ui/sessions/src/transport/recovery", &["exchange"]),
+        ("ui/terminal/src/daemon", &["exchange"]),
+        ("crates/client-workspace/src/registry", &["exchange"]),
+        ("crates/client-workspace/src/registry/rename", &["naming"]),
+        (
+            "crates/client-workspace/src/workspace",
+            &["exchange", "members", "subscription"],
+        ),
+        ("crates/client-store/src/layout", &["dock"]),
+    ] {
+        let owner = workspace.join(owner);
+        let parent = owner.with_extension("rs");
+        let words = tokens(&source(&parent));
+        for child in children {
+            assert!(
+                owner.join(format!("{child}.rs")).is_file(),
+                "{} should contain {child}.rs",
+                owner.display()
+            );
+            assert!(
+                has_sequence(&words, &["mod", child])
+                    && !has_sequence(&words, &["pub", "mod", child]),
+                "{} should declare {child} as an internal module",
+                parent.display()
+            );
+        }
+    }
+}
+
+#[test]
 fn path_registration_guard_separates_production_from_test_modules() {
     assert_eq!(
         path_registrations_without_test_gate("#[path = \"owner.rs\"]\nmod stream_owner;"),

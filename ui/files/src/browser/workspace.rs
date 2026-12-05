@@ -7,8 +7,8 @@ use std::{
 use octarium_api::ServiceId;
 use octarium_client_store::ClientStore;
 
+use super::DirectoryLane;
 use super::*;
-use crate::directory_stream::DirectoryLane;
 
 impl FileBrowser {
     pub fn register(

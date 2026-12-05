@@ -5,7 +5,9 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-use super::permission_exchange as permission;
+mod exchange;
+use exchange as permission;
+pub use exchange::{acquire, release, release_without_wait};
 use octarium_api::{BackendError, ErrorCode, PermissionConsumerRequest, Wake};
 use octarium_client_ipc::request::{RequestError, Requests};
 use octarium_domain::session::permission::{

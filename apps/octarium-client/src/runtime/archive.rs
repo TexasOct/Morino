@@ -1,6 +1,6 @@
 //! Background archive management for the authenticated daemon registry.
 use octarium_api::snapshots::RegistryVersion;
-use octarium_client_workspace::registry_archive::{self, ProjectRemoval};
+use octarium_client_workspace::registry::archive::{self as registry_archive, ProjectRemoval};
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
 
 use super::*;

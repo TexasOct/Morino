@@ -1,14 +1,15 @@
 //! Registry reads on the caller's authenticated connection.
-use octarium_api::{Command, ServiceId, WorkspaceKey, snapshots::RegistryVersion};
+use octarium_api::{Command, ServiceId, WorkspaceKey, git::GitBranch, snapshots::RegistryVersion};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{
-        OPERATION_REGISTRY_COMMAND, OPERATION_REGISTRY_REGISTER_PROJECT,
-        OPERATION_REGISTRY_REGISTER_WORKSPACE, WireCommand, WireCommandResult, WireProjectMetadata,
-        WireProjectRegistered, WireRegisterProjectRequest, WireRegisterWorkspaceRequest,
-        WireRegistryCommandRequest, WireRegistrySnapshot, WireRegistryVersion,
-        WireWorkspaceDefinition, WireWorkspaceRegistered,
+        OPERATION_REGISTRY_COMMAND, OPERATION_REGISTRY_PROJECT_BRANCHES,
+        OPERATION_REGISTRY_REGISTER_PROJECT, OPERATION_REGISTRY_REGISTER_WORKSPACE, WireCommand,
+        WireCommandResult, WireProjectMetadata, WireProjectRegistered, WireRegisterProjectRequest,
+        WireRegisterWorkspaceRequest, WireRegistryCommandRequest, WireRegistrySnapshot,
+        WireRegistryVersion, WireWorkspaceDefinition, WireWorkspaceRegistered,
     },
+    git::WireGitBranch,
     ids::WirePath,
     lifecycle::{
         OPERATION_PROJECT_SELECT_AGENT, OPERATION_PROJECT_SETTINGS, OPERATION_REGISTRY_SNAPSHOT,
@@ -25,6 +26,24 @@ use octarium_wire::{
 };
 
 use octarium_client_ipc::request::{Receipt, RequestError, Requests};
+
+pub fn project_branches(
+    requests: &Requests,
+    project: &octarium_domain::workspace::ProjectId,
+) -> Result<Vec<GitBranch>, RequestError> {
+    let path = WirePath::from_path(project.as_path())
+        .map_err(|error| RequestError::Operation(error.to_api()))?;
+    let branches: Vec<WireGitBranch> = requests.call(
+        OPERATION_REGISTRY_PROJECT_BRANCHES,
+        serde_json::to_value(path)?,
+    )?;
+    branches
+        .into_iter()
+        .map(|branch| {
+            GitBranch::try_from(branch).map_err(|error| RequestError::Operation(error.to_api()))
+        })
+        .collect()
+}
 
 /// Encoded registry mutation. Sending consumes the original arguments.
 #[must_use]
@@ -92,7 +111,7 @@ pub fn validate_project(
     requests.call(OPERATION_PROJECT_VALIDATE, serde_json::to_value(request)?)
 }
 
-pub fn register_project(
+pub fn register_project_on_lane(
     requests: &Requests,
     path: WirePath,
     display_name: String,

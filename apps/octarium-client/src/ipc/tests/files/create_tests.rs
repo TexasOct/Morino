@@ -23,9 +23,7 @@ use octarium_wire::{
 };
 
 use crate::{CapturedFileDirectory, ipc::fixtures::ScriptedControl};
-use octarium_ui_files::create::exchange::{
-    FileCreateOriginal, FileCreateOutcome, FileCreateTarget,
-};
+use octarium_ui_files::create::{FileCreateOriginal, FileCreateOutcome, FileCreateTarget};
 
 fn completed(value: impl serde::Serialize) -> Outcome {
     Outcome::Completed {

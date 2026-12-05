@@ -1,6 +1,5 @@
 //! Client-owned presentation only. No resource authority or legacy document paths.
 pub mod client_import;
-pub mod dock;
 mod document;
 mod layout;
 mod writer;

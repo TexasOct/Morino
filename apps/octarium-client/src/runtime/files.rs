@@ -29,8 +29,8 @@ pub(super) fn registered_editor_source(
 
 pub(crate) fn register_directory_lane(
     workspace: &RemoteWorkspace,
-) -> octarium_ui_files::directory_stream::DirectoryLane {
-    octarium_ui_files::directory_stream::DirectoryLane::new(
+) -> octarium_ui_files::browser::DirectoryLane {
+    octarium_ui_files::browser::DirectoryLane::new(
         workspace.requests().clone(),
         workspace.key().clone(),
         workspace.supports_directory_patches(),

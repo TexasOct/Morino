@@ -8,18 +8,12 @@ use std::{
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
 
-pub mod members;
 pub mod prewarm;
 pub mod provisioning;
 pub mod registry;
-pub mod registry_archive;
-pub mod registry_exchange;
-pub mod registry_naming;
-pub mod registry_rename;
 pub mod selection;
 pub mod shared_observation;
-pub mod subscription;
-pub mod workspace_exchange;
+pub mod workspace;
 
 /// Identity and liveness reported by an actual acquired lease.
 pub trait WorkspaceLease {

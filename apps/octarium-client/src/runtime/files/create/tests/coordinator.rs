@@ -136,7 +136,7 @@ fn original_reply(record: &FileOperationRecord) -> Outcome {
     })
 }
 fn prepared(peer: &ScriptedControl) -> PreparedFileCreate {
-    octarium_ui_files::create::exchange::FileCreateTarget::new(
+    octarium_ui_files::create::FileCreateTarget::new(
         peer.control.client().requests().clone(),
         workspace(),
         &bootstrap(),

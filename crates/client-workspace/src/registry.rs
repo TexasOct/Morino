@@ -12,6 +12,17 @@ use octarium_api::{
 };
 use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
 
+pub mod archive;
+mod exchange;
+pub mod rename;
+
+pub use exchange::{
+    RegistryCommand, archives, authority, project_branches, project_settings,
+    register_project_on_lane, register_workspace, remove_project, select_project_agent,
+    set_host_name, set_project_archived, set_workspace_archived, snapshot, snapshot_async,
+    validate_project,
+};
+
 /// Keeps an original registration pending until its project is published by
 /// the registry that admitted it.
 pub struct ProjectRegistration {

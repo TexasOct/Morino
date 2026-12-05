@@ -1,7 +1,5 @@
 //! Directory outcomes supplied by the desktop adapter.
-pub use crate::directory_stream::{
-    DirectoryEntry as WorkspaceNode, DirectoryFailure as WorkspaceError, DirectoryUpdate,
-};
+pub use crate::browser::{DirectoryUpdate, WorkspaceError, WorkspaceNode};
 use std::path::PathBuf;
 
 pub trait DirectoryReplica: Send {

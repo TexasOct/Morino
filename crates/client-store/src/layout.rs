@@ -187,13 +187,33 @@ impl Default for WorkspaceLayout {
     }
 }
 
+mod dock;
+
 impl WorkspaceLayout {
+    pub fn desktop(&self) -> Result<octarium_domain::workspace::DesktopLayout, String> {
+        dock::desktop(self)
+    }
+
+    pub fn with_desktop(
+        &self,
+        desktop: &octarium_domain::workspace::DesktopLayout,
+    ) -> Result<Self, String> {
+        dock::update(self, desktop)
+    }
+
     pub fn validate(&self) -> Result<(), BackendError> {
         validate(self, false)
     }
 }
 
 impl LayoutRecord {
+    pub fn admits_checkpoint(
+        restored: &crate::Versioned<Self>,
+        current: &crate::Versioned<Self>,
+    ) -> Result<(), String> {
+        dock::admits_checkpoint(restored, current)
+    }
+
     pub(super) fn validate(&self) -> Result<(), BackendError> {
         if self.cleared && self.epoch == LayoutEpoch::default() {
             return Err(invalid("cleared layout is missing its write fence"));

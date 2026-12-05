@@ -20,14 +20,15 @@ Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 | `copy.rs` | copy/move/reveal actions |
 | `create.rs` | retained New File / New Folder controller: preparation, queued confirmation and withdrawal |
 | `create/coordinator.rs` | bounded capture and dispatch on the supplied workspace lease, mailbox tickets and admission fence |
-| `create_receipts.rs` | correlation of the original create result before accepting success |
+| `create/exchange.rs`, `create/receipts.rs` | creation on the original lane and correlation of the result before accepting success |
+| `browser/directory_stream.rs` | directory subscriptions, interest and baseline verification on the acquired lane |
 | `mutate.rs` | captured rename and delete targets, typed execution and success follow-ups |
 | `ports.rs` | the seams the client implements (source files, drafts, Git) |
 | `view/` | NSH file panes |
 
 ## Boundaries
 
-- The client supplies acquired lanes for creation, `SourceFiles` for editor access, and draft persistence. Files uses typed `client-ipc` calls on the supplied creation lane.
+- The client supplies acquired lanes for creation, `SourceFiles` for editor access, and draft persistence. Files types feature requests and uses shared `client-ipc` to send them on the supplied lane.
 - Transport and draft IO run off the UI thread; the actor owns the buffers.
 - Saves carry the loaded generation and a fingerprint expectation; an external change
   fails the save instead of overwriting.

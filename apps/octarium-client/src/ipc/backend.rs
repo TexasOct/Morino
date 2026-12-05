@@ -39,6 +39,7 @@ use octarium_sync::PoisonExt;
 use octarium_ui_sessions::controller::details::DetailWorkspace;
 use octarium_ui_sessions::transport::{
     commands::{Commands, QueuedCommand},
+    query_queue::Queries,
     recovery::Recoveries,
 };
 use octarium_wire::{
@@ -116,7 +117,7 @@ impl RemoteWorkspace {
         &self,
         action: octarium_api::workspace::BrowserLinksAction,
     ) -> Result<Vec<octarium_domain::workspace::SharedBrowserLink>, RemoteError> {
-        octarium_client_workspace::workspace_exchange::browser_links(
+        octarium_client_workspace::workspace::browser_links(
             &self.client.requests,
             &self.key,
             action,
@@ -186,13 +187,11 @@ impl RemoteWorkspace {
     }
 
     pub(crate) fn supports_directory_patches(&self) -> bool {
-        octarium_ui_files::directory_stream::supports_directory_patches(&self.bootstrap())
+        octarium_ui_files::browser::supports_directory_patches(&self.bootstrap())
     }
 
-    pub(crate) fn register_file_creation(
-        &self,
-    ) -> octarium_ui_files::create::exchange::FileCreateTarget {
-        octarium_ui_files::create::exchange::FileCreateTarget::new(
+    pub(crate) fn register_file_creation(&self) -> octarium_ui_files::create::FileCreateTarget {
+        octarium_ui_files::create::FileCreateTarget::new(
             self.requests().clone(),
             self.key.clone(),
             &self.bootstrap(),
@@ -680,7 +679,7 @@ pub struct RemoteBackend {
     service: ServiceId,
     capabilities: Capabilities,
     commands: Commands,
-    queries: octarium_ui_sessions::transport::query_queue::Queries,
+    queries: Queries,
     bootstrap: WireBootstrap,
     events: Arc<SubscriptionSource<BackendEvent>>,
     snapshot: Arc<Mutex<BackendSnapshot>>,
@@ -724,20 +723,13 @@ impl RemoteBackend {
             key.clone(),
             request_failed,
         );
-        let queries = octarium_ui_sessions::transport::query_queue::Queries::start_async(
+        let queries = Queries::start(
             sequence,
             capacity,
-            Arc::new({
-                let client = client.clone();
-                let workspace = key.clone();
-                move |sequence, query| {
-                    let client = client.clone();
-                    let workspace = workspace.clone();
-                    Box::pin(async move {
-                        execute_query_async(&client, &workspace, sequence, &query).await
-                    })
-                }
-            }),
+            client.requests.clone(),
+            key.clone(),
+            request_failed,
+            crate::logging::history_query,
         );
         let workspace = WireWorkspaceKey::from(&key);
         let stop = Arc::new(AtomicBool::new(false));
@@ -1098,54 +1090,6 @@ impl Backend for RemoteBackend {
 
 fn request_failed(error: RequestError) -> BackendError {
     remote_failed(error.into())
-}
-
-#[cfg(test)]
-fn execute_query(
-    client: &RemoteClient,
-    workspace: &WorkspaceKey,
-    sequence: u64,
-    query: &Query,
-) -> Result<QueryResult, BackendError> {
-    crate::async_runtime::runtime()
-        .block_on(execute_query_async(client, workspace, sequence, query))
-}
-
-async fn execute_query_async(
-    client: &RemoteClient,
-    workspace: &WorkspaceKey,
-    sequence: u64,
-    query: &Query,
-) -> Result<QueryResult, BackendError> {
-    let start = std::time::Instant::now();
-    use octarium_ui_sessions::transport::exchange::{self as session, ExchangeError};
-
-    let (result, stage) = match session::query(&client.requests, workspace, sequence, query).await {
-        Ok(result) => (Ok(result), "complete"),
-        Err(ExchangeError::Encode(error)) => (Err(error), "encode"),
-        Err(ExchangeError::Decode(error)) => (Err(error), "decode"),
-        Err(ExchangeError::Request(error)) => {
-            let error = RemoteError::from(error);
-            let stage = match &error {
-                RemoteError::Operation(_) => "daemon_reply",
-                RemoteError::Decode(_) | RemoteError::Protocol(_) => "decode",
-                RemoteError::Timeout => "timeout",
-                _ => "transport",
-            };
-            (Err(remote_failed(error)), stage)
-        }
-    };
-    if let Query::SessionHistoryPage { before, anchor, .. } = query {
-        crate::logging::history_query(
-            sequence,
-            before.is_some(),
-            anchor.is_some(),
-            stage,
-            result.as_ref().err().map(|error| error.code),
-            start.elapsed(),
-        );
-    }
-    result
 }
 
 /// Apply one daemon event to the cached snapshot and turn it into the neutral

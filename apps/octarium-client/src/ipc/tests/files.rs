@@ -9,9 +9,7 @@ use octarium_wire::{
 };
 
 use octarium_api::WorkspaceKey;
-use octarium_ui_files::{
-    FileAccess, directory_stream::DirectoryLane, editor::source::CapturedSource,
-};
+use octarium_ui_files::{FileAccess, browser::DirectoryLane, editor::source::CapturedSource};
 
 #[path = "files/create_tests.rs"]
 mod create_tests;
@@ -74,7 +72,7 @@ fn files_tree_refuses_missing_capabilities_before_opening_a_stream() {
         let files = DirectoryLane::new(
             peer.control.client().requests.clone(),
             workspace.clone(),
-            octarium_ui_files::directory_stream::supports_directory_patches(&bootstrap),
+            octarium_ui_files::browser::supports_directory_patches(&bootstrap),
         );
         assert!(
             matches!(files.replica(), Err(detail) if detail.contains("does not support Files directory patches"))
@@ -337,9 +335,9 @@ fn rename_and_delete_entry_async_round_trip_over_wire() {
 impl crate::ClientControl {
     pub(crate) fn inspect_file_create(
         &self,
-        original: &octarium_ui_files::create::exchange::FileCreateOriginal,
-    ) -> octarium_ui_files::create::exchange::FileCreateOutcome {
-        use octarium_ui_files::create::exchange::FileCreateOutcome;
+        original: &octarium_ui_files::create::FileCreateOriginal,
+    ) -> octarium_ui_files::create::FileCreateOutcome {
+        use octarium_ui_files::create::FileCreateOutcome;
 
         match self.control_client() {
             Ok(lane) => original.inspect_on(&lane.requests),

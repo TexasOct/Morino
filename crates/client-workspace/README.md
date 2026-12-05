@@ -10,14 +10,14 @@ It checks the original daemon identity, workspace key, and observation snapshot
 before indexing. Reuse also checks lease liveness. `shared_observation`
 serializes acquisition per key on one origin. The last holder hands shutdown
 and release to the lease, which retains the gate until settlement. The app
-supplies the selected backend and fresh-open adapter. Client IPC sends acquire
-and polls the same physical lane.
+supplies the selected backend and fresh-open adapter. `workspace` owns acquire,
+ticket polling, release and member observation on the captured physical lane.
 
-`registry` owns project registration, workspace creation and exact-identity
-readback, and project discovery. `registry_rename` retains the original mutation
-and read-only receipt inspection across navigation. `registry_naming` verifies
-receipts and decides whether the observed registry covers a rename or needs a
-patch or readback. `registry_archive` checks versions and chooses the original
+`registry` owns project registration, branch discovery, workspace creation and
+exact-identity readback. `registry/rename.rs` retains the original mutation
+and read-only receipt inspection across navigation. Its private `naming`
+module verifies receipts and decides whether the observed registry covers a rename
+or needs a patch or readback. `registry/archive.rs` checks versions and chooses the original
 workspace or control lane for archives and removal. The app projects registry
 updates and coordinates editor and layout cleanup.
 

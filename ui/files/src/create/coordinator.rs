@@ -248,7 +248,7 @@ impl Drop for WithdrawOnExit {
     }
 }
 
-pub use crate::create_receipts::Progress;
+pub use super::receipts::Progress;
 #[derive(Clone)]
 pub struct Ticket(Arc<Mutex<Progress>>);
 impl Ticket {

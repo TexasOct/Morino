@@ -4,7 +4,7 @@ use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::DesktopLayout;
 
 use octarium_client_store::{
-    ClientStore, LayoutRecord, Patch, Selector, Versioned, WorkspaceLayout, dock,
+    ClientStore, LayoutRecord, Patch, Selector, Versioned, WorkspaceLayout,
 };
 
 use super::{
@@ -47,7 +47,7 @@ impl ContentLayout {
     }
 
     pub(crate) fn desktop(&self) -> Result<DesktopLayout, String> {
-        dock::desktop(&self.record.value.layout)
+        self.record.value.layout.desktop()
     }
     pub(crate) fn commit(
         &mut self,
@@ -57,7 +57,7 @@ impl ContentLayout {
     ) -> Result<(), String> {
         let selector = Selector::layout(self.key.clone());
         let current = store.read(&selector);
-        dock::admits_checkpoint(&self.record, &current)?;
+        LayoutRecord::admits_checkpoint(&self.record, &current)?;
         let tabs = controller
             .tab_fence(&self.key)
             .map_err(|e| format!("Workspace layout: {e:?}"))?;
@@ -66,7 +66,7 @@ impl ContentLayout {
             revision: current.revision.0,
             tabs,
         };
-        let layout = dock::update(&current.value.layout, desktop)?;
+        let layout = current.value.layout.with_desktop(desktop)?;
         if layout == current.value.layout {
             return Ok(());
         }

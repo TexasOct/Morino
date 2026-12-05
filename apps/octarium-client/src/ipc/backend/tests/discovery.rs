@@ -167,7 +167,7 @@ fn background_activity(streaming: bool) {
         OPERATION_COMMAND, WireCommand, WireCommandRequest, WireCommandResult,
     };
 
-    use octarium_client_workspace::members::Members;
+    use octarium_client_workspace::workspace::Members;
 
     let directory = tempfile::Builder::new()
         .prefix("members-")

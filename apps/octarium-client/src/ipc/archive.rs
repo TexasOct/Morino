@@ -1,7 +1,7 @@
 //! Adapt the typed registry calls for the app's archive and settings flows.
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
-use octarium_client_workspace::registry_archive::{ArchiveLane, ArchiveLease};
-use octarium_client_workspace::registry_exchange as registry;
+use octarium_client_workspace::registry;
+use octarium_client_workspace::registry::archive::{ArchiveLane, ArchiveLease};
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
 
 use super::remote::{RemoteClient, RemoteError};

@@ -8,7 +8,6 @@ use octarium_ui_theme::style::ColorRole;
 use crate::{
     TreeProjectionItem, TreeProjectionKey, TreeProjectionKind,
     browser::{FilesIntent, FilesScope},
-    create_receipts::{Progress, Settlement},
     view::{
         FileCopy,
         files::{CreateTarget, FileCreateKind, form::CreateFields},
@@ -17,7 +16,14 @@ use crate::{
 };
 
 pub mod coordinator;
-pub mod exchange;
+mod exchange;
+mod receipts;
+pub use exchange::{
+    CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, FileCreateTarget,
+    PreparedFileCreate,
+};
+use receipts::Progress;
+pub(crate) use receipts::Settlement;
 #[cfg(test)]
 mod tests;
 pub mod window;

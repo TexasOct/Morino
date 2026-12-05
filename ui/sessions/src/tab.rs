@@ -8,7 +8,8 @@ use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_api::{
-    ErrorCode, SessionKey, WorkspaceKey, identity::ResourceKey, terminal_agents::TerminalAgentKind,
+    ErrorCode, ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey,
+    terminal_agents::TerminalAgentKind,
 };
 use octarium_domain::{
     RuntimeState,
@@ -43,6 +44,28 @@ pub fn can_discard_missing_saved_tab(row: &SessionRow) -> bool {
             error.code == ErrorCode::SourceMissing
                 && matches!(error.resource.as_deref(), Some(ResourceKey::Session(key)) if key == &row.key)
         })
+}
+
+/// Restore may request a reading only against the currently observed service for the layout.
+pub fn saved_tab_restore_service<'a>(
+    workspace: &WorkspaceKey,
+    observed: Option<(&'a ServiceId, &WorkspaceKey)>,
+) -> Option<&'a ServiceId> {
+    let (service, selected) = observed?;
+    (selected == workspace && service.backend == workspace.backend && service.epoch != 0)
+        .then_some(service)
+}
+
+/// The window calls this for the selected tab in each live leaf.
+pub fn saved_tab_needs_open(
+    workspace: &WorkspaceKey,
+    key: &SessionKey,
+    sessions: &[SessionRow],
+    explicitly_closed: impl FnOnce() -> bool,
+) -> bool {
+    &key.workspace == workspace
+        && !sessions.iter().any(|row| &row.key == key)
+        && !explicitly_closed()
 }
 
 pub fn restore_saved_tab(

@@ -647,6 +647,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "libc",
                 "nsh-core",
                 "octarium-api",
+                // Sessions drives command and detail exchanges on the acquired lane.
+                "octarium-client-ipc",
                 "octarium-domain",
                 // Owner-local bounded history diagnostics; logging never links UI.
                 "octarium-logging",
@@ -661,6 +663,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 // Shared bounded image admission, resident leases and preview;
                 // ui-text has no reverse Sessions dependency.
                 "octarium-ui-text",
+                "octarium-wire",
                 "serde",
                 // Worker-owned UTF-8 attachment framing, also native protocol values.
                 "serde_json",

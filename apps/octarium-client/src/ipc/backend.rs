@@ -60,8 +60,6 @@ use super::{
 pub use octarium_ui_sessions::history::{HistoryDemand, HistoryLoad, HistoryStatus};
 mod permissions;
 mod queries;
-#[cfg(all(test, unix))]
-mod recovery_tests;
 pub(super) mod shared_observation;
 
 /// A connection-scoped handle to one workspace served by a daemon.
@@ -1555,6 +1553,8 @@ mod tests {
     mod discovery;
     mod observation;
     mod receipts;
+    #[cfg(unix)]
+    mod recovery;
     mod session_updates;
 
     #[test]

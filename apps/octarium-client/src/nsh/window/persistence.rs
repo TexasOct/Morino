@@ -654,10 +654,14 @@ impl ViewState {
         if self.navigation_blocked()
             || self.leaf_close_locked()
             || !self.topology.with_untracked(|tree| tree.contains(leaf))
-            || self.dock_session_closed(workspace, key)
             || !self.model.with_untracked(|model| {
                 Self::session_restore_service(model, workspace).is_some()
-                    && !model.sessions.iter().any(|row| &row.key == key)
+                    && octarium_ui_sessions::tab::saved_tab_needs_open(
+                        workspace,
+                        key,
+                        &model.sessions,
+                        || self.dock_session_closed(workspace, key),
+                    )
             })
         {
             return false;
@@ -734,12 +738,12 @@ impl ViewState {
         model: &'a Model,
         workspace: &WorkspaceKey,
     ) -> Option<&'a ServiceId> {
-        let (service, selected) = model.observed_scope()?;
-        (matches!(model.status, Status::Observing)
-            && selected == workspace
-            && service.backend == workspace.backend
-            && service.epoch != 0)
-            .then_some(service)
+        octarium_ui_sessions::tab::saved_tab_restore_service(
+            workspace,
+            matches!(model.status, Status::Observing)
+                .then(|| model.observed_scope())
+                .flatten(),
+        )
     }
 
     fn request_selected_session_restores(
@@ -757,9 +761,12 @@ impl ViewState {
             if owner == workspace
                 && leaves.contains(leaf)
                 && let Some(key) = tabs.selected.as_ref().and_then(PaneItem::as_session)
-                && &key.workspace == workspace
-                && !model.sessions.iter().any(|row| &row.key == key)
-                && !self.dock_session_closed(workspace, key)
+                && octarium_ui_sessions::tab::saved_tab_needs_open(
+                    workspace,
+                    key,
+                    &model.sessions,
+                    || self.dock_session_closed(workspace, key),
+                )
             {
                 request(model.request, service, key);
             }

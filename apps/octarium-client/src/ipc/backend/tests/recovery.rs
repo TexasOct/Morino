@@ -18,7 +18,7 @@ use octarium_wire::{
 };
 
 use super::{
-    permissions::tests::{pair, reply, request, workspace},
+    super::permissions::tests::{pair, reply, request, workspace},
     *,
 };
 

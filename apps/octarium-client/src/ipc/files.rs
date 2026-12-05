@@ -18,6 +18,7 @@ pub use create_port::{
 
 mod image;
 mod source;
+#[cfg(all(test, unix))]
 mod tree;
 
 #[cfg(test)]
@@ -31,6 +32,14 @@ pub struct RemoteFiles {
     directory_patches: bool,
 }
 impl RemoteFiles {
+    pub(crate) fn directory_lane(self) -> octarium_ui_files::directory_stream::DirectoryLane {
+        octarium_ui_files::directory_stream::DirectoryLane::new(
+            self.client.requests.clone(),
+            self.workspace,
+            self.directory_patches,
+        )
+    }
+
     pub(crate) fn create_target(&self) -> FileCreateTarget {
         self.create_target.clone()
     }

@@ -21,17 +21,6 @@ impl RemoteSubscription {
         self.local.queue().pop()
     }
 
-    pub(crate) async fn next_async(&self) -> SubscriptionFrame {
-        std::future::poll_fn(|cx| {
-            self.register_waker(cx.waker());
-            match self.try_next() {
-                Some(frame) => std::task::Poll::Ready(frame),
-                None => std::task::Poll::Pending,
-            }
-        })
-        .await
-    }
-
     pub(crate) fn wake_current_thread(&self) {
         self.local.queue().wake_current_thread();
     }

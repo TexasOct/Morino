@@ -1,6 +1,9 @@
 //! Real daemon, native filesystem watcher and the acquired business lane.
 use std::{
-    fs, thread,
+    fs,
+    path::PathBuf,
+    sync::Arc,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -13,10 +16,13 @@ use octarium_wire::{
         WireFilesTreeRequest,
     },
     ids::WirePath,
+    lifecycle::WireSubscriptionEventBody,
 };
 
-use super::*;
+use super::super::RemoteFiles;
+use crate::ipc::remote::SubscriptionFrame;
 use crate::{LocalDaemon, RemoteWorkspace, ipc::remote::RemoteError};
+use octarium_ui_files::DirectoryReplica;
 
 struct DaemonGuard(Option<LocalDaemon>);
 impl Drop for DaemonGuard {
@@ -170,7 +176,7 @@ fn files_tree_pushes_external_create_and_rename_without_polling() {
     let workspace = fixture.open("files-patches");
     let files = workspace.files();
     let stream = open_root(&files);
-    let mut replica = files.directory_replica().unwrap();
+    let mut replica = files.directory_lane().replica().unwrap();
     let worker = thread::current();
     replica.set_wake(Arc::new(move || worker.unpark()));
     replica.set_interest(vec![(PathBuf::new(), 42)]);

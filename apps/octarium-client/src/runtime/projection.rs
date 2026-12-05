@@ -398,7 +398,7 @@ impl Worker {
             && let Some(local) = &local
             && let Some(preferences) = local.file_tree()
         {
-            let files = observation.workspace.files();
+            let directory_lane = observation.workspace.files().directory_lane();
             let wake = self.tasks.waker().clone();
             use octarium_client_store::{Patch, Selector};
             let store = self.presentation.get().cloned();
@@ -442,7 +442,7 @@ impl Worker {
             match FileBrowser::subscribe(
                 scope,
                 observation.workspace.workspace_root().display().to_string(),
-                move || files.clone().directory_replica(),
+                move || directory_lane.replica(),
                 self.request.clone(),
                 preferences,
                 disclosure,

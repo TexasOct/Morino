@@ -10,6 +10,7 @@ Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 | Module | Owns |
 | --- | --- |
 | `navigator/` | directory tree model and lazy expansion |
+| `directory_stream.rs` | directory observation task, interest tokens and bounded delivery |
 | `browser/` | browse/preview surface |
 | `editor/` | retained editors; canonical buffers and `FileResource`, drafts, save |
 | `copy.rs` | copy/move/reveal actions |

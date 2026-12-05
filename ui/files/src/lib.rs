@@ -14,6 +14,7 @@ pub mod browser;
 pub mod copy;
 pub mod create;
 pub mod create_receipts;
+pub mod directory_stream;
 pub mod editor;
 pub mod mutate;
 pub mod navigator;

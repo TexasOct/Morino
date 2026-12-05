@@ -1,27 +1,8 @@
 //! Directory outcomes supplied by the desktop adapter.
+pub use octarium_client_ipc::files::tree::{
+    DirectoryEntry as WorkspaceNode, DirectoryFailure as WorkspaceError, DirectoryUpdate,
+};
 use std::path::PathBuf;
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum WorkspaceError {
-    Denied,
-    Missing,
-    Unreadable(String),
-}
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WorkspaceNode {
-    pub name: String,
-    pub relative_path: PathBuf,
-    pub is_directory: bool,
-    pub is_symlink: bool,
-    pub size: Option<u64>,
-    pub modified: Option<u64>,
-}
-
-/// Ordered directory replacements from one acquired workspace stream.
-pub struct DirectoryUpdate {
-    pub path: PathBuf,
-    pub token: u64,
-    pub entries: Result<Vec<WorkspaceNode>, WorkspaceError>,
-}
 
 pub trait DirectoryReplica: Send {
     /// Replace the complete interest set. A changed token requests a fresh snapshot.

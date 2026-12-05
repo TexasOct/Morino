@@ -436,6 +436,7 @@ impl RemoteClient {
         )
     }
 
+    #[cfg(all(test, unix))]
     pub(crate) async fn subscribe_files_async(
         self: &Arc<Self>,
         workspace: &octarium_api::WorkspaceKey,

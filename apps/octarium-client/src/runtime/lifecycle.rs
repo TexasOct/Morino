@@ -168,12 +168,8 @@ impl Connection {
                 locale_applied: SupportedLocale::default(),
                 local_preferences: worker_preferences,
                 presentation: worker_presentation,
-                files: None,
-                files_registration: octarium_ui_files::browser::workspace::register(),
+                files: Default::default(),
                 git,
-                files_tree_cache: Default::default(),
-                files_incarnation: 0,
-                files_admission_error: None,
                 projected_rows: 0,
                 tasks: tasks::TaskRunner::new(worker_task_notify),
                 task_outcomes: Arc::default(),
@@ -274,13 +270,37 @@ impl Worker {
     /// Revoke authority that belonged to the failed physical link while
     /// retaining the last authoritative readings. Content is removed only by
     /// [`Self::release`] (an explicit release) or an authoritative snapshot.
+    pub(super) fn withdraw_workspace_bindings(&mut self) {
+        self.file_creates.admissions.withdraw();
+        // Park the exact owner; navigation is not resource close or disposal.
+        if let Ok(mut slot) = self.terminal.lock()
+            && let Some(binding) = slot.take()
+        {
+            binding.controller.set_display_active(false);
+        }
+        self.withdraw_git();
+        if let Some(workspace) = &self.model.selected
+            && let Some(editor) = self
+                .editors
+                .lock()
+                .ok()
+                .and_then(|editors| editors.get(workspace).cloned())
+        {
+            editor.detach();
+        }
+        self.files.withdraw(
+            self.observation.as_ref().map(files::tree_cache_key),
+            &mut self.model.files,
+        );
+    }
+
     fn withdraw_link_authority(&mut self) {
         if let Ok(mut registry) = self.terminals.lock() {
             registry.clear_current();
         }
         self.warm_readings.clear();
         self.retain_content = false;
-        self.withdraw_files();
+        self.withdraw_workspace_bindings();
         self.workspace_lanes.prune();
         self.session.withdraw();
         self.withdraw_sessions();
@@ -559,7 +579,7 @@ impl Worker {
                 if stopping {
                     self.daemons.cancel_dials();
                     self.refuse_queued_panes();
-                    self.withdraw_files();
+                    self.withdraw_workspace_bindings();
                     self.session.withdraw();
                     self.withdraw_sessions();
                     if let Some(observation) = &mut self.observation {

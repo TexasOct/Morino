@@ -296,7 +296,7 @@ impl Worker {
                 .lock()
                 .map_err(|_| "Terminal registry unavailable")?
                 .clear_current();
-            self.withdraw_files();
+            self.withdraw_workspace_bindings();
             self.session.withdraw();
             self.withdraw_sessions();
             if !reconnecting {
@@ -423,7 +423,7 @@ impl Worker {
         self.pending_preferences = None;
         // Replace the request authority, not a healthy leased lane still
         // retained by the editor, terminal or an outstanding receipt.
-        self.withdraw_files();
+        self.withdraw_workspace_bindings();
         self.session.withdraw();
         self.withdraw_sessions();
         // Keep source-owned readings while revoking operation authority. Only a
@@ -838,18 +838,9 @@ impl Worker {
         self.model
             .sessions_dirty
             .extend(self.model.sessions.iter().map(|row| row.key.clone()));
-        self.files_incarnation = self
-            .files_incarnation
-            .checked_add(1)
-            .ok_or("Files observation sequence exhausted")?;
-        let scope = FilesScope {
-            workspace: observation.workspace.key().clone(),
-            request,
-            incarnation: self.files_incarnation,
-        };
-        // The tree starts after the existing preference writer hydrates. Never
-        // publish a default ordering over a still-unavailable saved choice.
-        self.files = None;
+        let scope = self
+            .files
+            .begin_observation(observation.workspace.key().clone(), request)?;
         let retained =
             octarium_ui_files::editor::WorkspaceRegistration::new(&self.editors, &self.request)
                 .reattach(&scope, || {
@@ -900,7 +891,7 @@ impl Worker {
             GitScope {
                 workspace: observation.workspace.key().clone(),
                 request,
-                incarnation: self.files_incarnation,
+                incarnation: scope.incarnation,
             },
             observation.workspace.git().service(),
             observation.workspace.workspace_root().to_path_buf(),
@@ -971,9 +962,8 @@ impl Worker {
         self.prepare_workspace_details(observation, self.model.request, hints);
         self.git
             .reveal(&crate::runtime::git::overview_key(observation));
-        self.model.files.cached_tree = self
-            .files_tree_cache
-            .restore(&files::tree_cache_key(observation));
+        self.files
+            .reveal(&files::tree_cache_key(observation), &mut self.model.files);
         self.model.status = Status::Observing;
     }
 

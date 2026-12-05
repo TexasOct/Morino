@@ -559,7 +559,7 @@ fn admitted_create_retains_acquired_owner_and_receipt_across_navigation_stop_and
         "admission already won; dismissal cannot undo Execute"
     );
     harness.connection.select(workspace()).unwrap();
-    harness.worker.withdraw_files();
+    harness.worker.withdraw_workspace_bindings();
     harness.connection.stop();
     // Keep only the private directory and the operation's independent observer.
     // Neither the runtime nor its foreground Connection survives this point.

@@ -66,7 +66,7 @@ pub struct TreeCacheKey {
 }
 
 #[derive(Default)]
-pub struct TreeCache(VecDeque<(TreeCacheKey, Arc<TreeProjectionItem>)>);
+struct TreeCache(VecDeque<(TreeCacheKey, Arc<TreeProjectionItem>)>);
 
 impl TreeCache {
     pub fn restore(&self, key: &TreeCacheKey) -> Option<Arc<TreeProjectionItem>> {
@@ -127,7 +127,7 @@ impl Prewarm {
         self.0.is_none()
     }
 
-    pub fn poll(&mut self, cache: &mut TreeCache) {
+    fn poll(&mut self, cache: &mut TreeCache) {
         let Some((key, browser)) = self.0.take() else {
             return;
         };
@@ -146,109 +146,195 @@ impl Prewarm {
     }
 }
 
-/// Native host facts accompanying publication of the current directory view.
-pub struct Presentation<'a> {
-    pub observation: Option<(&'a WorkspaceKey, &'a Path)>,
-    pub request: u64,
+pub struct Foreground<'a, D> {
+    pub workspace: &'a WorkspaceKey,
+    pub root: &'a Path,
+    pub directory: D,
     pub supports_directory_create: bool,
+}
+
+/// Host inputs for the current observation turn.
+pub struct Projection<'a, D, W> {
+    pub foreground: Option<Foreground<'a, D>>,
+    pub request: &'a Arc<AtomicU64>,
+    pub preferences: Option<FileTreePreferences>,
     pub preferences_error: Option<String>,
-    pub admission_error: Option<&'a (FilesScope, String)>,
+    pub store: Option<ClientStore>,
+    pub wake: W,
 }
 
 pub type EditPreferences<'a> = dyn FnMut(&mut FileTreePreferences) + 'a;
-pub type UpdatePreferences<'a> =
-    dyn FnMut(&mut EditPreferences<'_>) -> Result<FileTreePreferences, String> + 'a;
 
-pub struct TreeAction<'a> {
-    pub browser: Option<&'a FileBrowser>,
-    pub view: &'a mut FilesView,
-    pub admission_error: &'a mut Option<(FilesScope, String)>,
-    pub intent: FilesIntent,
-    pub request: u64,
-    pub update_preferences: &'a mut UpdatePreferences<'a>,
+#[derive(Default)]
+pub struct Runtime {
+    browser: Option<FileBrowser>,
+    cache: TreeCache,
+    incarnation: u64,
+    admission_error: Option<(FilesScope, String)>,
 }
 
-pub struct Registration {
-    pub on_action: fn(TreeAction<'_>),
-    pub project: fn(Option<&FileBrowser>, &FilesView, &FilesView, Presentation<'_>) -> FilesView,
-}
-
-pub fn register() -> Registration {
-    Registration {
-        on_action: dispatch,
-        project: |browser, current, previous, host| {
-            browser
-                .and_then(FileBrowser::take)
-                .unwrap_or_else(|| current.clone())
-                .publish(previous, host)
-        },
+impl Runtime {
+    pub fn begin_observation(
+        &mut self,
+        workspace: WorkspaceKey,
+        request: u64,
+    ) -> Result<FilesScope, &'static str> {
+        self.incarnation = self
+            .incarnation
+            .checked_add(1)
+            .ok_or("Files observation sequence exhausted")?;
+        self.browser = None;
+        Ok(FilesScope {
+            workspace,
+            request,
+            incarnation: self.incarnation,
+        })
     }
-}
 
-/// Route a mounted tree action on the original observation. The host supplies
-/// access to its preference writer and transports the resulting projection.
-fn dispatch(action: TreeAction<'_>) {
-    let TreeAction {
-        browser,
-        view,
-        admission_error,
-        intent,
-        request,
-        update_preferences,
-    } = action;
-    if view.scope.as_ref() != Some(&intent.scope) || request != intent.scope.request {
-        return;
-    }
-    let scope = intent.scope.clone();
-    *admission_error = None;
-    view.error = None;
-    let result = (|| {
-        let browser = browser.ok_or("Files observation unavailable")?;
-        match intent.action {
-            FilesAction::SetPreferences(change) => {
-                if intent.key != TreeProjectionKey::Node(FilesTreePath::Root)
-                    || view.tree.as_ref().is_none_or(|root| root.key != intent.key)
-                {
-                    return Err("File-tree preferences require the current root".into());
-                }
-                let preferences = update_preferences(&mut |preferences| change.apply(preferences))?;
-                browser.set_preferences(&scope, preferences)
-            }
-            _ => browser.submit(intent),
+    pub fn withdraw(&mut self, key: Option<TreeCacheKey>, view: &mut FilesView) {
+        if let Some(key) = key {
+            self.cache.withdraw(key, view);
         }
-    })();
-    if let Err(error) = result {
-        view.error = Some(error.clone());
-        *admission_error = Some((scope, error));
+        self.browser = None;
+        self.admission_error = None;
+        *view = FilesView::default();
     }
-}
 
-impl FilesView {
-    fn publish(mut self, previous: &Self, host: Presentation<'_>) -> Self {
-        self.cached_tree = if self.error.is_none()
-            && self.scope == previous.scope
-            && (self.tree.is_none() || self.loading.as_ref() == Some(&FilesTreePath::Root))
-        {
-            previous
-                .cached_tree
-                .clone()
-                .or_else(|| previous.tree.as_ref().cloned().map(Arc::new))
-        } else {
-            None
-        };
-        self.workspace_root = host.observation.and_then(|(workspace, root)| {
-            self.scope
-                .as_ref()
-                .filter(|scope| scope.request == host.request && &scope.workspace == workspace)
-                .map(|_| PathBuf::from(root))
+    pub fn reveal(&self, key: &TreeCacheKey, view: &mut FilesView) {
+        view.cached_tree = self.cache.restore(key);
+    }
+
+    pub fn poll_prewarm(&mut self, prewarm: &mut Prewarm) {
+        prewarm.poll(&mut self.cache);
+    }
+
+    pub fn project(
+        &mut self,
+        view: &mut FilesView,
+        inputs: Projection<'_, impl FnOnce() -> DirectoryLane, impl Fn() + Send + 'static>,
+    ) -> bool {
+        let previous = view.clone();
+        let foreground = inputs.foreground;
+        let observation = foreground.as_ref().map(|observed| {
+            (
+                observed.workspace,
+                observed.root,
+                observed.supports_directory_create,
+            )
         });
-        self.can_create_directory = self.workspace_root.is_some() && host.supports_directory_create;
-        self.preferences_error = host.preferences_error;
-        if let Some((scope, error)) = host.admission_error
-            && self.scope.as_ref() == Some(scope)
+        if self.browser.is_none()
+            // Bootstrap refusal requires explicit reacquisition.
+            && view.error.is_none()
+            && let Some(scope) = view.scope.clone()
+            && inputs.request.load(Ordering::Acquire) == scope.request
+            && let Some(observed) = foreground
+            && observed.workspace == &scope.workspace
+            && let Some(preferences) = inputs.preferences
         {
-            self.error = Some(error.clone());
+            match FileBrowser::register(
+                scope,
+                observed.root,
+                (observed.directory)(),
+                inputs.request.clone(),
+                preferences,
+                inputs.store,
+                inputs.wake,
+            ) {
+                Ok(browser) => self.browser = Some(browser),
+                Err(error) => view.error = Some(error),
+            }
         }
-        self
+        project_view(
+            view,
+            &previous,
+            self,
+            observation,
+            inputs.request.load(Ordering::Acquire),
+            inputs.preferences_error,
+        )
     }
+
+    #[cfg(feature = "test-support")]
+    pub fn install_browser_for_test(&mut self, browser: FileBrowser) {
+        self.browser = Some(browser);
+    }
+
+    /// Route a mounted action on its original observation and use the host's
+    /// preference writer for changes that must survive restart.
+    pub fn dispatch(
+        &mut self,
+        view: &mut FilesView,
+        intent: FilesIntent,
+        request: u64,
+        update_preferences: impl FnOnce(&mut EditPreferences<'_>) -> Result<FileTreePreferences, String>,
+    ) {
+        if view.scope.as_ref() != Some(&intent.scope) || request != intent.scope.request {
+            return;
+        }
+        let scope = intent.scope.clone();
+        self.admission_error = None;
+        view.error = None;
+        let result = (|| {
+            let browser = self
+                .browser
+                .as_ref()
+                .ok_or("Files observation unavailable")?;
+            match intent.action {
+                FilesAction::SetPreferences(change) => {
+                    if intent.key != TreeProjectionKey::Node(FilesTreePath::Root)
+                        || view.tree.as_ref().is_none_or(|root| root.key != intent.key)
+                    {
+                        return Err("File-tree preferences require the current root".into());
+                    }
+                    let preferences =
+                        update_preferences(&mut |preferences| change.apply(preferences))?;
+                    browser.set_preferences(&scope, preferences)
+                }
+                _ => browser.submit(intent),
+            }
+        })();
+        if let Err(error) = result {
+            view.error = Some(error.clone());
+            self.admission_error = Some((scope, error));
+        }
+    }
+}
+
+fn project_view(
+    view: &mut FilesView,
+    previous: &FilesView,
+    runtime: &Runtime,
+    observation: Option<(&WorkspaceKey, &Path, bool)>,
+    request: u64,
+    preferences_error: Option<String>,
+) -> bool {
+    if let Some(projected) = runtime.browser.as_ref().and_then(FileBrowser::take) {
+        *view = projected;
+    }
+    view.cached_tree = if view.error.is_none()
+        && view.scope == previous.scope
+        && (view.tree.is_none() || view.loading.as_ref() == Some(&FilesTreePath::Root))
+    {
+        previous
+            .cached_tree
+            .clone()
+            .or_else(|| previous.tree.as_ref().cloned().map(Arc::new))
+    } else {
+        None
+    };
+    view.workspace_root = observation.and_then(|(workspace, root, _)| {
+        view.scope
+            .as_ref()
+            .filter(|scope| scope.request == request && &scope.workspace == workspace)
+            .map(|_| PathBuf::from(root))
+    });
+    view.can_create_directory =
+        view.workspace_root.is_some() && observation.is_some_and(|(_, _, supported)| supported);
+    view.preferences_error = preferences_error;
+    if let Some((scope, error)) = &runtime.admission_error
+        && view.scope.as_ref() == Some(scope)
+    {
+        view.error = Some(error.clone());
+    }
+    view != previous
 }

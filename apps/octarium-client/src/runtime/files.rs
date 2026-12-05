@@ -1,4 +1,4 @@
-//! Runtime adapter for the workspace file browser, editors and Git reader.
+//! Runtime adapter for the workspace file browser and editors.
 //! File creation and original receipt recovery share this feature owner.
 pub(crate) mod create;
 
@@ -136,41 +136,42 @@ impl Connection {
 }
 
 impl Worker {
-    pub(super) fn withdraw_files(&mut self) {
-        self.file_creates.admissions.withdraw();
-        // Park the exact owner; navigation is not resource close or disposal.
-        if let Ok(mut slot) = self.terminal.lock()
-            && let Some(binding) = slot.take()
-        {
-            binding.controller.set_display_active(false);
-        }
-        self.withdraw_git();
-        if let Some(workspace) = &self.model.selected
-            && let Some(editor) = self
-                .editors
-                .lock()
-                .ok()
-                .and_then(|editors| editors.get(workspace).cloned())
-        {
-            editor.detach();
-        }
-        if let Some(observation) = &self.observation {
-            self.files_tree_cache
-                .withdraw(tree_cache_key(observation), &mut self.model.files);
-        }
-        self.files = None;
-        self.files_admission_error = None;
-        self.model.files = Default::default();
+    pub(super) fn project_files(&mut self) -> bool {
+        use octarium_ui_files::browser::workspace::{Foreground, Projection};
+
+        let local = self
+            .local_preferences
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let wake = self.tasks.waker().clone();
+        self.files.project(
+            &mut self.model.files,
+            Projection {
+                foreground: self.observation.as_ref().map(|observation| Foreground {
+                    workspace: observation.workspace.key(),
+                    root: observation.workspace.workspace_root(),
+                    directory: || super::files::register_directory_lane(&observation.workspace),
+                    supports_directory_create: observation
+                        .workspace
+                        .register_file_creation()
+                        .supports_directory_create(),
+                }),
+                request: &self.request,
+                preferences: local.as_ref().and_then(|local| local.file_tree()),
+                preferences_error: local.as_ref().and_then(|local| local.error()),
+                store: self.presentation.get().cloned(),
+                wake: move || wake.wake_by_ref(),
+            },
+        )
     }
 
     pub(super) fn submit_files_intent(&mut self, intent: FilesIntent) {
-        (self.files_registration.on_action)(octarium_ui_files::browser::workspace::TreeAction {
-            browser: self.files.as_ref(),
-            view: &mut self.model.files,
-            admission_error: &mut self.files_admission_error,
+        self.files.dispatch(
+            &mut self.model.files,
             intent,
-            request: self.request.load(Ordering::Acquire),
-            update_preferences: &mut |edit| {
+            self.request.load(Ordering::Acquire),
+            |edit| {
                 let local = self
                     .local_preferences
                     .lock()
@@ -184,6 +185,6 @@ impl Worker {
                 local.save_file_tree(preferences)?;
                 Ok(preferences)
             },
-        });
+        );
     }
 }

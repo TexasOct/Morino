@@ -30,7 +30,7 @@ use octarium_api::{CommandResult, RequestHandle, RequestPoll};
 use octarium_client_workspace::{Binding, WorkspaceOwner};
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_files::{
-    browser::{FileBrowser, FilesIntent, FilesScope},
+    browser::{FilesIntent, FilesScope, workspace::Runtime as FilesRuntime},
     editor::Editor,
 };
 #[cfg(test)]
@@ -355,12 +355,8 @@ struct Worker {
     locale: Arc<Mutex<SupportedLocale>>,
     locale_applied: SupportedLocale,
     local_preferences: Arc<Mutex<Option<octarium_ui_settings::preferences::LocalStateHandle>>>,
-    files: Option<FileBrowser>,
-    files_registration: octarium_ui_files::browser::workspace::Registration,
+    files: FilesRuntime,
     git: GitRuntime,
-    files_tree_cache: octarium_ui_files::browser::workspace::TreeCache,
-    files_incarnation: u64,
-    files_admission_error: Option<(FilesScope, String)>,
     /// Rows whose controller views the last projection actually rebuilt.
     projected_rows: usize,
     tasks: tasks::TaskRunner,

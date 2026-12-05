@@ -130,7 +130,7 @@ impl Worker {
                     return Some(ready.settled());
                 }
                 if let Some(files) = &mut resources.files {
-                    files.poll(&mut self.files_tree_cache);
+                    self.files.poll_prewarm(files);
                 }
                 self.git
                     .poll_prewarm(&mut resources.git, self.tasks.waker());

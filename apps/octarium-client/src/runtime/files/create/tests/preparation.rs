@@ -214,7 +214,7 @@ fn same_service_owner_replacement_refuses_the_queued_original_scope() {
 
     // Worker::select withdraws before reacquisition and advances Files incarnation
     // even when workspace key and acquired service identity compare equal.
-    harness.worker.withdraw_files();
+    harness.worker.withdraw_workspace_bindings();
     harness.worker.retire_sessions();
     harness.install(&peer);
     harness

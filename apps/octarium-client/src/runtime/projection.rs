@@ -383,66 +383,6 @@ impl Worker {
         self.model.sessions_dirty.extend(dirty);
     }
 
-    pub(super) fn project_files(&mut self) -> bool {
-        let previous = self.model.files.clone();
-        let local = self
-            .local_preferences
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
-        if self.files.is_none()
-            // An actor bootstrap failure needs explicit reacquisition, not a
-            // watch/thread admission retry on every frame.
-            && self.model.files.error.is_none()
-            && let Some(scope) = self.model.files.scope.clone()
-            && self.request.load(Ordering::Acquire) == scope.request
-            && let Some(observation) = &self.observation
-            && observation.workspace.key() == &scope.workspace
-            && let Some(local) = &local
-            && let Some(preferences) = local.file_tree()
-        {
-            let directory_lane = super::files::register_directory_lane(&observation.workspace);
-            let wake = self.tasks.waker().clone();
-            match FileBrowser::register(
-                scope,
-                observation.workspace.workspace_root(),
-                directory_lane,
-                self.request.clone(),
-                preferences,
-                self.presentation.get().cloned(),
-                move || wake.wake_by_ref(),
-            ) {
-                Ok(browser) => self.files = Some(browser),
-                Err(error) => self.model.files.error = Some(error),
-            }
-        }
-        let view = (self.files_registration.project)(
-            self.files.as_ref(),
-            &self.model.files,
-            &previous,
-            octarium_ui_files::browser::workspace::Presentation {
-                observation: self.observation.as_ref().map(|observation| {
-                    (
-                        observation.workspace.key(),
-                        observation.workspace.workspace_root(),
-                    )
-                }),
-                request: self.request.load(Ordering::Acquire),
-                supports_directory_create: self.observation.as_ref().is_some_and(|observation| {
-                    observation
-                        .workspace
-                        .register_file_creation()
-                        .supports_directory_create()
-                }),
-                preferences_error: local.as_ref().and_then(|local| local.error()),
-                admission_error: self.files_admission_error.as_ref(),
-            },
-        );
-        let changed = previous != view;
-        self.model.files = view;
-        changed
-    }
-
     pub(super) fn project_sessions(&mut self) {
         self.model.watermarks = self.inbox.watermarks();
         // A link failure keeps the previous service identity but has no

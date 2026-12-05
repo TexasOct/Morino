@@ -431,7 +431,7 @@ impl Worker {
         Ok(())
     }
     fn clear_archived_selection(&mut self, key: &WorkspaceKey) {
-        self.withdraw_files();
+        self.withdraw_workspace_bindings();
         self.session.withdraw();
         self.withdraw_sessions();
         self.retire_sessions();

@@ -6,7 +6,7 @@ use octarium_domain::settings::file_tree::{
 };
 use octarium_ui_files::{
     DirectoryReplica, DirectoryUpdate, FilesTreePath, TreeProjectionKey,
-    browser::{Disclosure, FilesAction},
+    browser::{Disclosure, FileBrowser, FilesAction},
 };
 use octarium_ui_settings::preferences::{Preferences, Update};
 
@@ -62,7 +62,7 @@ impl DirectoryReplica for EmptyReplica {
 fn actor(worker: &mut Worker) {
     let scope = scope();
     worker.model.files.scope = Some(scope.clone());
-    worker.files = Some(
+    worker.files.install_browser_for_test(
         FileBrowser::subscribe(
             scope,
             "root".into(),
@@ -163,22 +163,23 @@ fn writer_failure_survives_actor_progress_and_keeps_exact_admission_diagnostic()
         field: Field::Modified,
         ..Default::default()
     };
-    local.save_file_tree(expected).unwrap();
+    let request = |key| FilesIntent {
+        scope: scope(),
+        key,
+        action: FilesAction::SetPreferences(Change::SortField(Field::Modified)),
+    };
+    worker.submit_files_intent(request(TreeProjectionKey::Node(FilesTreePath::Root)));
+    worker.submit_files_intent(request(TreeProjectionKey::Node(
+        FilesTreePath::entry("child").unwrap(),
+    )));
     until(|| local.error().is_some());
-    worker.files_admission_error = Some((scope(), "original command refused".into()));
-    worker
-        .files
-        .as_ref()
-        .unwrap()
-        .set_preferences(&scope(), expected)
-        .unwrap();
     until(|| {
         worker.project_files();
         worker.model.files.preferences == expected
     });
     assert_eq!(
         worker.model.files.error.as_deref(),
-        Some("original command refused")
+        Some("File-tree preferences require the current root")
     );
     assert_eq!(worker.model.files.preferences_error, local.error());
     assert!(worker.model.files.preferences_error.is_some());

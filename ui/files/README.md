@@ -13,6 +13,7 @@ Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 | `directory_stream.rs` | directory observation task, interest tokens and bounded delivery |
 | `browser/` | browse/preview surface |
 | `browser/replica.rs` | replica refill and persisted directory disclosure |
+| `browser/workspace.rs` | foreground browser startup, scope allocation, preference admission, projection, and the shared prewarm cache |
 | `editor/` | retained editors; canonical buffers and `FileResource`, drafts, save |
 | `editor/navigation.rs` | file-open receipt custody and exact editor activation |
 | `editor/restore.rs` | admission for selected logical file tabs |

@@ -1,6 +1,6 @@
 use octarium_api::{Backend, BackendError, BackendHandle, Command, CommandResult, ErrorCode};
 use octarium_sync::PoisonExt;
-use octarium_ui_sessions::controller::creation::{Creations, FirstSession};
+use octarium_ui_sessions::controller::creation::{CreationUpdate, Creations, FirstSession};
 
 use super::closing::tests::{Transport, key};
 
@@ -33,13 +33,20 @@ fn first_prompt_is_admitted_on_the_creation_backend_after_navigation() {
     creation
         .complete(Ok(CommandResult::SessionCreated(key.clone())))
         .unwrap();
-    let settlement = creations.poll_creation().unwrap();
-    assert_eq!(settlement.submission, 10);
-    let (created, first) = settlement.result.unwrap();
-    assert_eq!(created, key);
-    assert_eq!(original.commands.lock_or_recover().len(), 1);
-
-    assert!(creations.send_first(first.unwrap(), 2).is_none());
+    let mut settled = false;
+    let mut created = None;
+    assert!(creations.poll_registered(2, |update| {
+        assert_eq!(original.commands.lock_or_recover().len(), 1);
+        match update {
+            CreationUpdate::Settled(10) => settled = true,
+            CreationUpdate::Created(10, session) => {
+                assert!(settled);
+                created = Some(session);
+            }
+            _ => panic!("unexpected creation update"),
+        }
+    }));
+    assert_eq!(created.as_ref(), Some(&key));
     let commands = original.commands.lock_or_recover();
     assert!(
         matches!(&commands[0], Command::CreateSessionInitialized { workspace, .. } if workspace == &key.workspace)
@@ -60,7 +67,7 @@ fn first_prompt_is_admitted_on_the_creation_backend_after_navigation() {
         .unwrap();
     assert!(creations.poll_first_prompts(2).is_none());
     assert_eq!(*receipt.lock_or_recover(), Some(false));
-    assert!(creations.poll_creation().is_none());
+    assert!(!creations.poll_registered(2, |_| panic!("duplicate creation update")));
     assert!(creations.poll_first_prompts(2).is_none());
     assert_eq!(original.commands.lock_or_recover().len(), 2);
     assert!(replacement.commands.lock_or_recover().is_empty());

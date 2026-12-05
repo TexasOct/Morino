@@ -156,23 +156,20 @@ impl Worker {
     }
 
     pub(super) fn poll_creation(&mut self) -> bool {
-        let Some(settled) = self.creations.poll_creation() else {
-            return false;
-        };
-        self.model.creating = None;
-        self.model.creation_settled = settled.submission;
-        match settled.result {
-            Ok((session, first)) => {
-                self.model.created = Some((settled.submission, session));
-                if let Some(first) = first
-                    && let Some(error) = self.creations.send_first(first, self.model.request)
-                {
-                    self.model.error = Some(error);
+        use octarium_ui_sessions::controller::creation::CreationUpdate;
+
+        let model = &mut self.model;
+        self.creations
+            .poll_registered(model.request, |update| match update {
+                CreationUpdate::Settled(submission) => {
+                    model.creating = None;
+                    model.creation_settled = submission;
                 }
-            }
-            Err(error) => self.model.error = Some(error),
-        }
-        true
+                CreationUpdate::Created(submission, session) => {
+                    model.created = Some((submission, session))
+                }
+                CreationUpdate::Failed(error) => model.error = Some(error),
+            })
     }
 
     pub(super) fn poll_first_prompts(&mut self) -> bool {

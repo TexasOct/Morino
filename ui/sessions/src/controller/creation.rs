@@ -28,16 +28,22 @@ struct Creation {
     backend: BackendHandle,
 }
 
-pub struct FirstPrompt {
+struct FirstPrompt {
     request: u64,
     session: SessionKey,
     first: FirstSession,
     backend: BackendHandle,
 }
 
-pub struct CreationSettlement {
-    pub submission: u64,
-    pub result: Result<(SessionKey, Option<FirstPrompt>), String>,
+struct CreationSettlement {
+    submission: u64,
+    result: Result<(SessionKey, Option<FirstPrompt>), String>,
+}
+
+pub enum CreationUpdate {
+    Settled(u64),
+    Created(u64, SessionKey),
+    Failed(String),
 }
 
 #[derive(Default)]
@@ -99,7 +105,31 @@ impl Creations {
         }
     }
 
-    pub fn poll_creation(&mut self) -> Option<CreationSettlement> {
+    /// Apply the correlated tab publication before admitting its first prompt.
+    pub fn poll_registered(
+        &mut self,
+        request: u64,
+        mut publish: impl FnMut(CreationUpdate),
+    ) -> bool {
+        let Some(settled) = self.poll_creation() else {
+            return false;
+        };
+        publish(CreationUpdate::Settled(settled.submission));
+        match settled.result {
+            Ok((session, first)) => {
+                publish(CreationUpdate::Created(settled.submission, session));
+                if let Some(first) = first
+                    && let Some(error) = self.send_first(first, request)
+                {
+                    publish(CreationUpdate::Failed(error));
+                }
+            }
+            Err(error) => publish(CreationUpdate::Failed(error)),
+        }
+        true
+    }
+
+    fn poll_creation(&mut self) -> Option<CreationSettlement> {
         let creation = self.creation.as_ref()?;
         let result = match creation.handle.try_poll() {
             Ok(RequestPoll::Pending) => return None,
@@ -140,7 +170,7 @@ impl Creations {
     }
 
     /// The host publishes the correlated tab before admitting its first prompt.
-    pub fn send_first(&mut self, prompt: FirstPrompt, published_request: u64) -> Option<String> {
+    fn send_first(&mut self, prompt: FirstPrompt, published_request: u64) -> Option<String> {
         let FirstPrompt {
             request,
             session,

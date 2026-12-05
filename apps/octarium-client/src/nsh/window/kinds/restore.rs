@@ -41,8 +41,8 @@ pub(super) fn file_host(state: &ViewState, item: &PaneItem, workspace: &Workspac
     let Some(editor) = state.file_editor(workspace) else {
         return;
     };
-    let view = editor.view();
-    let scope = state.placements.with_untracked(|placements| {
+    let navigation_pending = state.file_navigation.borrow().is_some();
+    let navigation = state.placements.with_untracked(|placements| {
         let placed = placements.resources.iter().filter_map(|(resource, leaf)| {
             if &resource.workspace != workspace || *leaf != state.leaf_id() {
                 return None;
@@ -55,10 +55,15 @@ pub(super) fn file_host(state: &ViewState, item: &PaneItem, workspace: &Workspac
                 _ => None,
             }
         });
-        octarium_ui_files::editor::restore::selected_scope(&view, file, placed)
+        octarium_ui_files::editor::restore::selected_navigation(
+            editor,
+            file,
+            placed,
+            navigation_pending,
+        )
     });
-    if let Some(scope) = scope {
-        state.restore_selected_file(scope, file.clone());
+    if let Some(navigation) = navigation {
+        state.restore_selected_file(navigation, file.clone());
     }
 }
 

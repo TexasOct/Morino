@@ -1,9 +1,4 @@
-//! App-owned file navigation, create and recovery custody.
-//!
-//! Navigation intent: preparing a buffer never selects it. Only a
-//! fresh admission followed by the actor's exact activation acknowledgement may
-//! publish placement. Superseded, locked, retired or stale preparations are
-//! discarded (not replayed); dropping them does not close shared buffers.
+//! Window placement and focus for file navigation, creation and recovery.
 pub(crate) mod create;
 pub(crate) mod mutate;
 
@@ -12,7 +7,7 @@ use octarium_domain::workspace::WorkspaceFileId;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_files::{
     browser::FilesScope,
-    editor::{ActivationTicket, Editor, EditorAction, EditorIntent, OpenTicket, OpenedFile},
+    editor::{Editor, FileNavigation, FileNavigationPoll, OpenedFile},
     view::{
         editor::{DocumentKey, DocumentLineJump},
         files::Open,
@@ -34,18 +29,8 @@ pub(super) struct Navigation {
     link_feedback: Option<super::LinkFeedback>,
     line: Option<usize>,
     revision: u64,
-    scope: FilesScope,
-    editor: Editor,
-    stage: Stage,
-}
-enum Stage {
-    Observed,
-    Preparing(OpenTicket),
-    Activating {
-        ticket: ActivationTicket,
-        target: LeafId,
-        opened: OpenedFile,
-    },
+    navigation: FileNavigation,
+    target: LeafId,
 }
 impl ViewState {
     pub(crate) fn image_source_host(&self, workspace: &WorkspaceKey) -> ImageSourceHost {
@@ -195,7 +180,8 @@ impl ViewState {
     fn fresh_file_origin(&self, nav: &Navigation) -> bool {
         !self.navigation_blocked()
             && self.model.with_untracked(|m| {
-                m.selected.as_ref() == Some(&nav.scope.workspace) && m.request == nav.scope.request
+                m.selected.as_ref() == Some(&nav.navigation.scope().workspace)
+                    && m.request == nav.navigation.scope().request
             })
             && self.topology.with_untracked(|t| {
                 t.contains(nav.origin) && (nav.restoring || t.active() == nav.origin)
@@ -206,12 +192,12 @@ impl ViewState {
                 .selection_revision
                 .get_untracked()
                 == nav.revision
-            && nav.editor.view().scope.as_ref() == Some(&nav.scope)
+            && nav.navigation.is_current()
     }
     fn file_error(&self, error: String) {
         self.model.update(|m| m.error = Some(error));
     }
-    fn open_file_intent(&self, scope: FilesScope, file: WorkspaceFileId) -> Result<(), UiText> {
+    fn admit_file_origin(&self, scope: &FilesScope, file: &WorkspaceFileId) -> Result<(), UiText> {
         if self.navigation_blocked() {
             return Err(UiText::message(MessageId::ShellFinishComposing));
         }
@@ -220,34 +206,45 @@ impl ViewState {
         }) {
             return Err(UiText::message(MessageId::ShellFilesUnavailable));
         }
-        // Pure custody admission occurs BEFORE even a prepare command. This
-        // checks all same-workspace editor source owners, not its global RECT.
+        // Check same-workspace editor source owners before asking the actor to prepare.
         if self
             .plan_pane_navigation(PaneItem::file(file.clone()))
             .is_none()
         {
             return Err(UiText::message(MessageId::ShellFilesUnavailable));
         }
+        Ok(())
+    }
+    fn open_file_intent(&self, scope: FilesScope, file: WorkspaceFileId) -> Result<(), UiText> {
+        self.admit_file_origin(&scope, &file)?;
         let editor = self
             .file_editor(&scope.workspace)
             .ok_or_else(|| UiText::message(MessageId::ShellEditorUnavailable))?;
-        if editor.view().scope.as_ref() != Some(&scope) {
-            return Err(UiText::message(MessageId::ShellFilesUnavailable));
-        }
-        let ticket = editor
-            .prepare_open(scope.clone(), file)
-            .map_err(UiText::verbatim)?;
-        self.file_line_jump.set(None);
-        *self.file_navigation.borrow_mut() = Some(Navigation {
+        self.prepare_file_navigation(FileNavigation::new(editor, scope), file, false)
+    }
+    fn capture_file_origin(&self, navigation: FileNavigation, restoring: bool) -> Navigation {
+        Navigation {
             origin: self.leaf_id(),
-            restoring: false,
+            restoring,
             revision: self.selection_revision.get_untracked(),
-            scope,
-            editor,
+            navigation,
             link_feedback: None,
             line: None,
-            stage: Stage::Preparing(ticket),
-        });
+            target: self.leaf_id(),
+        }
+    }
+    fn prepare_file_navigation(
+        &self,
+        mut navigation: FileNavigation,
+        file: WorkspaceFileId,
+        restoring: bool,
+    ) -> Result<(), UiText> {
+        if !navigation.is_current() {
+            return Err(UiText::message(MessageId::ShellFilesUnavailable));
+        }
+        navigation.prepare(file).map_err(UiText::verbatim)?;
+        self.file_line_jump.set(None);
+        *self.file_navigation.borrow_mut() = Some(self.capture_file_origin(navigation, restoring));
         Ok(())
     }
     pub(crate) fn select_file(&self, file: WorkspaceFileId) {
@@ -263,47 +260,24 @@ impl ViewState {
         let Some(editor) = self.file_editor(&workspace) else {
             return;
         };
-        let view = editor.view();
-        let Some(scope) = view.scope else {
+        let Some((navigation, opened)) = FileNavigation::observed(editor, &file) else {
             return;
         };
         self.activate();
-        let Some(document) = view.documents.iter().find(|d| d.file == file) else {
-            // Restored tabs are logical until first selected. Preparing here uses
-            // the same authority/activation transaction as opening from Files.
-            let _ = self.open_file_intent(scope, file);
+        let Some(opened) = opened else {
+            // A logical tab uses the same placement and activation as opening from Files.
+            let _ = self.open_file_intent(navigation.scope().clone(), file);
             return;
         };
-        let mut nav = Navigation {
-            origin: self.leaf_id(),
-            restoring: false,
-            revision: self.selection_revision.get_untracked(),
-            scope,
-            editor,
-            // A completed observed document needs no resolution or alias guess.
-            link_feedback: None,
-            line: None,
-            stage: Stage::Observed,
-        };
-        let opened = OpenedFile {
-            file,
-            incarnation: document.incarnation,
-        };
+        let mut nav = self.capture_file_origin(navigation, false);
         self.activate();
         if self.begin_file_activation(&mut nav, opened, false) {
             *self.file_navigation.borrow_mut() = Some(nav);
         }
     }
-    /// Restore only a selected logical tab. The normal actor receipt and selection
-    /// revision checks still apply, but mounting must not steal the active pane.
-    pub(super) fn restore_selected_file(&self, scope: FilesScope, file: WorkspaceFileId) {
-        if self.file_navigation.borrow().is_some() {
-            return;
-        }
-        if self.open_file_intent(scope, file).is_ok()
-            && let Some(nav) = self.file_navigation.borrow_mut().as_mut()
-        {
-            nav.restoring = true;
+    pub(super) fn restore_selected_file(&self, navigation: FileNavigation, file: WorkspaceFileId) {
+        if self.admit_file_origin(navigation.scope(), &file).is_ok() {
+            let _ = self.prepare_file_navigation(navigation, file, true);
         }
     }
     fn begin_file_activation(
@@ -317,7 +291,7 @@ impl ViewState {
         }
         let target = if focus_owner && !nav.restoring {
             self.placements.with_untracked(|p| p.resources.iter().find_map(|(r, owner)| {
-                (r.workspace == nav.scope.workspace && matches!(&r.identity,
+                (r.workspace == nav.navigation.scope().workspace && matches!(&r.identity,
                     crate::nsh::window::pane::placement::ResourceIdentity::File { file, .. } if file == &opened.file)).then_some(*owner)
             })).unwrap_or(nav.origin)
         } else {
@@ -330,32 +304,14 @@ impl ViewState {
         {
             return false;
         }
-        let view = nav.editor.view();
-        if !view
-            .documents
-            .iter()
-            .any(|d| d.file == opened.file && d.incarnation == opened.incarnation)
-        {
-            return false;
-        }
-        match nav.editor.activate_observed(EditorIntent {
-            scope: nav.scope.clone(),
-            file: opened.file.clone(),
-            incarnation: opened.incarnation,
-            action: EditorAction::Activate,
-        }) {
-            Ok(ticket) => {
-                // The short reservation prevents close/navigation/retirement
-                // between actor admission and acknowledgement. No placement is
-                // published from enqueue success alone.
+        match nav.navigation.activate(opened) {
+            Ok(true) => {
+                // Hold the window reservation through the actor's acknowledgement.
                 self.file_activating.set(true);
-                nav.stage = Stage::Activating {
-                    ticket,
-                    target,
-                    opened,
-                };
+                nav.target = target;
                 true
             }
+            Ok(false) => false,
             Err(error) => {
                 self.file_error(error);
                 false
@@ -366,97 +322,77 @@ impl ViewState {
         let Some(mut nav) = self.file_navigation.borrow_mut().take() else {
             return;
         };
-        match &nav.stage {
-            Stage::Observed => (),
-            Stage::Preparing(ticket) => {
-                let Some(receipt) = ticket.receipt() else {
-                    if self.fresh_file_origin(&nav) {
-                        *self.file_navigation.borrow_mut() = Some(nav);
-                    }
-                    return;
-                };
-                if receipt.scope != nav.scope
-                    || receipt.token != ticket.token
-                    || receipt.requested != ticket.requested
-                {
-                    return;
-                }
-                match receipt.result {
-                    Ok(opened) => {
-                        if self.begin_file_activation(&mut nav, opened, true) {
-                            *self.file_navigation.borrow_mut() = Some(nav);
-                        }
-                    }
-                    Err(error) if self.fresh_file_origin(&nav) => self.file_error(error),
-                    Err(_) => (),
+        match nav.navigation.poll() {
+            FileNavigationPoll::Preparing if self.fresh_file_origin(&nav) => {
+                *self.file_navigation.borrow_mut() = Some(nav);
+            }
+            FileNavigationPoll::Prepared(Ok(opened)) => {
+                if self.begin_file_activation(&mut nav, opened, true) {
+                    *self.file_navigation.borrow_mut() = Some(nav);
                 }
             }
-            Stage::Activating {
-                ticket,
-                target,
-                opened,
-            } => {
-                let Some(result) = ticket.result() else {
-                    *self.file_navigation.borrow_mut() = Some(nav);
-                    return;
-                };
+            FileNavigationPoll::Prepared(Err(error)) if self.fresh_file_origin(&nav) => {
+                self.file_error(error);
+            }
+            FileNavigationPoll::Activating => {
+                *self.file_navigation.borrow_mut() = Some(nav);
+            }
+            FileNavigationPoll::Activated(result) => {
                 self.file_activating.set(false);
                 match result {
-                    Ok(()) if self.fresh_file_origin(&nav) => {
-                        let view = nav.editor.view();
-                        if view.active.as_ref() == Some(&opened.file)
-                            && view.documents.iter().any(|d| {
-                                d.file == opened.file && d.incarnation == opened.incarnation
-                            })
-                        {
-                            let owner = self.for_leaf(target.0);
-                            if let Some(plan) =
-                                owner.plan_pane_navigation(PaneItem::file(opened.file.clone()))
-                            {
-                                if nav.restoring {
-                                    nsh_core::prelude::batch(|| {
-                                        self.placements.set(plan);
-                                        owner.primary_surface.set(false);
-                                    });
-                                } else {
-                                    nsh_core::prelude::batch(|| {
-                                        owner.publish_pane_navigation(plan);
-                                        self.file_opened.update(|seq| *seq += 1);
-                                        if let Some(line) = nav.line {
-                                            self.file_line_jump.set(Some(DocumentLineJump {
-                                                key: DocumentKey {
-                                                    workspace: nav.scope.workspace.clone(),
-                                                    file: opened.file.clone(),
-                                                    incarnation: opened.incarnation,
-                                                },
-                                                editor: nav.editor.clone(),
-                                                scope: nav.scope.clone(),
-                                                line,
-                                            }));
-                                        }
-                                    });
-                                    if let Some(feedback) = nav.link_feedback
-                                        && opened.file.as_path().is_absolute()
-                                    {
-                                        feedback(
-                                            UiText::message(MessageId::FileOutsideWorkspace)
-                                                .with_arg(
-                                                    "path",
-                                                    UiValue::Text(
-                                                        opened.file.as_path().display().to_string(),
-                                                    ),
-                                                ),
-                                            FeedbackLevel::Info,
-                                        );
-                                    }
-                                }
-                            }
-                        }
+                    Ok(opened)
+                        if self.fresh_file_origin(&nav) && nav.navigation.is_active(&opened) =>
+                    {
+                        self.publish_file_activation(nav, opened);
                     }
-                    Ok(()) => (),
+                    Ok(_) => (),
                     Err(error) => self.file_error(error),
                 }
             }
+            FileNavigationPoll::Preparing
+            | FileNavigationPoll::Prepared(Err(_))
+            | FileNavigationPoll::Discarded => (),
+        }
+    }
+
+    fn publish_file_activation(&self, nav: Navigation, opened: OpenedFile) {
+        let owner = self.for_leaf(nav.target.0);
+        let Some(plan) = owner.plan_pane_navigation(PaneItem::file(opened.file.clone())) else {
+            return;
+        };
+        if nav.restoring {
+            nsh_core::prelude::batch(|| {
+                self.placements.set(plan);
+                owner.primary_surface.set(false);
+            });
+            return;
+        }
+        nsh_core::prelude::batch(|| {
+            owner.publish_pane_navigation(plan);
+            self.file_opened.update(|seq| *seq += 1);
+            if let Some(line) = nav.line {
+                self.file_line_jump.set(Some(DocumentLineJump {
+                    key: DocumentKey {
+                        workspace: nav.navigation.scope().workspace.clone(),
+                        file: opened.file.clone(),
+                        incarnation: opened.incarnation,
+                    },
+                    editor: nav.navigation.editor().clone(),
+                    scope: nav.navigation.scope().clone(),
+                    line,
+                }));
+            }
+        });
+        if let Some(feedback) = nav.link_feedback
+            && opened.file.as_path().is_absolute()
+        {
+            feedback(
+                UiText::message(MessageId::FileOutsideWorkspace).with_arg(
+                    "path",
+                    UiValue::Text(opened.file.as_path().display().to_string()),
+                ),
+                FeedbackLevel::Info,
+            );
         }
     }
 }

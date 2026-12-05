@@ -1,25 +1,27 @@
 //! Editor admission for a selected, persisted file tab.
 use octarium_domain::workspace::{WorkspaceFileId, WorkspacePanelPayload};
 
-use super::{EditorView, FilesScope};
+use super::{Editor, FileNavigation};
 
 pub fn saved_tab(file: &WorkspaceFileId) -> WorkspacePanelPayload {
     WorkspacePanelPayload::File(file.clone())
 }
 
-pub fn selected_scope(
-    view: &EditorView,
+pub fn selected_navigation(
+    editor: Editor,
     file: &WorkspaceFileId,
     placed_incarnations: impl IntoIterator<Item = u64>,
-) -> Option<FilesScope> {
-    let already_mounted = placed_incarnations.into_iter().any(|incarnation| {
-        view.documents
-            .iter()
-            .any(|document| &document.file == file && document.incarnation == incarnation)
-    });
-    if already_mounted {
-        None
-    } else {
-        view.scope.clone()
+    navigation_pending: bool,
+) -> Option<FileNavigation> {
+    if navigation_pending {
+        return None;
     }
+    let view = editor.view();
+    if placed_incarnations
+        .into_iter()
+        .any(|incarnation| view.contains_document(file, incarnation))
+    {
+        return None;
+    }
+    Some(FileNavigation::new(editor, view.scope?))
 }

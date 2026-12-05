@@ -10,6 +10,7 @@ use octarium_ui_surface::window::close::CloseKind;
 use crate::{
     nsh::window::{
         ViewState,
+        model::Model,
         pane::{
             item::PaneItem,
             placement::{ResourceIdentity, ResourcePlacementId},
@@ -27,6 +28,7 @@ pub(crate) struct CloseBehavior {
     pub(crate) requirement: fn(&ViewState, &PaneItem) -> CloseKind,
     pub(crate) summary: fn(&ViewState, Option<&[PaneItem]>) -> Option<ClosePromptItem>,
     pub(crate) admit: CloseAdmit,
+    pub(crate) confirms: fn(&ViewState, &Model, &ResourceIdentity) -> bool,
     pub(crate) settle_selection: Option<Settle>,
     pub(crate) settle_host: Option<Settle>,
     pub(crate) order: CloseOrder,
@@ -37,6 +39,7 @@ pub(crate) const SESSION_CLOSE: CloseBehavior = CloseBehavior {
     requirement: session_requirement,
     summary: session_summary,
     admit: session,
+    confirms: confirms_session,
     settle_selection: Some(session_selection),
     settle_host: Some(session_host),
     order: CloseOrder::Process,
@@ -47,6 +50,7 @@ pub(crate) const TERMINAL_CLOSE: CloseBehavior = CloseBehavior {
     requirement: terminal_requirement,
     summary: terminal_summary,
     admit: terminal,
+    confirms: confirms_terminal,
     settle_selection: None,
     settle_host: None,
     order: CloseOrder::Process,
@@ -57,13 +61,14 @@ pub(crate) const FILE_CLOSE: CloseBehavior = CloseBehavior {
     requirement: file_requirement,
     summary: file_summary,
     admit: file,
+    confirms: confirms_file,
     settle_selection: None,
     settle_host: None,
     order: CloseOrder::Decision,
     checkpoint: false,
 };
 
-fn closed_session(resource: &ResourcePlacementId) -> Option<ClosedSession<'_>> {
+fn closed_session(identity: &ResourceIdentity) -> Option<ClosedSession<'_>> {
     let ResourceIdentity::Session {
         key,
         incarnation,
@@ -71,7 +76,7 @@ fn closed_session(resource: &ResourcePlacementId) -> Option<ClosedSession<'_>> {
         authority_request,
         service,
         ..
-    } = &resource.identity
+    } = identity
     else {
         return None;
     };
@@ -84,8 +89,54 @@ fn closed_session(resource: &ResourcePlacementId) -> Option<ClosedSession<'_>> {
     })
 }
 
+fn confirms_session(_: &ViewState, model: &Model, identity: &ResourceIdentity) -> bool {
+    let ResourceIdentity::Session { revision, .. } = identity else {
+        return false;
+    };
+    closed_session(identity).is_some_and(|session| {
+        session.confirms(
+            *revision,
+            model.request,
+            model.service.as_ref(),
+            &model.sessions,
+        )
+    })
+}
+
+fn confirms_file(state: &ViewState, model: &Model, identity: &ResourceIdentity) -> bool {
+    let ResourceIdentity::File { file, incarnation } = identity else {
+        return false;
+    };
+    model
+        .selected
+        .as_ref()
+        .and_then(|workspace| state.file_editor(workspace))
+        .is_some_and(|editor| {
+            octarium_ui_files::editor::confirms_close(&editor, file, *incarnation)
+        })
+}
+
+fn confirms_terminal(state: &ViewState, _: &Model, identity: &ResourceIdentity) -> bool {
+    let ResourceIdentity::Terminal { binding_request } = identity else {
+        return false;
+    };
+    state
+        .connection
+        .as_ref()
+        .and_then(|connection| connection.retained_terminal(*binding_request))
+        .map(|binding| binding.request)
+        .or_else(|| {
+            state.terminal_projection.with_untracked(|projection| {
+                projection
+                    .get(binding_request)
+                    .map(|binding| binding.request)
+            })
+        })
+        == Some(*binding_request)
+}
+
 fn session_selection(leaf: &ViewState, resource: &ResourcePlacementId) {
-    let Some(session) = closed_session(resource) else {
+    let Some(session) = closed_session(&resource.identity) else {
         return;
     };
     let clear = leaf.model.with_untracked(|model| {
@@ -104,7 +155,7 @@ fn session_selection(leaf: &ViewState, resource: &ResourcePlacementId) {
 }
 
 fn session_host(view: &ViewState, resource: &ResourcePlacementId) {
-    let Some(session) = closed_session(resource) else {
+    let Some(session) = closed_session(&resource.identity) else {
         return;
     };
     let retire = view.placements.with_untracked(|placements| {

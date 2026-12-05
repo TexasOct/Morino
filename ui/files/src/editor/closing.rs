@@ -3,14 +3,19 @@
 mod tests;
 use std::sync::{Arc, Mutex};
 
+use octarium_domain::workspace::WorkspaceFileId;
 use octarium_sync::PoisonExt;
 use octarium_ui_surface::window::close::{CloseDecision, CloseHandle, CloseJob, CloseProgress};
 
 use super::{Editor, EditorAction};
 
+pub fn confirms_close(editor: &Editor, file: &WorkspaceFileId, incarnation: u64) -> bool {
+    editor.view().contains_document(file, incarnation)
+}
+
 pub fn register_close(
     editor: Editor,
-    file: octarium_domain::workspace::WorkspaceFileId,
+    file: WorkspaceFileId,
     incarnation: u64,
 ) -> Result<CloseHandle, String> {
     let receipt = editor.close_retained(file, incarnation)?;

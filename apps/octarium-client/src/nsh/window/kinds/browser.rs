@@ -2,12 +2,22 @@
 use std::any::Any;
 
 use nsh_core::prelude::*;
+use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::BrowserTabId;
 use octarium_i18n::message::MessageId;
 use octarium_ui_surface::window::tab::{Tab, TabKind};
 use octarium_ui_theme::style::{self, dimension};
 
 use super::TabCopy;
+use crate::nsh::window::{ViewState, pane::item::PaneItem};
+
+pub(super) fn close_local(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
+    if let Some(id) = item.as_browser() {
+        state.browser_urls.update(|urls| {
+            urls.remove(&(workspace.clone(), id.clone()));
+        });
+    }
+}
 
 pub(in crate::nsh) const KIND: BrowserKind = BrowserKind;
 pub(in crate::nsh) struct BrowserKind;

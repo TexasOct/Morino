@@ -9,6 +9,35 @@ use octarium_domain::{SessionId, workspace::WorkspaceId};
 
 use super::*;
 
+#[test]
+fn losing_the_close_mailbox_settles_the_unsent_receipt() {
+    let backend = BackendId::parse("session-close").unwrap();
+    let workspace = WorkspaceKey {
+        backend: backend.clone(),
+        workspace: WorkspaceId::parse("workspace").unwrap(),
+    };
+    let (intent, handle) = CloseIntent::capture(
+        workspace.clone(),
+        SessionKey {
+            workspace,
+            session: SessionId::new("session"),
+        },
+        Some(8),
+        Some(9),
+        7,
+        Some(ServiceId { backend, epoch: 1 }),
+    )
+    .unwrap();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    assert!(tx.try_send(intent).is_ok());
+    assert!(matches!(handle.poll(), CloseProgress::Pending));
+    drop(rx);
+    assert!(
+        matches!(handle.poll(), CloseProgress::Failed { unknown: false, error }
+        if error == "The connection closed before the close command was sent")
+    );
+}
+
 pub(crate) struct Transport {
     service: ServiceId,
     queue: RequestQueue<Command, CommandResult>,

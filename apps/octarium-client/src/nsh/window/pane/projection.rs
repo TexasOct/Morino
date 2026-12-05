@@ -493,11 +493,7 @@ impl Pane {
                     });
                 }
             });
-            if let Some(id) = item.as_browser() {
-                self.state.browser_urls.update(|urls| {
-                    urls.remove(&(workspace.clone(), id.clone()));
-                });
-            }
+            kinds::settle_local_close(&self.state, item, &workspace);
             let empty = self.state.placements.with_untracked(|placements| {
                 placements
                     .destinations
@@ -672,60 +668,10 @@ impl Pane {
             m.request == capture.request
                 && m.selected == capture.workspace
                 && m.service == capture.service
-                && capture
-                    .resources
-                    .iter()
-                    .all(|(_, identity)| match identity {
-                        ResourceIdentity::Session {
-                            authority_request,
-                            key,
-                            incarnation,
-                            generation,
-                            revision,
-                            service,
-                        } => {
-                            *authority_request == m.request
-                                && service == &m.service
-                                && m.sessions.iter().any(|r| {
-                                    &r.key == key
-                                        && &r.incarnation == incarnation
-                                        && &r.generation == generation
-                                        && &r.revision == revision
-                                })
-                        }
-                        ResourceIdentity::File { file, incarnation } => self
-                            .state
-                            .model
-                            .with_untracked(|_| {
-                                capture
-                                    .workspace
-                                    .as_ref()
-                                    .and_then(|w| self.state.file_editor(w))
-                            })
-                            .is_some_and(|e| {
-                                e.view()
-                                    .documents
-                                    .iter()
-                                    .any(|d| &d.file == file && &d.incarnation == incarnation)
-                            }),
-                        ResourceIdentity::Terminal { binding_request } => {
-                            self.state
-                                .connection
-                                .as_ref()
-                                .and_then(|c| c.retained_terminal(*binding_request))
-                                .map(|b| b.request)
-                                .or_else(|| {
-                                    self.state.terminal_projection.with_untracked(|p| {
-                                        p.get(binding_request).map(|p| p.request)
-                                    })
-                                })
-                                .as_ref()
-                                == Some(binding_request)
-                        }
-                        // A dock-local window owns nothing a backend could
-                        // confirm.
-                        ResourceIdentity::Dock { .. } => false,
-                    })
+                && capture.resources.iter().all(|(_, identity)| {
+                    kinds::closer(identity.kind())
+                        .is_some_and(|closer| (closer.confirms)(&self.state, m, identity))
+                })
         }) || !self
             .state
             .topology
@@ -876,17 +822,15 @@ impl Pane {
             && let Some(workspace) = capture.workspace.as_ref()
         {
             let key = (workspace.clone(), capture.leaf);
-            let ids = self.state.placements.with_untracked(|p| {
+            let items = self.state.placements.with_untracked(|p| {
                 p.destinations
                     .get(&key)
-                    .into_iter()
-                    .flat_map(|tabs| &tabs.items)
-                    .filter_map(|item| item.as_browser().cloned())
-                    .collect::<Vec<_>>()
+                    .map(|tabs| tabs.items.clone())
+                    .unwrap_or_default()
             });
-            self.state.browser_urls.update(|urls| {
-                for id in ids {
-                    urls.remove(&(workspace.clone(), id));
+            batch(|| {
+                for item in &items {
+                    kinds::settle_local_close(&self.state, item, workspace);
                 }
             });
             self.state.placements.update(|p| {

@@ -8,7 +8,6 @@ impl Worker {
     pub(super) fn refuse_queued_panes(&mut self) {
         while let Ok(intent) = self.pane_intents.try_recv() {
             match intent {
-                PaneIntent::CloseSession(queued) => queued.refuse(),
                 PaneIntent::Registry(queued) => queued.refuse(),
                 PaneIntent::Daemons(
                     daemons::Command::Connect { result, .. }
@@ -24,7 +23,7 @@ impl Worker {
                         "The worker stopped before processing the host profiles".into(),
                     ));
                 }
-                // Dropping a queued rename completes its unsent ticket.
+                // Feature-owned queued intents settle their unsent receipts on drop.
                 _ => {}
             }
         }

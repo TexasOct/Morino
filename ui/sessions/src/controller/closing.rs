@@ -24,6 +24,23 @@ pub struct ClosedSession<'a> {
 }
 
 impl ClosedSession<'_> {
+    pub fn confirms(
+        &self,
+        revision: u64,
+        request: u64,
+        service: Option<&ServiceId>,
+        rows: &[SessionRow],
+    ) -> bool {
+        self.request == request
+            && self.service == service
+            && rows.iter().any(|row| {
+                &row.key == self.key
+                    && row.incarnation == self.incarnation
+                    && row.generation == self.generation
+                    && row.revision == revision
+            })
+    }
+
     pub fn clears_selection(
         &self,
         workspace: Option<&WorkspaceKey>,
@@ -61,12 +78,16 @@ pub type SessionCloseResult = Arc<Mutex<Option<Result<(), (String, bool)>>>>;
 
 /// Captured tab authority, queued by the window and consumed by the session owner.
 pub struct CloseIntent {
+    target: Option<CloseTarget>,
+    result: SessionCloseResult,
+}
+
+struct CloseTarget {
     workspace: WorkspaceKey,
     key: SessionKey,
     incarnation: u64,
     generation: Option<u64>,
     authority: (u64, ServiceId),
-    result: SessionCloseResult,
 }
 
 impl CloseIntent {
@@ -84,35 +105,42 @@ impl CloseIntent {
         let handle = close_handle(result.clone());
         Ok((
             Self {
-                workspace,
-                key,
-                incarnation,
-                generation,
-                authority: (authority_request, service),
+                target: Some(CloseTarget {
+                    workspace,
+                    key,
+                    incarnation,
+                    generation,
+                    authority: (authority_request, service),
+                }),
                 result,
             },
             handle,
         ))
     }
 
-    pub fn dispatch(self, closes: &mut Closes) {
+    pub fn dispatch(mut self, closes: &mut Closes) {
+        let target = self.target.take().expect("captured close target");
         if let Err(error) = closes.begin_close_session(
-            self.workspace,
-            self.key,
-            self.incarnation,
-            self.generation,
-            self.authority,
+            target.workspace,
+            target.key,
+            target.incarnation,
+            target.generation,
+            target.authority,
             self.result.clone(),
         ) {
             *self.result.lock_or_recover() = Some(Err((error, false)));
         }
     }
+}
 
-    pub fn refuse(self) {
-        *self.result.lock_or_recover() = Some(Err((
-            "The connection closed before the close command was sent".into(),
-            false,
-        )));
+impl Drop for CloseIntent {
+    fn drop(&mut self) {
+        if self.target.is_some() {
+            *self.result.lock_or_recover() = Some(Err((
+                "The connection closed before the close command was sent".into(),
+                false,
+            )));
+        }
     }
 }
 

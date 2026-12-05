@@ -32,6 +32,7 @@ type Select = fn(&ViewState, &PaneItem);
 type Primary = fn(&ViewState, Option<&WorkspaceKey>) -> Option<PaneItem>;
 type Logical = fn(&ViewState, &PaneItem) -> bool;
 type RestoreHost = fn(&ViewState, &PaneItem, &WorkspaceKey);
+type LocalClose = fn(&ViewState, &PaneItem, &WorkspaceKey);
 type Prepare = fn(&ViewState, &Capture, LeafId, Option<Edge>, Option<usize>) -> Preparation;
 type Poll = fn(&ViewState, &dyn Any, &Capture) -> PollResult;
 
@@ -48,6 +49,7 @@ struct TabBehavior {
     restore_selection: Option<Logical>,
     restore_host: Option<RestoreHost>,
     pre_close: Option<Logical>,
+    local_close: Option<LocalClose>,
     drag: Option<DragBehavior>,
     close: Option<CloseBehavior>,
 }
@@ -62,6 +64,7 @@ impl TabBehavior {
             restore_selection: None,
             restore_host: None,
             pre_close: None,
+            local_close: None,
             drag: None,
             close: None,
         }
@@ -95,7 +98,10 @@ const BUILT_INS: &[TabBehavior] = &[
         close: Some(FILE_CLOSE),
         ..TabBehavior::new(&octarium_ui_files::view::files::KIND, persistence::FILE)
     },
-    TabBehavior::new(&BROWSER_KIND, persistence::BROWSER),
+    TabBehavior {
+        local_close: Some(browser::close_local),
+        ..TabBehavior::new(&BROWSER_KIND, persistence::BROWSER)
+    },
     TabBehavior::new(&octarium_ui_git::view::git::tab::KIND, persistence::GIT),
 ];
 
@@ -223,6 +229,12 @@ pub(crate) fn poll(state: &ViewState, activation: &Activation) -> PollResult {
 
 pub(crate) fn closer(kind: &str) -> Option<&'static CloseBehavior> {
     behavior(kind)?.close.as_ref()
+}
+
+pub(crate) fn settle_local_close(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
+    if let Some(close) = behavior(item.kind()).and_then(|entry| entry.local_close) {
+        close(state, item, workspace);
+    }
 }
 
 pub(crate) fn close_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {

@@ -70,7 +70,7 @@ pub(crate) fn register_directory_lane(
     octarium_ui_files::directory_stream::DirectoryLane::new(
         workspace.requests().clone(),
         workspace.key().clone(),
-        octarium_client_ipc::files::tree::supports_directory_patches(&workspace.bootstrap()),
+        workspace.supports_directory_patches(),
     )
 }
 
@@ -243,36 +243,13 @@ impl Worker {
     }
 
     pub(super) fn submit_files_intent(&mut self, intent: FilesIntent) {
-        if self.model.files.scope.as_ref() != Some(&intent.scope)
-            || self.request.load(Ordering::Acquire) != intent.scope.request
-        {
-            return;
-        }
-        // Only a new interaction in this exact scope clears its refusal.
-        let scope = intent.scope.clone();
-        self.files_admission_error = None;
-        self.model.files.error = None;
-        let result = (|| {
-            let files = self
-                .files
-                .as_ref()
-                .ok_or_else(|| "Files observation unavailable".to_owned())?;
-            if let octarium_ui_files::browser::FilesAction::SetPreferences(change) = intent.action {
-                // Presentation changes have no filesystem authority. Still
-                // require the exact currently captured directory root.
-                if intent.key
-                    != octarium_ui_files::TreeProjectionKey::Node(
-                        octarium_ui_files::FilesTreePath::Root,
-                    )
-                    || self
-                        .model
-                        .files
-                        .tree
-                        .as_ref()
-                        .is_none_or(|root| root.key != intent.key)
-                {
-                    return Err("File-tree preferences require the current root".into());
-                }
+        (self.files_registration.on_action)(octarium_ui_files::browser::workspace::TreeAction {
+            browser: self.files.as_ref(),
+            view: &mut self.model.files,
+            admission_error: &mut self.files_admission_error,
+            intent,
+            request: self.request.load(Ordering::Acquire),
+            update_preferences: &mut |edit| {
                 let local = self
                     .local_preferences
                     .lock()
@@ -282,20 +259,10 @@ impl Worker {
                 let mut preferences = local
                     .file_tree()
                     .ok_or("File-tree preferences are not hydrated")?;
-                change.apply(&mut preferences);
-                // Refused persistence admission must not change the tree.
-                // Once admitted, publish the same absolute value through
-                // the actor's coalescing slot (never its bounded IO queue).
-                // This is still not a durability receipt.
+                edit(&mut preferences);
                 local.save_file_tree(preferences)?;
-                files.set_preferences(&scope, preferences)
-            } else {
-                files.submit(intent)
-            }
-        })();
-        if let Err(error) = result {
-            self.model.files.error = Some(error.clone());
-            self.files_admission_error = Some((scope, error));
-        }
+                Ok(preferences)
+            },
+        });
     }
 }

@@ -181,6 +181,20 @@ impl RemoteWorkspace {
         &self.client.requests
     }
 
+    pub(crate) fn supports_directory_patches(&self) -> bool {
+        octarium_client_ipc::files::tree::supports_directory_patches(&self.bootstrap())
+    }
+
+    pub(crate) fn register_file_creation(
+        &self,
+    ) -> octarium_client_ipc::file_create::FileCreateTarget {
+        octarium_client_ipc::file_create::FileCreateTarget::new(
+            self.requests().clone(),
+            self.key.clone(),
+            &self.bootstrap(),
+        )
+    }
+
     #[cfg(all(test, unix))]
     pub(crate) async fn subscribe_files(&self) -> Result<RemoteSubscription, RemoteError> {
         self.client.subscribe_files_async(&self.key).await

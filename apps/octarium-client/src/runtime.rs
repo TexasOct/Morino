@@ -361,6 +361,7 @@ struct Worker {
     locale_applied: SupportedLocale,
     local_preferences: Arc<Mutex<Option<octarium_ui_settings::preferences::LocalStateHandle>>>,
     files: Option<FileBrowser>,
+    files_registration: octarium_ui_files::browser::workspace::Registration,
     git: GitReader,
     git_status_cache: OverviewCache,
     files_tree_cache: files::ReadCache<octarium_ui_files::TreeProjectionItem>,

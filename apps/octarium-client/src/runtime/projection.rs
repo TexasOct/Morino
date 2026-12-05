@@ -413,31 +413,28 @@ impl Worker {
                 Err(error) => self.model.files.error = Some(error),
             }
         }
-        let view = self
-            .files
-            .as_ref()
-            .and_then(|files| files.take())
-            .unwrap_or_else(|| self.model.files.clone())
-            .publish(
-                &previous,
-                octarium_ui_files::browser::workspace::Presentation {
-                    observation: self.observation.as_ref().map(|observation| {
-                        (
-                            observation.workspace.key(),
-                            observation.workspace.workspace_root(),
-                        )
-                    }),
-                    request: self.request.load(Ordering::Acquire),
-                    supports_directory_create: self.observation.as_ref().is_some_and(
-                        |observation| {
-                            super::files::create::register_create_target(&observation.workspace)
-                                .supports_directory_create()
-                        },
-                    ),
-                    preferences_error: local.as_ref().and_then(|local| local.error()),
-                    admission_error: self.files_admission_error.as_ref(),
-                },
-            );
+        let view = (self.files_registration.project)(
+            self.files.as_ref(),
+            &self.model.files,
+            &previous,
+            octarium_ui_files::browser::workspace::Presentation {
+                observation: self.observation.as_ref().map(|observation| {
+                    (
+                        observation.workspace.key(),
+                        observation.workspace.workspace_root(),
+                    )
+                }),
+                request: self.request.load(Ordering::Acquire),
+                supports_directory_create: self.observation.as_ref().is_some_and(|observation| {
+                    observation
+                        .workspace
+                        .register_file_creation()
+                        .supports_directory_create()
+                }),
+                preferences_error: local.as_ref().and_then(|local| local.error()),
+                admission_error: self.files_admission_error.as_ref(),
+            },
+        );
         let changed = previous != view;
         self.model.files = view;
         changed

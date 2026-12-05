@@ -120,6 +120,7 @@ pub(in crate::runtime) fn worker() -> Worker {
         local_preferences: Arc::default(),
         presentation: Arc::default(),
         files: None,
+        files_registration: octarium_ui_files::browser::workspace::register(),
         git: GitReader::start().unwrap(),
         git_status_cache: Default::default(),
         files_tree_cache: Default::default(),

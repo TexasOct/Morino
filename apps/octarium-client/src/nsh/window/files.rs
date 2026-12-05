@@ -7,7 +7,9 @@ use octarium_domain::workspace::WorkspaceFileId;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_files::{
     browser::FilesScope,
-    editor::{Editor, FileNavigation, FileNavigationPoll, NavigationOrigin, OpenedFile},
+    editor::{
+        Editor, FileNavigation, NavigationOrigin, OpenedFile, WindowNavigationEffect, WindowTick,
+    },
     view::{
         editor::{DocumentKey, DocumentLineJump},
         files::Open,
@@ -175,24 +177,22 @@ impl ViewState {
         // This was a valid file action. Errors never fall through to the clipboard.
         true
     }
-    fn fresh_file_origin(&self, nav: &Navigation) -> bool {
+    fn fresh_file_origin(&self, origin: &NavigationOrigin, navigation: &FileNavigation) -> bool {
         !self.navigation_blocked()
-            && self.model.with_untracked(|m| {
-                nav.navigation
-                    .matches_workspace(m.request, m.selected.as_ref())
-            })
-            && self.topology.with_untracked(|t| {
-                nav.origin
-                    .accepts_leaf(t.contains(nav.origin.leaf), t.active())
-            })
+            && self
+                .model
+                .with_untracked(|m| navigation.matches_workspace(m.request, m.selected.as_ref()))
+            && self
+                .topology
+                .with_untracked(|t| origin.accepts_leaf(t.contains(origin.leaf), t.active()))
             && {
-                let leaf = self.for_leaf(nav.origin.leaf.0);
-                nav.origin.accepts_selection(
+                let leaf = self.for_leaf(origin.leaf.0);
+                origin.accepts_selection(
                     leaf.leaf_close_locked(),
                     leaf.selection_revision.get_untracked(),
                 )
             }
-            && nav.navigation.is_current()
+            && navigation.is_current()
     }
     fn file_error(&self, error: String) {
         self.model.update(|m| m.error = Some(error));
@@ -288,7 +288,7 @@ impl ViewState {
         opened: OpenedFile,
         focus_owner: bool,
     ) -> bool {
-        if !self.fresh_file_origin(nav) {
+        if !self.fresh_file_origin(&nav.origin, &nav.navigation) {
             return false;
         }
         let target = nav.origin.destination(focus_owner, || {
@@ -322,36 +322,25 @@ impl ViewState {
         let Some(mut nav) = self.file_navigation.borrow_mut().take() else {
             return;
         };
-        match nav.navigation.poll() {
-            FileNavigationPoll::Preparing if self.fresh_file_origin(&nav) => {
+        let effect = (self.file_navigation_registration.poll)(
+            &mut nav.navigation,
+            WindowTick {
+                origin_is_current: &|navigation| self.fresh_file_origin(&nav.origin, navigation),
+                release_activation: &|| self.file_activating.set(false),
+            },
+        );
+        match effect {
+            WindowNavigationEffect::Wait => {
                 *self.file_navigation.borrow_mut() = Some(nav);
             }
-            FileNavigationPoll::Prepared(Ok(opened)) => {
+            WindowNavigationEffect::Activate(opened) => {
                 if self.begin_file_activation(&mut nav, opened, true) {
                     *self.file_navigation.borrow_mut() = Some(nav);
                 }
             }
-            FileNavigationPoll::Prepared(Err(error)) if self.fresh_file_origin(&nav) => {
-                self.file_error(error);
-            }
-            FileNavigationPoll::Activating => {
-                *self.file_navigation.borrow_mut() = Some(nav);
-            }
-            FileNavigationPoll::Activated(result) => {
-                self.file_activating.set(false);
-                match result {
-                    Ok(opened)
-                        if self.fresh_file_origin(&nav) && nav.navigation.is_active(&opened) =>
-                    {
-                        self.publish_file_activation(nav, opened);
-                    }
-                    Ok(_) => (),
-                    Err(error) => self.file_error(error),
-                }
-            }
-            FileNavigationPoll::Preparing
-            | FileNavigationPoll::Prepared(Err(_))
-            | FileNavigationPoll::Discarded => (),
+            WindowNavigationEffect::Publish(opened) => self.publish_file_activation(nav, opened),
+            WindowNavigationEffect::Report(error) => self.file_error(error),
+            WindowNavigationEffect::Discard => {}
         }
     }
 

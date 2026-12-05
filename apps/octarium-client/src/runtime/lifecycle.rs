@@ -174,6 +174,7 @@ impl Connection {
                 local_preferences: worker_preferences,
                 presentation: worker_presentation,
                 files: None,
+                files_registration: octarium_ui_files::browser::workspace::register(),
                 git,
                 git_status_cache: Default::default(),
                 files_tree_cache: Default::default(),

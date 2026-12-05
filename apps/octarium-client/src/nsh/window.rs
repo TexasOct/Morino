@@ -107,6 +107,7 @@ pub(crate) struct ViewState {
     /// Short actor activation reservation; distinct from composition and close.
     file_activating: Signal<bool>,
     file_navigation: Rc<std::cell::RefCell<Option<files::Navigation>>>,
+    file_navigation_registration: octarium_ui_files::editor::WindowNavigationRegistration,
     pub(crate) file_line_jump: Signal<Option<octarium_ui_files::view::editor::DocumentLineJump>>,
     drag_activation: Rc<std::cell::RefCell<Option<drag::Activation>>>,
     pub(crate) dock_drag: drag::Coordinator,

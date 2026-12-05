@@ -14,6 +14,7 @@ use std::{
 };
 
 mod replica;
+pub mod workspace;
 use octarium_api::WorkspaceKey;
 use octarium_domain::settings::file_tree::{FileTreePreferenceChange, FileTreePreferences};
 use octarium_sync::PoisonExt;
@@ -389,4 +390,3 @@ fn apply_intent(
 
 #[cfg(test)]
 mod tests;
-pub mod workspace;

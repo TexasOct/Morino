@@ -50,6 +50,53 @@ pub enum FileNavigationPoll {
     Discarded,
 }
 
+pub enum WindowNavigationEffect {
+    Wait,
+    Activate(OpenedFile),
+    Publish(OpenedFile),
+    Report(String),
+    Discard,
+}
+
+pub struct WindowTick<'a> {
+    pub origin_is_current: &'a dyn Fn(&FileNavigation) -> bool,
+    pub release_activation: &'a dyn Fn(),
+}
+
+#[derive(Clone, Copy)]
+pub struct WindowNavigationRegistration {
+    pub poll: fn(&mut FileNavigation, WindowTick<'_>) -> WindowNavigationEffect,
+}
+
+pub fn register_window_navigation() -> WindowNavigationRegistration {
+    WindowNavigationRegistration { poll: poll_window }
+}
+
+fn poll_window(navigation: &mut FileNavigation, host: WindowTick<'_>) -> WindowNavigationEffect {
+    use FileNavigationPoll as Poll;
+    use WindowNavigationEffect as Effect;
+
+    match navigation.poll() {
+        Poll::Preparing if (host.origin_is_current)(navigation) => Effect::Wait,
+        Poll::Prepared(Ok(opened)) => Effect::Activate(opened),
+        Poll::Prepared(Err(error)) if (host.origin_is_current)(navigation) => Effect::Report(error),
+        Poll::Activating => Effect::Wait,
+        Poll::Activated(result) => {
+            (host.release_activation)();
+            match result {
+                Ok(opened)
+                    if (host.origin_is_current)(navigation) && navigation.is_active(&opened) =>
+                {
+                    Effect::Publish(opened)
+                }
+                Ok(_) => Effect::Discard,
+                Err(error) => Effect::Report(error),
+            }
+        }
+        Poll::Preparing | Poll::Prepared(Err(_)) | Poll::Discarded => Effect::Discard,
+    }
+}
+
 impl FileNavigation {
     pub fn new(editor: Editor, scope: FilesScope) -> Self {
         Self {

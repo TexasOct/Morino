@@ -196,18 +196,8 @@ fn refused(detail: &str) -> BackendError {
     BackendError::new(ErrorCode::StaleRevision, detail)
 }
 
-pub(in crate::runtime) fn register_create_target(
-    workspace: &RemoteWorkspace,
-) -> octarium_client_ipc::file_create::FileCreateTarget {
-    octarium_client_ipc::file_create::FileCreateTarget::new(
-        workspace.requests().clone(),
-        workspace.key().clone(),
-        &workspace.bootstrap(),
-    )
-}
-
 fn acquired_directory(workspace: Arc<RemoteWorkspace>) -> AcquiredDirectory {
-    AcquiredDirectory::new(register_create_target(&workspace), workspace)
+    AcquiredDirectory::new(workspace.register_file_creation(), workspace)
 }
 
 pub(in crate::runtime) struct PreparationQueued(Capture, QueuedPreparation);

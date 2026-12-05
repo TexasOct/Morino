@@ -63,8 +63,76 @@ pub struct Presentation<'a> {
     pub admission_error: Option<&'a (FilesScope, String)>,
 }
 
+pub type EditPreferences<'a> = dyn FnMut(&mut FileTreePreferences) + 'a;
+pub type UpdatePreferences<'a> =
+    dyn FnMut(&mut EditPreferences<'_>) -> Result<FileTreePreferences, String> + 'a;
+
+pub struct TreeAction<'a> {
+    pub browser: Option<&'a FileBrowser>,
+    pub view: &'a mut FilesView,
+    pub admission_error: &'a mut Option<(FilesScope, String)>,
+    pub intent: FilesIntent,
+    pub request: u64,
+    pub update_preferences: &'a mut UpdatePreferences<'a>,
+}
+
+pub struct Registration {
+    pub on_action: fn(TreeAction<'_>),
+    pub project: fn(Option<&FileBrowser>, &FilesView, &FilesView, Presentation<'_>) -> FilesView,
+}
+
+pub fn register() -> Registration {
+    Registration {
+        on_action: dispatch,
+        project: |browser, current, previous, host| {
+            browser
+                .and_then(FileBrowser::take)
+                .unwrap_or_else(|| current.clone())
+                .publish(previous, host)
+        },
+    }
+}
+
+/// Route a mounted tree action on the original observation. The host supplies
+/// access to its preference writer and transports the resulting projection.
+fn dispatch(action: TreeAction<'_>) {
+    let TreeAction {
+        browser,
+        view,
+        admission_error,
+        intent,
+        request,
+        update_preferences,
+    } = action;
+    if view.scope.as_ref() != Some(&intent.scope) || request != intent.scope.request {
+        return;
+    }
+    let scope = intent.scope.clone();
+    *admission_error = None;
+    view.error = None;
+    let result = (|| {
+        let browser = browser.ok_or("Files observation unavailable")?;
+        match intent.action {
+            FilesAction::SetPreferences(change) => {
+                if intent.key != TreeProjectionKey::Node(FilesTreePath::Root)
+                    || view.tree.as_ref().is_none_or(|root| root.key != intent.key)
+                {
+                    return Err("File-tree preferences require the current root".into());
+                }
+                let preferences = update_preferences(&mut |preferences| change.apply(preferences))?;
+                browser.set_preferences(&scope, preferences)
+            }
+            _ => browser.submit(intent),
+        }
+    })();
+    if let Err(error) = result {
+        view.error = Some(error.clone());
+        *admission_error = Some((scope, error));
+    }
+}
+
 impl FilesView {
-    pub fn publish(mut self, previous: &Self, host: Presentation<'_>) -> Self {
+    fn publish(mut self, previous: &Self, host: Presentation<'_>) -> Self {
         self.cached_tree = if self.error.is_none()
             && self.scope == previous.scope
             && (self.tree.is_none() || self.loading.as_ref() == Some(&FilesTreePath::Root))

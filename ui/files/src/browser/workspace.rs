@@ -1,6 +1,10 @@
 //! Bind an observed workspace to the foreground or prewarm browser.
-use std::path::{Path, PathBuf};
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+};
 
+use octarium_api::ServiceId;
 use octarium_client_store::ClientStore;
 
 use super::*;
@@ -28,7 +32,7 @@ impl FileBrowser {
         )
     }
 
-    pub fn register_prewarm(
+    fn subscribe_prewarm(
         workspace: WorkspaceKey,
         root: &Path,
         directory: DirectoryLane,
@@ -51,6 +55,94 @@ impl FileBrowser {
             },
             published,
         )
+    }
+}
+
+#[derive(PartialEq, Eq)]
+pub struct TreeCacheKey {
+    pub service: ServiceId,
+    pub workspace: WorkspaceKey,
+    pub root: PathBuf,
+}
+
+#[derive(Default)]
+pub struct TreeCache(VecDeque<(TreeCacheKey, Arc<TreeProjectionItem>)>);
+
+impl TreeCache {
+    pub fn restore(&self, key: &TreeCacheKey) -> Option<Arc<TreeProjectionItem>> {
+        self.0
+            .iter()
+            .find(|(saved, _)| saved == key)
+            .map(|(_, tree)| tree.clone())
+    }
+
+    pub fn withdraw(&mut self, key: TreeCacheKey, view: &mut FilesView) {
+        if view
+            .scope
+            .as_ref()
+            .is_some_and(|scope| scope.workspace == key.workspace)
+            && view.loading.as_ref() != Some(&FilesTreePath::Root)
+            && view.error.is_none()
+            && let Some(tree) = view.tree.take()
+        {
+            self.remember(key, tree);
+        }
+    }
+
+    fn remember(&mut self, key: TreeCacheKey, tree: TreeProjectionItem) {
+        const MAX_WORKSPACES: usize = 16;
+        self.0.retain(|(saved, _)| saved != &key);
+        self.0.push_back((key, Arc::new(tree)));
+        if self.0.len() > MAX_WORKSPACES {
+            self.0.pop_front();
+        }
+    }
+}
+
+pub struct Prewarm(Option<(TreeCacheKey, FileBrowser)>);
+
+impl Prewarm {
+    pub fn register(
+        key: TreeCacheKey,
+        directory: DirectoryLane,
+        preferences: FileTreePreferences,
+        wake: impl Fn() + Send + 'static,
+    ) -> Option<Self> {
+        let browser = FileBrowser::subscribe_prewarm(
+            key.workspace.clone(),
+            &key.root,
+            directory,
+            preferences,
+            wake,
+        )
+        .ok()?;
+        Some(Self(Some((key, browser))))
+    }
+
+    pub fn cancel(&mut self) {
+        self.0 = None;
+    }
+
+    pub fn is_settled(&self) -> bool {
+        self.0.is_none()
+    }
+
+    pub fn poll(&mut self, cache: &mut TreeCache) {
+        let Some((key, browser)) = self.0.take() else {
+            return;
+        };
+        if let Some(view) = browser.take() {
+            if view.error.is_some() {
+                return;
+            }
+            if view.loading.is_none()
+                && let Some(tree) = view.tree
+            {
+                cache.remember(key, tree);
+                return;
+            }
+        }
+        self.0 = Some((key, browser));
     }
 }
 

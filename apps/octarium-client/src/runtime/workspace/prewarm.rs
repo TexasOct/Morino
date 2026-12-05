@@ -1,5 +1,6 @@
 use super::super::*;
 use octarium_sync::PoisonExt;
+use octarium_ui_files::browser::workspace::Prewarm as FilesPrewarm;
 use octarium_ui_sessions::controller::details::PrewarmDetails;
 
 use octarium_client_workspace::prewarm::Completion;
@@ -11,16 +12,20 @@ pub(in crate::runtime) struct Ready {
 }
 
 struct Resources {
-    files: Option<FileBrowser>,
+    files: Option<FilesPrewarm>,
     git: octarium_ui_git::overview::Prewarm,
     deadline: Instant,
 }
 
 impl Ready {
     fn settled(&self) -> bool {
-        self.resources
-            .as_ref()
-            .is_some_and(|resources| resources.files.is_none() && resources.git.is_settled())
+        self.resources.as_ref().is_some_and(|resources| {
+            resources
+                .files
+                .as_ref()
+                .is_none_or(FilesPrewarm::is_settled)
+                && resources.git.is_settled()
+        })
     }
 }
 
@@ -30,19 +35,16 @@ impl Resources {
         preferences: Option<octarium_domain::settings::file_tree::FileTreePreferences>,
         waker: &std::task::Waker,
     ) -> Self {
-        let root = observation.workspace.workspace_root();
         let wake = waker.clone();
         let files = preferences.and_then(|preferences| {
             let directory_lane =
                 crate::runtime::files::register_directory_lane(&observation.workspace);
-            FileBrowser::register_prewarm(
-                observation.workspace.key().clone(),
-                root,
+            FilesPrewarm::register(
+                files::tree_cache_key(observation),
                 directory_lane,
                 preferences,
                 move || wake.wake_by_ref(),
             )
-            .ok()
         });
         Self {
             files,
@@ -121,23 +123,14 @@ impl Worker {
                     return Some(ready.settled());
                 };
                 if Instant::now() >= resources.deadline {
-                    resources.files = None;
+                    if let Some(files) = &mut resources.files {
+                        files.cancel()
+                    }
                     resources.git.cancel();
                     return Some(ready.settled());
                 }
-                if let Some(view) = resources.files.as_ref().and_then(FileBrowser::take) {
-                    if let Some(tree) = view
-                        .tree
-                        .filter(|_| view.error.is_none() && view.loading.is_none())
-                    {
-                        self.files_tree_cache.replace(
-                            files::ReadKey::from_observation(&ready.observation),
-                            Some(Arc::new(tree)),
-                        );
-                        resources.files = None;
-                    } else if view.error.is_some() {
-                        resources.files = None;
-                    }
+                if let Some(files) = &mut resources.files {
+                    files.poll(&mut self.files_tree_cache);
                 }
                 resources
                     .git

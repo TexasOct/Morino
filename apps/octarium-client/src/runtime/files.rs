@@ -5,50 +5,13 @@ pub(crate) mod wake;
 
 use super::*;
 
-#[derive(PartialEq, Eq)]
-pub(super) struct ReadKey {
-    service: ServiceId,
-    pub(super) workspace: WorkspaceKey,
-    pub(super) root: std::path::PathBuf,
-}
-
-impl ReadKey {
-    pub(super) fn from_observation(observation: &Observation) -> Self {
-        Self {
-            service: observation.service.clone(),
-            workspace: observation.workspace.key().clone(),
-            root: observation.workspace.workspace_root().to_path_buf(),
-        }
-    }
-}
-
-/// In-memory display data for recently visited workspaces. Current operations
-/// always use the newly admitted tree or overview.
-pub(super) struct ReadCache<T>(std::collections::VecDeque<(ReadKey, Arc<T>)>);
-
-impl<T> Default for ReadCache<T> {
-    fn default() -> Self {
-        Self(Default::default())
-    }
-}
-
-impl<T> ReadCache<T> {
-    pub(super) fn restore(&self, key: &ReadKey) -> Option<Arc<T>> {
-        self.0
-            .iter()
-            .find(|(saved, _)| saved == key)
-            .map(|(_, value)| value.clone())
-    }
-
-    pub(super) fn replace(&mut self, key: ReadKey, value: Option<Arc<T>>) {
-        const MAX_WORKSPACES: usize = 16;
-        self.0.retain(|(saved, _)| saved != &key);
-        if let Some(value) = value {
-            self.0.push_back((key, value));
-            if self.0.len() > MAX_WORKSPACES {
-                self.0.pop_front();
-            }
-        }
+pub(super) fn tree_cache_key(
+    observation: &Observation,
+) -> octarium_ui_files::browser::workspace::TreeCacheKey {
+    octarium_ui_files::browser::workspace::TreeCacheKey {
+        service: observation.service.clone(),
+        workspace: observation.workspace.key().clone(),
+        root: observation.workspace.workspace_root().to_path_buf(),
     }
 }
 
@@ -192,19 +155,9 @@ impl Worker {
         {
             editor.detach();
         }
-        if let Some(observation) = &self.observation
-            && self
-                .model
-                .files
-                .scope
-                .as_ref()
-                .is_some_and(|scope| &scope.workspace == observation.workspace.key())
-            && self.model.files.loading.as_ref() != Some(&octarium_ui_files::FilesTreePath::Root)
-            && self.model.files.error.is_none()
-            && let Some(tree) = self.model.files.tree.take()
-        {
+        if let Some(observation) = &self.observation {
             self.files_tree_cache
-                .replace(ReadKey::from_observation(observation), Some(Arc::new(tree)));
+                .withdraw(tree_cache_key(observation), &mut self.model.files);
         }
         self.files = None;
         self.files_admission_error = None;

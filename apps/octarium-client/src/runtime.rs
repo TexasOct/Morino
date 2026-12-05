@@ -365,7 +365,7 @@ struct Worker {
     files_registration: octarium_ui_files::browser::workspace::Registration,
     git: GitReader,
     git_status_cache: OverviewCache,
-    files_tree_cache: files::ReadCache<octarium_ui_files::TreeProjectionItem>,
+    files_tree_cache: octarium_ui_files::browser::workspace::TreeCache,
     files_incarnation: u64,
     files_admission_error: Option<(FilesScope, String)>,
     /// Rows whose controller views the last projection actually rebuilt.

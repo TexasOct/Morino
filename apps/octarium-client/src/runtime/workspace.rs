@@ -972,7 +972,7 @@ impl Worker {
         );
         self.model.files.cached_tree = self
             .files_tree_cache
-            .restore(&files::ReadKey::from_observation(observation));
+            .restore(&files::tree_cache_key(observation));
         self.model.status = Status::Observing;
     }
 

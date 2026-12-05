@@ -58,6 +58,7 @@ use super::{
 };
 
 pub use octarium_ui_sessions::history::{HistoryDemand, HistoryLoad, HistoryStatus};
+#[cfg(all(test, unix))]
 mod permissions;
 mod queries;
 pub(super) mod shared_observation;
@@ -663,7 +664,7 @@ pub struct RemoteBackend {
     observation_invalidation: Arc<Mutex<Option<Invalidation>>>,
     permissions: PermissionConsumer,
     wire_workspace: WireWorkspaceKey,
-    permission_control: permissions::Permissions,
+    permission_control: octarium_ui_sessions::transport::permissions::Permissions,
     recovery_control: Recoveries,
     next_typed_request: AtomicU64,
     client: Arc<RemoteClient>,
@@ -717,12 +718,13 @@ impl RemoteBackend {
         let workspace = WireWorkspaceKey::from(&key);
         let stop = Arc::new(AtomicBool::new(false));
         let permissions = PermissionConsumer::default();
-        let permission_control = permissions::Permissions::start(
-            client.clone(),
+        let permission_control = octarium_ui_sessions::transport::permissions::Permissions::start(
+            client.requests.clone(),
             workspace.clone(),
             permissions.clone(),
             stop.clone(),
-        )?;
+            request_failed,
+        );
         let recovery_control =
             Recoveries::start(client.requests.clone(), key.clone(), request_failed);
         let snapshot = Arc::new(Mutex::new(snapshot));

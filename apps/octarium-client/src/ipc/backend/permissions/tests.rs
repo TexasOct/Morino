@@ -1,23 +1,30 @@
-use std::{os::unix::net::UnixStream, thread, time::Duration};
+use std::{
+    os::unix::net::UnixStream,
+    sync::{Arc, atomic::AtomicBool, mpsc},
+    thread,
+    time::Duration,
+};
 
-use octarium_domain::session::permission::PermissionConsumer;
+use octarium_api::{BackendError, ErrorCode, PermissionConsumerRequest};
+use octarium_domain::session::permission::{PermissionConsumer, PermissionConsumerGuard};
 use octarium_protocol::{
     ChannelId, Epoch, FrameKind, Hello, Limits, OperationRequest, OperationResult, Outcome,
     PROTOCOL_VERSION, ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
 };
 use octarium_transport::{Session, Transport, UnixTransport, accept_with};
+use octarium_ui_sessions::transport::permissions::Permissions;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities},
-    ids::WireServiceId,
+    ids::{WireServiceId, WireWorkspaceKey},
     lifecycle::{
         OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, WirePermissionGrant,
         WirePermissionReleased,
     },
 };
 
-use super::*;
-use crate::ipc::remote::RemoteError;
+use super::super::request_failed;
+use crate::ipc::remote::{RemoteClient, RemoteError};
 
 pub(crate) fn request(lane: &mut UnixTransport, session: &Session) -> OperationRequest {
     let frame = lane.receive().expect("a control request");
@@ -145,12 +152,12 @@ fn grant(lane: &mut UnixTransport, session: &Session, id: u64) {
 
 fn start(client: Arc<RemoteClient>, consumer: PermissionConsumer) -> Permissions {
     Permissions::start(
-        client,
+        client.requests.clone(),
         workspace(),
         consumer,
         Arc::new(AtomicBool::new(false)),
+        request_failed,
     )
-    .unwrap()
 }
 
 fn wait_guard(

@@ -44,6 +44,7 @@ struct DragBehavior {
 
 struct TabBehavior {
     tab: &'static dyn TabKind,
+    codec: persistence::Codec,
     select: Option<Select>,
     primary: Option<Primary>,
     restore_selection: Option<Logical>,
@@ -54,9 +55,10 @@ struct TabBehavior {
 }
 
 impl TabBehavior {
-    const fn new(tab: &'static dyn TabKind) -> Self {
+    const fn new(tab: &'static dyn TabKind, codec: persistence::Codec) -> Self {
         Self {
             tab,
+            codec,
             select: None,
             primary: None,
             restore_selection: None,
@@ -76,13 +78,13 @@ const BUILT_INS: &[TabBehavior] = &[
         restore_selection: Some(restore::session_selection),
         restore_host: Some(restore::session_host),
         close: Some(SESSION_CLOSE),
-        ..TabBehavior::new(&octarium_ui_sessions::tab::KIND)
+        ..TabBehavior::new(&octarium_ui_sessions::tab::KIND, persistence::SESSION)
     },
     TabBehavior {
         select: Some(select::terminal),
         restore_host: Some(restore::terminal_host),
         close: Some(TERMINAL_CLOSE),
-        ..TabBehavior::new(&octarium_ui_terminal::view::KIND)
+        ..TabBehavior::new(&octarium_ui_terminal::view::KIND, persistence::TERMINAL)
     },
     TabBehavior {
         select: Some(select::file),
@@ -93,10 +95,10 @@ const BUILT_INS: &[TabBehavior] = &[
             poll: drag::file_poll,
         }),
         close: Some(FILE_CLOSE),
-        ..TabBehavior::new(&octarium_ui_files::view::files::KIND)
+        ..TabBehavior::new(&octarium_ui_files::view::files::KIND, persistence::FILE)
     },
-    TabBehavior::new(&BROWSER_KIND),
-    TabBehavior::new(&octarium_ui_git::view::git::tab::KIND),
+    TabBehavior::new(&BROWSER_KIND, persistence::BROWSER),
+    TabBehavior::new(&octarium_ui_git::view::git::tab::KIND, persistence::GIT),
 ];
 
 fn behavior(kind: &str) -> Option<&'static TabBehavior> {

@@ -1,5 +1,4 @@
-//! Persisted payload for each built-in kind: the only place that turns a live
-//! tab into its stored form.
+//! Saved tab payloads dispatched through the registered tab kinds.
 use std::rc::Rc;
 
 use octarium_api::{SessionKey, WorkspaceKey};
@@ -8,7 +7,29 @@ use octarium_domain::workspace::{SessionTabLabel, SessionTabLabels, WorkspacePan
 
 use crate::nsh::window::{ViewState, model::Model, pane::item::PaneItem};
 
-/// The stored payload for `item`, filling the session label map on the way.
+type UnopenedFiles =
+    std::collections::HashSet<(WorkspaceKey, octarium_domain::workspace::WorkspaceFileId)>;
+
+type Encode = fn(
+    &ViewState,
+    &Model,
+    &WorkspaceKey,
+    &PaneItem,
+    Option<&SessionTabLabels>,
+    &mut SessionTabLabels,
+) -> Option<WorkspacePanelPayload>;
+type Decode = fn(
+    &ViewState,
+    &WorkspaceKey,
+    WorkspacePanelPayload,
+    &mut UnopenedFiles,
+) -> Result<PaneItem, String>;
+
+pub(super) struct Codec {
+    encode: Encode,
+    decode: Decode,
+}
+
 pub(crate) fn encode(
     state: &ViewState,
     model: &Model,
@@ -17,97 +38,139 @@ pub(crate) fn encode(
     saved: Option<&SessionTabLabels>,
     labels: &mut SessionTabLabels,
 ) -> Option<WorkspacePanelPayload> {
-    if let Some(key) = item.as_session() {
+    (super::behavior(item.kind())?.codec.encode)(state, model, workspace, item, saved, labels)
+}
+
+pub(crate) fn decode(
+    state: &ViewState,
+    workspace: &WorkspaceKey,
+    payload: WorkspacePanelPayload,
+    unopened: &mut UnopenedFiles,
+) -> Result<PaneItem, String> {
+    let kind = match &payload {
+        WorkspacePanelPayload::Session(_) => "session",
+        WorkspacePanelPayload::File(_) => "file",
+        WorkspacePanelPayload::Git => "git",
+        WorkspacePanelPayload::Browser { .. } => "browser",
+        WorkspacePanelPayload::Terminal(_) | WorkspacePanelPayload::ManagedTerminal { .. } => {
+            "terminal"
+        }
+        _ => return Err(unsupported()),
+    };
+    let codec = &super::behavior(kind).ok_or_else(unsupported)?.codec;
+    (codec.decode)(state, workspace, payload, unopened)
+}
+
+fn unsupported() -> String {
+    "Saved desktop contains unsupported tabs; original layout retained".into()
+}
+
+pub(super) const SESSION: Codec = Codec {
+    encode: |_, model, workspace, item, saved, labels| {
+        let key = item.as_session()?;
         if &key.workspace != workspace {
             return None;
         }
         let cached = saved.and_then(|labels| labels.get(&key.session.0));
         let (title, agent) = model.session_tab_label(key, cached);
-        // The saved label predates the key: it only ever carries an adapted
-        // agent, never an ACP-only one.
+        // The saved label predates the key and only carries adapted agents.
         let agent = agent.and_then(|mark| mark.adapted);
         if let Some(label) = SessionTabLabel::new(&title, agent) {
             labels.insert(key.session.0.clone(), label);
         }
-        return Some(WorkspacePanelPayload::Session(key.session.clone()));
-    }
-    if let Some(file) = item.as_file() {
-        return Some(octarium_ui_files::editor::restore::saved_tab(file));
-    }
-    if let Some(id) = item.as_browser() {
+        Some(WorkspacePanelPayload::Session(key.session.clone()))
+    },
+    decode: |_, workspace, payload, _| {
+        let WorkspacePanelPayload::Session(session) = payload else {
+            return Err(unsupported());
+        };
+        Ok(PaneItem::session(SessionKey {
+            workspace: workspace.clone(),
+            session,
+        }))
+    },
+};
+
+pub(super) const FILE: Codec = Codec {
+    encode: |_, _, _, item, _, _| {
+        item.as_file()
+            .map(octarium_ui_files::editor::restore::saved_tab)
+    },
+    decode: |_, workspace, payload, unopened| {
+        let WorkspacePanelPayload::File(file) = payload else {
+            return Err(unsupported());
+        };
+        unopened.insert((workspace.clone(), file.clone()));
+        Ok(PaneItem::file(file))
+    },
+};
+
+pub(super) const BROWSER: Codec = Codec {
+    encode: |state, _, workspace, item, _, _| {
+        let id = item.as_browser()?;
         let url = state
             .browser_urls
             .with_untracked(|urls| urls.get(&(workspace.clone(), id.clone())).cloned());
-        return Some(WorkspacePanelPayload::Browser {
+        Some(WorkspacePanelPayload::Browser {
             id: id.clone(),
             url,
-        });
-    }
-    if let Some(tab) = item.as_git() {
-        return (tab.workspace() == workspace).then_some(WorkspacePanelPayload::Git);
-    }
-    let request = item.as_terminal()?;
-    let binding = state.connection.as_ref()?.retained_terminal(request)?;
-    let id = binding.scope.terminal().clone();
-    let restore = binding.agent_intent.map(|intent| {
-        match binding
-            .controller
-            .latest()
-            .and_then(|view| view.resume_selection.clone())
-        {
-            Some(locator) => intent.with_locator(locator),
-            None => intent,
-        }
-    });
-    Some(match restore {
-        Some(restore) => WorkspacePanelPayload::ManagedTerminal { id, restore },
-        None => WorkspacePanelPayload::Terminal(id),
-    })
-}
+        })
+    },
+    decode: |_, _, payload, _| {
+        let WorkspacePanelPayload::Browser { id, .. } = payload else {
+            return Err(unsupported());
+        };
+        Ok(PaneItem::browser(id))
+    },
+};
 
-/// Project a validated saved payload onto the current host's tab owners.
-pub(crate) fn decode(
-    state: &ViewState,
-    workspace: &WorkspaceKey,
-    payload: octarium_domain::workspace::WorkspacePanelPayload,
-    unopened: &mut std::collections::HashSet<(
-        WorkspaceKey,
-        octarium_domain::workspace::WorkspaceFileId,
-    )>,
-) -> Result<PaneItem, String> {
-    use octarium_domain::workspace::WorkspacePanelPayload;
-    match payload {
-        WorkspacePanelPayload::Session(session) => {
-            Ok(PaneItem::session(octarium_api::SessionKey {
-                workspace: workspace.clone(),
-                session,
-            }))
+pub(super) const GIT: Codec = Codec {
+    encode: |_, _, workspace, item, _, _| {
+        (item.as_git()?.workspace() == workspace).then_some(WorkspacePanelPayload::Git)
+    },
+    decode: |_, workspace, payload, _| {
+        if !matches!(payload, WorkspacePanelPayload::Git) {
+            return Err(unsupported());
         }
-        WorkspacePanelPayload::File(file) => {
-            unopened.insert((workspace.clone(), file.clone()));
-            Ok(PaneItem::file(file))
-        }
-        WorkspacePanelPayload::Git => Ok(PaneItem::git_graph(workspace.clone())),
-        WorkspacePanelPayload::Browser { id, .. } => Ok(PaneItem::browser(id)),
-        WorkspacePanelPayload::Terminal(terminal) => {
-            let binding = state
-                .connection
-                .as_ref()
-                .ok_or("Terminal workspace unavailable")?
-                .ensure_terminal(terminal)?;
-            Ok(PaneItem::terminal(binding.request))
-        }
-        WorkspacePanelPayload::ManagedTerminal { id, restore } => {
-            let binding = state
-                .connection
-                .as_ref()
-                .ok_or("Terminal workspace unavailable")?
-                .ensure_managed_terminal(id, restore)?;
-            Ok(PaneItem::terminal(binding.request))
-        }
-        _ => Err("Saved desktop contains unsupported tabs; original layout retained".into()),
-    }
-}
+        Ok(PaneItem::git_graph(workspace.clone()))
+    },
+};
+
+pub(super) const TERMINAL: Codec = Codec {
+    encode: |state, _, _, item, _, _| {
+        let request = item.as_terminal()?;
+        let binding = state.connection.as_ref()?.retained_terminal(request)?;
+        let id = binding.scope.terminal().clone();
+        let restore = binding.agent_intent.map(|intent| {
+            match binding
+                .controller
+                .latest()
+                .and_then(|view| view.resume_selection.clone())
+            {
+                Some(locator) => intent.with_locator(locator),
+                None => intent,
+            }
+        });
+        Some(match restore {
+            Some(restore) => WorkspacePanelPayload::ManagedTerminal { id, restore },
+            None => WorkspacePanelPayload::Terminal(id),
+        })
+    },
+    decode: |state, _, payload, _| {
+        let connection = state
+            .connection
+            .as_ref()
+            .ok_or("Terminal workspace unavailable")?;
+        let binding = match payload {
+            WorkspacePanelPayload::Terminal(id) => connection.ensure_terminal(id)?,
+            WorkspacePanelPayload::ManagedTerminal { id, restore } => {
+                connection.ensure_managed_terminal(id, restore)?
+            }
+            _ => return Err(unsupported()),
+        };
+        Ok(PaneItem::terminal(binding.request))
+    },
+};
 
 /// Retain the latest label map across row-less publications, even before the
 /// debounced checkpoint reaches disk.

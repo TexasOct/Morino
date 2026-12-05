@@ -2,6 +2,41 @@
 
 use octarium_api::{ServiceId, WorkspaceKey};
 
+/// One startup attempt, deferred until the saved workspace's registry answers.
+#[derive(Default)]
+pub struct StartupSelection {
+    settled: bool,
+}
+
+impl StartupSelection {
+    /// `None` means preferences are pending, and `Some(None)` means they are
+    /// loaded with no saved workspace.
+    pub fn observe(
+        &mut self,
+        selected_or_explicit: bool,
+        saved: Option<Option<&WorkspaceKey>>,
+        present: impl FnOnce(&WorkspaceKey) -> Option<bool>,
+    ) -> Option<WorkspaceKey> {
+        if self.settled {
+            return None;
+        }
+        if selected_or_explicit {
+            self.settled = true;
+            return None;
+        }
+        let Some(workspace) = saved? else {
+            self.settled = true;
+            return None;
+        };
+        let exists = present(workspace)?;
+        self.settled = true;
+        exists.then(|| workspace.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
 /// Borrowed factual projection from the original worker. No commands are issued.
 pub struct SelectionPublication<'a> {
     pub request: u64,

@@ -78,7 +78,7 @@ struct Retained {
     content: Option<ContentLayout>,
     controller: WorkspaceController,
     saves: topology::LayoutSaveSchedule,
-    startup_checked: bool,
+    startup: octarium_client_workspace::selection::StartupSelection,
     terminal_hints_loaded: bool,
 }
 impl Retained {
@@ -286,24 +286,14 @@ impl ViewState {
                         }
                         retained.terminal_hints_loaded = true;
                     }
-                    let mut startup_selection = None;
-                    if !retained.startup_checked {
-                        if model.selected.is_some()
-                            || state.explicit_workspace_navigation.get_untracked()
-                        {
-                            retained.startup_checked = true;
-                        } else if let Some(navigation) = &navigation {
-                            match &navigation.active_workspace {
-                                None => retained.startup_checked = true,
-                                Some(saved) => {
-                                    if let Some(present) = startup_workspace_present(model, saved) {
-                                        retained.startup_checked = true;
-                                        startup_selection = present.then(|| saved.clone());
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    let startup_selection = retained.startup.observe(
+                        model.selected.is_some()
+                            || state.explicit_workspace_navigation.get_untracked(),
+                        navigation
+                            .as_ref()
+                            .map(|navigation| navigation.active_workspace.as_ref()),
+                        |saved| startup_workspace_present(model, saved),
+                    );
                     (
                         model.selected.clone(),
                         model.workspace_observation().map(|(request, _, _)| request),

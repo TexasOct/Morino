@@ -650,7 +650,7 @@ fn completed_preparation_close_cancel_never_replays_or_becomes_fallback_selectio
 
 #[test]
 fn resolve_image_file_id_handles_relative_parent_and_absolute_daemon_paths() {
-    use super::super::files::resolve_image_file_id;
+    use octarium_ui_files::view::files::resolve_image_file_id;
 
     let root = std::path::Path::new("/daemon/workspace");
     assert_eq!(

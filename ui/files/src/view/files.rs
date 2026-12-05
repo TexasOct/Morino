@@ -10,7 +10,7 @@ pub(crate) mod icons;
 pub use drawer::{FILES_DRAWER, FilesDrawerPage};
 mod media;
 mod resources;
-pub use media::{mime_for_image_path, resolve_image_file_id};
+pub use media::{mime_for_image_path, register_image_loader, resolve_image_file_id};
 pub use octarium_api::files::operations::FileCreateKind;
 pub use resources::{Delete, Rename, ResourceMutators, ResourceTarget};
 mod errors;

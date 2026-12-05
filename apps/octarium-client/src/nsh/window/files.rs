@@ -16,14 +16,10 @@ use octarium_ui_files::{
     },
 };
 use octarium_ui_surface::dock::tiling::LeafId;
-use octarium_ui_text::{
-    image::ImageRequest,
-    markdown::{FileTarget, ImageLoadSink, ImageSourceHost, parse_file_link},
-};
+use octarium_ui_text::markdown::{FileTarget, ImageLoadSink, ImageSourceHost};
 use octarium_ui_theme::design::FeedbackLevel;
 
 use crate::nsh::window::{ViewState, pane::item::PaneItem};
-pub(super) use octarium_ui_files::view::files::{mime_for_image_path, resolve_image_file_id};
 
 pub(super) struct Navigation {
     origin: NavigationOrigin,
@@ -65,49 +61,23 @@ impl ViewState {
     ) -> ImageLoadSink {
         let connection = self.connection.clone();
         let model = self.model;
-        std::rc::Rc::new(move |src, alt| {
-            let connection = connection.clone();
-            let workspace = resolve_workspace();
-            let src = src.to_owned();
-            let alt = alt.to_owned();
-            let root = workspace.as_ref().and_then(|workspace| {
-                model.with_untracked(|m| {
+        octarium_ui_files::view::files::register_image_loader(
+            connection.is_some(),
+            move || {
+                let workspace = resolve_workspace()?;
+                let root = model.with_untracked(|m| {
                     m.workspaces
                         .iter()
-                        .find(|row| &row.key == workspace)
+                        .find(|row| row.key == workspace)
                         .map(|row| row.root().to_path_buf())
-                })
-            });
-            Box::pin(async move {
-                let Some(connection) = connection else {
-                    return Err("Daemon connection is unavailable".to_owned());
-                };
-                let Some(workspace) = workspace else {
-                    return Err("Workspace is unavailable".to_owned());
-                };
-                let target = parse_file_link(&src)
-                    .filter(|target| target.line.is_none() && target.column.is_none())
-                    .ok_or_else(|| "Invalid image path".to_owned())?;
-                let file = resolve_image_file_id(&target.path, root.as_deref())?;
-                let loaded = connection
-                    .load_workspace_image(&workspace, &file)
-                    .await
-                    .map_err(|error| error.to_string())?;
-                let label = if alt.trim().is_empty() {
-                    loaded
-                        .file_id()
-                        .as_path()
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or_default()
-                        .to_owned()
-                } else {
-                    alt
-                };
-                let mime = mime_for_image_path(loaded.file_id().as_path());
-                Ok(ImageRequest::new(loaded.bytes(), mime, label))
-            })
-        })
+                });
+                Some((workspace, root))
+            },
+            move |workspace| {
+                let lane = connection.as_ref()?.workspace_lane(workspace)?;
+                Some(lane.requests().clone())
+            },
+        )
     }
 
     pub(crate) fn file_editor(&self, workspace: &WorkspaceKey) -> Option<Editor> {

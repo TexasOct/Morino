@@ -86,26 +86,6 @@ impl Connection {
         self.workspace_lanes.try_live(workspace)
     }
 
-    pub(crate) async fn load_workspace_image(
-        &self,
-        workspace: &WorkspaceKey,
-        file: &octarium_domain::workspace::WorkspaceFileId,
-    ) -> Result<octarium_store::files::FileImage, octarium_store::files::FileOperationError> {
-        let Some(lane) = self.workspace_lane(workspace) else {
-            return Err(octarium_store::files::FileOperationError::Denied);
-        };
-        let source = octarium_ui_files::editor::source::CapturedSource::new(
-            lane.requests().clone(),
-            lane.key().clone(),
-        );
-        let file = file.clone();
-        crate::async_runtime::spawn(async move { source.load_image_async(&file).await })
-            .await
-            .map_err(|error| {
-                octarium_store::files::FileOperationError::ReadFailed(error.to_string())
-            })?
-    }
-
     pub(crate) fn start_file_mutation(
         &self,
         target: octarium_ui_files::mutate::MutationTarget,

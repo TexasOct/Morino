@@ -22,8 +22,10 @@ use crate::{
 
 mod admission;
 mod closing;
+mod retained;
 mod saved;
 pub use admission::{Admission, BindingOwner};
+pub use retained::Retained;
 pub use saved::SavedTerminal;
 
 #[derive(Clone)]

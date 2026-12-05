@@ -20,7 +20,7 @@ impl BindingOwner for RemoteWorkspace {
 
 impl Connection {
     pub(crate) fn terminal_admission(&self) -> Admission<'_, RemoteWorkspace> {
-        Admission::new(&self.request, &self.terminal, &self.terminals)
+        self.terminal.admission(&self.request)
     }
 
     pub(crate) fn restore_terminal_identity(

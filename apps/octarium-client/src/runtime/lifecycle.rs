@@ -65,10 +65,8 @@ impl Connection {
         let worker_presentation = presentation.clone();
         let prewarm_window_ready = Arc::new(AtomicBool::new(false));
         let worker_prewarm_window_ready = prewarm_window_ready.clone();
-        let terminal = Arc::new(Mutex::new(None));
+        let terminal = TerminalRegistration::default();
         let worker_terminal = terminal.clone();
-        let terminals = Arc::new(Mutex::new(TerminalRegistry::default()));
-        let worker_terminals = terminals.clone();
         let actions = Arc::new(Mutex::new(None));
         let pending = actions.clone();
         let latest = Arc::new(Mutex::new(Latest::default()));
@@ -130,7 +128,6 @@ impl Connection {
             }
             Worker {
                 terminal: worker_terminal,
-                terminals: worker_terminals,
                 editors: worker_editors,
                 viewport_cache: {
                     viewport_cache::remove_legacy_excerpt_cache(&client_directory);
@@ -198,7 +195,6 @@ impl Connection {
             local_preferences,
             presentation,
             terminal,
-            terminals,
             editors,
             workspace_lanes,
             actions,
@@ -273,11 +269,7 @@ impl Worker {
     pub(super) fn withdraw_workspace_bindings(&mut self) {
         self.file_creates.admissions.withdraw();
         // Park the exact owner; navigation is not resource close or disposal.
-        if let Ok(mut slot) = self.terminal.lock()
-            && let Some(binding) = slot.take()
-        {
-            binding.controller.set_display_active(false);
-        }
+        self.terminal.park_current();
         self.withdraw_git();
         if let Some(workspace) = &self.model.selected
             && let Some(editor) = self
@@ -295,9 +287,7 @@ impl Worker {
     }
 
     fn withdraw_link_authority(&mut self) {
-        if let Ok(mut registry) = self.terminals.lock() {
-            registry.clear_current();
-        }
+        let _ = self.terminal.clear_current();
         self.warm_readings.clear();
         self.retain_content = false;
         self.withdraw_workspace_bindings();

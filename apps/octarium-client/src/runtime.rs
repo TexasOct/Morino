@@ -176,8 +176,7 @@ pub(crate) struct Connection {
     prewarm_window_ready: Arc<AtomicBool>,
     presentation: Arc<std::sync::OnceLock<octarium_client_store::ClientStore>>,
     worker_notify: Arc<tokio::sync::Notify>,
-    terminal: Arc<Mutex<Option<TerminalBinding>>>,
-    terminals: Arc<Mutex<TerminalRegistry>>,
+    terminal: TerminalRegistration,
     actions: Arc<Mutex<Option<Action>>>,
     latest: Arc<Mutex<Latest>>,
     request: Arc<AtomicU64>,
@@ -204,7 +203,7 @@ pub(crate) struct Connection {
     workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
 }
 
-type TerminalRegistry = octarium_ui_terminal::binding::Registry<Arc<RemoteWorkspace>>;
+type TerminalRegistration = octarium_ui_terminal::binding::Retained<RemoteWorkspace>;
 pub(crate) type TerminalBinding = octarium_ui_terminal::binding::Binding<Arc<RemoteWorkspace>>;
 
 struct Observation {
@@ -312,8 +311,7 @@ struct Worker {
     prewarm: octarium_client_workspace::prewarm::Prewarm<workspace::prewarm::Ready>,
     prewarm_window_ready: Arc<AtomicBool>,
     presentation: Arc<std::sync::OnceLock<octarium_client_store::ClientStore>>,
-    terminal: Arc<Mutex<Option<TerminalBinding>>>,
-    terminals: Arc<Mutex<TerminalRegistry>>,
+    terminal: TerminalRegistration,
     editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
     backend: BackendOwner,
     daemons: daemons::DaemonPool,

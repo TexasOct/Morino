@@ -19,7 +19,7 @@ pub trait BindingOwner {
     fn pty_opener(&self) -> PtyOpener;
 }
 
-/// The host lends its workspace observation slot and retained registry to Terminal.
+/// Admission against a captured workspace request and Terminal's retained state.
 pub struct Admission<'a, O> {
     request: &'a AtomicU64,
     slot: &'a Mutex<Option<Binding<Arc<O>>>>,
@@ -27,7 +27,7 @@ pub struct Admission<'a, O> {
 }
 
 impl<'a, O: BindingOwner> Admission<'a, O> {
-    pub fn new(
+    pub(super) fn new(
         request: &'a AtomicU64,
         slot: &'a Mutex<Option<Binding<Arc<O>>>>,
         registry: &'a Mutex<Registry<Arc<O>>>,

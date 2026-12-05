@@ -77,8 +77,7 @@ pub(crate) fn key() -> SessionKey {
 pub(in crate::runtime) fn worker() -> Worker {
     let (_, inbox) = mailbox::channel();
     Worker {
-        terminal: Arc::default(),
-        terminals: Arc::default(),
+        terminal: Default::default(),
         editors: Arc::default(),
         backend: BackendOwner::new(
             crate::management::LocalProfile::attach(std::path::PathBuf::new()),
@@ -151,7 +150,6 @@ impl Harness {
             prewarm_window_ready: Arc::default(),
             worker_notify: Arc::default(),
             terminal: worker.terminal.clone(),
-            terminals: worker.terminals.clone(),
             actions: worker.actions.clone(),
             latest: worker.latest.clone(),
             request: worker.request.clone(),
@@ -193,8 +191,7 @@ impl Harness {
             Connection {
                 prewarm_window_ready: Arc::default(),
                 worker_notify: Arc::default(),
-                terminal: Arc::default(),
-                terminals: Arc::default(),
+                terminal: Default::default(),
                 actions: Arc::default(),
                 latest: Arc::default(),
                 request: Arc::new(AtomicU64::new(1)),

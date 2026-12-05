@@ -292,10 +292,7 @@ impl Worker {
             self.warm_readings.clear();
             // Reconnection revokes preparation authority, not original request custody.
             self.session_closes.revoke_authorities();
-            self.terminals
-                .lock()
-                .map_err(|_| "Terminal registry unavailable")?
-                .clear_current();
+            self.terminal.clear_current()?;
             self.withdraw_workspace_bindings();
             self.session.withdraw();
             self.withdraw_sessions();
@@ -899,12 +896,7 @@ impl Worker {
         );
         // Preparing an observation never starts a process. Finish this fallible
         // acquisition before transferring any session custody.
-        octarium_ui_terminal::binding::Admission::new(
-            &self.request,
-            &self.terminal,
-            &self.terminals,
-        )
-        .publish_observation(
+        self.terminal.admission(&self.request).publish_observation(
             request,
             observation.workspace.key(),
             observation.workspace.workspace_root(),

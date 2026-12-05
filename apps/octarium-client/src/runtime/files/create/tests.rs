@@ -217,7 +217,6 @@ impl Harness {
             prewarm_window_ready: Arc::default(),
             worker_notify: Arc::default(),
             terminal: worker.terminal.clone(),
-            terminals: worker.terminals.clone(),
             actions: worker.actions.clone(),
             latest: worker.latest.clone(),
             request: worker.request.clone(),

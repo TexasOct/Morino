@@ -26,6 +26,7 @@ type Decode = fn(
 ) -> Result<PaneItem, String>;
 
 pub(super) struct Codec {
+    accepts: fn(&WorkspacePanelPayload) -> bool,
     encode: Encode,
     decode: Decode,
 }
@@ -47,17 +48,11 @@ pub(crate) fn decode(
     payload: WorkspacePanelPayload,
     unopened: &mut UnopenedFiles,
 ) -> Result<PaneItem, String> {
-    let kind = match &payload {
-        WorkspacePanelPayload::Session(_) => "session",
-        WorkspacePanelPayload::File(_) => "file",
-        WorkspacePanelPayload::Git => "git",
-        WorkspacePanelPayload::Browser { .. } => "browser",
-        WorkspacePanelPayload::Terminal(_) | WorkspacePanelPayload::ManagedTerminal { .. } => {
-            "terminal"
-        }
-        _ => return Err(unsupported()),
-    };
-    let codec = &super::behavior(kind).ok_or_else(unsupported)?.codec;
+    let codec = super::BUILT_INS
+        .iter()
+        .map(|behavior| &behavior.codec)
+        .find(|codec| (codec.accepts)(&payload))
+        .ok_or_else(unsupported)?;
     (codec.decode)(state, workspace, payload, unopened)
 }
 
@@ -66,6 +61,7 @@ fn unsupported() -> String {
 }
 
 pub(super) const SESSION: Codec = Codec {
+    accepts: |payload| matches!(payload, WorkspacePanelPayload::Session(_)),
     encode: |_, model, workspace, item, saved, labels| {
         let key = item.as_session()?;
         let cached = saved.and_then(|labels| labels.get(&key.session.0));
@@ -81,6 +77,7 @@ pub(super) const SESSION: Codec = Codec {
 };
 
 pub(super) const FILE: Codec = Codec {
+    accepts: |payload| matches!(payload, WorkspacePanelPayload::File(_)),
     encode: |_, _, _, item, _, _| {
         item.as_file()
             .map(octarium_ui_files::editor::restore::saved_tab)
@@ -95,6 +92,7 @@ pub(super) const FILE: Codec = Codec {
 };
 
 pub(super) const BROWSER: Codec = Codec {
+    accepts: |payload| matches!(payload, WorkspacePanelPayload::Browser { .. }),
     encode: |state, _, workspace, item, _, _| {
         let id = item.as_browser()?;
         let url = state
@@ -114,6 +112,7 @@ pub(super) const BROWSER: Codec = Codec {
 };
 
 pub(super) const GIT: Codec = Codec {
+    accepts: |payload| matches!(payload, WorkspacePanelPayload::Git),
     encode: |_, _, workspace, item, _, _| item.as_git()?.save(workspace),
     decode: |_, workspace, payload, _| {
         octarium_ui_git::view::git::tab::GitTab::restore(workspace, payload)
@@ -123,6 +122,12 @@ pub(super) const GIT: Codec = Codec {
 };
 
 pub(super) const TERMINAL: Codec = Codec {
+    accepts: |payload| {
+        matches!(
+            payload,
+            WorkspacePanelPayload::Terminal(_) | WorkspacePanelPayload::ManagedTerminal { .. }
+        )
+    },
     encode: |state, _, _, item, _, _| {
         let request = item.as_terminal()?;
         let binding = state.connection.as_ref()?.retained_terminal(request)?;

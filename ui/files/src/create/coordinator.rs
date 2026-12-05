@@ -285,8 +285,16 @@ struct Inner {
 }
 /// At most eight running jobs, one per backend. No hidden queue or retry.
 #[derive(Clone, Default)]
-pub struct Coordinator(Arc<Inner>);
+pub struct Coordinator(Arc<Inner>, Admissions);
 impl Coordinator {
+    pub fn ingress(&self) -> Admissions {
+        self.1.clone()
+    }
+
+    pub fn withdraw(&self) {
+        self.1.withdraw();
+    }
+
     #[cfg(feature = "test-support")]
     pub fn probe_execute_reply(&self, probe: ExecuteReplyProbe) {
         assert!(

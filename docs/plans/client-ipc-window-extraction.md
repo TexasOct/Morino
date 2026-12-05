@@ -99,6 +99,7 @@
 - 重命名表单和原始回执归 `ui-surface::window::rename`。项目和工作区更名校验、命令构造和登记表投影归 `client-workspace::registry`。
 - `ui-git::runtime::Runtime` 管理读取器、可见需求、预热与前台共享的概览缓存，以及侧栏扫描。宿主提供当前观察、工作区根路径和任务调度。
 - `ui-files::browser::workspace::Runtime` 管理浏览器启动、作用域序号、目录缓存、偏好投递和错误投影。宿主提供已取得的连接与偏好存储，并按工作区生命周期统一撤回功能绑定。
+- Files 创建由 worker 持有 `Coordinator`，`Connection` 通过共享的 `Admissions` 投递及撤回待受理请求。
 - `ui-surface::window::close` 管理窗口级确认请求。提示占用、结果消费和关闭回调的调用顺序由 Surface 保证，宿主提供策略及平台回调。
 - `ui-terminal::binding::Retained` 由前台与 worker 共享。Terminal 管理当前绑定、按工作区的接管索引及保留绑定，宿主在切换、断线和归档时提供生命周期通知。
 - `ui-terminal::view::WindowMounts` 随原生 Terminal 挂载注册和撤回标签投影，并汇总各绑定的输入法组合状态。窗口通过只读信号观察这两项状态。

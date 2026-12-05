@@ -10,18 +10,10 @@ use crate::runtime::*;
 #[cfg(test)]
 pub(crate) use octarium_ui_files::create::coordinator;
 use octarium_ui_files::create::coordinator::{
-    AcquiredDirectory, Admission, Admissions, Coordinator, QueuedPreparation, RootTicket,
+    AcquiredDirectory, Admission, QueuedPreparation, RootTicket,
 };
 #[cfg(test)]
 pub(crate) mod tests;
-
-#[derive(Clone, Default)]
-pub(in crate::runtime) struct Owner {
-    coordinator: Coordinator,
-    pub(in crate::runtime) admissions: Admissions,
-    #[cfg(test)]
-    pub(super) refresh_attempts: Arc<Mutex<Option<Vec<FilesIntent>>>>,
-}
 
 #[derive(Clone)]
 pub(crate) struct Capture {
@@ -95,9 +87,7 @@ impl Connection {
         &self,
         probe: impl FnOnce(&octarium_api::files::operations::FileCreateObservation) + Send + 'static,
     ) {
-        self.file_creates
-            .coordinator
-            .probe_execute_reply(Box::new(probe));
+        self.file_create_probe.probe_execute_reply(Box::new(probe));
     }
 }
 
@@ -121,8 +111,7 @@ impl Connection {
         request: u64,
         build: impl FnOnce(Admission) -> (PaneIntent, T),
     ) -> Result<T, BackendError> {
-        self.file_creates
-            .admissions
+        self.file_create_ingress
             .register(request, &self.request, &self.stop, |admission| {
                 let (intent, ticket) = build(admission);
                 self.panes.try_send(intent).map_err(|_| {
@@ -143,7 +132,7 @@ impl Worker {
         admission: Admission,
     ) -> Result<coordinator::Ticket, BackendError> {
         let (workspace, daemon) = self.file_create_workspace(&capture)?;
-        self.file_creates.coordinator.create(
+        self.file_creates.create(
             acquired_directory(workspace),
             daemon,
             parent,
@@ -204,7 +193,7 @@ pub(in crate::runtime) struct PreparationQueued(Capture, QueuedPreparation);
 impl PreparationQueued {
     pub(in crate::runtime) fn dispatch(self, worker: &Worker) {
         let Self(capture, queued) = self;
-        queued.start(&worker.file_creates.coordinator, || {
+        queued.start(&worker.file_creates, || {
             let (workspace, daemon) = worker.file_create_workspace(&capture)?;
             Ok((acquired_directory(workspace), daemon))
         });

@@ -107,8 +107,7 @@ impl Connection {
             .ok_or("Connection request sequence exhausted")?;
         // Gate registration against the new request before the background worker
         // processes navigation. Lock order is action slot -> admission gate only.
-        self.file_creates
-            .admissions
+        self.file_create_ingress
             .advance(&self.request, &self.stop, next)?;
         // A single latest-intent slot coalesces rapid selections. Publish the fence
         // under the same lock, so rejection cannot roll back an already seen intent.

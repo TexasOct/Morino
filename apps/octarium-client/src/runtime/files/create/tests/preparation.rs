@@ -182,7 +182,7 @@ fn form_withdrawal_during_root_capture_releases_its_runtime_slot_without_mutatio
         harness
             .worker
             .file_creates
-            .admissions
+            .ingress()
             .with_waiting(|waiting| waiting.iter().all(|admission| !admission.is_waiting()))
     );
 }

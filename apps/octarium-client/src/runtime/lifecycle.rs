@@ -57,8 +57,10 @@ impl Connection {
         startup_profile: Option<crate::daemon::ProfileId>,
         local_ready: Arc<AtomicBool>,
     ) -> std::io::Result<Self> {
-        let file_creates = files::create::Owner::default();
-        let worker_file_creates = file_creates.clone();
+        let file_creates = octarium_ui_files::create::coordinator::Coordinator::default();
+        let file_create_ingress = file_creates.ingress();
+        #[cfg(test)]
+        let file_create_probe = file_creates.clone();
         let local_preferences = Arc::new(Mutex::new(None));
         let worker_preferences = local_preferences.clone();
         let presentation = Arc::new(std::sync::OnceLock::new());
@@ -150,7 +152,7 @@ impl Connection {
                 warm_readings: Default::default(),
                 pane_intents,
                 reading_demand: worker_reading_demand,
-                file_creates: worker_file_creates,
+                file_creates,
                 project_roots,
                 creations: Default::default(),
                 renames: Default::default(),
@@ -209,7 +211,11 @@ impl Connection {
             git_submit,
             #[cfg(test)]
             registry_refreshes: Default::default(),
-            file_creates,
+            file_create_ingress,
+            #[cfg(test)]
+            file_create_probe,
+            #[cfg(test)]
+            files_refresh_attempts: Default::default(),
             projects,
         })
     }
@@ -235,7 +241,7 @@ impl Connection {
     }
 
     pub(crate) fn stop(&self) {
-        self.file_creates.admissions.stop(&self.stop);
+        self.file_create_ingress.stop(&self.stop);
         self.sessions.close();
     }
 }
@@ -267,7 +273,7 @@ impl Worker {
     /// retaining the last authoritative readings. Content is removed only by
     /// [`Self::release`] (an explicit release) or an authoritative snapshot.
     pub(super) fn withdraw_workspace_bindings(&mut self) {
-        self.file_creates.admissions.withdraw();
+        self.file_creates.withdraw();
         // Park the exact owner; navigation is not resource close or disposal.
         self.terminal.park_current();
         self.withdraw_git();

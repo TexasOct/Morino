@@ -21,7 +21,7 @@ Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 | `editor/drag.rs` | captured editor authority and activation for a document moved between Dock leaves |
 | `copy.rs` | copy/move/reveal actions |
 | `create.rs` | retained New File / New Folder controller: preparation, queued confirmation and withdrawal |
-| `create/coordinator.rs` | bounded capture and dispatch on the supplied workspace lease, mailbox tickets and admission fence |
+| `create/coordinator.rs` | bounded capture and dispatch on the supplied workspace lease, plus a separate admission handle for mailbox producers |
 | `create/exchange.rs`, `create/receipts.rs` | creation on the original lane and correlation of the result before accepting success |
 | `browser/directory_stream.rs` | directory subscriptions, interest and baseline verification on the acquired lane |
 | `mutate.rs` | captured rename and delete targets, typed execution and success follow-ups |

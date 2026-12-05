@@ -192,7 +192,11 @@ pub(crate) struct Connection {
     pub(crate) git_submit: octarium_ui_git::view::git::Submit,
     #[cfg(test)]
     registry_refreshes: workspace::registry::Refreshes,
-    file_creates: files::create::Owner,
+    file_create_ingress: octarium_ui_files::create::coordinator::Admissions,
+    #[cfg(test)]
+    file_create_probe: octarium_ui_files::create::coordinator::Coordinator,
+    #[cfg(test)]
+    files_refresh_attempts: Arc<Mutex<Option<Vec<FilesIntent>>>>,
     /// Project roots the user chose to register; never a selection.
     projects: SyncSender<workspace::AddProject>,
     /// Explicit "new session" presses: the workspace and the App's submission.
@@ -337,7 +341,7 @@ struct Worker {
     viewport_handoffs: viewport_cache::Previews,
     pane_intents: Receiver<PaneIntent>,
     reading_demand: session::details::DemandSlot,
-    file_creates: files::create::Owner,
+    file_creates: octarium_ui_files::create::coordinator::Coordinator,
     project_roots: Receiver<workspace::AddProject>,
     creations: octarium_ui_sessions::controller::creation::Creations,
     renames: rename::Renames,

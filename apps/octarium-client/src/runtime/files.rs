@@ -105,8 +105,7 @@ impl Connection {
 
     #[cfg(test)]
     pub(crate) fn take_files_refresh_attempts(&self) -> Vec<FilesIntent> {
-        self.file_creates
-            .refresh_attempts
+        self.files_refresh_attempts
             .lock()
             .unwrap()
             .replace(Vec::new())
@@ -118,7 +117,7 @@ impl Connection {
         if matches!(
             intent.action,
             octarium_ui_files::browser::FilesAction::Refresh
-        ) && let Some(attempts) = self.file_creates.refresh_attempts.lock().unwrap().as_mut()
+        ) && let Some(attempts) = self.files_refresh_attempts.lock().unwrap().as_mut()
         {
             attempts.push(intent.clone());
         }

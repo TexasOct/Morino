@@ -209,7 +209,7 @@ impl Harness {
     pub(crate) fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let mut worker = session::closing::tests::worker();
-        worker.file_creates = Owner::default();
+        worker.file_creates = Default::default();
         let (panes, inbox) = mpsc::sync_channel(16);
         worker.pane_intents = inbox;
         let (sessions, _) = mailbox::channel();
@@ -230,7 +230,9 @@ impl Harness {
             git_demand: worker.git.demand(),
             git_submit: octarium_ui_git::view::git::unavailable_submit(),
             registry_refreshes: Default::default(),
-            file_creates: worker.file_creates.clone(),
+            file_create_ingress: worker.file_creates.ingress(),
+            file_create_probe: worker.file_creates.clone(),
+            files_refresh_attempts: Default::default(),
             projects: mpsc::sync_channel(1).0,
             editors: worker.editors.clone(),
             workspace_lanes: worker.workspace_lanes.clone(),
@@ -328,7 +330,7 @@ fn queued_navigation_stop_receiver_drop_and_capacity_are_explicit_without_io() {
     let old = harness
         .worker
         .file_creates
-        .admissions
+        .ingress()
         .with_waiting(|waiting| waiting[0].clone());
     assert_eq!(harness.connection.select(workspace()).unwrap(), 2);
     assert!(
@@ -353,7 +355,7 @@ fn queued_navigation_stop_receiver_drop_and_capacity_are_explicit_without_io() {
     let other = harness
         .worker
         .file_creates
-        .admissions
+        .ingress()
         .with_waiting(|waiting| waiting[1].clone());
     assert!(withdrawn.withdraw());
     assert!(
@@ -390,7 +392,7 @@ fn queued_navigation_stop_receiver_drop_and_capacity_are_explicit_without_io() {
     harness
         .worker
         .file_creates
-        .admissions
+        .ingress()
         .with_waiting(|waiting| {
             harness.connection.stop();
             assert!(waiting.iter().all(|admission| !admission.is_waiting()));
@@ -469,7 +471,7 @@ fn failed_preparations_release_waiting_capacity_without_navigation() {
             harness
                 .worker
                 .file_creates
-                .admissions
+                .ingress()
                 .with_waiting(|waiting| waiting.iter().all(|admission| !admission.is_waiting()))
         );
     }

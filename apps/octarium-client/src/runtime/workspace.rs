@@ -15,7 +15,7 @@ mod tests;
 use octarium_client_workspace::{
     Acquisition, ObservationError, SourceError,
     prewarm::Claim,
-    selection::{Opening, SelectionRequest, retain_readings, validate_snapshot},
+    selection::{ObservedLease, Opening, SelectionRequest, retain_readings, validate_snapshot},
 };
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
@@ -755,23 +755,22 @@ impl Worker {
         expected_daemon: ServiceId,
         mut observation: Observation,
     ) -> Result<(), Failure> {
+        let lease = ObservedLease::validate(
+            &observation.workspace,
+            &selection,
+            &expected_daemon,
+            &observation.service,
+            observation.snapshot(),
+        )
+        .map_err(|error| match error {
+            ObservationError::Source(error) => source_failure(error),
+            ObservationError::Snapshot(error) => error.into(),
+        })?;
         let SelectionRequest {
             request,
             key,
             hints,
         } = selection;
-        self.workspace_lanes
-            .accept_observation(
-                &observation.workspace,
-                &key,
-                &expected_daemon,
-                &observation.service,
-                observation.snapshot(),
-            )
-            .map_err(|error| match error {
-                ObservationError::Source(error) => source_failure(error),
-                ObservationError::Snapshot(error) => error.into(),
-            })?;
         self.session_closes.register(
             request,
             octarium_ui_sessions::controller::closing::CloseAuthority {
@@ -932,6 +931,7 @@ impl Worker {
         }
         self.retired_sessions
             .retain(|owner| owner.has_permission_receipts() || owner.has_custody());
+        lease.publish(&self.workspace_lanes, opening(&self.model, &self.request));
         if snapshot_sessions.is_some() {
             self.reveal_workspace(&mut observation, hints);
         } else {

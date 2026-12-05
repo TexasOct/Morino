@@ -43,29 +43,6 @@ impl<W: WorkspaceLease> WorkspaceOwner<W> {
         Selection { key, retained }
     }
 
-    /// Check the real source and workspace stream before making the lease reusable.
-    pub fn accept_observation(
-        &self,
-        lease: &Arc<W>,
-        key: &WorkspaceKey,
-        daemon: &ServiceId,
-        service: &ServiceId,
-        snapshot: Option<&octarium_api::BackendSnapshot>,
-    ) -> Result<(), ObservationError<W::Error>> {
-        let actual = lease
-            .daemon_service()
-            .map_err(|error| ObservationError::Source(SourceError::Lease(error)))?;
-        if lease.key() != key || &actual != daemon {
-            return Err(ObservationError::Source(SourceError::Changed));
-        }
-        if let Some(snapshot) = snapshot {
-            selection::validate_snapshot(snapshot, service, key)
-                .map_err(ObservationError::Snapshot)?;
-        }
-        self.remember(lease);
-        Ok(())
-    }
-
     /// Commit to the weak index only after the caller accepts the acquisition.
     pub fn remember(&self, lease: &Arc<W>) {
         self.0

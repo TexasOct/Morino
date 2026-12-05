@@ -1,6 +1,10 @@
 //! Correlate workspace publication with the admitted selection request.
 
-use octarium_api::{ServiceId, WorkspaceKey};
+use std::sync::Arc;
+
+use octarium_api::{BackendSnapshot, ServiceId, WorkspaceKey};
+
+use crate::{ObservationError, SourceError, WorkspaceLease, WorkspaceOwner};
 
 /// One startup attempt, deferred until the saved workspace's registry answers.
 #[derive(Default)]
@@ -113,9 +117,54 @@ pub struct Opening<'a> {
 
 impl Opening<'_> {
     pub fn accepts(&self, selection: &SelectionRequest) -> bool {
-        self.admitted_request == selection.request
-            && self.worker_request == selection.request
-            && self.target == Some(&selection.key)
+        self.matches(selection.request, &selection.key)
+    }
+
+    fn matches(&self, request: u64, key: &WorkspaceKey) -> bool {
+        self.admitted_request == request
+            && self.worker_request == request
+            && self.target == Some(key)
+    }
+}
+
+/// A validated observation held while its feature owners attach to the lease.
+#[must_use]
+pub struct ObservedLease<W> {
+    lease: Arc<W>,
+    request: u64,
+}
+
+impl<W: WorkspaceLease> ObservedLease<W> {
+    pub fn validate(
+        lease: &Arc<W>,
+        selection: &SelectionRequest,
+        daemon: &ServiceId,
+        service: &ServiceId,
+        snapshot: Option<&BackendSnapshot>,
+    ) -> Result<Self, ObservationError<W::Error>> {
+        let actual = lease
+            .daemon_service()
+            .map_err(|error| ObservationError::Source(SourceError::Lease(error)))?;
+        if lease.key() != &selection.key || &actual != daemon {
+            return Err(ObservationError::Source(SourceError::Changed));
+        }
+        if let Some(snapshot) = snapshot {
+            validate_snapshot(snapshot, service, &selection.key)
+                .map_err(ObservationError::Snapshot)?;
+        }
+        Ok(Self {
+            lease: lease.clone(),
+            request: selection.request,
+        })
+    }
+
+    /// Publish only a live lease still owned by the admitted foreground selection.
+    pub fn publish(self, owner: &WorkspaceOwner<W>, opening: Opening<'_>) -> bool {
+        if !opening.matches(self.request, self.lease.key()) || self.lease.is_invalidated() {
+            return false;
+        }
+        owner.remember(&self.lease);
+        true
     }
 }
 

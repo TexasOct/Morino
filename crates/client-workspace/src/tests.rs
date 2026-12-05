@@ -68,6 +68,44 @@ fn retained_binding_shares_the_exact_lease_and_the_index_is_weak() {
 }
 
 #[test]
+fn a_validated_lease_enters_the_index_only_when_the_same_selection_commits() {
+    use crate::selection::{ObservedLease, Opening, SelectionRequest};
+
+    let owner = WorkspaceOwner::default();
+    let original = Arc::new(lease(&Arc::default()));
+    let selection = SelectionRequest {
+        request: 7,
+        key: original.key.clone(),
+        hints: vec![],
+    };
+    let candidate = || {
+        ObservedLease::validate(
+            &original,
+            &selection,
+            &original.daemon,
+            &original.daemon,
+            None,
+        )
+        .ok()
+        .expect("same workspace and daemon")
+    };
+    let opening = |admitted_request| Opening {
+        admitted_request,
+        worker_request: 7,
+        target: Some(&selection.key),
+    };
+    let prepared = candidate();
+    assert!(owner.try_live(&selection.key).is_none());
+    assert!(!prepared.publish(&owner, opening(8)));
+    assert!(owner.try_live(&selection.key).is_none());
+    assert!(candidate().publish(&owner, opening(7)));
+    assert!(Arc::ptr_eq(
+        &owner.try_live(&selection.key).unwrap(),
+        &original
+    ));
+}
+
+#[test]
 fn replacement_and_fresh_selection_never_reuse_or_revoke_the_old_lease() {
     let owner = WorkspaceOwner::default();
     let drops = Arc::new(AtomicUsize::new(0));

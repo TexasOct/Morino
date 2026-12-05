@@ -20,7 +20,7 @@ use octarium_api::{
     Wake, WorkspaceKey,
     events::{BackendEvent, EventWakes, SubscriptionSource},
     identity::{EventCursor, ResourceKey},
-    requests::{RequestQueue, RequestReceiver, RequestSequence},
+    requests::RequestSequence,
     snapshots::SessionSnapshot,
     terminal_agents::TerminalAgentSnapshot,
 };
@@ -60,6 +60,7 @@ use super::{
 pub use octarium_ui_sessions::history::{HistoryDemand, HistoryLoad, HistoryStatus};
 #[cfg(all(test, unix))]
 mod permissions;
+#[cfg(test)]
 mod queries;
 pub(super) mod shared_observation;
 
@@ -656,7 +657,7 @@ pub struct RemoteBackend {
     service: ServiceId,
     capabilities: Capabilities,
     commands: Commands,
-    queries: queries::Queries,
+    queries: octarium_client_ipc::query_queue::Queries,
     bootstrap: WireBootstrap,
     events: Arc<SubscriptionSource<BackendEvent>>,
     snapshot: Arc<Mutex<BackendSnapshot>>,
@@ -700,7 +701,7 @@ impl RemoteBackend {
             key.clone(),
             request_failed,
         );
-        let queries = queries::Queries::start_async(
+        let queries = octarium_client_ipc::query_queue::Queries::start_async(
             sequence,
             capacity,
             Arc::new({
@@ -714,7 +715,7 @@ impl RemoteBackend {
                     })
                 }
             }),
-        )?;
+        );
         let workspace = WireWorkspaceKey::from(&key);
         let stop = Arc::new(AtomicBool::new(false));
         let permissions = PermissionConsumer::default();
@@ -1071,8 +1072,6 @@ impl Backend for RemoteBackend {
         })
     }
 }
-
-const WORKER_IDLE: Duration = Duration::from_millis(200);
 
 fn request_failed(error: RequestError) -> BackendError {
     remote_failed(error.into())

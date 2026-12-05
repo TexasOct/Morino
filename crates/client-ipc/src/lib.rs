@@ -16,6 +16,7 @@ pub mod outbound;
 pub mod permission;
 pub mod provisioning;
 pub mod pty;
+pub mod query_queue;
 pub mod recovery;
 pub mod registry;
 pub mod request;

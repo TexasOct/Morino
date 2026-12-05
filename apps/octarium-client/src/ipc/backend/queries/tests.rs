@@ -1,9 +1,10 @@
-use std::{sync::mpsc, time::Duration};
+use std::{num::NonZeroUsize, sync::mpsc, time::Duration};
 
 use octarium_api::{BackendId, RequestPoll, SessionKey};
+use octarium_client_ipc::query_queue::Queries;
 use octarium_domain::SessionId;
 
-use super::*;
+use super::super::*;
 
 #[test]
 fn count_bounded_history_page_roundtrips_in_fragments() {
@@ -108,21 +109,28 @@ fn session_snapshot_is_not_queued_behind_slow_discovery() {
     let service = ServiceId { backend, epoch: 1 };
     let (entered, observed) = mpsc::channel();
     let (release, gate) = mpsc::channel();
-    let gate = Mutex::new(gate);
-    let queries = Queries::start(
+    let gate = Arc::new(Mutex::new(gate));
+    let queries = Queries::start_async(
         RequestSequence::new(service),
         NonZeroUsize::new(2).unwrap(),
-        move |sequence, query| {
-            entered
-                .send((sequence, matches!(query, Query::Session { .. })))
-                .unwrap();
-            if matches!(query, Query::DiscoverSessions { .. }) {
-                gate.lock().unwrap().recv().unwrap();
-            }
-            Ok(QueryResult::Sessions(Vec::new()))
-        },
-    )
-    .unwrap();
+        Arc::new(move |sequence, query| {
+            let entered = entered.clone();
+            let gate = gate.clone();
+            Box::pin(async move {
+                crate::async_runtime::spawn_blocking(move || {
+                    entered
+                        .send((sequence, matches!(query, Query::Session { .. })))
+                        .unwrap();
+                    if matches!(query, Query::DiscoverSessions { .. }) {
+                        gate.lock().unwrap().recv().unwrap();
+                    }
+                    Ok(QueryResult::Sessions(Vec::new()))
+                })
+                .await
+                .unwrap()
+            })
+        }),
+    );
     let discovery = queries
         .submit(Query::DiscoverSessions {
             workspace: workspace.clone(),

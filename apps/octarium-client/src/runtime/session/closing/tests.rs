@@ -104,7 +104,7 @@ pub(in crate::runtime) fn worker() -> Worker {
         project_roots: mpsc::sync_channel(1).1,
         creation_intents: mpsc::sync_channel(1).1,
         creations: Default::default(),
-        renames: HashMap::new(),
+        renames: Default::default(),
         session_renames: Default::default(),
         session_closes: Default::default(),
         workspace_lanes: Arc::default(),

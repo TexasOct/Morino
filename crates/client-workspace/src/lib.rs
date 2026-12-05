@@ -9,7 +9,9 @@ use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
 
 pub mod prewarm;
+pub mod registry;
 pub mod registry_naming;
+pub mod registry_rename;
 pub mod selection;
 pub mod shared_observation;
 

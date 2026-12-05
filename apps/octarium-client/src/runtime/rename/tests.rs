@@ -19,7 +19,10 @@ use octarium_wire::{
 };
 
 use super::*;
-use crate::{ipc::fixtures::ScriptedControl, runtime::snapshot::WorkspaceRow};
+use crate::{
+    ipc::{RegistryCommandOutcome, fixtures::ScriptedControl},
+    runtime::snapshot::WorkspaceRow,
+};
 
 mod backends;
 
@@ -311,9 +314,13 @@ fn project_rename_readback_reuses_only_a_projection_covering_the_receipt() {
                 ..version.clone()
             }),
         });
-        let ticket = Ticket::pending();
+        let (ticket, delivery) = scripted_rename(
+            &mut harness.worker,
+            RegistryCapture::Project(capture),
+            "New project",
+        );
         complete(
-            &ticket,
+            delivery,
             RegistryCommandOutcome::Completed(Box::new(CommandResult::ProjectRenamed {
                 backend: scope.service.backend.clone(),
                 project,
@@ -321,14 +328,6 @@ fn project_rename_readback_reuses_only_a_projection_covering_the_receipt() {
                 revision: 4,
                 name: "New project".into(),
             })),
-        );
-        harness.worker.renames.insert(
-            scope.service.backend,
-            Job {
-                capture: RegistryCapture::Project(capture),
-                name: "New project".into(),
-                ticket: ticket.clone(),
-            },
         );
         harness.pump();
         assert_eq!(ticket.phase(), Phase::Completed);
@@ -443,23 +442,90 @@ fn registry_refresh_does_not_publish_after_navigation_or_over_a_newer_revision()
     }
 }
 
-fn pending() -> (Worker, Ticket, Capture) {
+struct ScriptedRename {
+    observation: RegistryCommandObservation,
+    result: tokio::sync::oneshot::Receiver<RegistryCommandOutcome>,
+}
+
+impl registry_rename::PreparedRename for ScriptedRename {
+    type Observation = RegistryCommandObservation;
+
+    fn observation(&self) -> Self::Observation {
+        self.observation.clone()
+    }
+
+    async fn execute(self) -> RegistryCommandOutcome {
+        self.result.await.expect("fixture delivers the receipt")
+    }
+}
+
+struct Delivery {
+    result: tokio::sync::oneshot::Sender<RegistryCommandOutcome>,
+    task: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
+    _peer: ScriptedControl,
+}
+
+fn scripted_rename(
+    worker: &mut Worker,
+    capture: RegistryCapture,
+    name: &str,
+) -> (Ticket, Delivery) {
+    let original = peer(|_| None);
+    let (_, fixture) = model();
+    let observation = original
+        .control
+        .prepare_registry_command(
+            &fixture.service,
+            &Command::RenameWorkspace {
+                workspace: fixture.workspace,
+                expected_revision: fixture.naming.revision,
+                name: "New name".into(),
+            },
+        )
+        .unwrap()
+        .observation();
+    let request = capture.scope().0;
+    let (queued, ticket) = RegistryQueue::new(capture, name.into());
+    let (sender, result) = tokio::sync::oneshot::channel();
+    let task = worker
+        .renames
+        .begin(
+            queued,
+            || false,
+            || request,
+            |_, _| {
+                Ok(ScriptedRename {
+                    observation,
+                    result,
+                })
+            },
+        )
+        .unwrap();
+    (
+        Ticket(ticket),
+        Delivery {
+            result: sender,
+            task,
+            _peer: original,
+        },
+    )
+}
+
+fn pending() -> (Worker, Ticket, Capture, Delivery) {
     let (model, capture) = model();
     let mut worker = session::closing::tests::worker();
     worker.model = model;
-    let ticket = Ticket::pending();
-    worker.renames.insert(
-        capture.workspace.backend.clone(),
-        Job {
-            capture: RegistryCapture::Workspace(capture.clone()),
-            name: "New name".into(),
-            ticket: ticket.clone(),
-        },
+    let (ticket, delivery) = scripted_rename(
+        &mut worker,
+        RegistryCapture::Workspace(capture.clone()),
+        "New name",
     );
-    (worker, ticket, capture)
+    (worker, ticket, capture, delivery)
 }
-fn complete(ticket: &Ticket, outcome: RegistryCommandOutcome) {
-    *ticket_results(ticket).lock().unwrap() = Some(outcome);
+
+fn complete(delivery: Delivery, outcome: RegistryCommandOutcome) {
+    delivery.result.send(outcome).unwrap();
+    crate::async_runtime::block_on(delivery.task);
 }
 fn until(mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -471,31 +537,31 @@ fn until(mut ready: impl FnMut() -> bool) {
 
 #[test]
 fn exact_receipt_updates_only_the_captured_row_without_selection_or_older_rollback() {
-    let (mut worker, ticket, capture) = pending();
+    let (mut worker, ticket, capture, delivery) = pending();
     let other = WorkspaceKey {
         workspace: WorkspaceId::parse("selected-other").unwrap(),
         ..capture.workspace.clone()
     };
     worker.model.selected = Some(other.clone());
     complete(
-        &ticket,
+        delivery,
         RegistryCommandOutcome::Completed(Box::new(receipt(&capture))),
     );
     assert!(worker.poll_workspace_rename());
     assert_eq!(ticket.phase(), Phase::Completed);
-    assert!(worker.renames.is_empty());
+    assert!(worker.renames.unresolved().next().is_none());
     assert_eq!(worker.model.workspaces[0].title, "New name");
     assert_eq!(worker.model.selected, Some(other));
     assert!(!worker.poll_workspace_rename());
     for replaced_service in [false, true] {
-        let (mut worker, ticket, capture) = pending();
+        let (mut worker, ticket, capture, delivery) = pending();
         worker.model.workspaces[0].title = "Newer name".into();
         worker.model.workspaces[0].naming.as_mut().unwrap().revision = 5;
         if replaced_service {
             worker.model.registry_service.as_mut().unwrap().epoch += 1;
         }
         complete(
-            &ticket,
+            delivery,
             RegistryCommandOutcome::Completed(Box::new(receipt(&capture))),
         );
         worker.poll_workspace_rename();
@@ -511,7 +577,7 @@ fn exact_receipt_updates_only_the_captured_row_without_selection_or_older_rollba
 #[test]
 fn mismatched_or_ambiguous_receipts_keep_custody_without_changing_the_name() {
     for kind in 0..8 {
-        let (mut worker, ticket, capture) = pending();
+        let (mut worker, ticket, capture, delivery) = pending();
         let mut result = receipt(&capture);
         let CommandResult::WorkspaceRenamed {
             workspace,
@@ -536,24 +602,23 @@ fn mismatched_or_ambiguous_receipts_keep_custody_without_changing_the_name() {
             7 => RegistryCommandOutcome::Unknown("lost reply".into()),
             _ => RegistryCommandOutcome::Completed(Box::new(result)),
         };
-        complete(&ticket, outcome);
+        complete(delivery, outcome);
         worker.poll_workspace_rename();
         assert!(matches!(ticket.phase(), Phase::Unknown(_)));
-        assert!(!worker.renames.is_empty());
+        assert!(worker.renames.unresolved().next().is_some());
         assert_eq!(worker.model.workspaces[0].title, "Old name");
-        let second = Ticket::pending();
-        worker.begin_workspace_rename(capture, "Third name".into(), second.clone());
+        let second = worker.begin_workspace_rename(capture, "Third name".into());
         assert!(matches!(second.phase(), Phase::Failed(_)));
-        assert!(!worker.renames.is_empty());
+        assert!(worker.renames.unresolved().next().is_some());
     }
-    let (mut worker, ticket, _) = pending();
+    let (mut worker, ticket, _, delivery) = pending();
     complete(
-        &ticket,
+        delivery,
         RegistryCommandOutcome::Failed(BackendError::new(ErrorCode::StaleRevision, "name changed")),
     );
     worker.poll_workspace_rename();
     assert!(matches!(ticket.phase(), Phase::Failed(_)));
-    assert!(worker.renames.is_empty());
+    assert!(worker.renames.unresolved().next().is_none());
     assert_eq!(worker.model.workspaces[0].title, "Old name");
 }
 
@@ -582,11 +647,9 @@ fn stale_capture_and_ambiguous_identity_are_refused_before_any_rpc() {
             4 => h.worker.model.connected = false,
             _ => unreachable!(),
         }
-        let ticket = Ticket::pending();
-        h.worker
-            .begin_workspace_rename(capture, "New name".into(), ticket.clone());
+        let ticket = h.worker.begin_workspace_rename(capture, "New name".into());
         assert!(matches!(ticket.phase(), Phase::Failed(_)));
-        assert!(h.worker.renames.is_empty());
+        assert!(h.worker.renames.unresolved().next().is_none());
         assert_eq!(*calls.lock().unwrap(), 0);
     }
 }

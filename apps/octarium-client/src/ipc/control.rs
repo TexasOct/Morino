@@ -380,6 +380,20 @@ impl ClientControl {
             .map_err(RemoteError::from)
     }
 
+    pub(crate) fn project_settings_at(
+        &self,
+        expected: &octarium_api::ServiceId,
+        project: &Path,
+        agent: Option<String>,
+    ) -> Result<octarium_api::snapshots::ProjectAgentSettings, RemoteError> {
+        let lane = self.registry_client_at(expected)?;
+        let project = WirePath::from_path(project)?;
+        Ok(
+            octarium_client_ipc::registry::project_settings(&lane.requests, project, agent)?
+                .to_api()?,
+        )
+    }
+
     /// Decode the project read model at the IPC seam without acquiring a workspace.
     pub fn project_settings_snapshot(
         &self,

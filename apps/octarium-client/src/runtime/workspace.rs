@@ -1017,7 +1017,7 @@ impl Worker {
             return false;
         }
         let added = self
-            .add_project(&root, &service)
+            .add_project(&root, request, &service)
             .map_err(|error| format!("Could not add {}: {error}", root.display()));
         let changed = added.is_ok();
         let _ = result.try_send(added);
@@ -1028,22 +1028,14 @@ impl Worker {
     fn add_project(
         &mut self,
         root: &std::path::Path,
+        request: u64,
         service: &ServiceId,
     ) -> Result<ProjectId, String> {
         let control = self.daemons.control_for_service(&self.backend, service)?;
-        let validated = control
-            .validate_project(root)
-            .map_err(|error| error.to_string())?;
-        let project = control
-            .register_project_metadata(
-                root,
-                validated.display_name.clone(),
-                validated.description.clone(),
-            )
-            .map_err(|error| error.to_string())?;
-        let registry = control
-            .registry_snapshot_at(service)
-            .map_err(|error| error.to_string())?;
+        let (project, registry) =
+            octarium_client_workspace::registry::register_project(control, service, root, || {
+                !self.stop.load(Ordering::Acquire) && self.current_registry(request, service)
+            })?;
         if self.daemons.update_registry_for(service, &registry)
             && self.model.registry_service.as_ref() == Some(service)
         {

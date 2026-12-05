@@ -161,7 +161,7 @@ impl Connection {
                 project_roots,
                 creation_intents,
                 creations: Default::default(),
-                renames: HashMap::new(),
+                renames: Default::default(),
                 session_renames: Default::default(),
                 session_closes: Default::default(),
                 workspace_lanes: worker_workspace_lanes,

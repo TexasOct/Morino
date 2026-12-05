@@ -96,35 +96,32 @@ fn unknown_backend_a_does_not_block_b_or_probe_through_b_and_same_backend_reconn
     });
     let mut h = Harness::new(peer_a.control.clone());
     h.worker.model = model_a;
-    let ticket_a = Ticket::pending();
-    h.worker
-        .begin_workspace_rename(capture_a.clone(), "New name".into(), ticket_a.clone());
+    let ticket_a = h
+        .worker
+        .begin_workspace_rename(capture_a.clone(), "New name".into());
     until(|| matches!(ticket_a.phase(), Phase::Unknown(_)));
     h.worker.poll_workspace_rename();
-    assert_eq!(h.worker.renames.len(), 1);
+    assert_eq!(h.worker.renames.unresolved().count(), 1);
 
     h.worker.backend.disconnect();
     h.worker.model = model_b;
     install_registry_control(&mut h.worker, peer_b.control.clone());
-    let ticket_b = Ticket::pending();
-    h.worker
-        .begin_workspace_rename(capture_b.clone(), "New name".into(), ticket_b.clone());
+    let ticket_b = h
+        .worker
+        .begin_workspace_rename(capture_b.clone(), "New name".into());
     until(|| ticket_b.phase() == Phase::Completed);
     h.worker.poll_workspace_rename();
     assert_eq!(h.worker.model.workspaces[0].title, "New name");
     assert_eq!(
-        h.worker.renames.len(),
+        h.worker.renames.unresolved().count(),
         1,
         "A's unknown outcome remains owned"
     );
-    let replacement_attempt = Ticket::pending();
     let mut next_epoch = capture_a.clone();
     next_epoch.service.epoch += 1;
-    h.worker.begin_workspace_rename(
-        next_epoch,
-        "Replacement name".into(),
-        replacement_attempt.clone(),
-    );
+    let replacement_attempt = h
+        .worker
+        .begin_workspace_rename(next_epoch, "Replacement name".into());
     assert!(matches!(replacement_attempt.phase(), Phase::Failed(_)));
 
     h.worker.model.workspaces[0].title = "B stays current".into();
@@ -132,7 +129,7 @@ fn unknown_backend_a_does_not_block_b_or_probe_through_b_and_same_backend_reconn
     until(|| ticket_a.phase() == Phase::Completed);
     h.worker.poll_workspace_rename();
     assert_eq!(h.worker.model.workspaces[0].title, "B stays current");
-    assert!(h.worker.renames.is_empty());
+    assert!(h.worker.renames.unresolved().next().is_none());
     let calls_a = calls_a.lock().unwrap();
     let calls_b = calls_b.lock().unwrap();
     assert_eq!(
@@ -179,9 +176,7 @@ fn original_ticket_completes_or_can_be_inspected_after_its_worker_is_gone() {
             _ => None,
         });
         let mut h = Harness::new(peer.control.clone());
-        let ticket = Ticket::pending();
-        h.worker
-            .begin_workspace_rename(capture, "New name".into(), ticket.clone());
+        let ticket = h.worker.begin_workspace_rename(capture, "New name".into());
         arrived.recv_timeout(Duration::from_secs(3)).unwrap();
         drop(h);
         release.send(()).unwrap();
@@ -243,17 +238,17 @@ fn queued_rename_is_refused_without_sending_when_stopping_or_losing_its_worker()
 fn unresolved_backend_capacity_refuses_without_evicting_any_original() {
     let mut worker = session::closing::tests::worker();
     let mut retained = Vec::new();
+    const MAX_UNRESOLVED_RENAMES: usize = 8;
     for index in 0..MAX_UNRESOLVED_RENAMES {
         let (_, capture) = at(&format!("pending-{index}"), 7);
-        let ticket = Ticket::pending();
-        ticket.0.lock().unwrap().phase = Phase::Unknown("original receipt unavailable".into());
-        worker.renames.insert(
-            capture.workspace.backend.clone(),
-            Job {
-                capture: RegistryCapture::Workspace(capture.clone()),
-                name: "New name".into(),
-                ticket: ticket.clone(),
-            },
+        let (ticket, delivery) = scripted_rename(
+            &mut worker,
+            RegistryCapture::Workspace(capture.clone()),
+            "New name",
+        );
+        complete(
+            delivery,
+            RegistryCommandOutcome::Unknown("original receipt unavailable".into()),
         );
         retained.push((capture, ticket));
     }
@@ -267,13 +262,17 @@ fn unresolved_backend_capacity_refuses_without_evicting_any_original() {
     });
     worker.model = model().0;
     install_registry_control(&mut worker, peer.control.clone());
-    let refused = Ticket::pending();
-    worker.begin_workspace_rename(model().1, "New name".into(), refused.clone());
+    let refused = worker.begin_workspace_rename(model().1, "New name".into());
     assert!(matches!(refused.phase(), Phase::Failed(detail) if detail.contains("capacity")));
     assert_eq!(*calls.lock().unwrap(), 0);
-    assert_eq!(worker.renames.len(), MAX_UNRESOLVED_RENAMES);
+    assert_eq!(worker.renames.unresolved().count(), MAX_UNRESOLVED_RENAMES);
     for (capture, ticket) in retained {
-        assert!(worker.renames.contains_key(&capture.workspace.backend));
+        assert!(
+            worker
+                .renames
+                .unresolved()
+                .any(|backend| backend == &capture.workspace.backend)
+        );
         assert!(matches!(ticket.phase(), Phase::Unknown(_)));
     }
 }

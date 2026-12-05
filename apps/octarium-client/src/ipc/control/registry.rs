@@ -4,10 +4,16 @@
 //! The consuming execute method can send once; the observation half only probes
 //! the original connection's ledger, never a replacement and never a replay.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
-use octarium_api::{BackendError, Command, CommandResult, ServiceId};
+use octarium_api::{
+    Command, ServiceId, WorkspaceKey,
+    git::GitBranch,
+    snapshots::{ProjectAgentSettings, RegistrySnapshot},
+};
 use octarium_client_ipc::registry::RegistryCommand;
+use octarium_client_workspace::registry::RegistryTransport;
+use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition};
 use octarium_protocol::RequestId;
 use octarium_wire::{
     catalog::WireCommandResult,
@@ -19,14 +25,7 @@ use super::{ClientControl, RemoteClient, RemoteError};
 #[cfg(test)]
 mod tests;
 
-/// A result for the exact original mutation. Unknown is not retry permission.
-#[derive(Debug)]
-pub enum RegistryCommandOutcome {
-    Completed(Box<CommandResult>),
-    Failed(BackendError),
-    Pending,
-    Unknown(String),
-}
+pub use octarium_client_workspace::registry_rename::Outcome as RegistryCommandOutcome;
 
 /// Observation authority, including the exact lane/origin and request ID.
 #[derive(Clone)]
@@ -165,5 +164,87 @@ fn decode_observe_outcome(
             "the original registry command receipt is unavailable or has another kind".into(),
         ),
         Err(error) => RegistryCommandOutcome::Unknown(error.to_string()),
+    }
+}
+
+impl octarium_client_workspace::registry_rename::OriginalObservation
+    for RegistryCommandObservation
+{
+    async fn inspect(&self) -> RegistryCommandOutcome {
+        self.observe_async().await
+    }
+}
+
+impl octarium_client_workspace::registry_rename::PreparedRename for PreparedRegistryCommand {
+    type Observation = RegistryCommandObservation;
+
+    fn observation(&self) -> Self::Observation {
+        Self::observation(self)
+    }
+
+    async fn execute(self) -> RegistryCommandOutcome {
+        self.execute_async().await
+    }
+}
+
+impl RegistryTransport for ClientControl {
+    fn snapshot(&self, service: &ServiceId) -> Result<RegistrySnapshot, String> {
+        self.registry_snapshot_at(service)
+            .map_err(|error| error.to_string())
+    }
+
+    fn validate_project(
+        &self,
+        service: &ServiceId,
+        root: &Path,
+    ) -> Result<ProjectMetadata, String> {
+        self.registry_client_at(service)
+            .and_then(|lane| lane.validate_project(root))
+            .map_err(|error| error.to_string())
+    }
+
+    fn register_project(
+        &self,
+        service: &ServiceId,
+        root: &Path,
+        metadata: ProjectMetadata,
+    ) -> Result<ProjectMetadata, String> {
+        self.registry_client_at(service)
+            .and_then(|lane| {
+                lane.register_project(root, metadata.display_name, metadata.description)
+            })
+            .map_err(|error| error.to_string())?
+            .project
+            .to_api()
+            .map_err(|error| error.to_string())
+    }
+
+    fn register_workspace(
+        &self,
+        service: &ServiceId,
+        definition: &WorkspaceDefinition,
+        worktree_base: Option<String>,
+    ) -> Result<WorkspaceKey, String> {
+        self.register_workspace_at(service, definition, worktree_base)
+            .map_err(|error| error.to_string())
+    }
+
+    fn draft_settings(
+        &self,
+        service: &ServiceId,
+        project: &Path,
+        agent: Option<String>,
+    ) -> Result<ProjectAgentSettings, String> {
+        self.project_settings_at(service, project, agent)
+            .map_err(|error| error.to_string())
+    }
+
+    fn project_branches(
+        &self,
+        service: &ServiceId,
+        project: &ProjectId,
+    ) -> Result<Vec<GitBranch>, String> {
+        self.project_branches_at(service, project)
+            .map_err(|error| error.to_string())
     }
 }

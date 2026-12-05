@@ -1,22 +1,12 @@
 //! Registry reads and request-fenced project settings discovery.
-use octarium_api::snapshots::ProjectAgentSettings;
 #[cfg(test)]
 use octarium_api::workspace::drafts::WorkspaceProvisioningId;
+use octarium_client_workspace::registry::{self, DraftSettings};
 use octarium_sync::PoisonExt;
 
 use crate::runtime::*;
 
-/// The result retains the exact connection and discovery key it was read for;
-/// a same-backend reconnect or a newer project/agent choice cannot adopt it.
-#[derive(Clone)]
-pub(crate) struct DraftSettingsReceipt {
-    pub(crate) backend: BackendId,
-    pub(crate) service: ServiceId,
-    pub(crate) request: u64,
-    pub(crate) project: std::path::PathBuf,
-    pub(crate) agent: Option<String>,
-    pub(crate) result: Result<ProjectAgentSettings, String>,
-}
+pub(crate) use octarium_client_workspace::registry::DraftSettingsReceipt;
 
 pub(crate) type DraftSettingsResult = Arc<Mutex<Option<DraftSettingsReceipt>>>;
 pub(crate) type CreateWorkspaceResult =
@@ -64,14 +54,7 @@ impl Drop for Refresh {
 
 pub(in crate::runtime) enum Queued {
     DraftWorktree(super::worktree::Queued),
-    DraftSettings {
-        backend: BackendId,
-        service: ServiceId,
-        request: u64,
-        project: std::path::PathBuf,
-        agent: Option<String>,
-        result: DraftSettingsResult,
-    },
+    DraftSettings(DraftSettings, DraftSettingsResult),
     #[cfg(test)]
     Refresh(Refresh),
     CreateWorkspace {
@@ -88,14 +71,7 @@ impl Queued {
     pub(in crate::runtime) fn dispatch(self, worker: &mut Worker) {
         match self {
             Self::DraftWorktree(job) => job.dispatch(worker),
-            Self::DraftSettings {
-                backend,
-                service,
-                request,
-                project,
-                agent,
-                result,
-            } => worker.read_draft_settings(backend, service, request, project, agent, result),
+            Self::DraftSettings(draft, result) => worker.read_draft_settings(draft, result),
             Self::CreateWorkspace {
                 request,
                 service,
@@ -123,23 +99,10 @@ impl Queued {
                 "The connection closed before the workspace was created".into(),
             ));
         }
-        if let Self::DraftSettings {
-            backend,
-            service,
-            request,
-            project,
-            agent,
-            result,
-        } = self
-        {
-            *result.lock_or_recover() = Some(DraftSettingsReceipt {
-                backend,
-                service,
-                request,
-                project,
-                agent,
-                result: Err("The connection closed before draft settings were read".into()),
-            });
+        if let Self::DraftSettings(draft, result) = self {
+            *result.lock_or_recover() = Some(draft.receipt(Err(
+                "The connection closed before draft settings were read".into(),
+            )));
         }
     }
 }
@@ -179,14 +142,16 @@ impl Connection {
     ) -> Result<DraftSettingsResult, String> {
         let result = Arc::new(Mutex::new(None));
         self.panes
-            .try_send(PaneIntent::Registry(Queued::DraftSettings {
-                backend,
-                service,
-                request,
-                project,
-                agent,
-                result: result.clone(),
-            }))
+            .try_send(PaneIntent::Registry(Queued::DraftSettings(
+                DraftSettings {
+                    backend,
+                    service,
+                    request,
+                    project,
+                    agent,
+                },
+                result.clone(),
+            )))
             .map_err(|_| "Draft settings request mailbox busy or unavailable".to_string())?;
         Ok(result)
     }
@@ -216,9 +181,13 @@ impl Connection {
 
 impl Worker {
     pub(in crate::runtime) fn current_registry(&self, request: u64, service: &ServiceId) -> bool {
-        self.request.load(Ordering::Acquire) == request
-            && (self.model.matches_registry(request, service)
-                || (self.model.connected && self.daemons.has_connected_service(service)))
+        registry::current(
+            request,
+            self.request.load(Ordering::Acquire),
+            self.model.matches_registry(request, service),
+            self.model.connected,
+            || self.daemons.has_connected_service(service),
+        )
     }
 
     pub(in crate::runtime) fn refresh_registry(&mut self, request: u64, service: &ServiceId) {
@@ -246,8 +215,6 @@ impl Worker {
         title: &str,
         worktree_base: Option<String>,
     ) -> Result<(WorkspaceKey, octarium_domain::workspace::ProjectId), String> {
-        use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId};
-
         if self.stop.load(Ordering::Acquire) || !self.current_registry(request, service) {
             return Err("The project registry changed before workspace creation".into());
         }
@@ -264,97 +231,40 @@ impl Worker {
             .daemons
             .workspaces_for_backend(&service.backend, &self.model.workspaces);
 
-        let used: HashSet<_> = workspaces
-            .iter()
-            .filter(|row| row.project_id == project)
-            .map(|row| row.title.to_lowercase())
-            .collect();
-        let name = (1..=used.len() + 1)
-            .map(|number| {
-                if number == 1 {
-                    title.to_owned()
-                } else {
-                    format!("{title} {number}")
-                }
-            })
-            .find(|name| !used.contains(&name.to_lowercase()))
-            .expect("one more candidate than occupied names");
-        let definition = WorkspaceDefinition {
-            id: WorkspaceId::new(),
-            project_id: project.clone(),
-            checkout: None,
-            name,
-            session_ids: Vec::new(),
-        };
         let control = self.daemons.control_for_service(&self.backend, service)?;
-        let isolated = worktree_base.is_some();
-        let key = match control.register_workspace_at(service, &definition, worktree_base) {
-            Ok(key) => key,
-            Err(error) => {
-                // A missing receipt is not proof that the daemon did not commit.
-                // Reconcile this exact identity on the captured lane; never replay
-                // the mutation to find out whether it succeeded.
-                let committed =
-                    control
-                        .registry_snapshot_at(service)
-                        .ok()
-                        .is_some_and(|registry| {
-                            registry.workspaces.iter().any(|row| {
-                                row.id == definition.id
-                                    && row.project_id == project
-                                    && row.checkout.is_some() == isolated
-                            })
-                        });
-                if !committed {
-                    return Err(error.to_string());
-                }
-                WorkspaceKey {
-                    backend: service.backend.clone(),
-                    workspace: definition.id,
-                }
-            }
-        };
+        let result = registry::create_workspace(
+            control,
+            service,
+            project.clone(),
+            title,
+            worktree_base,
+            workspaces
+                .iter()
+                .filter(|row| row.project_id == project)
+                .map(|row| row.title.as_str()),
+        )?;
         self.refresh_registry(request, service);
-        Ok((key, project))
+        Ok(result)
     }
 
-    fn read_draft_settings(
-        &mut self,
-        backend: BackendId,
-        service: ServiceId,
-        request: u64,
-        project: std::path::PathBuf,
-        agent: Option<String>,
-        result: DraftSettingsResult,
-    ) {
-        let current = self.current_registry(request, &service)
+    fn read_draft_settings(&mut self, draft: DraftSettings, result: DraftSettingsResult) {
+        let current = draft.backend == draft.service.backend
+            && self.current_registry(draft.request, &draft.service)
             && self
                 .daemons
-                .projects_for_backend(&backend, &self.model.projects)
+                .projects_for_backend(&draft.backend, &self.model.projects)
                 .iter()
-                .any(|row| !row.archived && row.id.as_path() == project);
-        let outcome = if current {
-            (|| {
-                let control = self
-                    .daemons
-                    .control_for_service(&self.backend, &service)
-                    .map_err(str::to_owned)?;
-                control
-                    .project_settings_snapshot(&project, agent.clone())
-                    .map_err(|error| error.to_string())
-            })()
+                .any(|row| !row.archived && row.id.as_path() == draft.project);
+        let transport = if current {
+            self.daemons
+                .control_for_service(&self.backend, &draft.service)
+                .map_err(str::to_owned)
         } else {
-            Err("The selected project belongs to a stale connection".to_string())
+            Err("The selected project belongs to a stale connection".into())
         };
+        let receipt = draft.read(transport);
         if let Ok(mut slot) = result.lock() {
-            *slot = Some(DraftSettingsReceipt {
-                backend,
-                service,
-                request,
-                project,
-                agent,
-                result: outcome,
-            });
+            *slot = Some(receipt);
         }
     }
 }

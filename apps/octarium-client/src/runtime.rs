@@ -350,7 +350,7 @@ struct Worker {
     project_roots: Receiver<workspace::AddProject>,
     creation_intents: Receiver<(WorkspaceKey, u64, Option<session::FirstSession>)>,
     creations: octarium_ui_sessions::controller::creation::Creations,
-    renames: HashMap<octarium_api::BackendId, rename::Job>,
+    renames: rename::Renames,
     session_renames: octarium_ui_sessions::controller::naming::Renames,
     session_closes: octarium_ui_sessions::controller::closing::Closes,
     workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,

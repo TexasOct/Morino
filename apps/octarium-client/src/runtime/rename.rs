@@ -1,12 +1,14 @@
 //! Captured workspace/session rename, original request custody and non-replaying probes.
-use octarium_client_workspace::registry_naming::{self, AppliedRename};
-use octarium_sync::PoisonExt;
+use octarium_client_workspace::{
+    registry_naming::{AppliedRename, Target},
+    registry_rename::{self, Capture as _, Publication},
+};
 pub(crate) use octarium_ui_sessions::controller::naming::SessionCapture;
 use octarium_ui_sessions::controller::naming::SessionTicket;
 pub(crate) use octarium_ui_surface::window::rename::RenamePhase as Phase;
 
 use super::*;
-use crate::ipc::{RegistryCommandObservation, RegistryCommandOutcome};
+use crate::ipc::RegistryCommandObservation;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -17,12 +19,12 @@ pub(crate) use super::{
 };
 
 #[derive(Clone)]
-enum RegistryCapture {
+pub(super) enum RegistryCapture {
     Workspace(Capture),
     Project(ProjectCapture),
 }
 
-impl RegistryCapture {
+impl registry_rename::Capture for RegistryCapture {
     fn scope(&self) -> (u64, &ServiceId) {
         match self {
             Self::Workspace(capture) => (capture.request, &capture.service),
@@ -30,6 +32,21 @@ impl RegistryCapture {
         }
     }
 
+    fn target(&self) -> Target<'_> {
+        match self {
+            Self::Workspace(capture) => Target::Workspace {
+                key: &capture.workspace,
+                naming: &capture.naming,
+            },
+            Self::Project(capture) => Target::Project {
+                id: &capture.project,
+                version: &capture.version,
+            },
+        }
+    }
+}
+
+impl RegistryCapture {
     fn command(&self, model: &Snapshot, name: &str) -> Result<Command, String> {
         match self {
             Self::Workspace(c) => c.command(
@@ -46,88 +63,34 @@ impl RegistryCapture {
     }
 }
 
+type RegistryQueue = registry_rename::Queued<RegistryCapture, RegistryCommandObservation>;
+pub(super) type Renames = registry_rename::Renames<RegistryCapture, RegistryCommandObservation>;
+
 #[derive(Clone)]
-pub(crate) struct Ticket(Arc<Mutex<State>>);
-struct State {
-    phase: Phase,
-    observation: Option<RegistryCommandObservation>,
-    checking: bool,
-    expected: Option<(RegistryCapture, String)>,
-    results: Arc<Mutex<Option<RegistryCommandOutcome>>>,
-}
+pub(crate) struct Ticket(registry_rename::Ticket<RegistryCapture, RegistryCommandObservation>);
 
 impl Ticket {
-    fn pending() -> Self {
-        Self(Arc::new(Mutex::new(State {
-            phase: Phase::Pending,
-            observation: None,
-            checking: false,
-            expected: None,
-            results: Arc::new(Mutex::new(None)),
-        })))
-    }
     pub(crate) fn phase(&self) -> Phase {
-        self.0.lock_or_recover().phase.clone()
-    }
-    /// Completion belongs to the original ticket, not the currently connected
-    /// backend or the runtime polling loop. Shutdown cannot strand its receipt.
-    fn deliver(&self, result: RegistryCommandOutcome) {
-        let mut state = self.0.lock_or_recover();
-        if let Some((capture, name)) = &state.expected {
-            state.phase = receipt(capture, name, &result).0;
+        match self.0.phase() {
+            registry_rename::Phase::Pending => Phase::Pending,
+            registry_rename::Phase::Completed => Phase::Completed,
+            registry_rename::Phase::Failed(reason) => Phase::Failed(reason),
+            registry_rename::Phase::Unknown(reason) => Phase::Unknown(reason),
         }
-        state.checking = false;
-        *state.results.lock_or_recover() = Some(result);
     }
-    /// Only observes the original lane; never submits the mutation again.
+
     pub(crate) fn check(&self) -> Result<(), String> {
-        let mut state = self.0.lock_or_recover();
-        if !matches!(state.phase, Phase::Unknown(_)) || state.checking {
-            return Err("The original rename is not available for observation".into());
-        }
-        let observation = state
-            .observation
-            .clone()
-            .ok_or("No original rename receipt is available")?;
-        state.checking = true;
-        let ticket = self.clone();
-        crate::async_runtime::spawn(async move {
-            // The worker validates the exact receipt before publishing success.
-            let result = observation.observe_async().await;
-            ticket.deliver(result);
-        });
+        crate::async_runtime::spawn(self.0.check()?);
         Ok(())
     }
 }
 
-// Results live with the operation job, including after navigation. A ticket has
-// no cancellation behavior; dropping the window cannot cancel an admitted RPC.
-fn ticket_results(ticket: &Ticket) -> Arc<Mutex<Option<RegistryCommandOutcome>>> {
-    ticket.0.lock_or_recover().results.clone()
-}
+pub(super) struct Queued(RegistryQueue);
 
-/// A mailbox admission is not RPC admission. If the receiver disappears, the
-/// queued owner must finish its unsent ticket without inventing an unknown RPC.
-pub(super) struct Queued(Option<(RegistryCapture, String, Ticket)>);
 impl Queued {
-    pub(super) fn dispatch(mut self, worker: &mut Worker) {
-        let (capture, name, ticket) = self.0.take().expect("queued rename consumed once");
-        worker.begin_registry_rename(capture, name, ticket);
+    pub(super) fn dispatch(self, worker: &mut Worker) {
+        worker.begin_registry_rename(self.0);
     }
-}
-impl Drop for Queued {
-    fn drop(&mut self) {
-        if let Some((_, _, ticket)) = self.0.take() {
-            ticket.0.lock_or_recover().phase =
-                Phase::Failed("The connection closed before the rename was sent".into());
-        }
-    }
-}
-
-pub(super) struct Job {
-    capture: RegistryCapture,
-    name: String,
-    ticket: Ticket,
 }
 
 impl Connection {
@@ -153,182 +116,80 @@ impl Connection {
         {
             return Err("The captured registry observation changed".into());
         }
-        let ticket = Ticket::pending();
+        let (queued, ticket) = RegistryQueue::new(capture, name);
         self.panes
-            .try_send(PaneIntent::RenameRegistry(Queued(Some((
-                capture,
-                name,
-                ticket.clone(),
-            )))))
+            .try_send(PaneIntent::RenameRegistry(Queued(queued)))
             .map_err(|_| "The rename command mailbox is busy or unavailable".to_owned())?;
-        Ok(ticket)
+        Ok(Ticket(ticket))
     }
 }
 
-const MAX_UNRESOLVED_RENAMES: usize = 8;
-
 impl Worker {
     pub(super) fn poll_workspace_rename(&mut self) -> bool {
-        let jobs = std::mem::take(&mut self.renames);
-        let mut changed = false;
-        for (backend, job) in jobs {
-            let Some(result) = ticket_results(&job.ticket).lock_or_recover().take() else {
-                self.renames.insert(backend, job);
-                continue;
-            };
-            changed = true;
-            let (phase, applied) = receipt(&job.capture, &job.name, &result);
-            match applied {
-                Some(AppliedRename::Workspace(rename)) => {
-                    if let Some(row) = self
-                        .model
-                        .workspaces
-                        .iter_mut()
-                        .find(|row| &row.key == rename.key())
-                    {
-                        rename.patch(
-                            self.model.registry_service.as_ref(),
-                            &mut row.title,
-                            &mut row.naming,
-                        );
-                    }
-                }
-                Some(AppliedRename::Project(rename)) => {
-                    let (request, service) = job.capture.scope();
-                    if !self.current_registry(request, service)
-                        || !rename.covered_by(
-                            self.model.registry_service.as_ref(),
-                            self.model
-                                .projects
-                                .iter()
-                                .map(|row| (&row.id, row.version.as_ref(), row.title.as_str())),
-                        )
-                    {
-                        self.refresh_registry(request, service);
-                    }
-                }
-                None => {
-                    if let RegistryCapture::Project(capture) = &job.capture
-                        && let RegistryCommandOutcome::Failed(error) = &result
-                        && registry_naming::project_failure_needs_readback(error.code)
-                    {
-                        self.refresh_registry(capture.request, &capture.service);
-                    }
+        let mut renames = std::mem::take(&mut self.renames);
+        let changed = renames.poll(|request, service, publication| match publication {
+            Publication::Applied(AppliedRename::Workspace(rename)) => {
+                if let Some(row) = self
+                    .model
+                    .workspaces
+                    .iter_mut()
+                    .find(|row| &row.key == rename.key())
+                {
+                    rename.patch(
+                        self.model.registry_service.as_ref(),
+                        &mut row.title,
+                        &mut row.naming,
+                    );
                 }
             }
-            let settled = matches!(phase, Phase::Completed | Phase::Failed(_));
-            {
-                let mut state = job.ticket.0.lock_or_recover();
-                // Production tickets advance when their original executor delivers.
-                // A later probe may already have delivered a stronger receipt while
-                // this poll was publishing an earlier observation.
-                if state.expected.is_none() {
-                    state.phase = phase;
-                    state.checking = false;
+            Publication::Applied(AppliedRename::Project(rename)) => {
+                if !self.current_registry(request, service)
+                    || !rename.covered_by(
+                        self.model.registry_service.as_ref(),
+                        self.model
+                            .projects
+                            .iter()
+                            .map(|row| (&row.id, row.version.as_ref(), row.title.as_str())),
+                    )
+                {
+                    self.refresh_registry(request, service);
                 }
             }
-            if !settled {
-                self.renames.insert(backend, job);
-            }
-        }
+            Publication::Readback => self.refresh_registry(request, service),
+        });
+        self.renames = renames;
         changed
     }
 
     #[cfg(test)]
-    pub(super) fn begin_workspace_rename(
-        &mut self,
-        capture: Capture,
-        name: String,
-        ticket: Ticket,
-    ) {
-        self.begin_registry_rename(RegistryCapture::Workspace(capture), name, ticket);
+    fn begin_workspace_rename(&mut self, capture: Capture, name: String) -> Ticket {
+        let (queued, ticket) = RegistryQueue::new(RegistryCapture::Workspace(capture), name);
+        self.begin_registry_rename(queued);
+        Ticket(ticket)
     }
 
-    fn begin_registry_rename(&mut self, capture: RegistryCapture, name: String, ticket: Ticket) {
-        let (request, service) = capture.scope();
-        let admitted = (|| {
-            if self.stop.load(Ordering::Acquire) {
-                return Err("The connection closed before the rename was sent".to_owned());
-            }
-            if self.renames.contains_key(&service.backend) {
-                return Err("An original registry rename is still unresolved".to_owned());
-            }
-            if self.renames.len() >= MAX_UNRESOLVED_RENAMES {
-                return Err("Original registry rename custody is at capacity".to_owned());
-            }
-            if !self.current_registry(request, service) {
-                return Err("The captured registry authority changed".into());
-            }
-            let prepared = self
-                .daemons
-                .control_for_service(&self.backend, service)?
-                .prepare_registry_command(service, &capture.command(&self.model, &name)?)
-                .map_err(|e| e.to_string())?;
-            // Preparation can block on a new control-lane handshake. It has
-            // reserved an identity, not sent a mutation. Fence shutdown and
-            // navigation again before admitting the independent executor.
-            if self.stop.load(Ordering::Acquire) {
-                return Err("The connection closed before the rename was sent".to_owned());
-            }
-            if self.request.load(Ordering::Acquire) != request {
-                return Err("The captured registry observation changed".to_owned());
-            }
-            {
-                let mut state = ticket.0.lock_or_recover();
-                state.observation = Some(prepared.observation());
-                state.expected = Some((capture.clone(), name.clone()));
-            }
-            let original = ticket.clone();
-            crate::async_runtime::spawn(async move {
-                let result = prepared.execute_async().await;
-                original.deliver(result);
-            });
-            Ok(())
-        })();
-        if let Err(error) = admitted {
-            ticket.0.lock_or_recover().phase = Phase::Failed(error);
-            return;
-        }
-        self.renames.insert(
-            service.backend.clone(),
-            Job {
-                capture,
-                name,
-                ticket,
+    fn begin_registry_rename(&mut self, queued: RegistryQueue) {
+        let mut renames = std::mem::take(&mut self.renames);
+        let executor = renames.begin(
+            queued,
+            || self.stop.load(Ordering::Acquire),
+            || self.request.load(Ordering::Acquire),
+            |capture, name| {
+                let (request, service) = capture.scope();
+                if !self.current_registry(request, service) {
+                    return Err("The captured registry authority changed".into());
+                }
+                self.daemons
+                    .control_for_service(&self.backend, service)?
+                    .prepare_registry_command(service, &capture.command(&self.model, name)?)
+                    .map_err(|error| error.to_string())
             },
         );
-    }
-}
-
-fn receipt<'a>(
-    capture: &'a RegistryCapture,
-    name: &str,
-    result: &'a RegistryCommandOutcome,
-) -> (Phase, Option<AppliedRename<'a>>) {
-    let phase = match result {
-        RegistryCommandOutcome::Completed(result) => {
-            let target = match capture {
-                RegistryCapture::Workspace(capture) => registry_naming::Target::Workspace {
-                    key: &capture.workspace,
-                    naming: &capture.naming,
-                },
-                RegistryCapture::Project(capture) => registry_naming::Target::Project {
-                    id: &capture.project,
-                    version: &capture.version,
-                },
-            };
-            if let Some(rename) = target.verify(capture.scope().1, name, result) {
-                return (Phase::Completed, Some(rename));
-            }
-            Phase::Unknown("The original reply does not prove this exact rename".into())
+        self.renames = renames;
+        if let Some(executor) = executor {
+            crate::async_runtime::spawn(executor);
         }
-        RegistryCommandOutcome::Failed(error) => Phase::Failed(error.to_string()),
-        RegistryCommandOutcome::Pending => Phase::Unknown(
-            "The original rename is still pending; check its receipt without resending".into(),
-        ),
-        RegistryCommandOutcome::Unknown(reason) => Phase::Unknown(reason.clone()),
-    };
-    (phase, None)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

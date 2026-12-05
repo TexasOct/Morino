@@ -19,7 +19,7 @@ use octarium_wire::{
     ids::WireWorkspaceKey,
 };
 
-use crate::request::{RequestError, Requests};
+use octarium_client_ipc::request::{RequestError, Requests};
 
 pub async fn browser_links(
     requests: &Requests,

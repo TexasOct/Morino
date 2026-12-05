@@ -9,7 +9,7 @@ use octarium_wire::{
     },
 };
 
-use crate::request::{RequestError, Requests};
+use octarium_client_ipc::request::{RequestError, Requests};
 
 pub async fn acquire(requests: &Requests, workspace: &WorkspaceKey) -> Result<u64, RequestError> {
     let workspace = WireWorkspaceKey::from(workspace);

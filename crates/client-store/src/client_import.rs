@@ -9,7 +9,7 @@ use octarium_wire::{
     },
 };
 
-use crate::request::{RequestError, Requests};
+use octarium_client_ipc::request::{RequestError, Requests};
 
 /// Fetch an opaque backend-bound migration artifact on the supplied lane.
 pub fn fetch(requests: &Requests, backend: &BackendId) -> Result<Vec<u8>, RequestError> {

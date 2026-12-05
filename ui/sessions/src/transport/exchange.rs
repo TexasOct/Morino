@@ -13,7 +13,7 @@ use octarium_wire::{
     ids::WireWorkspaceKey,
 };
 
-use crate::request::{Receipt, RequestError, Requests};
+use octarium_client_ipc::request::{Receipt, RequestError, Requests};
 
 #[derive(Debug)]
 pub enum ExchangeError {
@@ -35,10 +35,16 @@ pub async fn query(
     sequence: u64,
     query: &Query,
 ) -> Result<QueryResult, ExchangeError> {
+    let fragmented = matches!(query, Query::SessionHistoryPage { .. });
     let query =
         WireQuery::try_from(query).map_err(|error| ExchangeError::Encode(error.to_api()))?;
     let payload = WireQueryRequest::new(WireWorkspaceKey::from(workspace), query);
-    let receipt = requests.start_call_at(sequence, OPERATION_QUERY, encode(payload)?, None)?;
+    let arguments = encode(payload)?;
+    let receipt = if fragmented {
+        requests.start_fragmented_call_at(sequence, OPERATION_QUERY, arguments)?
+    } else {
+        requests.start_call_at(sequence, OPERATION_QUERY, arguments, None)?
+    };
     let reply: WireQueryResult = poll_fn(move |cx| receipt.poll_result(requests, cx)).await?;
     reply
         .try_into()

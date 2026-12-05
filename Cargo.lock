@@ -5263,9 +5263,11 @@ name = "octarium-client-store"
 version = "0.1.0"
 dependencies = [
  "octarium-api",
+ "octarium-client-ipc",
  "octarium-domain",
  "octarium-store",
  "octarium-sync",
+ "octarium-wire",
  "serde",
  "serde_json",
  "tempfile",
@@ -5279,8 +5281,11 @@ dependencies = [
  "octarium-api",
  "octarium-client-ipc",
  "octarium-domain",
+ "octarium-protocol",
  "octarium-sync",
  "octarium-wire",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

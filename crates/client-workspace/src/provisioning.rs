@@ -17,7 +17,7 @@ use octarium_wire::{
     },
 };
 
-use crate::request::{RequestError, Requests};
+use octarium_client_ipc::request::{RequestError, Requests};
 
 pub struct Reserve(WireWorkspaceProvisioningRequest);
 
@@ -99,7 +99,7 @@ impl Execute {
         lane: Arc<Requests>,
         expected: &ServiceId,
     ) -> Result<Prepared<WireWorkspaceExecutionReply>, RequestError> {
-        let bootstrap: WireBootstrap = crate::bootstrap::read(&lane)?;
+        let bootstrap: WireBootstrap = octarium_client_ipc::bootstrap::read(&lane)?;
         if bootstrap
             .service
             .to_api()

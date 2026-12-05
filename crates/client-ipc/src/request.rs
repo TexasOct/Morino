@@ -203,14 +203,33 @@ impl Requests {
         arguments: serde_json::Value,
         notify: Option<thread::Thread>,
     ) -> Result<Receipt, RequestError> {
+        self.start_call(sequence, operation, arguments, notify, false)
+    }
+
+    /// Accept the protocol's fragmented reply on this exact registered request.
+    pub fn start_fragmented_call_at(
+        &self,
+        sequence: u64,
+        operation: &str,
+        arguments: serde_json::Value,
+    ) -> Result<Receipt, RequestError> {
+        self.start_call(sequence, operation, arguments, None, true)
+    }
+
+    fn start_call(
+        &self,
+        sequence: u64,
+        operation: &str,
+        arguments: serde_json::Value,
+        notify: Option<thread::Thread>,
+        fragmented: bool,
+    ) -> Result<Receipt, RequestError> {
         if let Some(reason) = self.control_lane.closed_reason() {
             return Err(RequestError::Closed(reason));
         }
         let name = OperationName::new(operation)
             .map_err(|error| RequestError::Unsupported(error.to_string()))?;
         let id = RequestId::new(self.server.backend_id.clone(), self.server.epoch, sequence);
-        let history = operation == octarium_wire::catalog::OPERATION_QUERY
-            && arguments["query"]["kind"].as_str() == Some("session_history_page");
         let request = OperationRequest {
             id: id.clone(),
             name,
@@ -220,7 +239,7 @@ impl Requests {
         let pending = self
             .control_lane
             .inbox
-            .register(id, notify, history)
+            .register(id, notify, fragmented)
             .map_err(|error| match error {
                 RegistrationError::Full { limit } => RequestError::PendingFull { limit },
                 RegistrationError::Duplicate => {

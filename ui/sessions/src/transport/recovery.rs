@@ -10,13 +10,14 @@ use octarium_api::{
     WorkspaceKey,
 };
 use octarium_client_ipc::{
-    async_runtime, recovery,
+    async_runtime,
     request::{RequestError, Requests},
 };
 use octarium_sync::PoisonExt;
 use tokio::sync::mpsc as async_mpsc;
 
 use super::commands::QueuedCommand;
+use super::recovery_exchange as recovery;
 
 enum Registration {
     Pending,

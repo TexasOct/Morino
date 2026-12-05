@@ -5,9 +5,11 @@ version.workspace = true
 
 [dependencies]
 octarium-api.workspace = true
+octarium-client-ipc.workspace = true
 octarium-domain.workspace = true
 octarium-store.workspace = true
 octarium-sync.workspace = true
+octarium-wire.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

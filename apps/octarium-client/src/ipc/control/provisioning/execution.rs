@@ -3,7 +3,7 @@
 use octarium_api::{
     BackendError, BackendId, ErrorCode, ServiceId, workspace::drafts::WorkspaceDraftExecution,
 };
-use octarium_client_ipc::provisioning::{Execute, Prepared, inspect_execution};
+use octarium_client_workspace::provisioning::{Execute, Prepared, inspect_execution};
 use octarium_protocol::RequestId;
 use octarium_wire::workspace::provisioning::{
     FEATURE_WORKSPACE_EXECUTION, FEATURE_WORKSPACE_IMAGE_EXECUTION, WireWorkspaceExecutionReply,

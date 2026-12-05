@@ -285,12 +285,43 @@ fn client_ipc_depends_only_on_daemon_contracts_and_io() {
 }
 
 #[test]
-fn client_workspace_depends_only_on_client_lease_contracts() {
+fn client_ipc_names_only_connection_and_request_operations() {
+    let root = workspace_root().join("crates/client-ipc/src");
+    for path in rust_files(&root)
+        .into_iter()
+        .filter(|path| !is_test_module_file(path))
+    {
+        for word in tokens(&source(&path))
+            .into_iter()
+            .filter(|word| word.starts_with("OPERATION_"))
+        {
+            assert!(
+                matches!(
+                    word.as_str(),
+                    "OPERATION_BOOTSTRAP"
+                        | "OPERATION_REQUEST_CANCEL"
+                        | "OPERATION_REQUEST_OUTCOME"
+                        | "OPERATION_UNSUBSCRIBE"
+                ),
+                "{} owns a feature operation ({word})",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn client_workspace_depends_only_on_workspace_contracts_and_io() {
     let manifest = workspace_root().join("crates/client-workspace/Cargo.toml");
     let allowed = [
         "octarium-api",
+        "octarium-client-ipc",
         "octarium-domain",
+        "octarium-protocol",
         "octarium-sync",
+        "octarium-wire",
+        "serde",
+        "serde_json",
         "tokio", // Serialize acquisition until the original lease settles.
     ];
     for dependency in production_dependencies(&source(&manifest)) {
@@ -306,9 +337,11 @@ fn client_presentation_store_stays_outside_the_app() {
     let manifest = workspace_root().join("crates/client-store/Cargo.toml");
     let allowed = [
         "octarium-api",
+        "octarium-client-ipc",
         "octarium-domain",
         "octarium-store",
         "octarium-sync",
+        "octarium-wire",
         "serde",
         "serde_json",
         "tokio",

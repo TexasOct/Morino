@@ -79,7 +79,7 @@ impl ConnectedLane {
     }
 }
 
-pub(crate) fn read(requests: &Requests) -> Result<WireBootstrap, RequestError> {
+pub fn read(requests: &Requests) -> Result<WireBootstrap, RequestError> {
     let bootstrap: WireBootstrap = requests.call(OPERATION_BOOTSTRAP, serde_json::json!({}))?;
     bootstrap
         .check_schema()

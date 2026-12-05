@@ -11,8 +11,8 @@ use octarium_api::{
     git::GitBranch,
     snapshots::{ProjectAgentSettings, RegistrySnapshot},
 };
-use octarium_client_ipc::registry::RegistryCommand;
 use octarium_client_workspace::registry::RegistryTransport;
+use octarium_client_workspace::registry_exchange::RegistryCommand;
 use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition};
 use octarium_protocol::RequestId;
 use octarium_wire::{

@@ -104,7 +104,7 @@ impl ClientControl {
 
     /// Fetch the migration artifact through the original control lane.
     pub fn client_import(&self, backend: &octarium_api::BackendId) -> Result<Vec<u8>, RemoteError> {
-        Ok(octarium_client_ipc::client_import::fetch(
+        Ok(octarium_client_store::client_import::fetch(
             &self.client.requests,
             backend,
         )?)
@@ -115,7 +115,10 @@ impl ClientControl {
         &self,
         backend: &octarium_api::BackendId,
     ) -> Result<Vec<u8>, RemoteError> {
-        Ok(octarium_client_ipc::client_import::fetch_async(&self.client.requests, backend).await?)
+        Ok(
+            octarium_client_store::client_import::fetch_async(&self.client.requests, backend)
+                .await?,
+        )
     }
 
     /// Select a live control lane before admitting a NEW operation. This is a
@@ -261,8 +264,9 @@ impl RemoteClient {
         &self,
         command: &octarium_api::Command,
     ) -> Result<octarium_api::CommandResult, RemoteError> {
-        let result = octarium_client_ipc::registry::RegistryCommand::encode(command)?
-            .call(&self.requests)?;
+        let result =
+            octarium_client_workspace::registry_exchange::RegistryCommand::encode(command)?
+                .call(&self.requests)?;
         Ok(result.to_api()?)
     }
 
@@ -270,7 +274,7 @@ impl RemoteClient {
         &self,
         path: &Path,
     ) -> Result<octarium_domain::workspace::ProjectMetadata, RemoteError> {
-        let project = octarium_client_ipc::registry::validate_project(
+        let project = octarium_client_workspace::registry_exchange::validate_project(
             &self.requests,
             WirePath::from_path(path)?,
         )?;
@@ -283,7 +287,7 @@ impl RemoteClient {
         display_name: String,
         description: Option<String>,
     ) -> Result<WireProjectRegistered, RemoteError> {
-        octarium_client_ipc::registry::register_project(
+        octarium_client_workspace::registry_exchange::register_project(
             &self.requests,
             WirePath::from_path(root)?,
             display_name,
@@ -300,8 +304,12 @@ impl ClientControl {
         definition: WireWorkspaceDefinition,
     ) -> Result<WireWorkspaceRegistered, RemoteError> {
         let client = self.control_client()?;
-        octarium_client_ipc::registry::register_workspace(&client.requests, definition, None)
-            .map_err(RemoteError::from)
+        octarium_client_workspace::registry_exchange::register_workspace(
+            &client.requests,
+            definition,
+            None,
+        )
+        .map_err(RemoteError::from)
     }
 
     /// Register a project and decode its authoritative metadata at the IPC seam.
@@ -359,7 +367,7 @@ impl ClientControl {
                 "workspace registry belongs to a different daemon service",
             )));
         }
-        let registered = octarium_client_ipc::registry::register_workspace(
+        let registered = octarium_client_workspace::registry_exchange::register_workspace(
             &self.client.requests,
             definition.into(),
             worktree_base,
@@ -375,8 +383,12 @@ impl ClientControl {
     ) -> Result<WireProjectAgentSettings, RemoteError> {
         let project = WirePath::from_path(project.as_ref())?;
         let client = self.control_client()?;
-        octarium_client_ipc::registry::project_settings(&client.requests, project, agent)
-            .map_err(RemoteError::from)
+        octarium_client_workspace::registry_exchange::project_settings(
+            &client.requests,
+            project,
+            agent,
+        )
+        .map_err(RemoteError::from)
     }
 
     pub(crate) fn project_settings_at(
@@ -388,8 +400,12 @@ impl ClientControl {
         let lane = self.registry_client_at(expected)?;
         let project = WirePath::from_path(project)?;
         Ok(
-            octarium_client_ipc::registry::project_settings(&lane.requests, project, agent)?
-                .to_api()?,
+            octarium_client_workspace::registry_exchange::project_settings(
+                &lane.requests,
+                project,
+                agent,
+            )?
+            .to_api()?,
         )
     }
 
@@ -413,8 +429,12 @@ impl ClientControl {
         let project = WirePath::from_path(project.as_ref())?;
         let agent = agent.into();
         let client = self.control_client()?;
-        octarium_client_ipc::registry::select_project_agent(&client.requests, project, agent)
-            .map_err(RemoteError::from)
+        octarium_client_workspace::registry_exchange::select_project_agent(
+            &client.requests,
+            project,
+            agent,
+        )
+        .map_err(RemoteError::from)
     }
 
     /// Retain a workspace scope; returns the service that owns it.
@@ -526,7 +546,10 @@ impl ClientControl {
         &self,
         workspace: &WireWorkspaceKey,
     ) -> Result<PermissionLease, RemoteError> {
-        let grant = octarium_client_ipc::permission::acquire(&self.client.requests, workspace)?;
+        let grant = octarium_ui_sessions::transport::permission_exchange::acquire(
+            &self.client.requests,
+            workspace,
+        )?;
         Ok(PermissionLease {
             client: self.client.clone(),
             grant,

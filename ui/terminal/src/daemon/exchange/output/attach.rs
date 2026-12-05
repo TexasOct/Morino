@@ -11,10 +11,8 @@ use octarium_transport::{OutputConnector, OutputLane, Transport};
 use octarium_wire::{pty::WirePtyOutputAttach, schema_is_supported};
 
 use super::{Decoder, OutputEvent};
-use crate::{
-    pty,
-    request::{RequestError, Requests},
-};
+use crate::daemon::exchange as pty;
+use octarium_client_ipc::request::{RequestError, Requests};
 
 pub struct Attachments {
     requests: Arc<Requests>,

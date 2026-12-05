@@ -116,9 +116,13 @@ impl RemoteWorkspace {
         &self,
         action: octarium_api::workspace::BrowserLinksAction,
     ) -> Result<Vec<octarium_domain::workspace::SharedBrowserLink>, RemoteError> {
-        octarium_client_ipc::workspace::browser_links(&self.client.requests, &self.key, action)
-            .await
-            .map_err(RemoteError::from)
+        octarium_client_workspace::workspace_exchange::browser_links(
+            &self.client.requests,
+            &self.key,
+            action,
+        )
+        .await
+        .map_err(RemoteError::from)
     }
 
     pub(crate) fn archive_client(&self) -> &RemoteClient {
@@ -676,7 +680,7 @@ pub struct RemoteBackend {
     service: ServiceId,
     capabilities: Capabilities,
     commands: Commands,
-    queries: octarium_client_ipc::query_queue::Queries,
+    queries: octarium_ui_sessions::transport::query_queue::Queries,
     bootstrap: WireBootstrap,
     events: Arc<SubscriptionSource<BackendEvent>>,
     snapshot: Arc<Mutex<BackendSnapshot>>,
@@ -720,7 +724,7 @@ impl RemoteBackend {
             key.clone(),
             request_failed,
         );
-        let queries = octarium_client_ipc::query_queue::Queries::start_async(
+        let queries = octarium_ui_sessions::transport::query_queue::Queries::start_async(
             sequence,
             capacity,
             Arc::new({
@@ -1114,7 +1118,7 @@ async fn execute_query_async(
     query: &Query,
 ) -> Result<QueryResult, BackendError> {
     let start = std::time::Instant::now();
-    use octarium_client_ipc::session::{self, ExchangeError};
+    use octarium_ui_sessions::transport::exchange::{self as session, ExchangeError};
 
     let (result, stage) = match session::query(&client.requests, workspace, sequence, query).await {
         Ok(result) => (Ok(result), "complete"),

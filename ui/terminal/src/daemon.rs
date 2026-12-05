@@ -5,7 +5,6 @@ use std::sync::Arc;
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_client_ipc::{
     outbound::WriteError,
-    pty::{self, output::attach::Attachments},
     request::{RequestError, Requests},
 };
 use octarium_transport::OutputConnector;
@@ -21,6 +20,8 @@ use octarium_wire::{
 };
 
 mod adapter;
+pub mod exchange;
+use exchange::{self as pty, output::attach::Attachments};
 mod output;
 #[cfg(feature = "test-support")]
 pub use output::fixture as test_support;

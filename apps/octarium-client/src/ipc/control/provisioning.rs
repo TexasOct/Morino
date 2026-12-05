@@ -9,7 +9,7 @@ use octarium_api::{
         provisioning::{WorkspaceReservationRecord, WorkspaceReservationState},
     },
 };
-use octarium_client_ipc::provisioning::{Prepared, Reserve, inspect_reservation};
+use octarium_client_workspace::provisioning::{Prepared, Reserve, inspect_reservation};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_protocol::RequestId;
 use octarium_wire::workspace::provisioning::{

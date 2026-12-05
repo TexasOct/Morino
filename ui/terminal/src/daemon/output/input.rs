@@ -4,8 +4,8 @@ use std::{
     time::Duration,
 };
 
+use crate::daemon::exchange::output::Input;
 use octarium_api::{BackendError, ErrorCode};
-use octarium_client_ipc::pty::output::Input;
 use octarium_protocol::{INPUT_DATA_BYTES, InputResult};
 use octarium_sync::PoisonExt;
 use tokio::sync::oneshot;

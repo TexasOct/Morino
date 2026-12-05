@@ -1,8 +1,8 @@
 use std::{num::NonZeroUsize, sync::mpsc, time::Duration};
 
 use octarium_api::{BackendId, RequestPoll, SessionKey};
-use octarium_client_ipc::query_queue::Queries;
 use octarium_domain::SessionId;
+use octarium_ui_sessions::transport::query_queue::Queries;
 
 use super::*;
 

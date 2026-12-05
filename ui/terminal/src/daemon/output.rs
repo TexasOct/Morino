@@ -4,11 +4,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use octarium_api::{BackendError, ErrorCode};
-use octarium_client_ipc::pty::output::{
+use super::exchange::output::{
     self as binary, OutputEvent,
     attach::{AttachError, Attached},
 };
+use octarium_api::{BackendError, ErrorCode};
 use octarium_protocol::{OUTPUT_DATA_BYTES, OUTPUT_WINDOW_BYTES};
 use octarium_sync::PoisonExt;
 use octarium_transport::Transport;

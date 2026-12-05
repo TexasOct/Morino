@@ -11,7 +11,7 @@ fn one_drain_writes_consumed_credit_before_input() {
         .into_lane(FRAME_WRITE_TIMEOUT)
         .unwrap();
     let mut writer = UnixHalf::new(lane.writer).unwrap();
-    crate::async_runtime::io_runtime()
+    octarium_client_ipc::async_runtime::io_runtime()
         .block_on(send(
             &mut writer,
             Some((3, 42)),

@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use super::exchange::{CommandReceipt, ExchangeError};
 use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, RequestHandle, SessionKey, WorkspaceKey,
     requests::{AdmittedRequest, Completion, RequestQueue, RequestReceiver, RequestSequence},
@@ -16,7 +17,6 @@ use octarium_api::{
 use octarium_client_ipc::{
     async_runtime,
     request::{RequestError, Requests},
-    session::{CommandReceipt, ExchangeError},
 };
 use octarium_sync::PoisonExt;
 use tokio::sync::Notify;

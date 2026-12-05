@@ -24,7 +24,7 @@ use octarium_wire::{
     },
 };
 
-use crate::request::{Receipt, RequestError, Requests};
+use octarium_client_ipc::request::{Receipt, RequestError, Requests};
 
 /// Encoded registry mutation. Sending consumes the original arguments.
 #[must_use]

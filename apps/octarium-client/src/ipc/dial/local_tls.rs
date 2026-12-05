@@ -3,7 +3,8 @@
 use std::{path::PathBuf, sync::Arc};
 
 use octarium_api::ServiceId;
-use octarium_client_ipc::local_tls::{EnrollError, TlsLane};
+mod exchange;
+use exchange::{EnrollError, TlsLane};
 use octarium_protocol::ClientIdentity;
 
 use crate::ipc::{
@@ -18,7 +19,7 @@ impl ClientControl {
         enabled: Option<bool>,
     ) -> Result<bool, RemoteError> {
         let lane = self.registry_client_at(service)?;
-        Ok(octarium_client_ipc::local_tls::settings(
+        Ok(exchange::settings(
             &lane.requests,
             lane.schema(),
             service,

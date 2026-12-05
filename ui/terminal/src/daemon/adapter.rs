@@ -6,11 +6,11 @@ use crate::{
     pty::{Pty, PtyOpen, PtyRead, PtyStatus as Status},
     runtime::{TerminalSize, TerminalStartError},
 };
-use octarium_client_ipc::{async_runtime, pty::Control, request::Requests};
+use octarium_client_ipc::{async_runtime, request::Requests};
 use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_wire::pty::WirePtyTarget;
 
-use super::{PtyOpener, PtySize, PtyStatus, RemotePty};
+use super::{PtyOpener, PtySize, PtyStatus, RemotePty, exchange::Control};
 
 /// Immutable launch intent: repeated admission for this logical terminal must
 /// never silently change a shell into an agent or restore another native run.

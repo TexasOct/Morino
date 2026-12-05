@@ -1,7 +1,7 @@
 //! A permission lease retains its original connection until release.
 use std::sync::Arc;
 
-use octarium_client_ipc::permission;
+use octarium_ui_sessions::transport::permission_exchange as permission;
 use octarium_wire::lifecycle::{WirePermissionGrant, WirePermissionReleased};
 
 use super::{RemoteClient, RemoteError};

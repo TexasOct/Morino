@@ -12,7 +12,7 @@ use octarium_wire::{
     },
 };
 
-use crate::request::{Receipt, RequestError, Requests};
+use octarium_client_ipc::request::{Receipt, RequestError, Requests};
 
 pub fn lookup(
     requests: &Requests,

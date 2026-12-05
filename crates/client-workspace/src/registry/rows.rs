@@ -2,6 +2,9 @@
 use octarium_api::{BackendId, WorkspaceKey, snapshots::RegistrySnapshot};
 use octarium_domain::workspace::ProjectId;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct WorkspaceRow {
     pub key: WorkspaceKey,

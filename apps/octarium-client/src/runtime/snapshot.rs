@@ -1,8 +1,6 @@
 //! Worker-owned publication facts. Native display state and presentation-only
 //! errors never enter the mailbox or the worker's authority checks.
 use octarium_api::{BackendId, ServiceId, WorkspaceKey, snapshots::RegistrySnapshot};
-#[cfg(test)]
-use octarium_domain::workspace::ProjectId;
 use octarium_ui_files::browser::FilesView;
 use octarium_ui_git::reader::GitView;
 pub(crate) use octarium_ui_git::reader::WorkspaceGitSummary;
@@ -221,7 +219,6 @@ pub(crate) use octarium_client_workspace::registry::{active_projects, project_re
 #[cfg(test)]
 mod tests {
     use octarium_api::BackendId;
-    use octarium_domain::workspace::{ProjectMetadata, WorkspaceDefinition, WorkspaceId};
 
     use super::*;
 
@@ -249,106 +246,16 @@ mod tests {
         assert!(!model.matches_registry(42, &service));
     }
 
-    fn project(path: &str, title: &str) -> ProjectMetadata {
-        ProjectMetadata {
-            id: ProjectId::from_persisted_path(std::path::Path::new(path)).unwrap(),
-            display_name: title.into(),
-            description: None,
-        }
-    }
-
-    fn workspace(id: &str, project: &ProjectMetadata) -> WorkspaceDefinition {
-        WorkspaceDefinition {
-            id: WorkspaceId::parse(id).unwrap(),
-            project_id: project.id.clone(),
-            checkout: None,
-            name: id.into(),
-            session_ids: Vec::new(),
-        }
-    }
-
-    fn registry(
-        projects: Vec<ProjectMetadata>,
-        workspaces: Vec<WorkspaceDefinition>,
-    ) -> RegistrySnapshot {
-        RegistrySnapshot {
-            version: None,
-            archived_projects: Default::default(),
-            host_name: None,
-            workspace_naming: workspaces
-                .iter()
-                .map(|row| {
-                    (
-                        row.id.clone(),
-                        octarium_domain::workspace::WorkspaceNaming::user(),
-                    )
-                })
-                .collect(),
-            projects,
-            workspaces,
-        }
-    }
-
     #[test]
-    fn registry_preserves_project_identity_order_empty_groups_and_exact_workspace_keys() {
-        let first = project("/tmp/nav-first", "Same label");
-        let second = project("/tmp/nav-second", "Same label");
-        let empty = project("/tmp/nav-empty", "Empty");
-        let registry = registry(
-            vec![second.clone(), empty.clone(), first.clone()],
-            vec![
-                workspace("first-b", &first),
-                workspace("second-a", &second),
-                workspace("first-a", &first),
-            ],
-        );
-        let backend = BackendId::parse("navigation-test").unwrap();
-        let mut model = Snapshot::connecting(0);
-        model.registry(&backend, &registry);
-        assert!(
-            model
-                .projects
-                .iter()
-                .map(|row| &row.id)
-                .eq([&second.id, &empty.id, &first.id,])
-        );
-        assert_eq!(model.projects[0].title, model.projects[2].title);
-        for (row, original) in model.workspaces.iter().zip(&registry.workspaces) {
-            assert_eq!(row.project_id, original.project_id);
-            assert_eq!(row.key.backend, backend);
-            assert_eq!(row.key.workspace, original.id);
-            assert_eq!(row.title, original.name);
-            assert_eq!(row.project, "Same label");
-        }
-        // Reprojection cannot select a workspace or overwrite runtime rows.
-        assert!(model.selected.is_none());
-        assert!(model.sessions.is_empty());
-    }
-
-    #[test]
-    fn registry_keeps_unlisted_parents_after_registered_projects_in_first_occurrence_order() {
-        let registered = project("/tmp/nav-registered", "Registered");
-        let unlisted_b = project("/tmp/nav-unlisted-b", "Ignored metadata");
-        let unlisted_a = project("/tmp/nav-unlisted-a", "Ignored metadata");
-        let mut model = Snapshot::connecting(0);
-        model.registry(
-            &BackendId::parse("navigation-test").unwrap(),
-            &registry(
-                vec![registered.clone()],
-                vec![
-                    workspace("b-1", &unlisted_b),
-                    workspace("a-1", &unlisted_a),
-                    workspace("b-2", &unlisted_b),
-                ],
-            ),
-        );
-        assert!(model.projects.iter().map(|row| &row.id).eq([
-            &registered.id,
-            &unlisted_b.id,
-            &unlisted_a.id,
-        ]));
-        assert_eq!(model.projects[1].title, "/tmp/nav-unlisted-b");
-        assert_eq!(model.workspaces[0].project, "/tmp/nav-unlisted-b");
-        assert_eq!(model.projects.len(), 3);
+    fn registry_publication_preserves_workspace_selection() {
+        let backend = BackendId::parse("registry-test").unwrap();
+        let selected = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("selected").unwrap(),
+        };
+        let mut model = Snapshot::connecting(42);
+        model.selected = Some(selected.clone());
+        model.registry(&backend, &RegistrySnapshot::default());
+        assert_eq!(model.selected, Some(selected));
     }
 }

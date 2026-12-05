@@ -146,37 +146,29 @@ fn build_remote_preference_store(
             .registry_authority()
             .map_err(|e| e.to_string())
     })
-    .with_file_identity(move |workspace, file| {
-        let key = octarium_api::WorkspaceKey {
-            backend: file_backend.clone(),
-            workspace: workspace.clone(),
-        };
-        if let Some(observation) = &observation {
-            let observation = observation
-                .upgrade()
-                .filter(|observation| {
-                    observation.key() == &key && observation.invalidation().is_none()
-                })
-                .ok_or_else(|| "The file workspace observation is unavailable".to_owned())?;
-            return resolve_file_identity(&observation, file);
-        }
-        let observation = file_control
-            .open_workspace_key(key)
-            .map_err(|e| e.to_string())?;
-        resolve_file_identity(&observation, file)
-    });
+    .with_file_identity(octarium_ui_files::editor::source::register_file_identity(
+        file_backend,
+        move |key| {
+            let workspace = if let Some(observation) = &observation {
+                observation
+                    .upgrade()
+                    .filter(|observation| observation.invalidation().is_none())
+                    .ok_or_else(|| "The file workspace observation is unavailable".to_owned())?
+            } else {
+                std::sync::Arc::new(
+                    file_control
+                        .open_workspace_key(key.clone())
+                        .map_err(|e| e.to_string())?,
+                )
+            };
+            Ok(octarium_ui_files::editor::source::CapturedSource::new(
+                workspace.requests().clone(),
+                workspace.key().clone(),
+            )
+            .retain_workspace(workspace))
+        },
+    ));
     Ok(store)
-}
-
-fn resolve_file_identity(
-    workspace: &crate::RemoteWorkspace,
-    file: &octarium_domain::workspace::WorkspaceFileId,
-) -> Result<octarium_domain::workspace::WorkspaceFileId, String> {
-    octarium_ui_files::editor::source::CapturedSource::new(
-        workspace.requests().clone(),
-        workspace.key().clone(),
-    )
-    .resolve_identity(file)
 }
 
 fn decode_import(bytes: &[u8]) -> Result<ClientStateV4, String> {

@@ -31,9 +31,9 @@ use closing::TrackedClose;
 pub use closing::{CloseStatus, FileClose};
 use navigation::{ActivationState, PreparedOpen, TicketState};
 pub use navigation::{
-    ActivationTicket, FileNavigation, FileNavigationPoll, NavigationOrigin, OpenReceipt,
-    OpenTicket, OpenedFile, OriginObservation, WindowActivation, WindowNavigationEffect,
-    WindowNavigationRegistration, WindowTick, register_window_navigation,
+    ActivationTicket, FileNavigation, NavigationOrigin, OpenReceipt, OpenTicket, OpenedFile,
+    OriginObservation, WindowActivation, WindowNavigationEffect, WindowNavigationRegistration,
+    WindowTick, register_window_navigation,
 };
 pub mod draft_scope;
 pub mod restore;

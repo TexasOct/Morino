@@ -46,6 +46,30 @@ pub struct CapturedSource {
     lease: Option<Arc<dyn Send + Sync>>,
 }
 
+/// Register persisted identity lookup on the daemon selected by the host.
+pub fn register_file_identity(
+    backend: octarium_api::BackendId,
+    capture: impl Fn(&WorkspaceKey) -> Result<CapturedSource, String> + Send + Sync + 'static,
+) -> impl Fn(
+    &octarium_domain::workspace::WorkspaceId,
+    &WorkspaceFileId,
+) -> Result<WorkspaceFileId, String>
++ Send
++ Sync
++ 'static {
+    move |workspace, file| {
+        let key = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: workspace.clone(),
+        };
+        let source = capture(&key)?;
+        if source.workspace != key {
+            return Err("The file workspace observation is unavailable".into());
+        }
+        source.resolve_identity(file)
+    }
+}
+
 impl CapturedSource {
     pub fn new(requests: Arc<Requests>, workspace: WorkspaceKey) -> Self {
         Self {

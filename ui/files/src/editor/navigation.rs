@@ -14,15 +14,15 @@ pub struct NavigationOrigin {
 }
 
 impl NavigationOrigin {
-    pub fn accepts_leaf(&self, present: bool, active: LeafId) -> bool {
+    fn accepts_leaf(&self, present: bool, active: LeafId) -> bool {
         present && (self.restoring || active == self.leaf)
     }
 
-    pub fn accepts_selection(&self, close_locked: bool, revision: u64) -> bool {
+    fn accepts_selection(&self, close_locked: bool, revision: u64) -> bool {
         !close_locked && self.revision == revision
     }
 
-    pub fn destination(&self, focus_owner: bool, owner: impl FnOnce() -> Option<LeafId>) -> LeafId {
+    fn destination(&self, focus_owner: bool, owner: impl FnOnce() -> Option<LeafId>) -> LeafId {
         if focus_owner && !self.restoring {
             owner().unwrap_or(self.leaf)
         } else {
@@ -43,7 +43,7 @@ enum NavigationStage {
     Activating(ActivationTicket, OpenedFile),
 }
 
-pub enum FileNavigationPoll {
+enum FileNavigationPoll {
     Preparing,
     Prepared(Result<OpenedFile, String>),
     Activating,
@@ -156,7 +156,7 @@ fn poll_window(navigation: &mut FileNavigation, host: WindowTick<'_>) -> WindowN
 }
 
 impl FileNavigation {
-    pub fn new(editor: Editor, scope: FilesScope) -> Self {
+    pub(super) fn new(editor: Editor, scope: FilesScope) -> Self {
         Self {
             editor,
             scope,
@@ -164,7 +164,7 @@ impl FileNavigation {
         }
     }
 
-    pub fn observed(editor: Editor, file: &WorkspaceFileId) -> Option<(Self, Option<OpenedFile>)> {
+    fn observed(editor: Editor, file: &WorkspaceFileId) -> Option<(Self, Option<OpenedFile>)> {
         let view = editor.view();
         let scope = view.scope?;
         let opened = view
@@ -186,11 +186,11 @@ impl FileNavigation {
         &self.editor
     }
 
-    pub fn is_current(&self) -> bool {
+    fn is_current(&self) -> bool {
         self.editor.view().scope.as_ref() == Some(&self.scope)
     }
 
-    pub fn matches_workspace(
+    fn matches_workspace(
         &self,
         request: u64,
         workspace: Option<&octarium_api::WorkspaceKey>,
@@ -198,14 +198,14 @@ impl FileNavigation {
         request == self.scope.request && workspace == Some(&self.scope.workspace)
     }
 
-    pub fn prepare(&mut self, file: WorkspaceFileId) -> Result<(), String> {
+    fn prepare(&mut self, file: WorkspaceFileId) -> Result<(), String> {
         self.stage = Some(NavigationStage::Preparing(
             self.editor.prepare_open(self.scope.clone(), file)?,
         ));
         Ok(())
     }
 
-    pub fn activate(&mut self, opened: OpenedFile) -> Result<bool, String> {
+    fn activate(&mut self, opened: OpenedFile) -> Result<bool, String> {
         let view = self.editor.view();
         if view.scope.as_ref() != Some(&self.scope)
             || !view.contains_document(&opened.file, opened.incarnation)
@@ -223,14 +223,14 @@ impl FileNavigation {
     }
 
     /// Verify the exact document after the host releases its activation reservation.
-    pub fn is_active(&self, opened: &OpenedFile) -> bool {
+    fn is_active(&self, opened: &OpenedFile) -> bool {
         let view = self.editor.view();
         view.scope.as_ref() == Some(&self.scope)
             && view.active.as_ref() == Some(&opened.file)
             && view.contains_document(&opened.file, opened.incarnation)
     }
 
-    pub fn poll(&mut self) -> FileNavigationPoll {
+    fn poll(&mut self) -> FileNavigationPoll {
         let completion = match self.stage.as_ref() {
             Some(NavigationStage::Preparing(ticket)) => {
                 let Some(receipt) = ticket.receipt() else {

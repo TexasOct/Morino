@@ -916,43 +916,18 @@ impl Worker {
         self.model.git = self.git.view.clone();
         // Preparing an observation never starts a process. Finish this fallible
         // acquisition before transferring any session custody.
-        let mut registry = self
-            .terminals
-            .lock()
-            .map_err(|_| "Terminal registry unavailable")?;
-        let reusable = registry.adopt(
+        octarium_ui_terminal::binding::Admission::new(
+            &self.request,
+            &self.terminal,
+            &self.terminals,
+        )
+        .publish_observation(
             request,
             observation.workspace.key(),
             observation.workspace.workspace_root(),
-            &expected_daemon,
-            |owner| owner.invalidation().is_none(),
-        );
-        let terminal = if let Some(binding) = reusable {
-            binding
-        } else {
-            TerminalBinding::prepare(
-                request,
-                octarium_ui_terminal::controller::TerminalScope::new(
-                    observation.workspace.key().clone(),
-                    observation.workspace.workspace_root().to_path_buf(),
-                    registry
-                        .take_restore_identity(observation.workspace.key())
-                        .unwrap_or_default(),
-                ),
-                observation.workspace.pty_opener(),
-                observation.workspace.clone(),
-                expected_daemon,
-            )?
-        };
-        // No view is necessarily mounted yet. Parking must gate the controller
-        // itself, not depend on a native view eventually running its cleanup.
-        terminal.controller.set_display_active(false);
-        registry.publish(terminal.clone());
-        drop(registry);
-        *self
-            .terminal
-            .lock()
-            .map_err(|_| "Terminal registry unavailable")? = Some(terminal);
+            expected_daemon,
+            &observation.workspace,
+        )?;
         // Only transfer originals after fallible actor acquisition has finished.
         // A failed selection must leave their exact previous owner retained.
         self.session = observation

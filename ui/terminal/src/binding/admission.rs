@@ -1,13 +1,16 @@
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use octarium_api::{ServiceId, WorkspaceKey, terminal_agents::TerminalAgentKind};
 use octarium_domain::workspace::WorkspaceTerminalId;
 
 use super::{Binding, Registry, SavedTerminal};
-use crate::daemon::PtyOpener;
+use crate::{controller::TerminalScope, daemon::PtyOpener};
 
 /// Facts and PTY authority from the binding's acquired workspace owner.
 pub trait BindingOwner {
@@ -40,6 +43,49 @@ impl<'a, O: BindingOwner> Admission<'a, O> {
         if let Ok(mut registry) = self.registry.try_lock() {
             registry.restore_identity(workspace, id);
         }
+    }
+
+    /// Publish a parked binding for an accepted workspace observation before
+    /// the host transfers any resources that depend on the selection.
+    pub fn publish_observation(
+        &self,
+        request: u64,
+        workspace: &WorkspaceKey,
+        root: &Path,
+        daemon: ServiceId,
+        owner: &Arc<O>,
+    ) -> Result<(), String>
+    where
+        O: 'static,
+    {
+        let mut registry = self
+            .registry
+            .lock()
+            .map_err(|_| "Terminal registry unavailable")?;
+        let terminal = if let Some(binding) =
+            registry.adopt(request, workspace, root, &daemon, |owner| owner.is_live())
+        {
+            binding
+        } else {
+            let identity = registry
+                .take_restore_identity(workspace)
+                .unwrap_or_default();
+            Binding::prepare(
+                request,
+                TerminalScope::new(workspace.clone(), root.to_path_buf(), identity),
+                owner.pty_opener(),
+                owner.clone(),
+                daemon,
+            )?
+        };
+        terminal.controller.set_display_active(false);
+        registry.publish(terminal.clone());
+        drop(registry);
+        *self
+            .slot
+            .lock()
+            .map_err(|_| "Terminal registry unavailable")? = Some(terminal);
+        Ok(())
     }
 
     pub fn create(&self, agent: Option<TerminalAgentKind>) -> Result<Binding<Arc<O>>, String> {

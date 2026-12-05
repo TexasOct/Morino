@@ -124,17 +124,17 @@ impl InputFlow {
 }
 
 #[derive(Clone)]
-pub(in crate::ipc::pty) struct InputWriter {
+pub(in crate::daemon) struct InputWriter {
     shared: Arc<Shared>,
 }
 impl InputWriter {
     pub(super) fn new(shared: Arc<Shared>) -> Self {
         Self { shared }
     }
-    pub(in crate::ipc::pty) fn write(&self, bytes: &[u8]) -> Result<(), BackendError> {
-        crate::async_runtime::block_on(self.write_async(bytes))
+    pub(in crate::daemon) fn write(&self, bytes: &[u8]) -> Result<(), BackendError> {
+        octarium_client_ipc::async_runtime::block_on(self.write_async(bytes))
     }
-    pub(in crate::ipc::pty) async fn write_async(&self, bytes: &[u8]) -> Result<(), BackendError> {
+    pub(in crate::daemon) async fn write_async(&self, bytes: &[u8]) -> Result<(), BackendError> {
         let result = self.shared.input.submit(bytes)?;
         self.shared.credit.notify_one();
         match tokio::time::timeout(Duration::from_secs(130), result).await {

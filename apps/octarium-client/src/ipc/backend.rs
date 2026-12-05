@@ -192,7 +192,7 @@ impl RemoteWorkspace {
 
     pub fn pty_opener(&self) -> crate::PtyOpener {
         crate::PtyOpener::new(
-            self.client.clone(),
+            self.client.pty_lane.clone(),
             self.key.clone(),
             self.backend.identity(),
             self.backend.output_scope.clone(),
@@ -667,7 +667,7 @@ pub struct RemoteBackend {
     recovery_control: Recoveries,
     next_typed_request: AtomicU64,
     client: Arc<RemoteClient>,
-    output_scope: Arc<super::pty::output::OutputScope>,
+    output_scope: Arc<octarium_ui_terminal::daemon::OutputScope>,
     // Serialize dequeue/commit with full refresh so replaced-stream frames
     // cannot overwrite the fresh snapshot. Wakes run after both locks release.
     subscription: Arc<tokio::sync::Mutex<Option<RemoteSubscription>>>,
@@ -1238,7 +1238,7 @@ async fn event_loop_async(
     subscription: Arc<tokio::sync::Mutex<Option<RemoteSubscription>>>,
     stop: Arc<AtomicBool>,
     observation_invalidation: Arc<Mutex<Option<Invalidation>>>,
-    output_scope: Arc<super::pty::output::OutputScope>,
+    output_scope: Arc<octarium_ui_terminal::daemon::OutputScope>,
 ) {
     let notify = Arc::new(tokio::sync::Notify::new());
     let waker = std::task::Waker::from(Arc::new(EventBridgeWake(notify.clone())));

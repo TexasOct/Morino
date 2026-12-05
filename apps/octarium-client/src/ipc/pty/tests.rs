@@ -1,5 +1,16 @@
 //! Real Unix listener, grant redemption, binary stream and consumer credit.
-use super::*;
+use std::sync::Arc;
+
+use octarium_api::ErrorCode;
+use octarium_client_ipc::pty::output::OutputEvent;
+use octarium_protocol::OUTPUT_WINDOW_BYTES;
+use octarium_ui_terminal::{
+    daemon::test_support::{self, OutputProbe},
+    pty::Pty,
+};
+use octarium_wire::pty::{WirePtyOutputAttach, WirePtyStatus};
+
+use crate::{PtyOpener, PtySize, RemoteClient, RemotePty};
 
 mod closed;
 use std::{
@@ -13,7 +24,6 @@ use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_protocol::ClientIdentity;
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
-use super::super::PtySize;
 use crate::{LocalDaemon, RemoteWorkspace};
 
 struct DaemonGuard(Option<LocalDaemon>);
@@ -94,11 +104,11 @@ impl Fixture {
         )
         .unwrap()
     }
-    fn terminal(&self) -> super::super::RemotePty {
+    fn terminal(&self) -> RemotePty {
         self.workspace
             .pty_opener()
             .open_terminal(
-                super::super::PtySize {
+                PtySize {
                     rows: 24,
                     columns: 80,
                     pixel_width: 640,
@@ -117,12 +127,12 @@ fn wait(mut predicate: impl FnMut() -> bool) {
     }
 }
 
-fn pull_until(remote: &super::super::RemotePty, marker: &[u8]) {
+fn pull_until(remote: &RemotePty, marker: &[u8]) {
     let mut bytes = Vec::new();
     wait(|| {
         if let Some(event) = remote.try_pull().unwrap() {
             bytes.extend_from_slice(&event.bytes);
-            remote.output.as_ref().unwrap().parsed(event.next).unwrap();
+            remote.parsed(event.next).unwrap();
         }
         bytes.windows(marker.len()).any(|part| part == marker)
     });
@@ -189,8 +199,11 @@ fn unix_new_client_restores_logical_shell_without_replacing_process() {
     let id = remote.id();
     remote.write(b"stty -echo; OCTARIUM_RESTART_PROOF=preserved_shell_state; printf '__OLD_%s__' READY\n").unwrap();
     pull_until(&remote, b"__OLD_READY__");
-    let key = remote.target.workspace.to_api().unwrap();
-    remote.client.disconnect("restart fixture: old UI exited");
+    let key = fixture.workspace.key().clone();
+    fixture
+        .workspace
+        .archive_client()
+        .disconnect("restart fixture: old UI exited");
     drop(remote);
     let next = RemoteWorkspace::open_key(
         fixture._directory.path().join("d.sock"),
@@ -355,9 +368,10 @@ fn unix_managed_restore_without_locator_only_attaches_and_never_spawns_on_miss()
     remote.write(b"first\n").unwrap();
     pull_until(&remote, b"__REPLY_1__");
     let id = remote.id();
-    let key = remote.target.workspace.to_api().unwrap();
-    remote
-        .client
+    let key = fixture.workspace.key().clone();
+    fixture
+        .workspace
+        .archive_client()
         .disconnect("restart fixture: managed UI exited");
     drop(remote);
     let next = RemoteWorkspace::open_key(
@@ -431,19 +445,17 @@ fn unix_idle_observers_of_one_terminal_do_not_add_daemon_threads() {
     // without reading any further, so the count measures only extra observers.
     let mut lanes = Vec::new();
     for _ in 0..16 {
-        let attached = remote
-            .client
-            .output_attachments
-            .open(
-                &connector,
-                WirePtyOutputAttach {
-                    target: remote.target.clone(),
-                    service: (&remote.service).into(),
-                    cursor: remote.mapped_cursor(),
-                    attach_seq: 0,
-                },
-            )
-            .unwrap();
+        let attached = test_support::attach(
+            &fixture.workspace.archive_client().pty_lane,
+            &connector,
+            WirePtyOutputAttach {
+                target: test_support::target(&remote),
+                service: (&fixture.workspace.backend().identity()).into(),
+                cursor: remote.mapped_cursor(),
+                attach_seq: 0,
+            },
+        )
+        .unwrap();
         assert!(
             matches!(attached.ready, OutputEvent::Ready { stream, .. } if stream == remote.id())
         );
@@ -466,13 +478,10 @@ fn unix_credit_blocks_at_parsed_window_and_preserves_exit_tail() {
     let fixture = Fixture::new();
     let remote = fixture.terminal();
     remote.write(b"stty -echo; dd if=/dev/zero bs=1024 count=600 2>/dev/null; printf '__OUTPUT_END__'; exit 0\n").unwrap();
-    let output = remote.output.as_ref().unwrap();
-    wait(|| output.shared.inbox.lock().unwrap().outstanding == OUTPUT_WINDOW_BYTES as usize);
+    let output = OutputProbe::from_pty(&remote);
+    wait(|| output.outstanding() == OUTPUT_WINDOW_BYTES as usize);
     thread::sleep(Duration::from_millis(30));
-    assert_eq!(
-        output.shared.inbox.lock().unwrap().outstanding,
-        OUTPUT_WINDOW_BYTES as usize
-    );
+    assert_eq!(output.outstanding(), OUTPUT_WINDOW_BYTES as usize);
     let mut zeros = 0;
     let mut tail = Vec::new();
     let mut ended = false;
@@ -481,7 +490,7 @@ fn unix_credit_blocks_at_parsed_window_and_preserves_exit_tail() {
             assert!(!event.gap, "600 KiB is within retained history");
             zeros += event.bytes.iter().filter(|&&byte| byte == 0).count();
             tail.extend_from_slice(&event.bytes);
-            output.parsed(event.next).unwrap();
+            remote.parsed(event.next).unwrap();
             ended = matches!(event.status, WirePtyStatus::Exited { code: 0 });
         }
         ended
@@ -491,7 +500,7 @@ fn unix_credit_blocks_at_parsed_window_and_preserves_exit_tail() {
         tail.windows(b"__OUTPUT_END__".len())
             .any(|bytes| bytes == b"__OUTPUT_END__")
     );
-    assert_eq!(output.shared.inbox.lock().unwrap().outstanding, 0);
+    assert_eq!(output.outstanding(), 0);
     remote.close().unwrap();
 }
 
@@ -504,16 +513,13 @@ fn unix_input_completion_is_independent_of_exhausted_output_credit() {
             b"stty -echo; dd if=/dev/zero bs=1024 count=600 2>/dev/null; printf '__SATURATED__'\n",
         )
         .unwrap();
-    let output = remote.output.as_ref().unwrap();
-    wait(|| output.shared.inbox.lock().unwrap().outstanding == OUTPUT_WINDOW_BYTES as usize);
+    let output = OutputProbe::from_pty(&remote);
+    wait(|| output.outstanding() == OUTPUT_WINDOW_BYTES as usize);
 
     // No parser acknowledgement: the output sender has no credit. Input must
     // still receive its original OS-write receipt, not wait for a VT consumer.
     remote.write(b"printf '__AFTER_CREDIT__'\n").unwrap();
-    assert_eq!(
-        output.shared.inbox.lock().unwrap().outstanding,
-        OUTPUT_WINDOW_BYTES as usize
-    );
+    assert_eq!(output.outstanding(), OUTPUT_WINDOW_BYTES as usize);
     pull_until(&remote, b"__AFTER_CREDIT__");
     remote.close().unwrap();
 }
@@ -524,23 +530,27 @@ fn unix_release_clears_queued_output_and_old_handles_stay_revoked_after_reacquir
     let opener = fixture.workspace.pty_opener();
     let remote = fixture.terminal();
     remote.write(b"printf '__OLD_QUEUED__'\n").unwrap();
-    let output = remote.output.as_ref().unwrap();
-    wait(|| output.shared.inbox.lock().unwrap().outstanding > 0);
-    let client = remote.client.clone();
-    let workspace = remote.target.workspace.clone();
+    let output = OutputProbe::from_pty(&remote);
+    wait(|| output.outstanding() > 0);
+    let client = fixture.workspace.archive_client();
+    let workspace = fixture.workspace.key().into();
     client.release_workspace(&workspace).unwrap();
     assert!(remote.try_pull().is_err());
-    assert!(output.shared.inbox.lock().unwrap().queue.is_empty());
-    assert!(output.parsed(remote.mapped_cursor()).is_err());
+    assert!(output.queue_is_empty());
+    assert!(remote.parsed(remote.mapped_cursor()).is_err());
     let service = client.acquire_workspace(&workspace).unwrap();
     assert!(
         opener.attach(remote.id()).is_err(),
         "old opener must not follow reacquisition"
     );
     assert!(remote.write(b"printf SHOULD_NOT_RUN\n").is_err());
+    assert_eq!(
+        remote.read(remote.mapped_cursor()).unwrap_err().code,
+        ErrorCode::Closed
+    );
     let key = workspace.to_api().unwrap();
-    let new_opener = super::super::PtyOpener::new(
-        client.clone(),
+    let new_opener = PtyOpener::new(
+        client.pty_lane.clone(),
         key.clone(),
         service,
         client.workspace_output_scope(&key),
@@ -551,7 +561,7 @@ fn unix_release_clears_queued_output_and_old_handles_stay_revoked_after_reacquir
     wait(|| {
         if let Some(event) = fresh.try_pull().unwrap() {
             bytes.extend_from_slice(&event.bytes);
-            fresh.output.as_ref().unwrap().parsed(event.next).unwrap();
+            fresh.parsed(event.next).unwrap();
         }
         bytes
             .windows(b"__NEW_OBSERVER__".len())
@@ -566,12 +576,15 @@ fn unix_control_disconnect_revokes_output_before_buffer_can_be_pulled() {
     let fixture = Fixture::new();
     let remote = fixture.terminal();
     remote.write(b"printf '__QUEUED__'\n").unwrap();
-    let output = remote.output.as_ref().unwrap();
-    wait(|| output.shared.inbox.lock().unwrap().outstanding > 0);
-    remote.client.disconnect("test control disconnect");
+    let output = OutputProbe::from_pty(&remote);
+    wait(|| output.outstanding() > 0);
+    fixture
+        .workspace
+        .archive_client()
+        .disconnect("test control disconnect");
     assert!(remote.try_pull().is_err());
-    assert!(output.shared.inbox.lock().unwrap().queue.is_empty());
-    assert!(output.shared.inbox.lock().unwrap().stopping);
+    assert!(output.queue_is_empty());
+    assert!(output.stopping());
 }
 
 #[test]
@@ -592,7 +605,7 @@ fn unix_slow_observer_gets_explicit_gap_and_detach_does_not_close_process() {
         if let Some(event) = remote.try_pull().unwrap() {
             gap |= event.gap;
             tail.extend_from_slice(&event.bytes);
-            remote.output.as_ref().unwrap().parsed(event.next).unwrap();
+            remote.parsed(event.next).unwrap();
         }
         gap && tail
             .windows(b"__GAP_END__".len())
@@ -605,75 +618,11 @@ fn unix_slow_observer_gets_explicit_gap_and_detach_does_not_close_process() {
     wait(|| {
         if let Some(event) = reattached.try_pull().unwrap() {
             bytes.extend_from_slice(&event.bytes);
-            reattached
-                .output
-                .as_ref()
-                .unwrap()
-                .parsed(event.next)
-                .unwrap();
+            reattached.parsed(event.next).unwrap();
         }
         bytes
             .windows(b"__STILL_ALIVE__".len())
             .any(|bytes| bytes == b"__STILL_ALIVE__")
     });
     reattached.close().unwrap();
-}
-
-#[test]
-fn fragmented_output_and_metadata_stay_bounded_without_skipping_bytes() {
-    let mut queue = VecDeque::new();
-    let end = u64::from(OUTPUT_WINDOW_BYTES);
-    let mut offset = 0;
-    while offset < end {
-        let count = (end - offset).min(509) as usize;
-        enqueue_output(
-            &mut queue,
-            OutputEvent::Data {
-                generation: 1,
-                offset,
-                bytes: vec![(offset % 251) as u8; count],
-            },
-        );
-        enqueue_output(
-            &mut queue,
-            OutputEvent::Metadata(Box::new(WirePtyOutputMetadata {
-                schema: WIRE_SCHEMA_VERSION,
-                status: WirePtyStatus::Exited {
-                    code: offset as u32,
-                },
-                agent: None,
-            })),
-        );
-        offset += count as u64;
-    }
-    enqueue_output(&mut queue, OutputEvent::End);
-
-    assert_eq!(
-        queue.len(),
-        OUTPUT_WINDOW_BYTES as usize / OUTPUT_DATA_BYTES + 2
-    );
-    assert!(matches!(queue.pop_back(), Some(OutputEvent::End)));
-    let last_offset = (end - 1) / 509 * 509;
-    assert!(matches!(
-        queue.pop_back(),
-        Some(OutputEvent::Metadata(metadata))
-            if matches!(metadata.status, WirePtyStatus::Exited { code } if u64::from(code) == last_offset)
-    ));
-    let mut cursor = 0;
-    for message in queue {
-        let OutputEvent::Data {
-            generation: 1,
-            offset,
-            bytes,
-        } = message
-        else {
-            panic!("expected a queued PTY data event");
-        };
-        assert_eq!(offset, cursor);
-        for byte in bytes {
-            assert_eq!(byte, ((cursor / 509 * 509) % 251) as u8);
-            cursor += 1;
-        }
-    }
-    assert_eq!(cursor, end);
 }

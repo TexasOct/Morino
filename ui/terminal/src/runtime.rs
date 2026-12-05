@@ -1,4 +1,4 @@
-//! Desktop supplies the concrete PTY adapter. Cleanup must observe actual runtime completion.
+//! Terminal runtime types. Cleanup must observe actual runtime completion.
 use std::{path::Path, sync::Arc, time::Instant};
 
 use alacritty_terminal::{Term, event::EventListener, vte::ansi::Rgb};

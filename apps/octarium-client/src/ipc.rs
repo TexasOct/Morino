@@ -12,6 +12,7 @@ mod files;
 #[cfg(test)]
 pub(crate) mod fixtures;
 mod git;
+#[cfg(all(test, unix))]
 mod pty;
 pub(crate) mod remote;
 mod workspace;
@@ -35,7 +36,7 @@ pub use files::{
 };
 pub use git::{GitCancellation, RemoteGit, RemoteGitOperation, RemoteGitResult};
 pub use octarium_client_ipc::{Connection, ConnectionError, hello};
-pub use pty::{PtyOpener, PtyOutput, PtySize, PtyStatus, RemotePty};
+pub use octarium_ui_terminal::daemon::{PtyOpener, PtyOutput, PtySize, PtyStatus, RemotePty};
 pub use remote::{
     CALL_TIMEOUT, Invalidation, InvalidationReason, LinkHealth, LinkHealthSnapshot,
     MAX_SUBSCRIPTION_EVENTS, RemoteClient, RemoteError, RemoteSubscription, SubscriptionFrame,

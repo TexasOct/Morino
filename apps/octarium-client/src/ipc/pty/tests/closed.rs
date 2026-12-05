@@ -10,10 +10,11 @@ use std::{
 
 use octarium_protocol::{OutputGrant, OutputMessage};
 use octarium_transport::{
-    DuplexTransport, OutputConnector, OutputLane, TransportError, UnixTransport,
+    DuplexTransport, OutputConnector, OutputLane, Transport, TransportError, UnixTransport,
 };
 
 use super::*;
+use octarium_wire::{WIRE_SCHEMA_VERSION, pty::WirePtyOutputMetadata};
 
 struct Connector(Mutex<Option<OutputLane>>);
 impl OutputConnector for Connector {
@@ -53,7 +54,7 @@ impl Transport for Cancel {
 fn ready_failures_cancel_independent_noncloneable_output_handles() {
     let fixture = Fixture::new();
     let remote = fixture.terminal();
-    let target = remote.target.clone();
+    let target = test_support::target(&remote);
     drop(remote);
     let socket = fixture._directory.path().join("d.sock");
     let hello = crate::ipc::hello_for_socket(&socket, "output-ready-test", "test").unwrap();
@@ -95,8 +96,8 @@ fn ready_failures_cancel_independent_noncloneable_output_handles() {
             RemoteClient::connect_with_output(transport, &hello, Some(connector)).unwrap();
         let service = client.acquire_workspace(&target.workspace).unwrap();
         let scope = client.workspace_output_scope(&target.workspace.to_api().unwrap());
-        let result = OutputStream::open(
-            &client,
+        let result = OutputProbe::open(
+            &client.pty_lane,
             &scope,
             WirePtyOutputAttach {
                 target: target.clone(),
@@ -117,7 +118,7 @@ fn ready_failures_cancel_independent_noncloneable_output_handles() {
 fn clean_eof_after_end_preserves_queued_bytes_and_final_parser_credit() {
     let fixture = Fixture::new();
     let remote = fixture.terminal();
-    let target = remote.target.clone();
+    let target = test_support::target(&remote);
     drop(remote);
     let socket = fixture._directory.path().join("d.sock");
     let hello = crate::ipc::hello_for_socket(&socket, "output-eof-test", "test").unwrap();
@@ -166,8 +167,8 @@ fn clean_eof_after_end_preserves_queued_bytes_and_final_parser_credit() {
         }
         // Drop, rather than shutdown/reset, so the receiver sees clean EOF.
     });
-    let output = OutputStream::open(
-        &client,
+    let output = OutputProbe::open(
+        &client.pty_lane,
         &scope,
         WirePtyOutputAttach {
             target,
@@ -178,7 +179,7 @@ fn clean_eof_after_end_preserves_queued_bytes_and_final_parser_credit() {
     )
     .unwrap();
     peer.join().unwrap();
-    wait(|| output.shared.inbox.lock().unwrap().clean_eof);
+    wait(|| output.clean_eof());
     let mut bytes = Vec::new();
     let mut ended = false;
     while let Some(event) = output.try_pull().unwrap() {
@@ -188,5 +189,5 @@ fn clean_eof_after_end_preserves_queued_bytes_and_final_parser_credit() {
     }
     assert_eq!(bytes, b"tail");
     assert!(ended);
-    assert_eq!(output.shared.inbox.lock().unwrap().outstanding, 0);
+    assert_eq!(output.outstanding(), 0);
 }

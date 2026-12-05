@@ -28,7 +28,6 @@ use octarium_wire::{
 pub(crate) mod members;
 pub(crate) mod session_detail;
 mod subscription;
-use super::pty::output::OutputScopes;
 pub use octarium_client_ipc::inbound::{
     Invalidation, InvalidationReason, MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame,
 };
@@ -37,6 +36,7 @@ use octarium_client_ipc::outbound::{Outbound, WriteError};
 pub use octarium_client_ipc::request::CALL_TIMEOUT;
 use octarium_client_ipc::request::{Receipt, RequestError, Requests};
 use octarium_client_ipc::subscription::{LocalSubscription, SubscribeError, subscribe_workspace};
+use octarium_ui_terminal::daemon::{OutputScope, OutputScopes, PtyLane};
 pub use subscription::RemoteSubscription;
 
 #[cfg(test)]
@@ -162,8 +162,7 @@ impl RemoteReceipt {
 pub struct RemoteClient {
     outbound: Arc<Outbound>,
     output_scopes: Arc<OutputScopes>,
-    pub(super) output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
-    pub(super) output_attachments: octarium_client_ipc::pty::output::attach::Attachments,
+    pub(super) pty_lane: PtyLane,
     session: octarium_transport::Session,
     pub(super) requests: Arc<Requests>,
     control_lane: Arc<ControlLane>,
@@ -225,10 +224,7 @@ impl RemoteClient {
         let client = Arc::new(Self {
             outbound: lane.outbound,
             output_scopes,
-            output_connector,
-            output_attachments: octarium_client_ipc::pty::output::attach::Attachments::new(
-                lane.requests.clone(),
-            ),
+            pty_lane: PtyLane::new(lane.requests.clone(), output_connector),
             session: lane.session,
             requests: lane.requests,
             control_lane: lane.control_lane,
@@ -526,7 +522,7 @@ impl RemoteClient {
     pub(super) fn workspace_output_scope(
         &self,
         key: &octarium_api::WorkspaceKey,
-    ) -> Arc<super::pty::output::OutputScope> {
+    ) -> Arc<OutputScope> {
         self.output_scopes.scope(key)
     }
 

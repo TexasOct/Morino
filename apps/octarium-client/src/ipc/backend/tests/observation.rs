@@ -1,4 +1,5 @@
 //! Actual reader → remote subscription → bridge failure, not a publication mock.
+use octarium_ui_terminal::daemon::test_support::OutputFixture;
 use std::{num::NonZeroUsize, sync::mpsc};
 
 use octarium_api::events::SubscriptionPoll;
@@ -16,10 +17,7 @@ use octarium_wire::{
 };
 
 use super::*;
-use crate::ipc::{
-    backend::permissions::tests::{pair, reply, request, workspace},
-    pty::output::fixture::OutputFixture,
-};
+use crate::ipc::backend::permissions::tests::{pair, reply, request, workspace};
 
 pub(super) fn bootstrap() -> WireBootstrap {
     WireBootstrap {
@@ -142,7 +140,7 @@ fn exercise_failure(close_link: bool, oversized: bool) {
     });
     let key = workspace().to_api().unwrap();
     // Isolate bridge-owned output withdrawal from reader-owned lane scopes.
-    let output_scope = Arc::new(crate::ipc::pty::output::OutputScope::default());
+    let output_scope = Arc::new(octarium_ui_terminal::daemon::OutputScope::default());
     let output = OutputFixture::new(&output_scope);
     let (initial, remote) = client
         .subscribe(&workspace(), all_subscription_resources(&workspace()))

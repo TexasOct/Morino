@@ -14,20 +14,20 @@ use octarium_sync::PoisonExt;
 use octarium_transport::Transport;
 use tokio::sync::Notify;
 
-use octarium_client_ipc::UnixHalf;
+use octarium_client_ipc::{UnixHalf, async_runtime};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     pty::{WirePtyOutputAttach, WirePtyOutputMetadata, WirePtyStatus},
 };
 
-use super::{PtyOutput, RemoteClient};
+use super::{PtyLane, PtyOutput};
 
 mod input;
 pub(super) use input::InputWriter;
 mod scopes;
-pub(crate) use scopes::{OutputScope, OutputScopes};
-#[cfg(test)]
-pub(crate) mod fixture;
+pub use scopes::{OutputScope, OutputScopes};
+#[cfg(feature = "test-support")]
+pub mod fixture;
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 struct Inbox {
@@ -127,14 +127,14 @@ pub(super) struct OutputStream {
 }
 impl OutputStream {
     pub(super) fn open(
-        client: &RemoteClient,
+        lane: &PtyLane,
         scope: &OutputScope,
         request: WirePtyOutputAttach,
     ) -> Result<Self, BackendError> {
         scope
             .check()
             .map_err(|error| BackendError::new(ErrorCode::Closed, error))?;
-        let connector = client.output_connector.as_ref().ok_or_else(|| {
+        let connector = lane.connector.as_ref().ok_or_else(|| {
             BackendError::new(
                 ErrorCode::Unsupported,
                 "PTY binary output endpoint is unavailable",
@@ -145,11 +145,11 @@ impl OutputStream {
             mut decoder,
             ready,
             binary_input,
-        } = client
-            .output_attachments
+        } = lane
+            .attachments
             .open(connector.as_ref(), request)
             .map_err(|error| match error {
-                AttachError::Request(error) => super::super::backend::remote_failed(error.into()),
+                AttachError::Request(error) => super::request_failed(error),
                 AttachError::Output(error) => error,
             })?;
         let octarium_transport::OutputLane {
@@ -194,7 +194,7 @@ impl OutputStream {
                 BackendError::new(ErrorCode::Closed, "registering PTY output lane failed")
             })?;
         let receive = shared.clone();
-        crate::async_runtime::io_runtime().spawn(async move {
+        async_runtime::io_runtime().spawn(async move {
             let result: Result<(), String> = async {
                 loop {
                     let bytes = match reader.receive().await {
@@ -269,7 +269,7 @@ impl OutputStream {
             }
         });
         let credit = shared.clone();
-        crate::async_runtime::io_runtime().spawn(async move {
+        async_runtime::io_runtime().spawn(async move {
             loop {
                 credit.credit.notified().await;
                 let ack = {
@@ -373,7 +373,7 @@ impl OutputStream {
             }
             OutputEvent::Metadata(metadata) => {
                 inbox.metadata = *metadata;
-                if octarium_ui_terminal::perf::trace() {
+                if crate::perf::trace() {
                     // Presence only: which half of the pipeline has the agent.
                     eprintln!("pty-metadata agent={}", inbox.metadata.agent.is_some());
                 }
@@ -437,9 +437,71 @@ impl Drop for OutputStream {
         self.shared.revoke("PTY output observer detached".into());
     }
 }
-#[cfg(test)]
-mod tests;
 
 fn fail(shared: &Shared, error: String) {
     shared.revoke(error);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fragmented_output_and_metadata_stay_bounded_without_skipping_bytes() {
+        let mut queue = VecDeque::new();
+        let end = u64::from(OUTPUT_WINDOW_BYTES);
+        let mut offset = 0;
+        while offset < end {
+            let count = (end - offset).min(509) as usize;
+            enqueue_output(
+                &mut queue,
+                OutputEvent::Data {
+                    generation: 1,
+                    offset,
+                    bytes: vec![(offset % 251) as u8; count],
+                },
+            );
+            enqueue_output(
+                &mut queue,
+                OutputEvent::Metadata(Box::new(WirePtyOutputMetadata {
+                    schema: WIRE_SCHEMA_VERSION,
+                    status: WirePtyStatus::Exited {
+                        code: offset as u32,
+                    },
+                    agent: None,
+                })),
+            );
+            offset += count as u64;
+        }
+        enqueue_output(&mut queue, OutputEvent::End);
+
+        assert_eq!(
+            queue.len(),
+            OUTPUT_WINDOW_BYTES as usize / OUTPUT_DATA_BYTES + 2
+        );
+        assert!(matches!(queue.pop_back(), Some(OutputEvent::End)));
+        let last_offset = (end - 1) / 509 * 509;
+        assert!(matches!(
+            queue.pop_back(),
+            Some(OutputEvent::Metadata(metadata))
+                if matches!(metadata.status, WirePtyStatus::Exited { code } if u64::from(code) == last_offset)
+        ));
+        let mut cursor = 0;
+        for message in queue {
+            let OutputEvent::Data {
+                generation: 1,
+                offset,
+                bytes,
+            } = message
+            else {
+                panic!("expected a queued PTY data event");
+            };
+            assert_eq!(offset, cursor);
+            for byte in bytes {
+                assert_eq!(byte, ((cursor / 509 * 509) % 251) as u8);
+                cursor += 1;
+            }
+        }
+        assert_eq!(cursor, end);
+    }
 }

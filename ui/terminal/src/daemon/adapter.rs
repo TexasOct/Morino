@@ -2,12 +2,12 @@
 //! status and agent-snapshot conversion. Stream and agent validation stay in
 //! `RemotePty::read`; every call blocks and runs on the terminal observer or
 //! launch executor.
-use octarium_client_ipc::pty::Control;
-use octarium_domain::workspace::WorkspaceTerminalId;
-use octarium_ui_terminal::{
+use crate::{
     pty::{Pty, PtyOpen, PtyRead, PtyStatus as Status},
     runtime::{TerminalSize, TerminalStartError},
 };
+use octarium_client_ipc::{async_runtime, pty::Control, request::Requests};
+use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_wire::pty::WirePtyTarget;
 
 use super::{PtyOpener, PtySize, PtyStatus, RemotePty};
@@ -21,7 +21,7 @@ struct Managed {
 }
 
 impl PtyOpener {
-    pub(crate) fn managed(
+    pub fn managed(
         self,
         kind: octarium_api::terminal_agents::TerminalAgentKind,
         restore: Option<octarium_api::terminal_agents::TerminalAgentRestore>,
@@ -141,10 +141,7 @@ impl Pty for RemotePty {
     fn close(&self) -> Result<(), String> {
         RemotePty::close(self).map_err(|error| error.to_string())
     }
-    fn write_async<'a>(
-        &'a mut self,
-        bytes: &'a [u8],
-    ) -> octarium_ui_terminal::pty::ControlResult<'a> {
+    fn write_async<'a>(&'a mut self, bytes: &'a [u8]) -> crate::pty::ControlResult<'a> {
         Box::pin(async move {
             self.scope.check()?;
             self.input
@@ -153,40 +150,44 @@ impl Pty for RemotePty {
                 .map_err(|e| e.to_string())
         })
     }
-    fn resize_async(&mut self, size: TerminalSize) -> octarium_ui_terminal::pty::ControlResult<'_> {
+    fn resize_async(&mut self, size: TerminalSize) -> crate::pty::ControlResult<'_> {
         Box::pin(async move {
             self.scope.check()?;
             pty_command(
-                self.client.clone(),
+                self.lane.requests.clone(),
                 self.target.clone(),
                 Control::Resize(wire_size(size)),
             )
             .await
         })
     }
-    fn close_async(&mut self) -> octarium_ui_terminal::pty::ControlResult<'_> {
+    fn close_async(&mut self) -> crate::pty::ControlResult<'_> {
         Box::pin(async move {
             self.scope.check()?;
-            pty_command(self.client.clone(), self.target.clone(), Control::Close).await
+            pty_command(
+                self.lane.requests.clone(),
+                self.target.clone(),
+                Control::Close,
+            )
+            .await
         })
     }
 }
 
 // Only the bounded send runs in the blocking pool, never the wait for a reply.
 async fn pty_command(
-    client: std::sync::Arc<super::RemoteClient>,
+    requests: std::sync::Arc<Requests>,
     target: WirePtyTarget,
     control: Control,
 ) -> Result<(), String> {
-    let sender = client.clone();
-    let receipt =
-        crate::async_runtime::spawn_blocking(move || control.start(&sender.requests, target))
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| super::super::RemoteError::from(error).to_string())?;
-    std::future::poll_fn(move |cx| receipt.poll_result(&client.requests, cx))
+    let sender = requests.clone();
+    let receipt = async_runtime::spawn_blocking(move || control.start(&sender, target))
         .await
-        .map_err(|error| super::super::RemoteError::from(error).to_string())
+        .map_err(|error| error.to_string())?
+        .map_err(|error| super::request_failed(error).to_string())?;
+    std::future::poll_fn(move |cx| receipt.poll_result(&requests, cx))
+        .await
+        .map_err(|error| super::request_failed(error).to_string())
 }
 fn convert(output: super::PtyOutput) -> Result<PtyRead, String> {
     let agent = output

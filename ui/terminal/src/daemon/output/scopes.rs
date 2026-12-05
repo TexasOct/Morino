@@ -10,7 +10,7 @@ use octarium_sync::PoisonExt;
 use super::Shared;
 
 #[derive(Default)]
-pub(crate) struct OutputScopes(Mutex<Scopes>);
+pub struct OutputScopes(Mutex<Scopes>);
 #[derive(Default)]
 struct Scopes {
     closed: Option<String>,
@@ -18,14 +18,14 @@ struct Scopes {
     all: Vec<(WorkspaceKey, Weak<OutputScope>)>,
 }
 #[derive(Default)]
-pub(crate) struct OutputScope(Mutex<Scope>);
+pub struct OutputScope(Mutex<Scope>);
 #[derive(Default)]
 struct Scope {
     revoked: Option<String>,
     streams: Vec<Weak<Shared>>,
 }
 impl OutputScope {
-    pub(crate) fn check(&self) -> Result<(), String> {
+    pub fn check(&self) -> Result<(), String> {
         match &self.0.lock_or_recover().revoked {
             Some(reason) => Err(reason.clone()),
             None => Ok(()),
@@ -40,7 +40,7 @@ impl OutputScope {
         scope.streams.push(Arc::downgrade(stream));
         Ok(())
     }
-    pub(crate) fn revoke(&self, reason: &str) {
+    pub fn revoke(&self, reason: &str) {
         for wake in self.revoke_deferred(reason) {
             wake();
         }
@@ -60,7 +60,7 @@ impl OutputScope {
     }
 }
 impl OutputScopes {
-    pub(crate) fn acquired(&self, key: WorkspaceKey) {
+    pub fn acquired(&self, key: WorkspaceKey) {
         let mut scopes = self.0.lock_or_recover();
         let scope = Arc::new(OutputScope::default());
         if let Some(reason) = &scopes.closed {
@@ -70,7 +70,7 @@ impl OutputScopes {
         scopes.all.push((key.clone(), Arc::downgrade(&scope)));
         scopes.current.insert(key, scope);
     }
-    pub(crate) fn scope(&self, key: &WorkspaceKey) -> Arc<OutputScope> {
+    pub fn scope(&self, key: &WorkspaceKey) -> Arc<OutputScope> {
         let scopes = self.0.lock_or_recover();
         scopes.current.get(key).cloned().unwrap_or_else(|| {
             let scope = Arc::new(OutputScope::default());
@@ -78,7 +78,7 @@ impl OutputScopes {
             scope
         })
     }
-    pub(crate) fn revoke_workspace(&self, key: &WorkspaceKey, reason: &str) {
+    pub fn revoke_workspace(&self, key: &WorkspaceKey, reason: &str) {
         let victims: Vec<_> = {
             let mut scopes = self.0.lock_or_recover();
             scopes.current.remove(key);
@@ -99,7 +99,7 @@ impl OutputScopes {
     }
     /// Revoke every inbox now; the caller owns notification ordering relative
     /// to original outcomes and subscription closure.
-    pub(crate) fn revoke_all_deferred(&self, reason: &str) -> Vec<super::Wake> {
+    pub fn revoke_all_deferred(&self, reason: &str) -> Vec<super::Wake> {
         let victims: Vec<_> = {
             let mut scopes = self.0.lock_or_recover();
             scopes.closed.get_or_insert_with(|| reason.to_owned());

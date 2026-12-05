@@ -1,7 +1,8 @@
 # octarium-ui-terminal
 
 The Terminal feature: VT parsing and rendering, input protocol, scroll memory and the
-NSH terminal view. The desktop supplies the concrete PTY adapter.
+NSH terminal view and the concrete daemon PTY adapter. The client supplies the
+authenticated lane and the acquired workspace grant.
 
 **Layer**: UI feature.
 
@@ -9,7 +10,8 @@ NSH terminal view. The desktop supplies the concrete PTY adapter.
 
 | Module | Owns |
 | --- | --- |
-| `runtime/` | the injected PTY adapter seam (`NoTerminalRuntime` for tests) |
+| `daemon/` | captured PTY binding, readiness, output credit, input settlement and stream cancellation |
+| `runtime/` | terminal runtime types and the absent runtime used in tests |
 | `pty.rs` | PTY session handle and byte cursor bookkeeping |
 | `controller/` | terminal lifecycle and intents |
 | `frame/` | rendered frame and damage tracking |
@@ -27,7 +29,7 @@ NSH terminal view. The desktop supplies the concrete PTY adapter.
 - PTY streams are daemon-owned; cursors are byte offsets. A reader behind `first` must
   reset its parser explicitly.
 - Cleanup must observe actual runtime completion, not request submission.
-- This crate never spawns processes; it consumes the injected adapter.
+- This crate requests PTYs through the captured daemon lane. The daemon spawns and owns the process.
 - Terminal-agent observation is not modelled here; see `octarium-terminal-agents`.
 
 Business view: [代码与终端](../../docs/business/code-and-terminal.md#终端).

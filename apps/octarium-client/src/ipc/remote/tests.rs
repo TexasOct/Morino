@@ -169,10 +169,7 @@ fn test_client_with_lane(
     RemoteClient {
         outbound,
         output_scopes,
-        output_connector: None,
-        output_attachments: octarium_client_ipc::pty::output::attach::Attachments::new(
-            requests.clone(),
-        ),
+        pty_lane: PtyLane::new(requests.clone(), None),
         session,
         requests,
         control_lane,
@@ -373,7 +370,7 @@ fn a_failed_untracked_write_closes_the_lane_and_original_waiters() {
 
 #[test]
 fn terminal_output_wakes_see_all_inboxes_revoked_and_original_outcomes_settled() {
-    use crate::ipc::pty::output::fixture::OutputFixture;
+    use octarium_ui_terminal::daemon::test_support::OutputFixture;
     let client = test_client(CapturedFrames(Arc::new(Mutex::new(Vec::new()))));
     let keys: Vec<_> = ["one", "two"]
         .into_iter()

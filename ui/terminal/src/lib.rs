@@ -8,7 +8,7 @@
 //! [`controller`] is the worker-owned custody for one terminal observation:
 //! the parser, every blocking PTY call, launch/attach/close receipts fenced by
 //! generation, pointer custody and applied-input completions. [`pty`] is the one
-//! PTY I/O seam the client adapts its daemon lane to. [`input_protocol`]
+//! PTY I/O seam implemented over a captured daemon lane by [`daemon`]. [`input_protocol`]
 //! encodes keys and mouse reports, [`frame`] captures bounded grid snapshots,
 //! [`palette`] holds emulator colors, [`settlement`] owns original launch
 //! results and [`runtime`] the shared size/start-error values and the runtime
@@ -26,6 +26,7 @@ pub use executor::install_background_runtime;
 
 pub mod binding;
 pub mod controller;
+pub mod daemon;
 pub mod focus;
 pub mod frame;
 pub mod input_protocol;

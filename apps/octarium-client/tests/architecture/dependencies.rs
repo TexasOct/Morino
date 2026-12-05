@@ -306,16 +306,19 @@ fn client_presentation_store_stays_outside_the_app() {
 
 #[test]
 fn business_ipc_and_protocol_drivers_do_not_construct_native_carriers() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ipc");
-    for relative in [
-        "backend.rs",
-        "control.rs",
-        "connect.rs",
-        "remote.rs",
-        "pty/output.rs",
-        "pty/output/input.rs",
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ipc = app.join("src/ipc");
+    let terminal = app.join("../../ui/terminal/src");
+    for path in [
+        ipc.join("backend.rs"),
+        ipc.join("control.rs"),
+        ipc.join("connect.rs"),
+        ipc.join("remote.rs"),
+        terminal.join("daemon.rs"),
+        terminal.join("daemon/adapter.rs"),
+        terminal.join("daemon/output.rs"),
+        terminal.join("daemon/output/input.rs"),
     ] {
-        let path = root.join(relative);
         let words = tokens(&source(&path));
         for forbidden in [
             "UnixTransport",
@@ -589,8 +592,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "serde_json",
             ],
         ),
-        // Terminal observes daemon PTYs through its own `pty` seam; Wire stays in
-        // the client's IPC adapter. NSH/AppKit edges are macOS-only, for `view`.
+        // Terminal binds typed requests and output to the lane supplied by the app.
+        // Transport and protocol supply the binary carrier and frame types.
         (
             "octarium-ui-terminal",
             &[
@@ -600,12 +603,16 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "nsh-base",
                 "tokio",
                 "octarium-api",
+                "octarium-client-ipc",
                 "octarium-domain",
                 // Terminal owns its localized tab and body presentation.
                 "octarium-i18n",
                 "octarium-logging",
+                "octarium-protocol",
                 // Runtime/readiness/mailbox locks share neutral recovery.
                 "octarium-sync",
+                "octarium-transport",
+                "octarium-wire",
                 "nsh-core",
                 "objc2",
                 "objc2-app-kit",

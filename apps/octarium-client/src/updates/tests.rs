@@ -36,6 +36,7 @@ fn signed(ios: bool, change: impl FnOnce(&mut Value)) -> (Policy, Feed) {
             raw,
             signature,
             expected_sequence: None,
+            target_override: None,
         },
     )
 }
@@ -224,6 +225,7 @@ async fn checks_coalesce_keep_last_success_offline_and_disable_stale_actions() {
                 raw: raw.to_vec(),
                 signature: sig.to_vec(),
                 expected_sequence: Some(1),
+                target_override: None,
             })
         }
     });
@@ -286,6 +288,7 @@ async fn dmg_download_can_be_cancelled_and_removes_staged_bytes() {
                 raw: feed.raw.clone(),
                 signature: feed.signature.clone(),
                 expected_sequence: None,
+                target_override: None,
             })
         }),
         policy,
@@ -345,6 +348,7 @@ async fn dmg_with_valid_digest_cannot_be_opened_if_publisher_rejects_it() {
                 raw: feed.raw.clone(),
                 signature: feed.signature.clone(),
                 expected_sequence: None,
+                target_override: None,
             })
         }),
         policy,

@@ -20,6 +20,7 @@ pub(super) struct Policy {
     pub target: Target,
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Target {
     Mac {
         release_page: &'static str,
@@ -75,11 +76,22 @@ pub(super) struct Verified {
 }
 
 impl Policy {
+    #[cfg(test)]
     pub(super) fn verify(
         &self,
         raw: &[u8],
         detached: &[u8],
         now: DateTime<Utc>,
+    ) -> Result<Verified, CheckError> {
+        self.verify_for_target(raw, detached, now, self.target)
+    }
+
+    pub(super) fn verify_for_target(
+        &self,
+        raw: &[u8],
+        detached: &[u8],
+        now: DateTime<Utc>,
+        target: Target,
     ) -> Result<Verified, CheckError> {
         if raw.len() > 256 * 1024 || detached.len() > 256 {
             return Err(CheckError::Invalid);
@@ -131,7 +143,7 @@ impl Policy {
         if meta.withdrawn {
             return Ok(verified);
         }
-        let (build, action, artifact) = match self.target {
+        let (build, action, artifact) = match target {
             Target::Mac {
                 release_page,
                 archive_prefix,
@@ -222,7 +234,7 @@ impl Policy {
             .transpose()?
             .is_none_or(|minimum| self.os.is_some_and(|installed| installed >= minimum));
         let version_order = version.cmp_precedence(&self.installed);
-        let eligible = match self.target {
+        let eligible = match target {
             Target::Mac {
                 nightly_build: Some(local),
                 ..

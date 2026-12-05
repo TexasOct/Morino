@@ -125,9 +125,7 @@ def publish():
     nightly = channel == "nightly"
     manual = os.environ.get("RELEASE_MANUAL_NIGHTLY") == "true"
     require(os.environ["GITHUB_REPOSITORY"] == REPO, "Unexpected publishing repository")
-    if manual:
-        require(nightly and json.loads(gh("api", f"repos/{REPO}"))["private"],
-                "Manual DMG publication requires a private Nightly")
+    require(not manual or nightly, "Manual DMG publication requires a Nightly tag")
     if nightly:
         previous = newest_package()
         require(previous is None or tag > previous, "Nightly tag must follow the current published tag")
@@ -148,6 +146,10 @@ def publish():
             require(is_internal_build(predecessor(root)),
                     "The current Nightly is signed and notarized. Continue with formal packages.")
         image, provenance, files = collect(root, version, identity, commit)
+        if not json.loads(gh("api", f"repos/{REPO}"))["private"]:
+            require(provenance.get("ota_private_github") is False
+                    and provenance.get("ota_read_token_embedded") is False,
+                    "Public releases require a package built for anonymous updates")
         require(provenance.get("nightly_build") == (sequence if nightly else None), "macOS build channel mismatch")
         key = signer(root)
         flags = ["--prerelease"] if nightly else []

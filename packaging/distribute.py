@@ -262,6 +262,20 @@ def service_payload(app, release):
     return payload
 
 
+def create_dmg(source, destination):
+    for attempt in range(3):
+        try:
+            return run("hdiutil", "create", "-volname", "Octarium", "-srcfolder", source,
+                       "-format", "UDZO", destination, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            if attempt == 2 or "Resource busy" not in (error.stderr or ""):
+                if error.stderr:
+                    print(error.stderr, end="", file=sys.stderr)
+                raise
+            destination.unlink(missing_ok=True)
+            time.sleep(2 ** attempt)
+
+
 def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *, client_only_from=None):
     retained = None
     if client_only_from is not None:
@@ -308,6 +322,14 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
     if fingerprint or keychain:
         if release or not fingerprint or not re.fullmatch(r"[A-F0-9]{40}", fingerprint) or not keychain:
             raise RuntimeError("Self-signed Nightly requires its certificate fingerprint and keychain")
+        password_file = Path(keychain).with_name("unlock-password")
+        if password_file.exists():
+            result = subprocess.run(
+                ["security", "unlock-keychain", "-p", password_file.read_text(), keychain],
+                capture_output=True,
+            )
+            if result.returncode:
+                raise RuntimeError("Could not unlock the private Nightly keychain")
         identity = fingerprint
         sign_args = ["--timestamp=none", "--keychain", keychain]
     else:
@@ -348,17 +370,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
     (image / "Applications").symlink_to("/Applications")
     label = "self-signed" if fingerprint else "signed" if identity else "unsigned"
     dmg = stage / f"Octarium-{VERSION}-macos-arm64-{host}-{label}.dmg"
-    run(
-        "hdiutil",
-        "create",
-        "-volname",
-        "Octarium",
-        "-srcfolder",
-        image,
-        "-format",
-        "UDZO",
-        dmg,
-    )
+    create_dmg(image, dmg)
     profile = os.environ.get("OCTARIUM_NOTARY_PROFILE")
     if fingerprint:
         requirement = f'=certificate leaf = H"{fingerprint}"'
@@ -651,6 +663,9 @@ def main():
     }
     if identity:
         provenance["nightly_identity"] = identity
+    if native == "darwin-arm64":
+        provenance["ota_private_github"] = os.environ.get("OCTARIUM_OTA_PRIVATE_GITHUB") == "1"
+        provenance["ota_read_token_embedded"] = bool(os.environ.get("OCTARIUM_NIGHTLY_READ_TOKEN"))
     if native == "darwin-arm64" and (fingerprint := os.environ.get("OCTARIUM_SELF_SIGNED_FINGERPRINT")):
         provenance["self_signed_fingerprint"] = fingerprint
     if native == "darwin-arm64" and (nightly := os.environ.get("OCTARIUM_OTA_NIGHTLY_BUILD")):

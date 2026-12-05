@@ -65,6 +65,7 @@ pub(super) fn config() -> Config {
                 raw: manifest.to_vec(),
                 signature: signature.to_vec(),
                 expected_sequence: None,
+                target_override: None,
             })
         }),
         directory: crate::preferences::client_directory()

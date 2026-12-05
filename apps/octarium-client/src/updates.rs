@@ -151,6 +151,7 @@ struct Feed {
     raw: Vec<u8>,
     signature: Vec<u8>,
     expected_sequence: Option<u64>,
+    target_override: Option<manifest::Target>,
 }
 type Source = dyn Fn() -> Result<Feed, CheckError> + Send + Sync;
 type Clock = dyn Fn() -> DateTime<Utc> + Send + Sync;
@@ -382,7 +383,12 @@ impl Updates {
         let config = self.active_config().unwrap();
         let feed = (config.source)()?;
         let now = (config.now)();
-        let verified = config.policy.verify(&feed.raw, &feed.signature, now)?;
+        let verified = config.policy.verify_for_target(
+            &feed.raw,
+            &feed.signature,
+            now,
+            feed.target_override.unwrap_or(config.policy.target),
+        )?;
         if feed
             .expected_sequence
             .is_some_and(|sequence| sequence != verified.sequence)

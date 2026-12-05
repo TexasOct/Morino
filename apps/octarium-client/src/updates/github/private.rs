@@ -117,12 +117,8 @@ fn nightly_order(tag: &str) -> Option<(&str, u64, &str)> {
 
 pub(super) fn package_feed<'a>(
     nightly: bool,
-    token: &'a str,
-    mut request: impl FnMut(
-        &str,
-        usize,
-        Option<(&'a str, &'static str)>,
-    ) -> Result<super::Response, CheckError>,
+    token: Option<&'a str>,
+    mut request: impl FnMut(&str, usize, super::ApiHeaders<'a>) -> Result<super::Response, CheckError>,
 ) -> Result<Option<Feed>, CheckError> {
     let (url, limit) = if nightly {
         (RELEASE_LIST, 1024 * 1024)
@@ -133,7 +129,7 @@ pub(super) fn package_feed<'a>(
     match code {
         "200" => (),
         "404" if !nightly => return Ok(None),
-        "401" | "403" | "404" => return Err(CheckError::Credentials),
+        "401" | "403" | "404" if token.is_some() => return Err(CheckError::Credentials),
         _ => return Err(CheckError::Unavailable),
     }
     let release = if nightly {
@@ -165,6 +161,7 @@ pub(super) fn package_feed<'a>(
         raw: download_asset(manifest, 256 * 1024, token, &mut request)?,
         signature: download_asset(signature, 256, token, &mut request)?,
         expected_sequence: None,
+        target_override: None,
     }))
 }
 
@@ -180,14 +177,10 @@ pub(super) fn asset_bytes<'a>(
     name: &str,
     limit: usize,
     token: &'a str,
-    mut request: impl FnMut(
-        &str,
-        usize,
-        Option<(&'a str, &'static str)>,
-    ) -> Result<super::Response, CheckError>,
+    mut request: impl FnMut(&str, usize, super::ApiHeaders<'a>) -> Result<super::Response, CheckError>,
 ) -> Result<Vec<u8>, CheckError> {
     let url = format!("{TAG_PREFIX}{tag}");
-    let (code, _, body) = request(&url, MAX_RELEASE_METADATA, Some((token, JSON)))?;
+    let (code, _, body) = request(&url, MAX_RELEASE_METADATA, Some((Some(token), JSON)))?;
     match code {
         "200" => (),
         "401" | "403" | "404" if name == "channel.json" => return Err(CheckError::Credentials),
@@ -197,7 +190,7 @@ pub(super) fn asset_bytes<'a>(
     if release.draft || release.tag_name != tag {
         return Err(CheckError::Invalid);
     }
-    download_asset(asset_id(&release, name)?, limit, token, request)
+    download_asset(asset_id(&release, name)?, limit, Some(token), request)
 }
 
 fn asset_id(release: &Release, name: &str) -> Result<u64, CheckError> {
@@ -212,12 +205,8 @@ fn asset_id(release: &Release, name: &str) -> Result<u64, CheckError> {
 fn download_asset<'a>(
     id: u64,
     limit: usize,
-    token: &'a str,
-    mut request: impl FnMut(
-        &str,
-        usize,
-        Option<(&'a str, &'static str)>,
-    ) -> Result<super::Response, CheckError>,
+    token: Option<&'a str>,
+    mut request: impl FnMut(&str, usize, super::ApiHeaders<'a>) -> Result<super::Response, CheckError>,
 ) -> Result<Vec<u8>, CheckError> {
     let url = format!("{ASSET_PREFIX}{id}");
     let (code, location, body) = request(&url, limit, Some((token, OCTETS)))?;

@@ -10,20 +10,28 @@ import publish_release
 
 
 class ReleaseTagTests(unittest.TestCase):
-    def test_manual_packages_cannot_be_published_as_stable_or_in_a_public_repo(self):
+    def test_manual_packages_cannot_be_published_as_stable(self):
         env = {"RELEASE_TAG": "v0.1.0", "RELEASE_VERSION": "0.1.0", "RELEASE_CHANNEL": "stable",
                "RELEASE_IDENTITY": "fixture", "RELEASE_COMMIT": "0200169523b6",
                "GITHUB_RUN_ID": "12", "GITHUB_REPOSITORY": nightly.REPO,
                "RELEASE_MANUAL_NIGHTLY": "true"}
         with patch.dict(os.environ, env), patch.object(publish_release, "gh") as gh:
-            with self.assertRaisesRegex(SystemExit, "requires a private Nightly"):
+            with self.assertRaisesRegex(SystemExit, "requires a Nightly tag"):
                 publish_release.publish()
             gh.assert_not_called()
-            with patch.dict(os.environ, {"RELEASE_CHANNEL": "nightly"}):
-                gh.return_value = b'{"private":false}'
-                with self.assertRaisesRegex(SystemExit, "requires a private Nightly"):
-                    publish_release.publish()
-                gh.assert_called_once_with("api", f"repos/{nightly.REPO}")
+
+    def test_public_release_rejects_packages_built_with_credentials(self):
+        env = {"RELEASE_TAG": "nightly-202612041920-0200169523b6", "RELEASE_VERSION": "0.1.0",
+               "RELEASE_CHANNEL": "nightly", "RELEASE_IDENTITY": "fixture", "RELEASE_COMMIT": "0200169523b6",
+               "RELEASE_MANUAL_NIGHTLY": "true", "GITHUB_RUN_ID": "12", "GITHUB_REPOSITORY": nightly.REPO}
+        provenance = {"ota_private_github": False, "ota_read_token_embedded": True}
+        with patch.dict(os.environ, env), \
+                patch.object(publish_release, "newest_package", return_value=None), \
+                patch.object(publish_release, "collect", return_value=(None, provenance, [])), \
+                patch.object(publish_release, "gh", return_value=b'{"private":false}') as gh:
+            with self.assertRaisesRegex(SystemExit, "built for anonymous updates"):
+                publish_release.publish()
+            gh.assert_called_once_with("api", f"repos/{nightly.REPO}")
 
     def test_channel_and_identity_come_from_validated_tags(self):
         commit = "0200169523b623f233015f5bb83419505228274a"
@@ -44,16 +52,21 @@ class ReleaseTagTests(unittest.TestCase):
                        "GITHUB_RUN_ID": "12", "GITHUB_REPOSITORY": nightly.REPO}
                 dmg = Path("Octarium.dmg")
                 manifest_pair = [Path("latest.json"), Path("latest.json.sig")]
-                provenance = {"nightly_build": 12} if channel == "nightly" else {}
+                provenance = {"ota_private_github": False, "ota_read_token_embedded": False}
+                if channel == "nightly":
+                    env["RELEASE_MANUAL_NIGHTLY"] = "true"
+                    provenance["nightly_build"] = 12
                 with patch.dict(os.environ, env), \
                         patch.object(publish_release, "newest_package", return_value=None), \
                         patch.object(publish_release, "collect", return_value=(dmg, provenance, [dmg])), \
                         patch.object(publish_release, "signer"), \
                         patch.object(publish_release, "metadata", return_value=manifest_pair), \
                         patch.object(publish_release, "verify_draft") as verify, \
-                        patch.object(publish_release, "gh", return_value=b"[]") as gh:
+                        patch.object(publish_release, "gh", side_effect=lambda *args:
+                                     b'{"private":false}' if args[0] == "api" else b"[]") as gh:
                     publish_release.publish()
-                    calls = [call.args for call in gh.call_args_list if call.args[1] != "list"]
+                    calls = [call.args for call in gh.call_args_list
+                             if call.args[0] == "release" and call.args[1] != "list"]
                     self.assertEqual([call[:3] for call in calls],
                                      [("release", operation, tag) for operation in ("create", "upload", "edit")])
                     self.assertIn("--draft", calls[0])

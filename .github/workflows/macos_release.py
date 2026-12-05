@@ -115,6 +115,9 @@ def self_signed_credentials():
     os.umask(0o077)
     keychain = str(path / "signing.keychain-db")
     password = secrets.token_urlsafe(48)
+    (path / "unlock-password").write_text(password)
+    search = shlex.split(run("security", "list-keychains", "-d", "user"))
+    (path / "search-list.json").write_text(json.dumps(search))
     bundle = path / "certificate.p12"
     bundle.write_bytes(base64.b64decode(required("OCTARIUM_SELF_SIGNED_P12_BASE64"), validate=True))
     run("security", "create-keychain", "-p", password, keychain)
@@ -128,6 +131,13 @@ def self_signed_credentials():
     identities = run("security", "find-identity", "-p", "codesigning", keychain)
     if fingerprint not in re.findall(r'\b([0-9A-F]{40}) "', identities):
         raise RuntimeError("Nightly keychain does not contain the expected signing identity")
+    (path / "search-changed").touch()
+    run("security", "list-keychains", "-d", "user", "-s", keychain, *search)
+    probe = path / "probe"
+    shutil.copyfile("/usr/bin/true", probe)
+    probe.chmod(0o700)
+    run("codesign", "--force", "--timestamp=none", "--keychain", keychain, "--sign", fingerprint, str(probe))
+    run("codesign", "--verify", "--strict", "-R", f'=certificate leaf = H"{fingerprint}"', str(probe))
     with open(required("GITHUB_ENV"), "a") as output:
         output.write(f"OCTARIUM_SELF_SIGNED_KEYCHAIN={keychain}\n")
 

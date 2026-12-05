@@ -16,7 +16,7 @@ jobs:
       version: ${{ steps.source.outputs.version }}
       channel: ${{ steps.source.outputs.channel }}
       identity: ${{ steps.source.outputs.identity }}
-      manual_nightly: ${{ github.event.repository.private && vars.OCTARIUM_NIGHTLY_MANUAL_INSTALL == '1' && steps.source.outputs.channel == 'nightly' }}
+      manual_nightly: ${{ vars.OCTARIUM_NIGHTLY_MANUAL_INSTALL == '1' && steps.source.outputs.channel == 'nightly' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -109,17 +109,17 @@ jobs:
           else
             python3 packaging/distribute.py --formal-release
           fi
-      - name: Provision private Nightly signing identity
+      - name: Provision Nightly signing identity
         if: needs.validate.outputs.manual_nightly == 'true'
         env:
           OCTARIUM_SELF_SIGNED_FINGERPRINT: ${{ vars.OCTARIUM_SELF_SIGNED_FINGERPRINT }}
           OCTARIUM_SELF_SIGNED_P12_BASE64: ${{ secrets.OCTARIUM_SELF_SIGNED_P12_BASE64 }}
           OCTARIUM_SELF_SIGNED_PASSWORD: ${{ secrets.OCTARIUM_SELF_SIGNED_PASSWORD }}
         run: python3 .github/workflows/macos_release.py self-signed-credentials
-      - name: Package self-signed private Nightly
+      - name: Package self-signed Nightly
         if: needs.validate.outputs.manual_nightly == 'true'
         env:
-          OCTARIUM_NIGHTLY_READ_TOKEN: ${{ secrets.OCTARIUM_NIGHTLY_READ_TOKEN }}
+          OCTARIUM_NIGHTLY_READ_TOKEN: ${{ github.event.repository.private && secrets.OCTARIUM_NIGHTLY_READ_TOKEN || '' }}
           OCTARIUM_EXPECTED_TEAM_ID: ''
           OCTARIUM_NOTARY_PROFILE: ''
           OCTARIUM_SELF_SIGNED_FINGERPRINT: ${{ vars.OCTARIUM_SELF_SIGNED_FINGERPRINT }}

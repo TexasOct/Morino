@@ -36,6 +36,27 @@ class NightlyIdentityTests(unittest.TestCase):
             self.assertEqual(distribute.nightly_identity("0200169523b6"), identity)
 
 
+class DiskImageTests(unittest.TestCase):
+    def test_busy_disk_image_creation_retries_without_reusing_a_partial_image(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            destination = root / "Octarium.dmg"
+
+            def invoke(*args, **kwargs):
+                self.assertFalse(destination.exists())
+                if hdiutil.call_count == 1:
+                    destination.touch()
+                    raise subprocess.CalledProcessError(1, args, stderr="Resource busy\n")
+                destination.write_bytes(b"disk image")
+
+            with patch.object(distribute, "run", side_effect=invoke) as hdiutil, \
+                    patch.object(distribute.time, "sleep") as sleep:
+                distribute.create_dmg(root / "source", destination)
+            self.assertEqual(destination.read_bytes(), b"disk image")
+            self.assertEqual(hdiutil.call_count, 2)
+            sleep.assert_called_once_with(1)
+
+
 class DownloadTests(unittest.TestCase):
     URL = "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
 

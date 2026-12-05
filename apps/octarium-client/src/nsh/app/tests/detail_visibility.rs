@@ -421,8 +421,8 @@ fn cold_and_warm_workspaces_restore_all_selected_readings() {
 
 #[test]
 fn probe_realistic_large_split_workspace_timings() {
-    use crate::persistence::client_store::ClientStore;
     use crate::runtime::workspace::controller::{WorkspaceController, content::ContentLayout};
+    use octarium_client_store::ClientStore;
     use octarium_domain::workspace::{
         DesktopLayout, LayoutAxis, LayoutNode, WorkspacePanelPayload, encode_panel_snapshot,
     };
@@ -598,7 +598,7 @@ fn probe_realistic_large_split_workspace_timings() {
     .unwrap();
 
     let client_dir = directory.path().join("client");
-    let store = ClientStore::open(&client_dir).unwrap();
+    let store = ClientStore::open_on(&client_dir, crate::async_runtime::runtime()).unwrap();
     let mk_tab = |sk: &SessionKey| {
         encode_panel_snapshot(&WorkspacePanelPayload::Session(sk.session.clone()))
     };
@@ -675,7 +675,7 @@ fn probe_realistic_large_split_workspace_timings() {
 }
 
 fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_warm: bool) {
-    use crate::persistence::client_store::ClientStore;
+    use octarium_client_store::ClientStore;
     use octarium_domain::workspace::{
         DesktopLayout, LayoutAxis, LayoutNode, WorkspacePanelPayload, encode_panel_snapshot,
     };
@@ -838,7 +838,7 @@ fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_wa
     });
 
     let client_dir = directory.path().join("client");
-    let store = ClientStore::open(&client_dir).unwrap();
+    let store = ClientStore::open_on(&client_dir, crate::async_runtime::runtime()).unwrap();
     let leaf = |id: u32, session: &SessionKey| {
         Box::new(LayoutNode::Leaf {
             id,

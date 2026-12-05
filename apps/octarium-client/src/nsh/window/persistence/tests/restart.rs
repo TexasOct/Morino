@@ -26,7 +26,7 @@ fn git_tab_restores_from_disk_in_its_selected_split() {
             )
             .unwrap();
         {
-            let store = ClientStore::open(dir.path()).unwrap();
+            let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
             ContentLayout::read(&store, &workspace)
                 .commit(
                     &mut WorkspaceController::default(),
@@ -36,7 +36,7 @@ fn git_tab_restores_from_disk_in_its_selected_split() {
                 .unwrap();
             assert!(matches!(
                 store.flush(Duration::from_secs(5)),
-                crate::persistence::client_store::FlushOutcome::Durable { .. }
+                octarium_client_store::FlushOutcome::Durable { .. }
             ));
         }
         let cold = ViewState::fixture_unavailable();
@@ -47,7 +47,7 @@ fn git_tab_restores_from_disk_in_its_selected_split() {
             m.request = 7;
             m.git.scope = Some(scope(7));
         });
-        let store = ClientStore::open(dir.path()).unwrap();
+        let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
         Retained::default()
             .restore_observed(&cold, &store, &workspace, 7)
             .unwrap();
@@ -67,7 +67,7 @@ fn git_tab_restores_only_in_its_saved_workspace_on_return() {
 
     tests::run(|state, session, _| {
         let dir = tempfile::tempdir().unwrap();
-        let store = ClientStore::open(dir.path()).unwrap();
+        let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
         let workspace = session.workspace;
         let other = WorkspaceKey {
             backend: workspace.backend.clone(),
@@ -144,13 +144,13 @@ fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
         });
         let saved = warm.dock_snapshot(&workspace);
         {
-            let store = ClientStore::open(dir.path()).unwrap();
+            let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
             ContentLayout::read(&store, &workspace)
                 .commit(&mut WorkspaceController::default(), &store, &saved)
                 .unwrap();
             assert!(matches!(
                 store.flush(Duration::from_secs(5)),
-                crate::persistence::client_store::FlushOutcome::Durable { .. }
+                octarium_client_store::FlushOutcome::Durable { .. }
             ));
         }
         let cold = ViewState::fixture_unavailable();
@@ -160,7 +160,7 @@ fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
             m.selected = Some(workspace.clone());
             m.request = 7;
         });
-        let store = ClientStore::open(dir.path()).unwrap();
+        let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
         Retained::default()
             .restore_observed(&cold, &store, &workspace, 7)
             .unwrap();
@@ -310,7 +310,8 @@ fn startup_waits_for_saved_backends_live_registry_even_with_matching_ids() {
 fn accepted_workspace_restores_both_selected_leaves_once_per_request() {
     tests::run(|state, a, b| {
         let directory = tempfile::tempdir().unwrap();
-        let store = ClientStore::open(directory.path()).unwrap();
+        let store =
+            ClientStore::open_on(directory.path(), crate::async_runtime::runtime()).unwrap();
         let workspace = a.workspace.clone();
         let drag = state
             .capture_tab_drag(PaneItem::session(a.clone()))
@@ -462,7 +463,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
 
     tests::run(|warm, background, foreground| {
         let dir = tempfile::tempdir().unwrap();
-        let store = ClientStore::open(dir.path()).unwrap();
+        let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
         let workspace = &background.workspace;
         warm.model.update(|model| {
             model.session_tabs.insert(
@@ -481,10 +482,10 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
             .unwrap();
         assert!(matches!(
             store.flush(Duration::from_secs(5)),
-            crate::persistence::client_store::FlushOutcome::Durable { .. }
+            octarium_client_store::FlushOutcome::Durable { .. }
         ));
         drop(store);
-        let store = ClientStore::open(dir.path()).unwrap();
+        let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
         let cold = ViewState::fixture_unavailable();
         cold.model
             .update(|model| model.selected = Some(workspace.clone()));
@@ -653,7 +654,7 @@ fn daemon_cold_dock_leaves_background_history_unopened_until_selection() {
 
     let daemon = start();
     let client = dir.path().join("client");
-    let store = ClientStore::open(&client).unwrap();
+    let store = ClientStore::open_on(&client, crate::async_runtime::runtime()).unwrap();
     let mut layout = topology::snapshot(&Tiling::default());
     let LayoutNode::Leaf { tabs, selected, .. } = &mut layout.root else {
         unreachable!()

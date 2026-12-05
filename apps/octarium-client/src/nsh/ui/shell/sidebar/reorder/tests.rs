@@ -1,7 +1,7 @@
 use std::{cell::RefCell, path::Path};
 
-use crate::persistence::client_store::ClientStore;
 use nsh_core::{ApproxTextEngine, Core, element::Root};
+use octarium_client_store::ClientStore;
 
 use super::*;
 use crate::nsh::window::model::{Model, ProjectRow as RegistryProject};
@@ -33,7 +33,7 @@ fn setup_state_with_projects() -> (
     Vec<Row>,
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let store = ClientStore::open(dir.path()).unwrap();
+    let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
     let state = ViewState::fixture_unavailable();
     let _ = state.presentation.set(store);
 

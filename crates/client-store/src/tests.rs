@@ -8,6 +8,18 @@ use octarium_domain::{
 
 use super::{document::Document, *};
 
+pub(super) fn runtime() -> &'static tokio::runtime::Handle {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+        })
+        .handle()
+}
+
 pub(super) const WAIT: Duration = Duration::from_secs(5);
 
 pub(super) fn workspace(backend: &str, id: &str) -> WorkspaceKey {
@@ -507,7 +519,7 @@ mod disk {
     fn open_after_close(path: &Path) -> ClientStore {
         let start = Instant::now();
         loop {
-            match ClientStore::open(path) {
+            match ClientStore::open_on(path, super::runtime()) {
                 Ok(store) => return store,
                 Err(error) if error.code == ErrorCode::Busy && start.elapsed() < WAIT => {
                     thread::sleep(Duration::from_millis(1))
@@ -522,9 +534,12 @@ mod disk {
         let dir = tempfile::tempdir().unwrap();
         let legacy = dir.path().join("client-state-v4.json");
         fs::write(&legacy, b"untouched legacy input").unwrap();
-        let store = ClientStore::open(dir.path()).unwrap();
+        let store = ClientStore::open_on(dir.path(), super::runtime()).unwrap();
         assert_eq!(
-            ClientStore::open(dir.path()).err().unwrap().code,
+            ClientStore::open_on(dir.path(), super::runtime())
+                .err()
+                .unwrap()
+                .code,
             ErrorCode::Busy
         );
         let key = workspace("local", "a");
@@ -613,7 +628,7 @@ mod disk {
     #[test]
     fn write_failure_preserves_last_durable_bytes_until_retry() {
         let dir = tempfile::tempdir().unwrap();
-        let store = ClientStore::open(dir.path()).unwrap();
+        let store = ClientStore::open_on(dir.path(), super::runtime()).unwrap();
         let first = store
             .submit(Patch::Settings(SettingsPatch::Appearance(
                 AppearancePreference::Dark,
@@ -684,7 +699,13 @@ mod disk {
         ] {
             fs::write(&path, &bytes).unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-            assert_eq!(ClientStore::open(dir.path()).err().unwrap().code, expected);
+            assert_eq!(
+                ClientStore::open_on(dir.path(), super::runtime())
+                    .err()
+                    .unwrap()
+                    .code,
+                expected
+            );
             assert_eq!(fs::read(&path).unwrap(), bytes);
         }
     }

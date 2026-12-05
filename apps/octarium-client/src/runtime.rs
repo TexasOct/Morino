@@ -173,7 +173,7 @@ impl Latest {
 
 /// Only nonblocking channels/atomics cross the UI boundary. Drop never joins.
 pub(crate) struct Connection {
-    presentation: Arc<std::sync::OnceLock<crate::persistence::client_store::ClientStore>>,
+    presentation: Arc<std::sync::OnceLock<octarium_client_store::ClientStore>>,
     worker_notify: Arc<tokio::sync::Notify>,
     terminal: Arc<Mutex<Option<TerminalBinding>>>,
     terminals: Arc<Mutex<TerminalRegistry>>,
@@ -313,7 +313,7 @@ impl ReconnectState {
 }
 
 struct Worker {
-    presentation: Arc<std::sync::OnceLock<crate::persistence::client_store::ClientStore>>,
+    presentation: Arc<std::sync::OnceLock<octarium_client_store::ClientStore>>,
     terminal: Arc<Mutex<Option<TerminalBinding>>>,
     terminals: Arc<Mutex<TerminalRegistry>>,
     editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,

@@ -7,7 +7,7 @@ use octarium_domain::workspace::{
     encode_panel_snapshot,
 };
 
-use crate::persistence::client_store::*;
+use octarium_client_store::*;
 
 fn pane(id: u32) -> PaneId {
     PaneId(NonZeroU64::new(u64::from(id) + 1).unwrap())

@@ -26,7 +26,9 @@ thread_local! {
 #[component]
 fn SessionRoundTrip() -> impl IntoElement {
     let (socket, client) = CONFIG.with(|slot| slot.borrow_mut().take().unwrap());
-    let store = crate::persistence::client_store::ClientStore::open(&client).unwrap();
+    let store =
+        octarium_client_store::ClientStore::open_on(&client, crate::async_runtime::runtime())
+            .unwrap();
     let state = ViewState::fixture(Connection::start_isolated(socket, client).unwrap());
     // Keep the production topology owner installed even when hydration fails.
     let preferences = octarium_ui_settings::preferences::Preferences::start(|| {

@@ -92,10 +92,7 @@ impl Connection {
         Ok(receiver)
     }
 
-    pub(crate) fn install_presentation_store(
-        &self,
-        store: crate::persistence::client_store::ClientStore,
-    ) {
+    pub(crate) fn install_presentation_store(&self, store: octarium_client_store::ClientStore) {
         let _ = self.presentation.set(store);
     }
 
@@ -151,7 +148,7 @@ impl Worker {
         project: &ProjectId,
         version: RegistryVersion,
     ) -> Result<(), String> {
-        use crate::persistence::client_store::{FlushOutcome, Patch, Selector};
+        use octarium_client_store::{FlushOutcome, Patch, Selector};
         let control = self.daemons.control_for_service(&self.backend, service)?;
         let registry = control.registry_snapshot_at(service).map_err(detail)?;
         if registry.version.as_ref() != Some(&version) {
@@ -466,7 +463,7 @@ impl Worker {
         // The daemon has already confirmed the change. Fence outstanding layout captures
         // independently of whether this workspace happened to be selected in a window.
         if let Some(store) = self.presentation.get() {
-            use crate::persistence::client_store::{Patch, Selector};
+            use octarium_client_store::{Patch, Selector};
             let epoch = store.read(&Selector::layout(key.clone())).value.epoch;
             let patch = if archived {
                 Patch::ClearWorkspaceReferences {

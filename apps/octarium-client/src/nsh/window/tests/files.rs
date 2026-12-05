@@ -309,7 +309,7 @@ fn alias_completion_cannot_capture_or_activate_a_later_locked_owner() {
 }
 #[test]
 fn moved_file_returns_to_its_pane_after_store_reopen_without_replaying_editor_open() {
-    use crate::persistence::client_store::{ClientStore, FlushOutcome};
+    use octarium_client_store::{ClientStore, FlushOutcome};
     use octarium_ui_surface::dock::tiling::Edge;
 
     use crate::runtime::workspace::controller::{WorkspaceController, content::ContentLayout};
@@ -330,7 +330,8 @@ fn moved_file_returns_to_its_pane_after_store_reopen_without_replaying_editor_op
             .drop_tab_at(&capture, state.leaf_id(), Edge::Right)
             .expect("move file to a new pane");
         let count = source.resolved.load(Ordering::SeqCst);
-        let store = ClientStore::open(directory.path()).unwrap();
+        let store =
+            ClientStore::open_on(directory.path(), crate::async_runtime::runtime()).unwrap();
         let before = ContentLayout::read(&store, &scope.workspace);
         let mut content = before.clone();
         content
@@ -361,7 +362,7 @@ fn moved_file_returns_to_its_pane_after_store_reopen_without_replaying_editor_op
         drop(store);
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         let reopened = loop {
-            match ClientStore::open(directory.path()) {
+            match ClientStore::open_on(directory.path(), crate::async_runtime::runtime()) {
                 Ok(s) => break s,
                 Err(e)
                     if e.code == octarium_api::ErrorCode::Busy

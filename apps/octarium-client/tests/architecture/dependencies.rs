@@ -260,6 +260,29 @@ fn client_workspace_depends_only_on_client_lease_contracts() {
 }
 
 #[test]
+fn client_presentation_store_stays_outside_the_app() {
+    let manifest = workspace_root().join("crates/client-store/Cargo.toml");
+    let allowed = [
+        "octarium-api",
+        "octarium-domain",
+        "octarium-store",
+        "octarium-sync",
+        "serde",
+        "serde_json",
+        "tokio",
+    ];
+    for dependency in production_dependencies(&source(&manifest)) {
+        assert!(
+            allowed.contains(&dependency.as_str()),
+            "client presentation store must not depend on {dependency}"
+        );
+    }
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    assert!(!app.join("persistence/client_store.rs").exists());
+    assert!(rust_files(&app.join("persistence/client_store")).is_empty());
+}
+
+#[test]
 fn business_ipc_and_protocol_drivers_do_not_construct_native_carriers() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ipc");
     for relative in [

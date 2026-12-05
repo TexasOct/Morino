@@ -422,11 +422,11 @@ enum DragCase {
 }
 
 fn mounted_sidebar_drag(case: DragCase) {
-    use crate::persistence::client_store::{ClientStore, ProjectKey, Selector};
     use nsh_core::{
         PointerType, TouchEvent, TouchPhase, TouchPoint, TransformKind, TransitionProps, ViewStyle,
         geometry::Point,
     };
+    use octarium_client_store::{ClientStore, ProjectKey, Selector};
     use octarium_domain::workspace::{ProjectId, WorkspaceId};
 
     use crate::nsh::{
@@ -438,7 +438,7 @@ fn mounted_sidebar_drag(case: DragCase) {
     let reduce_motion = matches!(case, DragCase::ReducedMotion);
     let outside = matches!(case, DragCase::OutsideProject);
     let dir = tempfile::tempdir().unwrap();
-    let store = ClientStore::open(dir.path()).unwrap();
+    let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
 
     let (mut snapshot, _) = crate::runtime::rename::tests::model();
     let mut ws_a = snapshot.workspaces.pop().unwrap();

@@ -16,7 +16,7 @@ use octarium_domain::workspace::{
     encode_panel_snapshot,
 };
 
-use crate::persistence::client_store::ClientStore;
+use octarium_client_store::ClientStore;
 use octarium_ui_settings::preferences::LocalStateHandle;
 use octarium_ui_surface::window::layout as topology;
 

@@ -3,7 +3,7 @@
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::DesktopLayout;
 
-use crate::persistence::client_store::{
+use octarium_client_store::{
     ClientStore, LayoutRecord, Patch, Selector, Versioned, WorkspaceLayout,
 };
 
@@ -28,7 +28,7 @@ impl ContentLayout {
     pub(crate) fn first_plain_terminal(
         &self,
     ) -> Option<octarium_domain::workspace::WorkspaceTerminalId> {
-        use crate::persistence::client_store::{PaneTree, TabContent};
+        use octarium_client_store::{PaneTree, TabContent};
         fn pick(tree: &PaneTree) -> Option<octarium_domain::workspace::WorkspaceTerminalId> {
             match tree {
                 PaneTree::Split { first, second, .. } => pick(first).or_else(|| pick(second)),
@@ -55,7 +55,7 @@ impl ContentLayout {
     }
 
     fn restored_sessions(&self, selected_only: bool) -> Vec<octarium_api::SessionKey> {
-        use crate::persistence::client_store::{PaneTree, TabContent};
+        use octarium_client_store::{PaneTree, TabContent};
         fn collect(
             workspace: &WorkspaceKey,
             tree: &PaneTree,
@@ -105,7 +105,7 @@ impl ContentLayout {
         &self,
         sessions: impl Iterator<Item = &'a octarium_api::SessionKey>,
     ) -> Option<&'a octarium_api::SessionKey> {
-        use crate::persistence::client_store::PaneTree;
+        use octarium_client_store::PaneTree;
         let layout = &self.record.value.layout;
         if !self.record.value.cleared
             && matches!(&layout.panes, PaneTree::Pane { tabs, .. } if tabs.is_empty())
@@ -182,11 +182,11 @@ impl ContentLayout {
 mod tests {
     use std::num::NonZeroU64;
 
-    use crate::persistence::client_store::{
+    use octarium_api::{BackendId, SessionKey};
+    use octarium_client_store::{
         LayoutEpoch, LayoutRecord, PaneId, PaneTree, Revision, SplitAxis, SplitId, Tab, TabContent,
         TabId, WorkspaceLayout,
     };
-    use octarium_api::{BackendId, SessionKey};
     use octarium_domain::{
         SessionId,
         workspace::{WorkspaceId, WorkspaceTabKey},

@@ -3,14 +3,13 @@ use octarium_api::{
     WorkspaceKey,
     files::operations::{FileCreateObservation, FileOperationStatus},
 };
+use octarium_client_store::ClientStore;
 use octarium_ui_files::{browser::FilesScope, view::files::FILES_DRAWER};
 use octarium_ui_surface::{Registry, Surface};
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 use super::*;
-use crate::{
-    management::LocalProfile, persistence::client_store::ClientStore, test_daemon::TestDaemon,
-};
+use crate::{management::LocalProfile, test_daemon::TestDaemon};
 
 thread_local! {
     static LIVE_CONFIG: RefCell<Option<(Connection, std::path::PathBuf, std::path::PathBuf)>> = const { RefCell::new(None) };
@@ -20,7 +19,7 @@ thread_local! {
 fn LiveFilesDrawer() -> impl IntoElement {
     let _occlusion = octarium_ui_theme::occlusion::Occlusion::install();
     let (connection, socket, client) = LIVE_CONFIG.with(|slot| slot.borrow_mut().take().unwrap());
-    let store = ClientStore::open(&client).unwrap();
+    let store = ClientStore::open_on(&client, crate::async_runtime::runtime()).unwrap();
     let open = crate::preferences::open_profile_preferences(LocalProfile::attach(socket), client);
     let preferences = octarium_ui_settings::preferences::Preferences::start(open).unwrap();
     let state = ViewState::fixture(connection);

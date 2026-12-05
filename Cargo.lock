@@ -5212,6 +5212,7 @@ dependencies = [
  "octarium-api",
  "octarium-bootstrap",
  "octarium-client-ipc",
+ "octarium-client-store",
  "octarium-client-workspace",
  "octarium-daemon-manager",
  "octarium-domain",
@@ -5256,6 +5257,20 @@ dependencies = [
  "octarium-wire",
  "serde",
  "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "octarium-client-store"
+version = "0.1.0"
+dependencies = [
+ "octarium-api",
+ "octarium-domain",
+ "octarium-store",
+ "octarium-sync",
+ "serde",
+ "serde_json",
+ "tempfile",
  "tokio",
 ]
 

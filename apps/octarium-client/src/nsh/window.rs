@@ -44,7 +44,7 @@ use octarium_api::SessionKey;
 pub(crate) use octarium_domain::workspace::FocusTarget;
 pub(in crate::nsh) use octarium_domain::workspace::SessionTabLabels;
 
-pub(in crate::nsh) use crate::persistence::client_store as presentation_contract;
+pub(in crate::nsh) use octarium_client_store as presentation_contract;
 use octarium_client_workspace::selection::{SelectionPublication, WorkspaceSelection};
 use octarium_ui_sessions::composer::{port::SessionPort, state::ComposerSequencer};
 #[cfg(test)]
@@ -189,8 +189,7 @@ pub(crate) struct ViewState {
             octarium_domain::workspace::LayoutFocus,
         )>,
     >,
-    pub(in crate::nsh) presentation:
-        Rc<std::cell::OnceCell<crate::persistence::client_store::ClientStore>>,
+    pub(in crate::nsh) presentation: Rc<std::cell::OnceCell<octarium_client_store::ClientStore>>,
     layout_checkpoint: LayoutCheckpoint,
     restore_observed_layout: RestoreObservedLayout,
     pub(in crate::nsh) layout_preferences_error: Signal<Option<String>>,

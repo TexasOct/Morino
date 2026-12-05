@@ -17,7 +17,6 @@ pub mod daemon;
 mod ipc;
 mod logging;
 mod management;
-mod persistence;
 mod preferences;
 // Test-only daemon owner; keeps spawned daemons from outliving a failing test.
 #[cfg(test)]

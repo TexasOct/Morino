@@ -1,5 +1,5 @@
 use super::*;
-use crate::persistence::client_store::tests::{WAIT, layout_patch, workspace};
+use crate::tests::{WAIT, layout_patch, workspace};
 
 #[test]
 fn stale_ack_does_not_clear_newer_inflight_attempt_or_failure() {

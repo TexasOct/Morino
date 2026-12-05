@@ -103,7 +103,9 @@ fn activity_view_includes_collapsed_workspaces_without_changing_disclosure() {
 #[test]
 fn ordered_rows_respects_local_project_order_only_in_project_view() {
     let dir = tempfile::tempdir().unwrap();
-    let store = crate::persistence::client_store::ClientStore::open(dir.path()).unwrap();
+    let store =
+        octarium_client_store::ClientStore::open_on(dir.path(), crate::async_runtime::runtime())
+            .unwrap();
     let (mut snapshot, _) = crate::runtime::rename::tests::model();
     let ws_a = snapshot.workspaces.pop().unwrap();
     let p_a = ws_a.project_id.clone();
@@ -136,7 +138,7 @@ fn ordered_rows_respects_local_project_order_only_in_project_view() {
     let model = Model::from(snapshot);
     let backend = model.registry_service.as_ref().unwrap().backend.clone();
 
-    use crate::persistence::client_store::{Patch, ProjectKey, ProjectListOrderIntent, Revision};
+    use octarium_client_store::{Patch, ProjectKey, ProjectListOrderIntent, Revision};
     let key = |project: &ProjectId| ProjectKey {
         backend: backend.clone(),
         project: project.clone(),

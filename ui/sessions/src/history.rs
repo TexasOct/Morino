@@ -2,6 +2,8 @@
 
 use octarium_api::ErrorCode;
 
+pub mod projection;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryDemand {
     Tail,

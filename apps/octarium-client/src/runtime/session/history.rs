@@ -2,19 +2,7 @@
 //!
 //! Page ownership lives in `octarium_ui_sessions::controller::history`; this
 //! module only translates that state into the worker publication.
-use octarium_sync::PoisonExt;
-use octarium_ui_message::{navigation::NavigationView, transcripts::HistoryJoin};
-
 use crate::runtime::*;
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct HistoryView {
-    pub(crate) initial_loading: bool,
-    pub(crate) status: crate::HistoryStatus,
-    pub(crate) join: HistoryJoin,
-    pub(crate) has_earlier: bool,
-    pub(crate) navigation: NavigationView,
-}
 
 impl Worker {
     pub(super) fn remember_viewports(&mut self, keys: impl IntoIterator<Item = SessionKey>) {
@@ -48,116 +36,21 @@ impl Worker {
             // observation replaces it.
             return false;
         }
-        // Cold restore uses only current rows, never bytes from an unverifiable preview.
-        // Commit before publishing the first live frame; don't override a moved
-        // preview, an Inspector-only demand, or navigation on an existing reader.
-        let visible = self
-            .reading_demand
-            .lock_or_recover()
-            .as_ref()
-            .filter(|demand| demand.matches(self.model.request, Some(&observation.service)))
-            .map(|demand| demand.visible_keys(self.model.request, Some(&observation.service)))
-            .unwrap_or_else(|| observation.pending_hints.iter().cloned().collect());
-        for key in visible {
-            let handoff_mounted = self.viewport_handoffs.get(&key).is_some_and(|preview| {
-                preview.mounted.load(Ordering::Acquire)
-                    && self
-                        .inbox
-                        .resolve_viewport_anchor(
-                            &key,
-                            &preview.entry.capture,
-                            &preview.entry.source,
-                        )
-                        .is_some()
-            });
-            if self
-                .model
-                .history
-                .get(&key)
-                .is_none_or(|view| view.initial_loading)
-                && !self.inbox.initial_history_loading(&key)
-                && !handoff_mounted
-                && self.snapshots.contains_key(&key)
-                && self.inbox.reading_available(&key)
-                && let Some(entry) = self
-                    .bookmarks
-                    .get(&key)
-                    .or_else(|| self.viewport_cache.get(&key))
-                && !self.inbox.resume_current_bookmark(&key, &entry.capture)
-                && let Some((rows, namespace)) =
-                    self.inbox.current_reading(&key, &observation.service)
-                && let Some(row) = self.model.sessions.iter_mut().find(|row| row.key == key)
-                && (row.reading_namespace != namespace || !Arc::ptr_eq(&row.transcript, &rows))
-            {
-                row.transcript = rows;
-                row.reading_namespace = namespace;
-            }
+        octarium_ui_sessions::history::projection::Projection {
+            request: self.model.request,
+            service: &observation.service,
+            demand: &self.reading_demand,
+            pending_hints: &observation.pending_hints,
+            has_snapshot: &|key| self.snapshots.contains_key(key),
+            inbox: &mut self.inbox,
+            bookmarks: &self.bookmarks,
+            viewport_cache: &self.viewport_cache,
+            viewport_handoffs: &mut self.viewport_handoffs,
+            published_handoffs: &mut self.model.viewport_handoffs,
+            rows: &mut self.model.sessions,
+            history: &mut self.model.history,
+            dirty: &mut self.model.sessions_dirty,
         }
-        let available = |key: &SessionKey| {
-            self.snapshots.contains_key(key) && self.inbox.reading_available(key)
-        };
-        let previous = self.model.history.len();
-        let removed: Vec<_> = self
-            .model
-            .history
-            .keys()
-            .filter(|key| !available(key))
-            .cloned()
-            .collect();
-        self.model.history.retain(|key, _| available(key));
-        let mut changed = previous != self.model.history.len();
-        let dirtied = removed;
-        for row in &mut self.model.sessions {
-            if !available(&row.key) {
-                continue;
-            }
-            if let Some((rows, namespace)) =
-                self.inbox.current_reading(&row.key, &observation.service)
-                && (row.reading_namespace != namespace || !Arc::ptr_eq(&row.transcript, &rows))
-            {
-                row.transcript = rows;
-                row.reading_namespace = namespace;
-                changed = true;
-            }
-            let paging = self.inbox.history_paging(&row.key);
-            let view = HistoryView {
-                initial_loading: self.inbox.initial_history_loading(&row.key),
-                status: crate::HistoryStatus::from_paging(
-                    paging,
-                    row.incarnation.unwrap_or_default(),
-                ),
-                join: self
-                    .inbox
-                    .history_join(&row.key)
-                    .unwrap_or(HistoryJoin::NoBoundary),
-                has_earlier: paging.is_some_and(|paging| paging.has_older),
-                navigation: self.inbox.history_navigation(&row.key).unwrap_or_default(),
-            };
-            changed |= self.model.history.get(&row.key) != Some(&view);
-            self.model.history.insert(row.key.clone(), view);
-        }
-        for (key, preview) in self.viewport_handoffs.drain() {
-            // A follow-tail capture is a preview, not a request to pause
-            // at its first visible row. A legacy capture carries no intent.
-            if preview.entry.capture.following == Some(false)
-                && available(&key)
-                && let Some(anchor) = self.inbox.resolve_viewport_anchor(
-                    &key,
-                    &preview.entry.capture,
-                    &preview.entry.source,
-                )
-            {
-                self.model.viewport_handoffs.insert(
-                    key,
-                    viewport_cache::Handoff {
-                        since: preview.since,
-                        anchor,
-                    },
-                );
-                changed = true;
-            }
-        }
-        self.model.sessions_dirty.extend(dirtied);
-        changed
+        .publish()
     }
 }

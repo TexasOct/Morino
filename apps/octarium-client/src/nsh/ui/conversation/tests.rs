@@ -233,8 +233,9 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
             pane::projection::Pane,
             session::hosts::tests::{Mailbox, fixture_session},
         },
-        runtime::{files::create::tests::Harness, session::history::HistoryView},
+        runtime::files::create::tests::Harness,
     };
+    use octarium_ui_sessions::history::projection::HistoryView;
     let mut state = ViewState::fixture_unavailable();
     state.port = Some(Rc::new(Mailbox::default()));
     let copy = signal_with(

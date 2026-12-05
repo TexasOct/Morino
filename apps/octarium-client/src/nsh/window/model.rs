@@ -12,10 +12,8 @@ pub(in crate::nsh) use crate::runtime::snapshot::{
     ATTACHED_DAEMON_ROW, DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState,
     Outcome, ProjectRow, ReconnectSnapshot, Snapshot, WorkspaceGitSummary, WorkspaceRow,
 };
-use crate::runtime::{
-    session::history::HistoryView,
-    snapshot::{NativeTab, Status as ObservedStatus},
-};
+use crate::runtime::snapshot::{NativeTab, Status as ObservedStatus};
+use octarium_ui_sessions::history::projection::HistoryView;
 
 /// The connection fact the host pill states. The UI renders it in the current
 /// locale; the session count is read live from the model.

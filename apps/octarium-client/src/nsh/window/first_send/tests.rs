@@ -14,13 +14,11 @@ use octarium_ui_message::{
 };
 
 use super::*;
-use crate::{
-    nsh::{
-        ui::pages::workspace::workspace_visible,
-        window::session::hosts::tests::{fixture_key, row},
-    },
-    runtime::session::history::HistoryView,
+use crate::nsh::{
+    ui::pages::workspace::workspace_visible,
+    window::session::hosts::tests::{fixture_key, row},
 };
+use octarium_ui_sessions::history::projection::HistoryView;
 
 pub(super) fn baseline() -> HistoryView {
     HistoryView {

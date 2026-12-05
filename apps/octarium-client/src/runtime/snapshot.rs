@@ -133,8 +133,10 @@ pub(crate) struct Snapshot {
     /// The whole session scope was replaced (service or workspace), so every
     /// retained row and tab is stale regardless of its revision.
     pub(crate) sessions_reset: bool,
-    pub(crate) history:
-        std::collections::HashMap<octarium_api::SessionKey, super::session::history::HistoryView>,
+    pub(crate) history: std::collections::HashMap<
+        octarium_api::SessionKey,
+        octarium_ui_sessions::history::projection::HistoryView,
+    >,
     pub(crate) viewport_previews: super::viewport_cache::Previews,
     pub(crate) viewport_handoffs: super::viewport_cache::Handoffs,
     pub(crate) session_tabs: std::collections::HashMap<octarium_api::SessionKey, NativeTab>,

@@ -28,78 +28,22 @@ impl ContentLayout {
         &self.record.value.layout.panes
     }
     pub(crate) fn selected_sessions(&self) -> Vec<octarium_api::SessionKey> {
-        self.restored_sessions(true)
+        octarium_ui_sessions::tab::saved::readers(&self.key, &self.record.value, true)
     }
 
-    /// Every session the workspace kept open, not only the selected tab of each
-    /// pane. A restored tab is restored content: its row must be prepared, or
-    /// the pane shows a session it can never open.
     pub(crate) fn open_sessions(&self) -> Vec<octarium_api::SessionKey> {
-        self.restored_sessions(false)
+        octarium_ui_sessions::tab::saved::readers(&self.key, &self.record.value, false)
     }
 
-    fn restored_sessions(&self, selected_only: bool) -> Vec<octarium_api::SessionKey> {
-        use octarium_client_store::{PaneTree, TabContent};
-        fn collect(
-            workspace: &WorkspaceKey,
-            tree: &PaneTree,
-            selected_only: bool,
-            out: &mut Vec<octarium_api::SessionKey>,
-        ) {
-            match tree {
-                PaneTree::Split { first, second, .. } => {
-                    collect(workspace, first, selected_only, out);
-                    collect(workspace, second, selected_only, out);
-                }
-                PaneTree::Pane { tabs, selected, .. } => {
-                    for tab in tabs {
-                        if selected_only && selected.is_none_or(|id| id != tab.id) {
-                            continue;
-                        }
-                        let TabContent::Workspace {
-                            target:
-                                octarium_domain::workspace::WorkspaceTabKey::Session { session_id },
-                        } = &tab.content
-                        else {
-                            continue;
-                        };
-                        let key = octarium_api::SessionKey {
-                            workspace: workspace.clone(),
-                            session: session_id.clone(),
-                        };
-                        if !out.contains(&key) {
-                            out.push(key);
-                        }
-                    }
-                }
-            }
-        }
-        let mut out = Vec::new();
-        if !self.record.value.cleared {
-            let layout = &self.record.value.layout;
-            collect(&self.key, &layout.panes, selected_only, &mut out);
-            out.retain(|key| !layout.closed_sessions.contains(&key.session));
-        }
-        out
-    }
-
-    /// The window auto-selects the first open session it places in an empty
-    /// dock. Prepare that same row when there is no selected tab to restore.
     pub(crate) fn first_session_in_empty_dock<'a>(
         &self,
         sessions: impl Iterator<Item = &'a octarium_api::SessionKey>,
     ) -> Option<&'a octarium_api::SessionKey> {
-        use octarium_client_store::PaneTree;
-        let layout = &self.record.value.layout;
-        if !self.record.value.cleared
-            && matches!(&layout.panes, PaneTree::Pane { tabs, .. } if tabs.is_empty())
-        {
-            sessions.into_iter().find(|key| {
-                key.workspace == self.key && !layout.closed_sessions.contains(&key.session)
-            })
-        } else {
-            None
-        }
+        octarium_ui_sessions::tab::saved::first_in_empty_dock(
+            &self.key,
+            &self.record.value,
+            sessions,
+        )
     }
 
     pub(crate) fn desktop(&self) -> Result<DesktopLayout, String> {

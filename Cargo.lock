@@ -5684,6 +5684,7 @@ dependencies = [
  "octarium-agent-protocol",
  "octarium-api",
  "octarium-client-ipc",
+ "octarium-client-store",
  "octarium-domain",
  "octarium-host",
  "octarium-i18n",

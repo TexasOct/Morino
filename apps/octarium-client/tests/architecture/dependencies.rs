@@ -657,6 +657,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-api",
                 // Sessions drives command and detail exchanges on the acquired lane.
                 "octarium-client-ipc",
+                "octarium-client-store",
                 "octarium-domain",
                 // Owner-local bounded history diagnostics; logging never links UI.
                 "octarium-logging",

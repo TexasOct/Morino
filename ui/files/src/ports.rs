@@ -1,5 +1,5 @@
 //! Directory outcomes supplied by the desktop adapter.
-pub use octarium_client_ipc::files::tree::{
+pub use crate::directory_stream::{
     DirectoryEntry as WorkspaceNode, DirectoryFailure as WorkspaceError, DirectoryUpdate,
 };
 use std::path::PathBuf;

@@ -30,11 +30,10 @@ pub trait SourceFiles: Send + Sync {
 use std::sync::Arc;
 
 use octarium_api::{WorkspaceKey, files::SaveTarget};
-use octarium_client_ipc::{
-    files::{AccessError, FileAccess, LoadedText},
-    request::Requests,
-};
+use octarium_client_ipc::request::Requests;
 use octarium_domain::files::FileSaveTarget;
+
+use crate::file_access::{AccessError, FileAccess, LoadedText};
 
 mod image;
 

@@ -16,38 +16,32 @@ use octarium_wire::{
     lifecycle::WireSubscriptionEventBody,
 };
 
-use crate::{
+use octarium_client_ipc::{
     inbound::SubscriptionFrame,
     request::{RequestError, Requests},
-    subscription::LocalSubscription,
+    subscription::BoundSubscription,
 };
 
 mod baseline;
 
-pub struct DirectoryStream {
-    requests: Arc<Requests>,
-    local: LocalSubscription,
-}
+pub(crate) struct DirectoryStream(BoundSubscription);
 
 impl DirectoryStream {
     pub async fn open(
         requests: Arc<Requests>,
         workspace: &WorkspaceKey,
     ) -> Result<Self, RequestError> {
-        let lane = requests.lane();
-        let id = lane.reserve_subscription_id();
-        let local = LocalSubscription::register(lane, id, None);
-        let stream = Self { requests, local };
-        open(&stream.requests, id, workspace).await?;
-        Ok(stream)
+        let bound = BoundSubscription::reserve(requests);
+        open(bound.requests(), bound.id(), workspace).await?;
+        Ok(Self(bound))
     }
 
     pub async fn set_interest(&self, interest: Vec<(PathBuf, u64)>) -> Result<(), RequestError> {
-        set_interest(&self.requests, self.local.id(), interest).await
+        set_interest(self.0.requests(), self.0.id(), interest).await
     }
 
     pub async fn next(&self) -> Result<DirectoryEvent, String> {
-        let queue = self.local.queue();
+        let queue = self.0.queue();
         let event = std::future::poll_fn(|cx| {
             queue.register_waker(cx.waker());
             queue.pop().map_or(Poll::Pending, Poll::Ready)
@@ -75,15 +69,6 @@ impl DirectoryStream {
             }
             SubscriptionFrame::Resync(event) => Err(event.reason),
             SubscriptionFrame::Closed(reason) => Err(reason),
-        }
-    }
-}
-
-impl Drop for DirectoryStream {
-    fn drop(&mut self) {
-        if self.local.stop() {
-            let (operation, arguments) = self.local.unsubscribe_request();
-            let _ = self.requests.send_without_wait(operation, arguments);
         }
     }
 }

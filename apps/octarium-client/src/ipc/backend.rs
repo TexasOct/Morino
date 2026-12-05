@@ -182,13 +182,13 @@ impl RemoteWorkspace {
     }
 
     pub(crate) fn supports_directory_patches(&self) -> bool {
-        octarium_client_ipc::files::tree::supports_directory_patches(&self.bootstrap())
+        octarium_ui_files::directory_stream::supports_directory_patches(&self.bootstrap())
     }
 
     pub(crate) fn register_file_creation(
         &self,
-    ) -> octarium_client_ipc::file_create::FileCreateTarget {
-        octarium_client_ipc::file_create::FileCreateTarget::new(
+    ) -> octarium_ui_files::create::exchange::FileCreateTarget {
+        octarium_ui_files::create::exchange::FileCreateTarget::new(
             self.requests().clone(),
             self.key.clone(),
             &self.bootstrap(),

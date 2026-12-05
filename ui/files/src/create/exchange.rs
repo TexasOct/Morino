@@ -21,7 +21,7 @@ use octarium_wire::{
     ids::WireServiceId,
 };
 
-use crate::request::{RequestError, Requests};
+use octarium_client_ipc::request::{RequestError, Requests};
 
 fn exchange(
     lane: &Requests,

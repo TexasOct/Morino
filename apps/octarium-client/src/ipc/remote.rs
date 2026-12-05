@@ -441,7 +441,7 @@ impl RemoteClient {
             client: self.clone(),
             local: LocalSubscription::register(&self.control_lane, id, None),
         };
-        octarium_client_ipc::files::tree::open(&self.requests, id, workspace).await?;
+        octarium_ui_files::directory_stream::open(&self.requests, id, workspace).await?;
         Ok(stream)
     }
 

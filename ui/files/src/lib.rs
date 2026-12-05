@@ -16,6 +16,9 @@ pub mod create;
 pub mod create_receipts;
 pub mod directory_stream;
 pub mod editor;
+mod file_access;
+#[cfg(feature = "test-support")]
+pub use file_access::FileAccess;
 pub mod mutate;
 pub mod navigator;
 pub mod ports;

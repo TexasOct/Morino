@@ -9,15 +9,17 @@ use std::{
 };
 
 use octarium_api::WorkspaceKey;
-use octarium_client_ipc::{
-    async_runtime,
-    files::tree::{DirectoryBaselines, DirectoryStream},
-    request::Requests,
-};
+use octarium_client_ipc::{async_runtime, request::Requests};
 use octarium_sync::PoisonExt;
 
-use crate::{DirectoryReplica, DirectoryUpdate, WorkspaceError};
+use crate::{DirectoryReplica, WorkspaceError};
 use tokio::sync::Notify;
+
+mod wire;
+use wire::{DirectoryBaselines, DirectoryStream};
+pub use wire::{
+    DirectoryEntry, DirectoryFailure, DirectoryUpdate, open, supports_directory_patches,
+};
 
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
 const MAX_WORKERS: usize = 64;

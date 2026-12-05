@@ -14,8 +14,8 @@ use octarium_wire::{
     ids::WirePath,
 };
 
-use crate::request::{RequestError, Requests};
 use octarium_api::files::FileOperationError;
+use octarium_client_ipc::request::{RequestError, Requests};
 
 impl AccessError {
     pub fn into_file_error(
@@ -52,8 +52,6 @@ fn failure(error: WireFileFailure) -> FileOperationError {
         WireFileFailure::WriteFailed { detail } => FileOperationError::WriteFailed(detail),
     }
 }
-
-pub mod tree;
 
 pub struct FileAccess<'a> {
     requests: &'a Requests,

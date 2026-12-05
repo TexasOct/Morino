@@ -1,8 +1,9 @@
 //! Captured file-tree mutation target and the refreshes it calls for on success.
 use std::sync::Arc;
 
+use crate::file_access::{AccessError, FileAccess};
 use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_client_ipc::{files::FileAccess, request::Requests};
+use octarium_client_ipc::request::Requests;
 use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
 
 use crate::{
@@ -22,9 +23,8 @@ impl TreeMutation {
         access: FileAccess<'_>,
         file: &WorkspaceFileId,
     ) -> Result<(), FileOperationError> {
-        let write_error = |error: octarium_client_ipc::files::AccessError| {
-            error.into_file_error(FileOperationError::WriteFailed)
-        };
+        let write_error =
+            |error: AccessError| error.into_file_error(FileOperationError::WriteFailed);
         match self {
             Self::Rename(name) => {
                 let renamed = access

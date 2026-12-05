@@ -17,6 +17,7 @@ use crate::{
 };
 
 pub mod coordinator;
+pub mod exchange;
 #[cfg(test)]
 mod tests;
 pub mod window;

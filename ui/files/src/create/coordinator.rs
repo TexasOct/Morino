@@ -16,16 +16,17 @@ use octarium_api::{
     },
 };
 
-use octarium_client_ipc::{
-    async_runtime::spawn_blocking,
-    file_create::{CapturedFileDirectory, FileCreateOutcome, FileCreateTarget, PreparedFileCreate},
-};
+use octarium_client_ipc::async_runtime::spawn_blocking;
 use octarium_sync::PoisonExt;
+
+use super::exchange::{
+    CapturedFileDirectory, FileCreateOutcome, FileCreateTarget, PreparedFileCreate,
+};
 
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "test-support")]
-use octarium_client_ipc::file_create::FileCreateOriginal;
+use super::exchange::FileCreateOriginal;
 
 /// An exact Files lane with the workspace acquisition retained until the job settles.
 #[derive(Clone)]

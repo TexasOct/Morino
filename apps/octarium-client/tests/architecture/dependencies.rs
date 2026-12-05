@@ -99,12 +99,10 @@ fn client_has_no_files_transport_facade() {
 }
 
 #[test]
-fn production_file_create_wire_adaptation_stays_in_client_ipc() {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for path in rust_files(&app)
-        .into_iter()
-        .filter(|path| !is_test_module_file(path))
-    {
+fn production_file_create_wire_adaptation_stays_in_files() {
+    let mut paths = rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+    paths.extend(rust_files(&workspace_root().join("crates/client-ipc/src")));
+    for path in paths.into_iter().filter(|path| !is_test_module_file(path)) {
         for word in tokens(&source(&path)) {
             assert!(
                 !matches!(
@@ -117,7 +115,7 @@ fn production_file_create_wire_adaptation_stays_in_client_ipc() {
                         | "WireFileOperationKey"
                         | "WireFileOperationRecord"
                 ) && !word.starts_with("WireFileCreate"),
-                "{} must use typed client IPC for file creation ({word})",
+                "{} must use the registered Files creation exchange ({word})",
                 path.display()
             );
         }
@@ -151,9 +149,10 @@ fn files_creation_uses_the_feature_coordinator() {
 }
 
 #[test]
-fn production_file_access_wire_exchange_stays_in_client_ipc() {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for path in rust_files(&app).into_iter().filter(|path| {
+fn production_file_access_wire_exchange_stays_in_files() {
+    let mut paths = rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+    paths.extend(rust_files(&workspace_root().join("crates/client-ipc/src")));
+    for path in paths.into_iter().filter(|path| {
         !is_test_module_file(path) && path.file_name().is_none_or(|name| name != "fixtures.rs")
     }) {
         let words = tokens(&source(&path));
@@ -169,7 +168,7 @@ fn production_file_access_wire_exchange_stays_in_client_ipc() {
         ] {
             assert!(
                 !words.iter().any(|token| token == word),
-                "{} must use typed client IPC for file access ({word})",
+                "{} must use a Files exchange ({word})",
                 path.display()
             );
         }

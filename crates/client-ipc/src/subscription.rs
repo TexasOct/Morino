@@ -82,6 +82,15 @@ pub struct BoundSubscription {
 }
 
 impl BoundSubscription {
+    pub fn reserve(requests: Arc<Requests>) -> Self {
+        let id = requests.lane().reserve_subscription_id();
+        Self::register(requests, id, None)
+    }
+
+    pub fn id(&self) -> u64 {
+        self.local.id()
+    }
+
     pub fn register(requests: Arc<Requests>, id: u64, waker: Option<&std::task::Waker>) -> Self {
         let local = LocalSubscription::register(requests.lane(), id, waker);
         Self { requests, local }

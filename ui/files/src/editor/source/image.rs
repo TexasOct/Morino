@@ -1,7 +1,7 @@
 //! Chunked daemon image transfer over `files.access` with SHA-256 verification.
 use std::sync::Arc;
 
-use octarium_client_ipc::files::{ImageChunk, OpenedImage};
+use crate::file_access::{ImageChunk, OpenedImage};
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_store::files::{
     FileImage, FileImageSnapshotExt as _, FileOperationError, MAX_IMAGE_BYTES,

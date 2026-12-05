@@ -61,6 +61,33 @@ pub fn banner_strip(message: impl Fn() -> String + 'static) -> View {
         .child(text(message).modern_secondary().flex_1().min_w(px(0.0)))
 }
 
+/// Pane-level feedback with a content inset and a distinct callout surface.
+pub fn pane_notice(tone: ColorRole, message: impl Fn() -> String + 'static) -> View {
+    view()
+        .flex_none()
+        .px(px(space::SM))
+        .py(px(space::XS))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(space::SM))
+                .px(px(space::MD))
+                .py(px(space::SM))
+                .modern_inset()
+                .border(px(dimension::BORDER))
+                .border_color(style::tint(tone, 0.28))
+                .child(
+                    style::icon("alert-circle")
+                        .size(px(dimension::COMPACT_ICON))
+                        .flex_none()
+                        .text_color(style::color(tone))
+                        .accessibility_elements_hidden(true),
+                )
+                .child(text(message).modern_secondary().flex_1().min_w(px(0.0))),
+        )
+}
+
 /// Centered empty/error state with reactive title & detail so callers can append action buttons.
 pub fn empty_state(
     icon_name: &str,
@@ -101,7 +128,7 @@ pub fn loading_state(label: impl Fn() -> String + 'static) -> View {
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .gap(px(space::SM))
+        .p(px(space::SM))
         .child(text(label).modern_secondary().text_center())
 }
 

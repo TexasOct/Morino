@@ -606,15 +606,13 @@ pub fn git_panel_localized(
         }
     };
     let footer_load_older = load_older.clone();
+    let overview_loading =
+        computed(move || model.with(|m| m.overview_pending && m.displayed_status().is_none()));
 
     let changes_content = view()
         .px(px(dimension::FILE_TREE_INSET_X))
         .pb(px(space::SM))
         .gap(px(space::SM))
-        .child(when(
-            move || model.with(|m| m.overview_pending && m.status().is_none()),
-            move || text(move || tr(copy, MessageId::GitLoading)).modern_secondary(),
-        ))
         .child(when(
             move || {
                 // Presence without a repository needs guidance,
@@ -981,15 +979,6 @@ pub fn git_panel_localized(
                     )
                 })),
             ),
-    )
-    .empty(
-        view()
-            .px(px(dimension::FILE_TREE_INSET_X))
-            .py(px(space::SM))
-            .child(when(
-                move || model.with(|m| m.snapshot.as_ref().is_some_and(|s| s.value.log.is_empty())),
-                move || text(move || tr(copy, MessageId::GitEmptyLog)).modern_secondary(),
-            )),
     );
     let commit_content = commit_detail(model, files, disabled, copy, None, None);
     let admission_error = computed(move || {
@@ -1154,11 +1143,10 @@ pub fn git_panel_localized(
                 .child(when(
                     move || admission_error.with(Option::is_some),
                     move || {
-                        text(move || admission_error.get().unwrap_or_default())
-                            .modern_secondary()
-                            .text_color(style::color(style::ColorRole::Danger))
-                            .px(px(dimension::INSPECTOR_HEADER_INSET_X))
-                            .pb(px(space::SM))
+                        octarium_ui_component::surface::pane_notice(
+                            style::ColorRole::Danger,
+                            move || admission_error.get().unwrap_or_default(),
+                        )
                     },
                 ))
                 .child(when(move || repository(&model), {
@@ -1334,10 +1322,19 @@ pub fn git_panel_localized(
                             move || repository(&model) && active_tab.get() != GitTab::Changes,
                             |s| s.hidden(),
                         )
+                        .child(when(
+                            move || overview_loading.get(),
+                            move || {
+                                octarium_ui_component::surface::loading_state(move || {
+                                    tr(copy, MessageId::GitLoading)
+                                })
+                            },
+                        ))
                         .child(
                             style::quiet_scroll()
                                 .flex_1()
                                 .min_h(px(0.0))
+                                .style_when(move || overview_loading.get(), |s| s.hidden())
                                 .child(changes_content),
                         ),
                 )
@@ -1652,38 +1649,11 @@ fn commit_detail(
                     .border_color(style::color(style::ColorRole::SoftBorder)),
             )
             .child(
-                style::quiet_scroll()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .child(when(
-                        move || !has_diff.get(),
-                        move || {
-                            text(move || {
-                                tr(
-                                    copy,
-                                    if model.with(|m| m.loading) {
-                                        MessageId::GitLoading
-                                    } else if model.with(|m| {
-                                        m.changes.as_ref().is_some_and(|c| c.files.is_empty())
-                                    }) && ready.is_some_and(|ready| ready.get())
-                                    {
-                                        MessageId::GitNoCommitChanges
-                                    } else if ready.is_some_and(|ready| ready.get()) {
-                                        MessageId::GitGraphPickFile
-                                    } else {
-                                        MessageId::GitCommitSelectionExpired
-                                    },
-                                )
-                            })
-                            .modern_secondary()
-                            .p(px(space::MD))
-                        },
-                    ))
-                    .child(
-                        patch
-                            .px(px(space::SM))
-                            .style_when(move || !has_diff.get(), |s| s.hidden()),
-                    ),
+                style::quiet_scroll().flex_1().min_h(px(0.0)).child(
+                    patch
+                        .px(px(space::SM))
+                        .style_when(move || !has_diff.get(), |s| s.hidden()),
+                ),
             )
     } else {
         // The card takes the column's whole height, so a short diff never leaves

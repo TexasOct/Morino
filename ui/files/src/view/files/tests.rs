@@ -559,7 +559,10 @@ fn actual_current_contents_updates_rows_errors_loading_and_exact_refresh_intents
     });
     assert!(ui.has("updated"));
     assert!(!ui.has("src"));
-    assert!(ui.has("Loading folder"));
+    assert!(
+        !ui.has("Loading folder"),
+        "refreshing a populated tree should keep the existing rows visible without a loading notice"
+    );
     assert!(!ui.has("scripted queue refusal"));
     assert!(!ui.has("retained directory error"));
     FEEDBACK.with(|messages| {

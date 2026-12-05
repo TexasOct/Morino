@@ -1408,28 +1408,6 @@ fn transcript_inner<Feedback: IntoElement>(
     .content_padding_top(px(space::LG))
     .row_gap(px(dimension::REPLY_GAP))
     .estimated_item_size(px(180.0))
-    .empty(
-        view()
-            .w_full()
-            .min_w(px(0.0))
-            .px(move || px(inset.get()))
-            .child(octarium_ui_component::surface::reading_column().child(
-                octarium_ui_component::surface::empty_state(
-                    "message-square",
-                    move || {
-                        copy.with(|i18n| {
-                            i18n.borrow_mut().tr(MessageId::SessionNoConversation, &[])
-                        })
-                    },
-                    move || {
-                        copy.with(|i18n| {
-                            i18n.borrow_mut()
-                                .tr(MessageId::ConversationEmptyDetail, &[])
-                        })
-                    },
-                ),
-            )),
-    )
     // The floating reading controls hang over the end of the stream. A list
     // footer is part of the list's own scroll extent, unlike parent padding,
     // so the last row (including the work footer) can clear the controls.

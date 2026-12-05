@@ -323,12 +323,17 @@ fn empty_detail_first_frame_keeps_the_composer_in_place() {
     let editor = *editors.keys().next().unwrap();
     let editor_y = |app: &MenuHarness| app.core.measure(editor).unwrap().page.y.0;
     let before = editor_y(&app);
-    assert!(app.texts.values().any(|text| text == "Loading messages…"));
-    assert!(!app.texts.values().any(|text| text == "No conversation yet"));
+    let (&loading, _) = app
+        .texts
+        .iter()
+        .find(|(_, text)| *text == "Loading messages…")
+        .expect("expected a loading state while detail is pending");
+    let loading_y = app.core.measure(loading).unwrap().page.y.0;
+    assert!(loading_y > 120. && loading_y < before - 120.);
     let scrolls = app.vertical_scrolls.clone();
     app.press("Publish detail baseline");
     assert!(!app.texts.values().any(|text| text == "Loading messages…"));
-    assert!(app.texts.values().any(|text| text == "No conversation yet"));
+    assert!(!app.texts.values().any(|text| text == "No conversation yet"));
     assert_eq!(app.components, editors, "first detail replaced the editor");
     assert_eq!(app.vertical_scrolls.difference(&scrolls).count(), 1);
     assert!(
@@ -392,7 +397,7 @@ fn verified_preview_occupies_the_body_until_live_detail_without_moving_composer(
             .values()
             .any(|text| text == "Verified cached prose")
     );
-    assert!(app.texts.values().any(|text| text == "No conversation yet"));
+    assert!(!app.texts.values().any(|text| text == "No conversation yet"));
     assert_eq!(reading_scrolls(&app), 1);
     assert_eq!(app.components, editors);
     assert!((y(&app) - before).abs() < 1.0);

@@ -156,6 +156,14 @@ fn contents<M: FilesModel>(
     let row_menus = menus.clone();
     // Retain exact tree content while live admission still reads the model.
     let tree = tree_source(model);
+    let loading_root = computed(move || {
+        tree.with(Option::is_none)
+            && model.with(|model| {
+                model.connected()
+                    && model.selected().is_some()
+                    && model.files().loading.as_ref() == Some(&crate::FilesTreePath::Root)
+            })
+    });
     view()
         .flex_col()
         .flex_1()
@@ -169,49 +177,22 @@ fn contents<M: FilesModel>(
             refused,
             copy,
         ))
-        .child(
-            text(move || {
-                model.with(|model| {
-                    if model.selected().is_none() {
-                        copy.with(|i18n| {
-                            i18n.borrow_mut()
-                                .tr(MessageId::ShellSelectWorkspacePrompt, &[])
-                        })
-                    } else if !model.connected() {
-                        copy.with(|i18n| i18n.borrow_mut().tr(MessageId::ShellNotConnected, &[]))
-                    } else if model.files().scope.is_none() {
-                        copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileBrowserNotReady, &[]))
-                    } else if let Some(path) = model
-                        .files()
-                        .loading
-                        .as_ref()
-                        .filter(|path| **path == crate::FilesTreePath::Root)
-                    {
-                        format!(
-                            "{} {}",
-                            copy.with(|i18n| i18n
-                                .borrow_mut()
-                                .tr(octarium_i18n::message::MessageId::FileLoadingFolder, &[])),
-                            path.as_relative_path().display()
-                        )
-                    } else {
-                        String::new()
-                    }
+        .child(when(
+            move || model.with(|model| model.selected().is_some() && !model.connected()),
+            move || {
+                octarium_ui_component::surface::pane_notice(ColorRole::Warning, move || {
+                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::ShellNotConnected, &[]))
                 })
-            })
-            .style_when(
-                move || {
-                    model.with(|model| {
-                        model.selected().is_some()
-                            && model.connected()
-                            && model.files().scope.is_some()
-                            && model.files().loading.as_ref() != Some(&crate::FilesTreePath::Root)
-                    })
-                },
-                |style| style.hidden(),
-            )
-            .modern_secondary(),
-        )
+            },
+        ))
+        .child(when(
+            move || loading_root.get(),
+            move || {
+                octarium_ui_component::surface::loading_state(move || {
+                    copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileLoadingFolder, &[]))
+                })
+            },
+        ))
         .child(
             // Vertical viewport for the whole tree: expanded folders can push the
             // rows past the pane's height, so the tree must scroll up and down.
@@ -219,6 +200,7 @@ fn contents<M: FilesModel>(
                 .flex_1()
                 .min_h(px(0.0))
                 .min_w(px(0.0))
+                .style_when(move || loading_root.get(), |s| s.hidden())
                 .child(
                     // Inside it, a horizontal viewport keeps long paths readable
                     // instead of truncating them to the column width.

@@ -622,6 +622,8 @@ fn tiled_graph_row_click_focuses_the_window_on_that_commit() {
             }))
         });
     });
+    assert!(ui.has("Commit & refs"));
+    assert!(!ui.has("No commits yet"));
     let tabs = ["Commit details", "Commit graph", "Branch ancestry"]
         .map(|label| ui.core.measure(ui.target(label)).expect("tab layout").frame);
     let total_span = tabs[2].origin.x.0 + tabs[2].size.width.0 - tabs[0].origin.x.0;

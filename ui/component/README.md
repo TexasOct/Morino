@@ -14,7 +14,7 @@ Shared NSH UI component primitives styled with `octarium-ui-theme`.
 | `control.rs` | `switch`, `slider_bar`, `segmented_track` |
 | `menu.rs` | `menu_item`, `menu_item_with_leading`, `reactive_menu_item`, `reactive_menu_radio_item`, `menu_separator`, `tooltip`, `fit_menu_body`, `fit_menu_popup_style`, `overlay_card` |
 | `badge.rs` | `BadgeTone`, `chip`, `pill`, `count_badge`, `icon_circle`, `connection_dot`, `host_dot` |
-| `surface.rs` | `style_code_box`, `code_box`, `item_card`, `reading_column`, `banner_strip`, `empty_state`, `loading_state`, `spinner`, `progress_bar` |
+| `surface.rs` | `style_code_box`, `code_box`, `item_card`, `reading_column`, `banner_strip`, `pane_notice`, `empty_state`, `loading_state`, `spinner`, `progress_bar` |
 | `row.rs` | `section_heading`, `key_value_row`, `setting_row`, `collapsible_header`, `pane_toolbar` |
 | `dialog.rs` | `DialogAction`, `overlay`, `gutter`, `backdrop`, `card`, `marker`, `heading`, `close_button`, `actions`, `action`, `text_action`, `notice`, `confirm_dialog` |
 

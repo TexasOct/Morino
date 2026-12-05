@@ -21,7 +21,6 @@ use octarium_ui_sessions::{
         scroll_to_latest, transcript_with_handoff_autofill,
     },
 };
-use octarium_ui_theme::style::ModernStyled;
 
 use crate::nsh::{
     ui::shell::layout::Layout,
@@ -390,18 +389,36 @@ pub(crate) fn conversation_reading(
             })
             .style_when(move || !opening.get(), |s| s.hidden()),
         )
-        .child(
-            text(move || {
-                copy.with(|i18n| {
-                    transition
-                        .get()
-                        .map(|message| i18n.borrow_mut().tr(message, &[]))
-                        .unwrap_or_default()
-                })
-            })
-            .modern_secondary()
-            .style_when(move || transition.get().is_none(), |s| s.hidden()),
-        )
+        .child(when(
+            move || {
+                !opening.get()
+                    && matches!(
+                        transition.get(),
+                        Some(
+                            MessageId::SessionPreparingComposition
+                                | MessageId::SessionPreparingClose
+                        )
+                    )
+            },
+            move || {
+                view()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .justify_center()
+                    .child(octarium_ui_component::surface::pane_notice(
+                        octarium_ui_theme::style::ColorRole::Warning,
+                        move || {
+                            copy.with(|i18n| {
+                                transition
+                                    .get()
+                                    .map(|id| i18n.borrow_mut().tr(id, &[]))
+                                    .unwrap_or_default()
+                            })
+                        },
+                    ))
+            },
+        ))
         .child(when(
             move || !opening.get() && session.get().is_none() && transition.get().is_none(),
             move || {

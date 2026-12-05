@@ -12,7 +12,7 @@ use octarium_ui_message::{
     rows::{RowId, TranscriptRow},
     view::{Disclosures, Reading, RowStyle},
 };
-use octarium_ui_theme::style::{ModernStyled, space};
+use octarium_ui_theme::style::{ColorRole, space};
 
 use super::copy::{SubagentsCopy, args, tr};
 use crate::reading::{ChildReading, ReadingStatus};
@@ -42,7 +42,20 @@ pub(super) fn child_conversation(
         .w_full()
         .min_w(px(0.0))
         .gap(px(space::XS))
-        .child(text(move || status(copy, reading.get().as_deref())).modern_secondary())
+        .child(when(
+            move || {
+                reading.with(|reading| {
+                    reading.as_ref().is_none_or(|reading| {
+                        reading.last_good || matches!(reading.status, ReadingStatus::Unavailable(_))
+                    })
+                })
+            },
+            move || {
+                octarium_ui_component::surface::pane_notice(ColorRole::Warning, move || {
+                    status(copy, reading.get().as_deref())
+                })
+            },
+        ))
         .child(each(
             move || rows.get(),
             |row| row.id,

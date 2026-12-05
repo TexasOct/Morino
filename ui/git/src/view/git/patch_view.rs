@@ -267,30 +267,6 @@ pub(super) fn patch_parts(
             },
         ))
         .child(when(
-            move || parsed.with(|p| p.as_ref().is_some_and(|p| !p.limited && p.rows.is_empty())),
-            move || {
-                text(move || {
-                    let empty_patch = input.with(|d| {
-                        d.as_ref().is_some_and(|d| match &d.content {
-                            GitDiffContent::Text(patch) | GitDiffContent::Sides { patch, .. } => {
-                                patch.is_empty()
-                            }
-                            _ => false,
-                        })
-                    });
-                    tr(
-                        copy,
-                        if ignore.get() && empty_patch {
-                            MessageId::GitNoCommitChanges
-                        } else {
-                            MessageId::GitDiffMetadata
-                        },
-                    )
-                })
-                .modern_secondary()
-            },
-        ))
-        .child(when(
             move || parsed.with(|p| p.as_ref().is_some_and(|p| p.limited)),
             move || {
                 view()

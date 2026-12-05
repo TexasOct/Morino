@@ -533,17 +533,9 @@ pub(super) fn panel(
         .child(when(
             move || model.with(|m| m.topology_error.is_some()),
             move || {
-                text(move || model.with(|m| m.topology_error.clone().unwrap_or_default()))
-                    .modern_secondary()
-                    .p(px(space::SM))
-            },
-        ))
-        .child(when(
-            move || entries.with(|obs| obs.as_ref().is_some_and(|obs| obs.value.nodes.is_empty())),
-            move || {
-                text(move || tr(copy, MessageId::GitNoBranches))
-                    .modern_secondary()
-                    .p(px(space::SM))
+                octarium_ui_component::surface::pane_notice(ColorRole::Danger, move || {
+                    model.with(|m| m.topology_error.clone().unwrap_or_default())
+                })
             },
         ))
         .child(

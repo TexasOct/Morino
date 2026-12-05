@@ -62,6 +62,7 @@ struct State {
     exited: AtomicBool,
     title: Mutex<String>,
     agent: Mutex<Option<Arc<TerminalAgentSnapshot>>>,
+    program_status: Mutex<Option<crate::pty::ProgramStatus>>,
     resume_selection: Mutex<Option<Option<String>>>,
     error: Mutex<Option<String>>,
     exit_code: Mutex<Option<u32>>,
@@ -264,6 +265,7 @@ impl Runtime {
             exited: AtomicBool::new(false),
             title: Mutex::new(String::new()),
             agent: Mutex::new(None),
+            program_status: Mutex::new(None),
             resume_selection: Mutex::new(None),
             error: Mutex::new(None),
             exit_code: Mutex::new(None),
@@ -360,6 +362,7 @@ impl Runtime {
                 .unwrap_or_else(|_| Err("Terminal observer panicked".to_owned()));
                 if let Err(error) = result {
                     *worker_state.agent.lock_or_recover() = None;
+                    *worker_state.program_status.lock_or_recover() = None;
                     *worker_state.error.lock_or_recover() = Some(error);
                     worker_state.dirty.store(true, Ordering::Release);
                 }
@@ -468,6 +471,12 @@ impl Runtime {
     /// the concrete runtime, not by the generic settlement shape.
     pub(super) fn clipboard(&self) -> Option<(u64, String)> {
         self.state.clipboard.lock_or_recover().clone()
+    }
+}
+
+impl Runtime {
+    pub(super) fn program_status(&self) -> Option<crate::pty::ProgramStatus> {
+        self.state.program_status.lock_or_recover().clone()
     }
 }
 

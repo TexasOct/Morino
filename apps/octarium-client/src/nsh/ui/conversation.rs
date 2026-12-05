@@ -16,9 +16,9 @@ use octarium_ui_sessions::{
     composer::view::{ComposerCardRef, panel},
     history_feedback::history_feedback,
     transcript::{
-        HistoryLoad, HistoryPaging, HistoryReadStatus, MessageNavigation, ReadingState,
-        TranscriptContext, admitted_source, captured_reading, jump_latest, scroll_to_latest,
-        transcript_with_handoff_autofill,
+        HistoryDirection, HistoryLoad, HistoryPaging, HistoryReadStatus, MessageNavigation,
+        ReadingState, TranscriptContext, admitted_source, captured_reading, jump_latest,
+        scroll_to_latest, transcript_with_handoff_autofill,
     },
 };
 use octarium_ui_theme::style::ModernStyled;
@@ -196,6 +196,16 @@ pub(crate) fn conversation_reading(
             })
         })
     });
+    let history_has_newer = computed(move || {
+        history_key.get().is_some_and(|source| {
+            model.with(|model| {
+                model
+                    .history
+                    .get(&source.0)
+                    .is_some_and(|view| view.status.has_newer)
+            })
+        })
+    });
     let history_detached = computed(move || {
         history_key.get().is_some_and(|source| {
             model.with(|model| {
@@ -245,14 +255,16 @@ pub(crate) fn conversation_reading(
                 cache_revision: status.cache_revision,
                 reader_revision: status.reader_revision,
                 pages: status.pages as u64,
+                has_newer: status.has_newer,
             })
         }),
         has_earlier: history_has_earlier,
+        has_newer: history_has_newer,
         detached: history_detached,
         request_generation,
         // A history request carries its dispatch generation: the worker must
         // not enqueue a demand admitted under an older publication.
-        request: std::rc::Rc::new(move |generation, trigger| {
+        request: std::rc::Rc::new(move |generation, trigger, direction| {
             let Some(source) = history_key
                 .get_untracked()
                 .filter(|_| reading_active.get_untracked())
@@ -260,9 +272,16 @@ pub(crate) fn conversation_reading(
                 return Err(octarium_api::ErrorCode::StaleGeneration);
             };
             let status = history_status.get_untracked();
-            let demand = match status {
-                Some(status) if !status.stale && status.pages > 0 => crate::HistoryDemand::Older,
-                _ => crate::HistoryDemand::Tail,
+            // A newer demand reads history the pager already parked, so it never
+            // falls back to reopening the tail.
+            let demand = match direction {
+                HistoryDirection::Newer => crate::HistoryDemand::Newer,
+                HistoryDirection::Earlier => match status {
+                    Some(status) if !status.stale && status.pages > 0 => {
+                        crate::HistoryDemand::Older
+                    }
+                    _ => crate::HistoryDemand::Tail,
+                },
             };
             history_request.request_history(&source, demand, generation, trigger)
         }),

@@ -68,8 +68,11 @@ impl ViewState {
             crate::HistoryDemand::Older => {
                 octarium_ui_sessions::controller::mailbox::HistoryRequest::Older
             }
-            // The client owns the tail now: there is no newer page to request.
-            crate::HistoryDemand::Newer => return Ok(()),
+            // Newer history was parked by this reading, so the pager serves it
+            // from the retained window without reading another page.
+            crate::HistoryDemand::Newer => {
+                octarium_ui_sessions::controller::mailbox::HistoryRequest::Newer
+            }
         };
         connection.sessions().request_history_direction(
             request,

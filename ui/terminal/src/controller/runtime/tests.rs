@@ -15,6 +15,7 @@ fn events() -> TerminalEvents {
             exited: AtomicBool::new(false),
             title: Mutex::new(String::new()),
             agent: Mutex::new(None),
+            program_status: Mutex::new(None),
             resume_selection: Mutex::new(None),
             error: Mutex::new(None),
             exit_code: Mutex::new(None),

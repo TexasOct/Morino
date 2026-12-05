@@ -13,6 +13,7 @@ pub enum TerminalPageText {
     NotStarted,
     Starting,
     Running,
+    ProgramStatus(crate::pty::ProgramState),
     Exited(Option<u32>),
     Closing,
     Closed,
@@ -68,6 +69,18 @@ pub fn localize_terminal_page_text(copy: &mut I18n, message: TerminalPageText) -
         T::NotStarted => M::TerminalNotStarted,
         T::Starting => M::TerminalStarting,
         T::Running => M::TerminalRunning,
+        T::ProgramStatus(state) => {
+            use crate::pty::ProgramState as S;
+            match state {
+                S::Idle => M::TerminalAgentReady,
+                S::Working => M::TerminalAgentWorking,
+                S::WaitingForInput => M::TerminalAgentWaitingForInput,
+                S::WaitingForPermission => M::TerminalAgentWaitingForPermission,
+                S::WaitingForAuth => M::TerminalProgramWaitingForAuth,
+                S::Done => M::TerminalProgramDone,
+                S::Error => M::TerminalProgramError,
+            }
+        }
         T::Exited(None) => M::TerminalExited,
         T::Exited(Some(code)) => {
             args.push(("code", UiValue::Unsigned(code.into())));

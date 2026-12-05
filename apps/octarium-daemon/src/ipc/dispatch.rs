@@ -78,6 +78,7 @@ pub(crate) fn answer(state: &DaemonState, origin: u64, request: &OperationReques
         | octarium_wire::git::OPERATION_GIT_RUN
         | octarium_wire::git::OPERATION_GIT_CANCEL => git::answer(state, origin, request),
         octarium_wire::pty::OPERATION_PTY_OPEN
+        | octarium_wire::pty::OPERATION_PTY_RESUME
         | octarium_wire::pty::OPERATION_PTY_MAPPING
         | octarium_wire::pty::OPERATION_PTY_LOOKUP
         | octarium_wire::pty::OPERATION_PTY_READ

@@ -95,6 +95,7 @@ fn ordinary_shell_tracks_replacement_while_unobserved_and_reattaches_to_current_
     let service = host.service_id().unwrap();
     let pty = PtyService::default();
     let launch = || AgentLaunch {
+        resume_only: false,
         request: None,
         admission: host.terminal_agent_admission().unwrap(),
     };
@@ -267,6 +268,7 @@ async fn terminal_owner_is_a_runtime_task_when_a_runtime_is_current() {
             },
             Some("term-task".to_owned()),
             AgentLaunch {
+                resume_only: false,
                 request: None,
                 admission: host.terminal_agent_admission().unwrap(),
             },
@@ -331,6 +333,7 @@ async fn async_pty_writes_observes_output_resizes_and_exits() {
             },
             Some("term-async".to_owned()),
             AgentLaunch {
+                resume_only: false,
                 request: None,
                 admission: host.terminal_agent_admission().unwrap(),
             },
@@ -366,7 +369,9 @@ async fn async_pty_writes_observes_output_resizes_and_exits() {
         &workspace,
         &service,
         id,
-        b"printf 'RUST_PTY_OK\\n'; exit 0\n".to_vec(),
+        br#"stty -icanon -echo min 0 time 20; printf '\033]7501;?\033\\'; reply=$(dd bs=1 count=10 2>/dev/null | od -An -tx1 | tr -d ' \n'); printf 'RUST_PTY_OK:%s\n' "$reply"; printf '\033]7501;state=done:app=fixture:title=RG9uZQ\007'; exit 0
+"#
+        .to_vec(),
         WriteCompletion::new(move |result| {
             let _ = done_tx.send(result);
         }),
@@ -377,17 +382,15 @@ async fn async_pty_writes_observes_output_resizes_and_exits() {
     );
 
     let mut collected = Vec::new();
-    let exited;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
-    loop {
+    let (exited, program_status) = loop {
         let output = pty.read(&workspace, &service, id, cursor).unwrap();
         cursor = output.next;
         collected.extend_from_slice(&output.bytes);
         if let WirePtyStatus::Exited { code } = output.status
-            && String::from_utf8_lossy(&collected).contains("RUST_PTY_OK")
+            && String::from_utf8_lossy(&collected).contains("RUST_PTY_OK:")
         {
-            exited = code;
-            break;
+            break (code, output.program_status);
         }
         assert!(
             tokio::time::Instant::now() < deadline,
@@ -396,8 +399,20 @@ async fn async_pty_writes_observes_output_resizes_and_exits() {
             String::from_utf8_lossy(&collected)
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    };
     assert_eq!(exited, 0);
+    let program_status = program_status.expect("the completion report should survive process exit");
+    assert_eq!(
+        program_status.state,
+        octarium_wire::pty::WireProgramState::Done
+    );
+    assert_eq!(program_status.app.as_deref(), Some("fixture"));
+    assert_eq!(program_status.title.as_deref(), Some("Done"));
+    let collected = String::from_utf8_lossy(&collected);
+    assert!(
+        collected.contains("RUST_PTY_OK:1b5d373530313b3f1b5c"),
+        "expected the OSC 7501 capability reply over the PTY, got {collected:?}"
+    );
 
     let (rejected_tx, rejected_rx) = tokio::sync::oneshot::channel();
     pty.write_observed(

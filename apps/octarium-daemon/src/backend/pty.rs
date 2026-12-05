@@ -25,9 +25,9 @@ use octarium_wire::{
     ids::{WireTerminalAgentSnapshot, WireWorkspaceKey},
     pty::{
         OPERATION_PTY_CLOSE, OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING, OPERATION_PTY_OPEN,
-        OPERATION_PTY_READ, OPERATION_PTY_RESIZE, OPERATION_PTY_WRITE, WirePtyAgent,
-        WirePtyAgentKind, WirePtyLookup, WirePtyMapping, WirePtyOpen, WirePtyOutput, WirePtyRead,
-        WirePtyResize, WirePtySize, WirePtyStatus, WirePtyTarget, WirePtyWrite,
+        OPERATION_PTY_READ, OPERATION_PTY_RESIZE, OPERATION_PTY_RESUME, OPERATION_PTY_WRITE,
+        WirePtyAgent, WirePtyAgentKind, WirePtyLookup, WirePtyMapping, WirePtyOpen, WirePtyOutput,
+        WirePtyRead, WirePtyResize, WirePtySize, WirePtyStatus, WirePtyTarget, WirePtyWrite,
     },
 };
 use rust_pty::{ExitStatus, NativePtySystem, PtyConfig, PtyMaster, PtySystem, WindowSize};
@@ -39,8 +39,11 @@ use tokio::{
 mod fixture;
 mod foreground;
 mod input;
+mod live_osc;
+mod program_status;
 pub(crate) use input::WriteCompletion;
 mod replay;
+mod resume_osc;
 #[cfg(test)]
 mod tracking;
 use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
@@ -48,6 +51,7 @@ use octarium_sync::PoisonExt;
 
 pub(crate) struct AgentLaunch {
     pub request: Option<WirePtyAgent>,
+    pub resume_only: bool,
     pub admission: octarium_service::TerminalAgentAdmission,
 }
 const OUTPUT_BYTES: usize = 1 << 20;
@@ -64,6 +68,7 @@ struct Output {
     first: u64,
     bytes: VecDeque<u8>,
     replay: replay::Replay,
+    programs: program_status::ProgramStatus,
     status: WirePtyStatus,
     finished: Option<Instant>,
 }
@@ -72,6 +77,8 @@ struct Terminal {
     service: ServiceId,
     identity: Option<String>,
     launch: Option<WirePtyAgent>,
+    resume_record: Option<resume_osc::Record>,
+    preserve_resume: AtomicBool,
     input: mpsc::Sender<Input>,
     close_tx: watch::Sender<bool>,
     closing: AtomicBool,
@@ -89,8 +96,15 @@ struct State {
 #[derive(Default)]
 pub struct PtyService {
     state: Mutex<State>,
+    resume_root: Option<PathBuf>,
 }
 impl PtyService {
+    pub(crate) fn with_resume_root(resume_root: PathBuf) -> Self {
+        Self {
+            resume_root: Some(resume_root),
+            state: Mutex::default(),
+        }
+    }
     pub fn open(
         &self,
         workspace: WorkspaceKey,
@@ -160,11 +174,33 @@ impl PtyService {
         state.next = id;
         let (input, receive) = mpsc::channel(64);
         let (close_tx, close_rx) = watch::channel(false);
+        let resume_record = launch
+            .as_ref()
+            .filter(|agent| agent.kind == octarium_wire::pty::WirePtyAgentKind::Pi)
+            .and_then(|agent| {
+                resume_osc::Record::for_terminal(
+                    self.resume_root.as_deref()?,
+                    &workspace,
+                    &agent.terminal,
+                )
+            });
+        if agent.resume_only
+            && !resume_record
+                .as_ref()
+                .is_some_and(resume_osc::Record::exists)
+        {
+            return Err(failure(
+                WireErrorCode::NotFound,
+                "no OSC 7577 resume record for this terminal",
+            ));
+        }
         let terminal = Arc::new(Terminal {
             workspace,
             service,
             identity,
             launch,
+            resume_record,
+            preserve_resume: AtomicBool::new(false),
             input,
             close_tx,
             observers: Mutex::new(Vec::new()),
@@ -173,6 +209,7 @@ impl PtyService {
                 first: 0,
                 bytes: VecDeque::new(),
                 replay: replay::Replay::default(),
+                programs: program_status::ProgramStatus::default(),
                 status: WirePtyStatus::Starting,
                 finished: None,
             }),
@@ -339,6 +376,7 @@ impl PtyService {
             },
             bytes,
             status: output.status.clone(),
+            program_status: output.programs.summary(),
             agent: terminal
                 .agent
                 .lock_or_recover()
@@ -509,6 +547,9 @@ impl PtyService {
         let mut state = self.state.lock_or_recover();
         state.stopping = true;
         for terminal in state.terminals.values() {
+            if !terminal.closing.load(Ordering::Acquire) {
+                terminal.preserve_resume.store(true, Ordering::Release);
+            }
             terminal.close();
         }
     }
@@ -614,20 +655,20 @@ impl Terminal {
         }
         let _ = self.close_tx.send(true);
     }
-    fn append(&self, bytes: &[u8]) {
-        let mut output = self.output.lock_or_recover();
-        output.bytes.extend(bytes);
-        if output.bytes.len() > OUTPUT_BYTES {
-            let remove = output.bytes.len() - OUTPUT_BYTES;
-            let Output { bytes, replay, .. } = &mut *output;
-            let (front, back) = bytes.as_slices();
-            replay.evict(&front[..remove.min(front.len())]);
-            replay.evict(&back[..remove.saturating_sub(front.len())]);
-            bytes.drain(..remove);
-            output.first += remove as u64;
+}
+
+impl Output {
+    fn append(&mut self, bytes: &[u8]) {
+        self.bytes.extend(bytes);
+        if self.bytes.len() > OUTPUT_BYTES {
+            let remove = self.bytes.len() - OUTPUT_BYTES;
+            let (front, back) = self.bytes.as_slices();
+            self.replay.evict(&front[..remove.min(front.len())]);
+            self.replay
+                .evict(&back[..remove.saturating_sub(front.len())]);
+            self.bytes.drain(..remove);
+            self.first += remove as u64;
         }
-        drop(output);
-        self.output_changed();
     }
 }
 fn validate_size(size: WirePtySize) -> Result<(), WireBackendError> {
@@ -747,6 +788,12 @@ enum Outcome {
 
 /// Publish one terminal's terminal state exactly once, including on unwind.
 fn finish(owned: &Terminal, outcome: Outcome) {
+    if let Some(record) = &owned.resume_record
+        && !owned.preserve_resume.load(Ordering::Acquire)
+        && (owned.closing.load(Ordering::Acquire) || matches!(&outcome, Outcome::Result(Ok(_))))
+    {
+        let _ = record.remove();
+    }
     if let Some(reporter) = owned.agent.lock_or_recover().as_ref() {
         match &outcome {
             Outcome::Result(Ok(code)) => reporter.observe(Observation::Exited {
@@ -774,6 +821,7 @@ fn finish(owned: &Terminal, outcome: Outcome) {
             }
         }
     }
+    output.programs.foreground_ended();
     output.finished = Some(Instant::now());
     drop(output);
     owned.output_changed();
@@ -907,7 +955,28 @@ fn prepare_launch(
         let reporter = agent.admission.admit(id, kind)?;
         *terminal.agent.lock_or_recover() = Some(reporter);
         let helper = std::env::current_exe()?;
-        let prepared = match request.restore {
+        let locator = if let Some(record) = &terminal.resume_record {
+            match request.restore {
+                None if agent.resume_only => match record.consume()? {
+                    Some(Some(locator)) => Some(locator),
+                    _ => anyhow::bail!("the OSC 7577 resume record is unavailable"),
+                },
+                Some(fallback) => match record.consume()? {
+                    Some(Some(locator)) => Some(locator),
+                    Some(None) => {
+                        anyhow::bail!("the OSC 7577 resume record was cleared or already tried")
+                    }
+                    None => Some(fallback),
+                },
+                None => {
+                    record.remove()?;
+                    None
+                }
+            }
+        } else {
+            request.restore
+        };
+        let prepared = match locator {
             Some(locator) => octarium_terminal_agents::PreparedAgent::restore_cancellable(
                 &octarium_api::terminal_agents::TerminalAgentRestore::new(kind)
                     .with_locator(Some(locator)),
@@ -997,12 +1066,22 @@ async fn spawn_pty(terminal: &Terminal, spec: LaunchSpec) -> anyhow::Result<Opti
     if terminal.closing.load(Ordering::Acquire) {
         return Ok(None);
     }
+    let resume = if terminal.resume_record.is_some() {
+        resume_osc::Token::generate()
+    } else {
+        None
+    };
     let mut config = PtyConfig::builder()
         .working_directory(&spec.root)
         .window_size(spec.size.columns, spec.size.rows)
         .env("TERM", "xterm-256color");
     for (name, value) in &spec.extra_env {
         config = config.env(name, value);
+    }
+    if let Some(token) = &resume {
+        config = config.env("OSC7577_TOKEN", token.as_str());
+    } else {
+        config = config.env_remove("OSC7577_TOKEN");
     }
     let config = config.build();
     let (master, child) = NativePtySystem::spawn(&spec.program, &spec.args, &config).await?;
@@ -1031,6 +1110,8 @@ async fn spawn_pty(terminal: &Terminal, spec: LaunchSpec) -> anyhow::Result<Opti
         master,
         child,
         process,
+        resume,
+        root: spec.root,
         prepared: spec.prepared,
         integration: spec.integration,
         observer: spec.observer,
@@ -1042,6 +1123,8 @@ struct Prepared {
     master: <NativePtySystem as PtySystem>::Master,
     child: Child,
     process: u32,
+    resume: Option<resume_osc::Token>,
+    root: PathBuf,
     prepared: Option<octarium_terminal_agents::PreparedAgent>,
     integration: Option<octarium_terminal_agents::ShellIntegration>,
     observer: Option<foreground::Observer>,
@@ -1059,6 +1142,8 @@ async fn drive(
         mut master,
         mut child,
         process,
+        resume,
+        root,
         mut prepared,
         integration,
         observer: mut foreground_observer,
@@ -1067,6 +1152,12 @@ async fn drive(
     let mut sigchld = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child()).ok();
     let mut observer_failed = false;
     let mut pending = input::Pending::default();
+    let mut live_osc = live_osc::LiveOsc::default();
+    let mut published = Vec::new();
+    let mut previous_resume_time = 0;
+    let mut resume_update: Option<resume_osc::Update> = None;
+    let mut tried_locator = None;
+    let mut persisted_locator = None;
     let mut stopping = None;
     let mut escalated = false;
     #[cfg(unix)]
@@ -1096,6 +1187,56 @@ async fn drive(
                         reporter.observe(Observation::StartFailed);
                     }
                 }
+            }
+        }
+        if !terminal.closing.load(Ordering::Acquire)
+            && let Some(record) = terminal.resume_record.as_ref()
+            && (resume_update.is_some() || persisted_locator.is_some())
+        {
+            let locator = terminal
+                .agent
+                .lock_or_recover()
+                .as_ref()
+                .and_then(|reporter| reporter.snapshot().resume_locator.clone());
+            if resume_update
+                .as_ref()
+                .is_some_and(|update| update.expired())
+            {
+                resume_update = None;
+            }
+            if let Some(update) = resume_update.take() {
+                let needs_locator = update.selection.is_some();
+                if needs_locator && (locator.is_none() || locator == tried_locator) {
+                    // The native observer and the OSC can arrive in either order.
+                    resume_update = Some(update);
+                } else {
+                    tried_locator = locator.clone();
+                    let record = record.clone();
+                    let root = root.clone();
+                    let (saved, update, locator) = tokio::task::spawn_blocking(move || {
+                        let saved = record.apply(&update, locator.as_deref(), &root)?;
+                        anyhow::Ok((saved, update, locator))
+                    })
+                    .await??;
+                    persisted_locator = if saved { locator } else { None };
+                    if !saved && needs_locator {
+                        resume_update = Some(update);
+                    }
+                }
+            }
+            let selection_changed = persisted_locator.as_ref().is_some_and(|saved| {
+                terminal
+                    .agent
+                    .lock_or_recover()
+                    .as_ref()
+                    .is_some_and(|reporter| {
+                        reporter.snapshot().resume_locator.as_ref() != Some(saved)
+                    })
+            });
+            if selection_changed {
+                let record = record.clone();
+                tokio::task::spawn_blocking(move || record.clear()).await??;
+                persisted_locator = None;
             }
         }
         #[cfg(unix)]
@@ -1159,6 +1300,12 @@ async fn drive(
         if let Some((code, at)) = exited
             && (eof || (drained && at.elapsed() >= Duration::from_millis(100)))
         {
+            published.clear();
+            live_osc.flush_prefix(&mut published);
+            if !published.is_empty() {
+                terminal.output.lock_or_recover().append(&published);
+                terminal.output_changed();
+            }
             return Ok(code);
         }
         let read_enabled = !eof;
@@ -1169,7 +1316,48 @@ async fn drive(
             let mut progressed = false;
             if read_enabled
                 && !eof
-                && poll_read_burst(&mut master, cx, terminal, &mut eof, &mut drained)?
+                && poll_read_burst(&mut master, cx, &mut eof, &mut drained, |filled| {
+                    published.clear();
+                    let mut output = terminal.output.lock_or_recover();
+                    live_osc.feed(filled, &mut published, |event| match event {
+                        live_osc::Event::StatusQuery => {
+                            let reply = live_osc::STATUS_REPLY;
+                            if stopping.is_none() && pending.len() <= INPUT_BYTES - reply.len() {
+                                pending.push(input::Write::new(reply.to_vec(), None));
+                            }
+                        }
+                        live_osc::Event::StatusReport(body) => output.programs.update(body),
+                        live_osc::Event::ShellPrompt => output.programs.foreground_ended(),
+                        live_osc::Event::Reset => output.programs.reset(),
+                        live_osc::Event::ResumeReport(body) => {
+                            if stopping.is_none()
+                                && exited.is_none()
+                                && !terminal.closing.load(Ordering::Acquire)
+                                && let Some(update) = resume.as_ref().and_then(|token| {
+                                    token.verify(
+                                        body,
+                                        process,
+                                        resume_osc::unix_seconds(),
+                                        previous_resume_time,
+                                        prepared.as_ref().and_then(|agent| {
+                                            agent.arguments().windows(2).find_map(|pair| {
+                                                (pair[0] == "--extension")
+                                                    .then(|| pair[1].as_os_str())
+                                            })
+                                        }),
+                                    )
+                                })
+                            {
+                                previous_resume_time = update.time;
+                                tried_locator = None;
+                                resume_update = Some(update);
+                            }
+                        }
+                    });
+                    output.append(&published);
+                    drop(output);
+                    terminal.output_changed();
+                })?
             {
                 progressed = true;
             }
@@ -1214,9 +1402,9 @@ async fn drive(
 fn poll_read_burst<M: PtyMaster>(
     master: &mut M,
     cx: &mut Context<'_>,
-    terminal: &Terminal,
     eof: &mut bool,
     drained: &mut bool,
+    mut on_bytes: impl FnMut(&[u8]),
 ) -> anyhow::Result<bool> {
     let mut bytes = [0u8; 16 << 10];
     let mut progressed = false;
@@ -1229,7 +1417,7 @@ fn poll_read_burst<M: PtyMaster>(
                     *eof = true;
                     return Ok(true);
                 }
-                terminal.append(filled);
+                on_bytes(filled);
                 *drained = false;
                 progressed = true;
             }
@@ -1307,10 +1495,22 @@ pub fn answer(
             )?)
             .map_err(io_failure);
         }
-        if request.name.as_str() == OPERATION_PTY_OPEN {
+        let resume_only = request.name.as_str() == OPERATION_PTY_RESUME;
+        if resume_only || request.name.as_str() == OPERATION_PTY_OPEN {
             let body: WirePtyOpen =
                 serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
             schema(body.schema)?;
+            if resume_only
+                && !body.agent.as_ref().is_some_and(|agent| {
+                    agent.kind == octarium_wire::pty::WirePtyAgentKind::Pi
+                        && body.terminal.as_deref() == Some(&agent.terminal)
+                        && agent.restore.is_none()
+                })
+            {
+                return Err(WireBackendError::invalid(
+                    "PTY resume requires a saved Pi terminal identity",
+                ));
+            }
             let workspace = body.workspace.to_api()?;
             state.handle(origin, &workspace)?;
             // Resolve only the pre-effect registry read under bounded Busy
@@ -1322,7 +1522,7 @@ pub fn answer(
                 root,
                 body.size,
                 body.terminal,
-                body.agent,
+                (body.agent, resume_only),
             )?;
             return serde_json::to_value(mapping).map_err(io_failure);
         }
@@ -1408,6 +1608,8 @@ mod tests {
             service,
             identity: None,
             launch: None,
+            resume_record: None,
+            preserve_resume: AtomicBool::new(false),
             input,
             close_tx,
             observers: Mutex::new(Vec::new()),
@@ -1416,6 +1618,7 @@ mod tests {
                 first: 0,
                 bytes: VecDeque::new(),
                 replay: replay::Replay::default(),
+                programs: program_status::ProgramStatus::default(),
                 status: WirePtyStatus::Running,
                 finished: None,
             }),
@@ -1535,7 +1738,10 @@ mod tests {
         };
         let pty = PtyService::default();
         let terminal = Arc::new(terminal(workspace.clone(), service.clone()));
-        terminal.append(&vec![b'x'; OUTPUT_BYTES + 32]);
+        terminal
+            .output
+            .lock_or_recover()
+            .append(&vec![b'x'; OUTPUT_BYTES + 32]);
         pty.state.lock().unwrap().terminals.insert(7, terminal);
 
         let mapping = pty.mapping(&workspace, &service, 7).unwrap();

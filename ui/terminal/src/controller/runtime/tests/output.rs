@@ -22,6 +22,7 @@ impl Shared {
             status,
             gap,
             replay_prelude: Vec::new(),
+            program_status: None,
             agent: None,
         });
         if let Some(wake) = self.wake.lock().unwrap().clone() {

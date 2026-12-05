@@ -176,6 +176,7 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             readiness.wait_until(deadline);
             continue;
         };
+        *state.program_status.lock_or_recover() = output.program_status.take();
         if state.exited.load(Ordering::Acquire) {
             state.observe_agent(output.agent, terminal)?;
             if !remote.event_driven() {

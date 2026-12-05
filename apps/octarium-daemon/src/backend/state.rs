@@ -177,6 +177,7 @@ impl DaemonState {
             owner.paths().root().join("daemon-file-operations-v1"),
             owner.backend_id().clone(),
         );
+        let pty = PtyService::with_resume_root(owner.paths().root().join("daemon-pty-resume-v1"));
         Self {
             local_tls: None,
             info,
@@ -195,7 +196,7 @@ impl DaemonState {
             ledger: Ledger::new(),
             outputs: pty_output::OutputRegistry::default(),
             git: GitService::default(),
-            pty: PtyService::default(),
+            pty,
             files: super::files::FileService::default(),
             #[cfg(unix)]
             file_operations,
@@ -1059,7 +1060,7 @@ impl DaemonState {
         root: std::path::PathBuf,
         size: octarium_wire::pty::WirePtySize,
         identity: Option<String>,
-        agent: Option<octarium_wire::pty::WirePtyAgent>,
+        (agent, resume_only): (Option<octarium_wire::pty::WirePtyAgent>, bool),
     ) -> Result<octarium_wire::pty::WirePtyMapping, WireBackendError> {
         let _admission = self.workspace_operation()?;
         let workspaces = self.workspaces.lock_or_recover();
@@ -1085,6 +1086,7 @@ impl DaemonState {
             .map_err(|error| WireBackendError::from(&error))?;
         let agent = AgentLaunch {
             request: agent,
+            resume_only,
             admission,
         };
         let service = slot.handle.identity();
@@ -1106,6 +1108,7 @@ impl DaemonState {
         origin: u64,
         id: &octarium_protocol::RequestId,
         request: octarium_wire::pty::WirePtyOutputAttach,
+        program_status: bool,
     ) -> Result<octarium_wire::pty::WirePtyOutputGrant, WireBackendError> {
         octarium_wire::check_schema(request.target.schema)?;
         let workspace = request.target.workspace.to_api()?;
@@ -1139,7 +1142,7 @@ impl DaemonState {
                 workspace,
                 slot.handle.clone(),
                 request.target.terminal,
-                request.cursor,
+                (request.cursor, program_status),
             )
         })
     }

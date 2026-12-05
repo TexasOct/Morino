@@ -47,6 +47,10 @@ impl Fixture {
         )
     }
     fn with_pi(script: &str) -> Self {
+        Self::with_pi_mode(script, false)
+    }
+
+    fn with_pi_mode(script: &str, osc_resume: bool) -> Self {
         let directory = tempfile::Builder::new()
             .prefix("tty-stream-")
             .tempdir_in("/tmp")
@@ -59,7 +63,7 @@ impl Fixture {
         let fake_pi = directory.path().join("fake-pi");
         std::fs::write(&fake_pi, script).unwrap();
         std::fs::set_permissions(&fake_pi, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let daemon = Self::start_daemon(directory.path());
+        let daemon = Self::start_daemon(directory.path(), osc_resume);
         let daemon = DaemonGuard(Some(daemon));
         let control = daemon.0.as_ref().unwrap().control();
         control.register_project(&root, "Output", None).unwrap();
@@ -87,7 +91,7 @@ impl Fixture {
             _directory: directory,
         }
     }
-    fn start_daemon(dir: &std::path::Path) -> LocalDaemon {
+    fn start_daemon(dir: &std::path::Path, osc_resume: bool) -> LocalDaemon {
         let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
             .expect("run through scripts/test_client_daemon.py -- <test command>");
         LocalDaemon::start_with_environment(
@@ -101,6 +105,10 @@ impl Fixture {
                 ("SHELL", "/bin/sh"),
                 ("HOME", dir.to_str().unwrap()),
                 ("OCTARIUM_PI_BIN", dir.join("fake-pi").to_str().unwrap()),
+                (
+                    "OCTARIUM_OSC7577_WORKSPACES",
+                    if osc_resume { "output-test" } else { "" },
+                ),
             ],
         )
         .unwrap()
@@ -137,6 +145,45 @@ fn pull_until(remote: &RemotePty, marker: &[u8]) {
         }
         bytes.windows(marker.len()).any(|part| part == marker)
     });
+}
+
+#[test]
+fn osc_7501_status_survives_a_second_attachment_without_replay() {
+    let fixture = Fixture::new();
+    let terminal = fixture.terminal();
+    terminal
+        .write(b"printf '\\033]7501;state=working:app=fixture:progress=42\\007'; printf '__%s__' STATUS_READY\n")
+        .unwrap();
+    pull_until(&terminal, b"__STATUS_READY__");
+
+    let attached = fixture
+        .workspace
+        .pty_opener()
+        .attach(terminal.id())
+        .unwrap();
+    wait(|| {
+        let Some(output) = attached.try_pull().unwrap() else {
+            return false;
+        };
+        attached.parsed(output.next).unwrap();
+        output.program_status.is_some_and(|report| {
+            report.state == octarium_wire::pty::WireProgramState::Working
+                && report.app.as_deref() == Some("fixture")
+                && report.progress == Some(42)
+        })
+    });
+
+    terminal
+        .write(b"printf '\\033]7501;state=clear\\007'\n")
+        .unwrap();
+    wait(|| {
+        let Some(output) = attached.try_pull().unwrap() else {
+            return false;
+        };
+        attached.parsed(output.next).unwrap();
+        output.program_status.is_none()
+    });
+    terminal.close().unwrap();
 }
 
 #[test]
@@ -241,16 +288,25 @@ fn unix_new_client_restores_logical_shell_without_replacing_process() {
 
 #[test]
 fn unix_managed_agent_resumes_exact_session_after_daemon_and_client_restart() {
+    assert_pi_resume_after_restart(false);
+}
+
+#[test]
+fn osc_7577_restores_authenticated_pi_selection_after_restart() {
+    assert_pi_resume_after_restart(true);
+}
+
+fn assert_pi_resume_after_restart(osc_resume: bool) {
     use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentRestore};
     let Fixture {
         workspace,
         mut _daemon,
         _directory,
-    } = Fixture::with_pi(
+    } = Fixture::with_pi_mode(
         r#"#!/bin/sh
 if [ "$1" = --version ]; then echo 0.84.4; exit; fi
 exec python3 -c '
-import json, os, pathlib, socket, sys
+import base64, hashlib, json, os, pathlib, socket, sys, time
 path = pathlib.Path(os.environ["HOME"]) / "native-session.jsonl"
 args = sys.argv[1:]
 restoring = "--session" in args
@@ -268,12 +324,20 @@ with socket.socket(socket.AF_UNIX) as channel:
         "event": "observer.state", "stream": "test-pi", "seq": 1,
         "session": "native-id", "transcript": str(path),
         "state": {"working": False, "input": [], "permission": []}}).encode())
+if not restoring and os.environ.get("OCTARIUM_OSC7577_WORKSPACES"):
+    assert os.environ.get("OSC7577_TOKEN"), "7577 token missing from opted-in Pi"
+if (token := os.environ.get("OSC7577_TOKEN")) and not restoring:
+    argv = ",".join(base64.b64encode(arg.encode()).decode() for arg in ("pi", "--session", "native-id"))
+    body = f"pid={os.getpid()}:time={int(time.time())}:argv={argv}"
+    mac = hashlib.sha256((body + ":" + token).encode()).hexdigest()
+    sys.stdout.write(f"\033]7577;{body}:mac={mac}\033\\")
 path.with_suffix(".pid").write_text(str(os.getpid()))
 print("__READY__", flush=True)
 for line in sys.stdin:
     print("__REPLY__", flush=True)
 ' "$@"
 "#,
+        osc_resume,
     );
     let logical = WorkspaceTerminalId::new();
     let kind = TerminalAgentKind::Pi;
@@ -284,11 +348,30 @@ for line in sys.stdin:
         pixel_height: 480,
     };
     let key = workspace.key().clone();
+    if osc_resume {
+        assert_eq!(key.workspace.as_str(), "output-test");
+    }
     let remote = workspace
         .pty_opener()
         .open_agent(size, &logical, kind, None)
         .unwrap();
+    wait(|| {
+        let output = remote.read(0).unwrap();
+        match output.status {
+            octarium_wire::pty::WirePtyStatus::Exited { code } if code != 0 => {
+                panic!(
+                    "fixture exited with {code}: {}",
+                    String::from_utf8_lossy(&output.bytes)
+                );
+            }
+            octarium_wire::pty::WirePtyStatus::Failed { detail } => {
+                panic!("fixture failed: {detail}")
+            }
+            _ => output.bytes.windows(9).any(|bytes| bytes == b"__READY__"),
+        }
+    });
     pull_until(&remote, b"__READY__");
+    let retained = remote.read(0).unwrap();
     let mut locator = None;
     wait(|| {
         locator = remote
@@ -298,11 +381,30 @@ for line in sys.stdin:
             .and_then(|agent| agent.resume_locator);
         locator.is_some()
     });
-    let saved = TerminalAgentRestore::new(kind).with_locator(locator);
+    let resume_store = _directory.path().join("data/daemon-pty-resume-v1");
+    let saved = TerminalAgentRestore::new(kind).with_locator(if osc_resume {
+        wait(|| std::fs::read_dir(&resume_store).is_ok_and(|mut files| files.next().is_some()));
+        assert!(
+            !retained
+                .bytes
+                .windows(7)
+                .any(|bytes| bytes == b"\x1b]7577;")
+        );
+        // The daemon must recover independently of the client-side locator.
+        None
+    } else {
+        locator
+    });
     drop(remote);
     drop(workspace);
     _daemon.0.take().unwrap().shutdown();
-    _daemon.0 = Some(Fixture::start_daemon(_directory.path()));
+    if osc_resume {
+        assert!(
+            std::fs::read_dir(&resume_store).unwrap().next().is_some(),
+            "resume record lost on shutdown"
+        );
+    }
+    _daemon.0 = Some(Fixture::start_daemon(_directory.path(), osc_resume));
     let workspace = RemoteWorkspace::open_key(
         _directory.path().join("d.sock"),
         key,
@@ -316,6 +418,13 @@ for line in sys.stdin:
         .pty_opener()
         .open_agent(size, &logical, kind, Some(&saved))
         .unwrap();
+    wait(|| match restored.read(0).unwrap().status {
+        octarium_wire::pty::WirePtyStatus::Failed { detail } => {
+            panic!("restoration failed: {detail}")
+        }
+        octarium_wire::pty::WirePtyStatus::Starting => false,
+        _ => true,
+    });
     pull_until(&restored, b"__READY__");
     restored.write(b"one new input\n").unwrap();
     pull_until(&restored, b"__REPLY__");
@@ -595,16 +704,18 @@ fn unix_slow_observer_gets_explicit_gap_and_detach_does_not_close_process() {
     let id = remote.id();
     remote
         .write(
-            b"stty -echo; dd if=/dev/zero bs=1024 count=2304 2>/dev/null; printf '__GAP_END__'\n",
+            b"stty -echo; printf '\\033]7501;state=working:app=fixture:progress=75\\007'; dd if=/dev/zero bs=1024 count=2304 2>/dev/null; printf '__GAP_END__'\n",
         )
         .unwrap();
     // The daemon keeps producing into its bounded replay ring without credit.
     wait(|| remote.read(0).unwrap().first > OUTPUT_WINDOW_BYTES as u64);
     let mut gap = false;
+    let mut progress = None;
     let mut tail = Vec::new();
     wait(|| {
         if let Some(event) = remote.try_pull().unwrap() {
             gap |= event.gap;
+            progress = event.program_status.and_then(|report| report.progress);
             tail.extend_from_slice(&event.bytes);
             remote.parsed(event.next).unwrap();
         }
@@ -612,18 +723,14 @@ fn unix_slow_observer_gets_explicit_gap_and_detach_does_not_close_process() {
             .windows(b"__GAP_END__".len())
             .any(|bytes| bytes == b"__GAP_END__")
     });
+    assert_eq!(progress, Some(75));
     drop(remote);
     let reattached = fixture.workspace.pty_opener().attach(id).unwrap();
     reattached.write(b"printf '__STILL_ALIVE__'\n").unwrap();
-    let mut bytes = Vec::new();
-    wait(|| {
-        if let Some(event) = reattached.try_pull().unwrap() {
-            bytes.extend_from_slice(&event.bytes);
-            reattached.parsed(event.next).unwrap();
-        }
-        bytes
-            .windows(b"__STILL_ALIVE__".len())
-            .any(|bytes| bytes == b"__STILL_ALIVE__")
-    });
+    pull_until(&reattached, b"__STILL_ALIVE__");
+    assert_eq!(
+        reattached.read(0).unwrap().program_status.unwrap().progress,
+        Some(75)
+    );
     reattached.close().unwrap();
 }

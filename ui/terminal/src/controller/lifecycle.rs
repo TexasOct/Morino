@@ -119,6 +119,7 @@ impl Worker {
         }
         // Dropping observation custody also drops its semantic projection.
         self.agent = None;
+        self.program_status = None;
         match result {
             Some(Ok(())) => {
                 self.runtime = None;

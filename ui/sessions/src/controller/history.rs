@@ -5,7 +5,7 @@
 //! never becomes execution authority or an alternate transcript.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -40,11 +40,14 @@ const RETRY_DELAY: Duration = Duration::from_millis(150);
 /// monopolize the backend queue. Remaining due lanes wait for the next pass.
 const MAX_RETRY_ADMISSIONS: usize = 4;
 
-/// Direction of one saved-history page request.
+/// Direction of one saved-history request. `Newer` never reads a page: it
+/// returns over parked entries the window slid past, or reopens the tail the
+/// reader made room for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryRequest {
     Tail,
     Older,
+    Newer,
 }
 
 /// Local read admission for one lane. A lane owns at most one receipt or one
@@ -107,6 +110,19 @@ struct PagedSession {
     source_file: Option<std::path::PathBuf>,
     identity: u64,
     entries: Vec<SessionEntry>,
+    /// Newer entries an older page pushed past the window's newer edge. The
+    /// window slides instead of dropping the page just read, so a reader can
+    /// keep going older than one window still keeps the tail readable below.
+    parked: VecDeque<SessionEntry>,
+    /// An older page had to retire the followed tail to make room. The chain no
+    /// longer reaches the live leaf until the reading jumps to latest.
+    tail_detached: bool,
+    /// Projected chain: the window followed by its parked newer entries, so the
+    /// projector reads one contiguous history. Rebuilt when the chain changes,
+    /// never per publication.
+    display: Vec<SessionEntry>,
+    display_chain: u64,
+    chain: u64,
     view: Option<String>,
     join: HistoryJoin,
     revision: u64,
@@ -378,6 +394,7 @@ impl PagedSession {
         }
         self.entries = merged;
         self.revision = self.revision.saturating_add(1);
+        self.chain = self.chain.saturating_add(1);
         self.recovery = Recovery::Idle;
     }
 
@@ -389,6 +406,11 @@ impl PagedSession {
             source_file: None,
             identity,
             entries: Vec::new(),
+            parked: VecDeque::new(),
+            tail_detached: false,
+            display: Vec::new(),
+            display_chain: 0,
+            chain: 0,
             view: None,
             join: HistoryJoin::NoBoundary,
             revision: 0,
@@ -428,6 +450,42 @@ impl PagedSession {
         } else {
             self.next_older.is_some() || (self.stale && self.tail_available)
         }
+    }
+
+    /// The window slid away from the newest end the reader already holds: newer
+    /// entries are parked below it, or the followed tail was retired.
+    fn has_newer(&self) -> bool {
+        self.tail_detached || !self.parked.is_empty()
+    }
+
+    /// Return the window over parked entries the reader already holds. This is
+    /// reading, not a page read: no request leaves the client.
+    fn slide_newer(&mut self, step: usize) -> bool {
+        if window::slide_newer(
+            &mut self.entries,
+            &mut self.parked,
+            step,
+            MAX_WINDOW_ENTRIES,
+        ) == 0
+        {
+            return false;
+        }
+        self.chain = self.chain.saturating_add(1);
+        self.revision = self.revision.saturating_add(1);
+        true
+    }
+
+    /// The projector reads one contiguous history: the displayed window, then
+    /// the parked newer entries behind it. Rebuilt only when the chain changed,
+    /// so a streaming publication does not copy the retained list.
+    fn sync_display(&mut self) {
+        if self.display_chain == self.chain {
+            return;
+        }
+        self.display.clear();
+        self.display.extend(self.entries.iter().cloned());
+        self.display.extend(self.parked.iter().cloned());
+        self.display_chain = self.chain;
     }
 
     fn update_tail(&mut self, snapshot: &SessionSnapshot) {
@@ -540,19 +598,27 @@ impl PagedSession {
         {
             return Err(admission_error(AdmissionError::Disconnected));
         }
-        // Sliding window: when prepending older entries exceeds the window
-        // ceiling, evict the excess from the newer end and record exclusive
-        // anchors so downward scrolling can slide back through those entries.
-        // Paging only grows the committed list. The window budget trims the
-        // front, so the followed tail is never evicted into newer chunks.
+        // Sliding window: an older page always enters the window. The entries
+        // it pushes past the newer edge stay readable in `parked`, and only a
+        // full chain retires the newest entry, which is the followed tail. A
+        // page is never re-read for room it cannot have.
         let mut next_entries = self.entries.clone();
-        window::prepend(
+        let mut next_parked = self.parked.clone();
+        let slide = window::prepend(
             &mut next_entries,
+            &mut next_parked,
             incoming[..prepend].to_vec(),
             MAX_WINDOW_ENTRIES,
         );
-        protect_anchor(&self.entries, &next_entries, protected)?;
+        protect_anchor(
+            (&self.entries, &self.parked),
+            (&next_entries, &next_parked),
+            protected,
+        )?;
         self.entries = next_entries;
+        self.parked = next_parked;
+        self.chain = self.chain.saturating_add(1);
+        self.tail_detached |= slide.detached > 0;
         self.view = Some(page.view);
         self.pages = self.pages.saturating_add(1);
         self.revision = self.revision.saturating_add(1);
@@ -726,6 +792,18 @@ impl HistoryPager {
             .get_mut(key)
             .expect("paging lane inserted above");
         session.update_tail(snapshot);
+        // Reading back toward the followed tail is local: the parked segment
+        // already holds it. Only a retired tail needs the source again.
+        if requested == HistoryRequest::Newer {
+            return reopen_newer(
+                self.logger.as_ref(),
+                self.wake.as_ref(),
+                backend,
+                session,
+                generation,
+                self.clock.now(),
+            );
+        }
         let direction = match requested {
             HistoryRequest::Tail => HistoryRequest::Tail,
             HistoryRequest::Older => {
@@ -735,6 +813,8 @@ impl HistoryPager {
                     HistoryRequest::Older
                 }
             }
+            // Served before the page path: `reopen_newer` returned above.
+            HistoryRequest::Newer => return Ok(()),
         };
         if session.read.loading() {
             return Ok(());
@@ -804,6 +884,7 @@ impl HistoryPager {
                             HistoryRequest::Tail | HistoryRequest::Older => {
                                 session.pages > 0 || tail_available(snapshot)
                             }
+                            HistoryRequest::Newer => false,
                         }
                 });
             if !current {
@@ -943,6 +1024,7 @@ impl HistoryPager {
                     .anchor
                     .map_or_else(Vec::new, |anchor| transcripts.entry_ids(key, &[anchor.row]));
                 let install = match direction {
+                    HistoryRequest::Newer => Ok(false),
                     HistoryRequest::Tail | HistoryRequest::Older => session
                         .install_older_page(
                             (*page).clone(),
@@ -977,6 +1059,8 @@ impl HistoryPager {
                             logging::PageInstall {
                                 received,
                                 retained: session.entries.len() as u64,
+                                parked: session.parked.len() as u64,
+                                tail_detached: session.tail_detached,
                                 source_bytes,
                                 scanned_bytes,
                                 pages: session.pages,
@@ -1279,6 +1363,9 @@ impl HistoryPager {
                 session.read = ReadState::Idle;
                 session.error = None;
                 session.entries.clear();
+                session.parked.clear();
+                session.tail_detached = false;
+                session.chain = session.chain.saturating_add(1);
                 session.recovery = Recovery::Idle;
                 session.confirmed_source = None;
                 session.stale = false;
@@ -1365,7 +1452,7 @@ impl HistoryPager {
             // A stale lane usually re-anchors on its next page. A source with
             // no page port never will, so it advertises no prefix at all.
             has_older: session.has_older() || (session.stale && !session.pages_unsupported),
-            has_newer: false,
+            has_newer: session.has_newer(),
             loading: session.read.loading(),
             loading_tail: matches!(
                 session.read,
@@ -1560,10 +1647,21 @@ impl HistoryPager {
         let absorption = if changed_source {
             session.recovery = Recovery::Unavailable;
             window::Absorption::Detached
+        } else if session.tail_detached {
+            // The window slid away from the followed tail, so a live
+            // publication describes a leaf this reading no longer holds. It is
+            // not a gap the reader can act on: a tail read reopens it.
+            window::Absorption::NoEvidence
         } else {
-            window::absorb(&mut session.entries, published, MAX_WINDOW_ENTRIES)
+            window::absorb(
+                &mut session.entries,
+                &mut session.parked,
+                published,
+                MAX_WINDOW_ENTRIES,
+            )
         };
         if absorption == window::Absorption::Joined {
+            session.chain = session.chain.saturating_add(1);
             session.recovery = Recovery::Idle;
             // Preserve the old source identity if this publication lacks a
             // durable watermark. It must not rebind that prefix to a new source.
@@ -1578,10 +1676,11 @@ impl HistoryPager {
         } else {
             session.identity.saturating_add(1)
         };
+        session.sync_display();
         let (candidate, join) = self.transcripts.project_committed(
             service,
             snapshot,
-            &session.entries,
+            &session.display,
             (session.revision, reader),
             session.identity,
         );
@@ -1807,6 +1906,54 @@ fn retryable(code: ErrorCode) -> bool {
     matches!(code, ErrorCode::Busy | ErrorCode::QueueFull)
 }
 
+/// Serve one newer-direction demand. The window only has to slide back over
+/// entries it already parked; a retired tail is the one case that needs the
+/// source again, and then the retained prefix cannot prove a path to a leaf it
+/// no longer holds, so the reading restarts at the live boundary.
+fn reopen_newer(
+    logger: Option<&Logger>,
+    wake: Option<&Wake>,
+    backend: &BackendHandle,
+    session: &mut PagedSession,
+    generation: u64,
+    now: Instant,
+) -> Result<(), BackendError> {
+    /// One screenful of retained history, not a source page.
+    const SLIDE_ENTRIES: usize = 512;
+    if session.read.loading() {
+        return Ok(());
+    }
+    if session.parked.is_empty() {
+        if !session.tail_detached {
+            return Ok(());
+        }
+        session.entries.clear();
+        session.parked.clear();
+        session.chain = session.chain.saturating_add(1);
+        session.tail_detached = false;
+        session.next_older = None;
+        session.view = None;
+        session.pages = 0;
+        session.stale = false;
+        session.revision = session.revision.saturating_add(1);
+        return admit_page(
+            logger,
+            wake,
+            backend,
+            session,
+            generation,
+            HistoryRequest::Tail,
+            false,
+            now,
+        );
+    }
+    if session.parked.is_empty() {
+        return Ok(());
+    }
+    session.slide_newer(SLIDE_ENTRIES);
+    Ok(())
+}
+
 /// Admit one history page query for a lane. Initial and retried admissions
 /// share this path so both use the same cursor, anchor and logging fields.
 #[allow(clippy::too_many_arguments)] // Shared admission path takes its dependencies explicitly.
@@ -1821,6 +1968,9 @@ fn admit_page(
     now: Instant,
 ) -> Result<(), BackendError> {
     let (before, anchor, direction_label) = match direction {
+        // `Newer` never reaches a page read: the caller serves it from parked
+        // history or names the reopen `Tail`.
+        HistoryRequest::Newer => return Ok(()),
         HistoryRequest::Tail => (
             None,
             match session.entries.as_slice() {
@@ -1946,16 +2096,23 @@ fn reset_required() -> BackendError {
 
 /// Never advance the cursor past the current committed viewport anchor.
 fn protect_anchor(
-    current: &[SessionEntry],
-    next: &[SessionEntry],
+    current: (&[SessionEntry], &VecDeque<SessionEntry>),
+    next: (&[SessionEntry], &VecDeque<SessionEntry>),
     protected: &[String],
 ) -> Result<(), BackendError> {
-    if protected.iter().any(|id| {
-        current
-            .iter()
-            .any(|entry| entry.meta.id.as_ref() == Some(id))
-            && !next.iter().any(|entry| entry.meta.id.as_ref() == Some(id))
-    }) {
+    let holds = |chain: (&[SessionEntry], &VecDeque<SessionEntry>), id: &str| {
+        chain.0.iter().chain(chain.1.iter()).any(|entry| {
+            entry
+                .meta
+                .id
+                .as_deref()
+                .is_some_and(|retained| retained == id)
+        })
+    };
+    if protected
+        .iter()
+        .any(|id| holds(current, id) && !holds(next, id))
+    {
         return Err(BackendError::new(
             ErrorCode::Backpressure,
             "history slide would evict the reading anchor",

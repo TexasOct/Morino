@@ -106,6 +106,11 @@ impl Worker {
             self.resume_selection = selection;
             self.dirty = true;
         }
+        let program_status = runtime.program_status();
+        if self.program_status != program_status {
+            self.program_status = program_status;
+            self.dirty = true;
+        }
         let agent = runtime.agent_snapshot();
         if self.agent != agent {
             if crate::perf::trace()
@@ -166,6 +171,7 @@ impl Worker {
             title: self.title.clone(),
             clipboard: self.clipboard.clone(),
             agent: self.agent.clone(),
+            program_status: self.program_status.clone(),
             resume_selection: self.resume_selection.clone(),
             size: self.size,
             exit: self.exit,

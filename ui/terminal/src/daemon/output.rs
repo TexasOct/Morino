@@ -176,6 +176,7 @@ impl OutputStream {
                 metadata: WirePtyOutputMetadata {
                     schema: WIRE_SCHEMA_VERSION,
                     status: WirePtyStatus::Starting,
+                    program_status: None,
                     agent: None,
                 },
             }),
@@ -338,6 +339,7 @@ impl OutputStream {
             bytes: Vec::new(),
             replay_prelude: Vec::new(),
             status: WirePtyStatus::Running,
+            program_status: None,
             agent: None,
         };
         match message {
@@ -388,6 +390,7 @@ impl OutputStream {
         }
         inbox.cursor = output.next;
         output.agent = inbox.metadata.agent.clone();
+        output.program_status = inbox.metadata.program_status.clone();
         // Status can precede the output tail. Only End settles the VT parser.
         if inbox.ended {
             output.status = inbox.metadata.status.clone();
@@ -468,6 +471,7 @@ mod tests {
                     status: WirePtyStatus::Exited {
                         code: offset as u32,
                     },
+                    program_status: None,
                     agent: None,
                 })),
             );

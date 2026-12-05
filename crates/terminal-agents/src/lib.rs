@@ -38,8 +38,20 @@ pub fn kind_for_program(program: &str) -> Option<TerminalAgentKind> {
 /// Cold CLI launchers can need several seconds before answering `--version`.
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// The only launch surface used by callers. Native program names, observation
-/// injection, event vocabularies and resume flags stay behind this facade.
+/// Check a Pi resume report against the exact session the current adapter observed.
+pub fn verify_pi_resume_selection(locator: &str, root: &Path, reported_session: &str) -> bool {
+    let restore = octarium_api::terminal_agents::TerminalAgentRestore::new(TerminalAgentKind::Pi)
+        .with_locator(Some(locator.to_owned()));
+    restore::decode(&restore, root).is_ok_and(|(context, session)| {
+        context.validate_environment().is_ok()
+            && (session.id == reported_session
+                || session.file.as_deref() == Some(Path::new(reported_session)))
+            && context.preflight(&session).is_ok()
+    })
+}
+
+/// Native program names, observation injection, event vocabularies and resume
+/// flags stay behind this launch facade.
 pub struct PreparedAgent {
     executable: PathBuf,
     arguments: Vec<OsString>,

@@ -18,7 +18,9 @@ async fn origin_release_interrupts_a_write_to_a_stalled_pty_socket() {
     let outputs = OutputRegistry::default();
     outputs.register(1);
     let backend = ControlledBackend::for_workspace(8, workspace.clone()).handle();
-    let grant = outputs.issue(1, (1, 1), workspace, backend, 7, 0).unwrap();
+    let grant = outputs
+        .issue(1, (1, 1), workspace, backend, 7, (0, false))
+        .unwrap();
     let lease = outputs.redeem(&OutputGrant(grant.grant)).unwrap();
 
     let (server, _stalled) = UnixStream::pair().unwrap();

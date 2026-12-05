@@ -31,6 +31,7 @@ pub(crate) struct OutputLease {
     pub service: ServiceId,
     pub terminal: u64,
     pub cursor: u64,
+    pub program_status: bool,
     pub backend: BackendHandle,
     pub signal: Arc<Notify>,
     revoked: AtomicBool,
@@ -91,7 +92,7 @@ impl OutputRegistry {
         workspace: WorkspaceKey,
         backend: BackendHandle,
         terminal: u64,
-        cursor: u64,
+        (cursor, program_status): (u64, bool),
     ) -> Result<WirePtyOutputGrant, WireBackendError> {
         // Keep entropy I/O outside the lock shared by asynchronous output
         // admission, input and revocation.
@@ -135,6 +136,7 @@ impl OutputRegistry {
             backend,
             terminal,
             cursor,
+            program_status,
             signal: Arc::default(),
             revoked: AtomicBool::new(false),
             revocation: Notify::new(),

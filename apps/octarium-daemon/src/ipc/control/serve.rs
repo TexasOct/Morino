@@ -339,11 +339,13 @@ pub(super) fn admit(
         ));
         return;
     }
-    if request.name.as_str() == octarium_wire::pty::OPERATION_PTY_OUTPUT_ATTACH {
+    let program_status =
+        request.name.as_str() == octarium_wire::pty::OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS;
+    if program_status || request.name.as_str() == octarium_wire::pty::OPERATION_PTY_OUTPUT_ATTACH {
         let outcome = match serde_json::from_value::<octarium_wire::pty::WirePtyOutputAttach>(
             request.arguments,
         ) {
-            Ok(payload) => match state.attach_pty_output(origin, &id, payload) {
+            Ok(payload) => match state.attach_pty_output(origin, &id, payload, program_status) {
                 Ok(grant) => Outcome::completed(
                     serde_json::to_value(grant).expect("output grant serializes"),
                 ),

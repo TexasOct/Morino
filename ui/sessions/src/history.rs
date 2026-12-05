@@ -27,6 +27,8 @@ pub struct HistoryStatus {
     pub stale: bool,
     pub pages: usize,
     pub has_older: bool,
+    /// Newer entries are parked below the visible window, or its tail was retired.
+    pub has_newer: bool,
     /// Retained encoded page payload only, not decoded heap, caller-held pages or RSS.
     pub cached_bytes: usize,
     /// Content revision; changes when the paging owner installs a page or jumps.
@@ -40,8 +42,8 @@ impl HistoryStatus {
         paging: Option<crate::controller::mailbox::PagingView>,
         reader_revision: u64,
     ) -> Self {
-        let (load, pages, has_older, cache_revision, stale) = match paging {
-            None => (HistoryLoad::NotLoaded, 0, false, 0, false),
+        let (load, pages, has_older, has_newer, cache_revision, stale) = match paging {
+            None => (HistoryLoad::NotLoaded, 0, false, false, 0, false),
             Some(paging) => {
                 let load = match (
                     paging.error,
@@ -61,6 +63,7 @@ impl HistoryStatus {
                     load,
                     paging.pages,
                     paging.has_older,
+                    paging.has_newer,
                     paging.revision,
                     paging.stale,
                 )
@@ -71,6 +74,7 @@ impl HistoryStatus {
             stale,
             pages,
             has_older,
+            has_newer,
             cached_bytes: 0,
             cache_revision,
             reader_revision,

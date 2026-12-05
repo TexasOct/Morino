@@ -23,7 +23,7 @@ fn issue(
             key.clone(),
             ControlledBackend::for_workspace(8, key.clone()).handle(),
             7,
-            0,
+            (0, false),
         )
         .unwrap()
 }
@@ -41,13 +41,13 @@ fn grants_are_one_shot_and_replay_highwater_survives_redemption() {
         Err(OutputErrorCode::Unauthorized)
     ));
     let error = registry
-        .issue(1, (1, 1), key.clone(), lease.backend.clone(), 7, 0)
+        .issue(1, (1, 1), key.clone(), lease.backend.clone(), 7, (0, false))
         .unwrap_err();
     assert_eq!(error.code, WireErrorCode::ResultNotRetained);
     assert!(registry.redeem(&OutputGrant([0; 32])).is_err());
     // A new attach sequence cannot revive a previously used request id.
     let error = registry
-        .issue(1, (2, 1), key, lease.backend.clone(), 7, 0)
+        .issue(1, (2, 1), key, lease.backend.clone(), 7, (0, false))
         .unwrap_err();
     assert_eq!(error.code, WireErrorCode::ResultNotRetained);
 }
@@ -95,13 +95,17 @@ fn revoked_streams_hold_global_quota_until_workers_release_their_leases() {
     let backend = ControlledBackend::for_workspace(8, key.clone()).handle();
     assert_eq!(
         registry
-            .issue(1000, (1, 1), key.clone(), backend.clone(), 7, 0)
+            .issue(1000, (1, 1), key.clone(), backend.clone(), 7, (0, false))
             .unwrap_err()
             .code,
         WireErrorCode::QueueFull
     );
     leases.pop();
-    assert!(registry.issue(1000, (1, 1), key, backend, 7, 0).is_ok());
+    assert!(
+        registry
+            .issue(1000, (1, 1), key, backend, 7, (0, false))
+            .is_ok()
+    );
 }
 
 #[test]
@@ -131,7 +135,7 @@ fn expiry_saturation_reclamation_and_shutdown_are_bounded() {
     let backend = ControlledBackend::for_workspace(8, key.clone()).handle();
     assert_eq!(
         registry
-            .issue(1, (200, 200), key.clone(), backend.clone(), 7, 0)
+            .issue(1, (200, 200), key.clone(), backend.clone(), 7, (0, false))
             .unwrap_err()
             .code,
         WireErrorCode::QueueFull
@@ -142,7 +146,7 @@ fn expiry_saturation_reclamation_and_shutdown_are_bounded() {
     assert!(leases.iter().all(|lease| lease.revoked()));
     assert_eq!(
         registry
-            .issue(1, (201, 201), key, backend, 7, 0)
+            .issue(1, (201, 201), key, backend, 7, (0, false))
             .unwrap_err()
             .code,
         WireErrorCode::Stopping

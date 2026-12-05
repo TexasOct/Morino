@@ -44,6 +44,7 @@ impl OutputFixture {
                 metadata: WirePtyOutputMetadata {
                     schema: WIRE_SCHEMA_VERSION,
                     status: WirePtyStatus::Starting,
+                    program_status: None,
                     agent: None,
                 },
                 ended: false,

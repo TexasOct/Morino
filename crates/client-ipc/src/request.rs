@@ -396,6 +396,9 @@ mod tests;
 
 fn operation_error(error: ErrorBody) -> BackendError {
     let raw = error.code.as_str();
+    if raw == "unsupported_operation" {
+        return BackendError::new(octarium_api::ErrorCode::Unsupported, error.message);
+    }
     let (code, detail) = match WireErrorCode::from_name(raw) {
         Some(code) => (code, error.message),
         None => (

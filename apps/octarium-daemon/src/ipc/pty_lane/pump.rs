@@ -315,6 +315,11 @@ async fn pump(
         let new_metadata = serde_json::to_vec(&WirePtyOutputMetadata {
             schema: WIRE_SCHEMA_VERSION,
             status: output.status.clone(),
+            program_status: if lease.program_status {
+                output.program_status
+            } else {
+                None
+            },
             agent: output.agent,
         })?;
         if new_metadata != metadata {

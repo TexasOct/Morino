@@ -3,7 +3,7 @@
 //! `RemotePty::read`; every call blocks and runs on the terminal observer or
 //! launch executor.
 use crate::{
-    pty::{Pty, PtyOpen, PtyRead, PtyStatus as Status},
+    pty::{ProgramState, ProgramStatus, Pty, PtyOpen, PtyRead, PtyStatus as Status},
     runtime::{TerminalSize, TerminalStartError},
 };
 use octarium_client_ipc::{async_runtime, request::Requests};
@@ -51,25 +51,18 @@ impl PtyOpen for Managed {
         terminal: &WorkspaceTerminalId,
     ) -> Result<Box<dyn Pty>, TerminalStartError> {
         let unavailable = |detail| TerminalStartError::new("openpty", "unavailable", detail);
-        if self
-            .restore
-            .as_ref()
-            .is_some_and(|saved| saved.locator().is_none())
-        {
-            let mapping = self.opener.lookup_mapping(terminal, Some(self.kind.into())).map_err(|error| {
-                if error.code == octarium_api::ErrorCode::NotFound {
+        self.opener
+            .open_agent(wire_size(size), terminal, self.kind, self.restore.as_ref())
+            .map(|remote| Box::new(remote) as Box<dyn Pty>)
+            .map_err(|error| {
+                if self.restore.as_ref().is_some_and(|saved| saved.locator().is_none())
+                    && error.code == octarium_api::ErrorCode::NotFound
+                {
                     TerminalStartError::no_process("The previous terminal process is gone and no exact native session was saved for this tab.".into())
                 } else {
                     unavailable(error.to_string())
                 }
-            })?;
-            return self
-                .opener
-                .attach_mapping(mapping)
-                .map(|remote| Box::new(remote) as Box<dyn Pty>)
-                .map_err(|error| unavailable(error.to_string()));
-        }
-        self.open_terminal(size, terminal).map_err(unavailable)
+            })
     }
     fn attach(&self, terminal: u64) -> Result<Box<dyn Pty>, String> {
         PtyOpen::attach(&self.opener, terminal)
@@ -207,6 +200,25 @@ fn convert(output: super::PtyOutput) -> Result<PtyRead, String> {
             PtyStatus::Exited { code } => Status::Exited { code },
             PtyStatus::Failed { detail } => Status::Failed { detail },
         },
+        program_status: output.program_status.map(|report| {
+            use octarium_wire::pty::{WireProgramBlock as Block, WireProgramState as State};
+            let state = match report.state {
+                State::Idle => ProgramState::Idle,
+                State::Working => ProgramState::Working,
+                State::Blocked => match report.kind {
+                    Some(Block::Permission) => ProgramState::WaitingForPermission,
+                    Some(Block::Auth) => ProgramState::WaitingForAuth,
+                    Some(Block::Question) | None => ProgramState::WaitingForInput,
+                },
+                State::Done => ProgramState::Done,
+                State::Error => ProgramState::Error,
+            };
+            ProgramStatus {
+                state,
+                app: report.app,
+                progress: report.progress,
+            }
+        }),
         agent,
     })
 }

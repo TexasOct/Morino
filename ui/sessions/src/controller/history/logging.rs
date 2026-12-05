@@ -78,6 +78,8 @@ static PAGE_INSTALLED: EventSpec = EventSpec::new(
     &[
         FieldSpec::new("received", FieldKind::Unsigned),
         FieldSpec::new("retained", FieldKind::Unsigned),
+        FieldSpec::new("parked", FieldKind::Unsigned),
+        FieldSpec::new("tail_detached", FieldKind::Boolean),
         FieldSpec::new("source_bytes", FieldKind::Unsigned),
         FieldSpec::new("scanned_bytes", FieldKind::Unsigned),
         FieldSpec::new("pages", FieldKind::Unsigned),
@@ -173,6 +175,8 @@ pub(super) fn inventory() -> &'static [&'static EventSpec] {
 pub(super) struct PageInstall {
     pub received: u64,
     pub retained: u64,
+    pub parked: u64,
+    pub tail_detached: bool,
     pub source_bytes: u64,
     pub scanned_bytes: u64,
     pub pages: u64,
@@ -270,6 +274,8 @@ pub(super) fn page_installed(
             fields
                 .unsigned("received", install.received)
                 .unsigned("retained", install.retained)
+                .unsigned("parked", install.parked)
+                .boolean("tail_detached", install.tail_detached)
                 .unsigned("source_bytes", install.source_bytes)
                 .unsigned("scanned_bytes", install.scanned_bytes)
                 .unsigned("pages", install.pages)

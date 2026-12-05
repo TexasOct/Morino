@@ -32,7 +32,7 @@ use octarium_ui_message::{
 use serde_json::{Value, json};
 
 use super::{
-    super::{HistoryPager, ReadState, paging_snapshot},
+    super::{HistoryPager, HistoryRequest, PagedSession, ReadState, paging_snapshot},
     *,
 };
 
@@ -256,6 +256,43 @@ fn request(
     let mut snapshot = paging_snapshot(key);
     snapshot.opening.as_mut().unwrap().incarnation = incarnation;
     pager.request(backend, service, &snapshot, 1, false)
+}
+
+#[test]
+fn a_retired_tail_is_reopened_by_the_next_newer_demand() {
+    let (service, key) = identity();
+    let backend = TestBackend::start(&service);
+    let handle: BackendHandle = backend.clone();
+    let mut pager = HistoryPager::default();
+    let mut snapshot = paging_snapshot(&key);
+    snapshot.opening.as_mut().unwrap().incarnation = 1;
+
+    // A lane whose window slid so far that the followed tail had to go.
+    let mut lane = PagedSession::new(key.clone(), service.clone(), 1, 7);
+    lane.entries = vec![entry("p1", Some("p0")), entry("p2", Some("p1"))];
+    lane.next_older = Some("SECRET-cursor".into());
+    lane.pages = 9;
+    lane.tail_detached = true;
+    pager.sessions.insert(key.clone(), lane);
+
+    pager
+        .request_direction(&handle, &service, &snapshot, 1, HistoryRequest::Newer)
+        .unwrap();
+
+    // The retained prefix cannot prove a path to a leaf it retired, so the read
+    // restarts at the live boundary: a tail page, not the parked newer entries.
+    let query = backend.receiver.lock().unwrap().try_recv().unwrap();
+    assert!(matches!(
+        &query.payload,
+        Query::SessionHistoryPage { session, before: None, .. } if session == &key
+    ));
+    let lane = pager.sessions.get(&key).unwrap();
+    assert!(lane.entries.is_empty());
+    assert!(lane.parked.is_empty());
+    assert!(!lane.tail_detached);
+    assert_eq!(lane.pages, 0);
+    assert_eq!(lane.next_older, None);
+    assert!(!lane.has_newer());
 }
 
 #[test]

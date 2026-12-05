@@ -4,11 +4,11 @@ use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     ids::WireWorkspaceKey,
     pty::{
-        OPERATION_PTY_CLOSE, OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING, OPERATION_PTY_OPEN,
-        OPERATION_PTY_OUTPUT_ATTACH, OPERATION_PTY_READ, OPERATION_PTY_RESIZE, WirePtyAgent,
-        WirePtyAgentKind, WirePtyLookup, WirePtyMapping, WirePtyOpen, WirePtyOutput,
-        WirePtyOutputAttach, WirePtyOutputGrant, WirePtyRead, WirePtyResize, WirePtySize,
-        WirePtyTarget,
+        OPERATION_PTY_CLOSE, OPERATION_PTY_LOOKUP, OPERATION_PTY_MAPPING,
+        OPERATION_PTY_OUTPUT_ATTACH, OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS, OPERATION_PTY_READ,
+        OPERATION_PTY_RESIZE, WirePtyAgent, WirePtyAgentKind, WirePtyLookup, WirePtyMapping,
+        WirePtyOpen, WirePtyOutput, WirePtyOutputAttach, WirePtyOutputGrant, WirePtyRead,
+        WirePtyResize, WirePtySize, WirePtyTarget,
     },
 };
 
@@ -34,12 +34,13 @@ pub fn lookup(
 pub fn open(
     requests: &Requests,
     workspace: &WorkspaceKey,
+    operation: &str,
     size: WirePtySize,
     terminal: Option<String>,
     agent: Option<WirePtyAgent>,
 ) -> Result<WirePtyMapping, RequestError> {
     requests.call(
-        OPERATION_PTY_OPEN,
+        operation,
         encode(WirePtyOpen {
             schema: WIRE_SCHEMA_VERSION,
             workspace: WireWorkspaceKey::from(workspace),
@@ -89,7 +90,12 @@ fn attach_output(
             "invalid PTY attach",
         ))
     })?;
-    requests.call(OPERATION_PTY_OUTPUT_ATTACH, args)
+    match requests.call(OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS, args.clone()) {
+        Err(RequestError::Operation(error)) if error.code == ErrorCode::Unsupported => {
+            requests.call(OPERATION_PTY_OUTPUT_ATTACH, args)
+        }
+        result => result,
+    }
 }
 
 pub enum Control {

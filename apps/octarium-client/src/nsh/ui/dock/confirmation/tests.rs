@@ -329,6 +329,7 @@ impl octarium_ui_terminal::pty::Pty for TerminalPty {
             gap: false,
             replay_prelude: vec![],
             status: octarium_ui_terminal::pty::PtyStatus::Running,
+            program_status: None,
             agent: None,
         })
     }

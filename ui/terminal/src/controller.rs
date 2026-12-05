@@ -133,6 +133,7 @@ pub struct TerminalView {
     pub no_process: bool,
     pub title: String,
     pub agent: Option<Arc<TerminalAgentSnapshot>>,
+    pub program_status: Option<crate::pty::ProgramStatus>,
     /// Last observed native selection, independent of live agent metadata.
     /// `None` is unobserved; `Some(None)` is an explicit clear.
     pub resume_selection: Option<Option<String>>,
@@ -308,6 +309,7 @@ impl TerminalController {
                 title: String::new(),
                 clipboard: None,
                 agent: None,
+                program_status: None,
                 resume_selection: None,
                 size: TerminalSize::default(),
                 exit: None,
@@ -646,6 +648,7 @@ struct Worker {
     title: String,
     clipboard: Option<(u64, String)>,
     agent: Option<Arc<TerminalAgentSnapshot>>,
+    program_status: Option<crate::pty::ProgramStatus>,
     resume_selection: Option<Option<String>>,
     size: TerminalSize,
     exit: Option<u32>,

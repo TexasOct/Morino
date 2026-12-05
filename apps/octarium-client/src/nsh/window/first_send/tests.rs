@@ -30,6 +30,7 @@ pub(super) fn baseline() -> HistoryView {
             stale: false,
             pages: 0,
             has_older: false,
+            has_newer: false,
             cached_bytes: 0,
             cache_revision: 0,
             reader_revision: 1,

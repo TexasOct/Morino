@@ -44,6 +44,7 @@ impl Pty for MemoryPty {
             gap: false,
             replay_prelude: vec![],
             status: PtyStatus::Running,
+            program_status: None,
             agent: None,
         })
     }

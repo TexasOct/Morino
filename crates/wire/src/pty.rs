@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::WireWorkspaceKey;
 
 pub const OPERATION_PTY_OPEN: &str = "pty.open";
+pub const OPERATION_PTY_RESUME: &str = "pty.resume";
 pub const OPERATION_PTY_MAPPING: &str = "pty.mapping";
 /// Resolve a saved logical identity without launch authority.
 pub const OPERATION_PTY_LOOKUP: &str = "pty.lookup";
@@ -14,6 +15,7 @@ pub const OPERATION_PTY_WRITE: &str = "pty.write";
 pub const OPERATION_PTY_RESIZE: &str = "pty.resize";
 pub const OPERATION_PTY_CLOSE: &str = "pty.close";
 pub const OPERATION_PTY_OUTPUT_ATTACH: &str = "pty.output.attach";
+pub const OPERATION_PTY_OUTPUT_ATTACH_WITH_STATUS: &str = "pty.output.attach_with_status";
 pub const FEATURE_PTY_BINARY_OUTPUT: &str = "pty.binary_output.v1";
 
 /// Serialized by each control origin; failed/lost results require a new sequence.
@@ -46,6 +48,8 @@ impl std::fmt::Debug for WirePtyOutputGrant {
 pub struct WirePtyOutputMetadata {
     pub schema: u32,
     pub status: WirePtyStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_status: Option<WireProgramStatus>,
     pub agent: Option<crate::ids::WireTerminalAgentSnapshot>,
 }
 
@@ -313,6 +317,35 @@ pub enum WirePtyStatus {
 /// Maximum synthetic VT protocol prefix, independent of stream cursor bytes.
 pub const PTY_REPLAY_PRELUDE_BYTES: usize = 1024;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireProgramState {
+    Idle,
+    Working,
+    Done,
+    Blocked,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireProgramBlock {
+    Permission,
+    Question,
+    Auth,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WireProgramStatus {
+    pub id: String,
+    pub state: WireProgramState,
+    pub app: Option<String>,
+    pub kind: Option<WireProgramBlock>,
+    pub progress: Option<u8>,
+    pub title: Option<String>,
+    pub message: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WirePtyOutput {
     pub schema: u32,
@@ -327,6 +360,9 @@ pub struct WirePtyOutput {
     pub replay_prelude: Vec<u8>,
     pub bytes: Vec<u8>,
     pub status: WirePtyStatus,
+    /// Highest-priority live program report, independent of adapter evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_status: Option<WireProgramStatus>,
     /// Semantic adapter evidence; ANSI output never supplies these states.
     #[serde(default)]
     pub agent: Option<crate::ids::WireTerminalAgentSnapshot>,

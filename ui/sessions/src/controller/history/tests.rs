@@ -80,6 +80,68 @@ fn ids(session: &PagedSession) -> Vec<&str> {
 }
 
 #[test]
+fn an_older_page_slides_a_full_window_instead_of_being_dropped() {
+    let (service, key) = identity();
+    let mut lane = lane(&key, &service);
+    let full: Vec<_> = (0..MAX_WINDOW_ENTRIES)
+        .map(|index| entry(&format!("m{index:05}"), None))
+        .collect();
+    lane.apply_page(page(&key, &service, 1, full, Some("cursor-0")))
+        .unwrap();
+    assert_eq!(lane.entries.len(), MAX_WINDOW_ENTRIES);
+
+    // A page that does not fit still reaches the window: the newest end slides
+    // into the parked segment instead of the page being discarded, so the
+    // cursor keeps making progress.
+    let older: Vec<_> = (0..16)
+        .map(|index| entry(&format!("p{index:05}"), None))
+        .collect();
+    lane.apply_page(page(&key, &service, 1, older, Some("cursor-1")))
+        .unwrap();
+
+    assert_eq!(ids(&lane)[0], "p00000");
+    assert_eq!(ids(&lane)[16..20], ["m00000", "m00001", "m00002", "m00003"]);
+    assert_eq!(lane.entries.len(), MAX_WINDOW_ENTRIES);
+    assert_eq!(lane.parked.len(), 16);
+    assert!(!lane.tail_detached);
+    assert!(lane.has_newer());
+    assert_eq!(lane.next_older.as_deref(), Some("cursor-1"));
+}
+
+#[test]
+fn a_newer_demand_returns_over_parked_history_without_a_page_read() {
+    let (service, key) = identity();
+    let mut lane = lane(&key, &service);
+    let full: Vec<_> = (0..MAX_WINDOW_ENTRIES)
+        .map(|index| entry(&format!("m{index:05}"), None))
+        .collect();
+    lane.apply_page(page(&key, &service, 1, full, Some("cursor-0")))
+        .unwrap();
+    let older: Vec<_> = (0..16)
+        .map(|index| entry(&format!("p{index:05}"), None))
+        .collect();
+    lane.apply_page(page(&key, &service, 1, older, Some("cursor-1")))
+        .unwrap();
+    let revision = lane.revision;
+
+    assert!(lane.slide_newer(4));
+    assert_eq!(
+        ids(&lane)[MAX_WINDOW_ENTRIES - 4..],
+        ["m04080", "m04081", "m04082", "m04083"]
+    );
+    assert_eq!(lane.parked.len(), 12);
+    assert_eq!(lane.revision, revision + 1);
+    // The older cursor is untouched: sliding back toward the tail never sends a
+    // page read.
+    assert_eq!(lane.next_older.as_deref(), Some("cursor-1"));
+    // Four more returns exhaust the parked segment and end the newer side.
+    assert!(lane.slide_newer(4096));
+    assert!(lane.parked.is_empty());
+    assert!(!lane.has_newer());
+    assert!(!lane.slide_newer(4096));
+}
+
+#[test]
 fn tail_page_installs_and_advances_the_cursor() {
     let (service, key) = identity();
     let mut lane = lane(&key, &service);

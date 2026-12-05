@@ -32,7 +32,7 @@ fn grant(outputs: &OutputRegistry) -> OutputGrant {
             key.clone(),
             ControlledBackend::for_workspace(8, key).handle(),
             7,
-            0,
+            (0, false),
         )
         .unwrap();
     OutputGrant(grant.grant)

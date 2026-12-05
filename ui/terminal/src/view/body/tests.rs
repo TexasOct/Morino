@@ -213,6 +213,7 @@ fn status(state: TerminalState, generation: u64, can_start: bool) -> observation
         state,
         title: String::new(),
         agent: None,
+        program_status: None,
         detail: None,
         no_process: false,
         input_wait: None,
@@ -576,6 +577,7 @@ impl Pty for GatedPty {
             gap: false,
             replay_prelude: vec![],
             status: crate::pty::PtyStatus::Running,
+            program_status: None,
             agent: None,
         })
     }

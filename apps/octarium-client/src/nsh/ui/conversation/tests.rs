@@ -269,6 +269,7 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
             stale: false,
             pages: 0,
             has_older: false,
+            has_newer: false,
             cached_bytes: 0,
             cache_revision: 0,
             reader_revision: 1,
@@ -560,12 +561,14 @@ fn paging_fixture(
                     cache_revision: revision,
                     reader_revision: 1,
                     pages: u64::from(autofill && revision > 1),
+                    has_newer: false,
                 })
             }),
             has_earlier: computed(|| true),
+            has_newer: computed(|| false),
             detached: computed(|| false),
             request_generation: computed(|| 1),
-            request: Rc::new(move |generation, trigger| {
+            request: Rc::new(move |generation, trigger, _direction| {
                 assert_eq!(generation, 1);
                 if autofill {
                     assert_eq!(trigger, HistoryTrigger::ViewportFill);
@@ -1183,6 +1186,90 @@ fn tail_follow_survives_resize_and_append_but_not_reading_upward() {
     );
 }
 
+thread_local! {
+    static PAUSE_COUNT: Cell<usize> = const { Cell::new(0) };
+}
+
+#[component]
+fn ObservedFollowingReading() -> impl IntoElement {
+    use octarium_ui_message::navigation::Navigation;
+
+    let navigation = MessageNavigation::new(computed(|| None), computed(|| None), |action| {
+        if matches!(action, Navigation::Follow(false)) {
+            PAUSE_COUNT.with(|count| count.set(count.get() + 1));
+        }
+    });
+    paging_fixture(false, true, false, Some(navigation))
+}
+
+#[test]
+fn tail_follow_recovers_when_first_reply_interrupts_landing() {
+    // The stale target can be past a short reply's end or short of a long
+    // reply's end. The two corrections come without any reader input.
+    for reply_growth in [160.5, 610.5] {
+        assert_follow_after_first_reply(reply_growth, false);
+    }
+}
+
+#[test]
+fn dragging_during_tail_landing_can_pause_follow() {
+    assert_follow_after_first_reply(160.5, true);
+}
+
+fn assert_follow_after_first_reply(reply_growth: f32, drag: bool) {
+    use nsh_core::{EventKind, EventPayload, PayloadValue, element::Root};
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    PAUSE_COUNT.with(|count| count.set(0));
+    let mut app = MenuHarness::new(&Root::new::<ObservedFollowingReading>(|| ()), 900., 500.);
+    let scroll = *app.vertical_scrolls.iter().next().unwrap();
+    let (_, content, viewport, _) = app.core.scroll_listener(scroll).unwrap();
+    let end = content.height.0 - viewport.height.0;
+    let reply_content = Size::new(content.width, px(content.height.0 + reply_growth));
+    for (report, y) in [end + 390., end + 122.5, end + 19.].into_iter().enumerate() {
+        let offset = point(px(0.), px(y));
+        if drag && report == 1 {
+            assert!(app.core.component_event(
+                scroll,
+                EventKind::ScrollDragStart,
+                &EventPayload::Scroll(app.scroll_offsets[&scroll]),
+            ));
+        }
+        app.scroll_offsets.insert(scroll, offset);
+        app.core.set_scroll_offset(scroll, offset, 0);
+        let payload = EventPayload::Map(vec![
+            ("offset", PayloadValue::Point(offset)),
+            ("contentSize", PayloadValue::Size(reply_content)),
+            ("size", PayloadValue::Size(viewport)),
+        ]);
+        assert!(
+            app.core
+                .component_event(scroll, EventKind::Scroll, &payload)
+        );
+    }
+    assert_eq!(PAUSE_COUNT.with(Cell::get), usize::from(drag));
+    app.settle();
+    if drag {
+        return;
+    }
+    let before_append = app.scroll_offsets[&scroll].y.0;
+    assert!(app.core.component_event(
+        app.labels["Append paging tail"],
+        EventKind::Press,
+        &EventPayload::None,
+    ));
+    app.settle();
+    let (_, content, viewport, _) = app.core.scroll_listener(scroll).unwrap();
+    let end = content.height.0 - viewport.height.0;
+    assert!(end > before_append + 4.);
+    let remaining = end - app.scroll_offsets[&scroll].y.0;
+    assert!(
+        remaining.abs() <= 4.,
+        "first reply lost tail follow, remaining {remaining}pt"
+    );
+}
+
 #[component]
 fn SlidingNewerReading() -> impl IntoElement {
     let captured = source("sliding-newer");
@@ -1231,13 +1318,20 @@ fn SlidingNewerReading() -> impl IntoElement {
                             cache_revision: revision,
                             reader_revision: 1,
                             pages: 0,
+                            has_newer: has_newer.get(),
                         })
                     }),
                     has_earlier: computed(|| true),
+                    has_newer: computed(move || has_newer.get()),
                     detached: computed(move || detached.get()),
                     request_generation: computed(|| 1),
-                    request: Rc::new(|_, _| {
-                        PAGING_REQUESTS.with(|requests| requests.set(requests.get() + 1));
+                    request: Rc::new(|_, _, direction| {
+                        match direction {
+                            HistoryDirection::Newer => NEWER_REQUESTS.with(|v| v.set(v.get() + 1)),
+                            HistoryDirection::Earlier => {
+                                PAGING_REQUESTS.with(|v| v.set(v.get() + 1))
+                            }
+                        }
                         Ok(())
                     }),
                 }),
@@ -1336,12 +1430,14 @@ fn tab_switch_at_top_keeps_pre_fetch_row_across_large_prepend() {
                                         cache_revision: cache_revision.get(),
                                         reader_revision: 1,
                                         pages: 0,
+                                        has_newer: false,
                                     })
                                 }),
                                 has_earlier: computed(|| true),
+                                has_newer: computed(|| false),
                                 detached: computed(|| false),
                                 request_generation: computed(|| 1),
-                                request: Rc::new(|_, _| {
+                                request: Rc::new(|_, _, _| {
                                     PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
                                     Ok(())
                                 }),
@@ -1509,12 +1605,14 @@ fn tab_switch_without_a_resolvable_anchor_follows_the_latest_rows() {
                                 cache_revision: cache_revision.get(),
                                 reader_revision: 1,
                                 pages: 0,
+                                has_newer: false,
                             })
                         }),
                         has_earlier: computed(|| true),
+                        has_newer: computed(|| false),
                         detached: computed(|| false),
                         request_generation: computed(|| 1),
-                        request: Rc::new(|_, _| {
+                        request: Rc::new(|_, _, _| {
                             PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
                             Ok(())
                         }),
@@ -1853,12 +1951,14 @@ fn continuous_upward_scroll_across_pages_rearms_prefetch_and_keeps_top_position(
                                 cache_revision: cache_revision.get(),
                                 reader_revision: 1,
                                 pages: 0,
+                                has_newer: false,
                             })
                         }),
                         has_earlier: computed(move || cache_revision.get() < 3),
+                        has_newer: computed(|| false),
                         detached: computed(|| false),
                         request_generation: computed(|| 1),
-                        request: Rc::new(|_, _| {
+                        request: Rc::new(|_, _, _| {
                             PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
                             Ok(())
                         }),
@@ -2001,12 +2101,14 @@ fn earlier_pages_stop_old_glide_without_interrupting_an_active_drag() {
                                 cache_revision: cache_revision.get(),
                                 reader_revision: 1,
                                 pages: 0,
+                                has_newer: false,
                             })
                         }),
                         has_earlier: computed(move || cache_revision.get() < 3),
+                        has_newer: computed(|| false),
                         detached: computed(|| false),
                         request_generation: computed(|| 1),
-                        request: Rc::new(|_, _| {
+                        request: Rc::new(|_, _, _| {
                             PAGING_REQUESTS.with(|r| r.set(r.get() + 1));
                             Ok(())
                         }),

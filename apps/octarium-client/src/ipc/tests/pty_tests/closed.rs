@@ -149,6 +149,7 @@ fn clean_eof_after_end_preserves_queued_bytes_and_final_parser_credit() {
                 serde_json::to_vec(&WirePtyOutputMetadata {
                     schema: WIRE_SCHEMA_VERSION,
                     status: WirePtyStatus::Exited { code: 0 },
+                    program_status: None,
                     agent: None,
                 })
                 .unwrap(),

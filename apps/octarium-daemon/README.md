@@ -33,6 +33,13 @@ PTY over the protocol.
   replays an admitted request.
 - Client disconnects do not stop running sessions.
 
+Experimental Pi PTY resume uses the comma-separated `OCTARIUM_OSC7577_WORKSPACES`
+daemon environment variable. The entries are workspace IDs. An opted-in managed
+Pi launch can register `pi --session` for the native session already observed
+by Octarium. Reopening a saved Pi tab can use the registered session after a
+daemon restart, including when the client has no saved locator. The daemon stores the validated locator privately
+in `daemon-pty-resume-v1` under the deployment store.
+
 Lifecycle: [运行时与生命周期](../../docs/architecture/runtime.md).
 Persistence: [持久化与身份](../../docs/architecture/persistence.md).
 

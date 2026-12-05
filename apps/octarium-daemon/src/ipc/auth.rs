@@ -118,7 +118,7 @@ pub(crate) fn authorize(expected: &str, presented: Option<&str>) -> Result<(), R
     }
 }
 
-fn constant_time_eq(expected: &[u8], presented: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(expected: &[u8], presented: &[u8]) -> bool {
     if expected.len() != presented.len() {
         return false;
     }

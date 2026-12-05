@@ -22,6 +22,24 @@ pub enum PtyStatus {
     Failed { detail: String },
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProgramStatus {
+    pub state: ProgramState,
+    pub app: Option<String>,
+    pub progress: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProgramState {
+    Idle,
+    Working,
+    WaitingForInput,
+    WaitingForPermission,
+    WaitingForAuth,
+    Done,
+    Error,
+}
+
 /// One validated read from `cursor`.
 #[derive(Clone, Debug)]
 pub struct PtyRead {
@@ -34,6 +52,7 @@ pub struct PtyRead {
     /// Mode state that primes a fresh parser; never counted as stream bytes.
     pub replay_prelude: Vec<u8>,
     pub status: PtyStatus,
+    pub program_status: Option<ProgramStatus>,
     /// The foreground agent on this terminal, already fenced to the acquired
     /// workspace and service; `None` clears it.
     pub agent: Option<TerminalAgentSnapshot>,

@@ -73,7 +73,7 @@ fn terminal_prompt(
 /// the resource needs a choice or reports a failed/unknown result.
 pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> impl IntoElement {
     let queue = state.closes;
-    let window_close = state.window_close;
+    let window_close = state.window_close.pending();
     let projection = state.terminal_projection;
     let decisions = state.close_decisions;
     let naming = state.naming;

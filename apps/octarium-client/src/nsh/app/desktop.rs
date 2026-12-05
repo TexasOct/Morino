@@ -227,7 +227,11 @@ impl Desktop {
     fn ask_close(&self) {
         if self.quit.get_untracked() != Quit::Idle
             || self.choice.get_untracked()
-            || self.state.window_close.with_untracked(Option::is_some)
+            || self
+                .state
+                .window_close
+                .pending()
+                .with_untracked(Option::is_some)
         {
             return;
         }
@@ -262,7 +266,11 @@ impl Desktop {
     pub(super) fn request_close_client(&self) {
         if !self.open.get_untracked()
             || self.quit.get_untracked() != Quit::Idle
-            || self.state.window_close.with_untracked(Option::is_some)
+            || self
+                .state
+                .window_close
+                .pending()
+                .with_untracked(Option::is_some)
         {
             return;
         }
@@ -275,7 +283,12 @@ impl Desktop {
             Rc::new(move || desktop.close_client()),
             Rc::new(move || cancelled.restore_presentation(origin)),
         );
-        if self.state.window_close.with_untracked(Option::is_some) {
+        if self
+            .state
+            .window_close
+            .pending()
+            .with_untracked(Option::is_some)
+        {
             self.reveal_window();
         }
     }
@@ -314,7 +327,11 @@ impl Desktop {
         #[cfg(feature = "ota-preview")] _install: Option<()>,
     ) {
         if self.quit.get_untracked() != Quit::Idle
-            || self.state.window_close.with_untracked(Option::is_some)
+            || self
+                .state
+                .window_close
+                .pending()
+                .with_untracked(Option::is_some)
         {
             return;
         }
@@ -368,7 +385,12 @@ impl Desktop {
         if self.quit.get_untracked() != Quit::Idle {
             return;
         }
-        if self.state.window_close.with_untracked(Option::is_some) {
+        if self
+            .state
+            .window_close
+            .pending()
+            .with_untracked(Option::is_some)
+        {
             self.cancel_native_quit();
             return;
         }
@@ -384,7 +406,12 @@ impl Desktop {
             Rc::new(move || desktop.stop_service_and_quit()),
             Rc::new(move || cancelled.cancel_quit()),
         );
-        if self.state.window_close.with_untracked(Option::is_some) {
+        if self
+            .state
+            .window_close
+            .pending()
+            .with_untracked(Option::is_some)
+        {
             self.reveal_window();
         }
     }
@@ -568,7 +595,7 @@ mod tests {
             use octarium_i18n::message::UiText;
 
             let state = ViewState::fixture_unavailable();
-            let request = state.window_close;
+            let request = state.window_close.pending();
             let app_owner = Owner::current();
             state.request_window_close_with(
                 CloseKind::Confirm(ClosePrompt::new(

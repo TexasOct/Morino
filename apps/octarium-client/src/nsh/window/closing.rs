@@ -6,7 +6,7 @@ use super::kinds as tab_kinds;
 
 impl super::ViewState {
     pub(crate) fn close_confirmation_open(&self) -> bool {
-        self.window_close.with(|request| request.is_some())
+        self.window_close.pending().with(Option::is_some)
             || self.close_decisions.with(|ids| {
                 self.closes
                     .with(|q| q.unavailable || q.foreground(ids).is_some())
@@ -69,21 +69,6 @@ pub(crate) enum WindowCloseKind {
     QuitApp,
     /// Quit the client and stop the local service it launched.
     QuitService,
-}
-
-/// Pending window-level close decision presented by the global confirmation dialog.
-#[derive(Clone)]
-pub(crate) struct WindowCloseRequest {
-    pub(crate) id: u64,
-    pub(crate) prompt: ClosePrompt,
-    pub(crate) on_confirm: Rc<dyn Fn()>,
-    pub(crate) on_cancel: Rc<dyn Fn()>,
-}
-
-impl PartialEq for WindowCloseRequest {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id && self.prompt == other.prompt
-    }
 }
 
 impl WindowCloseKind {
@@ -248,39 +233,16 @@ impl ViewState {
         on_confirm: Rc<dyn Fn()>,
         on_cancel: Rc<dyn Fn()>,
     ) {
-        match requirement {
-            CloseKind::Direct | CloseKind::Decide(_) => {
-                self.window_close.set(None);
-                on_confirm();
-            }
-            CloseKind::Confirm(prompt) => {
-                if self.window_close.with_untracked(|w| w.is_some()) {
-                    return;
-                }
-                let id = self.window_close_sequence.get().wrapping_add(1);
-                self.window_close_sequence.set(id);
-                self.window_close.set(Some(WindowCloseRequest {
-                    id,
-                    prompt,
-                    on_confirm,
-                    on_cancel,
-                }));
-            }
-        }
+        self.window_close
+            .request(requirement, on_confirm, on_cancel);
     }
 
     pub(crate) fn cancel_window_close(&self) {
-        if let Some(request) = self.window_close.with_untracked(|w| w.clone()) {
-            self.window_close.set(None);
-            (request.on_cancel)();
-        }
+        self.window_close.cancel();
     }
 
     pub(crate) fn confirm_window_close(&self) {
-        if let Some(request) = self.window_close.with_untracked(|w| w.clone()) {
-            self.window_close.set(None);
-            (request.on_confirm)();
-        }
+        self.window_close.confirm();
     }
 }
 

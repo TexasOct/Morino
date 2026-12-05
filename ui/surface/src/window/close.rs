@@ -5,6 +5,9 @@
 //! window state.
 use octarium_i18n::message::{MessageId, UiText};
 
+mod confirmation;
+pub use confirmation::{WindowClose, WindowCloseRequest};
+
 #[cfg(test)]
 mod tests;
 

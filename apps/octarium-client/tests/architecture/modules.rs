@@ -162,6 +162,7 @@ fn extracted_implementation_stays_under_its_owner_module() {
         ("ui/terminal/src/daemon", &["exchange"]),
         ("ui/terminal/src/view/tab", &["activity"]),
         ("ui/surface/src/window/rename", &["form"]),
+        ("ui/surface/src/window/close", &["confirmation"]),
         (
             "crates/client-workspace/src/registry",
             &["exchange", "rows"],

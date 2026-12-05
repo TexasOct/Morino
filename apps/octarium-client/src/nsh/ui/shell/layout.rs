@@ -630,7 +630,7 @@ impl Layout {
     /// Install editable-focus Escape only while it has work. A feature decision
     /// and every marked-text pin have priority over the shell.
     pub(crate) fn escape_enabled(&self, state: &ViewState) -> bool {
-        if state.window_close.with(|w| w.is_some()) {
+        if state.window_close.pending().with(Option::is_some) {
             return !state.navigation_blocked();
         }
         let queued_escape = state.close_decisions.with(|ids| {
@@ -668,7 +668,7 @@ impl Layout {
         if !self.escape_enabled(state) {
             return;
         }
-        if state.window_close.with_untracked(|w| w.is_some()) {
+        if state.window_close.pending().with_untracked(Option::is_some) {
             state.cancel_window_close();
             return;
         }

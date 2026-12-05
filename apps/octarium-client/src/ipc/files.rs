@@ -23,7 +23,8 @@ use octarium_client_ipc::file_create::{FileCreateOriginal, FileCreateOutcome};
 #[cfg(test)]
 #[path = "files/tests/create_tests.rs"]
 mod create_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 #[path = "files/tests/tree_tests.rs"]
 mod tree_tests;
 

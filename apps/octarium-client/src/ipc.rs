@@ -11,7 +11,8 @@ mod dial;
 mod files;
 #[cfg(test)]
 pub(crate) mod fixtures;
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 #[path = "ipc/tests/pty_tests.rs"]
 mod pty_tests;
 pub(crate) mod remote;

@@ -58,7 +58,8 @@ use super::{
 };
 
 pub use octarium_ui_sessions::history::{HistoryDemand, HistoryLoad, HistoryStatus};
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 #[path = "backend/tests/permission_tests.rs"]
 mod permission_tests;
 #[cfg(test)]

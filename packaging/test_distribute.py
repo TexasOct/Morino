@@ -198,12 +198,22 @@ class LayoutTests(unittest.TestCase):
         tool.touch()
 
         calls = []
+        debroot = stage / "dependency-context/debian/octarium-ui"
 
         def command(*args, **kwargs):
             calls.append(args)
             if args[0] == "ldd":
                 return "libc.so.6 => /lib/libc.so.6"
             if args[0] == "dpkg-shlibdeps":
+                context = kwargs["cwd"]
+                self.assertEqual(context, stage / "dependency-context")
+                self.assertEqual(
+                    set(args[2:]),
+                    {f"-edebian/octarium-ui/usr/lib/octarium-ui/{name}"
+                     for name in ("octarium-ui", "octarium-daemon", "octarium-supervisor")},
+                )
+                for arg in args[2:]:
+                    self.assertTrue((context / arg[2:]).is_file())
                 return "shlibs:Depends=libc6 (>= 2.39)"
             return ""
 
@@ -216,12 +226,12 @@ class LayoutTests(unittest.TestCase):
             {args[1].name for args in calls if args[0] == "ldd"},
             {"octarium-ui", "octarium-daemon", "octarium-supervisor"},
         )
-        dependencies = next(args for args in calls if args[0] == "dpkg-shlibdeps")
-        self.assertTrue(any(str(arg).endswith("/octarium-supervisor") for arg in dependencies))
+        self.assertEqual(next(args for args in calls if args[0] == "dpkg-deb")[3], debroot)
         distribute.verify_layout(stage / "Octarium.AppDir")
-        distribute.verify_layout(stage / "deb-root")
+        distribute.verify_layout(debroot)
         self.assertIn(
-            "libc6 (>= 2.39)", (stage / "deb-root/DEBIAN/control").read_text()
+            "Depends: libvulkan1, libegl1, libwayland-client0, libxkbcommon-x11-0, libfontconfig1, libc6 (>= 2.39)",
+            (debroot / "DEBIAN/control").read_text(),
         )
         self.assertIn('"$@"', (stage / "Octarium.AppDir/AppRun").read_text())
         subprocess.run(["sh", "-n", str(stage / "Octarium.AppDir/AppRun")], check=True)

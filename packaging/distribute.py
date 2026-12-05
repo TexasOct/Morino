@@ -462,20 +462,19 @@ def linux(stage, binary, daemon, supervisor):
     (stage / "ldd.txt").write_text(linked)
     if "not found" in linked:
         raise RuntimeError("Missing shared libraries; inspect ldd.txt")
-    debroot = stage / "deb-root"
+    context = stage / "dependency-context"
+    package_dir = Path("debian/octarium-ui")
+    debroot = context / package_dir
     shutil.copytree(app / "usr", debroot / "usr", symlinks=True)
     (debroot / "DEBIAN").mkdir()
-    context = stage / "dependency-context"
-    (context / "debian").mkdir(parents=True)
     (context / "debian/control").write_text(
         "Source: octarium-ui\n\nPackage: octarium-ui\nArchitecture: any\n"
     )
+    deb_lib = package_dir / lib.relative_to(app)
     deps = run(
         "dpkg-shlibdeps",
         "-O",
-        "-e" + str(lib / "octarium-ui"),
-        "-e" + str(lib / "octarium-daemon"),
-        "-e" + str(lib / "octarium-supervisor"),
+        *(f"-e{deb_lib / name}" for name in ("octarium-ui", "octarium-daemon", "octarium-supervisor")),
         cwd=context,
     )
     if "shlibs:Depends=" not in deps:

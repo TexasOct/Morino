@@ -1,7 +1,7 @@
 # octarium-ui-git
 
-The Git feature: the read-only reader over the injected lane, repository
-onboarding, and the Git NSH panes (status, commit graph, commit detail, tiled
+The Git feature owns the reader and mutations on a captured workspace lane,
+repository onboarding, and the Git NSH panes (status, commit graph, commit detail, tiled
 window and branch topology).
 
 **Layer**: UI feature.
@@ -11,6 +11,9 @@ window and branch topology).
 | Module | Owns |
 | --- | --- |
 | `port.rs` | the lane seam the client adapts; blocking work runs off the UI thread |
+| `ipc/` and `ipc.rs` | requests and subscription polling on the captured workspace lane |
+| `overview.rs` | foreground demand, warm baseline and display cache, and live overview application |
+| `local_summary.rs` | scheduling and applying local sidebar scans |
 | `reader.rs` | one latest read per scope, generation and authority checks, graph paging, intent admission |
 | `setup.rs` | no-repository drafts: init, first commit, linked worktree |
 | `graph.rs` / `patch.rs` | lane assignment for the commit graph and unified-patch parsing |
@@ -21,8 +24,9 @@ window and branch topology).
 
 ## Boundaries
 
-- This crate never opens a socket or runs a command: the client injects
-  `port::GitService`, the deadline clock and workspace-opening closures.
+- The client supplies authenticated request and subscription handles along with
+  workspace, task, and window bindings. Sidebar scans run read-only Git commands
+  for local workspace roots. Workspace operations execute through the daemon.
 - Every result is validated against the scope, repository authority and revision
   it was asked for; an expired selection stays an error instead of a relabel.
 - Panes share `octarium-ui-theme` tokens and `octarium-ui-component` primitives;

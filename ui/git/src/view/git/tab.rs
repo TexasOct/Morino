@@ -3,12 +3,13 @@
 use std::any::Any;
 
 use nsh_core::prelude::*;
-use octarium_api::WorkspaceKey;
+use octarium_api::{WorkspaceKey, git::GitCommitTarget};
+use octarium_domain::workspace::WorkspacePanelPayload;
 use octarium_ui_surface::window::tab::{Tab, TabKind};
 use octarium_ui_theme::style::{self, ColorRole, dimension};
 
 use super::tiled::GitTile;
-use crate::reader::GitScope;
+use crate::reader::{GitScope, GitView};
 
 pub const KIND: GitKind = GitKind;
 
@@ -29,6 +30,26 @@ impl From<GitTile> for GitTab {
 }
 
 impl GitTab {
+    pub fn admit(view: &GitView, scope: GitScope, target: Option<GitCommitTarget>) -> Option<Self> {
+        if view.scope.as_ref() != Some(&scope)
+            || target
+                .as_ref()
+                .is_some_and(|target| !view.knows_commit(target))
+        {
+            return None;
+        }
+        Some(GitTile { scope, target }.into())
+    }
+
+    /// Persist one graph tab per workspace. Commit selections are scope-bound.
+    pub fn save(&self, workspace: &WorkspaceKey) -> Option<WorkspacePanelPayload> {
+        (self.workspace() == workspace).then_some(WorkspacePanelPayload::Git)
+    }
+
+    pub fn restore(workspace: &WorkspaceKey, payload: WorkspacePanelPayload) -> Option<Self> {
+        matches!(payload, WorkspacePanelPayload::Git).then(|| Self::Graph(workspace.clone()))
+    }
+
     pub fn workspace(&self) -> &WorkspaceKey {
         match self {
             Self::Graph(workspace) => workspace,

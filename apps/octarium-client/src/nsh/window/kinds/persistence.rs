@@ -125,14 +125,11 @@ pub(super) const BROWSER: Codec = Codec {
 };
 
 pub(super) const GIT: Codec = Codec {
-    encode: |_, _, workspace, item, _, _| {
-        (item.as_git()?.workspace() == workspace).then_some(WorkspacePanelPayload::Git)
-    },
+    encode: |_, _, workspace, item, _, _| item.as_git()?.save(workspace),
     decode: |_, workspace, payload, _| {
-        if !matches!(payload, WorkspacePanelPayload::Git) {
-            return Err(unsupported());
-        }
-        Ok(PaneItem::git_graph(workspace.clone()))
+        octarium_ui_git::view::git::tab::GitTab::restore(workspace, payload)
+            .map(PaneItem::git_tab)
+            .ok_or_else(unsupported)
     },
 };
 

@@ -1,7 +1,9 @@
 //! Canonical pane resource identity. View rendering and selection stay in the
 //! dock; window state owns the exact identity used by placement and persistence.
 use octarium_domain::workspace::{BrowserTabId, WorkspaceFileId};
-use octarium_ui_git::view::git::{tab::GitTab, tiled::GitTile};
+use octarium_ui_git::view::git::tab::GitTab;
+#[cfg(test)]
+use octarium_ui_git::view::git::tiled::GitTile;
 use octarium_ui_surface::window::resource::ResourceKey;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -36,12 +38,18 @@ impl PaneItem {
         Self(Payload::Terminal(request))
     }
 
+    #[cfg(test)]
     pub(crate) fn git(window: GitTile) -> Self {
-        Self(Payload::Git(window.into()))
+        Self::git_tab(window.into())
     }
 
+    #[cfg(test)]
     pub(crate) fn git_graph(workspace: octarium_api::WorkspaceKey) -> Self {
-        Self(Payload::Git(GitTab::Graph(workspace)))
+        Self::git_tab(GitTab::Graph(workspace))
+    }
+
+    pub(crate) fn git_tab(tab: GitTab) -> Self {
+        Self(Payload::Git(tab))
     }
 
     pub(crate) fn browser(id: BrowserTabId) -> Self {

@@ -16,10 +16,11 @@ use std::{
 };
 
 use octarium_api::{
-    WorkspaceKey,
+    SessionKey, WorkspaceKey,
     files::{FileDraft, FilesClientPersistence},
 };
 use octarium_domain::workspace::WorkspaceFileId;
+use octarium_store::persistence::DraftScope;
 
 use crate::browser::FilesScope;
 
@@ -45,6 +46,64 @@ use octarium_sync::PoisonExt;
 use source::SourceFiles;
 
 type Execute = Arc<dyn Fn(access::Operation) -> Result<access::Reply, String> + Send + Sync>;
+
+/// The window's saved and observed reader identities are inputs to Files'
+/// draft namespace choice. They confer no authority to open a file.
+pub struct DraftReaders<'a> {
+    pub sessions: &'a [SessionKey],
+    pub first_in_empty_dock: Option<&'a SessionKey>,
+    pub saved_open: Vec<SessionKey>,
+}
+
+pub struct WorkspaceRegistration<'a> {
+    editors: &'a Mutex<HashMap<WorkspaceKey, Editor>>,
+    authority: &'a Arc<AtomicU64>,
+}
+
+impl<'a> WorkspaceRegistration<'a> {
+    pub fn new(
+        editors: &'a Mutex<HashMap<WorkspaceKey, Editor>>,
+        authority: &'a Arc<AtomicU64>,
+    ) -> Self {
+        Self { editors, authority }
+    }
+
+    pub fn reattach(
+        &self,
+        scope: &FilesScope,
+        source: impl FnOnce() -> Arc<dyn SourceFiles>,
+    ) -> Result<Option<Result<(), String>>, String> {
+        let editor = self
+            .editors
+            .lock()
+            .map_err(|_| "Editor registry unavailable")?
+            .get(&scope.workspace)
+            .cloned();
+        Ok(editor.map(|editor| editor.attach(scope.clone(), source())))
+    }
+
+    pub fn start(
+        &self,
+        scope: &FilesScope,
+        readers: DraftReaders<'_>,
+        drafts: impl FnOnce(DraftScope) -> Result<Arc<dyn FilesClientPersistence>, String>,
+        source: impl FnOnce() -> Arc<dyn SourceFiles>,
+    ) -> Result<(), String> {
+        let draft_scope = draft_scope::resolve(
+            &scope.workspace,
+            readers.sessions,
+            readers.first_in_empty_dock,
+            readers.saved_open,
+        );
+        let drafts = drafts(draft_scope)?;
+        let editor = Editor::start(scope.clone(), source(), drafts, self.authority.clone())?;
+        self.editors
+            .lock()
+            .map_err(|_| "Editor registry unavailable")?
+            .insert(scope.workspace.clone(), editor);
+        Ok(())
+    }
+}
 
 #[derive(Clone, Default, PartialEq)]
 pub struct EditorView {

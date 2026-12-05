@@ -708,37 +708,31 @@ impl Worker {
             .presentation
             .get()
             .map(|store| controller::content::ContentLayout::read(store, editor_workspace.key()));
-        let draft_scope = octarium_ui_files::editor::draft_scope::resolve(
-            &scope.workspace,
-            &sessions,
-            layout
-                .as_ref()
-                .and_then(|layout| layout.first_session_in_empty_dock(sessions.iter())),
-            layout
-                .as_ref()
-                .map(|layout| layout.open_sessions())
-                .unwrap_or_default(),
-        );
-        let editor_result = seed_result.and_then(|seed| {
-            let store = crate::preferences::open_remote_preferences_with_seed(
-                control,
-                self.backend.client_directory(),
-                &editor_workspace,
-                seed,
-            )?;
-            let drafts = store.file_drafts(draft_scope);
-            let editor = Editor::start(
-                scope.clone(),
-                files::registered_editor_source(editor_workspace),
-                Arc::new(drafts),
-                self.request.clone(),
-            )?;
-            self.editors
-                .lock()
-                .map_err(|_| "Editor registry unavailable".to_owned())?
-                .insert(scope.workspace.clone(), editor);
-            Ok(())
-        });
+        let editor_result =
+            octarium_ui_files::editor::WorkspaceRegistration::new(&self.editors, &self.request)
+                .start(
+                    &scope,
+                    octarium_ui_files::editor::DraftReaders {
+                        sessions: &sessions,
+                        first_in_empty_dock: layout
+                            .as_ref()
+                            .and_then(|layout| layout.first_session_in_empty_dock(sessions.iter())),
+                        saved_open: layout
+                            .as_ref()
+                            .map(|layout| layout.open_sessions())
+                            .unwrap_or_default(),
+                    },
+                    |draft_scope| {
+                        let store = crate::preferences::open_remote_preferences_with_seed(
+                            control,
+                            self.backend.client_directory(),
+                            &editor_workspace,
+                            seed_result?,
+                        )?;
+                        Ok(Arc::new(store.file_drafts(draft_scope)))
+                    },
+                    || files::registered_editor_source(editor_workspace.clone()),
+                );
         if let Err(error) = editor_result {
             self.model.error = Some(format!("Workspace editor unavailable: {error}"));
         }
@@ -854,17 +848,13 @@ impl Worker {
         // The tree starts after the existing preference writer hydrates. Never
         // publish a default ordering over a still-unavailable saved choice.
         self.files = None;
-        let existing_editor = self
-            .editors
-            .lock()
-            .map_err(|_| "Editor registry unavailable")?
-            .get(&scope.workspace)
-            .cloned();
-        if let Some(editor) = existing_editor {
-            if let Err(error) = editor.attach(
-                scope.clone(),
-                files::registered_editor_source(observation.workspace.clone()),
-            ) {
+        let retained =
+            octarium_ui_files::editor::WorkspaceRegistration::new(&self.editors, &self.request)
+                .reattach(&scope, || {
+                    files::registered_editor_source(observation.workspace.clone())
+                })?;
+        if let Some(attached) = retained {
+            if let Err(error) = attached {
                 self.model.error = Some(format!("Workspace editor unavailable: {error}"));
             }
             self.model.files.scope = Some(scope.clone());

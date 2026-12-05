@@ -2,6 +2,7 @@
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
+    sync::mpsc::{Receiver, TryRecvError},
 };
 
 use octarium_api::{
@@ -10,6 +11,42 @@ use octarium_api::{
     snapshots::{ProjectAgentSettings, RegistrySnapshot},
 };
 use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+
+/// Keeps an original registration pending until its project is published by
+/// the registry that admitted it.
+pub struct ProjectRegistration {
+    receipt: Receiver<Result<ProjectId, String>>,
+    added: Option<ProjectId>,
+}
+
+impl ProjectRegistration {
+    pub fn new(receipt: Receiver<Result<ProjectId, String>>) -> Self {
+        Self {
+            receipt,
+            added: None,
+        }
+    }
+
+    pub fn poll(
+        &mut self,
+        published: impl FnOnce(&ProjectId) -> bool,
+    ) -> Result<Option<ProjectId>, String> {
+        if self.added.is_none() {
+            match self.receipt.try_recv() {
+                Ok(result) => self.added = Some(result?),
+                Err(TryRecvError::Empty) => return Ok(None),
+                Err(TryRecvError::Disconnected) => {
+                    return Err("Project registration unavailable".into());
+                }
+            }
+        }
+        Ok(self
+            .added
+            .as_ref()
+            .filter(|project| published(project))
+            .cloned())
+    }
+}
 
 /// The app resolves the host. These exchanges use its captured registry lane.
 pub trait RegistryTransport {

@@ -9,8 +9,7 @@ pub(super) struct ProjectRegistration {
     request: u64,
     service: ServiceId,
     page: Page,
-    receipt: crate::runtime::ProjectRegistration,
-    added: Option<ProjectId>,
+    receipt: octarium_client_workspace::registry::ProjectRegistration,
     destination: ProjectDestination,
 }
 
@@ -276,8 +275,7 @@ impl ViewState {
                     request,
                     service,
                     page: self.page.get_untracked(),
-                    receipt,
-                    added: None,
+                    receipt: octarium_client_workspace::registry::ProjectRegistration::new(receipt),
                     destination,
                 }));
             }
@@ -297,8 +295,6 @@ impl ViewState {
     }
 
     pub(super) fn poll_project_registration(&self) {
-        use std::sync::mpsc::TryRecvError;
-
         let Some(mut pending) = self.project_registration.take() else {
             return;
         };
@@ -314,31 +310,21 @@ impl ViewState {
             }
             return;
         }
-        if pending.added.is_none() {
-            match pending.receipt.try_recv() {
-                Ok(Ok(project)) => pending.added = Some(project),
-                Ok(Err(error)) => {
-                    self.project_add_error(pending.destination, error);
-                    return;
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    self.project_add_error(
-                        pending.destination,
-                        "Project registration unavailable".into(),
-                    );
-                    return;
-                }
-            }
-        }
-        if let Some(project) = &pending.added
-            && self.model.with_untracked(|model| {
+        let project = match pending.receipt.poll(|project| {
+            self.model.with_untracked(|model| {
                 model
                     .draft_projects(&pending.service)
                     .is_some_and(|rows| rows.iter().any(|row| &row.id == project))
             })
-        {
-            let selection = (pending.request, pending.service.clone(), project.clone());
+        }) {
+            Ok(project) => project,
+            Err(error) => {
+                self.project_add_error(pending.destination, error);
+                return;
+            }
+        };
+        if let Some(project) = project {
+            let selection = (pending.request, pending.service.clone(), project);
             match pending.destination {
                 ProjectDestination::OpenDraft(drawer)
                     if self.open_draft(Some(selection.clone())) =>

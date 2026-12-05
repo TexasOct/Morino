@@ -71,9 +71,8 @@ mod tests;
 use octarium_ui_sessions::viewport_cache;
 pub(crate) mod workspace;
 use workspace::backend::BackendOwner;
-pub(crate) use workspace::{
-    ProjectRegistration,
-    registry::{CreateWorkspaceResult, DraftSettingsReceipt, DraftSettingsResult},
+pub(crate) use workspace::registry::{
+    CreateWorkspaceResult, DraftSettingsReceipt, DraftSettingsResult,
 };
 
 /// Intents on the shared bounded worker mailbox.

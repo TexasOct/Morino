@@ -109,7 +109,13 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
         });
         extra.push(binding);
     }
-    assert_eq!(connection.terminal_bindings().unwrap().len(), 66);
+    let active = connection.terminal_bindings().unwrap();
+    assert_eq!(active.len(), 66);
+    assert!(
+        active
+            .windows(2)
+            .all(|pair| pair[0].request < pair[1].request)
+    );
     // Restore intent is per logical ID; constructing observers never launches.
     use octarium_domain::workspace::{
         TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId,
@@ -191,6 +197,15 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     assert!(
         connection
             .restore_terminal(restored.authority_request, &b, &service, shell())
+            .is_err()
+    );
+    let stale_service = octarium_api::ServiceId {
+        epoch: service.epoch ^ 1,
+        ..service.clone()
+    };
+    assert!(
+        connection
+            .restore_terminal(restored.authority_request, &a, &stale_service, shell())
             .is_err()
     );
     let restore =

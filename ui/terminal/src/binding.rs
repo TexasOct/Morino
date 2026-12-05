@@ -20,8 +20,10 @@ use crate::{
     pty::PtyOpener,
 };
 
+mod admission;
 mod closing;
 mod saved;
+pub use admission::{Admission, BindingOwner};
 pub use saved::SavedTerminal;
 
 #[derive(Clone)]

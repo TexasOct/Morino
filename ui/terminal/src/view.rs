@@ -28,6 +28,7 @@ mod page;
 mod paint;
 mod presentation;
 mod protocol;
+mod retained;
 mod tab;
 pub use body::{
     TerminalActions, TerminalCloseDecision, TerminalClosePhase, TerminalInputFailure,
@@ -36,6 +37,7 @@ pub use body::{
 };
 pub use octarium_ui_theme::brand::agent_icon;
 pub use page::{TerminalPageCopy, TerminalPageText, localize_terminal_page_text};
+pub use retained::RetainedTerminalHost;
 pub use tab::{
     CloseSnapshot, ControllerSnapshot, KIND, Kind, TabHost, TabProjection, TerminalTab,
     TerminalTabLabel, agent_product_name, close_summary, observe_terminal_tab_agent,

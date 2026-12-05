@@ -1,0 +1,120 @@
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
+
+use octarium_api::{ServiceId, WorkspaceKey, terminal_agents::TerminalAgentKind};
+use octarium_domain::workspace::WorkspaceTerminalId;
+
+use super::{Binding, Registry, SavedTerminal};
+use crate::daemon::PtyOpener;
+
+/// Facts and PTY authority from the binding's acquired workspace owner.
+pub trait BindingOwner {
+    fn observation_service(&self) -> ServiceId;
+    fn is_live(&self) -> bool;
+    fn pty_opener(&self) -> PtyOpener;
+}
+
+/// The host lends its workspace observation slot and retained registry to Terminal.
+pub struct Admission<'a, O> {
+    request: &'a AtomicU64,
+    slot: &'a Mutex<Option<Binding<Arc<O>>>>,
+    registry: &'a Mutex<Registry<Arc<O>>>,
+}
+
+impl<'a, O: BindingOwner> Admission<'a, O> {
+    pub fn new(
+        request: &'a AtomicU64,
+        slot: &'a Mutex<Option<Binding<Arc<O>>>>,
+        registry: &'a Mutex<Registry<Arc<O>>>,
+    ) -> Self {
+        Self {
+            request,
+            slot,
+            registry,
+        }
+    }
+
+    pub fn restore_identity(&self, workspace: WorkspaceKey, id: WorkspaceTerminalId) {
+        if let Ok(mut registry) = self.registry.try_lock() {
+            registry.restore_identity(workspace, id);
+        }
+    }
+
+    pub fn create(&self, agent: Option<TerminalAgentKind>) -> Result<Binding<Arc<O>>, String> {
+        self.with_authority(None, |registry, current, opener| {
+            Self::check_owner(&current.owner)?;
+            registry.create(current, opener, agent)
+        })
+    }
+
+    pub fn restore(
+        &self,
+        request: u64,
+        workspace: &WorkspaceKey,
+        observation_service: &ServiceId,
+        saved: SavedTerminal,
+    ) -> Result<Binding<Arc<O>>, String> {
+        self.with_authority(
+            Some((request, workspace, observation_service)),
+            |registry, current, opener| {
+                registry.ensure_saved(current, opener, saved, |owner| Self::check_owner(owner))
+            },
+        )
+    }
+
+    pub fn active_bindings(&self) -> Option<Vec<Binding<Arc<O>>>> {
+        self.registry
+            .try_lock()
+            .map(|mut registry| registry.active_bindings())
+            .ok()
+    }
+
+    pub fn retained(&self, request: u64) -> Option<Binding<Arc<O>>> {
+        self.registry.try_lock().ok()?.retained(request)
+    }
+
+    pub fn current(&self) -> Option<Binding<Arc<O>>> {
+        self.slot.try_lock().ok()?.clone()
+    }
+
+    fn with_authority(
+        &self,
+        observation: Option<(u64, &WorkspaceKey, &ServiceId)>,
+        apply: impl FnOnce(
+            &mut Registry<Arc<O>>,
+            &mut Binding<Arc<O>>,
+            PtyOpener,
+        ) -> Result<Binding<Arc<O>>, String>,
+    ) -> Result<Binding<Arc<O>>, String> {
+        let mut slot = self.slot.try_lock().map_err(|_| "Terminal owner is busy")?;
+        let current = slot.as_mut().ok_or("Terminal workspace is unavailable")?;
+        if current.authority_request != self.request.load(Ordering::Acquire)
+            || observation.is_some_and(|(request, workspace, observation_service)| {
+                current.authority_request != request
+                    || current.scope.workspace() != workspace
+                    || &current.owner.observation_service() != observation_service
+            })
+        {
+            return Err(ACQUISITION_CHANGED.into());
+        }
+        let opener = current.owner.pty_opener();
+        let mut registry = self
+            .registry
+            .try_lock()
+            .map_err(|_| "Terminal registry is busy")?;
+        apply(&mut registry, current, opener)
+    }
+
+    fn check_owner(owner: &O) -> Result<(), String> {
+        if owner.is_live() {
+            Ok(())
+        } else {
+            Err(ACQUISITION_CHANGED.into())
+        }
+    }
+}
+
+const ACQUISITION_CHANGED: &str =
+    "Terminal workspace acquisition changed; wait for the selected workspace";

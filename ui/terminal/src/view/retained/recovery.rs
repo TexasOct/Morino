@@ -1,0 +1,69 @@
+use std::{cell::RefCell, rc::Rc};
+
+use nsh_core::prelude::*;
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_surface::notifications::{ToastAction, ToastContent};
+use octarium_ui_theme::design::FeedbackLevel;
+
+use crate::view::{Kind, TerminalInputFailure, TerminalInputRecovery};
+
+impl Kind {
+    /// Keep one persistent action for the exact failure of this mount.
+    pub fn register_input_recovery(
+        &self,
+        recovery: TerminalInputRecovery,
+        show: impl Fn(u64, ToastContent) + 'static,
+        dismiss: impl Fn(u64) + 'static,
+    ) {
+        let dismiss = Rc::new(dismiss);
+        let last = Rc::new(RefCell::new(None::<TerminalInputFailure>));
+        let retiring = last.clone();
+        let dismiss_on_cleanup = dismiss.clone();
+        cleanup(move || {
+            if let Some(failure) = retiring.borrow_mut().take() {
+                dismiss_on_cleanup(failure.id);
+            }
+        });
+        let owner = Owner::current();
+        effect(move || {
+            let failure = recovery.failure.get();
+            if *last.borrow() == failure {
+                return;
+            }
+            let previous = last.replace(failure.clone());
+            if let Some(previous) = previous
+                && failure.as_ref().is_none_or(|next| next.id != previous.id)
+            {
+                dismiss(previous.id);
+            }
+            if let Some(failure) = failure {
+                let id = failure.id;
+                let can_resume = recovery.can_resume;
+                let current = recovery.failure;
+                let resume = recovery.resume.clone();
+                let enabled = Rc::new(move || {
+                    owner.is_live()
+                        && can_resume.get()
+                        && current.get().is_some_and(|failure| failure.id == id)
+                });
+                show(
+                    id,
+                    ToastContent {
+                        level: FeedbackLevel::Error,
+                        message: UiText::message(MessageId::TerminalInputPaused),
+                        detail: Some(UiText::Verbatim(failure.message)),
+                        action: Some(ToastAction {
+                            label: UiText::message(MessageId::TerminalResumeAction),
+                            enabled: enabled.clone(),
+                            invoke: Rc::new(move || {
+                                if enabled() {
+                                    resume(id);
+                                }
+                            }),
+                        }),
+                    },
+                );
+            }
+        });
+    }
+}

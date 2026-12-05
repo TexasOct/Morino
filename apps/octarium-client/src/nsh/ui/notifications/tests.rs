@@ -4,6 +4,7 @@ use std::{
 };
 
 use nsh_core::{ApproxTextEngine, Core, MountItem, NodeId, Size, element::Root};
+use octarium_ui_terminal::view::TerminalInputFailure;
 
 use crate::nsh::ui::notifications::*;
 
@@ -126,7 +127,6 @@ fn input_recovery_fixture() -> (
     Signal<Option<octarium_ui_terminal::view::TerminalInputFailure>>,
     Signal<bool>,
 ) {
-    use octarium_ui_terminal::view::TerminalInputFailure;
     let notifications = Notifications::new();
     let failure = signal(Some(TerminalInputFailure {
         id: 41,
@@ -157,7 +157,6 @@ fn InputRecovery() -> impl IntoElement {
 fn terminal_recovery_is_keyed_persistent_actionable_and_withdrawn_on_settlement() {
     use nsh_base::ToastTransitionStatus;
     use nsh_core::element::reactive::{Runtime, create_root};
-    use octarium_ui_terminal::view::TerminalInputFailure;
 
     RESUMED.set(None);
     let runtime = Runtime::default();
@@ -180,6 +179,9 @@ fn terminal_recovery_is_keyed_persistent_actionable_and_withdrawn_on_settlement(
     assert_eq!(RESUMED.get(), Some(41));
     enabled.set(false);
     assert!(!(action.enabled)(), "IME composition disables recovery");
+    RESUMED.set(None);
+    (action.invoke)();
+    assert_eq!(RESUMED.get(), None, "a disabled action cannot resume input");
     enabled.set(true);
     assert!((action.enabled)());
     // An unchanged publication must not recreate the same toast.

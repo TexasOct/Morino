@@ -5,8 +5,8 @@ use std::{cell::RefCell, collections::VecDeque, rc::Rc, time::Duration};
 use nsh_base::{ToastManager, ToastMotion, ToastOptions};
 use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::UiText};
-use octarium_ui_surface::notifications::{self, ToastAction, ToastContent};
-use octarium_ui_terminal::view::{TerminalInputFailure, TerminalInputRecovery};
+use octarium_ui_surface::notifications::{self, ToastContent};
+use octarium_ui_terminal::view::{KIND, TerminalInputRecovery};
 use octarium_ui_theme::design::FeedbackLevel;
 
 #[cfg(test)]
@@ -113,76 +113,23 @@ impl Notifications {
         changed
     }
 
-    /// Deduplicate by binding + exact failure, never by its human-readable text.
-    /// Recovery is not timed out, swipe-dismissed or refused by the transient cap.
     pub(crate) fn terminal_input(self, binding: u64, recovery: TerminalInputRecovery) {
-        use octarium_i18n::message::MessageId;
-
-        let last = Rc::new(RefCell::new(None::<TerminalInputFailure>));
-        let retiring = last.clone();
-        cleanup(move || {
-            if let Some(failure) = retiring.borrow_mut().take() {
-                self.dismiss(ToastId::Terminal {
-                    binding,
-                    failure: failure.id,
-                });
-            }
-        });
-        let owner = Owner::current();
-        effect(move || {
-            let failure = recovery.failure.get();
-            if *last.borrow() == failure {
-                return;
-            }
-            let previous = last.replace(failure.clone());
-            if let Some(previous) = previous
-                && failure.as_ref().is_none_or(|next| next.id != previous.id)
-            {
-                self.dismiss(ToastId::Terminal {
-                    binding,
-                    failure: previous.id,
-                });
-            }
-            if let Some(failure) = failure {
-                crate::logging::ui_feedback(FeedbackLevel::Error, false);
-                let id = failure.id;
-                let can_resume = recovery.can_resume;
-                let current = recovery.failure;
-                let resume = recovery.resume.clone();
+        KIND.register_input_recovery(
+            recovery,
+            move |failure, content| {
+                crate::logging::ui_feedback(content.level, false);
                 self.manager.with(|manager| {
                     manager.push(
-                        ToastId::Terminal {
-                            binding,
-                            failure: id,
-                        },
-                        ToastContent {
-                            level: FeedbackLevel::Error,
-                            message: UiText::message(MessageId::TerminalInputPaused),
-                            detail: Some(UiText::Verbatim(failure.message)),
-                            action: Some(ToastAction {
-                                label: UiText::message(MessageId::TerminalResumeAction),
-                                enabled: Rc::new(move || {
-                                    owner.is_live()
-                                        && can_resume.get()
-                                        && current.get().is_some_and(|failure| failure.id == id)
-                                }),
-                                invoke: Rc::new(move || {
-                                    if owner.is_live()
-                                        && can_resume.get()
-                                        && current.get().is_some_and(|failure| failure.id == id)
-                                    {
-                                        resume(id);
-                                    }
-                                }),
-                            }),
-                        },
+                        ToastId::Terminal { binding, failure },
+                        content,
                         ToastOptions::timeout(None),
                         nsh_core::time::now(),
                     );
                 });
                 self.revision.update(|r| *r = r.wrapping_add(1));
-            }
-        });
+            },
+            move |failure| self.dismiss(ToastId::Terminal { binding, failure }),
+        );
     }
 
     fn dismiss(self, id: ToastId) {

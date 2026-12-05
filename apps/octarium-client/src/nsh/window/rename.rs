@@ -7,12 +7,12 @@ pub(crate) use crate::runtime::rename::{
 };
 
 #[derive(Clone)]
-enum Ticket {
+pub(crate) enum Ticket {
     Registry(RegistryTicket),
     Session(octarium_ui_sessions::controller::naming::SessionTicket),
 }
 
-impl Ticket {
+impl octarium_ui_surface::window::rename::Receipt for Ticket {
     fn phase(&self) -> Phase {
         match self {
             Self::Registry(ticket) => ticket.phase(),
@@ -70,68 +70,10 @@ fn session_current(capture: &SessionCapture, model: &Model) -> bool {
     capture.current(model.request, model.observed_scope(), &model.sessions)
 }
 
-/// Bounded window-owned state: a transient menu must never own the form's signals.
-#[derive(Clone, Copy)]
-pub(super) struct Fields {
-    value: Signal<String>,
-    composing: Signal<bool>,
-    visible: Signal<bool>,
-    phase: Signal<Option<Phase>>,
-    ticket: Signal<Option<Ticket>>,
-}
-impl Fields {
-    pub(super) fn new() -> Self {
-        Self {
-            value: signal(String::new()),
-            composing: signal(false),
-            visible: signal(false),
-            phase: signal(None),
-            ticket: signal_with(None, SignalEquals::Never),
-        }
-    }
-    fn open(self, capture: Target, value: String, trigger: ElementRef) -> Naming {
-        self.value.set(value);
-        self.composing.set(false);
-        self.visible.set(true);
-        self.phase.set(None);
-        self.ticket.set(None);
-        Naming {
-            capture,
-            value: self.value,
-            composing: self.composing,
-            visible: self.visible,
-            phase: self.phase,
-            ticket: self.ticket,
-            trigger,
-            token: Rc::new(()),
-        }
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct Naming {
-    pub(crate) token: Rc<()>,
-    pub(crate) capture: Target,
-    pub(crate) value: Signal<String>,
-    pub(crate) composing: Signal<bool>,
-    pub(crate) visible: Signal<bool>,
-    pub(crate) phase: Signal<Option<Phase>>,
-    ticket: Signal<Option<Ticket>>,
-    trigger: ElementRef,
-}
+pub(super) type Fields = octarium_ui_surface::window::rename::Fields<Ticket>;
+pub(crate) type Naming = octarium_ui_surface::window::rename::Form<Target, Ticket>;
 
 impl ViewState {
-    pub(crate) fn close_confirmation_open(&self) -> bool {
-        self.window_close.with(|request| request.is_some())
-            || self.close_decisions.with(|ids| {
-                self.closes
-                    .with(|q| q.unavailable || q.foreground(ids).is_some())
-            })
-            || self
-                .terminal_projection
-                .with(|p| p.values().any(|p| p.actions.confirmation_open.get()))
-    }
-
     pub(crate) fn can_rename_workspace(
         &self,
         request: u64,
@@ -191,87 +133,49 @@ impl ViewState {
         )));
     }
 
-    /// Retaining an original does not authorize a dismissed UI's callbacks.
     pub(crate) fn name_is_current(&self, token: &Rc<()>) -> bool {
-        self.naming.with_untracked(|n| {
-            n.as_ref()
-                .is_some_and(|n| n.visible.get_untracked() && Rc::ptr_eq(&n.token, token))
-        })
+        self.naming
+            .with_untracked(|naming| naming.as_ref().is_some_and(|form| form.is_current(token)))
     }
 
     pub(crate) fn confirm_name(&self) {
         let Some(naming) = self.naming.get_untracked() else {
             return;
         };
-        if !naming.visible.get_untracked()
-            || naming.composing.get_untracked()
-            || self.navigation_blocked()
-            || matches!(
-                naming.phase.get_untracked(),
-                Some(Phase::Pending | Phase::Unknown(_) | Phase::Completed)
-            )
-        {
-            return;
-        }
-        let name = naming.value.get_untracked().trim().to_owned();
-        if let Err(error) = self
-            .model
-            .with_untracked(|model| naming.capture.validate(model, &name))
-        {
-            naming.phase.set(Some(Phase::Failed(error.to_string())));
-            return;
-        }
-        // Revalidate the capture, not current selection; worker repeats the fence.
-        let current = self
-            .model
-            .with_untracked(|model| naming.capture.current(model));
-        if !current {
-            naming.phase.set(Some(Phase::Failed(
-                "The captured target changed; cancel and reopen Rename".into(),
-            )));
-            return;
-        }
-        let Some(connection) = &self.connection else {
-            return;
-        };
-        let result = match naming.capture.clone() {
-            Target::Project(capture) => connection
-                .rename_project(capture, name)
-                .map(Ticket::Registry),
-            Target::Workspace(capture) => connection
-                .rename_workspace(capture, name)
-                .map(Ticket::Registry),
-            Target::Session(capture) => connection
-                .rename_session(capture, name)
-                .map(Ticket::Session),
-        };
-        match result {
-            Ok(ticket) => {
-                naming.ticket.set(Some(ticket));
-                naming.phase.set(Some(Phase::Pending));
-            }
-            Err(error) => naming.phase.set(Some(Phase::Failed(error))),
-        }
+        naming.confirm(
+            || self.navigation_blocked(),
+            |capture, name| {
+                if let Err(error) = self
+                    .model
+                    .with_untracked(|model| capture.validate(model, &name))
+                {
+                    return Some(Err(error.to_string()));
+                }
+                if !self.model.with_untracked(|model| capture.current(model)) {
+                    return Some(Err(
+                        "The captured target changed; cancel and reopen Rename".into()
+                    ));
+                }
+                let connection = self.connection.as_ref()?;
+                let ticket = match capture.clone() {
+                    Target::Project(capture) => connection
+                        .rename_project(capture, name)
+                        .map(Ticket::Registry),
+                    Target::Workspace(capture) => connection
+                        .rename_workspace(capture, name)
+                        .map(Ticket::Registry),
+                    Target::Session(capture) => connection
+                        .rename_session(capture, name)
+                        .map(Ticket::Session),
+                };
+                Some(ticket)
+            },
+        );
     }
 
     pub(crate) fn cancel_name(&self) {
-        let Some(naming) = self.naming.get_untracked() else {
-            return;
-        };
-        if naming.composing.get_untracked() {
-            return;
-        }
-        // Closing an observer is not cancellation of an admitted mutation.
-        if matches!(
-            naming.phase.get_untracked(),
-            Some(Phase::Pending | Phase::Unknown(_))
-        ) {
-            naming.visible.set(false);
-        } else {
-            self.naming.set(None);
-        }
-        if !self.close_confirmation_open() {
-            naming.trigger.focus();
+        if let Some(naming) = self.naming.get_untracked() {
+            naming.dismiss(self.naming, || !self.close_confirmation_open());
         }
     }
 
@@ -287,48 +191,19 @@ impl ViewState {
         let Some(naming) = self.naming.get_untracked() else {
             return false;
         };
-        if self.can_resume_name() && !naming.visible.get_untracked() {
-            // Custody survives dismissal; a dismissed presentation never does.
-            let mut resumed = naming;
-            resumed.token = Rc::new(());
-            batch(|| {
-                self.naming.set(Some(resumed.clone()));
-                resumed.visible.set(true);
-            });
-        }
+        naming.resume(self.naming, self.can_resume_name());
         true
     }
 
     pub(crate) fn check_name(&self) {
-        let Some(naming) = self.naming.get_untracked() else {
-            return;
-        };
-        if let Some(ticket) = naming.ticket.get_untracked()
-            && let Err(error) = ticket.check()
-        {
-            naming.phase.set(Some(Phase::Unknown(error)));
+        if let Some(naming) = self.naming.get_untracked() {
+            naming.check();
         }
     }
 
     pub(super) fn poll_name(&self) {
-        let Some(naming) = self.naming.get_untracked() else {
-            return;
-        };
-        let Some(ticket) = naming.ticket.get_untracked() else {
-            return;
-        };
-        let phase = ticket.phase();
-        if naming.phase.get_untracked().as_ref() != Some(&phase) {
-            naming.phase.set(Some(phase.clone()));
-        }
-        if matches!(phase, Phase::Failed(_)) {
-            naming.ticket.set(None);
-        }
-        if matches!(phase, Phase::Completed) {
-            self.naming.set(None);
-            if naming.visible.get_untracked() && !self.close_confirmation_open() {
-                naming.trigger.focus();
-            }
+        if let Some(naming) = self.naming.get_untracked() {
+            naming.poll(self.naming, || !self.close_confirmation_open());
         }
     }
 }

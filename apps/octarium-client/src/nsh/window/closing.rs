@@ -4,6 +4,21 @@ pub(crate) use kinds::{CloseBehavior, FILE_CLOSE, SESSION_CLOSE, TERMINAL_CLOSE}
 
 use super::kinds as tab_kinds;
 
+impl super::ViewState {
+    pub(crate) fn close_confirmation_open(&self) -> bool {
+        self.window_close.with(|request| request.is_some())
+            || self.close_decisions.with(|ids| {
+                self.closes
+                    .with(|q| q.unavailable || q.foreground(ids).is_some())
+            })
+            || self.terminal_projection.with(|projections| {
+                projections
+                    .values()
+                    .any(|terminal| terminal.actions.confirmation_open.get())
+            })
+    }
+}
+
 use std::rc::Rc;
 
 use octarium_api::{ServiceId, WorkspaceKey};

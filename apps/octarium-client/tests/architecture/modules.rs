@@ -161,6 +161,7 @@ fn extracted_implementation_stays_under_its_owner_module() {
         ("ui/sessions/src/tab", &["activity", "drag"]),
         ("ui/terminal/src/daemon", &["exchange"]),
         ("ui/terminal/src/view/tab", &["activity"]),
+        ("ui/surface/src/window/rename", &["form"]),
         ("crates/client-workspace/src/registry", &["exchange"]),
         ("crates/client-workspace/src/registry/rename", &["naming"]),
         (

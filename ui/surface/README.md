@@ -22,7 +22,7 @@ In-process page contributions from feature crates to the NSH shell.
 
 - A feature provides a `Page`; the shell registers its factory at an explicit `Surface` and owns mounting.
 - The shell passes the close queue an explicit deduplication key; settlement still checks the captured target.
-- Splitters report clamped ratios through callbacks. Rename validation belongs to the feature, and the shell owns the dialog and submission.
+- Splitters report clamped ratios through callbacks. The surface retains the rename form and original receipt. Features supply validation and submission, and the shell supplies focus and mounting.
 - No business state lives here. Panel payload values come from `octarium-domain`.
 - Resources are referenced by key. An unavailable resource keeps its panel and reports a
   reason instead of being removed.

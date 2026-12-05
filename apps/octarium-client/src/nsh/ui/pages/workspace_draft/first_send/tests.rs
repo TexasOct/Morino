@@ -1,6 +1,7 @@
 use nsh_core::element::reactive::{Runtime, create_root};
 
 use super::*;
+use octarium_sync::PoisonExt;
 
 #[test]
 fn settlement_defers_the_reset_until_composition_ends() {

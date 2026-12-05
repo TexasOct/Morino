@@ -1,7 +1,6 @@
 //! Submit the existing composer into a new workspace and its first ordinary session.
 use octarium_api::commands::SessionInitialState;
 use octarium_i18n::message::UiText;
-use octarium_sync::PoisonExt;
 use octarium_ui_theme::{design::FeedbackLevel, occlusion::Occlusion};
 
 use super::*;
@@ -63,37 +62,19 @@ pub(in crate::nsh) use octarium_ui_sessions::draft::initial_title;
 #[cfg(test)]
 mod tests;
 
-type PendingDraft = Option<(FirstPromptReceipt, u64)>;
-
-#[derive(Debug, PartialEq, Eq)]
-enum DraftSettlement {
-    Keep,
-    Reset,
-}
+use octarium_ui_sessions::draft::{DraftSettlement, PendingDraft};
 
 fn settle_draft(
     pending: &mut PendingDraft,
     state: &ViewState,
     draft_revision: u64,
 ) -> Option<DraftSettlement> {
-    let (receipt, submitted_revision) = pending.as_ref()?;
-    let delivered = (*receipt.lock_or_recover())?;
-    // The submitted contents remain on screen until the window hands off.
-    if delivered && state.first_send_owns_navigation(receipt) {
-        return None;
-    }
-    let reset = delivered && draft_revision == *submitted_revision;
-    // A composition can commit a new edit. Don't retire this local wait or
-    // clear anything until the editor has published that edit and unpinned.
-    if reset && state.draft_composing.get_untracked() {
-        return None;
-    }
-    pending.take();
-    Some(if reset {
-        DraftSettlement::Reset
-    } else {
-        DraftSettlement::Keep
-    })
+    octarium_ui_sessions::draft::settle_submission(
+        pending,
+        draft_revision,
+        |receipt| state.first_send_owns_navigation(receipt),
+        || state.draft_composing.get_untracked(),
+    )
 }
 
 pub(super) fn actions(

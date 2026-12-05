@@ -32,7 +32,7 @@ pub(crate) fn encode(
         return Some(WorkspacePanelPayload::Session(key.session.clone()));
     }
     if let Some(file) = item.as_file() {
-        return Some(WorkspacePanelPayload::File(file.clone()));
+        return Some(octarium_ui_files::editor::restore::saved_tab(file));
     }
     if let Some(id) = item.as_browser() {
         let url = state

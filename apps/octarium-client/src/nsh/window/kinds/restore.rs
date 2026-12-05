@@ -42,15 +42,22 @@ pub(super) fn file_host(state: &ViewState, item: &PaneItem, workspace: &Workspac
         return;
     };
     let view = editor.view();
-    let placed = state.placements.with_untracked(|placements| {
-        placements.resources.iter().any(|(resource, leaf)| {
-            &resource.workspace == workspace
-                && *leaf == state.leaf_id()
-                && matches!(&resource.identity, ResourceIdentity::File { file: known, incarnation }
-                    if known == file && view.documents.iter().any(|document| &document.file == file && document.incarnation == *incarnation))
-        })
+    let scope = state.placements.with_untracked(|placements| {
+        let placed = placements.resources.iter().filter_map(|(resource, leaf)| {
+            if &resource.workspace != workspace || *leaf != state.leaf_id() {
+                return None;
+            }
+            match &resource.identity {
+                ResourceIdentity::File {
+                    file: known,
+                    incarnation,
+                } if known == file => Some(*incarnation),
+                _ => None,
+            }
+        });
+        octarium_ui_files::editor::restore::selected_scope(&view, file, placed)
     });
-    if !placed && let Some(scope) = view.scope {
+    if let Some(scope) = scope {
         state.restore_selected_file(scope, file.clone());
     }
 }

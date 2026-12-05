@@ -8,18 +8,16 @@ use crate::nsh::window::{ViewState, pane::item::PaneItem};
 
 /// Open (or retarget) the Git window for `scope`.
 pub(in crate::nsh) fn tile_opener(state: &ViewState) -> octarium_ui_git::view::git::tiled::Open {
-    use octarium_ui_git::view::git::tab::GitTab;
-
-    let state = state.clone();
-    Rc::new(move |scope, target| {
-        if state.connection.is_some()
-            && let Some(tab) = state
-                .model
-                .with_untracked(|m| GitTab::admit(&m.git, scope, target))
-        {
-            state.open_tab(PaneItem::git_tab(tab));
-        }
-    })
+    let placement = state.clone();
+    let connected = state.connection.is_some();
+    octarium_ui_git::view::git::tab::KIND.register_tile_opener(
+        state.model.read_only(),
+        |model| &model.git,
+        move || connected,
+        move |tab| {
+            placement.open_tab(PaneItem::git_tab(tab));
+        },
+    )
 }
 
 /// Whether this tab is a Git window.

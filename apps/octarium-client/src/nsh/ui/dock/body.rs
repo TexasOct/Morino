@@ -41,11 +41,10 @@ fn git(state: ViewState, item: PaneItem, copy: TabCopy, _interactive: Memo<bool>
     // without rebuilding this body: the window identity must stay reactive.
     let selected = Pane::new(&state).selected();
     let model = state.model;
-    let tile = computed(move || {
-        let selected = selected.get()?;
-        let tab = selected.as_git()?;
-        model.with(|model| tab.tile(model.git.scope.as_ref()?))
-    });
+    let tile = tab::KIND.register_tile_projection(
+        move || selected.get()?.as_git().cloned(),
+        move || model.with(|model| model.git.scope.clone()),
+    );
     let submit = state
         .connection
         .as_ref()

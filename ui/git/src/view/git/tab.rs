@@ -1,6 +1,6 @@
 //! The Git dock tab: a Git window is a registered tab kind, not a leaf-owned
 //! overlay. A graph tab belongs to a workspace and uses its current scope.
-use std::any::Any;
+use std::{any::Any, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_api::{WorkspaceKey, git::GitCommitTarget};
@@ -8,7 +8,7 @@ use octarium_domain::workspace::WorkspacePanelPayload;
 use octarium_ui_surface::window::tab::{Tab, TabKind};
 use octarium_ui_theme::style::{self, ColorRole, dimension};
 
-use super::tiled::GitTile;
+use super::tiled::{GitTile, Open};
 use crate::reader::{GitScope, GitView};
 
 pub const KIND: GitKind = GitKind;
@@ -30,7 +30,7 @@ impl From<GitTile> for GitTab {
 }
 
 impl GitTab {
-    pub fn admit(view: &GitView, scope: GitScope, target: Option<GitCommitTarget>) -> Option<Self> {
+    fn admit(view: &GitView, scope: GitScope, target: Option<GitCommitTarget>) -> Option<Self> {
         if view.scope.as_ref() != Some(&scope)
             || target
                 .as_ref()
@@ -76,6 +76,33 @@ impl GitTab {
 }
 
 pub struct GitKind;
+
+impl GitKind {
+    pub fn register_tile_opener<M: 'static>(
+        &self,
+        model: ReadSignal<M>,
+        view: fn(&M) -> &GitView,
+        connected: impl Fn() -> bool + 'static,
+        place: impl Fn(GitTab) + 'static,
+    ) -> Open {
+        Rc::new(move |scope, target| {
+            if connected()
+                && let Some(tab) =
+                    model.with_untracked(|model| GitTab::admit(view(model), scope, target))
+            {
+                place(tab);
+            }
+        })
+    }
+
+    pub fn register_tile_projection(
+        &self,
+        selected: impl Fn() -> Option<GitTab> + 'static,
+        scope: impl Fn() -> Option<GitScope> + 'static,
+    ) -> Memo<Option<GitTile>> {
+        computed(move || selected()?.tile(&scope()?))
+    }
+}
 
 impl TabKind for GitKind {
     fn id(&self) -> &'static str {

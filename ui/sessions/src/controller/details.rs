@@ -15,10 +15,7 @@ use octarium_api::{
     observe::{CloseReason, Status as DetailStatus},
     snapshots::{SessionSnapshot, ViewportSource},
 };
-use octarium_client_ipc::{
-    observe::ViewportVerification,
-    request::{RequestError, Requests},
-};
+use octarium_client_ipc::request::{RequestError, Requests};
 use octarium_client_store::LayoutRecord;
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
@@ -30,7 +27,7 @@ use crate::{
     },
     row::SessionRow,
     tab::saved,
-    transport::detail::SessionDetail,
+    transport::detail::{SessionDetail, ViewportVerification},
     viewport_cache::{self, Excerpt, Preview},
 };
 

@@ -21,7 +21,8 @@ impl RemoteSubscription {
         self.local.queue().pop()
     }
 
-    pub(crate) fn wake_current_thread(&self) {
+    #[cfg(all(test, unix))]
+    pub(in crate::ipc) fn wake_current_thread(&self) {
         self.local.queue().wake_current_thread();
     }
 

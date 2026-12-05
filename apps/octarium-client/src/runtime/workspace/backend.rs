@@ -33,7 +33,7 @@ pub(in crate::runtime) struct BackendOwner {
     target: BackendTarget,
     client_directory: PathBuf,
     control: Option<ClientControl>,
-    members: Option<crate::ipc::remote::members::Members>,
+    members: Option<octarium_client_workspace::members::Members>,
     next_members: Option<std::time::Instant>,
     activity: session::lane::activity::ActivityLanes,
 }
@@ -158,7 +158,7 @@ impl BackendOwner {
             && self.next_members.is_some_and(|next| next <= Instant::now())
         {
             self.next_members = None;
-            self.members = crate::ipc::remote::members::Members::open(lane, service).ok();
+            self.members = lane.register_members(service).ok();
             if self.members.is_none() {
                 self.next_members = Some(Instant::now() + Duration::from_secs(2));
             }

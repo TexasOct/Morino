@@ -5277,8 +5277,10 @@ name = "octarium-client-workspace"
 version = "0.1.0"
 dependencies = [
  "octarium-api",
+ "octarium-client-ipc",
  "octarium-domain",
  "octarium-sync",
+ "octarium-wire",
  "tokio",
 ]
 

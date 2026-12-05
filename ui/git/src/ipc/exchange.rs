@@ -20,7 +20,7 @@ use octarium_wire::{
     ids::{WirePath, WireWorkspaceKey},
 };
 
-use crate::request::{RequestError, Requests};
+use octarium_client_ipc::request::{RequestError, Requests};
 
 pub enum GitError {
     Request(RequestError),
@@ -216,7 +216,7 @@ impl GitCancellation {
     }
 }
 fn dispatch_cancel(client: Arc<Requests>, id: u64) {
-    crate::async_runtime::spawn_blocking(move || {
+    octarium_client_ipc::async_runtime::spawn_blocking(move || {
         let _ = client.send_without_wait(
             OPERATION_GIT_CANCEL,
             serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "job": id}),

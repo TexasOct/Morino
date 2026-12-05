@@ -5,7 +5,6 @@ pub mod bootstrap;
 pub mod client_import;
 pub mod control_lane;
 mod framed_connection;
-pub mod git;
 mod handshake;
 pub mod inbound;
 pub mod local_tls;

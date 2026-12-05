@@ -8,7 +8,7 @@ use std::{
 
 use octarium_api::{
     ServiceId, SessionKey,
-    observe::{Baseline, ResyncReason, Status, StreamId},
+    observe::{Baseline, Interest, ResyncReason, Status, StreamId},
     snapshots::{SessionSnapshot, ViewportSource},
 };
 use octarium_client_ipc::{
@@ -19,8 +19,11 @@ use octarium_client_ipc::{
 };
 use octarium_wire::{
     lifecycle::WireSubscriptionEventBody,
-    observe::{Receiver, WireDelivery},
+    observe::{OPERATION_OBSERVE_SESSION_DETAIL, Receiver, WireDelivery},
 };
+
+mod viewport;
+pub(crate) use viewport::ViewportVerification;
 
 /// A read-only observation, independent of command receipts and sibling sessions.
 /// Dropping it unsubscribes; it does not close the session or its runtime.
@@ -41,7 +44,15 @@ impl SessionDetail {
         timeline_limit: NonZeroU64,
         waker: Option<&Waker>,
     ) -> Result<Self, RequestError> {
-        let open = PreparedOpen::session_detail(&requests, service, key, timeline_limit)?;
+        let open = PreparedOpen::new(
+            &requests,
+            service,
+            Interest::SessionDetail {
+                session: key,
+                timeline_limit,
+            },
+            OPERATION_OBSERVE_SESSION_DETAIL,
+        )?;
         let stream = BoundSubscription::register(requests.clone(), open.subscription(), waker);
         let (receiver, pending) = open.send(None)?;
         if let Some(waker) = waker {
@@ -118,7 +129,9 @@ impl SessionDetail {
 
     fn advance(&mut self) -> Result<bool, RequestError> {
         if let Some(receipt) = &self.pending {
-            match receipt.try_ack(self.stream.requests())? {
+            match receipt.try_ack_with(self.stream.requests(), || {
+                RequestError::Unsupported("detail acknowledged a different subscription".into())
+            })? {
                 None if Instant::now() >= self.baseline_deadline => {
                     return Err(RequestError::Timeout);
                 }

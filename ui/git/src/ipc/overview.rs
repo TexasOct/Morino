@@ -13,7 +13,7 @@ use octarium_api::{
 use octarium_client_ipc::{
     control_lane::ControlLane,
     inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
-    observe::{OpenAck, PreparedOpen, receive_git_overview},
+    observe::{OpenAck, PreparedOpen},
     request::{RequestError, Requests},
     subscription::LocalSubscription,
 };
@@ -34,7 +34,15 @@ impl Overview {
         service: &ServiceId,
         workspace: WorkspaceKey,
     ) -> Result<Self, RequestError> {
-        let open = PreparedOpen::git_overview(&requests, service, workspace)?;
+        let open = PreparedOpen::new(
+            &requests,
+            service,
+            octarium_api::observe::Interest::GitOverview {
+                workspace,
+                scope: octarium_api::observe::GitScope::Workspace,
+            },
+            octarium_wire::observe::OPERATION_OBSERVE_GIT_OVERVIEW,
+        )?;
         let stream = LocalSubscription::register(lane, open.subscription(), None);
         stream.queue().wake_current_thread();
         let (receiver, receipt) = open.send(Some(thread::current()))?;
@@ -87,6 +95,29 @@ impl Overview {
             _ => Ok(None),
         }
     }
+}
+
+use octarium_wire::{
+    lifecycle::{WireSubscriptionEvent, WireSubscriptionEventBody},
+    observe::WireDelivery,
+};
+
+/// Correlate the Git delivery cursor with the revision on the subscribed stream.
+fn receive_git_overview(
+    receiver: &mut Receiver,
+    event: WireSubscriptionEvent,
+) -> Result<(), RequestError> {
+    let WireSubscriptionEventBody::GitOverviewObservation { observation } = event.event else {
+        return Err(RequestError::Closed("unexpected Git overview event".into()));
+    };
+    if !matches!(&observation.delivery, WireDelivery::Baseline { cursor, .. } | WireDelivery::Change { cursor, .. } if cursor.0 == event.revision)
+    {
+        return Err(RequestError::Closed("invalid Git overview cursor".into()));
+    }
+    receiver
+        .receive(*observation)
+        .map_err(|error| RequestError::Operation(error.to_api()))?;
+    Ok(())
 }
 
 impl Drop for Overview {

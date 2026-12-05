@@ -3,45 +3,64 @@ use octarium_api::{
     ServiceId,
     observe::{Baseline, Status, summary::Inventory},
 };
-use octarium_client_ipc::observe::{OpenAck, PreparedOpen};
+use octarium_client_ipc::{
+    inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
+    observe::{OpenAck, PreparedOpen},
+    request::{RequestError, Requests},
+    subscription::BoundSubscription,
+};
 use octarium_wire::{lifecycle::WireSubscriptionEventBody, observe::Receiver};
+use std::{
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
 
-use super::*;
-
-pub(crate) struct Members {
-    stream: RemoteSubscription,
+pub struct Members {
+    stream: BoundSubscription,
     receiver: Receiver,
     pending: Option<OpenAck>,
     baseline_deadline: Option<Instant>,
+    _owner: Arc<dyn Send + Sync>,
 }
 
 impl Members {
-    pub(crate) fn open(
-        client: &Arc<RemoteClient>,
+    pub fn open(
+        requests: Arc<Requests>,
         service: &ServiceId,
-    ) -> Result<Self, RemoteError> {
-        let open = PreparedOpen::members(&client.requests, service)?;
-        let id = open.subscription();
-        let stream = RemoteSubscription {
-            client: client.clone(),
-            local: LocalSubscription::register(&client.control_lane, id, None),
-        };
+        owner: Arc<dyn Send + Sync>,
+    ) -> Result<Self, RequestError> {
+        if requests.server().backend_id != service.backend.as_str()
+            || requests.server().epoch.0 != service.epoch
+        {
+            return Err(RequestError::Closed(
+                "member observation requires the original daemon service".into(),
+            ));
+        }
+        let open = PreparedOpen::new(
+            &requests,
+            service,
+            octarium_api::observe::Interest::MemberSummaries {
+                backend: service.backend.clone(),
+            },
+            octarium_wire::observe::OPERATION_OBSERVE_MEMBERS,
+        )?;
+        let stream = BoundSubscription::register(requests.clone(), open.subscription(), None);
         let (receiver, pending) = open.send(Some(thread::current()))?;
-        stream.wake_current_thread();
+        stream.queue().wake_current_thread();
         Ok(Self {
             stream,
             receiver,
             pending: Some(pending),
             baseline_deadline: None,
+            _owner: owner,
         })
     }
 
-    pub(crate) fn poll(&mut self) -> Result<Option<&Inventory>, ()> {
+    #[allow(clippy::result_unit_err)]
+    pub fn poll(&mut self) -> Result<Option<&Inventory>, ()> {
         if let Some(receipt) = &self.pending {
-            match receipt
-                .try_ack(&self.stream.client.requests)
-                .map_err(|_| ())?
-            {
+            match receipt.try_ack(self.stream.requests()).map_err(|_| ())? {
                 None => return Ok(None),
                 Some(()) => {
                     self.pending = None;
@@ -51,7 +70,7 @@ impl Members {
         }
         let mut changed = false;
         for _ in 0..MAX_SUBSCRIPTION_EVENTS {
-            let Some(frame) = self.stream.try_next() else {
+            let Some(frame) = self.stream.queue().pop() else {
                 break;
             };
             let SubscriptionFrame::Event(event) = frame else {

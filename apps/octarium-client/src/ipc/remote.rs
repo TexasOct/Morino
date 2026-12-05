@@ -3,11 +3,7 @@
 //! Reads run on a dedicated thread so results for concurrent operations arrive
 //! even while another caller is waiting; every request is keyed by its protocol
 //! id and only the matching result releases the waiter.
-use std::{
-    sync::Arc,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, thread, time::Duration};
 
 use octarium_api::{BackendError, ErrorCode, requests::RequestCounter};
 use octarium_client_ipc::LaneHandshakeError;
@@ -24,8 +20,9 @@ use octarium_wire::{
     ids::WireWorkspaceKey,
     lifecycle::{WireSubscribeReply, WireSubscriptionResource, WireUnsubscribed},
 };
+#[cfg(test)]
+use std::time::Instant;
 
-pub(crate) mod members;
 pub(crate) mod session_detail;
 mod subscription;
 pub use octarium_client_ipc::inbound::{
@@ -501,6 +498,17 @@ impl RemoteClient {
 
     pub(crate) fn subscription_lane(&self) -> &ControlLane {
         &self.control_lane
+    }
+
+    pub(crate) fn register_members(
+        self: &Arc<Self>,
+        service: &octarium_api::ServiceId,
+    ) -> Result<octarium_client_workspace::members::Members, RequestError> {
+        octarium_client_workspace::members::Members::open(
+            self.requests.clone(),
+            service,
+            self.clone(),
+        )
     }
 
     #[cfg(all(test, unix))]

@@ -167,7 +167,7 @@ fn background_activity(streaming: bool) {
         OPERATION_COMMAND, WireCommand, WireCommandRequest, WireCommandResult,
     };
 
-    use crate::ipc::remote::members::Members;
+    use octarium_client_workspace::members::Members;
 
     let directory = tempfile::Builder::new()
         .prefix("members-")
@@ -221,8 +221,10 @@ fn background_activity(streaming: bool) {
         .workspace
         .to_api()
         .unwrap();
-    let mut members =
-        Members::open(control.client(), &control.daemon_service_id().unwrap()).unwrap();
+    let mut members = control
+        .client()
+        .register_members(&control.daemon_service_id().unwrap())
+        .unwrap();
     let wait_for_activity = |members: &mut Members, wanted| {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
@@ -354,8 +356,10 @@ fn background_activity(streaming: bool) {
     crate::nsh::assert_background_activity_row(after, &key);
     window.stop();
     drop(members);
-    let mut reopened =
-        Members::open(control.client(), &control.daemon_service_id().unwrap()).unwrap();
+    let mut reopened = control
+        .client()
+        .register_members(&control.daemon_service_id().unwrap())
+        .unwrap();
     wait_for_activity(&mut reopened, wanted);
 }
 

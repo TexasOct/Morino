@@ -339,9 +339,8 @@ impl ClientControl {
                 "project branches belong to a different daemon service",
             )));
         }
-        use octarium_client_ipc::git::{self, GitError};
-        git::project_branches(&self.client.requests, project.as_path()).map_err(|error| match error
-        {
+        use octarium_ui_git::ipc::{GitError, project_branches};
+        project_branches(&self.client.requests, project.as_path()).map_err(|error| match error {
             GitError::Request(error) => error.into(),
             GitError::Operation(error) => RemoteError::Operation(error),
         })

@@ -5,6 +5,8 @@ version.workspace = true
 
 [dependencies]
 octarium-api.workspace  = true
+octarium-client-ipc.workspace = true
 octarium-domain.workspace = true
 octarium-sync.workspace = true
+octarium-wire.workspace = true
 tokio.workspace = true

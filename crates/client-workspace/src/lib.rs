@@ -8,6 +8,7 @@ use std::{
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
 
+pub mod members;
 pub mod prewarm;
 pub mod registry;
 pub mod registry_archive;

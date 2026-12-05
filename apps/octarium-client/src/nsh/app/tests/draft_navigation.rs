@@ -113,7 +113,9 @@ fn DraftNavigationFixture() -> impl IntoElement {
             let state = state.clone();
             nsh_base::button()
                 .accessibility_label("Start first send fixture")
-                .on_press(move || state.fixture_start_first_send_dock(!reduce_motion()))
+                .on_press(move || {
+                    state.fixture_start_first_send_dock(Default::default(), !reduce_motion())
+                })
         })
         .child({
             let state = state.clone();
@@ -498,6 +500,7 @@ fn FirstSendShellFixture() -> impl IntoElement {
     state.attach_copy(copy);
     super::super::feedback::install(&state);
     let key = fixture_key("first-send-shell");
+    let receipt = crate::runtime::session::FirstPromptReceipt::default();
     let observe = state.clone();
     let create = state.clone();
     let start = state.clone();
@@ -509,13 +512,17 @@ fn FirstSendShellFixture() -> impl IntoElement {
         .child(
             view()
                 .optional_label(Some("Send draft fixture".into()))
-                .on_press(move || start.fixture_start_first_send_dock(!reduce_motion())),
+                .on_press({
+                    let receipt = receipt.clone();
+                    move || start.fixture_start_first_send_dock(receipt.clone(), !reduce_motion())
+                }),
         )
         .child(
             view()
                 .optional_label(Some("Observe destination fixture".into()))
                 .on_press({
                     let key = key.clone();
+                    let receipt = receipt.clone();
                     move || {
                         batch(|| {
                             observe.model.update(|m| {
@@ -526,7 +533,7 @@ fn FirstSendShellFixture() -> impl IntoElement {
                                     epoch: 1,
                                 });
                             });
-                            observe.fixture_first_send_observed();
+                            observe.fixture_first_send_observed(&receipt);
                         })
                     }
                 }),
@@ -544,7 +551,7 @@ fn FirstSendShellFixture() -> impl IntoElement {
         .child(
             view()
                 .optional_label(Some("Complete handoff fixture".into()))
-                .on_press(move || finish.fixture_complete_first_send()),
+                .on_press(move || finish.fixture_complete_first_send(&receipt)),
         )
         .child(super::super::surfaces::mount(
             state,

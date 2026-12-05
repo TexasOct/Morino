@@ -24,7 +24,7 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 - 视图只读 `view_model`/快照并发意图；不直接调用后端，也不自己开连接。
 - 特性 crate 通过 `ui-surface` 注册页面；NSH 不实现业务逻辑。
 - 原生输入、终端与组合框走平台 surface；其余绘制走 NSH。
-- 首发送、面板归属与关闭准备的顺序由 `window/` 拥有，其他页面不复制这套状态。
+- `window/` 负责首发送的动画、面板归属与关闭准备；首发送的导航权与阅读就绪由 `octarium-ui-sessions::first_prompt` 判定。
 - 无头测试不构成原生交互或视觉验收；视觉以 [DESIGN.md](../../../../DESIGN.md) 的人工验收为准。
 - NSH 官方 agent 技能随仓库分发在 `.agents/skills/nsh` 与 `.agents/skills/nsh-design-guides`，版本与工作区锁定的 NSH 同步；没有明确说明时按技能里的 NSH 规则写作，不按 GPUI API 推断 NSH。
 - iOS 只跑客户端：`target_os = "ios"` 下不链接 `octarium-daemon-manager`，托盘、`Accessory`

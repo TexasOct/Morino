@@ -194,7 +194,7 @@ pub(crate) struct ViewState {
     restore_observed_layout: RestoreObservedLayout,
     pub(in crate::nsh) layout_preferences_error: Signal<Option<String>>,
     workspace_creation: Signal<Option<workspace::Creation>>,
-    first_send: Signal<Option<first_send::Handoff>>,
+    first_send: Signal<Option<first_send::FirstSend>>,
     project_registration: Rc<std::cell::RefCell<Option<workspace::ProjectRegistration>>>,
     leaf_owner: Owner,
     leaf_index: usize,

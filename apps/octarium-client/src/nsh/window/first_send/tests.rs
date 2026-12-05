@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use nsh_core::element::reactive::Runtime;
 use octarium_api::ServiceId;
 use octarium_domain::{
@@ -98,6 +100,14 @@ fn assert_first_send_visibility(animate: bool) {
         });
     });
     state.start_first_send(receipt.clone(), animate);
+    let unrelated_receipt = FirstPromptReceipt::default();
+    assert!(!state.first_send_owns_navigation(&unrelated_receipt));
+    state.first_send_creating(&unrelated_receipt, 1);
+    assert!(
+        !state
+            .model
+            .with(|model| state.first_send_waiting_for_session(model))
+    );
     state.first_send_creating(&receipt, 1);
 
     // Publish the new tab, but no detail, in an independent batch.
@@ -115,6 +125,24 @@ fn assert_first_send_visibility(animate: bool) {
         state.model.with(|m| state.first_send_reading(m)),
         Some(key.clone())
     );
+
+    assert_eq!(state.first_send_header_leaf(), Some(state.leaf_id()));
+    state.selected.set(Some(other.clone()));
+    assert_eq!(state.first_send_header_leaf(), None);
+    state.selected.set(Some(key.clone()));
+    state
+        .model
+        .update(|model| model.sessions[0].incarnation = Some(2));
+    assert_eq!(state.first_send_header_leaf(), None);
+    assert!(
+        state
+            .model
+            .with(|model| state.first_send_reading(model))
+            .is_none()
+    );
+    state
+        .model
+        .update(|model| model.sessions[0].incarnation = Some(1));
 
     // Delivery and a user row for another session do not make this tab ready.
     *receipt.lock_or_recover() = Some(true);
@@ -220,6 +248,8 @@ fn choosing_the_destination_workspace_releases_the_handoff_without_following_a_l
 
 #[test]
 fn confirmed_delivery_does_not_hold_the_draft_indefinitely_without_a_listed_session() {
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _clock = clock.enter();
     let runtime = Runtime::default();
     let _entered = runtime.enter();
     let (owner, state) = create_root(ViewState::fixture_unavailable);
@@ -241,9 +271,7 @@ fn confirmed_delivery_does_not_hold_the_draft_indefinitely_without_a_listed_sess
     *receipt.lock_or_recover() = Some(true);
     state.poll_first_send();
     assert!(state.first_send_held());
-    state.first_send.update(|send| {
-        send.as_mut().unwrap().delivered_at = Some(nsh_core::time::now() - READING_GRACE);
-    });
+    clock.advance_to(clock.now() + READING_GRACE);
     state.poll_first_send();
     assert!(!state.first_send_held());
     assert_eq!(state.session_awaiting.get(), None);

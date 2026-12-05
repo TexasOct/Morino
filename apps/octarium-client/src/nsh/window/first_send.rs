@@ -1,14 +1,13 @@
 //! Presentation of one new-workspace send. The worker and close policy keep
 //! custody of the original operation independently of what the window shows.
-use std::{sync::Arc, time::Instant};
+use std::time::Instant;
 
 use octarium_api::WorkspaceKey;
+#[cfg(test)]
 use octarium_sync::PoisonExt;
 #[cfg(test)]
 use octarium_ui_sessions::first_prompt::READING_GRACE;
-use octarium_ui_sessions::first_prompt::{
-    FirstPromptReading, LeafSelection, Observation, Scope, Stage, reading_handoff_finished,
-};
+use octarium_ui_sessions::first_prompt::{Handoff, LeafSelection, Observation, Poll, PollContext};
 
 use super::*;
 use crate::runtime::session::FirstPromptReceipt;
@@ -16,12 +15,10 @@ use crate::runtime::session::FirstPromptReceipt;
 pub(in crate::nsh) const FIRST_SEND_DOCK_TIME: Duration = Duration::from_millis(240);
 
 #[derive(Clone)]
-pub(super) struct Handoff {
-    receipt: FirstPromptReceipt,
-    stage: Stage,
+pub(super) struct FirstSend {
+    prompt: Handoff,
     dock_started_at: Option<Instant>,
     dock_progress: f32,
-    delivered_at: Option<Instant>,
 }
 
 fn leaf_selection(owner: &ViewState) -> LeafSelection {
@@ -43,17 +40,18 @@ fn observation(model: &Model) -> Observation<'_> {
 
 impl ViewState {
     #[cfg(test)]
-    pub(in crate::nsh) fn fixture_start_first_send_dock(&self, animate: bool) {
-        self.start_first_send(FirstPromptReceipt::default(), animate);
+    pub(in crate::nsh) fn fixture_start_first_send_dock(
+        &self,
+        receipt: FirstPromptReceipt,
+        animate: bool,
+    ) {
+        self.start_first_send(receipt, animate);
     }
 
     #[cfg(test)]
-    pub(in crate::nsh) fn fixture_first_send_observed(&self) {
-        let receipt = self
-            .first_send
-            .with_untracked(|send| send.as_ref().unwrap().receipt.clone());
+    pub(in crate::nsh) fn fixture_first_send_observed(&self, receipt: &FirstPromptReceipt) {
         self.page.set(Page::Workspace);
-        self.first_send_creating(&receipt, 1);
+        self.first_send_creating(receipt, 1);
     }
 
     #[cfg(test)]
@@ -63,16 +61,12 @@ impl ViewState {
     }
 
     #[cfg(test)]
-    pub(in crate::nsh) fn fixture_complete_first_send(&self) {
-        let send = self.first_send.get_untracked().unwrap();
-        let Stage::Reading {
-            reading: FirstPromptReading { session, .. },
-            ..
-        } = send.stage
-        else {
-            panic!("the first session must already be admitted");
-        };
-        *send.receipt.lock_or_recover() = Some(true);
+    pub(in crate::nsh) fn fixture_complete_first_send(&self, receipt: &FirstPromptReceipt) {
+        let session = self
+            .model
+            .with_untracked(|model| self.first_send_reading(model))
+            .expect("the first session must already be admitted");
+        *receipt.lock_or_recover() = Some(true);
         self.model.update(|m| {
             m.sessions
                 .iter_mut()
@@ -90,83 +84,67 @@ impl ViewState {
     }
 
     pub(super) fn start_first_send(&self, receipt: FirstPromptReceipt, animate_dock: bool) {
-        self.first_send.set(Some(Handoff {
-            receipt,
-            stage: Stage::Registering,
+        self.first_send.set(Some(FirstSend {
+            prompt: Handoff::new(receipt),
             dock_started_at: animate_dock.then(nsh_core::time::now),
             dock_progress: if animate_dock { 0.0 } else { 1.0 },
-            delivered_at: None,
         }));
     }
 
     pub(in crate::nsh) fn first_send_held(&self) -> bool {
-        self.first_send.with(|send| {
-            send.as_ref()
-                .is_some_and(|send| !matches!(send.stage, Stage::Abandoned))
-        })
+        self.first_send
+            .with(|send| send.as_ref().is_some_and(|send| send.prompt.held()))
     }
 
     /// Cubic ease-out in the retained draft layout; `None` is its idle position.
     pub(in crate::nsh) fn first_send_dock_progress(&self) -> Option<f32> {
         self.first_send.with(|send| {
             send.as_ref()
-                .filter(|send| !matches!(send.stage, Stage::Abandoned))
+                .filter(|send| send.prompt.held())
                 .map(|send| send.dock_progress)
         })
     }
 
     pub(super) fn first_send_pending(&self) -> bool {
-        self.first_send.with_untracked(|send| {
-            send.as_ref()
-                .is_some_and(|send| send.receipt.lock_or_recover().is_none())
-        })
+        self.first_send
+            .with_untracked(|send| send.as_ref().is_some_and(|send| send.prompt.pending()))
     }
 
     pub(in crate::nsh) fn first_send_owns_navigation(&self, receipt: &FirstPromptReceipt) -> bool {
         self.first_send.with_untracked(|send| {
-            send.as_ref().is_some_and(|send| {
-                Arc::ptr_eq(&send.receipt, receipt) && !matches!(send.stage, Stage::Abandoned)
-            })
+            send.as_ref()
+                .is_some_and(|send| send.prompt.owns_navigation(receipt))
         })
     }
 
     pub(super) fn first_send_opening(&self, request: u64, workspace: WorkspaceKey) {
         self.first_send.update(|send| {
-            if let Some(send) = send.as_mut() {
-                send.stage = Stage::Opening { request, workspace };
+            if let Some(send) = send {
+                send.prompt.opening(request, workspace);
             }
         });
     }
 
     pub(super) fn first_send_creating(&self, receipt: &FirstPromptReceipt, submission: u64) {
-        if !self.first_send_owns_navigation(receipt) {
-            return;
-        }
-        let Some(scope) = self.model.with_untracked(|model| {
-            Some(Scope {
-                request: model.request,
-                service: model.service.clone()?,
-                workspace: model.selected.clone()?,
-            })
-        }) else {
+        let Some(mut send) = self.first_send.get_untracked() else {
             return;
         };
-        let source = leaf_selection(self);
-        self.first_send.update(|send| {
-            if let Some(send) = send.as_mut() {
-                send.stage = Stage::Creating {
-                    scope,
-                    source,
-                    submission,
-                };
-            }
-        });
+        if self.model.with_untracked(|model| {
+            send.prompt.creating(
+                receipt,
+                observation(model),
+                leaf_selection(self),
+                submission,
+            )
+        }) {
+            self.first_send.set(Some(send));
+        }
     }
 
     pub(super) fn first_send_can_follow(&self, submission: u64, model: &Model) -> bool {
         self.first_send.with_untracked(|send| {
             send.as_ref().is_none_or(|send| {
-                send.stage.allows_follow(
+                send.prompt.allows_follow(
                     submission,
                     self.leaf_id(),
                     observation(model),
@@ -184,22 +162,9 @@ impl ViewState {
     ) {
         let owner = self.active();
         self.first_send.update(|send| {
-            if let Some(send) = send
-                && let Stage::Creating {
-                    scope,
-                    submission: expected,
-                    ..
-                } = &send.stage
-                && *expected == submission
-            {
-                send.stage = Stage::Reading {
-                    scope: scope.clone(),
-                    leaf: owner.leaf_id(),
-                    reading: FirstPromptReading {
-                        session,
-                        incarnation,
-                    },
-                };
+            if let Some(send) = send {
+                send.prompt
+                    .followed(owner.leaf_id(), submission, session, incarnation);
             }
         });
     }
@@ -208,134 +173,102 @@ impl ViewState {
     pub(super) fn first_send_waiting_for_session(&self, model: &Model) -> bool {
         self.first_send.with_untracked(|send| {
             send.as_ref()
-                .is_some_and(|send| send.stage.waits_for_creation(observation(model)))
+                .is_some_and(|send| send.prompt.waits_for_creation(observation(model)))
         })
     }
 
-    /// Drop only automatic presentation/navigation, not an admitted command.
     pub(in crate::nsh) fn abandon_first_send(&self) {
         let Some(mut send) = self.first_send.get_untracked() else {
             return;
         };
-        if matches!(send.stage, Stage::Abandoned) {
+        if !send.prompt.held() {
             return;
         }
-        if let Stage::Creating {
-            source, submission, ..
-        } = &send.stage
-        {
-            let awaiting = self.for_leaf(source.leaf.0).session_awaiting;
-            if awaiting.get_untracked() == Some(*submission) {
+        if let Some((leaf, submission)) = send.prompt.abandon() {
+            let awaiting = self.for_leaf(leaf.0).session_awaiting;
+            if awaiting.get_untracked() == Some(submission) {
                 awaiting.set(None);
             }
         }
-        send.stage = Stage::Abandoned;
         self.first_send.set(Some(send));
     }
 
-    /// The incoming Inspector may use only the newly observed workspace.
     pub(in crate::nsh) fn first_send_inspector_ready(&self) -> bool {
         self.model.with(|model| {
-            self.first_send
-                .with(|send| match send.as_ref().map(|send| &send.stage) {
-                    Some(Stage::Creating { scope, .. } | Stage::Reading { scope, .. }) => {
-                        scope.matches(observation(model))
-                    }
-                    _ => false,
-                })
+            self.first_send.with(|send| {
+                send.as_ref()
+                    .is_some_and(|send| send.prompt.inspector_ready(observation(model)))
+            })
         })
     }
 
-    /// Reveal the retained header only for the correlated, currently selected leaf.
     pub(in crate::nsh) fn first_send_header_leaf(&self) -> Option<LeafId> {
-        let leaf = self
-            .first_send
-            .with(|send| match send.as_ref().map(|send| &send.stage) {
-                Some(Stage::Reading { leaf, .. }) => Some(*leaf),
-                _ => None,
-            })?;
-        let session = self.model.with(|model| self.first_send_reading(model))?;
-        let active = self.active();
-        (active.leaf_id() == leaf
-            && active.primary_surface.get()
-            && active
-                .selected
-                .with(|selected| selected.as_ref() == Some(&session)))
-        .then_some(leaf)
+        self.first_send.with(|send| {
+            let send = send.as_ref()?;
+            self.model.with(|model| {
+                send.prompt
+                    .header_leaf(observation(model), &model.sessions, || {
+                        let active = self.active();
+                        LeafSelection {
+                            leaf: active.leaf_id(),
+                            primary_surface: active.primary_surface.get(),
+                            selected: active.selected.get(),
+                        }
+                    })
+            })
+        })
     }
 
-    /// This is the only detail that may be requested solely for the handoff.
     pub(in crate::nsh) fn first_send_reading(&self, model: &Model) -> Option<SessionKey> {
-        let send = self.first_send.get()?;
-        let Stage::Reading { scope, reading, .. } = send.stage else {
-            return None;
-        };
-        (scope.matches(observation(model)) && reading.observed(&model.sessions).is_some())
-            .then_some(reading.session)
+        self.first_send.with(|send| {
+            send.as_ref()?
+                .prompt
+                .reading(observation(model), &model.sessions)
+                .cloned()
+        })
     }
 
     pub(super) fn poll_first_send(&self) {
         let Some(mut send) = self.first_send.get_untracked() else {
             return;
         };
-        let outcome = *send.receipt.lock_or_recover();
-        if matches!(send.stage, Stage::Abandoned) {
-            if outcome.is_some() {
-                self.first_send.set(None);
-            }
-            return;
-        }
-        if outcome == Some(false) {
-            if !self.draft_composing.get_untracked() {
-                self.abandon_first_send();
-                self.first_send.set(None);
-            }
-            return;
-        }
-        let valid = self.model.with_untracked(|model| {
-            send.stage.remains_current(
-                observation(model),
-                self.page.get_untracked() == Page::LocalDraft,
-                &leaf_selection(&self.active()),
-                &model.sessions,
+        let mut progress = send.dock_progress;
+        let dock_started_at = send.dock_started_at;
+        let poll = self.model.with_untracked(|model| {
+            send.prompt.poll(
+                PollContext {
+                    observation: observation(model),
+                    on_draft: self.page.get_untracked() == Page::LocalDraft,
+                    active: &leaf_selection(&self.active()),
+                    rows: &model.sessions,
+                    composing: self.draft_composing.get_untracked(),
+                },
+                || {
+                    let now = nsh_core::time::now();
+                    progress = dock_started_at.map_or(1.0, |at| {
+                        let linear = now.saturating_duration_since(at).as_secs_f32()
+                            / FIRST_SEND_DOCK_TIME.as_secs_f32();
+                        1.0 - (1.0 - linear.clamp(0.0, 1.0)).powi(3)
+                    });
+                    (now, progress == 1.0)
+                },
+                |session| model.history.contains_key(session),
             )
         });
-        if !valid {
-            self.abandon_first_send();
-            return;
-        }
-        let now = nsh_core::time::now();
-        let progress = send.dock_started_at.map_or(1.0, |at| {
-            let linear = now.saturating_duration_since(at).as_secs_f32()
-                / FIRST_SEND_DOCK_TIME.as_secs_f32();
-            1.0 - (1.0 - linear.clamp(0.0, 1.0)).powi(3)
-        });
-        let moved = progress != send.dock_progress;
-        send.dock_progress = progress;
-        if outcome != Some(true) || self.draft_composing.get_untracked() {
-            if moved {
-                self.first_send.set(Some(send));
+        match poll {
+            Poll::Unchanged => {}
+            Poll::Animate { delivered_now } => {
+                if delivered_now || progress != send.dock_progress {
+                    send.dock_progress = progress;
+                    self.first_send.set(Some(send));
+                }
             }
-            return;
-        }
-        let ready = if let Stage::Reading { reading, .. } = &send.stage {
-            self.model.with_untracked(|model| {
-                reading.ready(
-                    &model.sessions,
-                    model.history.contains_key(&reading.session),
-                )
-            })
-        } else {
-            false
-        };
-        if reading_handoff_finished(ready, progress == 1.0, send.delivered_at, now) {
-            if !ready {
+            Poll::Abandon => self.abandon_first_send(),
+            Poll::Finish => self.first_send.set(None),
+            Poll::AbandonAndFinish => {
                 self.abandon_first_send();
+                self.first_send.set(None);
             }
-            self.first_send.set(None);
-        } else if send.delivered_at.is_none() || moved {
-            send.delivered_at.get_or_insert(now);
-            self.first_send.set(Some(send));
         }
     }
 }

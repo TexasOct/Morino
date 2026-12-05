@@ -6,6 +6,8 @@ use std::{
 
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_sync::PoisonExt;
+
+pub mod workspace;
 use octarium_ui_message::rows::RowPresentation;
 use octarium_ui_surface::dock::tiling::LeafId;
 

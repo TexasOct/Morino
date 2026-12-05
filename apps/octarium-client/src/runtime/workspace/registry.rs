@@ -10,7 +10,7 @@ pub(crate) use octarium_client_workspace::registry::DraftSettingsReceipt;
 
 pub(crate) type DraftSettingsResult = Arc<Mutex<Option<DraftSettingsReceipt>>>;
 pub(crate) type CreateWorkspaceResult =
-    Arc<Mutex<Option<Result<(WorkspaceKey, octarium_domain::workspace::ProjectId), String>>>>;
+    octarium_ui_sessions::first_prompt::workspace::RegistrationReceipt;
 
 #[cfg(test)]
 #[derive(Default)]

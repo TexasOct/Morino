@@ -193,7 +193,7 @@ pub(crate) struct ViewState {
     layout_checkpoint: LayoutCheckpoint,
     restore_observed_layout: RestoreObservedLayout,
     pub(in crate::nsh) layout_preferences_error: Signal<Option<String>>,
-    workspace_creation: Signal<Option<workspace::Creation>>,
+    workspace_creation: Signal<Option<octarium_ui_sessions::first_prompt::workspace::Creation>>,
     first_send: Signal<Option<first_send::FirstSend>>,
     project_registration: Rc<std::cell::RefCell<Option<workspace::ProjectRegistration>>>,
     leaf_owner: Owner,

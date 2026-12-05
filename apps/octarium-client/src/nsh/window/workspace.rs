@@ -1,7 +1,10 @@
 //! Window workspace selection and reconnect admission.
-use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
+use octarium_api::{ServiceId, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
+use octarium_ui_sessions::first_prompt::workspace::{
+    self as first_workspace, Creation, WorkspaceOpen,
+};
 
 use crate::runtime::session::FirstSession;
 
@@ -35,21 +38,6 @@ impl DraftProjectAdd {
     pub(crate) fn is_busy(&self) -> bool {
         matches!(self, Self::Picking | Self::Pending)
     }
-}
-
-#[derive(Clone)]
-pub(super) enum Creation {
-    Registering {
-        request: u64,
-        service: ServiceId,
-        receipt: crate::runtime::CreateWorkspaceResult,
-        first: FirstSession,
-    },
-    Opening {
-        request: u64,
-        key: WorkspaceKey,
-        first: FirstSession,
-    },
 }
 
 use super::*;
@@ -449,15 +437,11 @@ impl ViewState {
                 };
                 self.workspace_creation.set(None);
                 let result = result.and_then(|(key, project)| {
-                    if self.page.get_untracked() != Page::LocalDraft
-                        || !self.first_send_owns_navigation(&first.receipt)
-                        || self.navigation_blocked()
-                    {
-                        return Err(
-                            "The workspace was created, but the composer is no longer active"
-                                .into(),
-                        );
-                    }
+                    first_workspace::admit_registered_workspace(
+                        self.page.get_untracked() == Page::LocalDraft,
+                        || self.first_send_owns_navigation(&first.receipt),
+                        || self.navigation_blocked(),
+                    )?;
                     let connection = self.connection.as_ref().ok_or("Connection unavailable")?;
                     self.checkpoint_layout();
                     let mut selection = self.workspace_selection.get_untracked();
@@ -492,18 +476,19 @@ impl ViewState {
                         model.status == Status::OpeningWorkspace,
                     )
                 });
-                if !current
-                    || !self.first_send_owns_navigation(&first.receipt)
-                    || (!opening && !observing)
-                {
-                    self.workspace_creation.set(None);
-                    *first.receipt.lock_or_recover() = Some(false);
-                } else if observing {
-                    // The observed workspace owns the first send. Local layout
-                    // hydration and native focus may never complete.
-                    self.workspace_creation.set(None);
-                    if !self.create_session_with(Some(first.clone())) {
+                match first_workspace::after_selection(current, opening, observing, || {
+                    self.first_send_owns_navigation(&first.receipt)
+                }) {
+                    WorkspaceOpen::Abandon => {
+                        self.workspace_creation.set(None);
                         *first.receipt.lock_or_recover() = Some(false);
+                    }
+                    WorkspaceOpen::Wait => {}
+                    WorkspaceOpen::CreateSession => {
+                        self.workspace_creation.set(None);
+                        if !self.create_session_with(Some(first.clone())) {
+                            *first.receipt.lock_or_recover() = Some(false);
+                        }
                     }
                 }
             }

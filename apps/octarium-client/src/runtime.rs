@@ -113,26 +113,13 @@ struct ProvisionedWorkspace {
 /// The latest published model plus the dirty session keys accumulated from
 /// every publication the UI has not taken yet. `take` moves both out at once;
 /// `publish` unions so coalesced frames cannot lose a dirty key.
-#[derive(Clone, PartialEq, Eq)]
-struct PublicationScope {
-    request: u64,
-    service: Option<ServiceId>,
-    workspace: Option<WorkspaceKey>,
-}
-
 #[derive(Default)]
 pub(crate) struct Latest {
     model_wake: Arc<tokio::sync::Notify>,
     // Keep the hint live until the window takes a snapshot. A racing publish
     // can make the window’s nonblocking take miss, so it must wake it again.
     model: Option<Snapshot>,
-    /// Keys dirtied since the last `take`, bounded by the observed scope's
-    /// sessions plus locally touched keys. The UI normally takes every frame;
-    /// a scope replacement clears it so it cannot grow without bound across
-    /// requests, services or workspaces.
-    dirty: HashSet<SessionKey>,
-    reset: bool,
-    scope: Option<PublicationScope>,
+    session_invalidations: octarium_ui_sessions::publication::Invalidations,
 }
 
 impl Latest {
@@ -142,31 +129,21 @@ impl Latest {
         dirty: impl IntoIterator<Item = SessionKey>,
         reset: bool,
     ) {
-        let scope = PublicationScope {
-            request: model.request,
-            service: model.service.clone(),
-            workspace: model.selected.clone(),
-        };
-        // Publish owns scope replacement. A caller can still force a reset,
-        // but it cannot accidentally merge keys from an older request,
-        // service or workspace.
-        let replaced = self
-            .scope
-            .as_ref()
-            .is_some_and(|previous| previous != &scope);
+        self.session_invalidations.record(
+            octarium_ui_sessions::publication::Scope {
+                request: model.request,
+                service: model.service.clone(),
+                workspace: model.selected.clone(),
+            },
+            dirty,
+            reset,
+        );
         self.model = Some(model);
-        if replaced || reset {
-            self.dirty.clear();
-        }
-        self.dirty.extend(dirty);
-        self.reset |= reset || replaced;
-        self.scope = Some(scope);
     }
 
     fn take(&mut self) -> Option<Snapshot> {
         let mut model = self.model.take()?;
-        model.sessions_dirty = self.dirty.drain().collect();
-        model.sessions_reset = std::mem::take(&mut self.reset);
+        (model.sessions_dirty, model.sessions_reset) = self.session_invalidations.drain();
         Some(model)
     }
 }

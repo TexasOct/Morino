@@ -4,8 +4,50 @@ mod tests;
 use std::sync::{Arc, Mutex};
 
 use octarium_sync::PoisonExt;
+use octarium_ui_surface::window::close::{CloseDecision, CloseHandle, CloseJob, CloseProgress};
 
 use super::{Editor, EditorAction};
+
+pub fn register_close(
+    editor: Editor,
+    file: octarium_domain::workspace::WorkspaceFileId,
+    incarnation: u64,
+) -> Result<CloseHandle, String> {
+    let receipt = editor.close_retained(file, incarnation)?;
+    Ok(CloseHandle::new(FileJob { editor, receipt }))
+}
+
+struct FileJob {
+    editor: Editor,
+    receipt: FileClose,
+}
+
+impl CloseJob for FileJob {
+    fn poll(&self) -> CloseProgress {
+        match self.receipt.status() {
+            CloseStatus::Closed => CloseProgress::Closed,
+            CloseStatus::Failed(error) => CloseProgress::Failed {
+                error,
+                unknown: false,
+            },
+            CloseStatus::Cancelled => CloseProgress::Cancelled,
+            CloseStatus::Pending | CloseStatus::DecisionRequired => CloseProgress::Pending,
+        }
+    }
+
+    fn needs_decision(&self) -> bool {
+        self.receipt.status() == CloseStatus::DecisionRequired
+    }
+
+    fn decide(&self, decision: CloseDecision) -> Result<(), String> {
+        let action = match decision {
+            CloseDecision::Save => EditorAction::SaveAndClose,
+            CloseDecision::Discard => EditorAction::DiscardAndClose,
+            CloseDecision::KeepOpen => EditorAction::CancelClose,
+        };
+        self.receipt.decide(&self.editor, action)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CloseStatus {

@@ -2,11 +2,8 @@
 //! stay in `closing`; this file is the only place that knows how a session,
 //! file or terminal is asked to close.
 use octarium_api::WorkspaceKey;
-use octarium_ui_files::editor::{CloseStatus, Editor, EditorAction, FileClose};
 use octarium_ui_sessions::controller::closing::CloseIntent;
-use octarium_ui_surface::window::close::{
-    CloseDecision, CloseHandle, CloseJob, CloseOrder, CloseProgress, ClosePromptItem,
-};
+use octarium_ui_surface::window::close::{CloseHandle, CloseOrder, ClosePromptItem};
 
 use octarium_ui_surface::window::close::CloseKind;
 
@@ -95,8 +92,7 @@ fn file(
     let editor = connection
         .editor(workspace)
         .ok_or("File owner is unavailable")?;
-    let receipt = editor.close_retained(file.to_owned(), *incarnation)?;
-    Ok(Some(CloseHandle::new(FileJob { editor, receipt })))
+    octarium_ui_files::editor::register_close(editor, file.to_owned(), *incarnation).map(Some)
 }
 
 fn terminal(
@@ -112,35 +108,6 @@ fn terminal(
         .retained_terminal(*binding_request)
         .ok_or("Terminal owner is unavailable")?;
     binding.close(id)
-}
-
-struct FileJob {
-    editor: Editor,
-    receipt: FileClose,
-}
-impl CloseJob for FileJob {
-    fn poll(&self) -> CloseProgress {
-        match self.receipt.status() {
-            CloseStatus::Closed => CloseProgress::Closed,
-            CloseStatus::Failed(error) => CloseProgress::Failed {
-                error,
-                unknown: false,
-            },
-            CloseStatus::Cancelled => CloseProgress::Cancelled,
-            CloseStatus::Pending | CloseStatus::DecisionRequired => CloseProgress::Pending,
-        }
-    }
-    fn needs_decision(&self) -> bool {
-        self.receipt.status() == CloseStatus::DecisionRequired
-    }
-    fn decide(&self, decision: CloseDecision) -> Result<(), String> {
-        let action = match decision {
-            CloseDecision::Save => EditorAction::SaveAndClose,
-            CloseDecision::Discard => EditorAction::DiscardAndClose,
-            CloseDecision::KeepOpen => EditorAction::CancelClose,
-        };
-        self.receipt.decide(&self.editor, action)
-    }
 }
 
 fn window_terminals(state: &ViewState) -> octarium_ui_terminal::view::CloseSnapshot {

@@ -31,18 +31,56 @@ pub struct MutationFields {
 }
 
 use crate::{
+    FilesTreePath, TreeProjectionKey, TreeProjectionKind,
     browser::FilesScope,
     mutate::{MutationTarget, TreeMutation},
 };
+use octarium_api::WorkspaceKey;
+use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
 
-pub struct PendingMutation {
+use super::{ResourceError, ResourceTarget};
+
+struct PendingMutation {
     pub token: Rc<()>,
     pub target: MutationTarget,
     pub restore_focus: Rc<dyn Fn()>,
     pub operation: TreeMutation,
 }
 
-type MutationResult = Result<(), octarium_domain::files::FileOperationError>;
+type MutationResult = Result<(), FileOperationError>;
+type StartedMutation = Result<tokio::task::JoinHandle<MutationResult>, FileOperationError>;
+
+pub struct MutationObservation {
+    pub connected: bool,
+    pub request: u64,
+    pub workspace: Option<WorkspaceKey>,
+    pub scope: Option<FilesScope>,
+}
+
+impl MutationObservation {
+    fn contains(&self, scope: &FilesScope) -> bool {
+        self.connected
+            && self.request == scope.request
+            && self.workspace.as_ref() == Some(&scope.workspace)
+            && self.scope.as_ref() == Some(scope)
+    }
+}
+
+pub enum MutationStart {
+    RenameTree(ResourceTarget),
+    RenameTab {
+        scope: FilesScope,
+        file: WorkspaceFileId,
+        guard: Rc<dyn Fn() -> bool>,
+    },
+    Delete(ResourceTarget),
+}
+
+#[derive(Clone, Copy)]
+pub enum MutationConfirmation {
+    Rename,
+    Delete,
+}
 
 #[derive(Clone, Copy)]
 pub struct MutationRegistration {
@@ -51,29 +89,111 @@ pub struct MutationRegistration {
     fields: MutationFields,
 }
 
-pub fn register_mutations(
-    owner: Owner,
-    active: Signal<Option<FileMutation>>,
-    fields: MutationFields,
-) -> MutationRegistration {
+pub fn register_mutations(owner: Owner) -> MutationRegistration {
     MutationRegistration {
         owner,
-        active,
-        fields,
+        active: signal_with(None, SignalEquals::Never),
+        fields: MutationFields::default(),
     }
 }
 
 impl MutationRegistration {
-    pub fn submit(
+    pub fn active(self) -> ReadSignal<Option<FileMutation>> {
+        self.active.read_only()
+    }
+
+    pub fn is_current(self, token: &Rc<()>) -> bool {
+        self.active.with_untracked(|form| {
+            form.as_ref()
+                .is_some_and(|form| Rc::ptr_eq(form.token(), token))
+        })
+    }
+
+    pub fn open(
+        self,
+        action: MutationStart,
+        blocked: impl FnOnce() -> bool,
+        observe: impl FnOnce() -> MutationObservation,
+        dismiss_creation: impl FnOnce(),
+        restore_focus: Rc<dyn Fn()>,
+    ) -> Result<(), octarium_i18n::message::UiText> {
+        let (target, guard, delete) = match action {
+            MutationStart::RenameTree(target) => (target, None, false),
+            MutationStart::RenameTab { scope, file, guard } => {
+                if !guard() {
+                    return Err(ResourceError::Stale.message());
+                }
+                let path = FilesTreePath::Entry(file);
+                let target = ResourceTarget {
+                    scope,
+                    key: TreeProjectionKey::Node(path.clone()),
+                    path,
+                    kind: TreeProjectionKind::File,
+                    is_symlink: false,
+                };
+                (target, Some(guard), false)
+            }
+            MutationStart::Delete(target) => (target, None, true),
+        };
+        if blocked() {
+            return Err(ResourceError::FinishComposing.message());
+        }
+        if self
+            .active
+            .with_untracked(|form| form.as_ref().is_some_and(FileMutation::is_pending))
+            || !observe().contains(&target.scope)
+        {
+            return Err(ResourceError::Stale.message());
+        }
+        let target = target.mutation_target()?;
+        batch(|| {
+            dismiss_creation();
+            let form = if delete {
+                self.fields.open_delete(target, restore_focus)
+            } else {
+                self.fields.open_rename(target, guard, restore_focus)
+            };
+            self.active.set(Some(form));
+        });
+        Ok(())
+    }
+
+    pub fn dismiss(self) {
+        if let Some(form) = self.active.get_untracked()
+            && let Some(restore_focus) = form.dismissal()
+        {
+            self.active.set(None);
+            restore_focus();
+        }
+    }
+
+    pub fn confirm(
+        self,
+        kind: MutationConfirmation,
+        token: &Rc<()>,
+        observe: impl FnOnce() -> MutationObservation,
+        start: impl FnOnce(MutationTarget, TreeMutation) -> StartedMutation,
+    ) {
+        if !self.owner.is_live() {
+            return;
+        }
+        let Some(form) = self.active.get_untracked() else {
+            return;
+        };
+        let current = |scope: &FilesScope| observe().contains(scope);
+        let pending = match kind {
+            MutationConfirmation::Rename => form.confirm_rename(token, self.fields, current),
+            MutationConfirmation::Delete => form.confirm_delete(token, self.fields, current),
+        };
+        if let Some(pending) = pending {
+            self.submit(pending, start);
+        }
+    }
+
+    fn submit(
         self,
         pending: PendingMutation,
-        start: impl FnOnce(
-            MutationTarget,
-            TreeMutation,
-        ) -> Result<
-            tokio::task::JoinHandle<MutationResult>,
-            octarium_domain::files::FileOperationError,
-        >,
+        start: impl FnOnce(MutationTarget, TreeMutation) -> StartedMutation,
     ) {
         let PendingMutation {
             token,
@@ -91,9 +211,7 @@ impl MutationRegistration {
         self.owner.run(|| {
             spawn(async move {
                 let result = completion.await.unwrap_or_else(|error| {
-                    Err(octarium_domain::files::FileOperationError::WriteFailed(
-                        error.to_string(),
-                    ))
+                    Err(FileOperationError::WriteFailed(error.to_string()))
                 });
                 self.finish(token, restore_focus, result);
             });
@@ -111,12 +229,7 @@ impl MutationRegistration {
             &token,
             result.as_ref().err().map(ToString::to_string),
         );
-        if dismiss
-            && self.active.with_untracked(|form| {
-                form.as_ref()
-                    .is_some_and(|form| Rc::ptr_eq(form.token(), &token))
-            })
-        {
+        if dismiss && self.is_current(&token) {
             let _ = self.active.try_set(None);
             restore_focus();
         }
@@ -168,7 +281,7 @@ impl FileMutation {
             }
         }
     }
-    pub fn confirm_rename(
+    fn confirm_rename(
         self,
         original: &Rc<()>,
         fields: MutationFields,
@@ -211,7 +324,7 @@ impl FileMutation {
         })
     }
 
-    pub fn confirm_delete(
+    fn confirm_delete(
         self,
         original: &Rc<()>,
         fields: MutationFields,

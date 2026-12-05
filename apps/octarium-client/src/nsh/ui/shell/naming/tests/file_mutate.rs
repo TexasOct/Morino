@@ -70,9 +70,7 @@ fn MutateFixture() -> impl IntoElement {
                 .accessibility_label("Begin file rename")
                 .on_press(move || {
                     let target = file_target(&rename_state);
-                    rename_state
-                        .begin_file_rename(target, rename_trigger)
-                        .unwrap();
+                    (rename_state.files_mutate_callbacks().rename)(target, rename_trigger).unwrap();
                 }),
         )
         .child(
@@ -81,9 +79,7 @@ fn MutateFixture() -> impl IntoElement {
                 .accessibility_label("Begin file delete")
                 .on_press(move || {
                     let target = file_target(&delete_state);
-                    delete_state
-                        .begin_file_delete(target, delete_trigger)
-                        .unwrap();
+                    (delete_state.files_mutate_callbacks().delete)(target, delete_trigger).unwrap();
                 }),
         )
         .child(octarium_ui_files::view::files::files_panel(
@@ -272,7 +268,7 @@ fn tree_mutation_confirmation_refuses_a_replaced_files_scope() {
             let target = file_target(&state);
             let scope = target.scope.clone();
             if rename {
-                state.begin_file_rename(target, element_ref()).unwrap();
+                (state.files_mutate_callbacks().rename)(target, element_ref()).unwrap();
                 let FileMutation::Rename { value, .. } =
                     state.file_mutation.get_untracked().unwrap()
                 else {
@@ -280,7 +276,7 @@ fn tree_mutation_confirmation_refuses_a_replaced_files_scope() {
                 };
                 value.set("renamed.txt".into());
             } else {
-                state.begin_file_delete(target, element_ref()).unwrap();
+                (state.files_mutate_callbacks().delete)(target, element_ref()).unwrap();
             }
             let token = state.file_mutation.get_untracked().unwrap().token().clone();
             state

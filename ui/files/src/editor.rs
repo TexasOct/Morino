@@ -28,7 +28,7 @@ mod closing;
 mod document;
 mod navigation;
 use closing::TrackedClose;
-pub use closing::{CloseStatus, FileClose};
+pub use closing::{CloseStatus, FileClose, register_close};
 use navigation::{ActivationState, PreparedOpen, TicketState};
 pub use navigation::{
     ActivationTicket, FileNavigation, NavigationOrigin, OpenReceipt, OpenTicket, OpenedFile,

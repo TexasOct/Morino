@@ -12,6 +12,7 @@ use octarium_wire::pty::{WirePtyOutputAttach, WirePtyStatus};
 
 use crate::{PtyOpener, PtySize, RemoteClient, RemotePty};
 
+#[path = "pty_tests/closed.rs"]
 mod closed;
 use std::{
     os::unix::fs::PermissionsExt,

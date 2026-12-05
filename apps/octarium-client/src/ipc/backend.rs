@@ -59,8 +59,10 @@ use super::{
 
 pub use octarium_ui_sessions::history::{HistoryDemand, HistoryLoad, HistoryStatus};
 #[cfg(all(test, unix))]
+#[path = "backend/tests/permission_tests.rs"]
 mod permission_tests;
 #[cfg(test)]
+#[path = "backend/tests/query_tests.rs"]
 mod query_tests;
 pub(super) mod shared_observation;
 

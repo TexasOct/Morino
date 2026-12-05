@@ -276,9 +276,17 @@ impl Worker {
         }
         if !selected_on_secondary {
             self.tasks.cancel_where(|_| true);
-            self.task_outcomes
-                .lock_or_recover()
-                .retain(|outcome| matches!(outcome, TaskOutcome::WorkspacePrewarmed { .. }));
+            {
+                let mut outcomes = self.task_outcomes.lock_or_recover();
+                outcomes
+                    .retain(|outcome| matches!(outcome, TaskOutcome::WorkspacePrewarmed { .. }));
+                self.prewarm.cancel_pending(|key, ticket| {
+                    outcomes.iter().any(|outcome| matches!(outcome,
+                        TaskOutcome::WorkspacePrewarmed { key: completed, ticket: completed_ticket, .. }
+                        if key == completed && ticket == *completed_ticket
+                    ))
+                });
+            }
             self.pending_editor = None;
             self.pending_preferences = None;
             self.warm_readings.clear();

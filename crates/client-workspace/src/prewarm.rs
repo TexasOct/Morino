@@ -102,6 +102,19 @@ impl<O> Prewarm<O> {
         Claim::Miss(selection)
     }
 
+    /// A reconnect aborts the executor tasks. Results already queued still own
+    /// their observation and must pass the usual completion checks.
+    pub fn cancel_pending(&mut self, queued: impl Fn(&WorkspaceKey, u64) -> bool) {
+        self.acquiring.retain(|key, acquisition| {
+            if queued(key, acquisition.ticket) {
+                true
+            } else {
+                self.attempted.remove(key);
+                false
+            }
+        });
+    }
+
     pub fn complete(
         &mut self,
         key: &WorkspaceKey,

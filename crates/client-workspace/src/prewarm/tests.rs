@@ -84,3 +84,26 @@ fn same_key_new_request_cannot_inherit_an_unclaimed_prewarm_completion() {
         Completion::Background
     ));
 }
+
+#[test]
+fn reconnect_reclaims_cancelled_slots_and_preserves_queued_completions() {
+    let (key, daemon) = source(1);
+    let other = WorkspaceKey {
+        workspace: octarium_domain::workspace::WorkspaceId::parse("other").unwrap(),
+        ..key.clone()
+    };
+    let mut prewarm = Prewarm::<()>::default();
+    let cancelled = prewarm.admit(&key, &daemon, None).unwrap();
+    let queued = prewarm.admit(&other, &daemon, None).unwrap();
+    prewarm.cancel_pending(|key, ticket| key == &other && ticket == queued);
+    let replacement = prewarm.admit(&key, &daemon, None).unwrap();
+    assert_ne!(replacement, cancelled);
+    assert!(matches!(
+        prewarm.complete(&key, &daemon, cancelled, opening(&key, 3), Some(&daemon)),
+        Completion::Discard
+    ));
+    assert!(matches!(
+        prewarm.complete(&other, &daemon, queued, opening(&key, 3), Some(&daemon)),
+        Completion::Background
+    ));
+}

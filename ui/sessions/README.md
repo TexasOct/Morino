@@ -13,7 +13,7 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 | `first_prompt.rs` | first-prompt handoff authority, creation follow, and reading readiness |
 | `transport/` | command ordering, the two query queues, permission registration, queue recovery and detail observation on the acquired lane |
 | `history.rs`, `viewport_cache.rs` | publication of saved-history paging status and persistence of reading positions |
-| `tab.rs` | session tab presentation, close checks, and saved layout payload and label |
+| `tab.rs` | session tab presentation, activity facts, close checks, and saved layout payload and label |
 | `transcript/` | retained transcript view: window, scroll, paging, follow |
 | `composer/` | composer protocol between UI thread and controller |
 | `row.rs` | session list rows |

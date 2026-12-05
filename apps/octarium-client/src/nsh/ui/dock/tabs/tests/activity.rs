@@ -5,7 +5,7 @@ use octarium_domain::RuntimeState;
 use octarium_ui_sessions::row::{RowRecord, SessionRow};
 
 use super::*;
-use crate::{nsh::ui::shell::menu::tests::MenuHarness, runtime::snapshot::NativeTab};
+use crate::{nsh::ui::shell::menu::tests::MenuHarness, runtime::snapshot::SessionTabSnapshot};
 
 thread_local! {
     static INDICATORS: RefCell<std::collections::HashMap<String, Indicator>> = RefCell::new(Default::default());
@@ -50,7 +50,7 @@ fn ActivityFixture() -> impl IntoElement {
         for name in ["a", "b"] {
             model.session_tabs.insert(
                 key(name),
-                NativeTab {
+                SessionTabSnapshot {
                     settings_agent: Some("pi".into()),
                     history_loading: false,
                     completion: None,

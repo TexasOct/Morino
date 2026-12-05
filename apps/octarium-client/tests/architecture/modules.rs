@@ -158,8 +158,9 @@ fn extracted_implementation_stays_under_its_owner_module() {
         ("ui/sessions/src/transport", &["exchange"]),
         ("ui/sessions/src/transport/permissions", &["exchange"]),
         ("ui/sessions/src/transport/recovery", &["exchange"]),
-        ("ui/sessions/src/tab", &["drag"]),
+        ("ui/sessions/src/tab", &["activity", "drag"]),
         ("ui/terminal/src/daemon", &["exchange"]),
+        ("ui/terminal/src/view/tab", &["activity"]),
         ("crates/client-workspace/src/registry", &["exchange"]),
         ("crates/client-workspace/src/registry/rename", &["naming"]),
         (

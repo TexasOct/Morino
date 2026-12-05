@@ -7,8 +7,7 @@ use octarium_ui_git::reader::GitView;
 pub(crate) use octarium_ui_git::reader::WorkspaceGitSummary;
 use octarium_ui_sessions::{controller::mailbox::Watermarks, row::SessionRow};
 
-mod tab;
-pub(crate) use tab::{NativeTab, Outcome};
+pub(crate) use octarium_ui_sessions::tab::SessionTabSnapshot;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct WorkspaceRow {
@@ -139,7 +138,8 @@ pub(crate) struct Snapshot {
     >,
     pub(crate) viewport_previews: super::viewport_cache::Previews,
     pub(crate) viewport_handoffs: super::viewport_cache::Handoffs,
-    pub(crate) session_tabs: std::collections::HashMap<octarium_api::SessionKey, NativeTab>,
+    pub(crate) session_tabs:
+        std::collections::HashMap<octarium_api::SessionKey, SessionTabSnapshot>,
     /// The App submission whose CreateSession request is still open.
     pub(crate) creating: Option<u64>,
     /// The latest created session and the submission that asked for it.

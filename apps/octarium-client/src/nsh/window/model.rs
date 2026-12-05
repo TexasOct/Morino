@@ -10,9 +10,9 @@ use octarium_ui_sessions::{
 // Registry row contract for the existing draft and sidebar views.
 pub(in crate::nsh) use crate::runtime::snapshot::{
     ATTACHED_DAEMON_ROW, DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState,
-    Outcome, ProjectRow, ReconnectSnapshot, Snapshot, WorkspaceGitSummary, WorkspaceRow,
+    ProjectRow, ReconnectSnapshot, Snapshot, WorkspaceGitSummary, WorkspaceRow,
 };
-use crate::runtime::snapshot::{NativeTab, Status as ObservedStatus};
+use crate::runtime::snapshot::{SessionTabSnapshot, Status as ObservedStatus};
 use octarium_ui_sessions::history::projection::HistoryView;
 
 /// The connection fact the host pill states. The UI renders it in the current
@@ -70,7 +70,8 @@ pub(crate) struct Model {
     pub(crate) history: std::collections::HashMap<octarium_api::SessionKey, HistoryView>,
     pub(crate) viewport_previews: octarium_ui_sessions::viewport_cache::Previews,
     pub(crate) viewport_handoffs: octarium_ui_sessions::viewport_cache::Handoffs,
-    pub(crate) session_tabs: std::collections::HashMap<octarium_api::SessionKey, NativeTab>,
+    pub(crate) session_tabs:
+        std::collections::HashMap<octarium_api::SessionKey, SessionTabSnapshot>,
     /// The App submission whose CreateSession request is still open.
     pub(crate) creating: Option<u64>,
     /// The latest created session and the submission that asked for it.

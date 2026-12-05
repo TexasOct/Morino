@@ -1,13 +1,22 @@
 //! One observer for the window, not one read receipt per mounted header.
-use octarium_api::WorkspaceKey;
+use octarium_api::{ServiceId, WorkspaceKey, terminal_agents::TerminalAgentRunId};
+use octarium_ui_surface::window::{resource::ResourceKey, tab::activity};
 
 use super::{pane::item::PaneItem, *};
-use crate::runtime::snapshot::NativeTab;
+use crate::runtime::snapshot::SessionTabSnapshot;
 
-mod ledger;
-pub(in crate::nsh) use ledger::Indicator;
-pub(super) use ledger::Ledger;
-use ledger::Observation;
+#[cfg(test)]
+mod tests;
+
+pub(in crate::nsh) use activity::Indicator;
+type TabKey = (WorkspaceKey, ResourceKey);
+pub(super) type Ledger = activity::Ledger<TabKey, Scope>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Scope {
+    Native(ServiceId, Option<u64>),
+    Terminal(TerminalAgentRunId),
+}
 
 impl ViewState {
     pub(in crate::nsh) fn observe_tab_foreground(&self) {
@@ -110,16 +119,15 @@ impl ViewState {
                         {
                             continue;
                         }
-                        let fallback = NativeTab::default();
+                        let fallback = SessionTabSnapshot::default();
                         let facts = model.session_tabs.get(&row.key).unwrap_or(&fallback);
                         observations.push((
                             key,
-                            Observation::native(
-                                service.clone(),
-                                row.incarnation,
-                                &row.state,
-                                facts,
-                            ),
+                            facts
+                                .activity(service.clone(), row.incarnation, &row.state)
+                                .map_scope(|(service, incarnation)| {
+                                    Scope::Native(service, incarnation)
+                                }),
                         ));
                     }
                     // A removed source row has no retained snapshot, so its
@@ -155,7 +163,8 @@ impl ViewState {
                                 agent.workspace.clone(),
                                 PaneItem::terminal(binding).resource_key(),
                             ),
-                            Observation::terminal(&agent),
+                            octarium_ui_terminal::view::tab_activity(&agent)
+                                .map_scope(Scope::Terminal),
                         ));
                     }
                 }

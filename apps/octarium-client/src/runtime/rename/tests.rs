@@ -771,9 +771,9 @@ pub(crate) fn session_model() -> (Snapshot, SessionCapture) {
     )];
     model.session_tabs.insert(
         key.clone(),
-        NativeTab {
+        SessionTabSnapshot {
             settings_agent: Some("pi".into()),
-            ..NativeTab::default()
+            ..SessionTabSnapshot::default()
         },
     );
     let capture = SessionCapture {

@@ -818,7 +818,12 @@ impl Worker {
             self.model.session_tabs = self
                 .snapshots
                 .values()
-                .map(|session| (session.key.clone(), NativeTab::from_snapshot(session)))
+                .map(|session| {
+                    (
+                        session.key.clone(),
+                        SessionTabSnapshot::from_snapshot(session),
+                    )
+                })
                 .collect();
         }
         self.model.service = Some(observation.service.clone());

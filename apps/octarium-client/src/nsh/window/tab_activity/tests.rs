@@ -3,10 +3,14 @@ use std::time::Duration;
 use octarium_api::{
     BackendId, SessionKey,
     snapshots::{SessionSnapshot, SettingsSnapshot},
-    terminal_agents::TerminalAgentKind,
+    terminal_agents::{
+        TerminalAgentKind, TerminalAgentLifecycle as L, TerminalAgentSnapshot,
+        TerminalAgentTurn as T, TerminalAgentWork as W,
+    },
 };
 use octarium_domain::{
-    ConversationPhase, ConversationSnapshot, ConversationState, SessionId, SessionSummary,
+    ConversationPhase, ConversationSnapshot, ConversationState, RuntimeState, SessionId,
+    SessionSummary,
     session::{
         conversation::TimelineItem,
         message::{ContentBlock, MessageRole, NormalizedMessage},
@@ -16,6 +20,13 @@ use octarium_domain::{
 };
 
 use super::*;
+use activity::Outcome;
+
+type Observation = activity::Observation<Scope>;
+
+fn observe_terminal(agent: &TerminalAgentSnapshot) -> Observation {
+    octarium_ui_terminal::view::tab_activity(agent).map_scope(Scope::Terminal)
+}
 
 fn session(name: &str) -> SessionKey {
     SessionKey {
@@ -107,13 +118,13 @@ fn answer(snapshot: &mut SessionSnapshot) {
 
 /// Mirror the producer boundary: classify the full state, then give the tab
 /// only the compact fact. The tab must never reconstruct it from a window.
-fn tab_from_producer(snapshot: &SessionSnapshot) -> NativeTab {
+fn tab_from_producer(snapshot: &SessionSnapshot) -> SessionTabSnapshot {
     let mut state = ConversationState::default();
     state.replace_observation(snapshot.conversation.clone());
     let mut projected = snapshot.windowed(0);
     projected.conversation.work_completion =
         octarium_domain::session::projection::WorkCompletion::observe(&state, &snapshot.runtime);
-    NativeTab::from_snapshot(&projected)
+    SessionTabSnapshot::from_snapshot(&projected)
 }
 
 #[test]
@@ -209,14 +220,14 @@ fn a_waiting_turn_keeps_the_running_light() {
     let mut agent = terminal();
     agent.lifecycle = L::Alive;
     agent.work = W::WaitingForPermission;
-    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    ledger.observe(key.clone(), observe_terminal(&agent), false);
     assert_eq!(
         ledger.indicator(&key).status,
         octarium_ui_theme::style::StatusLight::Running,
         "a turn blocked on the user is still open"
     );
     agent.work = W::Ready;
-    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    ledger.observe(key.clone(), observe_terminal(&agent), false);
     assert_eq!(
         ledger.indicator(&key).status,
         octarium_ui_theme::style::StatusLight::Normal
@@ -245,7 +256,7 @@ fn native_brand_uses_session_agent_not_project_default() {
     for agent in ["pi", "codex-acp", "agy", "future"] {
         snapshot.settings.agent = Some(agent.into());
         assert_eq!(
-            NativeTab::from_snapshot(&snapshot)
+            SessionTabSnapshot::from_snapshot(&snapshot)
                 .settings_agent
                 .as_deref(),
             Some(agent),
@@ -265,7 +276,9 @@ fn native_brand_uses_session_agent_not_project_default() {
 fn native_live_pi_completion_needs_no_message_id_and_survives_history_replay() {
     let mut snapshot = snapshot();
     assert!(
-        NativeTab::from_snapshot(&snapshot).completion.is_none(),
+        SessionTabSnapshot::from_snapshot(&snapshot)
+            .completion
+            .is_none(),
         "idle is not completion"
     );
     answer(&mut snapshot);
@@ -302,44 +315,41 @@ fn abort_and_wait_are_not_success_and_failed_settlement_is_error() {
 #[test]
 fn terminal_wait_unknown_and_interrupt_never_imply_success() {
     let mut agent = terminal();
-    assert!(Observation::terminal(&agent).active);
+    assert!(observe_terminal(&agent).active);
     agent.lifecycle = L::Alive;
     for turn in [T::Unknown, T::InProgress, T::Interrupted] {
         agent.last_turn = turn;
         agent.work = W::WaitingForPermission;
-        let observed = Observation::terminal(&agent);
+        let observed = observe_terminal(&agent);
         assert!(!observed.active);
         assert!(observed.waiting);
         assert_eq!(observed.outcome, None);
     }
     agent.last_turn = T::Ended;
     agent.work = W::Ready;
-    assert_eq!(
-        Observation::terminal(&agent).outcome,
-        Some(Outcome::Success)
-    );
+    assert_eq!(observe_terminal(&agent).outcome, Some(Outcome::Success));
     agent.lifecycle = L::Exited;
     agent.exit_code = Some(1);
-    assert_eq!(Observation::terminal(&agent).outcome, Some(Outcome::Error));
+    assert_eq!(observe_terminal(&agent).outcome, Some(Outcome::Error));
 }
 #[test]
 fn terminal_read_does_not_relight_on_rename_or_revision() {
     let mut ledger = Ledger::default();
     let key = key("a");
     let mut agent = terminal();
-    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    ledger.observe(key.clone(), observe_terminal(&agent), false);
     agent.lifecycle = L::Alive;
     agent.work = W::Ready;
     agent.last_turn = T::Ended;
-    ledger.observe(key.clone(), Observation::terminal(&agent), true);
+    ledger.observe(key.clone(), observe_terminal(&agent), true);
     agent.revision += 1;
     agent.session_name = Some("renamed".into());
-    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    ledger.observe(key.clone(), observe_terminal(&agent), false);
     assert_eq!(ledger.indicator(&key).unread, None);
     agent.work = W::Working;
-    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    ledger.observe(key.clone(), observe_terminal(&agent), false);
     agent.work = W::Ready;
-    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    ledger.observe(key.clone(), observe_terminal(&agent), false);
     assert_eq!(ledger.indicator(&key).unread, Some(Outcome::Success));
 }
 
@@ -347,7 +357,13 @@ fn terminal_read_does_not_relight_on_rename_or_revision() {
 fn tab_activity_preserves_known_timestamp_and_unknown_state() {
     let mut snapshot = snapshot();
     snapshot.summary.last_activity = 0;
-    assert_eq!(NativeTab::from_snapshot(&snapshot).last_activity, None);
+    assert_eq!(
+        SessionTabSnapshot::from_snapshot(&snapshot).last_activity,
+        None
+    );
     snapshot.summary.last_activity = 42;
-    assert_eq!(NativeTab::from_snapshot(&snapshot).last_activity, Some(42));
+    assert_eq!(
+        SessionTabSnapshot::from_snapshot(&snapshot).last_activity,
+        Some(42)
+    );
 }

@@ -40,8 +40,8 @@ pub use page::{TerminalPageCopy, TerminalPageText, localize_terminal_page_text};
 pub use retained::RetainedTerminalHost;
 pub use tab::{
     CloseSnapshot, ControllerSnapshot, KIND, Kind, TabHost, TabProjection, TerminalTab,
-    TerminalTabLabel, agent_product_name, close_summary, observe_terminal_tab_agent,
-    terminal_close_prompt, terminal_tab_label,
+    TerminalTabLabel, activity as tab_activity, agent_product_name, close_summary,
+    observe_terminal_tab_agent, terminal_close_prompt, terminal_tab_label,
 };
 /// Host-owned notification delivery for lifecycle and non-actionable failures.
 #[derive(Clone)]

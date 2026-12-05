@@ -58,7 +58,7 @@ fn session_source_changed(previous: &SessionSnapshot, next: &SessionSnapshot) ->
 /// Rows/native tab facts rebuilt from one immutable session snapshot.
 struct MergedSessions {
     sessions: Vec<SessionRow>,
-    tabs: HashMap<SessionKey, NativeTab>,
+    tabs: HashMap<SessionKey, SessionTabSnapshot>,
     snapshots: HashMap<SessionKey, Arc<SessionSnapshot>>,
     dirty: Vec<SessionKey>,
     #[cfg(test)]
@@ -73,7 +73,7 @@ struct MergedSessions {
 fn merge_sessions(
     previous_snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
     previous_rows: &mut HashMap<SessionKey, SessionRow>,
-    previous_tabs: &mut HashMap<SessionKey, NativeTab>,
+    previous_tabs: &mut HashMap<SessionKey, SessionTabSnapshot>,
     sessions: &[Arc<SessionSnapshot>],
     service: &ServiceId,
     reset: bool,
@@ -92,7 +92,7 @@ fn merge_sessions(
 fn merge_sessions_with(
     previous_snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
     previous_rows: &mut HashMap<SessionKey, SessionRow>,
-    previous_tabs: &mut HashMap<SessionKey, NativeTab>,
+    previous_tabs: &mut HashMap<SessionKey, SessionTabSnapshot>,
     sessions: &[Arc<SessionSnapshot>],
     _service: &ServiceId,
     reset: bool,
@@ -150,7 +150,10 @@ fn merge_sessions_with(
         {
             rows_built += 1;
         }
-        tabs.insert(session.key.clone(), NativeTab::from_snapshot(session));
+        tabs.insert(
+            session.key.clone(),
+            SessionTabSnapshot::from_snapshot(session),
+        );
         #[cfg(test)]
         {
             tabs_built += 1;
@@ -173,7 +176,7 @@ fn merge_sessions_with(
 /// stay in the dirty publication even though no row remains to carry them.
 fn removed_session_keys(
     previous_rows: &HashMap<SessionKey, SessionRow>,
-    previous_tabs: &HashMap<SessionKey, NativeTab>,
+    previous_tabs: &HashMap<SessionKey, SessionTabSnapshot>,
     next_snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
 ) -> Vec<SessionKey> {
     previous_rows
@@ -663,7 +666,10 @@ mod session_projection_tests {
         let mut next = (*previous).clone();
         next.summary.last_activity = 42;
         assert!(session_source_changed(&previous, &next));
-        assert_eq!(NativeTab::from_snapshot(&next).last_activity, Some(42));
+        assert_eq!(
+            SessionTabSnapshot::from_snapshot(&next).last_activity,
+            Some(42)
+        );
         Arc::make_mut(&mut previous).summary.last_activity = 42;
         assert!(!session_source_changed(&previous, &next));
     }

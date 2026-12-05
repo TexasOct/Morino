@@ -4,14 +4,14 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_surface::{dock::tiling::Edge, menu};
+use octarium_ui_surface::{dock::tiling::Edge, menu, window::tab::activity::Outcome};
 use octarium_ui_theme::style::{self, ColorRole, StatusLight, dimension, shape, space};
 
 use crate::nsh::{
     ui::shell::layout::Layout,
     window::{
         ViewState,
-        model::{Model, Outcome},
+        model::Model,
         pane::{item::PaneItem, projection::Pane},
         tab_activity::Indicator,
     },

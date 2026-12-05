@@ -4,7 +4,7 @@ use crate::{
     nsh::window::rename::Target,
     runtime::{
         rename::tests::{Harness, peer},
-        snapshot::NativeTab,
+        snapshot::SessionTabSnapshot,
     },
 };
 
@@ -26,9 +26,9 @@ fn eligible_ui(
                 for row in &model.sessions {
                     model.session_tabs.insert(
                         row.key.clone(),
-                        NativeTab {
+                        SessionTabSnapshot {
                             settings_agent: Some(agent.into()),
-                            ..NativeTab::default()
+                            ..SessionTabSnapshot::default()
                         },
                     );
                 }

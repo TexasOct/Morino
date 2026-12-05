@@ -511,7 +511,9 @@ fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
 fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
     use octarium_ui_theme::brand::agent_mark;
 
-    use crate::{nsh::ui::dock::tabs::session_tab_presentation, runtime::snapshot::NativeTab};
+    use crate::{
+        nsh::ui::dock::tabs::session_tab_presentation, runtime::snapshot::SessionTabSnapshot,
+    };
 
     tests::run(|warm, background, foreground| {
         let dir = tempfile::tempdir().unwrap();
@@ -520,7 +522,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
         warm.model.update(|model| {
             model.session_tabs.insert(
                 background.clone(),
-                NativeTab {
+                SessionTabSnapshot {
                     settings_agent: Some("pi".into()),
                     ..Default::default()
                 },
@@ -560,7 +562,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
             model.sessions.push(partial);
             model.session_tabs.insert(
                 background.clone(),
-                NativeTab {
+                SessionTabSnapshot {
                     settings_agent: None,
                     history_loading: true,
                     ..Default::default()
@@ -577,7 +579,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
             model.sessions[0].title = "New title".into();
             model.session_tabs.insert(
                 background.clone(),
-                NativeTab {
+                SessionTabSnapshot {
                     settings_agent: Some("codex".into()),
                     ..Default::default()
                 },

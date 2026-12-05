@@ -5,6 +5,8 @@
 //! theme token.
 use nsh_core::prelude::AnyElement;
 
+pub mod activity;
+
 /// One tab's presentation, supplied by the crate that owns the resource.
 pub trait Tab {
     fn title(&self) -> String;

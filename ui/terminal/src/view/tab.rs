@@ -392,5 +392,7 @@ fn state_copy(state: TerminalTabState) -> TerminalPageText {
     }
 }
 
+mod activity;
 #[cfg(test)]
 mod tests;
+pub use activity::activity;

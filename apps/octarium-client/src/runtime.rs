@@ -44,7 +44,7 @@ use octarium_ui_sessions::{
     },
     row::SessionRow,
 };
-use snapshot::{NativeTab, Snapshot, Status};
+use snapshot::{SessionTabSnapshot, Snapshot, Status};
 
 use crate::{ClientControl, RemoteWorkspace};
 

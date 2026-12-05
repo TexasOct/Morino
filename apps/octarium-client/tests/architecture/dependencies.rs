@@ -604,6 +604,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "tokio",
                 "octarium-api",
                 "octarium-client-ipc",
+                "octarium-client-store",
                 "octarium-domain",
                 // Terminal owns its localized tab and body presentation.
                 "octarium-i18n",

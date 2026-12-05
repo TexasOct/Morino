@@ -1,5 +1,5 @@
 //! Terminal ownership regression independent of composer/session close flows.
-use octarium_ui_terminal::controller::TerminalState;
+use octarium_ui_terminal::{binding::SavedTerminal, controller::TerminalState};
 
 use crate::nsh::window::tests::*;
 
@@ -117,41 +117,39 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     let managed_id = WorkspaceTerminalId::new();
     let intent = TerminalAgentRestore::new(TerminalAgentKind::Pi)
         .with_locator(Some("saved-native-session".into()));
-    let managed = connection
-        .ensure_managed_terminal(managed_id.clone(), intent.clone())
-        .unwrap();
-    let same = connection
-        .ensure_managed_terminal(managed_id.clone(), intent.clone())
-        .unwrap();
+    let restore_managed =
+        |id, restore| connection.restore_terminal(SavedTerminal::Managed { id, restore });
+    let managed = restore_managed(managed_id.clone(), intent.clone()).unwrap();
+    let same = restore_managed(managed_id.clone(), intent.clone()).unwrap();
     assert_eq!(same.request, managed.request);
     assert_eq!(same.agent_intent, Some(intent));
     assert_eq!(same.controller.generation(), 0);
-    assert!(connection.ensure_terminal(managed_id.clone()).is_err());
     assert!(
         connection
-            .ensure_managed_terminal(
-                managed_id,
-                TerminalAgentRestore::new(TerminalAgentKind::Pi)
-                    .with_locator(Some("wrong-session".into()))
-            )
+            .restore_terminal(SavedTerminal::Shell(managed_id.clone()))
             .is_err()
     );
     assert!(
-        connection
-            .ensure_managed_terminal(
-                original.scope.terminal().clone(),
-                TerminalAgentRestore::new(TerminalAgentKind::Pi)
-            )
-            .is_err()
+        restore_managed(
+            managed_id,
+            TerminalAgentRestore::new(TerminalAgentKind::Pi)
+                .with_locator(Some("wrong-session".into()))
+        )
+        .is_err()
+    );
+    assert!(
+        restore_managed(
+            original.scope.terminal().clone(),
+            TerminalAgentRestore::new(TerminalAgentKind::Pi)
+        )
+        .is_err()
     );
     let other_id = WorkspaceTerminalId::new();
-    let other = connection
-        .ensure_managed_terminal(
-            other_id,
-            TerminalAgentRestore::new(TerminalAgentKind::Pi)
-                .with_locator(Some("other-session".into())),
-        )
-        .unwrap();
+    let other = restore_managed(
+        other_id,
+        TerminalAgentRestore::new(TerminalAgentKind::Pi).with_locator(Some("other-session".into())),
+    )
+    .unwrap();
     assert_ne!(other.request, managed.request);
     assert_ne!(other.agent_intent, managed.agent_intent);
     managed
@@ -182,7 +180,7 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     // Restoring a saved layout re-ensures every terminal identity after the return.
     assert_eq!(
         connection
-            .ensure_terminal(original.scope.terminal().clone())
+            .restore_terminal(SavedTerminal::Shell(original.scope.terminal().clone()))
             .unwrap()
             .request,
         original.request
@@ -190,7 +188,7 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     for binding in &extra {
         assert_eq!(
             connection
-                .ensure_terminal(binding.scope.terminal().clone())
+                .restore_terminal(SavedTerminal::Shell(binding.scope.terminal().clone()))
                 .unwrap()
                 .request,
             binding.request

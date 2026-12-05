@@ -7,7 +7,6 @@ use octarium_ui_sessions::controller::closing::CloseIntent;
 use octarium_ui_surface::window::close::{
     CloseDecision, CloseHandle, CloseJob, CloseOrder, CloseProgress, ClosePromptItem,
 };
-use octarium_ui_terminal::controller::TerminalState;
 
 use octarium_ui_surface::window::close::CloseKind;
 
@@ -16,7 +15,7 @@ use crate::{
         ViewState,
         pane::{item::PaneItem, placement::ResourceIdentity},
     },
-    runtime::{Connection, TerminalBinding},
+    runtime::Connection,
 };
 
 type CloseAdmit =
@@ -112,29 +111,7 @@ fn terminal(
     let binding = connection
         .retained_terminal(*binding_request)
         .ok_or("Terminal owner is unavailable")?;
-    let generation = binding.controller.generation();
-    let state = binding.controller.latest().map(|view| view.state);
-    if state == Some(TerminalState::Closed) {
-        binding
-            .retired
-            .store(true, std::sync::atomic::Ordering::Release);
-        binding.controller.dispose();
-        return Ok(None);
-    }
-    if generation == 0 && state.is_none_or(|state| state == TerminalState::Idle) {
-        // No process was ever admitted. Stop future launch before retiring.
-        binding
-            .retired
-            .store(true, std::sync::atomic::Ordering::Release);
-        binding.controller.dispose();
-        return Ok(None);
-    }
-    binding.controller.close(id, generation)?;
-    Ok(Some(CloseHandle::new(TerminalJob {
-        binding: Box::new(binding),
-        request: id,
-        generation,
-    })))
+    binding.close(id)
 }
 
 struct FileJob {
@@ -163,36 +140,6 @@ impl CloseJob for FileJob {
             CloseDecision::KeepOpen => EditorAction::CancelClose,
         };
         self.receipt.decide(&self.editor, action)
-    }
-}
-
-struct TerminalJob {
-    binding: Box<TerminalBinding>,
-    request: u64,
-    generation: u64,
-}
-impl CloseJob for TerminalJob {
-    fn poll(&self) -> CloseProgress {
-        match self.binding.controller.receipts().close.filter(|receipt| {
-            receipt.request == self.request && receipt.generation == self.generation
-        }) {
-            None => CloseProgress::Pending,
-            Some(receipt) => match receipt.result {
-                Ok(()) => {
-                    self.binding
-                        .retired
-                        .store(true, std::sync::atomic::Ordering::Release);
-                    CloseProgress::Closed
-                }
-                Err(error) => CloseProgress::Failed {
-                    error,
-                    unknown: true,
-                },
-            },
-        }
-    }
-    fn decide(&self, _: CloseDecision) -> Result<(), String> {
-        Err("A terminal close takes no file decision".into())
     }
 }
 

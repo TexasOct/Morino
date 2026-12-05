@@ -25,23 +25,8 @@ impl ContentLayout {
             record: store.read(&Selector::layout(key.clone())),
         }
     }
-    pub(crate) fn first_plain_terminal(
-        &self,
-    ) -> Option<octarium_domain::workspace::WorkspaceTerminalId> {
-        use octarium_client_store::{PaneTree, TabContent};
-        fn pick(tree: &PaneTree) -> Option<octarium_domain::workspace::WorkspaceTerminalId> {
-            match tree {
-                PaneTree::Split { first, second, .. } => pick(first).or_else(|| pick(second)),
-                PaneTree::Pane { tabs, .. } => tabs.iter().find_map(|tab| match &tab.content {
-                    TabContent::Workspace {
-                        target:
-                            octarium_domain::workspace::WorkspaceTabKey::Terminal { terminal_id },
-                    } => Some(terminal_id.clone()),
-                    _ => None,
-                }),
-            }
-        }
-        pick(&self.record.value.layout.panes)
+    pub(crate) fn panes(&self) -> &octarium_client_store::PaneTree {
+        &self.record.value.layout.panes
     }
     pub(crate) fn selected_sessions(&self) -> Vec<octarium_api::SessionKey> {
         self.restored_sessions(true)

@@ -21,6 +21,7 @@ nsh-base = { workspace = true, features = ["term"] }
 nsh-core.workspace = true
 octarium-api.workspace = true
 octarium-client-ipc.workspace = true
+octarium-client-store.workspace = true
 octarium-domain.workspace = true
 octarium-i18n.workspace = true
 octarium-logging.workspace = true

@@ -4,17 +4,25 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
-use octarium_api::{ServiceId, WorkspaceKey, terminal_agents::TerminalAgentRestore};
+use octarium_api::{
+    ServiceId, WorkspaceKey,
+    terminal_agents::{TerminalAgentKind, TerminalAgentRestore},
+};
 use octarium_domain::workspace::WorkspaceTerminalId;
 
 use crate::{
     controller::{TerminalController, TerminalScope, TerminalState},
+    daemon::PtyOpener as DaemonPtyOpener,
     pty::PtyOpener,
 };
+
+mod closing;
+mod saved;
+pub use saved::SavedTerminal;
 
 #[derive(Clone)]
 pub struct Binding<O> {
@@ -28,6 +36,62 @@ pub struct Binding<O> {
     pub agent_intent: Option<TerminalAgentRestore>,
     pub owner: O,
     pub control_service: ServiceId,
+}
+
+impl<O> Binding<O> {
+    pub fn prepare(
+        request: u64,
+        scope: TerminalScope,
+        opener: DaemonPtyOpener,
+        owner: O,
+        control_service: ServiceId,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            request,
+            authority_request: request,
+            retired: Arc::new(AtomicBool::new(false)),
+            controller: TerminalController::start().map_err(|error| error.to_string())?,
+            scope,
+            opener: Arc::new(opener),
+            agent_intent: None,
+            owner,
+            control_service,
+        })
+    }
+
+    pub fn saved(&self) -> SavedTerminal {
+        let id = self.scope.terminal().clone();
+        match self.agent_intent.as_ref() {
+            Some(intent) => {
+                let restore = match self
+                    .controller
+                    .latest()
+                    .and_then(|view| view.resume_selection.clone())
+                {
+                    Some(locator) => intent.clone().with_locator(locator),
+                    None => intent.clone(),
+                };
+                SavedTerminal::Managed { id, restore }
+            }
+            None => SavedTerminal::Shell(id),
+        }
+    }
+
+    pub fn launch(self) -> Result<(), String> {
+        self.controller
+            .launch_once(self.request, self.scope, self.opener)
+    }
+
+    pub fn launch_if_idle(self) -> Result<(), String> {
+        if self
+            .controller
+            .latest()
+            .is_some_and(|view| view.state == TerminalState::Idle)
+        {
+            return self.launch();
+        }
+        Ok(())
+    }
 }
 
 impl<O> PartialEq for Binding<O> {
@@ -109,7 +173,101 @@ impl<O: Clone> Registry<O> {
         bindings
     }
 
-    pub fn retained_identity(
+    pub fn create(
+        &mut self,
+        current: &mut Binding<O>,
+        opener: DaemonPtyOpener,
+        agent: Option<TerminalAgentKind>,
+    ) -> Result<Binding<O>, String> {
+        self.allocate(
+            current,
+            opener,
+            WorkspaceTerminalId::new(),
+            agent.map(|kind| (kind, None)),
+        )
+    }
+
+    pub fn ensure_saved(
+        &mut self,
+        current: &mut Binding<O>,
+        opener: DaemonPtyOpener,
+        saved: SavedTerminal,
+        check_owner: impl Fn(&O) -> Result<(), String>,
+    ) -> Result<Binding<O>, String> {
+        let agent = match &saved {
+            SavedTerminal::Shell(_) => None,
+            SavedTerminal::Managed { restore, .. } => Some((
+                restore
+                    .kind()
+                    .ok_or("Saved terminal agent is unsupported; retained without launching")?,
+                Some(restore.clone()),
+            )),
+        };
+        if let Some(binding) =
+            self.retained_identity(current, saved.id(), |owner| check_owner(owner).is_ok())?
+        {
+            match (saved, binding.saved()) {
+                (SavedTerminal::Shell(_), SavedTerminal::Shell(_)) => {}
+                (SavedTerminal::Shell(_), _) => {
+                    return Err("Saved shell identity belongs to a managed terminal".into());
+                }
+                (
+                    SavedTerminal::Managed { restore, .. },
+                    SavedTerminal::Managed {
+                        restore: retained, ..
+                    },
+                ) if restore == retained => {}
+                _ => {
+                    return Err(
+                        "Saved terminal launch intent does not match its retained owner".into(),
+                    );
+                }
+            }
+            return Ok(binding);
+        }
+        check_owner(&current.owner)?;
+        self.allocate(current, opener, saved.id().clone(), agent)
+    }
+
+    fn allocate(
+        &mut self,
+        current: &mut Binding<O>,
+        opener: DaemonPtyOpener,
+        id: WorkspaceTerminalId,
+        agent: Option<(TerminalAgentKind, Option<TerminalAgentRestore>)>,
+    ) -> Result<Binding<O>, String> {
+        static BINDING: AtomicU64 = AtomicU64::new(1 << 63);
+        let (opener, agent_intent) = match agent {
+            Some((kind, restore)) => {
+                let intent = restore
+                    .clone()
+                    .unwrap_or_else(|| TerminalAgentRestore::new(kind));
+                (opener.managed(kind, restore), Some(intent))
+            }
+            None => (Arc::new(opener) as PtyOpener, None),
+        };
+        let binding = Binding {
+            request: BINDING.fetch_add(1, Ordering::Relaxed),
+            authority_request: current.authority_request,
+            retired: Arc::new(AtomicBool::new(false)),
+            controller: TerminalController::start().map_err(|error| error.to_string())?,
+            scope: TerminalScope::new(
+                current.scope.workspace().clone(),
+                current.scope.root().to_path_buf(),
+                id,
+            ),
+            opener,
+            agent_intent,
+            owner: current.owner.clone(),
+            control_service: current.control_service.clone(),
+        };
+        self.publish(binding.clone());
+        *current = binding.clone();
+        Ok(binding)
+    }
+
+    // A saved identity may never replace an uncertain/failed admitted owner.
+    fn retained_identity(
         &self,
         current: &Binding<O>,
         id: &WorkspaceTerminalId,

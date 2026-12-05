@@ -5781,6 +5781,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "octarium-api",
  "octarium-client-ipc",
+ "octarium-client-store",
  "octarium-domain",
  "octarium-i18n",
  "octarium-logging",

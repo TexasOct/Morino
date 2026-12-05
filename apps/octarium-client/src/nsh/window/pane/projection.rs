@@ -245,7 +245,7 @@ impl Pane {
         if !self.terminal_creation_ready(connection) {
             return;
         }
-        match connection.create_agent_terminal(kind, None) {
+        match connection.create_agent_terminal(kind) {
             Ok(binding) => self.open_new_terminal(binding),
             Err(error) => self.state.model.update(|m| m.error = Some(error)),
         }
@@ -259,31 +259,19 @@ impl Pane {
         self.state.request_terminal_focus(binding.request);
         // Logical opens share one-shot admission with restored tabs. Native
         // mounts remain observation-only.
-        if let Err(error) =
-            binding
-                .controller
-                .launch_once(binding.request, binding.scope, binding.opener)
-        {
+        if let Err(error) = binding.launch() {
             self.state.model.update(|m| m.error = Some(error));
         }
     }
     pub(in crate::nsh::window) fn launch_idle_terminal(&self, request: u64) {
-        use octarium_ui_terminal::{controller::TerminalState, view::TerminalTabState};
+        use octarium_ui_terminal::view::TerminalTabState;
         if let Some(binding) = self
             .state
             .connection
             .as_ref()
             .and_then(|c| c.retained_terminal(request))
         {
-            if binding
-                .controller
-                .latest()
-                .is_some_and(|view| view.state == TerminalState::Idle)
-                && let Err(error) =
-                    binding
-                        .controller
-                        .launch_once(binding.request, binding.scope, binding.opener)
-            {
+            if let Err(error) = binding.launch_if_idle() {
                 self.state.model.update(|m| m.error = Some(error));
             }
         } else if let Some(projection) = self

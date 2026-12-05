@@ -10,6 +10,7 @@ authenticated lane and the acquired workspace grant.
 
 | Module | Owns |
 | --- | --- |
+| `binding/` | logical binding allocation, layout identity codec, launch and close admission |
 | `daemon/` | captured PTY binding, readiness, output credit, input settlement and stream cancellation |
 | `runtime/` | terminal runtime types and the absent runtime used in tests |
 | `pty.rs` | PTY session handle and byte cursor bookkeeping |

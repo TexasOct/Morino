@@ -940,24 +940,19 @@ impl Worker {
         let terminal = if let Some(binding) = reusable {
             binding
         } else {
-            TerminalBinding {
+            TerminalBinding::prepare(
                 request,
-                authority_request: request,
-                retired: Arc::new(AtomicBool::new(false)),
-                controller: octarium_ui_terminal::controller::TerminalController::start()
-                    .map_err(|error| error.to_string())?,
-                scope: octarium_ui_terminal::controller::TerminalScope::new(
+                octarium_ui_terminal::controller::TerminalScope::new(
                     observation.workspace.key().clone(),
                     observation.workspace.workspace_root().to_path_buf(),
                     registry
                         .take_restore_identity(observation.workspace.key())
                         .unwrap_or_default(),
                 ),
-                opener: Arc::new(observation.workspace.pty_opener()),
-                agent_intent: None,
-                owner: observation.workspace.clone(),
-                control_service: expected_daemon,
-            }
+                observation.workspace.pty_opener(),
+                observation.workspace.clone(),
+                expected_daemon,
+            )?
         };
         // No view is necessarily mounted yet. Parking must gate the controller
         // itself, not depend on a native view eventually running its cleanup.

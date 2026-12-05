@@ -126,34 +126,16 @@ pub(super) const TERMINAL: Codec = Codec {
     encode: |state, _, _, item, _, _| {
         let request = item.as_terminal()?;
         let binding = state.connection.as_ref()?.retained_terminal(request)?;
-        let id = binding.scope.terminal().clone();
-        let restore = binding.agent_intent.map(|intent| {
-            match binding
-                .controller
-                .latest()
-                .and_then(|view| view.resume_selection.clone())
-            {
-                Some(locator) => intent.with_locator(locator),
-                None => intent,
-            }
-        });
-        Some(match restore {
-            Some(restore) => WorkspacePanelPayload::ManagedTerminal { id, restore },
-            None => WorkspacePanelPayload::Terminal(id),
-        })
+        Some(binding.saved().encode())
     },
     decode: |state, _, payload, _| {
         let connection = state
             .connection
             .as_ref()
             .ok_or("Terminal workspace unavailable")?;
-        let binding = match payload {
-            WorkspacePanelPayload::Terminal(id) => connection.ensure_terminal(id)?,
-            WorkspacePanelPayload::ManagedTerminal { id, restore } => {
-                connection.ensure_managed_terminal(id, restore)?
-            }
-            _ => return Err(unsupported()),
-        };
+        let saved = octarium_ui_terminal::binding::SavedTerminal::decode(payload)
+            .ok_or_else(unsupported)?;
+        let binding = connection.restore_terminal(saved)?;
         Ok(PaneItem::terminal(binding.request))
     },
 };

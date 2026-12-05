@@ -281,7 +281,9 @@ impl ViewState {
                         if let Some(connection) = &state.connection {
                             for row in &model.workspaces {
                                 if let Some(id) =
-                                    ContentLayout::read(&store, &row.key).first_plain_terminal()
+                                    octarium_ui_terminal::binding::SavedTerminal::first_shell(
+                                        ContentLayout::read(&store, &row.key).panes(),
+                                    )
                                 {
                                     connection.restore_terminal_identity(row.key.clone(), id);
                                 }
@@ -317,7 +319,9 @@ impl ViewState {
             if let Some(saved) = startup_selection {
                 drop(retained);
                 if let Some(connection) = &state.connection
-                    && let Some(id) = ContentLayout::read(&store, &saved).first_plain_terminal()
+                    && let Some(id) = octarium_ui_terminal::binding::SavedTerminal::first_shell(
+                        ContentLayout::read(&store, &saved).panes(),
+                    )
                 {
                     connection.restore_terminal_identity(saved.clone(), id);
                 }

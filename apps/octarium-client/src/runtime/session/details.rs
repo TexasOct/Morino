@@ -2,7 +2,7 @@
 use octarium_sync::PoisonExt;
 #[cfg(test)]
 pub(crate) use octarium_ui_sessions::controller::details::INITIAL_DETAIL_TIMELINE_LIMIT;
-use octarium_ui_sessions::controller::details::{Demand, DetailProjection};
+use octarium_ui_sessions::controller::details::{Demand, DetailProjection, DetailRestore};
 pub(in crate::runtime) use octarium_ui_sessions::controller::details::{
     DemandSlot, Details, WarmReadings,
 };
@@ -135,31 +135,22 @@ impl Worker {
                 .find(|row| &row.key == workspace)
                 .map(|row| row.project_id.clone())
         };
-        for key in hints {
-            if key.workspace != *observation.workspace.key()
-                || !observation.pending_hints.insert(key.clone())
-                || self.snapshots.contains_key(&key)
-            {
-                continue;
-            }
-            // Use the same fenced Open admission as the dock to prepare selected tabs.
-            let admission = Admission {
-                request: self.request.load(Ordering::Acquire),
-                published: self.model.request,
-                backend: Some(&observation.backend),
-                owner: None,
+        if let Some(error) = self.inbox.restore_detail_hints(
+            &mut self.session,
+            hints,
+            &mut observation.pending_hints,
+            DetailRestore {
+                request,
+                current_request: &self.request,
+                published_request: self.model.request,
+                workspace: observation.workspace.key(),
+                service: &observation.service,
+                backend: &observation.backend,
                 snapshots: &self.snapshots,
                 project: &project,
-            };
-            if let Err(error) = self.inbox.restore_session(
-                &mut self.session,
-                &admission,
-                request,
-                &observation.service,
-                key.clone(),
-            ) {
-                self.model.error = Some(error);
-            }
+            },
+        ) {
+            self.model.error = Some(error);
         }
     }
 
@@ -167,14 +158,10 @@ impl Worker {
         let Some(observation) = &mut self.observation else {
             return false;
         };
-        if self.model.request != self.request.load(Ordering::Acquire) {
-            return false;
-        }
-        let now = Instant::now();
-        observation.details.poll(
+        self.inbox.poll_details(
+            &mut observation.details,
             &observation.workspace.session_detail_workspace(),
             self.tasks.waker(),
-            now,
             DetailProjection {
                 current_request: &self.request,
                 published_request: self.model.request,
@@ -191,7 +178,6 @@ impl Worker {
                 warm_readings: &mut self.warm_readings,
                 viewport_cache: &self.viewport_cache,
                 bookmarks: &self.bookmarks,
-                inbox: &mut self.inbox,
             },
         )
     }

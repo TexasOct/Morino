@@ -636,17 +636,12 @@ impl Worker {
                             self.inbox.mark_dirty(snapshot.key.clone());
                         }
                     }
-                    let discovery_changed = self.session.reconcile_discovery(
+                    changed |= self.inbox.reconcile_command_discovery(
+                        &mut self.session,
                         self.model.request,
                         self.model.service.as_ref(),
                         &self.snapshots,
                     );
-                    if !discovery_changed.is_empty() {
-                        changed = true;
-                    }
-                    for key in discovery_changed {
-                        self.inbox.mark_dirty(key);
-                    }
                     changed |= self.poll_details();
                     self.poll_workspace_prewarm();
                     self.poll_git_overview();
@@ -687,10 +682,7 @@ impl Worker {
                     changed = true;
                     self.inbox.mark_all_dirty();
                 }
-                if self.session.poll_discovery() {
-                    changed = true;
-                    self.inbox.mark_all_dirty();
-                }
+                changed |= self.inbox.poll_command_discovery(&mut self.session);
                 changed |= self.inbox.deliver_created(&mut self.session);
                 if self
                     .session

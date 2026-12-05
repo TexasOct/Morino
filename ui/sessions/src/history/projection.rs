@@ -9,7 +9,7 @@ use octarium_sync::PoisonExt;
 use octarium_ui_message::{navigation::NavigationView, transcripts::HistoryJoin};
 
 use crate::{
-    controller::{details::DemandSlot, mailbox::SessionInbox},
+    controller::{SessionController, details::DemandSlot, mailbox::SessionInbox},
     row::SessionRow,
     viewport_cache,
 };
@@ -25,13 +25,12 @@ pub struct HistoryView {
     pub navigation: NavigationView,
 }
 
-pub struct Projection<'a> {
+pub struct HistoryProjection<'a> {
     pub request: u64,
     pub service: &'a ServiceId,
     pub demand: &'a DemandSlot,
     pub pending_hints: &'a HashSet<SessionKey>,
     pub has_snapshot: &'a dyn Fn(&SessionKey) -> bool,
-    pub inbox: &'a mut SessionInbox,
     pub bookmarks: &'a viewport_cache::Cache,
     pub viewport_cache: &'a viewport_cache::Cache,
     pub viewport_handoffs: &'a mut viewport_cache::Previews,
@@ -41,45 +40,61 @@ pub struct Projection<'a> {
     pub dirty: &'a mut Vec<SessionKey>,
 }
 
-impl Projection<'_> {
-    pub fn publish(self) -> bool {
+impl SessionInbox {
+    pub fn project_history(
+        &mut self,
+        owner: &SessionController,
+        invalidated: impl FnOnce() -> bool,
+        projection: HistoryProjection<'_>,
+    ) -> bool {
+        // Keep the previous reading until an authoritative observation replaces it.
+        let observation = owner.workspace_observation();
+        if observation.snapshot.is_none()
+            || observation.closed
+            || observation.released
+            || invalidated()
+        {
+            return false;
+        }
         // Cold restore uses only current rows, never bytes from an unverifiable preview.
         // Commit before publishing the first live frame; don't override a moved
         // preview, an Inspector-only demand, or navigation on an existing reader.
-        let visible = self
+        let visible = projection
             .demand
             .lock_or_recover()
             .as_ref()
-            .filter(|demand| demand.matches(self.request, Some(self.service)))
-            .map(|demand| demand.visible_keys(self.request, Some(self.service)))
-            .unwrap_or_else(|| self.pending_hints.iter().cloned().collect());
+            .filter(|demand| demand.matches(projection.request, Some(projection.service)))
+            .map(|demand| demand.visible_keys(projection.request, Some(projection.service)))
+            .unwrap_or_else(|| projection.pending_hints.iter().cloned().collect());
         for key in visible {
-            let handoff_mounted = self.viewport_handoffs.get(&key).is_some_and(|preview| {
-                preview.mounted.load(Ordering::Acquire)
-                    && self
-                        .inbox
-                        .resolve_viewport_anchor(
-                            &key,
-                            &preview.entry.capture,
-                            &preview.entry.source,
-                        )
-                        .is_some()
-            });
-            if self
+            let handoff_mounted = projection
+                .viewport_handoffs
+                .get(&key)
+                .is_some_and(|preview| {
+                    preview.mounted.load(Ordering::Acquire)
+                        && self
+                            .resolve_viewport_anchor(
+                                &key,
+                                &preview.entry.capture,
+                                &preview.entry.source,
+                            )
+                            .is_some()
+                });
+            if projection
                 .history
                 .get(&key)
                 .is_none_or(|view| view.initial_loading)
-                && !self.inbox.initial_history_loading(&key)
+                && !self.initial_history_loading(&key)
                 && !handoff_mounted
-                && (self.has_snapshot)(&key)
-                && self.inbox.reading_available(&key)
-                && let Some(entry) = self
+                && (projection.has_snapshot)(&key)
+                && self.reading_available(&key)
+                && let Some(entry) = projection
                     .bookmarks
                     .get(&key)
-                    .or_else(|| self.viewport_cache.get(&key))
-                && !self.inbox.resume_current_bookmark(&key, &entry.capture)
-                && let Some((rows, namespace)) = self.inbox.current_reading(&key, self.service)
-                && let Some(row) = self.rows.iter_mut().find(|row| row.key == key)
+                    .or_else(|| projection.viewport_cache.get(&key))
+                && !self.resume_current_bookmark(&key, &entry.capture)
+                && let Some((rows, namespace)) = self.current_reading(&key, projection.service)
+                && let Some(row) = projection.rows.iter_mut().find(|row| row.key == key)
                 && (row.reading_namespace != namespace || !Arc::ptr_eq(&row.transcript, &rows))
             {
                 row.transcript = rows;
@@ -87,54 +102,53 @@ impl Projection<'_> {
             }
         }
         let available =
-            |key: &SessionKey| (self.has_snapshot)(key) && self.inbox.reading_available(key);
-        let previous = self.history.len();
-        let removed: Vec<_> = self
+            |key: &SessionKey| (projection.has_snapshot)(key) && self.reading_available(key);
+        let previous = projection.history.len();
+        let removed: Vec<_> = projection
             .history
             .keys()
             .filter(|key| !available(key))
             .cloned()
             .collect();
-        self.history.retain(|key, _| available(key));
-        let mut changed = previous != self.history.len();
+        projection.history.retain(|key, _| available(key));
+        let mut changed = previous != projection.history.len();
         let dirtied = removed;
-        for row in self.rows.iter_mut() {
+        for row in projection.rows.iter_mut() {
             if !available(&row.key) {
                 continue;
             }
-            if let Some((rows, namespace)) = self.inbox.current_reading(&row.key, self.service)
+            if let Some((rows, namespace)) = self.current_reading(&row.key, projection.service)
                 && (row.reading_namespace != namespace || !Arc::ptr_eq(&row.transcript, &rows))
             {
                 row.transcript = rows;
                 row.reading_namespace = namespace;
                 changed = true;
             }
-            let paging = self.inbox.history_paging(&row.key);
+            let paging = self.history_paging(&row.key);
             let view = HistoryView {
-                initial_loading: self.inbox.initial_history_loading(&row.key),
+                initial_loading: self.initial_history_loading(&row.key),
                 status: HistoryStatus::from_paging(paging, row.incarnation.unwrap_or_default()),
                 join: self
-                    .inbox
                     .history_join(&row.key)
                     .unwrap_or(HistoryJoin::NoBoundary),
                 has_earlier: paging.is_some_and(|paging| paging.has_older),
-                navigation: self.inbox.history_navigation(&row.key).unwrap_or_default(),
+                navigation: self.history_navigation(&row.key).unwrap_or_default(),
             };
-            changed |= self.history.get(&row.key) != Some(&view);
-            self.history.insert(row.key.clone(), view);
+            changed |= projection.history.get(&row.key) != Some(&view);
+            projection.history.insert(row.key.clone(), view);
         }
-        for (key, preview) in self.viewport_handoffs.drain() {
+        for (key, preview) in projection.viewport_handoffs.drain() {
             // A follow-tail capture is a preview, not a request to pause
             // at its first visible row. A legacy capture carries no intent.
             if preview.entry.capture.following == Some(false)
                 && available(&key)
-                && let Some(anchor) = self.inbox.resolve_viewport_anchor(
+                && let Some(anchor) = self.resolve_viewport_anchor(
                     &key,
                     &preview.entry.capture,
                     &preview.entry.source,
                 )
             {
-                self.published_handoffs.insert(
+                projection.published_handoffs.insert(
                     key,
                     viewport_cache::Handoff {
                         since: preview.since,
@@ -144,7 +158,7 @@ impl Projection<'_> {
                 changed = true;
             }
         }
-        self.dirty.extend(dirtied);
+        projection.dirty.extend(dirtied);
         changed
     }
 }

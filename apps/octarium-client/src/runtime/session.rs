@@ -9,7 +9,6 @@ pub(crate) use details::INITIAL_DETAIL_TIMELINE_LIMIT;
 pub(crate) mod history;
 pub(crate) mod lane;
 
-use octarium_sync::PoisonExt;
 pub(crate) use octarium_ui_sessions::controller::creation::{FirstPromptReceipt, FirstSession};
 
 use crate::runtime::*;
@@ -98,7 +97,7 @@ impl Worker {
     }
 
     pub(super) fn commands(&mut self) -> bool {
-        let mut changed = self.pane_commands();
+        let changed = self.pane_commands();
         let workspaces = &self.model.workspaces;
         let project = |workspace: &WorkspaceKey| {
             workspaces
@@ -111,7 +110,7 @@ impl Worker {
             None => (None, None),
         };
         let request = self.request.load(Ordering::Acquire);
-        let outcome = self.inbox.dispatch_with_visible_viewports(
+        let outcome = self.inbox.dispatch_reading(
             &mut self.session,
             Admission {
                 request,
@@ -121,29 +120,12 @@ impl Worker {
                 snapshots: &self.snapshots,
                 project: &project,
             },
-            |key, measured_at| {
-                self.reading_demand
-                    .lock_or_recover()
-                    .as_ref()
-                    .is_some_and(|demand| {
-                        demand.viewport_visible(
-                            request,
-                            self.model.service.as_ref(),
-                            key,
-                            measured_at,
-                        )
-                    })
-            },
+            self.model.service.as_ref(),
+            &self.reading_demand,
+            &mut self.bookmarks,
+            &mut self.viewport_cache,
         );
-        changed |= self.adopt(outcome);
-        let visible = self
-            .reading_demand
-            .lock_or_recover()
-            .as_ref()
-            .map(|demand| demand.visible_keys(request, self.model.service.as_ref()))
-            .unwrap_or_default();
-        self.remember_viewports(visible);
-        changed
+        changed | self.adopt(outcome)
     }
 
     /// Admit at most one explicit creation, and only for the workspace this

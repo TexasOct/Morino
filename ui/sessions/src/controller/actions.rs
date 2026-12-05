@@ -157,7 +157,7 @@ impl SessionHandle {
         });
     }
 
-    pub fn reconcile_discovery(
+    pub(super) fn reconcile_discovery(
         &mut self,
         connection: u64,
         service: Option<&ServiceId>,
@@ -167,7 +167,7 @@ impl SessionHandle {
             .unwrap_or_default()
     }
 
-    pub fn poll_discovery(&mut self) -> bool {
+    pub(super) fn poll_discovery(&mut self) -> bool {
         self.with_actions(|owner| owner.discoveries.tick())
             .unwrap_or(false)
     }

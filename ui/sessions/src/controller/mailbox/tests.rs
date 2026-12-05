@@ -1479,6 +1479,8 @@ fn captures_require_visible_current_detail_even_when_rows_and_counters_repeat() 
     use octarium_domain::session::history::{CanonicalEntryKind, EntryMeta};
     use octarium_ui_message::navigation::ViewportAnchor;
 
+    use crate::controller::details::Demand;
+
     let mut fixture = Fixture::new();
     let key = fixture.rows[0].key.clone();
     let mut snapshot = (*fixture.snapshots[&key]).clone();
@@ -1505,6 +1507,8 @@ fn captures_require_visible_current_detail_even_when_rows_and_counters_repeat() 
     let rows = fixture.rows[0].transcript.clone();
     let row = rows[0].id;
     let namespace = fixture.rows[0].reading_namespace;
+    let visible_since = Instant::now();
+    let measured_at = visible_since + std::time::Duration::from_nanos(1);
     let send = |fixture: &Fixture, request, sequence, rows: &Arc<_>| {
         fixture
             .mailbox
@@ -1521,15 +1525,30 @@ fn captures_require_visible_current_detail_even_when_rows_and_counters_repeat() 
                             following: true,
                         },
                         projection: PublishedProjection::new(rows),
-                        measured_at: Instant::now(),
+                        measured_at,
                     },
                 },
             )
             .unwrap();
     };
     let backend: BackendHandle = fixture.backend.clone();
-    let dispatch = |fixture: &mut Fixture, visible, request| {
-        let outcome = fixture.inbox.dispatch_with_visible_viewports(
+    let root = tempfile::tempdir().unwrap();
+    let mut bookmarks = viewport_cache::Cache::open_bookmarks(root.path().to_path_buf());
+    let mut excerpts = viewport_cache::Cache::memory();
+    let mut dispatch = |fixture: &mut Fixture, visible, request| {
+        let demand = Arc::new(Mutex::new(Some(Demand::replace(
+            None,
+            request,
+            fixture.backend.service.clone(),
+            if visible {
+                HashSet::from([key.clone()])
+            } else {
+                HashSet::new()
+            },
+            Some(key.clone()),
+            visible_since,
+        ))));
+        let outcome = fixture.inbox.dispatch_reading(
             &mut fixture.handle,
             Admission {
                 request,
@@ -1539,16 +1558,29 @@ fn captures_require_visible_current_detail_even_when_rows_and_counters_repeat() 
                 snapshots: &fixture.snapshots,
                 project: &|_| None,
             },
-            |_, _| visible,
+            Some(&fixture.backend.service),
+            &demand,
+            &mut bookmarks,
+            &mut excerpts,
         );
         assert!(!outcome.changed, "measurement does not publish a new model");
+        (bookmarks.get(&key), excerpts.get(&key))
     };
     send(&fixture, 1, 1, &rows);
-    dispatch(&mut fixture, false, 1);
+    let (bookmark, excerpt) = dispatch(&mut fixture, false, 1);
+    assert!(bookmark.is_none());
+    assert!(excerpt.is_none());
     assert!(fixture.inbox.reading_available(&key)); // Inspector may still need detail.
     assert!(fixture.inbox.captured_viewport(&key).is_none());
     send(&fixture, 1, 2, &rows);
-    dispatch(&mut fixture, true, 1);
+    let (bookmark, excerpt) = dispatch(&mut fixture, true, 1);
+    let bookmark = bookmark.unwrap();
+    assert_eq!(bookmark.source, stamp);
+    assert_eq!(bookmark.capture.following, Some(true));
+    assert!(bookmark.capture.rows.is_empty());
+    let excerpt = excerpt.unwrap();
+    assert_eq!(excerpt.source, stamp);
+    assert_eq!(excerpt.capture.intra, 7.0);
     let captured = fixture.inbox.captured_viewport(&key).unwrap();
     assert_eq!(captured.anchor.entry_id.as_ref(), "saved-entry");
     assert_eq!(

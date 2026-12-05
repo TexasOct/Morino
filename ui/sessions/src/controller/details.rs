@@ -11,7 +11,7 @@ use std::{
 };
 
 use octarium_api::{
-    BackendSnapshot, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
+    BackendHandle, BackendSnapshot, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
     observe::{CloseReason, Status as DetailStatus},
     snapshots::{SessionSnapshot, ViewportSource},
 };
@@ -19,10 +19,14 @@ use octarium_client_ipc::{
     observe::ViewportVerification,
     request::{RequestError, Requests},
 };
+use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
 
 use crate::{
-    controller::{SessionHandle, mailbox::SessionInbox},
+    controller::{
+        SessionHandle,
+        mailbox::{Admission, SessionInbox},
+    },
     row::SessionRow,
     transport::detail::SessionDetail,
     viewport_cache::{self, Excerpt, Preview},
@@ -551,6 +555,52 @@ impl Details {
 }
 
 /// Current projection inputs and outputs supplied by the worker on one pass.
+pub struct DetailRestore<'a> {
+    pub request: u64,
+    pub current_request: &'a AtomicU64,
+    pub published_request: u64,
+    pub workspace: &'a WorkspaceKey,
+    pub service: &'a ServiceId,
+    pub backend: &'a BackendHandle,
+    pub snapshots: &'a HashMap<SessionKey, Arc<SessionSnapshot>>,
+    pub project: &'a dyn Fn(&WorkspaceKey) -> Option<ProjectId>,
+}
+
+impl SessionInbox {
+    pub fn restore_detail_hints(
+        &mut self,
+        session: &mut SessionHandle,
+        hints: Vec<SessionKey>,
+        pending: &mut HashSet<SessionKey>,
+        target: DetailRestore<'_>,
+    ) -> Option<String> {
+        let mut error = None;
+        for key in hints {
+            if key.workspace != *target.workspace
+                || !pending.insert(key.clone())
+                || target.snapshots.contains_key(&key)
+            {
+                continue;
+            }
+            // Selected saved tabs use the same fenced Open admission as the dock.
+            let admission = Admission {
+                request: target.current_request.load(Ordering::Acquire),
+                published: target.published_request,
+                backend: Some(target.backend),
+                owner: None,
+                snapshots: target.snapshots,
+                project: target.project,
+            };
+            if let Err(failure) =
+                self.restore_session(session, &admission, target.request, target.service, key)
+            {
+                error = Some(failure);
+            }
+        }
+        error
+    }
+}
+
 pub struct DetailProjection<'a> {
     pub current_request: &'a AtomicU64,
     pub published_request: u64,
@@ -567,17 +617,20 @@ pub struct DetailProjection<'a> {
     pub warm_readings: &'a mut WarmReadings,
     pub viewport_cache: &'a viewport_cache::Cache,
     pub bookmarks: &'a viewport_cache::Cache,
-    pub inbox: &'a mut SessionInbox,
 }
 
-impl Details {
-    pub fn poll(
+impl SessionInbox {
+    pub fn poll_details(
         &mut self,
+        details: &mut Details,
         workspace: &DetailWorkspace<'_>,
         waker: &Waker,
-        now: Instant,
         projection: DetailProjection<'_>,
     ) -> bool {
+        if projection.published_request != projection.current_request.load(Ordering::Acquire) {
+            return false;
+        }
+        let now = Instant::now();
         let DetailProjection {
             current_request,
             published_request,
@@ -594,7 +647,6 @@ impl Details {
             warm_readings,
             viewport_cache,
             bookmarks,
-            inbox,
         } = projection;
         let demand = demand_slot.lock_or_recover().clone().filter(|demand| {
             demand.request == published_request
@@ -632,15 +684,15 @@ impl Details {
         published_handoffs
             .retain(|key, handoff| visible(key) == Some(handoff.since) && wanted(key));
         changed |= old_handoffs != published_handoffs.len();
-        self.0.retain(|key, _| {
+        details.0.retain(|key, _| {
             let keep = wanted(key);
             if !keep {
-                changed |= inbox.update_detail_reading(key.clone(), None);
+                changed |= self.update_detail_reading(key.clone(), None);
             }
             keep
         });
         for key in keys.iter().filter(|key| wanted(key)) {
-            let lane = self.0.entry(key.clone()).or_default();
+            let lane = details.0.entry(key.clone()).or_default();
             let control = &snapshots[key];
             let since = visible(key);
             if lane.shown.as_ref().is_some_and(|shown| {
@@ -681,10 +733,10 @@ impl Details {
                     ) || matches!(&update, Err(RequestError::Operation(error)) if error.code == ErrorCode::Denied)
                     {
                         warm_readings.remove(observation_service, key);
-                        inbox.forget_detail_reading(key);
+                        self.forget_detail_reading(key);
                         changed = true;
                     } else {
-                        changed |= inbox.update_detail_reading(key.clone(), None);
+                        changed |= self.update_detail_reading(key.clone(), None);
                     }
                     // Revocation terminates this stream, not future admission of the key.
                     lane.shown = None;
@@ -720,7 +772,7 @@ impl Details {
                                 now,
                             );
                         }
-                        changed |= inbox.update_detail_with_viewport_source(
+                        changed |= self.update_detail_with_viewport_source(
                             key.clone(),
                             Some(Arc::clone(view)),
                             source,
@@ -729,7 +781,7 @@ impl Details {
                     None if lane.stream_projected => {
                         lane.stream_projected = false;
                         published_handoffs.remove(key);
-                        changed |= inbox.update_detail_reading(key.clone(), None);
+                        changed |= self.update_detail_reading(key.clone(), None);
                     }
                     _ => {}
                 }
@@ -739,7 +791,7 @@ impl Details {
             {
                 lane.warm_projected = None;
                 warm_readings.remove(observation_service, key);
-                changed |= inbox.update_detail_reading(key.clone(), None);
+                changed |= self.update_detail_reading(key.clone(), None);
             }
             if !lane.stream_projected && lane.warm_projected.is_none() {
                 if lane.warm_check.is_none() && !lane.warm_attempted {
@@ -767,7 +819,7 @@ impl Details {
                                     handoffs.push((key.clone(), shown.preview));
                                 }
                                 lane.warm_projected = Some(check.reading.detail.clone());
-                                changed |= inbox.update_detail_with_viewport_source(
+                                changed |= self.update_detail_with_viewport_source(
                                     key.clone(),
                                     Some(check.reading.detail),
                                     Some(check.reading.source),
@@ -783,7 +835,7 @@ impl Details {
                     }
                 }
             }
-            let initial_loading = inbox.initial_history_loading(key);
+            let initial_loading = self.initial_history_loading(key);
             let has_readable_detail =
                 (lane.stream_projected && !initial_loading) || lane.warm_projected.is_some();
             if !has_readable_detail {

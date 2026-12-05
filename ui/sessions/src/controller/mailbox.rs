@@ -39,7 +39,7 @@ use octarium_ui_subagents::view_model::InspectionIntent;
 use super::{
     AgentIntent, CreatedSession, DecisionIntent, DiscoveryIntent, ImportAttachments, QueueIntent,
     RemoveAttachment, SendIntent, SessionController, SessionHandle, SettingsSubmission, StopIntent,
-    history::HistoryPager,
+    details::DemandSlot, history::HistoryPager,
 };
 use crate::{
     composer::{
@@ -47,6 +47,7 @@ use crate::{
         port::{CompositionPin, SessionPort},
     },
     row::SessionRow,
+    viewport_cache,
 };
 
 /// Commands dispatched per frame, and the channel's capacity.
@@ -584,7 +585,7 @@ impl SessionInbox {
     /// Re-admit a selected saved tab under the worker's current workspace
     /// observation. Acquisition and dock reconciliation share one attempt per
     /// service and the same composer-owned Open receipt.
-    pub fn restore_session(
+    pub(super) fn restore_session(
         &mut self,
         session: &mut SessionHandle,
         admission: &Admission<'_>,
@@ -799,9 +800,69 @@ impl SessionInbox {
         self.dispatch_with_visible_viewports(session, admission, |_, _| false)
     }
 
+    /// Process mounted session intents and retain reading positions for this pass's visible readers.
+    pub fn dispatch_reading(
+        &mut self,
+        session: &mut SessionHandle,
+        admission: Admission<'_>,
+        published_service: Option<&ServiceId>,
+        demand_slot: &DemandSlot,
+        bookmarks: &mut viewport_cache::Cache,
+        viewport_cache: &mut viewport_cache::Cache,
+    ) -> Outcome {
+        let request = admission.request;
+        let outcome =
+            self.dispatch_with_visible_viewports(session, admission, |key, measured_at| {
+                demand_slot
+                    .lock_or_recover()
+                    .as_ref()
+                    .is_some_and(|demand| {
+                        demand.viewport_visible(request, published_service, key, measured_at)
+                    })
+            });
+        let visible = demand_slot
+            .lock_or_recover()
+            .as_ref()
+            .map(|demand| demand.visible_keys(request, published_service))
+            .unwrap_or_default();
+        for key in visible {
+            if let Some((marker, source)) = self.reading_marker(&key) {
+                bookmarks.capture(&key, &marker, source);
+            }
+            // A passive sample of the fallback tail must not erase the old bookmark.
+            if let Some((capture, source)) = self.stamped_viewport(&key) {
+                viewport_cache.capture(&key, capture, source);
+            }
+        }
+        outcome
+    }
+
+    pub fn reconcile_command_discovery(
+        &mut self,
+        session: &mut SessionHandle,
+        request: u64,
+        service: Option<&ServiceId>,
+        snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
+    ) -> bool {
+        let dirty = session.reconcile_discovery(request, service, snapshots);
+        let changed = !dirty.is_empty();
+        for key in dirty {
+            self.mark_dirty(key);
+        }
+        changed
+    }
+
+    pub fn poll_command_discovery(&mut self, session: &mut SessionHandle) -> bool {
+        if session.poll_discovery() {
+            self.mark_all_dirty();
+            return true;
+        }
+        false
+    }
+
     /// Inspector detail demand can outlive a visible transcript. It is not
     /// permission to accept a pending measurement after that surface hides.
-    pub fn dispatch_with_visible_viewports(
+    fn dispatch_with_visible_viewports(
         &mut self,
         session: &mut SessionHandle,
         mut admission: Admission<'_>,

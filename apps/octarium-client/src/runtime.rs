@@ -192,6 +192,7 @@ pub(crate) struct Connection {
     panes: SyncSender<PaneIntent>,
     reading_demand: session::details::DemandSlot,
     git_demand: OverviewDemand,
+    pub(crate) git_submit: octarium_ui_git::view::git::Submit,
     #[cfg(test)]
     registry_refreshes: workspace::registry::Refreshes,
     file_creates: files::create::Owner,

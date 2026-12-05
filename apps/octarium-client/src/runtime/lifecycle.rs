@@ -192,6 +192,17 @@ impl Connection {
             .run()
             .await;
         });
+        let git_submit = octarium_ui_git::runtime::register_intents(
+            {
+                let stop = stop.clone();
+                let request = request.clone();
+                move || (!stop.load(Ordering::Acquire)).then(|| request.load(Ordering::Acquire))
+            },
+            {
+                let panes = panes.clone();
+                move |intent| panes.try_send(PaneIntent::Git(Box::new(intent))).is_ok()
+            },
+        );
         Ok(Self {
             prewarm_window_ready,
             worker_notify,
@@ -210,6 +221,7 @@ impl Connection {
             panes,
             reading_demand,
             git_demand,
+            git_submit,
             #[cfg(test)]
             registry_refreshes: Default::default(),
             file_creates,

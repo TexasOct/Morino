@@ -953,13 +953,12 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
         m.git.scope.is_some() && m.git.status().is_some()
     });
     let read = |view: &GitView, action| {
-        connection
-            .git_intent(GitIntent {
-                scope: view.scope.clone().unwrap(),
-                generation: view.generation,
-                action,
-            })
-            .unwrap();
+        (connection.git_submit)(GitIntent {
+            scope: view.scope.clone().unwrap(),
+            generation: view.generation,
+            action,
+        })
+        .unwrap();
         let result = wait_snapshot(&connection, |m| {
             m.git.generation > view.generation && !m.git.loading
         })

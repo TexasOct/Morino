@@ -126,6 +126,10 @@ pub struct GitWorkspaceOpen(pub Rc<dyn Fn(std::path::PathBuf) -> Result<(), Stri
 /// Admits one exact Git intent into the reader; `Err` is shown as refusal.
 pub type Submit = Rc<dyn Fn(GitIntent) -> Result<(), String>>;
 
+pub fn unavailable_submit() -> Submit {
+    Rc::new(|_| Err("Git connection unavailable".into()))
+}
+
 /// Diameter of a commit's rail mark.
 const RAIL_DOT: f32 = 9.0;
 const HISTORY_ROW_HEIGHT: f32 = 50.0;

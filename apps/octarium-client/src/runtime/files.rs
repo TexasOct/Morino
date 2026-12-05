@@ -131,17 +131,6 @@ impl Connection {
         Some(self.editors.try_lock().ok()?.values().cloned().collect())
     }
 
-    pub(crate) fn git_intent(&self, intent: GitIntent) -> Result<(), String> {
-        if self.stop.load(Ordering::Acquire)
-            || self.request.load(Ordering::Acquire) != intent.scope.request
-        {
-            return Err("Git connection changed".into());
-        }
-        self.panes
-            .try_send(PaneIntent::Git(Box::new(intent)))
-            .map_err(|_| "Git command mailbox busy or unavailable".into())
-    }
-
     #[cfg(test)]
     pub(crate) fn files_lease(
         &self,

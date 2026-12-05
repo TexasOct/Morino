@@ -27,7 +27,9 @@ pub(super) fn mount_for(kind: &str) -> Option<Body> {
 
 /// Build the Git window body for `item`, mounting its registered Dock page.
 fn git(state: ViewState, item: PaneItem, copy: TabCopy, _interactive: Memo<bool>) -> AnyElement {
-    use octarium_ui_git::view::git::{GIT_DOCK, GitDockProps, Submit, tiled::TileControls};
+    use octarium_ui_git::view::git::{
+        GIT_DOCK, GitDockProps, tiled::TileControls, unavailable_submit,
+    };
 
     if item.as_git().is_none() {
         return view().into_element();
@@ -44,13 +46,11 @@ fn git(state: ViewState, item: PaneItem, copy: TabCopy, _interactive: Memo<bool>
         let tab = selected.as_git()?;
         model.with(|model| tab.tile(model.git.scope.as_ref()?))
     });
-    let connection = state.connection.clone();
-    let submit: Submit = Rc::new(move |intent| {
-        connection
-            .as_ref()
-            .ok_or_else(|| "Git connection unavailable".to_owned())?
-            .git_intent(intent)
-    });
+    let submit = state
+        .connection
+        .as_ref()
+        .map(|connection| connection.git_submit.clone())
+        .unwrap_or_else(unavailable_submit);
     let toggle = state.clone();
     let navigation = state.clone();
     let workspace_model = state.model;

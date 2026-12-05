@@ -385,15 +385,13 @@ fn register_git(
     layout: Layout,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) {
-    use octarium_ui_git::view::git::{GitDrawerPage, Submit};
+    use octarium_ui_git::view::git::{GitDrawerPage, unavailable_submit};
 
-    let connection = state.connection.clone();
-    let admit: Submit = Rc::new(move |intent| {
-        connection
-            .as_ref()
-            .ok_or_else(|| "Git connection unavailable".to_owned())
-            .and_then(|connection| connection.git_intent(intent))
-    });
+    let admit = state
+        .connection
+        .as_ref()
+        .map(|connection| connection.git_submit.clone())
+        .unwrap_or_else(unavailable_submit);
     let open = crate::nsh::ui::dock::git::workspace_open(&state, layout.navigation_overlay_open);
     pages
         .register(Surface::Drawer, move || {

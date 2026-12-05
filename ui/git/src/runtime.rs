@@ -1,11 +1,30 @@
 //! Foreground runtime policy over the workspace and publication bound by the host.
 use octarium_api::ServiceId;
+use std::rc::Rc;
 
 use crate::{
     local_summary::Sweep,
     overview::Observation,
     reader::{GitAction, GitIntent, GitReader, GitView, OverviewDemand},
+    view::git::Submit,
 };
+
+/// The mounted ingress shares the worker's request epoch. Admission here only
+/// acknowledges mailbox delivery; the receiver validates foreground authority.
+pub fn register_intents(
+    current_request: impl Fn() -> Option<u64> + 'static,
+    enqueue: impl Fn(GitIntent) -> bool + 'static,
+) -> Submit {
+    Rc::new(move |intent| {
+        if current_request() != Some(intent.scope.request) {
+            return Err("Git connection changed".into());
+        }
+        if !enqueue(intent) {
+            return Err("Git command mailbox busy or unavailable".into());
+        }
+        Ok(())
+    })
+}
 
 pub struct Foreground<'a> {
     pub service: &'a ServiceId,

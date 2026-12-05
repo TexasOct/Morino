@@ -989,13 +989,12 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
 
     // The overview did not load any commits; the explicit history action can
     // still fetch them from the already acquired workspace.
-    other
-        .git_intent(GitIntent {
-            scope: model.git.scope.unwrap(),
-            generation: model.git.generation,
-            action: octarium_ui_git::reader::GitAction::Observe,
-        })
-        .unwrap();
+    (other.git_submit)(GitIntent {
+        scope: model.git.scope.unwrap(),
+        generation: model.git.generation,
+        action: octarium_ui_git::reader::GitAction::Observe,
+    })
+    .unwrap();
     let history = wait_model(&other, |m| {
         m.git.error.is_some() || m.git.snapshot.is_some()
     });
@@ -1027,18 +1026,17 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
         ..Default::default()
     };
     let graph_page = |generation, cursor| {
-        other
-            .git_intent(GitIntent {
-                scope: history.git.scope.clone().unwrap(),
-                generation,
-                action: GitAction::Graph(GitGraphQuery {
-                    limit: 1,
-                    filter: filter.clone(),
-                    cursor,
-                    topology: false,
-                }),
-            })
-            .unwrap();
+        (other.git_submit)(GitIntent {
+            scope: history.git.scope.clone().unwrap(),
+            generation,
+            action: GitAction::Graph(GitGraphQuery {
+                limit: 1,
+                filter: filter.clone(),
+                cursor,
+                topology: false,
+            }),
+        })
+        .unwrap();
         let model = wait_model(&other, |m| m.git.generation > generation && !m.git.loading);
         assert!(
             model.git.graph_error.is_none(),
@@ -1071,13 +1069,12 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
         range_base: None,
     };
     assert!(!snapshot.value.log.contains(&target.commit));
-    other
-        .git_intent(GitIntent {
-            scope: second.scope.unwrap(),
-            generation: second.generation,
-            action: GitAction::Changes(target.clone()),
-        })
-        .unwrap();
+    (other.git_submit)(GitIntent {
+        scope: second.scope.unwrap(),
+        generation: second.generation,
+        action: GitAction::Changes(target.clone()),
+    })
+    .unwrap();
     let detail = wait_model(&other, |m| {
         m.git.generation > second.generation && !m.git.loading
     });
@@ -1088,13 +1085,12 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     assert_eq!(changes.author_email, "fixture@example.test");
     assert_eq!(changes.lines[0].unwrap().added, 1);
     let submit = |view: &octarium_ui_git::reader::GitView, action| {
-        other
-            .git_intent(GitIntent {
-                scope: view.scope.clone().unwrap(),
-                generation: view.generation,
-                action,
-            })
-            .unwrap();
+        (other.git_submit)(GitIntent {
+            scope: view.scope.clone().unwrap(),
+            generation: view.generation,
+            action,
+        })
+        .unwrap();
         let model = wait_model(&other, |m| {
             m.git.generation > view.generation && !m.git.loading
         });
@@ -1165,7 +1161,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     }
 
     let accepted = view.graph.as_ref().unwrap();
-    let rejected = other.git_intent(GitIntent {
+    let rejected = (other.git_submit)(GitIntent {
         scope: view.scope.clone().unwrap(),
         generation: view.generation,
         action: GitAction::Graph(GitGraphQuery {
@@ -2117,27 +2113,24 @@ fn git_onboarding_creates_a_repository_from_absence_without_reopening() {
         generation: model.git.generation,
         action,
     };
-    client
-        .git_intent(intent(&absent, GitAction::Probe))
-        .expect("probe is admitted");
+    (client.git_submit)(intent(&absent, GitAction::Probe)).expect("probe is admitted");
     let probed = wait_model(&client, |m| m.git.probe.is_some());
     assert_eq!(
         probed.git.setup.branch,
         probed.git.probe.as_deref().unwrap().default_branch
     );
 
-    client
-        .git_intent(intent(
-            &probed,
-            GitAction::Init(GitInitRequest {
-                initial_branch: "trunk".into(),
-                identity: Some(octarium_api::git::GitIdentity {
-                    name: "Onboarding".into(),
-                    email: "onboarding@example.invalid".into(),
-                }),
+    (client.git_submit)(intent(
+        &probed,
+        GitAction::Init(GitInitRequest {
+            initial_branch: "trunk".into(),
+            identity: Some(octarium_api::git::GitIdentity {
+                name: "Onboarding".into(),
+                email: "onboarding@example.invalid".into(),
             }),
-        ))
-        .expect("creation is admitted");
+        }),
+    ))
+    .expect("creation is admitted");
     let created = wait_model(&client, |m| {
         matches!(m.git.presence, GitPresence::Repository)
             && m.git
@@ -2191,15 +2184,14 @@ fn git_onboarding_creates_a_repository_from_absence_without_reopening() {
         .map(octarium_ui_git::setup::commit_paths)
         .unwrap_or_default();
     assert!(!paths.is_empty());
-    client
-        .git_intent(intent(
-            &changed,
-            GitAction::FirstCommit {
-                paths,
-                message: "Initial commit".into(),
-            },
-        ))
-        .expect("first commit is admitted");
+    (client.git_submit)(intent(
+        &changed,
+        GitAction::FirstCommit {
+            paths,
+            message: "Initial commit".into(),
+        },
+    ))
+    .expect("first commit is admitted");
     let committed = wait_model(&client, |m| {
         m.git
             .snapshot
@@ -2225,17 +2217,16 @@ fn git_onboarding_creates_a_repository_from_absence_without_reopening() {
 
     // A mutation that would overwrite the repository identity is refused in
     // the pane and leaves the configured author untouched.
-    client
-        .git_intent(intent(
-            &committed,
-            GitAction::Mutate(GitMutation::SetIdentity {
-                identity: octarium_api::git::GitIdentity {
-                    name: "Renamed".into(),
-                    email: "renamed@example.invalid".into(),
-                },
-            }),
-        ))
-        .expect("identity mutation is admitted");
+    (client.git_submit)(intent(
+        &committed,
+        GitAction::Mutate(GitMutation::SetIdentity {
+            identity: octarium_api::git::GitIdentity {
+                name: "Renamed".into(),
+                email: "renamed@example.invalid".into(),
+            },
+        }),
+    ))
+    .expect("identity mutation is admitted");
     let refused = wait_model(&client, |m| {
         m.git
             .setup

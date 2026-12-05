@@ -8,7 +8,15 @@ use octarium_wire::{
     registry::WireClientImport,
 };
 
-use super::*;
+use octarium_api::WorkspaceKey;
+use octarium_client_ipc::files::FileAccess;
+use octarium_ui_files::{directory_stream::DirectoryLane, editor::source::CapturedSource};
+
+#[path = "files/create_tests.rs"]
+mod create_tests;
+#[cfg(unix)]
+#[path = "files/tree_tests.rs"]
+mod tree_tests;
 use crate::ipc::fixtures::ScriptedControl;
 
 fn peer(workspace: WorkspaceKey, path: WorkspaceFileId, reply: WireFileReply) -> ScriptedControl {
@@ -62,9 +70,13 @@ fn files_tree_refuses_missing_capabilities_before_opening_a_stream() {
     ] {
         let mut bootstrap = peer.control.bootstrap().clone();
         bootstrap.capabilities.features = features.into_iter().map(str::to_owned).collect();
-        let files = RemoteFiles::new(peer.control.client().clone(), workspace.clone(), &bootstrap);
+        let files = DirectoryLane::new(
+            peer.control.client().requests.clone(),
+            workspace.clone(),
+            octarium_client_ipc::files::tree::supports_directory_patches(&bootstrap),
+        );
         assert!(
-            matches!(files.directory_lane().replica(), Err(detail) if detail.contains("does not support Files directory patches"))
+            matches!(files.replica(), Err(detail) if detail.contains("does not support Files directory patches"))
         );
     }
 }
@@ -89,12 +101,8 @@ fn persisted_file_identity_decodes_relative_and_absolute_paths() {
                 }),
             },
         );
-        let files = RemoteFiles::new(
-            peer.control.client().clone(),
-            workspace,
-            peer.control.bootstrap(),
-        );
-        assert_eq!(files.resolve_file(&file).unwrap().as_path(), resolved);
+        let files = CapturedSource::new(peer.control.client().requests.clone(), workspace);
+        assert_eq!(files.resolve_identity(&file).unwrap().as_path(), resolved);
     }
 }
 
@@ -124,12 +132,8 @@ fn persisted_file_identity_preserves_failures_and_rejects_foreign_replies() {
         (foreign, "file response names another workspace or schema"),
     ] {
         let peer = peer(workspace.clone(), file.clone(), reply);
-        let files = RemoteFiles::new(
-            peer.control.client().clone(),
-            workspace.clone(),
-            peer.control.bootstrap(),
-        );
-        assert_eq!(files.resolve_file(&file).unwrap_err(), expected);
+        let files = CapturedSource::new(peer.control.client().requests.clone(), workspace.clone());
+        assert_eq!(files.resolve_identity(&file).unwrap_err(), expected);
     }
 }
 
@@ -197,23 +201,19 @@ fn load_image_async_reassembles_chunks_verifies_digest_and_closes_handle() {
             }
         },
     );
-    let files = RemoteFiles::new(
-        peer.control.client().clone(),
-        workspace,
-        peer.control.bootstrap(),
-    );
+    let backend = workspace.backend.clone();
+    let files = CapturedSource::new(peer.control.client().requests.clone(), workspace);
     let loaded = crate::async_runtime::block_on(files.load_image_async(&file)).unwrap();
     assert_eq!(loaded.file_id(), &file);
     assert_eq!(loaded.bytes().as_ref(), payload.as_slice());
     assert_eq!(*closed.lock().unwrap(), vec![42]);
 
-    let bad_files = RemoteFiles::new(
-        peer.control.client().clone(),
+    let bad_files = CapturedSource::new(
+        peer.control.client().requests.clone(),
         WorkspaceKey {
-            backend: files.workspace().backend.clone(),
+            backend: backend.clone(),
             workspace: octarium_domain::workspace::WorkspaceId::new(),
         },
-        peer.control.bootstrap(),
     );
     assert!(matches!(
         crate::async_runtime::block_on(bad_files.load_image_async(&file)),
@@ -275,11 +275,7 @@ fn load_image_async_rejects_digest_mismatch_and_closes_handle() {
             }
         },
     );
-    let files = RemoteFiles::new(
-        peer.control.client().clone(),
-        workspace,
-        peer.control.bootstrap(),
-    );
+    let files = CapturedSource::new(peer.control.client().requests.clone(), workspace);
     let err = crate::async_runtime::block_on(files.load_image_async(&file)).unwrap_err();
     assert!(matches!(err, FileOperationError::ChangedDuringOperation));
     assert_eq!(*closed.lock().unwrap(), vec![7]);
@@ -329,16 +325,29 @@ fn rename_and_delete_entry_async_round_trip_over_wire() {
             }
         },
     );
-    let files = RemoteFiles::new(
-        peer.control.client().clone(),
-        workspace,
-        peer.control.bootstrap(),
-    );
+    let access = || FileAccess::new(&peer.control.client().requests, &workspace);
     let old = WorkspaceFileId::new("old.txt").unwrap();
     let renamed = WorkspaceFileId::new("new.txt").unwrap();
-    crate::async_runtime::block_on(
-        TreeMutation::Rename("new.txt".into()).execute(files.access(), &old),
-    )
-    .unwrap();
-    crate::async_runtime::block_on(TreeMutation::Delete.execute(files.access(), &renamed)).unwrap();
+    crate::async_runtime::block_on(TreeMutation::Rename("new.txt".into()).execute(access(), &old))
+        .unwrap();
+    crate::async_runtime::block_on(TreeMutation::Delete.execute(access(), &renamed)).unwrap();
+}
+
+impl crate::ClientControl {
+    pub(crate) fn inspect_file_create(
+        &self,
+        original: &octarium_client_ipc::file_create::FileCreateOriginal,
+    ) -> octarium_client_ipc::file_create::FileCreateOutcome {
+        use octarium_client_ipc::file_create::FileCreateOutcome;
+
+        match self.control_client() {
+            Ok(lane) => original.inspect_on(&lane.requests),
+            Err(crate::RemoteError::Operation(error))
+                if error.code == octarium_api::ErrorCode::Busy =>
+            {
+                FileCreateOutcome::Busy(error.detail)
+            }
+            Err(error) => FileCreateOutcome::Unknown(error.to_string()),
+        }
+    }
 }

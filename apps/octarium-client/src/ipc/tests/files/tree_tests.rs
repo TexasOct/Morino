@@ -19,7 +19,6 @@ use octarium_wire::{
     lifecycle::WireSubscriptionEventBody,
 };
 
-use super::RemoteFiles;
 use crate::ipc::remote::SubscriptionFrame;
 use crate::{LocalDaemon, RemoteWorkspace, ipc::remote::RemoteError};
 use octarium_ui_files::DirectoryReplica;
@@ -135,13 +134,13 @@ fn fixture() -> Fixture {
     }
 }
 
-fn open_root(files: &RemoteFiles) -> crate::ipc::remote::RemoteSubscription {
+fn open_root(files: &RemoteWorkspace) -> crate::ipc::remote::RemoteSubscription {
     assert!(
-        files.directory_patches,
+        crate::runtime::files::register_directory_lane(files).supports_patches(),
         "a current daemon must advertise directory patches"
     );
     let stream = crate::async_runtime::runtime()
-        .block_on(files.client.subscribe_files_async(files.workspace()))
+        .block_on(files.subscribe_files())
         .unwrap();
     stream.wake_current_thread();
     assert_eq!(set_root(files, stream.id(), 7).unwrap(), stream.id());
@@ -155,8 +154,8 @@ fn open_root(files: &RemoteFiles) -> crate::ipc::remote::RemoteSubscription {
     stream
 }
 
-fn set_root(files: &RemoteFiles, subscription: u64, token: u64) -> Result<u64, RemoteError> {
-    files.client.call(
+fn set_root(files: &RemoteWorkspace, subscription: u64, token: u64) -> Result<u64, RemoteError> {
+    files.archive_client().call(
         OPERATION_FILES_TREE,
         serde_json::to_value(WireFilesTreeRequest {
             schema: WIRE_SCHEMA_VERSION,
@@ -174,9 +173,10 @@ fn files_tree_pushes_external_create_and_rename_without_polling() {
     let fixture = fixture();
     let root = &fixture.root;
     let workspace = fixture.open("files-patches");
-    let files = workspace.files();
-    let stream = open_root(&files);
-    let mut replica = files.directory_lane().replica().unwrap();
+    let stream = open_root(&workspace);
+    let mut replica = crate::runtime::files::register_directory_lane(&workspace)
+        .replica()
+        .unwrap();
     let worker = thread::current();
     replica.set_wake(Arc::new(move || worker.unpark()));
     replica.set_interest(vec![(PathBuf::new(), 42)]);
@@ -201,13 +201,16 @@ fn files_tree_release_fences_old_interest_and_preserves_the_other_client() {
     let fixture = fixture();
     let a = fixture.open("files-a");
     let b = fixture.open("files-b");
-    let files_a = a.files();
-    let files_b = b.files();
-    let stream_a = open_root(&files_a);
-    let stream_b = open_root(&files_b);
+    let files_a = &a;
+    let files_b = &b;
+    let stream_a = open_root(files_a);
+    let stream_b = open_root(files_b);
 
-    files_a.client.release_workspace(&a.key().into()).unwrap();
-    let stale = set_root(&files_a, stream_a.id(), 8);
+    files_a
+        .archive_client()
+        .release_workspace(&a.key().into())
+        .unwrap();
+    let stale = set_root(files_a, stream_a.id(), 8);
     assert!(
         matches!(stale, Err(RemoteError::Operation(error)) if error.code == octarium_api::ErrorCode::NotOpen)
     );
@@ -280,10 +283,10 @@ fn files_and_git_slow_consumers_lose_only_their_own_streams() {
     fixture.git(&["init", "-b", "main"]);
     let a = fixture.open("slow");
     let b = fixture.open("live");
-    let files_a = a.files();
-    let files_b = b.files();
-    let slow_files = open_root(&files_a);
-    let live_files = open_root(&files_b);
+    let files_a = &a;
+    let files_b = &b;
+    let slow_files = open_root(files_a);
+    let live_files = open_root(files_b);
     let mut slow_git = a.observe_git_overview().unwrap();
     let mut live_git = b.observe_git_overview().unwrap();
     wait_git(&mut slow_git, |view| {
@@ -322,7 +325,7 @@ fn files_and_git_slow_consumers_lose_only_their_own_streams() {
     );
 
     drop((slow_files, slow_git));
-    let replacement = open_root(&files_a);
+    let replacement = open_root(files_a);
     assert_eq!(replacement.received_revision(), 1);
     let mut fresh_git = a.observe_git_overview().unwrap();
     let count = MAX_SUBSCRIPTION_EVENTS + 1;
@@ -352,9 +355,9 @@ fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
     let b_key = fixture.register("archive-neighbor");
     let a = fixture.open("archive-owner");
     let b = fixture.open_key(&b_key, "archive-neighbor");
-    let files_a = a.files();
-    let a_tree = open_root(&files_a);
-    let b_tree = open_root(&b.files());
+    let files_a = &a;
+    let a_tree = open_root(files_a);
+    let b_tree = open_root(&b);
     let mut a_git = a.observe_git_overview().unwrap();
     let mut b_git = b.observe_git_overview().unwrap();
     wait_git(&mut a_git, |view| view.status().unwrap().paths.is_empty());
@@ -384,7 +387,7 @@ fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
     assert_eq!(archived.len(), 1);
     assert_eq!(archived[0].id, a.key().workspace.as_str());
     assert!(
-        matches!(set_root(&files_a, a_tree.id(), 8), Err(RemoteError::Operation(error))
+        matches!(set_root(files_a, a_tree.id(), 8), Err(RemoteError::Operation(error))
         if error.code == octarium_api::ErrorCode::NotOpen)
     );
     assert!(lane.acquire_workspace(&a.key().into()).is_err());

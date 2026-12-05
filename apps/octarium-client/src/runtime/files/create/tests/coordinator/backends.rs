@@ -31,15 +31,14 @@ fn prepared_at(peer: &ScriptedControl, backend: &BackendId) -> PreparedFileCreat
     bootstrap.service.backend = WireBackendId {
         value: backend.as_str().into(),
     };
-    RemoteFiles::new(
-        peer.control.client().clone(),
+    octarium_client_ipc::file_create::FileCreateTarget::new(
+        peer.control.client().requests().clone(),
         WorkspaceKey {
             backend: backend.clone(),
             workspace: workspace().workspace,
         },
         &bootstrap,
     )
-    .create_target()
     .capture_file_directory(
         &ServiceId {
             backend: backend.clone(),

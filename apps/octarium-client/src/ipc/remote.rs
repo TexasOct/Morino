@@ -445,6 +445,11 @@ impl RemoteClient {
         Ok(stream)
     }
 
+    #[cfg(test)]
+    pub(crate) fn requests(&self) -> &Arc<Requests> {
+        &self.requests
+    }
+
     async fn subscribe_mode_async(
         self: &Arc<Self>,
         workspace: &WireWorkspaceKey,

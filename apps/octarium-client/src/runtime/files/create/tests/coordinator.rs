@@ -30,7 +30,7 @@ use octarium_wire::{
 };
 
 use super::super::{acquired_directory, coordinator::*};
-use crate::{PreparedFileCreate, RemoteFiles, RemoteWorkspace, ipc::fixtures::ScriptedControl};
+use crate::{PreparedFileCreate, RemoteWorkspace, ipc::fixtures::ScriptedControl};
 
 mod admission;
 mod backends;
@@ -136,12 +136,15 @@ fn original_reply(record: &FileOperationRecord) -> Outcome {
     })
 }
 fn prepared(peer: &ScriptedControl) -> PreparedFileCreate {
-    RemoteFiles::new(peer.control.client().clone(), workspace(), &bootstrap())
-        .create_target()
-        .capture_file_directory(&service(), "alias".into())
-        .unwrap()
-        .prepare(FileOperationId::generate().unwrap(), "new.rs".into())
-        .unwrap()
+    octarium_client_ipc::file_create::FileCreateTarget::new(
+        peer.control.client().requests().clone(),
+        workspace(),
+        &bootstrap(),
+    )
+    .capture_file_directory(&service(), "alias".into())
+    .unwrap()
+    .prepare(FileOperationId::generate().unwrap(), "new.rs".into())
+    .unwrap()
 }
 fn finish(ticket: &Ticket) -> Progress {
     let deadline = Instant::now() + Duration::from_secs(5);

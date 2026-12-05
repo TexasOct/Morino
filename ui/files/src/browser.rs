@@ -389,3 +389,4 @@ fn apply_intent(
 
 #[cfg(test)]
 mod tests;
+pub mod workspace;

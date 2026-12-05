@@ -43,6 +43,7 @@ mod image;
 pub struct CapturedSource {
     requests: Arc<Requests>,
     workspace: WorkspaceKey,
+    lease: Option<Arc<dyn Send + Sync>>,
 }
 
 impl CapturedSource {
@@ -50,7 +51,31 @@ impl CapturedSource {
         Self {
             requests,
             workspace,
+            lease: None,
         }
+    }
+
+    /// Keep the acquired workspace alive while the editor can still use it.
+    pub fn retain_workspace(mut self, lease: Arc<dyn Send + Sync>) -> Self {
+        self.lease = Some(lease);
+        self
+    }
+
+    pub fn resolve_identity(&self, file: &WorkspaceFileId) -> Result<WorkspaceFileId, String> {
+        let path = self
+            .access()
+            .resolve(file.as_path())
+            .map_err(|error| match error {
+                AccessError::File(error) => format!("daemon file identity: {error:?}"),
+                AccessError::Unexpected => "unexpected daemon file identity response".into(),
+                AccessError::Call(error) => error.to_string(),
+            })?;
+        if path.is_absolute() {
+            WorkspaceFileId::from_absolute_path(path)
+        } else {
+            WorkspaceFileId::new(path)
+        }
+        .map_err(|error| error.to_string())
     }
 
     fn access(&self) -> FileAccess<'_> {

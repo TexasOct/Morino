@@ -240,3 +240,17 @@ async fn send(
     }
     Ok(())
 }
+pub fn supports_directory_patches(bootstrap: &octarium_wire::catalog::WireBootstrap) -> bool {
+    [
+        octarium_wire::files::FEATURE_FILES_TREE_STREAM,
+        octarium_wire::files::FEATURE_FILES_TREE_DELTA,
+    ]
+    .into_iter()
+    .all(|required| {
+        bootstrap
+            .capabilities
+            .features
+            .iter()
+            .any(|feature| feature == required)
+    })
+}

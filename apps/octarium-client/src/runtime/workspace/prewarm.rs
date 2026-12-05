@@ -35,21 +35,13 @@ impl Resources {
         let root = observation.workspace.workspace_root();
         let wake = waker.clone();
         let files = preferences.and_then(|preferences| {
-            let directory_lane = observation.workspace.files().directory_lane();
-            FileBrowser::subscribe(
-                FilesScope {
-                    workspace: observation.workspace.key().clone(),
-                    request: 0,
-                    incarnation: 0,
-                },
-                root.display().to_string(),
-                move || directory_lane.replica(),
-                Arc::new(AtomicU64::new(0)),
+            let directory_lane =
+                crate::runtime::files::register_directory_lane(&observation.workspace);
+            FileBrowser::register_prewarm(
+                observation.workspace.key().clone(),
+                root,
+                directory_lane,
                 preferences,
-                octarium_ui_files::browser::Disclosure {
-                    expanded: Default::default(),
-                    save: Box::new(|_, _| Ok(())),
-                },
                 move || wake.wake_by_ref(),
             )
             .ok()

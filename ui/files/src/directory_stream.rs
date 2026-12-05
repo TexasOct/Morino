@@ -33,6 +33,10 @@ pub struct DirectoryLane {
 }
 
 impl DirectoryLane {
+    pub fn supports_patches(&self) -> bool {
+        self.supported
+    }
+
     pub fn new(requests: Arc<Requests>, workspace: WorkspaceKey, supported: bool) -> Self {
         Self {
             requests,

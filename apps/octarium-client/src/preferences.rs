@@ -158,14 +158,25 @@ fn build_remote_preference_store(
                     observation.key() == &key && observation.invalidation().is_none()
                 })
                 .ok_or_else(|| "The file workspace observation is unavailable".to_owned())?;
-            return observation.files().resolve_file(file);
+            return resolve_file_identity(&observation, file);
         }
         let observation = file_control
             .open_workspace_key(key)
             .map_err(|e| e.to_string())?;
-        observation.files().resolve_file(file)
+        resolve_file_identity(&observation, file)
     });
     Ok(store)
+}
+
+fn resolve_file_identity(
+    workspace: &crate::RemoteWorkspace,
+    file: &octarium_domain::workspace::WorkspaceFileId,
+) -> Result<octarium_domain::workspace::WorkspaceFileId, String> {
+    octarium_ui_files::editor::source::CapturedSource::new(
+        workspace.requests().clone(),
+        workspace.key().clone(),
+    )
+    .resolve_identity(file)
 }
 
 fn decode_import(bytes: &[u8]) -> Result<ClientStateV4, String> {

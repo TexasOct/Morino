@@ -82,6 +82,23 @@ fn app_coordination_uses_typed_ipc_without_owning_wire_adapters() {
 }
 
 #[test]
+fn client_has_no_files_transport_facade() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for path in rust_files(&root)
+        .into_iter()
+        .filter(|path| !is_test_module_file(path))
+    {
+        assert!(
+            !tokens(&source(&path))
+                .iter()
+                .any(|word| word == "RemoteFiles"),
+            "{} must register the Files feature using the captured workspace capabilities",
+            path.display()
+        );
+    }
+}
+
+#[test]
 fn production_file_create_wire_adaptation_stays_in_client_ipc() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for path in rust_files(&app)

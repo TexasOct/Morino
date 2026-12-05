@@ -729,7 +729,7 @@ impl Worker {
             let drafts = store.file_drafts(draft_scope);
             let editor = Editor::start(
                 scope.clone(),
-                editor_workspace,
+                files::registered_editor_source(editor_workspace),
                 Arc::new(drafts),
                 self.request.clone(),
             )?;
@@ -851,10 +851,6 @@ impl Worker {
             request,
             incarnation: self.files_incarnation,
         };
-        let files = observation.workspace.files();
-        if files.workspace() != &scope.workspace {
-            return Err("Files handle belongs to another workspace".into());
-        }
         // The tree starts after the existing preference writer hydrates. Never
         // publish a default ordering over a still-unavailable saved choice.
         self.files = None;
@@ -865,7 +861,10 @@ impl Worker {
             .get(&scope.workspace)
             .cloned();
         if let Some(editor) = existing_editor {
-            if let Err(error) = editor.attach(scope.clone(), observation.workspace.clone()) {
+            if let Err(error) = editor.attach(
+                scope.clone(),
+                files::registered_editor_source(observation.workspace.clone()),
+            ) {
                 self.model.error = Some(format!("Workspace editor unavailable: {error}"));
             }
             self.model.files.scope = Some(scope.clone());

@@ -1,5 +1,8 @@
 //! Captured file-tree mutation target and the refreshes it calls for on success.
-use octarium_client_ipc::files::FileAccess;
+use std::sync::Arc;
+
+use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_client_ipc::{files::FileAccess, request::Requests};
 use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
 
 use crate::{
@@ -54,7 +57,44 @@ pub struct MutationTarget {
     parent: TreeProjectionKey,
 }
 
+pub struct MutationLease {
+    pub workspace: WorkspaceKey,
+    pub service: ServiceId,
+    pub requests: Arc<Requests>,
+    pub owner: Arc<dyn Send + Sync>,
+}
+
 impl MutationTarget {
+    /// Register a write against a captured lease and keep that lease until its
+    /// receipt and editor follow-up have settled.
+    pub fn register(
+        self,
+        mutation: TreeMutation,
+        expected_service: &ServiceId,
+        lease: MutationLease,
+        editor: Option<Editor>,
+        is_current: impl Fn(u64) -> bool + Send + 'static,
+        refresh: impl FnOnce(FilesIntent) + Send + 'static,
+    ) -> Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
+        if self.scope.workspace != lease.workspace
+            || &lease.service != expected_service
+            || !is_current(self.scope.request)
+        {
+            return Err(FileOperationError::Denied);
+        }
+        Ok(octarium_client_ipc::async_runtime::spawn(async move {
+            let access = FileAccess::new(&lease.requests, &self.scope.workspace);
+            let result = mutation.execute(access, &self.file).await;
+            let settled = self.complete(result, editor.as_ref(), |intent| {
+                if is_current(intent.scope.request) {
+                    refresh(intent);
+                }
+            });
+            drop(lease.owner);
+            settled
+        }))
+    }
+
     pub fn capture(
         scope: FilesScope,
         key: TreeProjectionKey,

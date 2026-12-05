@@ -177,8 +177,13 @@ impl RemoteWorkspace {
     }
 
     /// Filesystem work is evaluated by the daemon on this acquired lane.
-    pub fn files(&self) -> crate::RemoteFiles {
-        crate::RemoteFiles::new(self.client.clone(), self.key.clone(), &self.bootstrap())
+    pub(crate) fn requests(&self) -> &Arc<octarium_client_ipc::request::Requests> {
+        &self.client.requests
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) async fn subscribe_files(&self) -> Result<RemoteSubscription, RemoteError> {
+        self.client.subscribe_files_async(&self.key).await
     }
     pub(crate) fn observe_git_overview(
         &self,

@@ -8,7 +8,9 @@ pub(crate) mod backend;
 mod connect;
 mod control;
 mod dial;
-mod files;
+#[cfg(test)]
+#[path = "ipc/tests/files.rs"]
+mod file_tests;
 #[cfg(test)]
 pub(crate) mod fixtures;
 #[cfg(test)]
@@ -31,7 +33,6 @@ pub use dial::{
     LocalDaemon,
     connector::{default_socket_path, hello_for_socket},
 };
-pub use files::RemoteFiles;
 pub use octarium_client_ipc::file_create::{
     CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, PreparedFileCreate,
 };

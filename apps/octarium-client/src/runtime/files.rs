@@ -52,13 +52,31 @@ impl<T> ReadCache<T> {
     }
 }
 
+pub(super) fn registered_editor_source(
+    workspace: Arc<RemoteWorkspace>,
+) -> Arc<dyn octarium_ui_files::editor::source::SourceFiles> {
+    Arc::new(
+        octarium_ui_files::editor::source::CapturedSource::new(
+            workspace.requests().clone(),
+            workspace.key().clone(),
+        )
+        .retain_workspace(workspace),
+    )
+}
+
+pub(crate) fn register_directory_lane(
+    workspace: &RemoteWorkspace,
+) -> octarium_ui_files::directory_stream::DirectoryLane {
+    octarium_ui_files::directory_stream::DirectoryLane::new(
+        workspace.requests().clone(),
+        workspace.key().clone(),
+        octarium_client_ipc::files::tree::supports_directory_patches(&workspace.bootstrap()),
+    )
+}
+
 impl Connection {
     pub(crate) fn editor(&self, workspace: &WorkspaceKey) -> Option<Editor> {
         self.editors.try_lock().ok()?.get(workspace).cloned()
-    }
-
-    pub(crate) fn workspace_files(&self, workspace: &WorkspaceKey) -> Option<crate::RemoteFiles> {
-        self.workspace_lane(workspace).map(|lane| lane.files())
     }
 
     pub(crate) fn workspace_lane(
@@ -73,11 +91,15 @@ impl Connection {
         workspace: &WorkspaceKey,
         file: &octarium_domain::workspace::WorkspaceFileId,
     ) -> Result<octarium_store::files::FileImage, octarium_store::files::FileOperationError> {
-        let Some(files) = self.workspace_files(workspace) else {
+        let Some(lane) = self.workspace_lane(workspace) else {
             return Err(octarium_store::files::FileOperationError::Denied);
         };
+        let source = octarium_ui_files::editor::source::CapturedSource::new(
+            lane.requests().clone(),
+            lane.key().clone(),
+        );
         let file = file.clone();
-        crate::async_runtime::spawn(async move { files.load_image_async(&file).await })
+        crate::async_runtime::spawn(async move { source.load_image_async(&file).await })
             .await
             .map_err(|error| {
                 octarium_store::files::FileOperationError::ReadFailed(error.to_string())
@@ -97,32 +119,31 @@ impl Connection {
 
         let workspace = self
             .workspace_lane(&target.scope.workspace)
-            .filter(|lane| lane.backend().identity() == *service)
             .ok_or(FileOperationError::Denied)?;
         let editor = self.editor(&target.scope.workspace);
-        if self.stop.load(Ordering::Acquire)
-            || self.request.load(Ordering::Acquire) != target.scope.request
-        {
-            return Err(FileOperationError::Denied);
-        }
         let panes = self.panes.clone();
         let request = self.request.clone();
         let stop = self.stop.clone();
         let notify = self.worker_notify.clone();
-        Ok(crate::async_runtime::spawn(async move {
-            let files = workspace.files();
-            let result = mutation.execute(files.access(), &target.file).await;
-            let settled = target.complete(result, editor.as_ref(), |refresh| {
-                if !stop.load(Ordering::Acquire)
-                    && request.load(Ordering::Acquire) == refresh.scope.request
-                    && panes.try_send(PaneIntent::Files(refresh)).is_ok()
-                {
+        target.register(
+            mutation,
+            service,
+            octarium_ui_files::mutate::MutationLease {
+                workspace: workspace.key().clone(),
+                service: workspace.backend().identity(),
+                requests: workspace.requests().clone(),
+                owner: workspace,
+            },
+            editor,
+            move |expected| {
+                !stop.load(Ordering::Acquire) && request.load(Ordering::Acquire) == expected
+            },
+            move |refresh| {
+                if panes.try_send(PaneIntent::Files(refresh)).is_ok() {
                     notify.notify_one();
                 }
-            });
-            drop(workspace);
-            settled
-        }))
+            },
+        )
     }
 
     /// A busy registry is unavailable, not an empty authoritative observation.

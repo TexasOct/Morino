@@ -398,65 +398,46 @@ impl Worker {
             && let Some(local) = &local
             && let Some(preferences) = local.file_tree()
         {
-            let directory_lane = observation.workspace.files().directory_lane();
+            let directory_lane = super::files::register_directory_lane(&observation.workspace);
             let wake = self.tasks.waker().clone();
-            let disclosure = octarium_ui_files::browser::Disclosure::stored(
-                &scope,
-                self.presentation.get().cloned(),
-                self.request.clone(),
-            );
-            match FileBrowser::subscribe(
+            match FileBrowser::register(
                 scope,
-                observation.workspace.workspace_root().display().to_string(),
-                move || directory_lane.replica(),
+                observation.workspace.workspace_root(),
+                directory_lane,
                 self.request.clone(),
                 preferences,
-                disclosure,
+                self.presentation.get().cloned(),
                 move || wake.wake_by_ref(),
             ) {
                 Ok(browser) => self.files = Some(browser),
                 Err(error) => self.model.files.error = Some(error),
             }
         }
-        let mut view = self
+        let view = self
             .files
             .as_ref()
             .and_then(|files| files.take())
-            .unwrap_or_else(|| self.model.files.clone());
-        if view.error.is_none()
-            && view.scope == previous.scope
-            && (view.tree.is_none()
-                || view.loading.as_ref() == Some(&octarium_ui_files::FilesTreePath::Root))
-        {
-            view.cached_tree = previous
-                .cached_tree
-                .clone()
-                .or_else(|| previous.tree.as_ref().cloned().map(Arc::new));
-        } else {
-            view.cached_tree = None;
-        }
-        view.workspace_root = self.observation.as_ref().and_then(|observation| {
-            view.scope
-                .as_ref()
-                .filter(|scope| {
-                    scope.request == self.request.load(Ordering::Acquire)
-                        && observation.workspace.key() == &scope.workspace
-                })
-                .map(|_| observation.workspace.workspace_root().to_path_buf())
-        });
-        view.can_create_directory = view.workspace_root.is_some()
-            && self
-                .observation
-                .as_ref()
-                .is_some_and(|o| o.workspace.files().supports_directory_create());
-        view.preferences_error = local.as_ref().and_then(|local| local.error());
-        // Ordinary tree progress cannot acknowledge a refused command. Merge its
-        // separately retained diagnostic after taking the latest actor projection.
-        if let Some((scope, error)) = &self.files_admission_error
-            && view.scope.as_ref() == Some(scope)
-        {
-            view.error = Some(error.clone());
-        }
+            .unwrap_or_else(|| self.model.files.clone())
+            .publish(
+                &previous,
+                octarium_ui_files::browser::workspace::Presentation {
+                    observation: self.observation.as_ref().map(|observation| {
+                        (
+                            observation.workspace.key(),
+                            observation.workspace.workspace_root(),
+                        )
+                    }),
+                    request: self.request.load(Ordering::Acquire),
+                    supports_directory_create: self.observation.as_ref().is_some_and(
+                        |observation| {
+                            super::files::create::register_create_target(&observation.workspace)
+                                .supports_directory_create()
+                        },
+                    ),
+                    preferences_error: local.as_ref().and_then(|local| local.error()),
+                    admission_error: self.files_admission_error.as_ref(),
+                },
+            );
         let changed = previous != view;
         self.model.files = view;
         changed

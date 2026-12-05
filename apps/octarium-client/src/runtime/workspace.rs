@@ -625,7 +625,22 @@ impl Worker {
         editor_workspace: Arc<RemoteWorkspace>,
         seed_result: Result<Option<octarium_store::persistence::ClientStateV4>, String>,
     ) {
-        let session_id = self.resolve_file_draft_session(&editor_workspace);
+        let sessions = editor_workspace.cached_session_keys();
+        let layout = self
+            .presentation
+            .get()
+            .map(|store| controller::content::ContentLayout::read(store, editor_workspace.key()));
+        let draft_scope = octarium_ui_files::editor::draft_scope::resolve(
+            &scope.workspace,
+            &sessions,
+            layout
+                .as_ref()
+                .and_then(|layout| layout.first_session_in_empty_dock(sessions.iter())),
+            layout
+                .as_ref()
+                .map(|layout| layout.open_sessions())
+                .unwrap_or_default(),
+        );
         let editor_result = seed_result.and_then(|seed| {
             let store = crate::preferences::open_remote_preferences_with_seed(
                 control,
@@ -633,17 +648,6 @@ impl Worker {
                 &editor_workspace,
                 seed,
             )?;
-            let draft_scope = match session_id {
-                Some(session) => octarium_store::persistence::DraftScope::for_session(
-                    scope.workspace.backend.clone(),
-                    scope.workspace.workspace.clone(),
-                    session,
-                ),
-                None => octarium_store::persistence::DraftScope::new(
-                    scope.workspace.backend.clone(),
-                    scope.workspace.workspace.clone(),
-                ),
-            };
             let drafts = store.file_drafts(draft_scope);
             let editor = Editor::start(
                 scope.clone(),
@@ -661,27 +665,6 @@ impl Worker {
             self.model.error = Some(format!("Workspace editor unavailable: {error}"));
         }
         self.model.files.scope = Some(scope);
-    }
-
-    fn resolve_file_draft_session(
-        &self,
-        workspace: &RemoteWorkspace,
-    ) -> Option<octarium_domain::SessionId> {
-        let sessions = workspace.cached_session_keys();
-        if let Some(store) = self.presentation.get() {
-            let layout = controller::content::ContentLayout::read(store, workspace.key());
-            if let Some(first) = layout.first_session_in_empty_dock(sessions.iter()) {
-                return Some(first.session.clone());
-            }
-            if let Some(open) = layout
-                .open_sessions()
-                .into_iter()
-                .find(|key| sessions.contains(key))
-            {
-                return Some(open.session);
-            }
-        }
-        sessions.last().map(|key| key.session.clone())
     }
 
     fn finish_workspace_acquired(

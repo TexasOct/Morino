@@ -31,6 +31,7 @@ use closing::TrackedClose;
 pub use closing::{CloseStatus, FileClose};
 use navigation::{ActivationState, PreparedOpen, TicketState};
 pub use navigation::{ActivationTicket, OpenReceipt, OpenTicket, OpenedFile};
+pub mod draft_scope;
 pub mod source;
 
 use document::Document;

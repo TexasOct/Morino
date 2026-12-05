@@ -14,6 +14,7 @@ octarium-client-ipc.workspace   = true
 octarium-client-store.workspace = true
 octarium-domain.workspace       = true
 octarium-i18n.workspace         = true
+octarium-store.workspace        = true
 octarium-sync.workspace         = true
 octarium-ui-component.workspace = true
 octarium-ui-surface.workspace   = true
@@ -21,9 +22,6 @@ octarium-ui-syntax.workspace    = true
 octarium-ui-text.workspace      = true
 octarium-ui-theme.workspace     = true
 tokio.workspace                 = true
-
-[dev-dependencies]
-octarium-store.workspace = true
 
 [build-dependencies]
 serde.workspace      = true

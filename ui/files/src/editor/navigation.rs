@@ -1,8 +1,34 @@
 //! Single-owner, two-phase navigation. Preparing a buffer never activates it.
 //! A ticket owns its receipt until acknowledged/dropped; there is no global drain.
 use octarium_sync::PoisonExt;
+use octarium_ui_surface::dock::tiling::LeafId;
 
 use super::*;
+
+/// Window selection captured when the editor open was prepared.
+pub struct NavigationOrigin {
+    pub leaf: LeafId,
+    pub restoring: bool,
+    pub revision: u64,
+}
+
+impl NavigationOrigin {
+    pub fn accepts_leaf(&self, present: bool, active: LeafId) -> bool {
+        present && (self.restoring || active == self.leaf)
+    }
+
+    pub fn accepts_selection(&self, close_locked: bool, revision: u64) -> bool {
+        !close_locked && self.revision == revision
+    }
+
+    pub fn destination(&self, focus_owner: bool, owner: impl FnOnce() -> Option<LeafId>) -> LeafId {
+        if focus_owner && !self.restoring {
+            owner().unwrap_or(self.leaf)
+        } else {
+            self.leaf
+        }
+    }
+}
 
 /// Owns the receipts for one captured editor observation.
 pub struct FileNavigation {
@@ -57,6 +83,14 @@ impl FileNavigation {
 
     pub fn is_current(&self) -> bool {
         self.editor.view().scope.as_ref() == Some(&self.scope)
+    }
+
+    pub fn matches_workspace(
+        &self,
+        request: u64,
+        workspace: Option<&octarium_api::WorkspaceKey>,
+    ) -> bool {
+        request == self.scope.request && workspace == Some(&self.scope.workspace)
     }
 
     pub fn prepare(&mut self, file: WorkspaceFileId) -> Result<(), String> {

@@ -7,7 +7,7 @@ use octarium_domain::workspace::WorkspaceFileId;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_files::{
     browser::FilesScope,
-    editor::{Editor, FileNavigation, FileNavigationPoll, OpenedFile},
+    editor::{Editor, FileNavigation, FileNavigationPoll, NavigationOrigin, OpenedFile},
     view::{
         editor::{DocumentKey, DocumentLineJump},
         files::Open,
@@ -24,11 +24,9 @@ use crate::nsh::window::{ViewState, pane::item::PaneItem};
 pub(super) use octarium_ui_files::view::files::{mime_for_image_path, resolve_image_file_id};
 
 pub(super) struct Navigation {
-    origin: LeafId,
-    restoring: bool,
+    origin: NavigationOrigin,
     link_feedback: Option<super::LinkFeedback>,
     line: Option<usize>,
-    revision: u64,
     navigation: FileNavigation,
     target: LeafId,
 }
@@ -180,18 +178,20 @@ impl ViewState {
     fn fresh_file_origin(&self, nav: &Navigation) -> bool {
         !self.navigation_blocked()
             && self.model.with_untracked(|m| {
-                m.selected.as_ref() == Some(&nav.navigation.scope().workspace)
-                    && m.request == nav.navigation.scope().request
+                nav.navigation
+                    .matches_workspace(m.request, m.selected.as_ref())
             })
             && self.topology.with_untracked(|t| {
-                t.contains(nav.origin) && (nav.restoring || t.active() == nav.origin)
+                nav.origin
+                    .accepts_leaf(t.contains(nav.origin.leaf), t.active())
             })
-            && !self.for_leaf(nav.origin.0).leaf_close_locked()
-            && self
-                .for_leaf(nav.origin.0)
-                .selection_revision
-                .get_untracked()
-                == nav.revision
+            && {
+                let leaf = self.for_leaf(nav.origin.leaf.0);
+                nav.origin.accepts_selection(
+                    leaf.leaf_close_locked(),
+                    leaf.selection_revision.get_untracked(),
+                )
+            }
             && nav.navigation.is_current()
     }
     fn file_error(&self, error: String) {
@@ -224,9 +224,11 @@ impl ViewState {
     }
     fn capture_file_origin(&self, navigation: FileNavigation, restoring: bool) -> Navigation {
         Navigation {
-            origin: self.leaf_id(),
-            restoring,
-            revision: self.selection_revision.get_untracked(),
+            origin: NavigationOrigin {
+                leaf: self.leaf_id(),
+                restoring,
+                revision: self.selection_revision.get_untracked(),
+            },
             navigation,
             link_feedback: None,
             line: None,
@@ -289,14 +291,12 @@ impl ViewState {
         if !self.fresh_file_origin(nav) {
             return false;
         }
-        let target = if focus_owner && !nav.restoring {
+        let target = nav.origin.destination(focus_owner, || {
             self.placements.with_untracked(|p| p.resources.iter().find_map(|(r, owner)| {
                 (r.workspace == nav.navigation.scope().workspace && matches!(&r.identity,
                     crate::nsh::window::pane::placement::ResourceIdentity::File { file, .. } if file == &opened.file)).then_some(*owner)
-            })).unwrap_or(nav.origin)
-        } else {
-            nav.origin
-        };
+            }))
+        });
         let owner = self.for_leaf(target.0);
         if owner
             .plan_pane_navigation(PaneItem::file(opened.file.clone()))
@@ -360,7 +360,7 @@ impl ViewState {
         let Some(plan) = owner.plan_pane_navigation(PaneItem::file(opened.file.clone())) else {
             return;
         };
-        if nav.restoring {
+        if nav.origin.restoring {
             nsh_core::prelude::batch(|| {
                 self.placements.set(plan);
                 owner.primary_surface.set(false);

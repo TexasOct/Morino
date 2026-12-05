@@ -96,20 +96,23 @@ impl TerminalTab {
     /// A terminal is asked about while a process may still be running; a
     /// never-started or exited terminal closes directly.
     pub fn close_kind(&self) -> CloseKind {
-        let state = self
-            .projection
-            .as_ref()
-            .map_or(TerminalTabState::NotStarted, |projection| {
-                projection.state.get()
-            });
-        match state {
-            TerminalTabState::Starting | TerminalTabState::Running | TerminalTabState::Closing => {
-                CloseKind::Confirm(terminal_close_prompt(self.projection.as_ref()))
-            }
-            TerminalTabState::NotStarted | TerminalTabState::Exited | TerminalTabState::Failed => {
-                CloseKind::Direct
-            }
-        }
+        close_kind(self.projection.as_ref(), || None)
+    }
+}
+
+/// A retained process can still own the binding before its tab is mounted.
+pub fn close_kind(
+    projection: Option<&TabProjection>,
+    retained: impl FnOnce() -> Option<crate::controller::TerminalState>,
+) -> CloseKind {
+    let active = match projection {
+        Some(projection) => TerminalTab::is_active(projection.state.get()),
+        None => retained().is_some_and(TerminalTab::is_active_controller),
+    };
+    if active {
+        CloseKind::Confirm(terminal_close_prompt(projection))
+    } else {
+        CloseKind::Direct
     }
 }
 

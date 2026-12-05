@@ -353,15 +353,13 @@ fn terminal_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
     let Some(request) = item.as_terminal() else {
         return CloseKind::Direct;
     };
-    octarium_ui_terminal::view::TerminalTab {
-        projection: state
-            .terminal_projection
-            .with_untracked(|projection| projection.get(&request).cloned()),
-        agent_kind: None,
-        status: None,
-        copy: None,
-    }
-    .close_kind()
+    let projection = state
+        .terminal_projection
+        .with_untracked(|projection| projection.get(&request).cloned());
+    octarium_ui_terminal::view::close_kind(projection.as_ref(), || {
+        let binding = state.connection.as_ref()?.retained_terminal(request)?;
+        binding.controller.latest().map(|view| view.state)
+    })
 }
 
 fn terminal_summary(state: &ViewState, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {

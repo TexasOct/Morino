@@ -63,29 +63,25 @@ impl Worker {
         if !self.model.connected || self.model.request != self.request.load(Ordering::Acquire) {
             return;
         }
-        let mut seen = HashSet::new();
-        let mut candidates: Vec<_> = workspace_rows(&self.model)
-            .filter_map(|row| {
-                if !seen.insert(&row.key) {
-                    return None;
-                }
-                if self
-                    .model
-                    .projects_for_backend(&row.key.backend)
-                    .iter()
-                    .any(|project| project.id == row.project_id && project.archived)
-                {
-                    return None;
-                }
+        let candidates = octarium_client_workspace::prewarm::candidates(
+            workspace_rows(&self.model),
+            |backend| self.model.projects_for_backend(backend),
+            |backend| {
                 let control = self
                     .daemons
-                    .control_for_backend(&self.backend, &row.key.backend)
+                    .control_for_backend(&self.backend, backend)
                     .ok()?
                     .clone();
                 let daemon = control.daemon_service_id().ok()?;
-                (daemon.backend == row.key.backend).then_some((row, control, daemon))
-            })
-            .collect();
+                Some((control, daemon))
+            },
+            |key| {
+                self.model
+                    .member_activity
+                    .get(key)
+                    .map_or(0, |activity| activity.running)
+            },
+        );
         let evicted = self.prewarm.poll_ready(
             |key, current| {
                 candidates
@@ -151,14 +147,6 @@ impl Worker {
                 &mut self.warm_readings,
             );
         }
-        candidates.sort_by_key(|(row, _, _)| {
-            std::cmp::Reverse(
-                self.model
-                    .member_activity
-                    .get(&row.key)
-                    .map_or(0, |activity| activity.running),
-            )
-        });
         for (row, control, daemon) in candidates {
             let key = row.key.clone();
             let Some(ticket) = self

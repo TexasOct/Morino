@@ -1,5 +1,64 @@
 use super::*;
 
+#[test]
+fn candidates_preserve_first_row_eligibility_and_order_equal_activity() {
+    use octarium_domain::workspace::{ProjectId, WorkspaceId};
+    let row = |backend: &str, workspace: &str, root: &str| WorkspaceRow {
+        key: WorkspaceKey {
+            backend: BackendId::parse(backend).unwrap(),
+            workspace: WorkspaceId::parse(workspace).unwrap(),
+        },
+        title: workspace.into(),
+        project: root.into(),
+        project_id: ProjectId::from_persisted_path(std::path::Path::new(root)).unwrap(),
+        checkout: None,
+        naming: None,
+    };
+    let archived = row("local", "duplicate", "/tmp/archived");
+    let duplicate = row("local", "duplicate", "/tmp/active");
+    let idle = row("local", "shared", "/tmp/active");
+    let remote = row("remote", "shared", "/tmp/active");
+    let tied = row("local", "active", "/tmp/active");
+    let wrong_route = row("foreign", "active", "/tmp/active");
+    let projects = [ProjectRow {
+        id: archived.project_id.clone(),
+        title: "Archived".into(),
+        archived: true,
+        version: None,
+    }];
+    let picked = candidates(
+        [&archived, &duplicate, &idle, &remote, &tied, &wrong_route],
+        |_| &projects,
+        |backend| {
+            let (lane, epoch, owner) = if backend == &remote.key.backend {
+                ("remote", 9, &remote.key.backend)
+            } else {
+                ("local", 7, &idle.key.backend)
+            };
+            Some((
+                lane,
+                ServiceId {
+                    backend: owner.clone(),
+                    epoch,
+                },
+            ))
+        },
+        |key| usize::from(key != &idle.key),
+    );
+    let actual: Vec<_> = picked
+        .iter()
+        .map(|(row, lane, daemon)| (&row.key, *lane, daemon.epoch))
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            (&remote.key, "remote", 9),
+            (&tied.key, "local", 7),
+            (&idle.key, "local", 7)
+        ]
+    );
+}
+
 fn source(epoch: u128) -> (WorkspaceKey, ServiceId) {
     let backend = octarium_api::BackendId::parse("prewarm-test").unwrap();
     let key = WorkspaceKey {

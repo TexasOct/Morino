@@ -1,12 +1,40 @@
 //! Owns background workspace opens and their handoff to foreground selection.
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
-use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey};
 
+use crate::registry::{ProjectRow, WorkspaceRow};
 use crate::selection::{Opening, SelectionRequest};
 
 const CONCURRENT: usize = 2;
 const RETAINED: usize = 4;
+
+/// Rank reachable workspaces by activity, preserving registry order on ties.
+/// The first row for a workspace key determines eligibility.
+pub fn candidates<'a, C>(
+    rows: impl IntoIterator<Item = &'a WorkspaceRow>,
+    projects: impl Fn(&BackendId) -> &'a [ProjectRow],
+    mut route: impl FnMut(&BackendId) -> Option<(C, ServiceId)>,
+    running: impl Fn(&WorkspaceKey) -> usize,
+) -> Vec<(&'a WorkspaceRow, C, ServiceId)> {
+    let mut seen = HashSet::new();
+    let mut candidates: Vec<_> = rows
+        .into_iter()
+        .filter_map(|row| {
+            if !seen.insert(&row.key)
+                || projects(&row.key.backend)
+                    .iter()
+                    .any(|project| project.id == row.project_id && project.archived)
+            {
+                return None;
+            }
+            let (control, daemon) = route(&row.key.backend)?;
+            (daemon.backend == row.key.backend).then_some((row, control, daemon))
+        })
+        .collect();
+    candidates.sort_by_key(|(row, _, _)| std::cmp::Reverse(running(&row.key)));
+    candidates
+}
 
 pub struct Prewarm<O> {
     next: u64,

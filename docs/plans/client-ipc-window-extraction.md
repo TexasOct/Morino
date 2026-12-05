@@ -104,6 +104,7 @@
 - `ui-terminal::binding::Retained` 由前台与 worker 共享。Terminal 管理当前绑定、按工作区的接管索引及保留绑定，宿主在切换、断线和归档时提供生命周期通知。
 - `ui-terminal::view::WindowMounts` 随原生 Terminal 挂载注册和撤回标签投影，并汇总各绑定的输入法组合状态。窗口通过只读信号观察这两项状态。
 - `ui-terminal::focus::WindowFocus` 管理焦点请求、弹层退出、超时和回执。宿主验证捕获的资源与布局，并返回是否观察到原生焦点。
+- `client-workspace::prewarm` 按工作区身份、项目归档状态、连接归属和活动排序筛选预热候选。宿主提供已登记的行与可用连接。
 - 完成合并版本的 AppKit 跨功能恢复与输入源候选窗验收，继续核对原生唤醒和全量串行门禁失败。
 
 ### 最近一轮注册迁移

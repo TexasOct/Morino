@@ -377,30 +377,19 @@ impl ViewState {
     /// Open the awaited created session once it is listed; drop the wait
     /// when the request settled without one (the worker reported the error).
     pub(super) fn follow_created_session(&self, next: &Model) {
-        use octarium_ui_sessions::first_prompt::{CreationFollow, creation_follow};
+        use octarium_ui_sessions::first_prompt::CreationFollow;
 
         let Some(submission) = self.session_awaiting.get_untracked() else {
             return;
         };
-        match creation_follow(
-            submission,
-            next.created.as_ref(),
-            next.creation_settled,
-            &next.sessions,
-        ) {
+        match self.creation_follow(submission, next) {
             CreationFollow::Ready(row) => {
-                if self.navigation_blocked() {
-                    return;
-                }
-                if !self.first_send_can_follow(submission, next) {
-                    self.abandon_first_send();
-                    return;
-                }
                 self.session_awaiting.set(None);
                 if self.admit_session(row.key.clone()) {
                     self.first_send_followed(submission, row.key.clone(), row.incarnation);
                 }
             }
+            CreationFollow::Abandon => self.abandon_first_send(),
             CreationFollow::Settled => self.session_awaiting.set(None),
             CreationFollow::Waiting => {}
         }

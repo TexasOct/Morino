@@ -7,7 +7,10 @@ use octarium_api::WorkspaceKey;
 use octarium_sync::PoisonExt;
 #[cfg(test)]
 use octarium_ui_sessions::first_prompt::READING_GRACE;
-use octarium_ui_sessions::first_prompt::{Handoff, LeafSelection, Observation, Poll, PollContext};
+use octarium_ui_sessions::first_prompt::{
+    CreationFollow, CreationFollowContext, Handoff, LeafSelection, Observation, Poll, PollContext,
+    creation_follow,
+};
 
 use super::*;
 use crate::runtime::session::FirstPromptReceipt;
@@ -141,16 +144,25 @@ impl ViewState {
         }
     }
 
-    pub(super) fn first_send_can_follow(&self, submission: u64, model: &Model) -> bool {
+    pub(super) fn creation_follow<'a>(
+        &self,
+        submission: u64,
+        model: &'a Model,
+    ) -> CreationFollow<'a> {
         self.first_send.with_untracked(|send| {
-            send.as_ref().is_none_or(|send| {
-                send.prompt.allows_follow(
-                    submission,
-                    self.leaf_id(),
-                    observation(model),
-                    &leaf_selection(&self.active()),
-                )
-            })
+            creation_follow(
+                submission,
+                model.created.as_ref(),
+                model.creation_settled,
+                &model.sessions,
+                CreationFollowContext {
+                    handoff: send.as_ref().map(|send| &send.prompt),
+                    observation: observation(model),
+                    active: &leaf_selection(&self.active()),
+                    leaf: self.leaf_id(),
+                    navigation_blocked: self.navigation_blocked(),
+                },
+            )
         })
     }
 

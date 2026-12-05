@@ -37,6 +37,8 @@ pub use actions::{
 mod custody;
 pub use custody::SessionHandle;
 mod drafts;
+#[cfg(test)]
+pub(crate) use drafts::composer::test_snapshot;
 mod history;
 // Client-owned IM window; projection reads it together with the stream.
 mod window;

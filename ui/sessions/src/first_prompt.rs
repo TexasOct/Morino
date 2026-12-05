@@ -13,27 +13,56 @@ use octarium_ui_surface::dock::tiling::LeafId;
 
 use crate::{controller::creation::FirstPromptReceipt, row::SessionRow};
 
+#[cfg(test)]
+mod tests;
+
 pub enum CreationFollow<'a> {
     Waiting,
     Settled,
+    Abandon,
     Ready(&'a SessionRow),
 }
 
-/// An observed row must match the session named by this submission's receipt.
+pub struct CreationFollowContext<'a> {
+    pub handoff: Option<&'a Handoff>,
+    pub observation: Observation<'a>,
+    pub active: &'a LeafSelection,
+    pub leaf: LeafId,
+    pub navigation_blocked: bool,
+}
+
+/// Match the original submission and decide whether it can place its tab.
 pub fn creation_follow<'a>(
     submission: u64,
     created: Option<&(u64, SessionKey)>,
     settled: u64,
     rows: &'a [SessionRow],
+    context: CreationFollowContext<'_>,
 ) -> CreationFollow<'a> {
-    match created {
-        Some((request, key)) if *request == submission => rows
-            .iter()
-            .find(|row| &row.key == key)
-            .map_or(CreationFollow::Waiting, CreationFollow::Ready),
-        _ if settled >= submission => CreationFollow::Settled,
-        _ => CreationFollow::Waiting,
+    let Some((_, key)) = created.filter(|(request, _)| *request == submission) else {
+        return if settled >= submission {
+            CreationFollow::Settled
+        } else {
+            CreationFollow::Waiting
+        };
+    };
+    let Some(row) = rows.iter().find(|row| &row.key == key) else {
+        return CreationFollow::Waiting;
+    };
+    if context.navigation_blocked {
+        return CreationFollow::Waiting;
     }
+    if context.handoff.is_some_and(|handoff| {
+        !handoff.allows_follow(
+            submission,
+            context.leaf,
+            context.observation,
+            context.active,
+        )
+    }) {
+        return CreationFollow::Abandon;
+    }
+    CreationFollow::Ready(row)
 }
 
 pub const READING_GRACE: Duration = Duration::from_secs(3);
@@ -259,7 +288,7 @@ impl Handoff {
         }
     }
 
-    pub fn allows_follow(
+    fn allows_follow(
         &self,
         submission: u64,
         leaf: LeafId,

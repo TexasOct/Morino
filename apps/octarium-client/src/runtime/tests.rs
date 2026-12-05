@@ -1205,7 +1205,11 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         match denied.poll() {
-            Err(crate::RemoteError::Operation(error)) if error.code == ErrorCode::Denied => break,
+            Err(octarium_client_ipc::request::RequestError::Operation(error))
+                if error.code == ErrorCode::Denied =>
+            {
+                break;
+            }
             Ok(None) => {}
             result => panic!("unleased overview wasn't denied: {result:?}"),
         }
@@ -1228,7 +1232,11 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         match old.poll() {
-            Err(crate::RemoteError::Closed(reason)) if reason.contains("lease ended") => break,
+            Err(octarium_client_ipc::request::RequestError::Closed(reason))
+                if reason.contains("lease ended") =>
+            {
+                break;
+            }
             Ok(None) => {}
             result => panic!("old Git overview survived lease replacement: {result:?}"),
         }

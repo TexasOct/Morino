@@ -6,6 +6,7 @@
 //! rendering lives in [`view`], which reads the App's published model through
 //! [`view::GitModel`] and shares the product's theme and components.
 pub(crate) mod graph;
+pub mod ipc;
 pub mod local_summary;
 pub(crate) mod patch;
 pub mod port;

@@ -1,0 +1,99 @@
+//! Typed Git status replica on an already acquired workspace lane.
+use std::{
+    sync::Arc,
+    task::Waker,
+    thread,
+    time::{Duration, Instant},
+};
+
+use octarium_api::{
+    ServiceId, WorkspaceKey,
+    observe::{Baseline, resources::GitOverview},
+};
+use octarium_client_ipc::{
+    control_lane::ControlLane,
+    inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
+    observe::{OpenAck, PreparedOpen, receive_git_overview},
+    request::{RequestError, Requests},
+    subscription::LocalSubscription,
+};
+use octarium_wire::observe::Receiver;
+
+pub struct Overview {
+    requests: Arc<Requests>,
+    stream: LocalSubscription,
+    receiver: Receiver,
+    receipt: Option<OpenAck>,
+    deadline: Instant,
+}
+
+impl Overview {
+    pub fn open(
+        requests: Arc<Requests>,
+        lane: &ControlLane,
+        service: &ServiceId,
+        workspace: WorkspaceKey,
+    ) -> Result<Self, RequestError> {
+        let open = PreparedOpen::git_overview(&requests, service, workspace)?;
+        let stream = LocalSubscription::register(lane, open.subscription(), None);
+        stream.queue().wake_current_thread();
+        let (receiver, receipt) = open.send(Some(thread::current()))?;
+        Ok(Self {
+            requests,
+            stream,
+            receiver,
+            receipt: Some(receipt),
+            deadline: Instant::now() + Duration::from_secs(12),
+        })
+    }
+
+    pub fn received_revision(&self) -> u64 {
+        self.stream.queue().received_revision()
+    }
+
+    pub fn poll_woken(&mut self, waker: &Waker) -> Result<Option<&GitOverview>, RequestError> {
+        if let Some(receipt) = &self.receipt {
+            receipt.register_waker(waker);
+        }
+        // Registration is consumed on delivery. Rearm before each poll.
+        self.stream.queue().register_waker(waker);
+        self.poll()
+    }
+
+    pub fn poll(&mut self) -> Result<Option<&GitOverview>, RequestError> {
+        if let Some(receipt) = &self.receipt {
+            match receipt.try_ack(&self.requests)? {
+                Some(()) => self.receipt = None,
+                None if Instant::now() < self.deadline => return Ok(None),
+                None => return Err(RequestError::Timeout),
+            }
+        }
+        let mut changed = false;
+        for _ in 0..=MAX_SUBSCRIPTION_EVENTS {
+            let Some(frame) = self.stream.queue().pop() else {
+                break;
+            };
+            let event = match frame {
+                SubscriptionFrame::Event(event) => event,
+                SubscriptionFrame::Resync(event) => return Err(RequestError::Closed(event.reason)),
+                SubscriptionFrame::Closed(reason) => return Err(RequestError::Closed(reason)),
+            };
+            receive_git_overview(&mut self.receiver, event)?;
+            changed = true;
+        }
+        match self.receiver.value() {
+            Some(Baseline::GitOverview(view)) if changed => Ok(Some(view)),
+            None if Instant::now() >= self.deadline => Err(RequestError::Timeout),
+            _ => Ok(None),
+        }
+    }
+}
+
+impl Drop for Overview {
+    fn drop(&mut self) {
+        if self.stream.stop() {
+            let (operation, arguments) = self.stream.unsubscribe_request();
+            let _ = self.requests.send_without_wait(operation, arguments);
+        }
+    }
+}

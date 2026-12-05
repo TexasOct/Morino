@@ -210,14 +210,17 @@ impl RemoteWorkspace {
     }
     pub(crate) fn observe_git_overview(
         &self,
-    ) -> Result<super::remote::git_overview::Overview, RemoteError> {
+    ) -> Result<octarium_ui_git::ipc::overview::Overview, octarium_client_ipc::request::RequestError>
+    {
         self.client
             .observe_git_overview(&self.backend.identity(), self.key.clone())
     }
 
     /// Git work uses this acquired lane, never an unleased control connection.
     pub fn git(&self) -> crate::RemoteGit {
-        crate::RemoteGit::new(self.client.clone(), self.key.clone())
+        crate::RemoteGit::new(self.client.requests.clone(), self.key.clone(), |error| {
+            remote_failed(error.into())
+        })
     }
 
     pub fn pty_opener(&self) -> crate::PtyOpener {

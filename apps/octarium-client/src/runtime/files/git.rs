@@ -3,7 +3,7 @@ use octarium_sync::PoisonExt;
 pub(in crate::runtime) use octarium_ui_git::reader::OverviewDemand as DemandSlot;
 
 use super::*;
-use crate::ipc::remote::git_overview::Overview;
+use octarium_ui_git::ipc::overview::Overview;
 
 pub(in crate::runtime) type StatusCache = ReadCache<octarium_api::observe::resources::GitOverview>;
 

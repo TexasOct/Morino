@@ -24,7 +24,7 @@ struct Ready {
 
 struct Resources {
     files: Option<FileBrowser>,
-    git: Option<crate::ipc::remote::git_overview::Overview>,
+    git: Option<octarium_ui_git::ipc::overview::Overview>,
     deadline: Instant,
 }
 

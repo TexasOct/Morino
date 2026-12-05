@@ -25,7 +25,6 @@ use octarium_wire::{
     lifecycle::{WireSubscribeReply, WireSubscriptionResource, WireUnsubscribed},
 };
 
-pub(crate) mod git_overview;
 pub(crate) mod members;
 pub(crate) mod session_detail;
 mod subscription;
@@ -497,6 +496,19 @@ impl RemoteClient {
         self.requests
             .send_without_wait(operation, arguments)
             .map_err(RemoteError::from)
+    }
+
+    pub(crate) fn observe_git_overview(
+        &self,
+        service: &octarium_api::ServiceId,
+        workspace: octarium_api::WorkspaceKey,
+    ) -> Result<octarium_ui_git::ipc::overview::Overview, RequestError> {
+        octarium_ui_git::ipc::overview::Overview::open(
+            self.requests.clone(),
+            &self.control_lane,
+            service,
+            workspace,
+        )
     }
 
     /// Diagnostic liveness of this physical lane.

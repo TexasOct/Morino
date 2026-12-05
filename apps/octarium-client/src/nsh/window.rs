@@ -166,7 +166,7 @@ pub(crate) struct ViewState {
     >,
     pub(crate) naming: Signal<Option<rename::Naming>>,
     naming_fields: rename::Fields,
-    pub(crate) file_creation: octarium_ui_files::create::CreateController,
+    pub(crate) file_creation: octarium_ui_files::create::window::Registration,
     pub(crate) file_mutation: Signal<Option<files::mutate::FileMutation>>,
     file_mutation_fields: octarium_ui_files::view::files::form::MutationFields,
     pub(crate) closes: Signal<CloseQueue>,

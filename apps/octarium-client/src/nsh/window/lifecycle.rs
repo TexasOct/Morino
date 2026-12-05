@@ -173,7 +173,7 @@ impl ViewState {
             closed_tabs: signal(Vec::new()),
             naming: signal_with(None, SignalEquals::Never),
             naming_fields: rename::Fields::new(),
-            file_creation: Default::default(),
+            file_creation: octarium_ui_files::create::window::register(),
             file_mutation: signal_with(None, SignalEquals::Never),
             file_mutation_fields: Default::default(),
             closes: signal(CloseQueue::default()),

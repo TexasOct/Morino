@@ -19,6 +19,7 @@ use crate::{
 pub mod coordinator;
 #[cfg(test)]
 mod tests;
+pub mod window;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PreparationPhase {
@@ -268,7 +269,7 @@ impl Naming {
 
 /// The window is the lifetime owner; disposable presentations only observe it.
 #[derive(Clone)]
-pub struct CreateController {
+struct CreateController {
     active: Signal<Option<Naming>>,
     fields: Fields,
 }
@@ -283,13 +284,13 @@ impl Default for CreateController {
 }
 
 impl CreateController {
-    pub fn active(&self) -> ReadSignal<Option<Naming>> {
+    fn active(&self) -> ReadSignal<Option<Naming>> {
         self.active.read_only()
     }
 
     /// Resolve the lexical parent in the captured projection, never in a
     /// freshly selected workspace at confirm time.
-    pub fn resolve_parent(
+    fn resolve_parent(
         target: &CreateTarget,
         tree: Option<&TreeProjectionItem>,
     ) -> Result<(String, TreeProjectionKey), BackendError> {
@@ -318,7 +319,7 @@ impl CreateController {
         Ok((parent, key))
     }
 
-    pub fn start(
+    fn start(
         &self,
         service: ServiceId,
         target: CreateTarget,
@@ -345,14 +346,14 @@ impl CreateController {
         Ok(())
     }
 
-    pub fn is_current(&self, token: &Rc<()>) -> bool {
+    fn is_current(&self, token: &Rc<()>) -> bool {
         self.active.with_untracked(|f| {
             f.as_ref()
                 .is_some_and(|f| f.visible.get_untracked() && Rc::ptr_eq(&f.token, token))
         })
     }
 
-    pub fn submit(&self, blocked: bool, current: impl Fn(&ServiceId, &CreateTarget) -> bool) {
+    fn submit(&self, blocked: bool, current: impl Fn(&ServiceId, &CreateTarget) -> bool) {
         let Some(file) = self.active.get_untracked() else {
             return;
         };
@@ -369,7 +370,7 @@ impl CreateController {
         }
     }
 
-    pub fn dismiss(&self, should_restore: impl FnOnce(&ServiceId, &CreateTarget) -> bool) {
+    fn dismiss(&self, should_restore: impl FnOnce(&ServiceId, &CreateTarget) -> bool) {
         let Some(file) = self.active.get_untracked() else {
             return;
         };
@@ -392,7 +393,7 @@ impl CreateController {
         self.active.set(None);
     }
 
-    pub fn tick(
+    fn tick(
         &self,
         blocked: impl FnOnce() -> bool,
         current: impl Fn(&ServiceId, &CreateTarget) -> bool,

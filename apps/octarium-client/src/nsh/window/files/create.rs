@@ -5,12 +5,23 @@ use octarium_ui_files::TreeProjectionKey;
 #[cfg(test)]
 use octarium_ui_files::view::files::FileCreateKind;
 use octarium_ui_files::{
-    create::{CreateController, Preparation},
+    create::window::{Observation, Start, Tick},
     view::files::CreateTarget,
 };
 
 use super::super::*;
 use crate::runtime::files::create::Capture;
+
+fn observation(model: &model::Model) -> Observation<'_> {
+    Observation {
+        connected: model.connected,
+        composing: model.files_composing,
+        request: model.request,
+        workspace: model.selected.as_ref(),
+        service: model.service.as_ref(),
+        files: &model.files,
+    }
+}
 
 impl ViewState {
     pub(crate) fn file_name_visible(&self) -> bool {
@@ -19,14 +30,8 @@ impl ViewState {
             .with(|f| f.as_ref().is_some_and(|f| f.visible.get()))
     }
     fn file_target_current(&self, service: &ServiceId, target: &CreateTarget) -> bool {
-        self.model.with(|m| {
-            m.connected
-                && !m.files_composing
-                && m.request == target.scope.request
-                && m.selected.as_ref() == Some(&target.scope.workspace)
-                && m.service.as_ref() == Some(service)
-                && target.current_in(&m.files)
-        })
+        self.model
+            .with(|model| (self.file_creation.accepts)(observation(model), service, target))
     }
     /// Compatibility root seam for internal fixtures.
     #[cfg(test)]
@@ -69,52 +74,47 @@ impl ViewState {
         target: CreateTarget,
         trigger: ElementRef,
     ) -> Result<(), BackendError> {
-        if self.navigation_blocked()
+        let blocked = self.navigation_blocked()
             || self.close_confirmation_open()
-            || self.naming.with(|n| n.is_some())
-            || capture.scope != target.scope
-            || !self.file_target_current(&capture.service, &target)
-        {
-            return Err(BackendError::new(
-                ErrorCode::StaleRevision,
-                "The captured file target is unavailable",
-            ));
-        }
+            || self.naming.with(|n| n.is_some());
+        let admitted = self.model.with_untracked(|model| {
+            (self.file_creation.admit)(Start {
+                scope: capture.scope.clone(),
+                service: capture.service.clone(),
+                target,
+                blocked,
+                observation: observation(model),
+                connection_available: self.connection.is_some(),
+            })
+        })?;
         let connection = self.connection.as_ref().ok_or_else(|| {
             BackendError::new(ErrorCode::WorkerFailed, "The connection is unavailable")
         })?;
-        let (parent, key) = self
-            .model
-            .with_untracked(|m| CreateController::resolve_parent(&target, m.files.tree.as_ref()))?;
-        let service = capture.service.clone();
-        self.file_creation.start(
-            service,
-            target,
-            key,
+        (self.file_creation.start)(
+            admitted,
             Rc::new(move || {
                 trigger.focus();
             }),
-            || {
-                let ticket = connection.prepare_file_directory(capture, parent)?;
+            &mut |parent| {
+                let ticket = connection.prepare_file_directory(capture.clone(), parent)?;
                 self.dismiss_file_mutation();
-                Ok(Preparation::from_ticket(ticket))
+                Ok(ticket)
             },
         )
     }
 
     pub(crate) fn file_name_is_current(&self, token: &Rc<()>) -> bool {
-        self.file_creation.is_current(token)
+        (self.file_creation.is_current)(token)
     }
 
     pub(crate) fn submit_inline_file_name(&self) {
-        self.file_creation
-            .submit(self.navigation_blocked(), |service, target| {
-                self.file_target_current(service, target)
-            });
+        (self.file_creation.submit)(self.navigation_blocked(), &|service, target| {
+            self.file_target_current(service, target)
+        });
     }
 
     pub(crate) fn dismiss_file_name(&self) {
-        self.file_creation.dismiss(|service, target| {
+        (self.file_creation.dismiss)(&|service, target| {
             self.file_target_current(service, target)
                 && !self.close_confirmation_open()
                 && !self.navigation_blocked()
@@ -122,11 +122,11 @@ impl ViewState {
     }
 
     pub(in crate::nsh::window) fn poll_file_name(&self) {
-        self.file_creation.tick(
-            || self.navigation_blocked(),
-            |service, target| self.file_target_current(service, target),
-            || !self.navigation_blocked() && !self.close_confirmation_open(),
-            |scope| {
+        (self.file_creation.tick)(Tick {
+            blocked: &|| self.navigation_blocked(),
+            current: &|service, target| self.file_target_current(service, target),
+            can_restore_focus: &|| !self.navigation_blocked() && !self.close_confirmation_open(),
+            scope_current: &|scope| {
                 self.model.with_untracked(|m| {
                     m.connected
                         && m.request == scope.request
@@ -134,11 +134,11 @@ impl ViewState {
                         && m.files.scope.as_ref() == Some(scope)
                 })
             },
-            |intent| {
+            refresh: &|intent| {
                 if let Some(connection) = &self.connection {
                     let _ = connection.files(intent);
                 }
             },
-        );
+        });
     }
 }

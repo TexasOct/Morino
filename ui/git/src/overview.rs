@@ -46,7 +46,7 @@ pub fn register_workspace<'a>(
 }
 
 impl WorkspaceRegistration<'_> {
-    fn open(self) -> Result<Overview, RequestError> {
+    pub(crate) fn open(self) -> Result<Overview, RequestError> {
         Overview::open(
             self.requests.clone(),
             self.lane,
@@ -124,15 +124,14 @@ pub struct Observation {
 pub struct ObservationTurn<'a> {
     pub key: OverviewKey,
     pub request: u64,
-    pub demand: &'a OverviewDemand,
     pub current_request: &'a dyn Fn() -> u64,
     pub waker: &'a Waker,
 }
 
 impl ObservationTurn<'_> {
-    fn wanted(&self) -> Option<u64> {
+    fn wanted(&self, demand: &OverviewDemand) -> Option<u64> {
         ((self.current_request)() == self.request)
-            .then(|| self.demand.wanted(self.request, &self.key.service))
+            .then(|| demand.wanted(self.request, &self.key.service))
             .flatten()
     }
 }
@@ -143,26 +142,16 @@ impl Observation {
         wanted.is_some() && wanted == self.generation
     }
 
-    pub fn poll_registered(
-        &mut self,
-        turn: ObservationTurn<'_>,
-        source: WorkspaceRegistration<'_>,
-        reader: &mut GitReader,
-        cache: &mut OverviewCache,
-        summaries: &mut HashMap<WorkspaceKey, WorkspaceGitSummary>,
-    ) {
-        self.poll(turn, || source.open(), reader, cache, summaries);
-    }
-
     pub(crate) fn poll(
         &mut self,
         turn: ObservationTurn<'_>,
+        demand: &OverviewDemand,
         open: impl FnOnce() -> Result<Overview, RequestError>,
         reader: &mut GitReader,
         cache: &mut OverviewCache,
         summaries: &mut HashMap<WorkspaceKey, WorkspaceGitSummary>,
     ) {
-        let wanted = turn.wanted();
+        let wanted = turn.wanted(demand);
         let mut opened = false;
         let mut failure = None;
         if self.generation != wanted {
@@ -185,7 +174,7 @@ impl Observation {
             .stream
             .as_mut()
             .map(|stream| stream.poll_woken(turn.waker));
-        if wanted.is_none() || wanted != turn.wanted() {
+        if wanted.is_none() || wanted != turn.wanted(demand) {
             return;
         }
         if opened {
@@ -241,10 +230,10 @@ mod tests {
                     root: "/repo".into(),
                 },
                 request: 17,
-                demand: &demand,
                 current_request: &|| 17,
                 waker: Waker::noop(),
             },
+            &demand,
             || {
                 demand.set(17, None);
                 demand.set(17, Some(service.clone()));

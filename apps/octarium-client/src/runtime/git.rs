@@ -38,34 +38,30 @@ impl Connection {
 
 impl Worker {
     fn with_git_runtime<T>(&mut self, apply: impl FnOnce(Registration<'_>) -> T) -> T {
-        apply(Registration {
-            current_request: &|| self.request.load(Ordering::Acquire),
-            demand: &self.git_demand,
-            foreground: self.observation.as_mut().map(|observation| Foreground {
+        apply(self.git.register(
+            &|| self.request.load(Ordering::Acquire),
+            self.observation.as_mut().map(|observation| Foreground {
                 service: &observation.service,
                 observation: &mut observation.git_overview,
             }),
-            reader: &mut self.git,
-            sweep: &mut self.git_probe,
-            published: &mut self.model.git,
-        })
+            &mut self.model.git,
+        ))
     }
 
     pub(super) fn poll_git_overview(&mut self) {
         let Some(observation) = &mut self.observation else {
             return;
         };
-        observation.git_overview.poll_registered(
+        let key = overview_key(observation);
+        self.git.poll_overview(
+            &mut observation.git_overview,
             ObservationTurn {
-                key: overview_key(observation),
+                key,
                 request: self.model.request,
-                demand: &self.git_demand,
                 current_request: &|| self.request.load(Ordering::Acquire),
                 waker: self.tasks.waker(),
             },
             register_overview(&observation.workspace),
-            &mut self.git,
-            &mut self.git_status_cache,
             &mut self.model.workspace_git,
         );
     }
@@ -99,7 +95,7 @@ impl Worker {
                 },
             ),
         });
-        self.git_probe.refresh(
+        self.git.refresh_summaries(
             self.model.connected,
             workspaces,
             std::time::Instant::now(),

@@ -209,7 +209,7 @@ impl Harness {
             locale: worker.locale.clone(),
             panes,
             reading_demand: worker.reading_demand.clone(),
-            git_demand: worker.git_demand.clone(),
+            git_demand: worker.git.demand(),
             git_submit: octarium_ui_git::view::git::unavailable_submit(),
             registry_refreshes: Default::default(),
             file_creates: worker.file_creates.clone(),

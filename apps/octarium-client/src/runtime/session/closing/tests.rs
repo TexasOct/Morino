@@ -98,7 +98,6 @@ pub(in crate::runtime) fn worker() -> Worker {
         warm_readings: Default::default(),
         pane_intents: mpsc::sync_channel(1).1,
         reading_demand: Default::default(),
-        git_demand: Default::default(),
         file_creates: files::create::Owner::default(),
         project_roots: mpsc::sync_channel(1).1,
         creations: Default::default(),
@@ -119,8 +118,7 @@ pub(in crate::runtime) fn worker() -> Worker {
         presentation: Arc::default(),
         files: None,
         files_registration: octarium_ui_files::browser::workspace::register(),
-        git: GitReader::start().unwrap(),
-        git_status_cache: Default::default(),
+        git: GitRuntime::start().unwrap(),
         files_tree_cache: Default::default(),
         files_incarnation: 0,
         files_admission_error: None,
@@ -131,7 +129,6 @@ pub(in crate::runtime) fn worker() -> Worker {
         prewarm_window_ready: Arc::default(),
         pending_editor: None,
         pending_preferences: None,
-        git_probe: Default::default(),
     }
 }
 pub(crate) struct Harness {
@@ -169,7 +166,7 @@ impl Harness {
             locale: worker.locale.clone(),
             panes,
             reading_demand: worker.reading_demand.clone(),
-            git_demand: worker.git_demand.clone(),
+            git_demand: worker.git.demand(),
             git_submit: octarium_ui_git::view::git::unavailable_submit(),
             registry_refreshes: Default::default(),
             file_creates: worker.file_creates.clone(),

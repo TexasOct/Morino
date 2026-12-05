@@ -132,9 +132,8 @@ impl Worker {
                 if let Some(files) = &mut resources.files {
                     files.poll(&mut self.files_tree_cache);
                 }
-                resources
-                    .git
-                    .poll(&mut self.git_status_cache, self.tasks.waker());
+                self.git
+                    .poll_prewarm(&mut resources.git, self.tasks.waker());
                 Some(ready.settled())
             },
             |key| {

@@ -33,10 +33,12 @@ use octarium_ui_files::{
     browser::{FileBrowser, FilesIntent, FilesScope},
     editor::Editor,
 };
-use octarium_ui_git::overview::OverviewCache;
 #[cfg(test)]
 use octarium_ui_git::reader::GitPresence;
-use octarium_ui_git::reader::{GitIntent, GitReader, GitScope, OverviewDemand};
+use octarium_ui_git::{
+    reader::{GitIntent, GitScope, OverviewDemand},
+    runtime::Runtime as GitRuntime,
+};
 use octarium_ui_sessions::{
     controller::{
         DraftFactory, SessionController, SessionHandle,
@@ -337,7 +339,6 @@ struct Worker {
     viewport_handoffs: viewport_cache::Previews,
     pane_intents: Receiver<PaneIntent>,
     reading_demand: session::details::DemandSlot,
-    git_demand: OverviewDemand,
     file_creates: files::create::Owner,
     project_roots: Receiver<workspace::AddProject>,
     creations: octarium_ui_sessions::controller::creation::Creations,
@@ -356,8 +357,7 @@ struct Worker {
     local_preferences: Arc<Mutex<Option<octarium_ui_settings::preferences::LocalStateHandle>>>,
     files: Option<FileBrowser>,
     files_registration: octarium_ui_files::browser::workspace::Registration,
-    git: GitReader,
-    git_status_cache: OverviewCache,
+    git: GitRuntime,
     files_tree_cache: octarium_ui_files::browser::workspace::TreeCache,
     files_incarnation: u64,
     files_admission_error: Option<(FilesScope, String)>,
@@ -371,10 +371,6 @@ struct Worker {
         WorkspaceKey,
         Result<Option<octarium_store::persistence::ClientStateV4>, String>,
     )>,
-    /// When the last workspace-fact sweep started. Repository facts change
-    /// outside this client (a branch switch in a terminal), so the cached key
-    /// alone cannot keep the navigator honest.
-    git_probe: octarium_ui_git::local_summary::Sweep,
 }
 
 impl Connection {

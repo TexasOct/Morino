@@ -678,7 +678,7 @@ impl Worker {
                     }
                 }
                 TaskOutcome::WorkspaceGitReady { sweep } => {
-                    changed |= self.git_probe.apply(
+                    changed |= self.git.apply_summaries(
                         sweep,
                         |key, path| {
                             self.model
@@ -904,8 +904,8 @@ impl Worker {
             },
             observation.workspace.git().service(),
             observation.workspace.workspace_root().to_path_buf(),
+            &mut self.model.git,
         );
-        self.model.git = self.git.view.clone();
         // Preparing an observation never starts a process. Finish this fallible
         // acquisition before transferring any session custody.
         octarium_ui_terminal::binding::Admission::new(
@@ -969,10 +969,8 @@ impl Worker {
             &mut self.warm_readings,
         );
         self.prepare_workspace_details(observation, self.model.request, hints);
-        self.git_status_cache.reveal(
-            &crate::runtime::git::overview_key(observation),
-            &mut self.git,
-        );
+        self.git
+            .reveal(&crate::runtime::git::overview_key(observation));
         self.model.files.cached_tree = self
             .files_tree_cache
             .restore(&files::tree_cache_key(observation));

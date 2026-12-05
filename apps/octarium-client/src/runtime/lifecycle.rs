@@ -91,13 +91,12 @@ impl Connection {
         let (panes, pane_intents) = mpsc::sync_channel(16);
         let reading_demand = session::details::DemandSlot::default();
         let worker_reading_demand = reading_demand.clone();
-        let git_demand = OverviewDemand::default();
-        let worker_git_demand = git_demand.clone();
         let (projects, project_roots) = mpsc::sync_channel(2);
         let git = {
             let _guard = crate::async_runtime::runtime().enter();
-            GitReader::start()?
+            GitRuntime::start()?
         };
+        let git_demand = git.demand();
         // Capture storage policy once; reconnecting never recaptures it. The
         // injected factory opens each scoped store lazily on the worker.
         let draft_root = client_directory.join("session-drafts-v1");
@@ -154,7 +153,6 @@ impl Connection {
                 warm_readings: Default::default(),
                 pane_intents,
                 reading_demand: worker_reading_demand,
-                git_demand: worker_git_demand,
                 file_creates: worker_file_creates,
                 project_roots,
                 creations: Default::default(),
@@ -173,7 +171,6 @@ impl Connection {
                 files: None,
                 files_registration: octarium_ui_files::browser::workspace::register(),
                 git,
-                git_status_cache: Default::default(),
                 files_tree_cache: Default::default(),
                 files_incarnation: 0,
                 files_admission_error: None,
@@ -184,7 +181,6 @@ impl Connection {
                 prewarm_window_ready: worker_prewarm_window_ready,
                 pending_editor: None,
                 pending_preferences: None,
-                git_probe: Default::default(),
             }
             .run()
             .await;
@@ -650,10 +646,7 @@ impl Worker {
                 let files_changed = self.project_files() || self.model.files.error != files_error;
                 changed |= files_changed;
                 changed |= self.tick_git();
-                if self.model.git != self.git.view {
-                    self.model.git = self.git.view.clone();
-                    changed = true;
-                }
+                changed |= self.git.publish(&mut self.model.git);
                 changed |= self.apply_edits();
                 for snapshot in self.snapshots.values() {
                     if self.session.reconcile(

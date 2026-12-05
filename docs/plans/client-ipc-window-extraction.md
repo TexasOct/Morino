@@ -97,6 +97,7 @@
 - `client-workspace::workspace` 从已授权的成员清单汇总工作区活动。删除客户端 `runtime/session/lane` 的重复成员索引。
 - Sessions 和 Terminal 分别把自身状态转换成标签活动。`ui-surface::window::tab::activity` 管理已读回执和指示器优先级。客户端观察前台焦点并投递标签活动更新。
 - 重命名表单和原始回执归 `ui-surface::window::rename`。项目和工作区更名校验、命令构造和登记表投影归 `client-workspace::registry`。
+- `ui-git::runtime::Runtime` 管理读取器、可见需求、预热与前台共享的概览缓存，以及侧栏扫描。宿主提供当前观察、工作区根路径和任务调度。
 - 完成合并版本的 AppKit 跨功能恢复与输入源候选窗验收，继续核对原生唤醒和全量串行门禁失败。
 
 ### 最近一轮注册迁移

@@ -1,11 +1,22 @@
 //! Foreground runtime policy over the workspace and publication bound by the host.
-use octarium_api::ServiceId;
-use std::rc::Rc;
+use octarium_api::{ServiceId, WorkspaceKey};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+    task::Waker,
+    time::Instant,
+};
 
 use crate::{
-    local_summary::Sweep,
-    overview::Observation,
-    reader::{GitAction, GitIntent, GitReader, GitView, OverviewDemand},
+    local_summary::{CompletedSweep, Scan, Sweep, WorkspaceLocation},
+    overview::{
+        Observation, ObservationTurn, OverviewCache, OverviewKey, Prewarm, WorkspaceRegistration,
+    },
+    port::GitService,
+    reader::{
+        GitAction, GitIntent, GitReader, GitScope, GitView, OverviewDemand, WorkspaceGitSummary,
+    },
     view::git::Submit,
 };
 
@@ -31,14 +42,115 @@ pub struct Foreground<'a> {
     pub observation: &'a mut Observation,
 }
 
+pub struct Runtime {
+    demand: OverviewDemand,
+    reader: GitReader,
+    cache: OverviewCache,
+    sweep: Sweep,
+}
+
+impl Runtime {
+    pub fn start() -> std::io::Result<Self> {
+        Ok(Self {
+            demand: OverviewDemand::default(),
+            reader: GitReader::start()?,
+            cache: OverviewCache::default(),
+            sweep: Sweep::default(),
+        })
+    }
+
+    pub fn demand(&self) -> OverviewDemand {
+        self.demand.clone()
+    }
+
+    pub fn register<'a>(
+        &'a mut self,
+        current_request: &'a dyn Fn() -> u64,
+        foreground: Option<Foreground<'a>>,
+        published: &'a mut GitView,
+    ) -> Registration<'a> {
+        Registration {
+            current_request,
+            demand: &self.demand,
+            foreground,
+            reader: &mut self.reader,
+            sweep: &mut self.sweep,
+            published,
+        }
+    }
+
+    pub fn attach(
+        &mut self,
+        scope: GitScope,
+        service: GitService,
+        root: PathBuf,
+        published: &mut GitView,
+    ) {
+        self.reader.attach(scope, service, root);
+        *published = self.reader.view.clone();
+    }
+
+    pub fn reveal(&mut self, key: &OverviewKey) {
+        self.cache.reveal(key, &mut self.reader);
+    }
+
+    pub fn publish(&self, published: &mut GitView) -> bool {
+        if *published == self.reader.view {
+            return false;
+        }
+        *published = self.reader.view.clone();
+        true
+    }
+
+    pub fn poll_overview(
+        &mut self,
+        observation: &mut Observation,
+        turn: ObservationTurn<'_>,
+        source: WorkspaceRegistration<'_>,
+        summaries: &mut HashMap<WorkspaceKey, WorkspaceGitSummary>,
+    ) {
+        observation.poll(
+            turn,
+            &self.demand,
+            || source.open(),
+            &mut self.reader,
+            &mut self.cache,
+            summaries,
+        );
+    }
+
+    pub fn poll_prewarm(&mut self, prewarm: &mut Prewarm, waker: &Waker) {
+        prewarm.poll(&mut self.cache, waker);
+    }
+
+    pub fn refresh_summaries<'a>(
+        &mut self,
+        connected: bool,
+        workspaces: impl Iterator<Item = WorkspaceLocation<'a>>,
+        now: Instant,
+        replace: impl FnOnce(Option<Scan>),
+    ) {
+        self.sweep.refresh(connected, workspaces, now, replace);
+    }
+
+    pub fn apply_summaries(
+        &self,
+        sweep: CompletedSweep,
+        is_current: impl Fn(&WorkspaceKey, &Path) -> bool,
+        summaries: &mut HashMap<WorkspaceKey, WorkspaceGitSummary>,
+    ) -> bool {
+        self.sweep.apply(sweep, is_current, summaries)
+    }
+}
+
 /// The Git runtime registered against the host's current workspace turn.
 pub struct Registration<'a> {
-    pub current_request: &'a dyn Fn() -> u64,
-    pub demand: &'a OverviewDemand,
-    pub foreground: Option<Foreground<'a>>,
-    pub reader: &'a mut GitReader,
-    pub sweep: &'a mut Sweep,
-    pub published: &'a mut GitView,
+    current_request: &'a dyn Fn() -> u64,
+    demand: &'a OverviewDemand,
+    foreground: Option<Foreground<'a>>,
+    reader: &'a mut GitReader,
+    sweep: &'a mut Sweep,
+    published: &'a mut GitView,
 }
 
 impl Registration<'_> {
@@ -113,9 +225,9 @@ mod tests {
             request: 17,
             incarnation: 1,
         };
-        let demand = OverviewDemand::default();
+        let mut runtime = Runtime::start().unwrap();
+        let demand = runtime.demand();
         let mut observation = Observation::default();
-        let mut reader = GitReader::start().unwrap();
         assert!(!demand.update(None, 17, Some(service.clone())));
         assert!(!demand.update(Some(18), 17, Some(service.clone())));
         assert!(demand.update(Some(17), 17, Some(service.clone())));
@@ -127,41 +239,40 @@ mod tests {
                     root: "/repo".into(),
                 },
                 request: 17,
-                demand: &demand,
                 current_request: &|| 17,
                 waker: Waker::noop(),
             },
+            &demand,
             || {
                 Err(RequestError::Closed(
                     "fixture has no overview stream".into(),
                 ))
             },
-            &mut reader,
-            &mut Default::default(),
+            &mut runtime.reader,
+            &mut runtime.cache,
             &mut Default::default(),
         );
-        reader.view.scope = Some(scope.clone());
+        runtime.reader.view.scope = Some(scope.clone());
         let intent = GitIntent {
             scope,
-            generation: reader.view.generation,
+            generation: runtime.reader.view.generation,
             action: GitAction::DismissSetup(SetupStep::Worktree),
         };
-        let mut sweep = Sweep::default();
         let mut submit = |current_request, service| {
-            reader.view.setup.dismissed_worktree = false;
+            runtime.reader.view.setup.dismissed_worktree = false;
             let mut published = GitView::default();
-            let registration = Registration {
-                current_request: &|| current_request,
-                demand: &demand,
-                foreground: Some(Foreground {
-                    service,
-                    observation: &mut observation,
-                }),
-                reader: &mut reader,
-                sweep: &mut sweep,
-                published: &mut published,
-            };
-            assert!(!registration.submit(intent.clone()));
+            assert!(
+                !runtime
+                    .register(
+                        &|| current_request,
+                        Some(Foreground {
+                            service,
+                            observation: &mut observation
+                        }),
+                        &mut published,
+                    )
+                    .submit(intent.clone())
+            );
             published.setup.dismissed_worktree
         };
         let other_service = ServiceId {

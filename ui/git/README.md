@@ -13,6 +13,7 @@ window and branch topology).
 | `port.rs` | the lane seam the client adapts; blocking work runs off the UI thread |
 | `ipc/` and `ipc.rs` | requests and subscription polling on the captured workspace lane |
 | `overview.rs` | foreground demand, warm baseline and display cache, and live overview application |
+| `runtime.rs` | worker-owned reader, visibility demand, warm and live overview cache, and sidebar sweep |
 | `local_summary.rs` | scheduling and applying local sidebar scans |
 | `reader.rs` | one latest read per scope, generation and authority checks, graph paging, intent admission |
 | `setup.rs` | no-repository drafts: init, first commit, linked worktree |

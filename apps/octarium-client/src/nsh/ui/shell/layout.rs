@@ -160,7 +160,7 @@ impl Layout {
                             && destinations
                                 .items
                                 .iter()
-                                .any(crate::nsh::ui::dock::git::has_tab)
+                                .any(|item| item.as_git().is_some())
                     })
             })
         });

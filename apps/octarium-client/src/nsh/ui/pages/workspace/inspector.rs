@@ -392,12 +392,19 @@ fn register_git(
         .as_ref()
         .map(|connection| connection.git_submit.clone())
         .unwrap_or_else(unavailable_submit);
-    let open = crate::nsh::ui::dock::git::workspace_open(&state, layout.navigation_overlay_open);
+    let open = octarium_ui_git::view::git::GitWorkspaceOpen(Rc::new({
+        let state = state.clone();
+        let drawer = layout.navigation_overlay_open;
+        move |path| {
+            state.register_project(path, drawer);
+            Ok(())
+        }
+    }));
     pages
         .register(Surface::Drawer, move || {
             provide_context(open.clone());
             provide_context(octarium_ui_git::view::git::tiled::OpenGitTile(
-                crate::nsh::ui::dock::git::tile_opener(&state),
+                crate::nsh::ui::dock::register_git_tile_opener(&state),
             ));
             GitDrawerPage {
                 model: Prop::bind(move || state.model.with(|m| m.git.clone())),

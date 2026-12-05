@@ -62,7 +62,7 @@ fn git(state: ViewState, item: PaneItem, copy: TabCopy, _interactive: Memo<bool>
         active: state.is_active(),
         maximized,
         controls: TileControls {
-            open: super::git::tile_opener(&state),
+            open: super::register_git_tile_opener(&state),
             worktree_workspace: Rc::new(move |source, path| {
                 workspace_model.with(|model| {
                     let mut rows = model.workspaces.iter().filter(|row| {

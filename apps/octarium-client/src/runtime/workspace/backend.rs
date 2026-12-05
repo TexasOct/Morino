@@ -35,7 +35,6 @@ pub(in crate::runtime) struct BackendOwner {
     control: Option<ClientControl>,
     members: Option<octarium_client_workspace::workspace::Members>,
     next_members: Option<std::time::Instant>,
-    activity: session::lane::activity::ActivityLanes,
 }
 
 impl BackendOwner {
@@ -61,7 +60,6 @@ impl BackendOwner {
             control: None,
             members: None,
             next_members: None,
-            activity: Default::default(),
         }
     }
 
@@ -89,7 +87,6 @@ impl BackendOwner {
     pub(in crate::runtime) fn disconnect(&mut self) {
         self.members = None;
         self.next_members = None;
-        self.activity = Default::default();
         self.control = None;
     }
 
@@ -139,16 +136,14 @@ impl BackendOwner {
             .filter(|lane| lane.closed_reason().is_none())
         else {
             self.members = None;
-            self.activity = Default::default();
             return MemberUpdate::Unavailable;
         };
         if let Some(stream) = &mut self.members {
-            return match stream.poll() {
+            return match stream.poll_activity() {
                 Ok(None) => MemberUpdate::Unchanged,
-                Ok(Some(inventory)) => MemberUpdate::Inventory(self.activity.replace(inventory)),
+                Ok(Some(activity)) => MemberUpdate::Inventory(activity),
                 Err(()) => {
                     self.members = None;
-                    self.activity = Default::default();
                     self.next_members = Some(Instant::now() + Duration::from_secs(1));
                     MemberUpdate::Unavailable
                 }

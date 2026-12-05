@@ -7,7 +7,6 @@ pub(super) mod details;
 #[cfg(test)]
 pub(crate) use details::INITIAL_DETAIL_TIMELINE_LIMIT;
 pub(crate) mod history;
-pub(crate) mod lane;
 
 pub(crate) use octarium_ui_sessions::controller::creation::{FirstPromptReceipt, FirstSession};
 

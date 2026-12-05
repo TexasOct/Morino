@@ -28,7 +28,7 @@
 
 ## 启动后预热所有可访问的 Workspace
 
-AppKit 首帧可用且收到已连接 daemon 的登记表后，把所有当前可访问、未归档的 Workspace 加入后台队列。启动恢复的 Workspace 继续走前台选择。后台按正在执行的会话、最近访问、登记顺序依次挑选，任务开始后用前台优先级处理用户点击的目标。根据登记表增量补充新连接的 Workspace，移除已删除、归档或断开连接的项。 [登记表读取](../../apps/octarium-client/src/runtime/workspace.rs#L1001) · [后台会话活动](../../apps/octarium-client/src/runtime/session/lane/activity.rs#L1)
+AppKit 首帧可用且收到已连接 daemon 的登记表后，把所有当前可访问、未归档的 Workspace 加入后台队列。启动恢复的 Workspace 继续走前台选择。后台按正在执行的会话、最近访问、登记顺序依次挑选，任务开始后用前台优先级处理用户点击的目标。根据登记表增量补充新连接的 Workspace，移除已删除、归档或断开连接的项。 [登记表读取](../../apps/octarium-client/src/runtime/workspace.rs#L1001) · [后台会话活动](../../crates/client-workspace/src/workspace/members.rs)
 
 ### 客户端模块和数据
 

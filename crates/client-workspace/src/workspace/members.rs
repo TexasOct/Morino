@@ -1,7 +1,10 @@
 //! Exact, read-only member observation bound to the original control lane.
 use octarium_api::{
-    ServiceId,
-    observe::{Baseline, Status, summary::Inventory},
+    ServiceId, WorkspaceKey,
+    observe::{
+        Baseline, Status,
+        summary::{Inventory, WorkspaceActivity, reduce_activity},
+    },
 };
 use octarium_client_ipc::{
     inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
@@ -11,6 +14,7 @@ use octarium_client_ipc::{
 };
 use octarium_wire::{lifecycle::WireSubscriptionEventBody, observe::Receiver};
 use std::{
+    collections::HashMap,
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -25,6 +29,21 @@ pub struct Members {
 }
 
 impl Members {
+    #[allow(clippy::result_unit_err)]
+    pub fn poll_activity(
+        &mut self,
+    ) -> Result<Option<HashMap<WorkspaceKey, WorkspaceActivity>>, ()> {
+        self.poll().map(|inventory| {
+            inventory.map(|inventory| {
+                inventory
+                    .workspaces
+                    .iter()
+                    .map(|row| (row.workspace.clone(), reduce_activity(Some(row))))
+                    .collect()
+            })
+        })
+    }
+
     pub fn open(
         requests: Arc<Requests>,
         service: &ServiceId,

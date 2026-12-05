@@ -171,8 +171,10 @@ pub(crate) struct ViewState {
     /// Retained focus-return targets; populated once by each flat pane card.
     pub(crate) leaf_focus: Signal<std::collections::HashMap<LeafId, ElementRef>>,
     pub(crate) content_focus: focus::Registry,
-    pub(crate) terminal_focus_blocked: Signal<bool>,
-    pub(crate) terminal_focus_request: Signal<Option<focus::Request>>,
+    pub(crate) terminal_focus: octarium_ui_terminal::focus::WindowFocus<
+        focus::Capture,
+        octarium_ui_theme::occlusion::PopupExit,
+    >,
     /// Composer-to-transcript send feedback. Window-owned so every retained
     /// reading row observes the same signal across commits.
     pub(crate) send_flight: octarium_ui_message::view::SendFlightHost,

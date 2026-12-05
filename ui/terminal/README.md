@@ -12,6 +12,7 @@ authenticated lane and the acquired workspace grant.
 | --- | --- |
 | `binding/` | logical binding allocation, retained workspace authority, layout identity codec, launch and close admission |
 | `view/mounts.rs` | window-scoped tab projections and composition pins, registered by retained native mounts |
+| `focus/` | explicit terminal focus requests, popup exit, timeout, and native focus acknowledgement |
 | `daemon/` | captured PTY binding, readiness, output credit, input settlement and stream cancellation. `daemon/exchange.rs` owns the internal PTY exchanges. |
 | `runtime/` | terminal runtime types and the absent runtime used in tests |
 | `pty.rs` | PTY session handle and byte cursor bookkeeping |

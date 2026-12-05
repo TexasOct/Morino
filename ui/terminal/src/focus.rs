@@ -3,6 +3,9 @@
 //! expiry and completion. Time and popup observations are supplied by the caller.
 use std::time::{Duration, Instant};
 
+mod window;
+pub use window::WindowFocus;
+
 #[cfg(test)]
 mod tests;
 

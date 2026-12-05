@@ -63,7 +63,7 @@ fn pending_popup_focus_is_revoked_by_navigation_ime_other_overlay_or_retirement(
             ui.settle();
             run(&mut ui, |state| {
                 state.try_terminal_focus(10, true);
-                assert!(state.terminal_focus_request.get_untracked().is_none());
+                assert!(!state.terminal_focus.pending_for_test());
             });
             assert_eq!(calls.get(), 0, "header={header}, cancellation={mode}");
             assert_eq!(
@@ -89,14 +89,14 @@ fn released_popup_focus_still_requires_its_projected_terminal() {
     clock.advance_to(clock.now() + Duration::from_secs(1));
     ui.settle();
     run(&mut ui, |state| {
-        assert!(!state.terminal_focus_blocked.get_untracked());
+        assert!(!state.terminal_focus.blocked_for_test());
         state.try_terminal_focus(10, true);
-        assert!(state.terminal_focus_request.get_untracked().is_some());
+        assert!(state.terminal_focus.pending_for_test());
         state.terminal_mounts.projections_for_test().update(|p| {
             p.remove(&10);
         });
         state.try_terminal_focus(10, true);
-        assert!(state.terminal_focus_request.get_untracked().is_none());
+        assert!(!state.terminal_focus.pending_for_test());
     });
     assert_eq!(CALLS.with(Cell::get), 1);
 }

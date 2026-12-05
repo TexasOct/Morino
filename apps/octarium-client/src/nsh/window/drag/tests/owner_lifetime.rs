@@ -136,11 +136,11 @@ fn TerminalDragFixture() -> impl IntoElement {
             );
             assert!(state.closes.get().requests.is_empty());
             assert_eq!(LAUNCHES.get(), 1, "drop must finish terminal activation");
-            assert!(state.terminal_focus_request.get().is_some());
+            assert!(state.terminal_focus.pending_for_test());
             state.try_terminal_focus(10, true);
             state.try_terminal_focus(10, true);
             assert_eq!(FOCUSES.get(), 1);
-            assert!(state.terminal_focus_request.get().is_none());
+            assert!(!state.terminal_focus.pending_for_test());
             assert_eq!(
                 state.focused_content.get(),
                 Some((

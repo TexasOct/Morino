@@ -181,8 +181,7 @@ impl ViewState {
             window_close: Default::default(),
             leaf_focus: signal(std::collections::HashMap::new()),
             content_focus: Default::default(),
-            terminal_focus_blocked: signal(false),
-            terminal_focus_request: signal(None),
+            terminal_focus: Default::default(),
             send_flight: octarium_ui_message::view::SendFlightHost {
                 expecting_fresh_user: signal(false),
             },

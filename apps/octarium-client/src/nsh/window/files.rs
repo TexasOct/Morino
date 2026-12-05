@@ -89,7 +89,7 @@ impl ViewState {
         self.connection.as_ref()?.editor(workspace)
     }
     pub(crate) fn cancel_file_preparation(&self) {
-        self.terminal_focus_request.set(None);
+        self.terminal_focus.cancel();
         self.file_line_jump.set(None);
         if !self.file_activating.get_untracked() {
             self.file_navigation.borrow_mut().take();

@@ -78,11 +78,15 @@ pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl
                 "download",
                 ButtonTone::Primary,
             )),
-            Status::Ready(_) => Some((
+            Status::Ready(_) if candidate.has_dmg() => Some((
                 T::SettingsUpdatesOpenDmg,
                 "external-link",
                 ButtonTone::Primary,
             )),
+            Status::Ready(_) if candidate.can_open_page() => {
+                Some((T::SettingsUpdatesOpen, "external-link", ButtonTone::Primary))
+            }
+            Status::Ready(_) => None,
             _ if service.can_download(&candidate) => {
                 Some((T::SettingsUpdatesDownload, "download", ButtonTone::Primary))
             }
@@ -100,12 +104,22 @@ pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl
         ))]
         let manual_image = install.is_some().then(|| {
             let service = service.clone();
+            let has_dmg = candidate.has_dmg();
+            let label = if has_dmg {
+                T::SettingsUpdatesOpenDmg
+            } else {
+                T::SettingsUpdatesOpen
+            };
             labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "external-link")
-                .accessibility_label(move || Some(tr(T::SettingsUpdatesOpenDmg).into()))
+                .accessibility_label(move || Some(tr(label).into()))
                 .on_press(move || {
-                    service.open_dmg(id);
+                    if has_dmg {
+                        service.open_dmg(id);
+                    } else {
+                        service.perform_primary_action(id, |url| drop(open_url(url.to_string())));
+                    }
                 })
-                .child(text(move || tr(T::SettingsUpdatesOpenDmg)))
+                .child(text(move || tr(label)))
         });
         #[cfg(not(all(
             target_os = "macos",

@@ -16,6 +16,7 @@ pub(super) const MAX_DMG_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub(super) struct Artifact {
+    pub zip: bool,
     pub url: Url,
     pub size: u64,
     pub sha256: [u8; 32],
@@ -42,10 +43,14 @@ impl Prepared {
         }
         octarium_paths::private::ensure_private_directory(directory).map_err(|_| ())?;
         let staged = tempfile::Builder::new()
-            .prefix("dmg-")
+            .prefix("package-")
             .tempdir_in(directory)
             .map_err(|_| ())?;
-        let path = staged.path().join("Octarium.dmg");
+        let path = staged.path().join(if artifact.zip {
+            "Octarium.zip"
+        } else {
+            "Octarium.dmg"
+        });
         if cancel.load(Ordering::Acquire) {
             return Err(());
         }
@@ -171,7 +176,9 @@ impl Updates {
             return false;
         };
         let candidate = match &self.0.snapshot.borrow().status {
-            Status::Ready(c) if c.id == id && c.expires_at > (config.now)() => c.clone(),
+            Status::Ready(c) if c.id == id && c.has_dmg() && c.expires_at > (config.now)() => {
+                c.clone()
+            }
             _ => return false,
         };
         let Some(prepared) = admission.prepared.take() else {

@@ -75,7 +75,7 @@ impl Updates {
         }
     }
 
-    /// Keep the verified image available for the manual fallback on errors.
+    /// Keep the verified package available on errors.
     pub(crate) fn prepare_install(
         &self,
         id: ReleaseId,
@@ -96,7 +96,7 @@ impl Updates {
             let prepared = admission
                 .prepared
                 .take()
-                .ok_or_else(|| io::Error::other("missing disk image"))?;
+                .ok_or_else(|| io::Error::other("missing update package"))?;
             admission.transfer = Some(cancel.clone());
             self.0
                 .snapshot
@@ -116,7 +116,7 @@ impl Updates {
                 .as_ref()
                 .ok_or_else(|| io::Error::other("missing artifact"))?;
             verify(&prepared.path, artifact, &cancel)
-                .map_err(|()| io::Error::other("disk image changed"))?;
+                .map_err(|()| io::Error::other("update package changed"))?;
             retire_previous_transaction(&installed)?;
             let staged = publisher
                 .stage_verified_app(&prepared.path, &installed, &candidate.version, &cancel)

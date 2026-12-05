@@ -186,14 +186,15 @@ def verify_publisher(path, config, bundle=None):
     run("codesign", "--verify", "--deep", "--strict", "-R", "=" + requirement, path)
 
 
-def notarize(dmg, stage, profile):
+def notarize(archive, stage, profile, *, staple=None, evidence="notary"):
+    staple = archive if staple is None else staple
     auth = ("--keychain-profile", profile)
     try:
         output = run(
             "xcrun",
             "notarytool",
             "submit",
-            dmg,
+            archive,
             *auth,
             "--wait",
             "--timeout",
@@ -207,15 +208,15 @@ def notarize(dmg, stage, profile):
         failed = True
     else:
         failed = False
-    (stage / "notary-submit.json").write_text(output + "\n")
+    (stage / f"{evidence}-submit.json").write_text(output + "\n")
     try:
         result = json.loads(output)
     except json.JSONDecodeError as error:
         raise RuntimeError(
-            "Invalid notary response; inspect notary-submit.json"
+            f"Invalid notary response; inspect {evidence}-submit.json"
         ) from error
     if not isinstance(result, dict):
-        raise RuntimeError("Invalid notary response object; inspect notary-submit.json")
+        raise RuntimeError(f"Invalid notary response object; inspect {evidence}-submit.json")
     submission = result.get("id")
     if submission:
         try:
@@ -228,22 +229,22 @@ def notarize(dmg, stage, profile):
                 stderr=subprocess.STDOUT,
             )
         except subprocess.CalledProcessError as error:
-            (stage / "notary-log-error.txt").write_text(error.output or str(error))
+            (stage / f"{evidence}-log-error.txt").write_text(error.output or str(error))
             raise RuntimeError("Cannot retrieve notary log") from error
-        (stage / "notary-log.json").write_text(log + "\n")
+        (stage / f"{evidence}-log.json").write_text(log + "\n")
     if failed or not submission or result.get("status") != "Accepted":
         raise RuntimeError(
             "Notarization not Accepted; inspect saved notary response/log"
         )
     for attempt in range(3):
         try:
-            run("xcrun", "stapler", "staple", dmg)
+            run("xcrun", "stapler", "staple", staple)
             break
         except subprocess.CalledProcessError:
             if attempt == 2:
                 raise
             time.sleep(5)
-    run("xcrun", "stapler", "validate", dmg)
+    run("xcrun", "stapler", "validate", staple)
 
 
 def service_payload(app, release):
@@ -363,10 +364,33 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
         verify_publisher(app, release, release["OCTARIUM_BUNDLE_ID"])
     if retained is not None and service_payload(app, release) != retained:
         raise RuntimeError("Client-only signing changed the installed service payload")
+    ota_zip = None
+    if release:
+        ota_zip = stage / f"Octarium-{VERSION}-macos-arm64-{host}-signed.zip"
+        with tempfile.TemporaryDirectory(prefix="app-notary-", dir=stage) as work:
+            directory = Path(work)
+            submission = directory / "app-submission.zip"
+            zip_args = ("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app)
+            run(*zip_args, submission)
+            notarize(submission, stage, release["OCTARIUM_NOTARY_PROFILE"],
+                     staple=app, evidence="notary-app")
+            run(*zip_args, ota_zip)
+            extracted = directory / "extracted"
+            extracted.mkdir()
+            run("/usr/bin/tar", "-x", "-p", "--mac-metadata", "-f", ota_zip, "-C", extracted)
+            packaged_app = extracted / app.name
+            if list(extracted.iterdir()) != [packaged_app] or packaged_app.is_symlink():
+                raise RuntimeError("Final ZIP must contain one Octarium.app bundle")
+            verify_layout(packaged_app)
+            verify_publisher(packaged_app, release, release["OCTARIUM_BUNDLE_ID"])
+            run("xcrun", "stapler", "validate", packaged_app)
+            run("spctl", "--assess", "--type", "execute", "--verbose=2", packaged_app)
+            if retained is not None and service_payload(packaged_app, release) != retained:
+                raise RuntimeError("Final ZIP changed the retained service payload")
     sums(app)
     image = stage / "dmg-root"
     image.mkdir()
-    shutil.copytree(app, image / app.name, symlinks=True)
+    run("ditto", app, image / app.name)
     (image / "Applications").symlink_to("/Applications")
     label = "self-signed" if fingerprint else "signed" if identity else "unsigned"
     dmg = stage / f"Octarium-{VERSION}-macos-arm64-{host}-{label}.dmg"
@@ -426,7 +450,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
             "--wait",
         )
         run("xcrun", "stapler", "staple", dmg)
-    return [dmg]
+    return [dmg, ota_zip] if ota_zip else [dmg]
 
 
 def linux(stage, binary, daemon, supervisor):

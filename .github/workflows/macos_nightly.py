@@ -201,4 +201,3 @@ def draft_asset_id(tag, name):
 
 if __name__ == "__main__":
     {"select": select, "build": build}[sys.argv[1]]()
-    {"preflight": preflight, "build": build, "publish": publish}[sys.argv[1]]()

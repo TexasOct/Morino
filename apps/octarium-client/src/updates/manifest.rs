@@ -198,8 +198,34 @@ impl Policy {
                 if !allowed {
                     return Err(CheckError::Invalid);
                 }
+                let zip = if asset_ids {
+                    platforms.get("macos-aarch64-zip")
+                } else {
+                    None
+                };
+                let (asset, archive) = if let Some(zip) = zip {
+                    let url = allowed_url(&zip.url)?;
+                    if url == archive
+                        || !url
+                            .as_str()
+                            .strip_prefix(archive_prefix)
+                            .is_some_and(valid_asset_id)
+                        || !zip
+                            .size
+                            .is_some_and(|size| (1..=super::package::MAX_DMG_BYTES).contains(&size))
+                        || !zip.sha256.as_ref().is_some_and(|hash| {
+                            hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
+                    {
+                        return Err(CheckError::Invalid);
+                    }
+                    (zip, url)
+                } else {
+                    (asset, archive)
+                };
                 let dmg = is_dmg.then(|| {
                     std::sync::Arc::new(Artifact {
+                        zip: zip.is_some(),
                         url: archive,
                         size: asset.size.unwrap(),
                         sha256: std::array::from_fn(|i| {

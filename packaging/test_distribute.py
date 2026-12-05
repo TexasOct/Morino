@@ -358,6 +358,12 @@ class FormalReleaseTests(unittest.TestCase):
                 return "Mach-O executable" if args[-1].name in {"octarium", "octarium-daemon", "octarium-supervisor"} else "text"
             if args[:2] == ("hdiutil", "create"):
                 args[-1].write_bytes(b"image")
+            if args[:3] == ("ditto", "-c", "-k"):
+                args[-1].write_bytes(b"app archive")
+            elif args[0] == "/usr/bin/tar":
+                distribute.shutil.copytree(args[-3].parent / "Octarium.app", args[-1] / "Octarium.app")
+            elif args[0] == "ditto":
+                distribute.shutil.copytree(args[-2], args[-1])
             if args[:2] == ("hdiutil", "attach"):
                 distribute.shutil.copytree(
                     args[-1].parent / "Octarium.app", args[-2] / "Octarium.app"
@@ -366,7 +372,7 @@ class FormalReleaseTests(unittest.TestCase):
                 return '{"id":"submission-id","status":"' + status + '"}'
             if args[:3] == ("xcrun", "notarytool", "log"):
                 return '{"issues":[]}'
-            if args[:3] == ("xcrun", "stapler", "staple"):
+            if args[:3] == ("xcrun", "stapler", "staple") and args[-1].suffix == ".dmg":
                 args[-1].write_bytes(b"final stapled image")
             return ""
 
@@ -407,6 +413,8 @@ class FormalReleaseTests(unittest.TestCase):
                 "appkit",
             )
             self.assertEqual(dmg.read_bytes(), b"final stapled image")
+            archive = dmg.with_suffix(".zip")
+            self.assertIn(distribute.sha(archive), (stage / "SHA256SUMS").read_text())
             self.assertIn(distribute.sha(dmg), (stage / "SHA256SUMS").read_text())
             self.assertIn(
                 distribute.sha(dmg), (stage / "build-provenance.json").read_text()
@@ -419,10 +427,10 @@ class FormalReleaseTests(unittest.TestCase):
             sign_image = index(
                 lambda a: a[0] == "codesign" and "--sign" in a and a[-1] == dmg
             )
-            submit = index(lambda a: a[:3] == ("xcrun", "notarytool", "submit"))
-            staple = index(lambda a: a[:3] == ("xcrun", "stapler", "staple"))
-            validate = index(lambda a: a[:3] == ("xcrun", "stapler", "validate"))
-            assess = index(lambda a: a[0] == "spctl")
+            submit = index(lambda a: a[:3] == ("xcrun", "notarytool", "submit") and a[3] == dmg)
+            staple = index(lambda a: a[:3] == ("xcrun", "stapler", "staple") and a[-1] == dmg)
+            validate = index(lambda a: a[:3] == ("xcrun", "stapler", "validate") and a[-1] == dmg)
+            assess = index(lambda a: a[0] == "spctl" and a[-1] == dmg)
             app_signs = [
                 a for a in calls[:image] if a[0] == "codesign" and "--sign" in a
             ]
@@ -441,9 +449,10 @@ class FormalReleaseTests(unittest.TestCase):
             self.assertTrue(
                 any(a[0] == "codesign" and "-R" in a for a in calls[:image])
             )
-            self.assertTrue(
-                all(a[-1] == dmg for a in calls if a[:2] == ("xcrun", "stapler"))
-            )
+            app_staple = index(lambda a: a[:3] == ("xcrun", "stapler", "staple") and a[-1].name == "Octarium.app")
+            final_zip = index(lambda a: a[:3] == ("ditto", "-c", "-k") and a[-1] == archive)
+            self.assertLess(app_staple, final_zip)
+            self.assertLess(final_zip, image)
 
     def predecessor(self, root):
         app = root / "previous" / "Octarium.app"
@@ -545,7 +554,7 @@ class FormalReleaseTests(unittest.TestCase):
                     with self.assertRaises(subprocess.CalledProcessError):
                         distribute.macos(stage, binary, binary, binary, self.config)
                 if forbidden:
-                    self.assertFalse(any(a[0] == forbidden for a in calls))
+                    self.assertFalse(any(a[0] == forbidden for a in calls if forbidden != "xcrun" or a[:3] == ("xcrun", "notarytool", "submit") and a[3].suffix == ".dmg"))
                 self.assertFalse((stage / "SHA256SUMS").exists())
 
     def test_rejected_notary_saves_log_and_never_staples(self):
@@ -557,8 +566,8 @@ class FormalReleaseTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(RuntimeError, "not Accepted"):
                     distribute.macos(stage, binary, binary, binary, self.config)
-            self.assertTrue((stage / "notary-log.json").is_file())
-            self.assertIn("Invalid", (stage / "notary-submit.json").read_text())
+            self.assertTrue((stage / "notary-app-log.json").is_file())
+            self.assertIn("Invalid", (stage / "notary-app-submit.json").read_text())
             self.assertFalse(any(a[:2] == ("xcrun", "stapler") for a in calls))
 
     def test_notary_command_errors_and_malformed_results_fail_closed(self):

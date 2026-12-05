@@ -45,7 +45,7 @@ jobs:
   sign:
     needs: validate
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 120
     environment: macos-nightly-release
     permissions:
       contents: read
@@ -133,6 +133,7 @@ jobs:
           retention-days: 14
           path: |
             target/distribution/octarium-only/darwin-arm64/*.dmg
+            target/distribution/octarium-only/darwin-arm64/*.zip
             target/distribution/octarium-only/darwin-arm64/SHA256SUMS
             target/distribution/octarium-only/darwin-arm64/Octarium.app-SHA256SUMS
             target/distribution/octarium-only/darwin-arm64/build-provenance.json
@@ -146,7 +147,7 @@ jobs:
           retention-days: 7
           path: |
             target/distribution/octarium-only/darwin-arm64/notary-*.json
-            target/distribution/octarium-only/darwin-arm64/notary-log-error.txt
+            target/distribution/octarium-only/darwin-arm64/notary-*-error.txt
   publish:
     needs: [validate, sign, daemon, linux]
     runs-on: ubuntu-24.04

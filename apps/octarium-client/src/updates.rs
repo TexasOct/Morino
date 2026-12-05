@@ -87,6 +87,10 @@ impl Candidate {
     pub(crate) fn can_open_page(&self) -> bool {
         self.action.is_some()
     }
+
+    pub(crate) fn has_dmg(&self) -> bool {
+        self.artifact.as_ref().is_some_and(|artifact| !artifact.zip)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

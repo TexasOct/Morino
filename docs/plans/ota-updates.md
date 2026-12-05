@@ -29,9 +29,11 @@
 
 | 渠道 | 支持动作 |
 | --- | --- |
-| macOS arm64，Developer ID 直发 | 侧栏「归档 / 设置」上方显示新版本。正式渠道若提供受支持的 DMG，可手动开始或取消下载，校验后打开磁盘映像，由用户完成安装；其他制品回退到「打开下载页」。「安装并重启」仍需通过运行时门禁。 |
+| macOS arm64，Developer ID 直发 | 侧栏「归档 / 设置」上方显示新版本。已验证的更新包通过安装门禁后可选择「安装并重启」。也可打开下载页手动安装 DMG。 |
 | iOS App Store / TestFlight | App 内提示和「前往 App Store / TestFlight」，不下载、不替换、不重启。真机发行后才打开；两个渠道分别发布。 |
 | Android / Linux / Windows | 暂不启用。未来 Android 商店包先走商店；Linux 包管理版走包管理器；Windows 或其他直发版按实际发行格式单独接安装器。 |
+
+正式发布用 DMG 首次安装。应用内更新优先使用同一 Release 的 `macos-aarch64-zip` 签名清单条目。ZIP 内的 App 已附加公证票据，解包后和换包前均执行发布者与 Gatekeeper 校验。`macos-aarch64` 继续指向 DMG，兼容旧客户端。
 
 核心状态：`Idle / Checking / UpToDate / Available / Downloading / Ready / Installing / Error`。`Available` 附带行动能力；商店渠道不进入后三个安装状态。`Ready` 表示校验完毕，不表示可以立刻替换应用；如果客户端不能完成安全退出，保留 `Ready` 并解释原因。离线、损坏清单和签名失败不等同 `UpToDate`；展示上次成功检查时间。商店交接后不要标记已安装，下次回前台读本机版本。第一阶段的自动检查开关和稍后提醒只在当前进程生效；清单最高序号持久化在独立的更新目录。后续制品、部分下载与事务记录也使用该目录，不写入偏好 JSON。
 

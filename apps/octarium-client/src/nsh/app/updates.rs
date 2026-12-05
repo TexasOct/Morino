@@ -115,9 +115,12 @@ fn release(
             T::SettingsUpdatesCancelDownload,
             Updates::cancel_download,
         )),
-        ReleasePhase::Ready => Some(action(T::SettingsUpdatesOpenDmg, |service, id| {
-            service.open_dmg(id);
-        })),
+        ReleasePhase::Ready if candidate.has_dmg() => {
+            Some(action(T::SettingsUpdatesOpenDmg, |service, id| {
+                service.open_dmg(id);
+            }))
+        }
+        ReleasePhase::Ready => page,
         ReleasePhase::Opening => None,
         ReleasePhase::Available | ReleasePhase::DownloadFailed
             if updates.can_download(&candidate) =>

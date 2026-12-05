@@ -47,11 +47,12 @@ error are preserved for diagnosis. Transport errors without a submission ID cann
 retrieve a service log and still fail closed. A timed-out submission is not resumed
 automatically and never qualifies as an accepted release.
 
-Only the DMG is the formal deliverable. There is no separate app or ZIP notarization
-or app stapling step: stapling a loose app after image creation would not change
-the image's app. The outer image carries the validated stapled ticket. App policy
-assessment can consult Apple's online ticket service; this is not evidence of an
-offline quarantined Finder installation. That installation/drag-copy/launch test,
+The DMG is the first-install package. For OTA, CI submits the signed app as a ZIP,
+staples the accepted ticket to the app, then creates the final ZIP and DMG. CI
+extracts the final ZIP and verifies the app signature, stapled ticket, and
+Gatekeeper assessment. The DMG also carries its own ticket. The signed manifest
+retains the DMG asset and advertises the ZIP separately. The quarantined Finder
+installation, drag-copy, and launch test,
 confirmed publisher/artwork and supported-OS acceptance remain release-owner work.
 A `signed` filename by itself proves neither notarization nor Gatekeeper success.
 No Node, Pi, SDK or plugins are bundled/pinned; Pi remains strictly >1.2.0.

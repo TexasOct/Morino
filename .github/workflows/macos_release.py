@@ -266,30 +266,36 @@ def candidate():
         raise RuntimeError("Formal candidate names no packaged NSH client host")
     dmg = f"Octarium-{required('RELEASE_VERSION')}-macos-arm64-{host}-signed.dmg"
     digest = hashlib.sha256((path / dmg).read_bytes()).hexdigest()
+    archive = dmg.removesuffix(".dmg") + ".zip"
+    zip_digest = hashlib.sha256((path / archive).read_bytes()).hexdigest()
     expected = {
         "source_commit": required("RELEASE_COMMIT"),
         "source_dirty": False,
         "target": "darwin-arm64",
         "mode": "formal-release",
-        "artifacts": {dmg: digest},
+        "artifacts": {dmg: digest, archive: zip_digest},
     }
     if any(provenance.get(k) != v for k, v in expected.items()):
         raise RuntimeError("Formal candidate provenance mismatch")
-    if (path / "SHA256SUMS").read_text() != f"{digest}  {dmg}\n":
-        raise RuntimeError("Final DMG hash mismatch")
+    if (path / "SHA256SUMS").read_text() != f"{digest}  {dmg}\n{zip_digest}  {archive}\n":
+        raise RuntimeError("Final macOS package hash mismatch")
     if not provenance.get("team_id") or not provenance.get("bundle_id"):
         raise RuntimeError("Publisher provenance missing")
-    accepted = json.loads((path / "notary-submit.json").read_text())
-    if accepted.get("status") != "Accepted" or not accepted.get("id"):
-        raise RuntimeError("Accepted notary evidence missing")
-    json.loads((path / "notary-log.json").read_text())
+    for evidence in ("notary", "notary-app"):
+        accepted = json.loads((path / f"{evidence}-submit.json").read_text())
+        if accepted.get("status") != "Accepted" or not accepted.get("id"):
+            raise RuntimeError(f"Accepted {evidence} evidence missing")
+        json.loads((path / f"{evidence}-log.json").read_text())
     allowed = {
         dmg,
+        archive,
         "SHA256SUMS",
         "Octarium.app-SHA256SUMS",
         "build-provenance.json",
         "notary-submit.json",
         "notary-log.json",
+        "notary-app-submit.json",
+        "notary-app-log.json",
     }
     if {p.name for p in path.iterdir()} != allowed:
         raise RuntimeError("Unexpected or missing candidate files")

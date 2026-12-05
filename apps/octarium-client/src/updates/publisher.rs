@@ -1,4 +1,4 @@
-//! Checks the notarized disk image and its contained app before a formal download
+//! Checks the notarized package and its contained app before a formal download
 //! becomes Ready. This module never starts or replaces an application.
 use std::{
     fs::File,
@@ -72,8 +72,7 @@ impl Publisher {
         })
     }
 
-    /// Inspect a verified app only while its read-only DMG is mounted. In
-    /// particular, a same-volume copy must finish before the mount is detached.
+    /// Inspect the app before its temporary extraction or read-only mount is removed.
     fn with_verified_app<T>(
         &self,
         image: &Path,
@@ -81,6 +80,34 @@ impl Publisher {
         cancel: &AtomicBool,
         inspect: impl FnOnce(&Path) -> Result<T, ()>,
     ) -> Result<T, ()> {
+        if image.extension().is_some_and(|ext| ext == "zip") {
+            // The caller checks the archive against the signed manifest before
+            // extraction. Keep Apple metadata, including the stapled ticket.
+            let directory = tempfile::Builder::new()
+                .prefix("extract-")
+                .tempdir_in(image.parent().ok_or(())?)
+                .map_err(|_| ())?;
+            run(
+                // BSD tar rejects unsafe paths and symlink traversal by default.
+                Command::new("/usr/bin/tar")
+                    .args(["-x", "-p", "--mac-metadata", "-f"])
+                    .arg(image)
+                    .arg("-C")
+                    .arg(directory.path()),
+                cancel,
+            )?;
+            let app = directory.path().join("Octarium.app");
+            let mut entries = std::fs::read_dir(directory.path()).map_err(|_| ())?;
+            if !entries
+                .next()
+                .is_some_and(|entry| entry.is_ok_and(|entry| entry.path() == app))
+                || entries.next().is_some()
+            {
+                return Err(());
+            }
+            self.verify_app(&app, expected, cancel)?;
+            return inspect(&app);
+        }
         codesign(image, &self.image_requirement, cancel)?;
         run(
             Command::new("/usr/sbin/spctl")

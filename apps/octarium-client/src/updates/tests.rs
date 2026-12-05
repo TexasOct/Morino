@@ -77,6 +77,48 @@ fn update_channel_switch_persists_and_uses_the_selected_feed() {
 }
 
 #[test]
+fn github_updates_prefer_the_signed_zip_and_keep_legacy_dmg_support() {
+    const API: &str = "https://api.github.com/repos/TexasOct/Octarium/releases/assets/";
+    const RELEASES: &str = "https://github.com/TexasOct/Octarium/releases";
+    for zip_url in [
+        None,
+        Some(format!("{API}42")),
+        Some(format!("{API}41")),
+        Some("https://example.com/42".into()),
+    ] {
+        let (mut policy, feed) = signed(false, |manifest| {
+            manifest["platforms"]["macos-aarch64"]["url"] = json!(format!("{API}41"));
+            manifest["octarium"]["manual_url"] = json!(RELEASES);
+            if let Some(url) = &zip_url {
+                manifest["platforms"]["macos-aarch64-zip"] = json!({
+                    "url": url, "size": 17, "sha256": "ab".repeat(32),
+                });
+            }
+        });
+        policy.target = manifest::Target::Mac {
+            release_page: RELEASES,
+            archive_prefix: API,
+            asset_ids: true,
+            nightly_build: None,
+        };
+        let verified = policy.verify(&feed.raw, &feed.signature, now());
+        match zip_url.as_deref() {
+            None => assert!(verified.unwrap().candidate.unwrap().has_dmg()),
+            Some(url) if url.ends_with("/assets/42") => {
+                let candidate = verified.unwrap().candidate.unwrap();
+                assert!(!candidate.has_dmg());
+                assert!(candidate.can_open_page());
+                let artifact = candidate.artifact.unwrap();
+                assert_eq!(artifact.url.as_str(), url);
+                assert_eq!(artifact.size, 17);
+                assert_eq!(artifact.sha256, [0xab; 32]);
+            }
+            Some(_) => assert!(matches!(verified, Err(CheckError::Invalid))),
+        }
+    }
+}
+
+#[test]
 fn same_version_nightly_requires_a_higher_build_and_the_nightly_channel() {
     for (version, build, channel, offered) in [
         ("0.1.0", 9, "macos-direct/nightly", true),

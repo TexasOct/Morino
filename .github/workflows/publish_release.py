@@ -42,7 +42,7 @@ def collect(output, version, identity, commit):
         mac_provenance["bundle_id"] = os.environ["OCTARIUM_BUNDLE_ID"]
     else:
         macos_release.candidate()
-        image, = mac_provenance["artifacts"]
+        image, = (name for name in mac_provenance["artifacts"] if name.endswith(".dmg"))
     linux_provenance = json.loads((linux / "build-provenance.json").read_text())
     require(linux_provenance["source_commit"] == commit and not linux_provenance["source_dirty"]
             and linux_provenance["target"] == "linux-x64", "Linux App provenance mismatch")
@@ -59,6 +59,8 @@ def collect(output, version, identity, commit):
         return target
 
     dmg = stage(mac, image)
+    if not manual:
+        stage(mac, image.removesuffix(".dmg") + ".zip")
     for extension in ("deb", "AppImage"):
         stage(linux, f"Octarium-{version}-linux-x86_64.{extension}")
     for target in DAEMON_TARGETS:
@@ -73,7 +75,8 @@ def collect(output, version, identity, commit):
         evidence.append(dest)
     evidence_names = ["Octarium.app-SHA256SUMS"]
     if not manual:
-        evidence_names.extend(["notary-submit.json", "notary-log.json"])
+        evidence_names.extend(["notary-submit.json", "notary-log.json",
+                               "notary-app-submit.json", "notary-app-log.json"])
     for name in evidence_names:
         evidence.append(Path(shutil.copyfile(mac / name, output / name)))
     return dmg, mac_provenance, [path for path, _ in packages] + [sums, *evidence]
@@ -89,8 +92,11 @@ def signer(root):
     return key
 
 
-def metadata(root, key, tag, image, provenance, version, channel, sequence):
-    asset = draft_asset_id(tag, image.name)
+def metadata(root, key, tag, image, provenance, version, channel, sequence, *, archive=None):
+    def platform(path):
+        asset = draft_asset_id(tag, path.name)
+        return {"url": f"https://api.github.com/repos/{REPO}/releases/assets/{asset}",
+                "size": path.stat().st_size, "sha256": sha(path)}
     extension = {
         "schema": 1, "channel": f"macos-direct/{channel}", "sequence": sequence,
         "expires_at": (datetime.now(timezone.utc) + timedelta(days=90)).isoformat(),
@@ -100,11 +106,10 @@ def metadata(root, key, tag, image, provenance, version, channel, sequence):
         extension["build"] = sequence
     manifest = {
         "id": provenance["bundle_id"], "version": version, "octarium": extension,
-        "platforms": {"macos-aarch64": {
-            "url": f"https://api.github.com/repos/{REPO}/releases/assets/{asset}",
-            "size": image.stat().st_size, "sha256": sha(image),
-        }},
+        "platforms": {"macos-aarch64": platform(image)},
     }
+    if archive is not None:
+        manifest["platforms"]["macos-aarch64-zip"] = platform(archive)
     raw = json.dumps(manifest, indent=2).encode() + b"\n"
     latest = root / "latest.json"
     signature = root / "latest.json.sig"
@@ -183,13 +188,17 @@ def publish():
         notes = f"Octarium {channel} for macOS and Linux. Source: `{commit}`."
         if manual:
             notes += "\n\nThe macOS AppKit DMG uses the TexasOct self-signed certificate and requires manual installation."
+        else:
+            notes += "\n\nFor a first macOS installation, download the DMG. The in-app updater downloads the ZIP."
         notes_file = root / "release-notes.md"
         notes_file.write_text(f"{notes}\n\n{changelog(tag, commit, previous)}", encoding="utf-8")
         key = signer(root)
         gh("release", "create", tag, *files, "--repo", REPO, "--verify-tag", "--draft",
            "--latest=false", *flags, "--title", f"Octarium {identity}", "--notes-file", notes_file)
         verify_draft(tag, files)
-        latest, signature = metadata(root, key, tag, image, provenance, version, channel, sequence)
+        archive = None if manual else image.with_suffix(".zip")
+        latest, signature = metadata(root, key, tag, image, provenance, version, channel, sequence,
+                                     archive=archive)
         gh("release", "upload", tag, latest, signature, "--repo", REPO)
         verify_draft(tag, [*files, latest, signature])
         gh("release", "edit", tag, "--repo", REPO, "--draft=false", *flags,

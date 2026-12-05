@@ -131,21 +131,26 @@ class ReleaseGates(unittest.TestCase):
         dmg = "Octarium-0.1.0-macos-arm64-gpui-signed.dmg"
         (path / dmg).write_bytes(b"fixture")
         digest = hashlib.sha256(b"fixture").hexdigest()
+        archive = dmg.removesuffix(".dmg") + ".zip"
+        (path / archive).write_bytes(b"app archive")
+        zip_digest = hashlib.sha256(b"app archive").hexdigest()
         provenance = {
             "source_commit": "abc",
             "source_dirty": False,
             "target": "darwin-arm64",
             "mode": "formal-release",
             "client_host": "gpui",
-            "artifacts": {dmg: digest},
+            "artifacts": {dmg: digest, archive: zip_digest},
             "team_id": "TEAM",
             "bundle_id": "example.app",
         }
         (path / "build-provenance.json").write_text(json.dumps(provenance))
-        (path / "SHA256SUMS").write_text(f"{digest}  {dmg}\n")
+        (path / "SHA256SUMS").write_text(f"{digest}  {dmg}\n{zip_digest}  {archive}\n")
         (path / "Octarium.app-SHA256SUMS").write_text("fixture")
         (path / "notary-submit.json").write_text('{"status":"Accepted","id":"id"}')
         (path / "notary-log.json").write_text("{}")
+        (path / "notary-app-submit.json").write_text('{"status":"Accepted","id":"app"}')
+        (path / "notary-app-log.json").write_text("{}")
         with patch.dict(
             os.environ, {"RELEASE_VERSION": "0.1.0", "RELEASE_COMMIT": "abc"}
         ):
@@ -163,7 +168,8 @@ class ReleaseGates(unittest.TestCase):
             (path / "notary-submit.json").write_text('{"status":"Invalid","id":"id"}')
             with self.assertRaises(RuntimeError):
                 ci.candidate()
-            (path / dmg).write_bytes(b"corrupt")
+            (path / "notary-submit.json").write_text('{"status":"Accepted","id":"id"}')
+            (path / archive).write_bytes(b"corrupt")
             with self.assertRaises(RuntimeError):
                 ci.candidate()
 

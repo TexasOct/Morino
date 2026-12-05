@@ -88,10 +88,8 @@ fn git_tab_restores_only_in_its_saved_workspace_on_return() {
             .unwrap();
         let git = PaneItem::git_graph(workspace.clone());
         assert!(state.open_tab(git.clone()));
-        retained.pending = Some((
-            retained.snapshot(&state, &workspace).unwrap(),
-            Instant::now(),
-        ));
+        let layout = retained.snapshot(&state, &workspace).unwrap();
+        retained.saves.checkpoint(layout, Instant::now());
         retained.capture(&store).unwrap();
 
         observe(&other, 2);

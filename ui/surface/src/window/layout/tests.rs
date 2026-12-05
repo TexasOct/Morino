@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn layout_save_debounces_changes_and_retains_failed_checkpoints() {
+    let mut tiling = Tiling::default();
+    let original = snapshot(&tiling);
+    let split = tiling
+        .split(LeafId(0), Axis::Horizontal, usize::MAX)
+        .unwrap();
+    let intermediate = snapshot(&tiling);
+    tiling.split(split, Axis::Vertical, usize::MAX).unwrap();
+    let final_layout = snapshot(&tiling);
+    let mut saves = LayoutSaveSchedule::default();
+    saves.restored(original.clone());
+    let now = Instant::now();
+    let later = |ms| now + Duration::from_millis(ms);
+    assert!(!saves.observe(intermediate, now));
+    assert!(!saves.observe(final_layout.clone(), later(100)));
+    assert!(!saves.observe(final_layout.clone(), later(399)));
+    assert!(saves.observe(final_layout.clone(), later(400)));
+    assert_eq!(saves.commit(|_| Err("store failed")), Err("store failed"));
+    assert!(saves.observe(final_layout.clone(), later(401)));
+    saves
+        .commit::<()>(|layout| {
+            assert_eq!(layout, &final_layout);
+            Ok(())
+        })
+        .unwrap();
+    assert!(!saves.observe(final_layout, later(900)));
+    saves.checkpoint(original.clone(), later(901));
+    saves
+        .commit::<()>(|layout| {
+            assert_eq!(layout, &original);
+            Ok(())
+        })
+        .unwrap();
+    assert!(!saves.observe(original, later(902)));
+}
+
+#[test]
 fn desktop_snapshot_restores_geometry_and_advances_leaf_ids() {
     let mut source = Tiling::default();
     let second = source

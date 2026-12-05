@@ -1,6 +1,9 @@
 //! Adapter between the stored desktop layout and the resource-neutral Dock tree.
 use crate::dock::tiling::{Axis, LeafId, Tiling, Topology};
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 use octarium_domain::workspace::{
     DecodedPanelPayload, DesktopLayout, FocusTarget, LayoutAxis, LayoutFocus, LayoutNode,
@@ -12,6 +15,53 @@ use super::drag::TabOrder;
 
 #[cfg(test)]
 mod tests;
+
+/// Tracks a stable Dock snapshot for the debounced writer. The host supplies
+/// the current snapshot and commits it against its restored layout revision.
+#[derive(Default)]
+pub struct LayoutSaveSchedule {
+    saved: Option<DesktopLayout>,
+    pending: Option<(DesktopLayout, Instant)>,
+}
+
+impl LayoutSaveSchedule {
+    pub fn restored(&mut self, layout: DesktopLayout) {
+        self.saved = Some(layout);
+        self.discard_pending();
+    }
+
+    pub fn discard_pending(&mut self) {
+        self.pending = None;
+    }
+
+    pub fn checkpoint(&mut self, layout: DesktopLayout, now: Instant) {
+        self.pending = Some((layout, now));
+    }
+
+    pub fn observe(&mut self, layout: DesktopLayout, now: Instant) -> bool {
+        if self.saved.as_ref() == Some(&layout) {
+            self.discard_pending();
+        } else if let Some((pending, since)) = &self.pending
+            && pending == &layout
+        {
+            return now.saturating_duration_since(*since) >= Duration::from_millis(300);
+        } else {
+            self.checkpoint(layout, now);
+        }
+        false
+    }
+
+    pub fn commit<E>(
+        &mut self,
+        write: impl FnOnce(&DesktopLayout) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if let Some((layout, _)) = self.pending.as_ref() {
+            write(layout)?;
+            self.saved = self.pending.take().map(|(layout, _)| layout);
+        }
+        Ok(())
+    }
+}
 
 /// Publication fence and pending presentation effects of an applied layout.
 pub struct RestorePublication<W> {

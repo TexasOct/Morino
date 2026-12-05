@@ -77,8 +77,7 @@ struct Retained {
     publication: topology::RestorePublication<WorkspaceKey>,
     content: Option<ContentLayout>,
     controller: WorkspaceController,
-    saved: Option<DesktopLayout>,
-    pending: Option<(DesktopLayout, Instant)>,
+    saves: topology::LayoutSaveSchedule,
     startup_checked: bool,
     terminal_hints_loaded: bool,
 }
@@ -96,16 +95,15 @@ impl Retained {
         if let Err(error) = self.capture(store) {
             // A stale layout CAS must not block workspace navigation.
             state.model.update(|m| m.error = Some(error));
-            self.pending = None;
+            self.saves.discard_pending();
         }
         let content = ContentLayout::read(store, workspace);
         let layout = content.desktop()?;
         state.restore_dock(workspace, &layout)?;
         state.focused_content.set(None);
         self.publication.applied(workspace, request, &layout);
-        self.saved = Some(layout);
+        self.saves.restored(layout);
         self.content = Some(content);
-        self.pending = None;
         Ok(())
     }
 
@@ -127,16 +125,12 @@ impl Retained {
         let Some(_) = self.publication.workspace() else {
             return Ok(());
         };
-        let Some((layout, _)) = self.pending.as_ref() else {
-            return Ok(());
-        };
-        self.content
-            .as_mut()
-            .ok_or("No restored workspace layout")?
-            .commit(&mut self.controller, store, layout)?;
-        self.saved = Some(layout.clone());
-        self.pending = None;
-        Ok(())
+        self.saves.commit(|layout| {
+            self.content
+                .as_mut()
+                .ok_or("No restored workspace layout")?
+                .commit(&mut self.controller, store, layout)
+        })
     }
 }
 
@@ -208,7 +202,7 @@ impl ViewState {
             }
             if let Some(workspace) = retained.publication.workspace() {
                 if let Some(layout) = retained.snapshot(&checkpoint_state, workspace) {
-                    retained.pending = Some((layout, Instant::now()));
+                    retained.saves.checkpoint(layout, Instant::now());
                     return retained.capture(&checkpoint_local);
                 }
                 if for_install {
@@ -228,7 +222,7 @@ impl ViewState {
                     .with_untracked(|model| model.selected.as_ref() == Some(workspace))
                 && let Some(layout) = retained.snapshot(&final_state, workspace)
             {
-                retained.pending = Some((layout, Instant::now()));
+                retained.saves.checkpoint(layout, Instant::now());
             }
             if let Err(error) = retained.capture(&closing_local) {
                 #[cfg(target_os = "macos")]
@@ -343,7 +337,7 @@ impl ViewState {
             {
                 // A superseded window must not retry its stale CAS forever or block navigation.
                 state.model.update(|m| m.error = Some(error));
-                retained.pending = None;
+                retained.saves.discard_pending();
             }
             if !observing {
                 return;
@@ -378,18 +372,7 @@ impl ViewState {
             let Some(layout) = retained.snapshot(&state, &workspace) else {
                 return;
             };
-            if retained.saved.as_ref() == Some(&layout) {
-                retained.pending = None;
-            } else if retained
-                .pending
-                .as_ref()
-                .is_none_or(|(candidate, _)| candidate != &layout)
-            {
-                retained.pending = Some((layout, Instant::now()));
-            } else if retained
-                .pending
-                .as_ref()
-                .is_some_and(|(_, since)| since.elapsed() >= Duration::from_millis(300))
+            if retained.saves.observe(layout, Instant::now())
                 && let Err(error) = retained.capture(&store)
             {
                 state.model.update(|m| m.error = Some(error));

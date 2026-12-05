@@ -1303,6 +1303,65 @@ fn registered_workspace_fixture(
 }
 
 #[test]
+fn prewarmed_detail_can_seed_reading_before_window_demand() {
+    use octarium_api::commands::SessionOpenSource;
+    use octarium_domain::SessionId;
+
+    let (_connection, daemon, workspace, directory) = registered_workspace_fixture(|_| {});
+    let control = daemon.0.as_ref().unwrap().control();
+    let root = directory.path().join("project").canonicalize().unwrap();
+    let file = root.join("prewarmed.jsonl");
+    let header = serde_json::json!({"type":"session","version":3,"id":"prewarmed","cwd":root});
+    let message = serde_json::json!({"type":"message","id":"first","parentId":null,"message":{"role":"user","content":"Prewarmed workspace message"}});
+    std::fs::write(&file, format!("{header}\n{message}\n")).unwrap();
+    let session = SessionKey {
+        workspace: workspace.clone(),
+        session: SessionId::new("prewarmed"),
+    };
+    let owner = control.open_workspace_key(workspace.clone()).unwrap();
+    let result = owner
+        .backend()
+        .command(Command::OpenSessionAt {
+            session: session.clone(),
+            source: SessionOpenSource::SavedFile(file),
+            workspace_root: root,
+        })
+        .unwrap()
+        .wait_timeout(Duration::from_secs(10))
+        .unwrap();
+    assert!(matches!(
+        result,
+        RequestPoll::Ready(Ok(CommandResult::SessionOpened(_)))
+    ));
+
+    let reader = control.open_workspace_key(workspace).unwrap();
+    let mut observation =
+        Observation::subscribe(reader).unwrap_or_else(|_| panic!("prewarm observation failed"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (_, mut inbox) = mailbox::channel();
+    let mut warm = session::details::WarmReadings::default();
+    loop {
+        observation.sessions.poll();
+        observation.poll_prewarm_details(std::slice::from_ref(&session), std::task::Waker::noop());
+        if observation.prewarm_details_ready(std::slice::from_ref(&session)) {
+            observation.admit_prewarmed_details(
+                std::slice::from_ref(&session),
+                &mut inbox,
+                &mut warm,
+            );
+            if inbox.reading_available(&session) && !inbox.initial_history_loading(&session) {
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "prewarm did not seed the reading"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
 fn editor_recovers_file_draft_from_a_preexisting_session() {
     use octarium_api::commands::SessionOpenSource;
     use octarium_domain::{SessionId, workspace::WorkspaceFileId};

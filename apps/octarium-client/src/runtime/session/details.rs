@@ -199,6 +199,144 @@ struct Lane {
     shown: Option<Shown>,
 }
 
+impl Observation {
+    pub(in crate::runtime) fn cache_prewarmed_details(&self, warm_readings: &mut WarmReadings) {
+        let Some(snapshot) = self.snapshot() else {
+            return;
+        };
+        for control in &snapshot.sessions {
+            if let Some(stream) = self
+                .details
+                .0
+                .get(&control.key)
+                .and_then(|lane| lane.stream.as_ref())
+                && let Some(detail) = stream.snapshot_arc()
+                && same_opening(control, detail)
+                && !history_loading(detail)
+                && let Some(source) = stream.viewport_source()
+            {
+                warm_readings.remember(
+                    self.service.clone(),
+                    control.key.clone(),
+                    detail.clone(),
+                    source,
+                    Instant::now(),
+                );
+            }
+        }
+    }
+
+    pub(in crate::runtime) fn prewarm_details_ready(&self, hints: &[SessionKey]) -> bool {
+        self.snapshot().is_some_and(|snapshot| {
+            hints.iter().all(|key| {
+                !snapshot.sessions.iter().any(|session| &session.key == key)
+                    || self.details.0.get(key).is_some_and(|lane| {
+                        lane.failures != 0
+                            || lane
+                                .stream
+                                .as_ref()
+                                .and_then(SessionDetail::snapshot_arc)
+                                .is_some_and(|detail| !history_loading(detail))
+                    })
+            })
+        })
+    }
+
+    pub(in crate::runtime) fn poll_prewarm_details(
+        &mut self,
+        hints: &[SessionKey],
+        waker: &std::task::Waker,
+    ) {
+        let Some(snapshot) = self.sessions.workspace_observation().snapshot else {
+            return;
+        };
+        self.details.0.retain(|key, _| {
+            hints.contains(key) && snapshot.sessions.iter().any(|session| &session.key == key)
+        });
+        for key in hints {
+            if !snapshot.sessions.iter().any(|session| &session.key == key) {
+                continue;
+            }
+            let lane = self.details.0.entry(key.clone()).or_default();
+            if lane.stream.is_none() && lane.failures == 0 {
+                lane.stream = self
+                    .workspace
+                    .observe_session_detail_woken(
+                        key.clone(),
+                        NonZeroU64::new(INITIAL_DETAIL_TIMELINE_LIMIT).unwrap(),
+                        waker,
+                    )
+                    .ok();
+                if lane.stream.is_none() {
+                    lane.failures = 1;
+                }
+            }
+            if let Some(stream) = &mut lane.stream {
+                stream.register_waker(waker);
+                if stream.poll().is_err()
+                    || matches!(
+                        stream.status(),
+                        DetailStatus::Closed(_) | DetailStatus::ResyncRequired(_)
+                    )
+                {
+                    lane.stream = None;
+                    lane.failures = 1;
+                }
+            }
+        }
+    }
+
+    pub(in crate::runtime) fn admit_prewarmed_details(
+        &mut self,
+        hints: &[SessionKey],
+        inbox: &mut SessionInbox,
+        warm_readings: &mut WarmReadings,
+    ) {
+        let Some(snapshot) = self.sessions.workspace_observation().snapshot else {
+            return;
+        };
+        for key in hints {
+            let Some(lane) = self.details.0.get_mut(key) else {
+                continue;
+            };
+            let Some(stream) = &mut lane.stream else {
+                continue;
+            };
+            if stream.poll().is_err()
+                || matches!(
+                    stream.status(),
+                    DetailStatus::Closed(_) | DetailStatus::ResyncRequired(_)
+                )
+            {
+                lane.stream = None;
+                continue;
+            }
+            let Some(detail) = stream.snapshot_arc() else {
+                continue;
+            };
+            let Some(control) = snapshot.sessions.iter().find(|session| &session.key == key) else {
+                continue;
+            };
+            if same_opening(control, detail) {
+                let source = stream.viewport_source();
+                if !history_loading(detail)
+                    && let Some(source) = source.clone()
+                {
+                    warm_readings.remember(
+                        self.service.clone(),
+                        key.clone(),
+                        detail.clone(),
+                        source,
+                        Instant::now(),
+                    );
+                }
+                inbox.update_detail_with_viewport_source(key.clone(), Some(detail.clone()), source);
+                lane.stream_projected = true;
+            }
+        }
+    }
+}
+
 struct Verification {
     receipt: ViewportVerification,
     entry: Arc<Excerpt>,

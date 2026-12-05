@@ -63,6 +63,8 @@ impl Connection {
         let worker_preferences = local_preferences.clone();
         let presentation = Arc::new(std::sync::OnceLock::new());
         let worker_presentation = presentation.clone();
+        let prewarm_window_ready = Arc::new(AtomicBool::new(false));
+        let worker_prewarm_window_ready = prewarm_window_ready.clone();
         let terminal = Arc::new(Mutex::new(None));
         let worker_terminal = terminal.clone();
         let terminals = Arc::new(Mutex::new(TerminalRegistry::default()));
@@ -181,6 +183,8 @@ impl Connection {
                 projected_rows: 0,
                 tasks: tasks::TaskRunner::new(worker_task_notify),
                 task_outcomes: Arc::default(),
+                prewarm: Default::default(),
+                prewarm_window_ready: worker_prewarm_window_ready,
                 pending_editor: None,
                 pending_preferences: None,
                 git_probe: Default::default(),
@@ -189,6 +193,7 @@ impl Connection {
             .await;
         });
         Ok(Self {
+            prewarm_window_ready,
             worker_notify,
             local_preferences,
             presentation,
@@ -643,6 +648,7 @@ impl Worker {
                         self.inbox.mark_dirty(key);
                     }
                     changed |= self.poll_details();
+                    self.poll_workspace_prewarm();
                     self.poll_git_overview();
                     self.maybe_probe_workspace_git();
                     changed |= self.add_projects();

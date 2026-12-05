@@ -660,12 +660,19 @@ fn probe_realistic_large_split_workspace_timings() {
     ];
     switch_with_progressive_frames(&mut app, key.clone(), &markers).report("cold ws-main");
 
+    run(&mut app, |state, _, _| {
+        state
+            .connection
+            .as_ref()
+            .unwrap()
+            .prewarm_after_window_layout();
+    });
     switch_with_progressive_frames(
         &mut app,
         other_ws.clone(),
         &["other-ws message ".to_owned()],
     )
-    .report("cold neighbor");
+    .report("neighbor after startup prewarm enabled");
 
     switch_with_progressive_frames(&mut app, key, &markers).report("warm return ws-main");
 

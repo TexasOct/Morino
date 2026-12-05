@@ -174,6 +174,7 @@ impl Latest {
 
 /// Only nonblocking channels/atomics cross the UI boundary. Drop never joins.
 pub(crate) struct Connection {
+    prewarm_window_ready: Arc<AtomicBool>,
     presentation: Arc<std::sync::OnceLock<octarium_client_store::ClientStore>>,
     worker_notify: Arc<tokio::sync::Notify>,
     terminal: Arc<Mutex<Option<TerminalBinding>>>,
@@ -234,6 +235,12 @@ struct Observation {
 }
 
 pub(in crate::runtime) enum TaskOutcome {
+    WorkspacePrewarmed {
+        key: WorkspaceKey,
+        ticket: u64,
+        daemon: ServiceId,
+        result: Result<Arc<RemoteWorkspace>, Failure>,
+    },
     WorkspaceAcquired {
         request: u64,
         key: WorkspaceKey,
@@ -314,6 +321,8 @@ impl ReconnectState {
 }
 
 struct Worker {
+    prewarm: workspace::prewarm::Prewarm,
+    prewarm_window_ready: Arc<AtomicBool>,
     presentation: Arc<std::sync::OnceLock<octarium_client_store::ClientStore>>,
     terminal: Arc<Mutex<Option<TerminalBinding>>>,
     terminals: Arc<Mutex<TerminalRegistry>>,

@@ -192,6 +192,7 @@ impl Harness {
         worker.pane_intents = inbox;
         let (sessions, _) = mailbox::channel();
         let connection = Connection {
+            prewarm_window_ready: Arc::default(),
             worker_notify: Arc::default(),
             terminal: worker.terminal.clone(),
             terminals: worker.terminals.clone(),

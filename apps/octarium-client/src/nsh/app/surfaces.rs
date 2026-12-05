@@ -56,6 +56,7 @@ pub(super) fn mount(
     material_host: material::Host,
 ) -> View {
     let layout_for_measure = layout.clone();
+    let prewarm_connection = state.connection.clone();
     let settings_open = settings.is_open();
     let first_send_navigation = state.clone();
     effect(move || {
@@ -264,7 +265,15 @@ pub(super) fn mount(
                         })
                     },
                 )
-                .on_layout(move |bounds: &Bounds<Points>| layout_for_measure.measured(bounds))
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    layout_for_measure.measured(bounds);
+                    if bounds.size.width.0 > 0.0
+                        && bounds.size.height.0 > 0.0
+                        && let Some(connection) = &prewarm_connection
+                    {
+                        connection.prewarm_after_window_layout();
+                    }
+                })
                 .child(titlebar::titlebar(
                     state.clone(),
                     layout.clone(),

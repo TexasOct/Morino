@@ -1,6 +1,7 @@
 //! Control connection, project registration and workspace acquisition.
 
 pub(super) mod backend;
+pub(super) mod prewarm;
 pub(super) mod registry;
 pub(crate) mod worktree;
 
@@ -270,7 +271,9 @@ impl Worker {
         }
         if !selected_on_secondary {
             self.tasks.cancel_where(|_| true);
-            self.task_outcomes.lock_or_recover().clear();
+            self.task_outcomes
+                .lock_or_recover()
+                .retain(|outcome| matches!(outcome, TaskOutcome::WorkspacePrewarmed { .. }));
             self.pending_editor = None;
             self.pending_preferences = None;
             self.warm_readings.clear();
@@ -397,7 +400,9 @@ impl Worker {
         let withdrawing = Instant::now();
         self.tasks
             .cancel_where(|group| matches!(group, tasks::TaskGroup::Select(_)));
-        self.task_outcomes.lock_or_recover().clear();
+        self.task_outcomes
+            .lock_or_recover()
+            .retain(|outcome| matches!(outcome, TaskOutcome::WorkspacePrewarmed { .. }));
         self.pending_editor = None;
         self.pending_preferences = None;
         self.pending_files_changed = false;
@@ -497,6 +502,30 @@ impl Worker {
                 });
         }
         let started = Instant::now();
+        if expected.is_none() {
+            match self
+                .prewarm
+                .claim(&key, &expected_daemon, request, hints.clone())
+            {
+                prewarm::Claim::Ready(observation) => {
+                    crate::logging::workspace_selection(
+                        request,
+                        "prewarmed_lane",
+                        "ready",
+                        started.elapsed(),
+                    );
+                    return self.finish_workspace_observation(
+                        request,
+                        key,
+                        expected_daemon,
+                        hints,
+                        *observation,
+                    );
+                }
+                prewarm::Claim::Pending => return Ok(()),
+                prewarm::Claim::Miss => {}
+            }
+        }
         // A provisioned selection must validate its parent against the registry,
         // not against a retained lane’s checkout directory.
         let open = match selection.from_daemon(expected_daemon, expected.is_some())? {
@@ -512,6 +541,20 @@ impl Worker {
             octarium_client_workspace::Acquisition::Fresh(open) => open,
         };
 
+        self.spawn_workspace_acquisition(request, key, open, hints, control, expected);
+        Ok(())
+    }
+
+    fn spawn_workspace_acquisition(
+        &mut self,
+        request: u64,
+        key: WorkspaceKey,
+        open: octarium_client_workspace::WorkspaceOpen,
+        hints: Vec<SessionKey>,
+        control: ClientControl,
+        expected: Option<ProvisionedWorkspace>,
+    ) {
+        let started = Instant::now();
         let acq_outcomes = self.task_outcomes.clone();
         let acq_key = key.clone();
         self.tasks
@@ -541,6 +584,27 @@ impl Worker {
                         result,
                     });
             });
+    }
+
+    fn retry_workspace_acquisition(
+        &mut self,
+        request: u64,
+        key: WorkspaceKey,
+        daemon: ServiceId,
+        hints: Vec<SessionKey>,
+    ) -> Result<(), Failure> {
+        let control = self
+            .daemons
+            .control_for_backend(&self.backend, &key.backend)?
+            .clone();
+        let octarium_client_workspace::Acquisition::Fresh(open) = self
+            .workspace_lanes
+            .select(key.clone())
+            .from_daemon(daemon, true)?
+        else {
+            unreachable!("forced fresh selection never retains a lane");
+        };
+        self.spawn_workspace_acquisition(request, key, open, hints, control, None);
         Ok(())
     }
 
@@ -552,6 +616,14 @@ impl Worker {
                 break;
             };
             match outcome {
+                TaskOutcome::WorkspacePrewarmed {
+                    key,
+                    ticket,
+                    daemon,
+                    result,
+                } => {
+                    changed |= self.finish_workspace_prewarm(key, ticket, daemon, result);
+                }
                 TaskOutcome::WorkspaceAcquired {
                     request,
                     key,
@@ -684,10 +756,34 @@ impl Worker {
                 "Daemon service changed. Reconnect explicitly.",
             ),
         })?;
+        let observation = Observation::subscribe(remote)?;
+        self.finish_workspace_observation(request, key, expected_daemon, hints, observation)
+    }
+
+    fn finish_workspace_observation(
+        &mut self,
+        request: u64,
+        key: WorkspaceKey,
+        expected_daemon: ServiceId,
+        hints: Vec<SessionKey>,
+        mut observation: Observation,
+    ) -> Result<(), Failure> {
+        let workspace_lane_daemon = observation.workspace.daemon_service_id()?;
+        if workspace_lane_daemon != expected_daemon || observation.workspace.key() != &key {
+            return Err(Failure::new(
+                crate::logging::FailureCause::Link(
+                    crate::InvalidationReason::StaleEpoch,
+                    Some(octarium_api::ErrorCode::StaleService),
+                ),
+                "Daemon service changed. Reconnect explicitly.",
+            ));
+        }
+        if let Some(snapshot) = observation.snapshot() {
+            validate_snapshot(snapshot, &observation.service, &key)?;
+        }
         // The acquired workspace owns a distinct service epoch. Its full
         // identity is validated against its own snapshot, not the daemon's
         // control-lane bootstrap identity.
-        let mut observation = Observation::subscribe(remote)?;
         self.workspace_lanes.remember(&observation.workspace);
         self.session_closes.register(
             request,
@@ -910,6 +1006,7 @@ impl Worker {
         {
             hints.push(key.clone());
         }
+        observation.admit_prewarmed_details(&hints, &mut self.inbox, &mut self.warm_readings);
         self.prepare_workspace_details(observation, self.model.request, hints);
         self.reveal_cached_git_status(observation);
         self.model.files.cached_tree = self

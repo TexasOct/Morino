@@ -29,6 +29,7 @@ impl Wake for NotifyWaker {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::runtime) enum TaskGroup {
+    Prewarm,
     Select(u64),
     WorkspaceGit,
 }

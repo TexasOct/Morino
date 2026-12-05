@@ -275,6 +275,7 @@ static WORKSPACE_SELECTION: EventSpec = EventSpec::new(
                 "opening_model",
                 "outgoing_observation",
                 "retained_lane",
+                "prewarmed_lane",
                 "connect_bootstrap",
                 "registry_snapshot",
                 "acquire",

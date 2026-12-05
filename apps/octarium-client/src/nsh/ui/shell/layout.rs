@@ -182,7 +182,7 @@ impl Layout {
         let selected = pane.selected();
         let composing = state.composing();
         let file_composing = state.file_composing;
-        let terminal_composing = state.terminal_composing;
+        let terminal_composing = state.terminal_mounts.composing();
         let conversation_visible = computed(move || {
             composing.get()
                 || (!file_composing.get()
@@ -362,7 +362,7 @@ impl Layout {
         let selected = pane.selected();
         let composing = state.composing();
         let file = state.file_composing;
-        let terminal = state.terminal_composing;
+        let terminal = state.terminal_mounts.composing();
         let placements = state.placements;
         let id = state.leaf_id();
         let editor_here = computed(move || {
@@ -652,8 +652,8 @@ impl Layout {
         escape_admitted(
             state.navigation_blocked(),
             state.file_composing.get(),
-            state.terminal_composing.get(),
-            state.terminal_projection.with(|projection| {
+            state.terminal_mounts.composing().get(),
+            state.terminal_mounts.projections().with(|projection| {
                 projection
                     .values()
                     .any(|projection| projection.actions.confirmation_open.get())

@@ -23,7 +23,7 @@ pub(crate) fn retained(
     let notifications = use_context::<crate::nsh::ui::notifications::Notifications>()
         .expect("retained terminals require the window toast host");
     let connection = state.connection.clone();
-    let bindings = KIND.retained_bindings(state.terminal_composing, move || {
+    let bindings = KIND.retained_bindings(state.terminal_mounts.composing(), move || {
         connection.as_ref()?.terminal_bindings()
     });
     let clips = crate::nsh::host::NativeClips::capture();
@@ -44,16 +44,8 @@ pub(crate) fn retained(
             };
             let placements = state.placements;
             let owner = computed(move || placements.with(|p| p.resources.get(&resource).copied()));
-            let pin = signal(false);
-            let pins = state.terminal_pins;
-            let projections = state.terminal_projection;
-            pins.update(|pins| pins.push((request, pin)));
-            cleanup(move || {
-                pins.update(|pins| pins.retain(|(id, _)| *id != request));
-                projections.update(|p| {
-                    p.remove(&request);
-                });
-            });
+            let mount = state.terminal_mounts.mount(request);
+            let pin = mount.composing();
             let host_state = state.clone();
             let visible = computed(move || {
                 if pin.get() {
@@ -173,11 +165,7 @@ pub(crate) fn retained(
                     recovery: Box::new(move |recovery| {
                         notifications.terminal_input(request, recovery)
                     }),
-                    publish: Box::new(move |projection| {
-                        projections.update(|p| {
-                            p.insert(request, projection);
-                        });
-                    }),
+                    publish: Box::new(move |projection| mount.publish(projection)),
                     focus: Box::new(move || {
                         focus_state.try_terminal_focus(
                             request,

@@ -29,7 +29,7 @@ pub struct RetainedTerminalHost<P> {
 impl Kind {
     pub fn retained_bindings<O: Clone + 'static>(
         &self,
-        composing: Signal<bool>,
+        composing: ReadSignal<bool>,
         read: impl Fn() -> Option<Vec<Binding<O>>> + 'static,
     ) -> Signal<Vec<Binding<O>>> {
         if perf::enabled() || crate::memory::enabled() {

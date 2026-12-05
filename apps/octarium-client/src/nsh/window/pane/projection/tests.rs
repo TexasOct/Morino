@@ -820,7 +820,7 @@ fn terminal_projection(state: &ViewState, request: u64) {
     use octarium_ui_terminal::view::{TerminalActions, TerminalTabState};
     let no = computed(|| false);
     let noop: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(|| {});
-    state.terminal_projection.update(|p| {
+    state.terminal_mounts.projections_for_test().update(|p| {
         p.insert(
             request,
             octarium_ui_terminal::view::TabProjection {
@@ -1127,7 +1127,7 @@ fn all_leaf_and_native_composition_pins_block_split_close_focus_and_destinations
                 .composer
                 .composing(),
             state.file_composing,
-            state.terminal_composing,
+            state.terminal_mounts.composing_for_test(),
         ] {
             let before = state.topology.get();
             pin.set(true);

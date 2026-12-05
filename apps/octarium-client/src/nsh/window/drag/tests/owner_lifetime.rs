@@ -25,7 +25,7 @@ fn TerminalDragFixture() -> impl IntoElement {
     let (state, _, _) = populate(ViewState::fixture_unavailable());
     let no = computed(|| false);
     let noop: Rc<dyn Fn()> = Rc::new(|| {});
-    state.terminal_projection.update(|p| {
+    state.terminal_mounts.projections_for_test().update(|p| {
         p.insert(
             10,
             octarium_ui_terminal::view::TabProjection {

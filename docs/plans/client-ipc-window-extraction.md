@@ -101,6 +101,7 @@
 - `ui-files::browser::workspace::Runtime` 管理浏览器启动、作用域序号、目录缓存、偏好投递和错误投影。宿主提供已取得的连接与偏好存储，并按工作区生命周期统一撤回功能绑定。
 - `ui-surface::window::close` 管理窗口级确认请求。提示占用、结果消费和关闭回调的调用顺序由 Surface 保证，宿主提供策略及平台回调。
 - `ui-terminal::binding::Retained` 由前台与 worker 共享。Terminal 管理当前绑定、按工作区的接管索引及保留绑定，宿主在切换、断线和归档时提供生命周期通知。
+- `ui-terminal::view::WindowMounts` 随原生 Terminal 挂载注册和撤回标签投影，并汇总各绑定的输入法组合状态。窗口通过只读信号观察这两项状态。
 - 完成合并版本的 AppKit 跨功能恢复与输入源候选窗验收，继续核对原生唤醒和全量串行门禁失败。
 
 ### 最近一轮注册迁移

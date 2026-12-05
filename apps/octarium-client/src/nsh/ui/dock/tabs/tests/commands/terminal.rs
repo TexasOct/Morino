@@ -23,7 +23,7 @@ pub(super) fn install(state: &ViewState) {
             CALLS.with(|calls| calls.set(calls.get() + 1));
         }
     });
-    state.terminal_projection.update(|p| {
+    state.terminal_mounts.projections_for_test().update(|p| {
         p.insert(
             10,
             octarium_ui_terminal::view::TabProjection {
@@ -122,7 +122,10 @@ fn eligible_terminal_action_activates_only_its_captured_binding_once() {
                 Some(PaneItem::terminal(10))
             );
             assert_eq!(
-                state.terminal_projection.with_untracked(|p| p[&10].request),
+                state
+                    .terminal_mounts
+                    .projections_for_test()
+                    .with_untracked(|p| p[&10].request),
                 10
             );
             assert_eq!(state.session_hosts().len(), 2);
@@ -200,7 +203,7 @@ fn retired_terminal_projection_or_binding_cannot_inherit_an_old_menu() {
         let start = ui.labels[&start_or_attach(&ui, false)];
         run(&mut ui, move |state| {
             if remove_projection {
-                state.terminal_projection.update(|p| {
+                state.terminal_mounts.projections_for_test().update(|p| {
                     p.remove(&10);
                 });
             } else {
@@ -235,9 +238,12 @@ fn valid_terminal_move_keeps_binding_and_never_launches_another_process() {
         // Moving an existing process must not launch another. Main also supports
         // activating an unstarted terminal on move; owner_lifetime covers that.
         let running = computed(|| TerminalTabState::Running);
-        state.terminal_projection.update(|projections| {
-            projections.get_mut(&10).unwrap().state = running;
-        });
+        state
+            .terminal_mounts
+            .projections_for_test()
+            .update(|projections| {
+                projections.get_mut(&10).unwrap().state = running;
+            });
     });
     open_terminal(&mut ui);
     assert!(ui.accessibility[&ui.labels["Rename…"]].state.disabled);
@@ -259,7 +265,10 @@ fn valid_terminal_move_keeps_binding_and_never_launches_another_process() {
             Some(PaneItem::terminal(10))
         );
         assert_eq!(
-            state.terminal_projection.with_untracked(|p| p[&10].request),
+            state
+                .terminal_mounts
+                .projections_for_test()
+                .with_untracked(|p| p[&10].request),
             10
         );
         assert_eq!(state.session_hosts().len(), 2);

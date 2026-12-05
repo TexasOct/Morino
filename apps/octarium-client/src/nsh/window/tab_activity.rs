@@ -155,7 +155,7 @@ impl ViewState {
                     });
                 }
             });
-            state.terminal_projection.with(|projections| {
+            state.terminal_mounts.projections().with(|projections| {
                 for (&binding, projection) in projections {
                     if let Some(agent) = projection.agent.get() {
                         observations.push((

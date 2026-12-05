@@ -405,7 +405,7 @@ fn terminal_fixture_content() -> impl IntoElement {
     let actions = terminal_actions(leaf.clone(), None, terminal_copy.clone());
     let ready = actions.can_close;
     effect(move || TERMINAL_READY.with(|value| value.set(ready.get())));
-    state.terminal_projection.update(|p| {
+    state.terminal_mounts.projections_for_test().update(|p| {
         p.insert(
             712,
             octarium_ui_terminal::view::TabProjection {

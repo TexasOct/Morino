@@ -14,7 +14,7 @@ fn starting_composition_closes_the_context_menu_and_ending_it_does_not_reopen() 
         let old_close = ui.labels["Close tab"];
         run(&mut ui, move |state| {
             if terminal {
-                state.terminal_composing.set(true);
+                state.terminal_mounts.composing_for_test().set(true);
             } else {
                 state.file_composing.set(true);
             }
@@ -22,7 +22,7 @@ fn starting_composition_closes_the_context_menu_and_ending_it_does_not_reopen() 
         assert!(ui.menu_items().is_empty());
         run(&mut ui, move |state| {
             if terminal {
-                state.terminal_composing.set(false);
+                state.terminal_mounts.composing_for_test().set(false);
             } else {
                 state.file_composing.set(false);
             }

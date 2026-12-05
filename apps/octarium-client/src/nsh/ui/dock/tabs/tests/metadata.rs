@@ -47,37 +47,40 @@ fn MetadataFixture() -> impl IntoElement {
     let no = computed(|| false);
     let noop: Rc<dyn Fn()> = Rc::new(|| {});
     for (request, source) in [(10, first), (20, second)] {
-        state.terminal_projection.update(|projections| {
-            projections.insert(
-                request,
-                octarium_ui_terminal::view::TabProjection {
+        state
+            .terminal_mounts
+            .projections_for_test()
+            .update(|projections| {
+                projections.insert(
                     request,
-                    state: computed(move || {
-                        if request == 10 {
-                            lifecycle.get()
-                        } else {
-                            TerminalTabState::Running
-                        }
-                    }),
-                    agent_kind: None,
-                    agent: computed(move || source.get()),
-                    actions: TerminalActions {
-                        can_launch: no,
-                        can_attach: no,
-                        can_close: no,
-                        confirmation_open: no,
-                        close_decision: computed(|| None),
-                        can_confirm_close: no,
-                        can_cancel_close: no,
-                        confirm_close: noop.clone(),
-                        cancel_close: noop.clone(),
-                        launch: noop.clone(),
-                        attach: noop.clone(),
-                        close: noop.clone(),
+                    octarium_ui_terminal::view::TabProjection {
+                        request,
+                        state: computed(move || {
+                            if request == 10 {
+                                lifecycle.get()
+                            } else {
+                                TerminalTabState::Running
+                            }
+                        }),
+                        agent_kind: None,
+                        agent: computed(move || source.get()),
+                        actions: TerminalActions {
+                            can_launch: no,
+                            can_attach: no,
+                            can_close: no,
+                            confirmation_open: no,
+                            close_decision: computed(|| None),
+                            can_confirm_close: no,
+                            can_cancel_close: no,
+                            confirm_close: noop.clone(),
+                            cancel_close: noop.clone(),
+                            launch: noop.clone(),
+                            attach: noop.clone(),
+                            close: noop.clone(),
+                        },
                     },
-                },
-            );
-        });
+                );
+            });
     }
     let left = state.for_leaf(0);
     let right = state.for_leaf(right.0);
@@ -112,15 +115,21 @@ fn MetadataFixture() -> impl IntoElement {
         .child(view().label("configure agent profile").on_press({
             let state = state.clone();
             move || {
-                state.terminal_projection.update(|projections| {
-                    projections.get_mut(&10).unwrap().agent_kind = Some(TerminalAgentKind::Pi);
-                });
+                state
+                    .terminal_mounts
+                    .projections_for_test()
+                    .update(|projections| {
+                        projections.get_mut(&10).unwrap().agent_kind = Some(TerminalAgentKind::Pi);
+                    });
             }
         }))
         .child(view().label("remove agent profile").on_press(move || {
-            state.terminal_projection.update(|projections| {
-                projections.get_mut(&10).unwrap().agent_kind = None;
-            });
+            state
+                .terminal_mounts
+                .projections_for_test()
+                .update(|projections| {
+                    projections.get_mut(&10).unwrap().agent_kind = None;
+                });
         }))
         .child(view().label("terminal exited").on_press(move || {
             lifecycle.set(TerminalTabState::Exited);

@@ -111,12 +111,10 @@ pub(crate) struct ViewState {
     pub(crate) file_line_jump: Signal<Option<octarium_ui_files::view::editor::DocumentLineJump>>,
     drag_activation: Rc<std::cell::RefCell<Option<drag::Activation>>>,
     pub(crate) dock_drag: drag::Coordinator,
-    /// Aggregate of identity-local retained terminal marked-text pins.
-    pub(crate) terminal_composing: Signal<bool>,
+    pub(crate) terminal_mounts: octarium_ui_terminal::view::WindowMounts,
     /// The app's shell copy, set before any session host exists so authored
     /// composer status reaches the native editor in the locale in effect.
     copy: Rc<Cell<Option<ShellCopy>>>,
-    pub(crate) terminal_pins: Signal<Vec<(u64, Signal<bool>)>>,
     /// Last observed display-only labels for the active workspace's layout.
     pub(in crate::nsh) saved_session_tab_labels: Signal<
         Option<(
@@ -124,8 +122,6 @@ pub(crate) struct ViewState {
             Rc<octarium_domain::workspace::SessionTabLabels>,
         )>,
     >,
-    pub(crate) terminal_projection:
-        Signal<std::collections::HashMap<u64, octarium_ui_terminal::view::TabProjection>>,
     pub(crate) connection: Option<Rc<Connection>>,
     #[cfg(test)]
     pub(in crate::nsh) fixture_editors: Rc<

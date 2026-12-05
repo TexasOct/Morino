@@ -21,6 +21,7 @@ mod copy;
 mod emulator;
 mod links;
 mod mailbox;
+mod mounts;
 mod nsh;
 mod observation;
 mod page;
@@ -35,6 +36,7 @@ pub use body::{
     TerminalInputRecovery, TerminalTabState, terminal_actions, terminal_agent, terminal_body,
     terminal_clean_exit, terminal_input_recovery, terminal_tab_state,
 };
+pub use mounts::WindowMounts;
 pub use octarium_ui_theme::brand::agent_icon;
 pub use page::{TerminalPageCopy, TerminalPageText, localize_terminal_page_text};
 pub use retained::RetainedTerminalHost;

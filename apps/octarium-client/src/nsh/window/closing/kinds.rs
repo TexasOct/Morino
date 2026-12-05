@@ -126,11 +126,14 @@ fn confirms_terminal(state: &ViewState, _: &Model, identity: &ResourceIdentity) 
         .and_then(|connection| connection.retained_terminal(*binding_request))
         .map(|binding| binding.request)
         .or_else(|| {
-            state.terminal_projection.with_untracked(|projection| {
-                projection
-                    .get(binding_request)
-                    .map(|binding| binding.request)
-            })
+            state
+                .terminal_mounts
+                .projections()
+                .with_untracked(|projection| {
+                    projection
+                        .get(binding_request)
+                        .map(|binding| binding.request)
+                })
         })
         == Some(*binding_request)
 }
@@ -254,12 +257,15 @@ fn window_terminals(state: &ViewState) -> octarium_ui_terminal::view::CloseSnaps
             controllers,
         },
         None => octarium_ui_terminal::view::CloseSnapshot {
-            tabs: state.terminal_projection.with_untracked(|projection| {
-                projection
-                    .values()
-                    .map(|entry| entry.state.get_untracked())
-                    .collect()
-            }),
+            tabs: state
+                .terminal_mounts
+                .projections()
+                .with_untracked(|projection| {
+                    projection
+                        .values()
+                        .map(|entry| entry.state.get_untracked())
+                        .collect()
+                }),
             controllers: Vec::new(),
         },
     }
@@ -354,7 +360,8 @@ fn terminal_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
         return CloseKind::Direct;
     };
     let projection = state
-        .terminal_projection
+        .terminal_mounts
+        .projections()
         .with_untracked(|projection| projection.get(&request).cloned());
     octarium_ui_terminal::view::close_kind(projection.as_ref(), || {
         let binding = state.connection.as_ref()?.retained_terminal(request)?;
@@ -366,14 +373,17 @@ fn terminal_summary(state: &ViewState, pane: Option<&[PaneItem]>) -> Option<Clos
     use octarium_ui_terminal::view::{CloseSnapshot, close_summary};
     let snapshot = match pane {
         Some(items) => CloseSnapshot {
-            tabs: state.terminal_projection.with_untracked(|projection| {
-                items
-                    .iter()
-                    .filter_map(PaneItem::as_terminal)
-                    .filter_map(|request| projection.get(&request))
-                    .map(|entry| entry.state.get_untracked())
-                    .collect()
-            }),
+            tabs: state
+                .terminal_mounts
+                .projections()
+                .with_untracked(|projection| {
+                    items
+                        .iter()
+                        .filter_map(PaneItem::as_terminal)
+                        .filter_map(|request| projection.get(&request))
+                        .map(|entry| entry.state.get_untracked())
+                        .collect()
+                }),
             controllers: Vec::new(),
         },
         None => window_terminals(state),

@@ -45,7 +45,7 @@ impl ViewState {
         self.file_composing.get()
             || self.file_activating.get()
             || self.draft_composing.get()
-            || self.terminal_composing.get()
+            || self.terminal_mounts.composing().get()
             || self
                 .hosts
                 .with(|hosts| hosts.iter().any(|host| host.composer.composing().get()))
@@ -149,11 +149,9 @@ impl ViewState {
             file_line_jump: signal(None),
             drag_activation: Rc::default(),
             dock_drag: drag::Coordinator::new(),
-            terminal_composing: signal(false),
+            terminal_mounts: Default::default(),
             copy: Rc::default(),
-            terminal_pins: signal(Vec::new()),
             saved_session_tab_labels: signal(None),
-            terminal_projection: signal_with(std::collections::HashMap::new(), SignalEquals::Never),
             connection,
             #[cfg(test)]
             fixture_editors: Rc::default(),
@@ -204,9 +202,6 @@ impl ViewState {
         };
         state.leaves.set(vec![state.leaf()]);
         state.observe_tab_activity();
-        let pins = state.terminal_pins;
-        let composing = state.terminal_composing;
-        effect(move || composing.set(pins.with(|pins| pins.iter().any(|(_, pin)| pin.get()))));
         if let Some(connection) = &state.connection {
             let model_wake = connection.model_wake();
             let model_poller = state.clone();

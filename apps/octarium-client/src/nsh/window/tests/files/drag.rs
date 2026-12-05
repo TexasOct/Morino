@@ -121,7 +121,7 @@ fn terminal(state: &ViewState) {
     use octarium_ui_terminal::view::{TerminalActions, TerminalTabState};
     let no = computed(|| false);
     let noop: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(|| {});
-    state.terminal_projection.update(|p| {
+    state.terminal_mounts.projections_for_test().update(|p| {
         p.insert(
             10,
             octarium_ui_terminal::view::TabProjection {
@@ -190,7 +190,10 @@ fn terminal_drag_selects_the_remaining_file_without_moving_its_resource() {
                 assert_eq!(after.resources.get(resource), Some(leaf));
             }
         }
-        assert_eq!(state.terminal_projection.get()[&10].request, 10);
+        assert_eq!(
+            state.terminal_mounts.projections_for_test().get()[&10].request,
+            10
+        );
         assert!(state.closes.get().requests.is_empty());
     });
 }

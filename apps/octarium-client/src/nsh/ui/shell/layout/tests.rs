@@ -215,7 +215,7 @@ fn third_leaf_and_all_native_pins_block_drawers_and_settings_guard() {
                 .composer
                 .composing(),
             state.file_composing,
-            state.terminal_composing,
+            state.terminal_mounts.composing_for_test(),
         ] {
             pin.set(true);
             // Titlebar settings/theme entry uses this exact shared admission guard.

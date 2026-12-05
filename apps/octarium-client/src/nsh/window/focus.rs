@@ -118,7 +118,8 @@ impl ViewState {
                     .is_some_and(|d| d.selected == Some(PaneItem::terminal(request)))
             })
             && intent.resource.as_ref().is_none_or(|resource| {
-                self.terminal_projection
+                self.terminal_mounts
+                    .projections()
                     .with_untracked(|p| p.get(&request).is_some_and(|p| p.request == request))
                     && self.connection.as_ref().is_none_or(|connection| {
                         connection

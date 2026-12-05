@@ -42,8 +42,8 @@ fn pending_popup_focus_is_revoked_by_navigation_ime_other_overlay_or_retirement(
                     state.file_composing.set(false);
                 }
                 2 => {
-                    state.terminal_composing.set(true);
-                    state.terminal_composing.set(false);
+                    state.terminal_mounts.composing_for_test().set(true);
+                    state.terminal_mounts.composing_for_test().set(false);
                 }
                 3 => {
                     let overlay = octarium_ui_theme::occlusion::Lease::new();
@@ -52,7 +52,7 @@ fn pending_popup_focus_is_revoked_by_navigation_ime_other_overlay_or_retirement(
                         overlay.set(false);
                     });
                 }
-                4 => state.terminal_projection.update(|p| {
+                4 => state.terminal_mounts.projections_for_test().update(|p| {
                     p.remove(&10);
                 }),
                 _ => state
@@ -92,7 +92,7 @@ fn released_popup_focus_still_requires_its_projected_terminal() {
         assert!(!state.terminal_focus_blocked.get_untracked());
         state.try_terminal_focus(10, true);
         assert!(state.terminal_focus_request.get_untracked().is_some());
-        state.terminal_projection.update(|p| {
+        state.terminal_mounts.projections_for_test().update(|p| {
             p.remove(&10);
         });
         state.try_terminal_focus(10, true);

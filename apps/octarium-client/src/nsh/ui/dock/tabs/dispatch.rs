@@ -18,7 +18,7 @@ pub(super) struct Context<'a> {
         Rc<crate::nsh::window::SessionTabLabels>,
     )>,
     pub(super) file_label: Option<&'a FileTabLabel>,
-    pub(super) terminals: Signal<HashMap<u64, Projection>>,
+    pub(super) terminals: ReadSignal<HashMap<u64, Projection>>,
 }
 
 /// Build the tab from the registered kind, then hand back only the `Tab`

@@ -135,7 +135,7 @@ pub(crate) fn tabs(
     let selected = pane.selected();
     let pane_active = state.is_active();
     let connection = state.connection.clone();
-    let terminal_projection = state.terminal_projection;
+    let terminal_projection = state.terminal_mounts.projections();
     let activity = state.clone();
     let file_label = octarium_ui_files::view::editor::editor_tab_label(Rc::new(move || {
         let workspace = model.with_untracked(|model| model.selected.clone())?;
@@ -307,7 +307,7 @@ pub(crate) fn tabs(
                                                     let status = computed(move || row.with(|r| r.indicator.status));
                                                     dynamic({
                                                         let model = state.model;
-                                                        let terminals = state.terminal_projection;
+                                                        let terminals = state.terminal_mounts.projections();
                                                         let saved = state.saved_session_tab_labels;
                                                         move || {
                                                             let item = row.with(|row| row.item.clone());

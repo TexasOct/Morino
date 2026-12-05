@@ -1,5 +1,6 @@
 //! Single-owner, two-phase navigation. Preparing a buffer never activates it.
 //! A ticket owns its receipt until acknowledged/dropped; there is no global drain.
+use octarium_i18n::message::{MessageId, UiText};
 use octarium_sync::PoisonExt;
 use octarium_ui_surface::dock::tiling::LeafId;
 
@@ -63,13 +64,70 @@ pub struct WindowTick<'a> {
     pub release_activation: &'a dyn Fn(),
 }
 
+pub struct OriginObservation<'a> {
+    pub navigation_blocked: bool,
+    pub request: u64,
+    pub workspace: Option<&'a octarium_api::WorkspaceKey>,
+    pub leaf_present: bool,
+    pub active_leaf: LeafId,
+    pub leaf_selection: &'a dyn Fn() -> (bool, u64),
+}
+
+pub struct WindowActivation<'a> {
+    pub origin: &'a NavigationOrigin,
+    pub focus_owner: bool,
+    pub existing_owner: &'a dyn Fn(&FilesScope, &WorkspaceFileId) -> Option<LeafId>,
+    pub can_place: &'a dyn Fn(LeafId, &WorkspaceFileId) -> bool,
+}
+
+type Activate =
+    fn(&mut FileNavigation, OpenedFile, WindowActivation<'_>) -> Result<Option<LeafId>, String>;
+type Prepare = fn(&mut FileNavigation, WorkspaceFileId) -> Result<(), UiText>;
+type Observed = fn(Editor, &WorkspaceFileId) -> Option<(FileNavigation, Option<OpenedFile>)>;
+
 #[derive(Clone, Copy)]
 pub struct WindowNavigationRegistration {
+    pub open: fn(Editor, FilesScope) -> FileNavigation,
+    pub observed: Observed,
+    pub prepare: Prepare,
+    pub origin_is_current: fn(&FileNavigation, &NavigationOrigin, OriginObservation<'_>) -> bool,
+    pub activate: Activate,
     pub poll: fn(&mut FileNavigation, WindowTick<'_>) -> WindowNavigationEffect,
 }
 
 pub fn register_window_navigation() -> WindowNavigationRegistration {
-    WindowNavigationRegistration { poll: poll_window }
+    WindowNavigationRegistration {
+        open: FileNavigation::new,
+        observed: FileNavigation::observed,
+        prepare: |navigation, file| {
+            if !navigation.is_current() {
+                return Err(UiText::message(MessageId::ShellFilesUnavailable));
+            }
+            navigation.prepare(file).map_err(UiText::verbatim)
+        },
+        origin_is_current: |navigation, origin, host| {
+            !host.navigation_blocked
+                && navigation.matches_workspace(host.request, host.workspace)
+                && origin.accepts_leaf(host.leaf_present, host.active_leaf)
+                && {
+                    let (close_locked, revision) = (host.leaf_selection)();
+                    origin.accepts_selection(close_locked, revision)
+                }
+                && navigation.is_current()
+        },
+        activate: |navigation, opened, host| {
+            let target = host.origin.destination(host.focus_owner, || {
+                (host.existing_owner)(navigation.scope(), &opened.file)
+            });
+            if !(host.can_place)(target, &opened.file) {
+                return Ok(None);
+            }
+            navigation
+                .activate(opened)
+                .map(|admitted| admitted.then_some(target))
+        },
+        poll: poll_window,
+    }
 }
 
 fn poll_window(navigation: &mut FileNavigation, host: WindowTick<'_>) -> WindowNavigationEffect {

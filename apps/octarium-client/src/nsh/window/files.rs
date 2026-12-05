@@ -8,7 +8,8 @@ use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_files::{
     browser::FilesScope,
     editor::{
-        Editor, FileNavigation, NavigationOrigin, OpenedFile, WindowNavigationEffect, WindowTick,
+        Editor, FileNavigation, NavigationOrigin, OpenedFile, OriginObservation, WindowActivation,
+        WindowNavigationEffect, WindowTick,
     },
     view::{
         editor::{DocumentKey, DocumentLineJump},
@@ -148,21 +149,29 @@ impl ViewState {
         true
     }
     fn fresh_file_origin(&self, origin: &NavigationOrigin, navigation: &FileNavigation) -> bool {
-        !self.navigation_blocked()
-            && self
-                .model
-                .with_untracked(|m| navigation.matches_workspace(m.request, m.selected.as_ref()))
-            && self
-                .topology
-                .with_untracked(|t| origin.accepts_leaf(t.contains(origin.leaf), t.active()))
-            && {
-                let leaf = self.for_leaf(origin.leaf.0);
-                origin.accepts_selection(
-                    leaf.leaf_close_locked(),
-                    leaf.selection_revision.get_untracked(),
-                )
-            }
-            && navigation.is_current()
+        let (leaf_present, active_leaf) = self
+            .topology
+            .with_untracked(|topology| (topology.contains(origin.leaf), topology.active()));
+        self.model.with_untracked(|model| {
+            (self.file_navigation_registration.origin_is_current)(
+                navigation,
+                origin,
+                OriginObservation {
+                    navigation_blocked: self.navigation_blocked(),
+                    request: model.request,
+                    workspace: model.selected.as_ref(),
+                    leaf_present,
+                    active_leaf,
+                    leaf_selection: &|| {
+                        let leaf = self.for_leaf(origin.leaf.0);
+                        (
+                            leaf.leaf_close_locked(),
+                            leaf.selection_revision.get_untracked(),
+                        )
+                    },
+                },
+            )
+        })
     }
     fn file_error(&self, error: String) {
         self.model.update(|m| m.error = Some(error));
@@ -190,7 +199,8 @@ impl ViewState {
         let editor = self
             .file_editor(&scope.workspace)
             .ok_or_else(|| UiText::message(MessageId::ShellEditorUnavailable))?;
-        self.prepare_file_navigation(FileNavigation::new(editor, scope), file, false)
+        let navigation = (self.file_navigation_registration.open)(editor, scope);
+        self.prepare_file_navigation(navigation, file, false)
     }
     fn capture_file_origin(&self, navigation: FileNavigation, restoring: bool) -> Navigation {
         Navigation {
@@ -211,10 +221,7 @@ impl ViewState {
         file: WorkspaceFileId,
         restoring: bool,
     ) -> Result<(), UiText> {
-        if !navigation.is_current() {
-            return Err(UiText::message(MessageId::ShellFilesUnavailable));
-        }
-        navigation.prepare(file).map_err(UiText::verbatim)?;
+        (self.file_navigation_registration.prepare)(&mut navigation, file)?;
         self.file_line_jump.set(None);
         *self.file_navigation.borrow_mut() = Some(self.capture_file_origin(navigation, restoring));
         Ok(())
@@ -232,7 +239,9 @@ impl ViewState {
         let Some(editor) = self.file_editor(&workspace) else {
             return;
         };
-        let Some((navigation, opened)) = FileNavigation::observed(editor, &file) else {
+        let Some((navigation, opened)) =
+            (self.file_navigation_registration.observed)(editor, &file)
+        else {
             return;
         };
         self.activate();
@@ -261,27 +270,32 @@ impl ViewState {
         if !self.fresh_file_origin(&nav.origin, &nav.navigation) {
             return false;
         }
-        let target = nav.origin.destination(focus_owner, || {
-            self.placements.with_untracked(|p| p.resources.iter().find_map(|(r, owner)| {
-                (r.workspace == nav.navigation.scope().workspace && matches!(&r.identity,
-                    crate::nsh::window::pane::placement::ResourceIdentity::File { file, .. } if file == &opened.file)).then_some(*owner)
-            }))
-        });
-        let owner = self.for_leaf(target.0);
-        if owner
-            .plan_pane_navigation(PaneItem::file(opened.file.clone()))
-            .is_none()
-        {
-            return false;
-        }
-        match nav.navigation.activate(opened) {
-            Ok(true) => {
-                // Hold the window reservation through the actor's acknowledgement.
+        let result = (self.file_navigation_registration.activate)(
+            &mut nav.navigation,
+            opened,
+            WindowActivation {
+                origin: &nav.origin,
+                focus_owner,
+                existing_owner: &|scope, file| {
+                    self.placements.with_untracked(|p| p.resources.iter().find_map(|(r, owner)| {
+                        (r.workspace == scope.workspace && matches!(&r.identity,
+                            crate::nsh::window::pane::placement::ResourceIdentity::File { file: existing, .. } if existing == file)).then_some(*owner)
+                    }))
+                },
+                can_place: &|target, file| {
+                    self.for_leaf(target.0)
+                        .plan_pane_navigation(PaneItem::file(file.clone()))
+                        .is_some()
+                },
+            },
+        );
+        match result {
+            Ok(Some(target)) => {
                 self.file_activating.set(true);
                 nav.target = target;
                 true
             }
-            Ok(false) => false,
+            Ok(None) => false,
             Err(error) => {
                 self.file_error(error);
                 false

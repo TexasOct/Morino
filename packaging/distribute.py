@@ -664,8 +664,7 @@ def main():
     if identity:
         provenance["nightly_identity"] = identity
     if native == "darwin-arm64":
-        provenance["ota_private_github"] = os.environ.get("OCTARIUM_OTA_PRIVATE_GITHUB") == "1"
-        provenance["ota_read_token_embedded"] = bool(os.environ.get("OCTARIUM_NIGHTLY_READ_TOKEN"))
+        provenance["ota_transport"] = "public-github"
     if native == "darwin-arm64" and (fingerprint := os.environ.get("OCTARIUM_SELF_SIGNED_FINGERPRINT")):
         provenance["self_signed_fingerprint"] = fingerprint
     if native == "darwin-arm64" and (nightly := os.environ.get("OCTARIUM_OTA_NIGHTLY_BUILD")):

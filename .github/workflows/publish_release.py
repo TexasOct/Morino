@@ -146,10 +146,8 @@ def publish():
             require(is_internal_build(predecessor(root)),
                     "The current Nightly is signed and notarized. Continue with formal packages.")
         image, provenance, files = collect(root, version, identity, commit)
-        if not json.loads(gh("api", f"repos/{REPO}"))["private"]:
-            require(provenance.get("ota_private_github") is False
-                    and provenance.get("ota_read_token_embedded") is False,
-                    "Public releases require a package built for anonymous updates")
+        require(provenance.get("ota_transport") == "public-github",
+                "Releases require a package built for anonymous updates")
         require(provenance.get("nightly_build") == (sequence if nightly else None), "macOS build channel mismatch")
         key = signer(root)
         flags = ["--prerelease"] if nightly else []

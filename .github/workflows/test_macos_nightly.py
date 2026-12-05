@@ -28,10 +28,10 @@ class ReleaseTagTests(unittest.TestCase):
         with patch.dict(os.environ, env), \
                 patch.object(publish_release, "newest_package", return_value=None), \
                 patch.object(publish_release, "collect", return_value=(None, provenance, [])), \
-                patch.object(publish_release, "gh", return_value=b'{"private":false}') as gh:
+                patch.object(publish_release, "gh") as gh:
             with self.assertRaisesRegex(SystemExit, "built for anonymous updates"):
                 publish_release.publish()
-            gh.assert_called_once_with("api", f"repos/{nightly.REPO}")
+            gh.assert_not_called()
 
     def test_channel_and_identity_come_from_validated_tags(self):
         commit = "0200169523b623f233015f5bb83419505228274a"
@@ -52,7 +52,7 @@ class ReleaseTagTests(unittest.TestCase):
                        "GITHUB_RUN_ID": "12", "GITHUB_REPOSITORY": nightly.REPO}
                 dmg = Path("Octarium.dmg")
                 manifest_pair = [Path("latest.json"), Path("latest.json.sig")]
-                provenance = {"ota_private_github": False, "ota_read_token_embedded": False}
+                provenance = {"ota_transport": "public-github"}
                 if channel == "nightly":
                     env["RELEASE_MANUAL_NIGHTLY"] = "true"
                     provenance["nightly_build"] = 12
@@ -62,8 +62,7 @@ class ReleaseTagTests(unittest.TestCase):
                         patch.object(publish_release, "signer"), \
                         patch.object(publish_release, "metadata", return_value=manifest_pair), \
                         patch.object(publish_release, "verify_draft") as verify, \
-                        patch.object(publish_release, "gh", side_effect=lambda *args:
-                                     b'{"private":false}' if args[0] == "api" else b"[]") as gh:
+                        patch.object(publish_release, "gh", return_value=b"[]") as gh:
                     publish_release.publish()
                     calls = [call.args for call in gh.call_args_list
                              if call.args[0] == "release" and call.args[1] != "list"]

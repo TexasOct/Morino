@@ -99,15 +99,6 @@ pub(crate) enum CheckError {
         )),
         allow(dead_code)
     )]
-    Credentials,
-    #[cfg_attr(
-        not(all(
-            target_os = "macos",
-            target_arch = "aarch64",
-            not(feature = "ota-preview")
-        )),
-        allow(dead_code)
-    )]
     Offline,
     #[cfg_attr(
         not(all(

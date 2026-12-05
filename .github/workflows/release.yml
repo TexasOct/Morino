@@ -54,7 +54,6 @@ jobs:
       OCTARIUM_EXPECTED_TEAM_ID: ${{ vars.OCTARIUM_EXPECTED_TEAM_ID }}
       OCTARIUM_BUNDLE_ID: ${{ vars.OCTARIUM_BUNDLE_ID }}
       OCTARIUM_OTA_PUBLIC_KEYS: ${{ vars.OCTARIUM_INTERNAL_OTA_PUBLIC_KEYS }}
-      OCTARIUM_OTA_PRIVATE_GITHUB: ${{ github.event.repository.private && '1' || '0' }}
       OCTARIUM_OTA_NIGHTLY_BUILD: ${{ needs.validate.outputs.channel == 'nightly' && github.run_id || '' }}
       OCTARIUM_OTA_NIGHTLY_IDENTITY: ${{ needs.validate.outputs.channel == 'nightly' && needs.validate.outputs.identity || '' }}
       OCTARIUM_NOTARY_PROFILE: octarium-ci-notary
@@ -100,7 +99,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_CHANNEL: ${{ needs.validate.outputs.channel }}
-          OCTARIUM_NIGHTLY_READ_TOKEN: ${{ github.event.repository.private && secrets.OCTARIUM_NIGHTLY_READ_TOKEN || '' }}
         run: |
           if [ "$RELEASE_CHANNEL" = nightly ]; then
             export OCTARIUM_OTA_PREDECESSOR
@@ -119,7 +117,6 @@ jobs:
       - name: Package self-signed Nightly
         if: needs.validate.outputs.manual_nightly == 'true'
         env:
-          OCTARIUM_NIGHTLY_READ_TOKEN: ${{ github.event.repository.private && secrets.OCTARIUM_NIGHTLY_READ_TOKEN || '' }}
           OCTARIUM_EXPECTED_TEAM_ID: ''
           OCTARIUM_NOTARY_PROFILE: ''
           OCTARIUM_SELF_SIGNED_FINGERPRINT: ${{ vars.OCTARIUM_SELF_SIGNED_FINGERPRINT }}

@@ -2,7 +2,7 @@
 
 状态：客户端已实现签名检查和可取消的 DMG 下载，GitHub Releases 正式渠道待配置公钥、发布清单并联调。macOS 一键安装未开放；目前仅在隔离测试中执行应用包交换和恢复。Cloudflare R2 和 iOS 真机分发暂未接入。这里的 OTA 只负责客户端应用分发。macOS 以整个 `Octarium.app` 为替换单位，但不升级、停止或重启 daemon 或 supervisor；本地与远端 daemon 升级另行设计。也不包含 NSH 的 JS 热更新或插件、SDK、Node、Pi 更新。
 
-私下分发阶段的 [私有 Nightly OTA 方案](ota-private-nightly.md) 定义构建标识、私有 Release 认证和发布顺序。
+[Nightly OTA 方案](ota-private-nightly.md) 定义构建标识、公开 Release 拉取和发布顺序。
 
 ## 1. NSH 官方能力与项目现状
 
@@ -45,7 +45,7 @@
 
 ## 4. macOS 自安装的开放条件
 
-签名 Nightly 已接入侧栏安装入口、同卷暂存、安装专用退出和重启助手。助手交换前复验候选签名及配套程序，交换后检查候选能否连接原 daemon。实际签名包仍需验证重启后的窗口和客户端状态恢复。运行方式见[私有 Nightly](ota-private-nightly.md)。
+签名 Nightly 已接入侧栏安装入口、同卷暂存、安装专用退出和重启助手。助手交换前复验候选签名及配套程序，交换后检查候选能否连接原 daemon。实际签名包仍需验证重启后的窗口和客户端状态恢复。运行方式见 [Nightly OTA](ota-private-nightly.md)。
 
 AppKit 和 GPUI 在打开展示状态存储前获取同一个桌面启动锁。预览在独立客户端数据目录使用同样的锁协议。关闭事件循环后冻结展示状态写入，等待已接收的状态和偏好落盘。布局仍在恢复、保存失败或退出异常时无法完成交接。预览使用显式 `--socket`，保存成功后通过 `exec` 进入预览 helper。helper 对临时包换包，启动候选可执行文件检查原 daemon 的 IPC 握手和服务身份。检查通过后重新启动客户端，检查失败则恢复并启动旧客户端。如果预览 helper 在候选包验收前中断，下次启动会在打开客户端状态前恢复旧包。正式签名 helper、侧栏按钮、重启后的窗口验收和正式包的自动恢复待接入。
 

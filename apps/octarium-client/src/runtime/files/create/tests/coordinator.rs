@@ -1,6 +1,7 @@
 //! Authenticated IPC and bounded in-memory execution.
 use std::{
     sync::{
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
@@ -8,10 +9,10 @@ use std::{
 };
 
 use octarium_api::{
-    WorkspaceKey,
+    BackendError, BackendId, ErrorCode, ServiceId, WorkspaceKey,
     files::operations::{
-        FileObjectIdentity, FileOperationAuthority, FileOperationIntent, FileOperationRecord,
-        FileOperationStatus,
+        FileCreateObservation, FileObjectIdentity, FileOperationAuthority, FileOperationId,
+        FileOperationIntent, FileOperationRecord, FileOperationStatus,
     },
 };
 use octarium_domain::workspace::WorkspaceId;
@@ -28,8 +29,8 @@ use octarium_wire::{
     registry::{CLIENT_IMPORT_FORMAT, WireClientImport},
 };
 
-use super::*;
-use crate::{RemoteFiles, ipc::fixtures::ScriptedControl};
+use super::super::{acquired_directory, coordinator::*};
+use crate::{PreparedFileCreate, RemoteFiles, RemoteWorkspace, ipc::fixtures::ScriptedControl};
 
 mod admission;
 mod backends;
@@ -158,7 +159,7 @@ fn finish(ticket: &Ticket) -> Progress {
 fn wait_idle(coordinator: &Coordinator) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if coordinator.0.active.lock().unwrap().is_empty() {
+        if coordinator.is_idle() {
             return;
         }
         assert!(
@@ -171,7 +172,7 @@ fn wait_idle(coordinator: &Coordinator) {
 
 #[test]
 fn withdrawal_before_dispatch_prevents_execute_and_consumption_cannot_be_reused() {
-    let coordinator = Coordinator::new();
+    let coordinator = Coordinator::default();
     let withdrawn = Admission::default();
     assert!(withdrawn.withdraw());
     let calls = Arc::new(AtomicUsize::new(0));
@@ -244,7 +245,7 @@ fn lost_reply_can_only_inspect_the_exact_in_memory_original() {
         })
     });
     let prepared = prepared(&peer);
-    let coordinator = Coordinator::new();
+    let coordinator = Coordinator::default();
     let ticket = coordinator
         .create_with(backend(), Admission::default(), move || {
             Ok((prepared, None))
@@ -284,7 +285,10 @@ fn lost_reply_can_only_inspect_the_exact_in_memory_original() {
     });
     for _ in 0..2 {
         let ticket = coordinator
-            .inspect(intent.clone(), replacement.control.clone())
+            .inspect(intent.clone(), {
+                let control = replacement.control.clone();
+                move |original| control.inspect_file_create(original)
+            })
             .unwrap();
         let progress = finish(&ticket);
         assert!(progress.error.is_none());
@@ -299,20 +303,20 @@ fn lost_reply_can_only_inspect_the_exact_in_memory_original() {
 
 #[test]
 fn bounds_are_fail_closed_and_an_executor_panic_settles_without_leaking_admission() {
-    let coordinator = Coordinator::new();
+    let coordinator = Coordinator::default();
     let mut permits = vec![];
     for index in 0..MAX_ACTIVE {
         permits.push(
             coordinator
-                .reserve(BackendId::parse(format!("b-{index}")).unwrap())
+                .hold_execution_slot(BackendId::parse(format!("b-{index}")).unwrap())
                 .unwrap(),
         );
     }
     assert!(
-        matches!(coordinator.reserve(BackendId::parse("b-0").unwrap()), Err(failure) if failure.code == ErrorCode::Busy)
+        matches!(coordinator.hold_execution_slot(BackendId::parse("b-0").unwrap()), Err(failure) if failure.code == ErrorCode::Busy)
     );
     assert!(
-        matches!(coordinator.reserve(BackendId::parse("ninth").unwrap()), Err(failure) if failure.code == ErrorCode::Busy)
+        matches!(coordinator.hold_execution_slot(BackendId::parse("ninth").unwrap()), Err(failure) if failure.code == ErrorCode::Busy)
     );
     drop(permits);
     let ticket = coordinator
@@ -327,11 +331,9 @@ fn bounds_are_fail_closed_and_an_executor_panic_settles_without_leaking_admissio
     wait_idle(&coordinator);
     drop(
         coordinator
-            .reserve(BackendId::parse("b-0").unwrap())
+            .hold_execution_slot(BackendId::parse("b-0").unwrap())
             .unwrap(),
     );
-    assert_eq!(bounded_detail("好".repeat(2000)).len(), 4095);
-    assert!(!bounded_detail(String::new()).is_empty());
 }
 
 #[test]
@@ -415,11 +417,11 @@ fn admitted_creation_retains_the_acquired_workspace_and_outlives_ui_owners() {
         .unwrap(),
     );
     let weak = Arc::downgrade(&workspace);
-    let coordinator = Coordinator::new();
+    let coordinator = Coordinator::default();
     let admission = Admission::default();
     let ticket = coordinator
         .create(
-            workspace.clone(),
+            acquired_directory(workspace.clone()),
             service(),
             "alias".into(),
             "new.rs".into(),

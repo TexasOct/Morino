@@ -3,7 +3,7 @@ use std::{
     collections::HashSet,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicU8, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -16,30 +16,140 @@ use octarium_api::{
     },
 };
 
-use crate::{CapturedFileDirectory, FileCreateOutcome, PreparedFileCreate, RemoteWorkspace};
-
-#[cfg(test)]
-use crate::{ClientControl, FileCreateOriginal};
+use octarium_client_ipc::{
+    async_runtime::spawn_blocking,
+    file_create::{CapturedFileDirectory, FileCreateOutcome, FileCreateTarget, PreparedFileCreate},
+};
+use octarium_sync::PoisonExt;
 
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "test-support")]
+use octarium_client_ipc::file_create::FileCreateOriginal;
 
-const MAX_ACTIVE: usize = 8;
+/// An exact Files lane with the workspace acquisition retained until the job settles.
+#[derive(Clone)]
+pub struct AcquiredDirectory {
+    target: FileCreateTarget,
+    _lease: Arc<dyn Send + Sync>,
+}
+
+impl AcquiredDirectory {
+    pub fn new(target: FileCreateTarget, lease: Arc<dyn Send + Sync>) -> Self {
+        Self {
+            target,
+            _lease: lease,
+        }
+    }
+}
+
+pub const MAX_ACTIVE: usize = 8;
 const WAITING: u8 = 0;
 const WITHDRAWN: u8 = 1;
 const ADMITTED: u8 = 2;
 
+pub const MAX_WAITING: usize = 8;
+
+#[derive(Clone, Default)]
+pub struct Admissions {
+    fence: AdmissionFence,
+    // Only atomics live here. Never hold this gate over IO, thread spawning,
+    // workspace destruction or the action-slot lock.
+    waiting: Arc<Mutex<Vec<Admission>>>,
+}
+
+impl Admissions {
+    /// Navigation/stop and registration share this gate. Withdrawal only wins
+    /// before the coordinator's final Admission CAS; dispatched originals live on.
+    pub fn withdraw(&self) {
+        let mut waiting = self.waiting.lock_or_recover();
+        let _ = self.fence.invalidate();
+        Self::withdraw_waiting(&mut waiting);
+    }
+
+    pub fn advance(&self, request: &AtomicU64, stop: &AtomicBool, next: u64) -> Result<(), String> {
+        let mut waiting = self
+            .waiting
+            .try_lock()
+            .map_err(|_| "File-create admission is busy; try navigation again".to_owned())?;
+        if stop.load(Ordering::Acquire) {
+            return Err("The connection worker has stopped".into());
+        }
+        self.fence.invalidate().map_err(|error| error.to_string())?;
+        Self::withdraw_waiting(&mut waiting);
+        request.store(next, Ordering::Release);
+        Ok(())
+    }
+
+    pub fn stop(&self, stop: &AtomicBool) {
+        // Revocation and final dispatch admission share this atomic order, even
+        // when registration holds the bookkeeping mutex. No UI-side wait.
+        self.fence.close();
+        stop.store(true, Ordering::Release);
+        if let Ok(mut waiting) = self.waiting.try_lock() {
+            Self::withdraw_waiting(&mut waiting);
+        }
+    }
+
+    fn withdraw_waiting(waiting: &mut Vec<Admission>) {
+        for admission in waiting.drain(..) {
+            admission.withdraw();
+        }
+    }
+
+    /// Register only atomics and bounded mailbox work under the admission gate.
+    pub fn register<T>(
+        &self,
+        captured_request: u64,
+        request: &AtomicU64,
+        stop: &AtomicBool,
+        enqueue: impl FnOnce(Admission) -> Result<T, BackendError>,
+    ) -> Result<T, BackendError> {
+        let mut waiting = self
+            .waiting
+            .try_lock()
+            .map_err(|_| BackendError::new(ErrorCode::Busy, "File-create admission is busy"))?;
+        if stop.load(Ordering::Acquire) || request.load(Ordering::Acquire) != captured_request {
+            return Err(error(
+                ErrorCode::StaleRevision,
+                "The captured file-create scope was withdrawn",
+            ));
+        }
+        waiting.retain(Admission::is_waiting);
+        if waiting.len() == MAX_WAITING {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "File-create preparation capacity is exhausted",
+            ));
+        }
+        let admission = self.fence.admission()?;
+        let ticket = enqueue(admission.clone())?;
+        // Opportunistic bookkeeping only: the shared fence already prevents a
+        // final admission after stop, including after this last stop read.
+        if stop.load(Ordering::Acquire) {
+            admission.withdraw();
+        }
+        waiting.push(admission);
+        Ok(ticket)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_waiting<T>(&self, inspect: impl FnOnce(&[Admission]) -> T) -> T {
+        inspect(&self.waiting.lock_or_recover())
+    }
+}
+
 /// Shared runtime authority fence. Final dispatch admission and revocation are
 /// RMWs on this same atomic, so a stop never needs to wait for a UI-side lock.
 #[derive(Clone)]
-pub(crate) struct AdmissionFence(Arc<AtomicU64>);
+pub struct AdmissionFence(Arc<AtomicU64>);
 impl Default for AdmissionFence {
     fn default() -> Self {
         Self(Arc::new(AtomicU64::new(1)))
     }
 }
 impl AdmissionFence {
-    pub(crate) fn admission(&self) -> Result<Admission, BackendError> {
+    pub fn admission(&self) -> Result<Admission, BackendError> {
         let generation = self.0.load(Ordering::Acquire);
         if generation == u64::MAX {
             return Err(withdrawn());
@@ -49,7 +159,7 @@ impl AdmissionFence {
             fence: Some((self.clone(), generation)),
         })
     }
-    pub(crate) fn invalidate(&self) -> Result<(), BackendError> {
+    pub fn invalidate(&self) -> Result<(), BackendError> {
         // Exhaustion closes the fence permanently; generations never wrap.
         self.0
             .try_update(Ordering::AcqRel, Ordering::Acquire, |generation| {
@@ -58,7 +168,7 @@ impl AdmissionFence {
             .map(|_| ())
             .map_err(|_| withdrawn())
     }
-    pub(crate) fn close(&self) {
+    pub fn close(&self) {
         self.0.swap(u64::MAX, Ordering::AcqRel);
     }
 }
@@ -72,7 +182,7 @@ pub struct Admission {
     fence: Option<(AdmissionFence, u64)>,
 }
 impl Admission {
-    pub(crate) fn is_waiting(&self) -> bool {
+    pub fn is_waiting(&self) -> bool {
         self.state.load(Ordering::Acquire) == WAITING
             && self
                 .fence
@@ -91,6 +201,11 @@ impl Admission {
             Err(withdrawn())
         }
     }
+    #[cfg(feature = "test-support")]
+    pub fn admit_for_test(&self) -> Result<(), BackendError> {
+        self.admit()
+    }
+
     fn admit(&self) -> Result<(), BackendError> {
         self.state
             .compare_exchange(WAITING, ADMITTED, Ordering::AcqRel, Ordering::Acquire)
@@ -132,7 +247,7 @@ impl Drop for WithdrawOnExit {
     }
 }
 
-pub use octarium_ui_files::create_receipts::Progress;
+pub use crate::create_receipts::Progress;
 #[derive(Clone)]
 pub struct Ticket(Arc<Mutex<Progress>>);
 impl Ticket {
@@ -160,27 +275,19 @@ impl Ticket {
     }
 }
 
+#[derive(Default)]
 struct Inner {
     active: Mutex<HashSet<BackendId>>,
     preparations: Mutex<Option<Pool>>,
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     execute_reply: Mutex<Option<ExecuteReplyProbe>>,
 }
 /// At most eight running jobs, one per backend. No hidden queue or retry.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Coordinator(Arc<Inner>);
 impl Coordinator {
-    pub fn new() -> Self {
-        Self(Arc::new(Inner {
-            active: Mutex::default(),
-            preparations: Mutex::new(None),
-            #[cfg(test)]
-            execute_reply: Mutex::new(None),
-        }))
-    }
-
-    #[cfg(test)]
-    pub(super) fn probe_execute_reply(&self, probe: ExecuteReplyProbe) {
+    #[cfg(feature = "test-support")]
+    pub fn probe_execute_reply(&self, probe: ExecuteReplyProbe) {
         assert!(
             self.0
                 .execute_reply
@@ -194,9 +301,10 @@ impl Coordinator {
     /// The exact acquired workspace stays alive through capture, Execute and
     /// the result. Callers withdraw Admission when their captured UI
     /// scope retires; this does not cancel a dispatch already admitted.
+    #[cfg(feature = "test-support")]
     pub fn create(
         &self,
-        workspace: Arc<RemoteWorkspace>,
+        workspace: AcquiredDirectory,
         expected: ServiceId,
         parent_relative: String,
         name: String,
@@ -204,13 +312,13 @@ impl Coordinator {
     ) -> Result<Ticket, BackendError> {
         let backend = expected.backend.clone();
         self.create_with(backend, admission, move || {
-            let files = workspace.files();
-            let captured = files
+            let captured = workspace
+                .target
                 .capture_file_directory(&expected, parent_relative)
                 .map_err(remote_error)?;
             let prepared = captured
                 .prepare(FileOperationId::generate()?, name)
-                .map_err(|error| remote_error(error.into()))?;
+                .map_err(remote_error)?;
             // Retain the whole acquired owner, not just its RemoteFiles clone.
             Ok((prepared, Some(workspace)))
         })
@@ -218,27 +326,27 @@ impl Coordinator {
 
     /// Explicit user-requested observation, never fresh execution. BackendOwner
     /// may have changed; the supplied control must still serve this exact backend.
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     pub fn inspect(
         &self,
         intent: FileOperationIntent,
-        control: ClientControl,
+        inspect: impl FnOnce(&FileCreateOriginal) -> FileCreateOutcome + Send + 'static,
     ) -> Result<Ticket, BackendError> {
         let permit = self.reserve(intent.key.backend.clone())?;
         let original = FileCreateOriginal::from_intent(intent.clone())?;
         self.spawn(permit, move |ticket| {
             ticket.remember(intent);
-            ticket.received(observation(control.inspect_file_create(&original)));
+            ticket.received(observation(inspect(&original)));
             Ok(())
         })
     }
 
-    fn create_with(
+    #[cfg(feature = "test-support")]
+    pub fn create_with(
         &self,
         backend: BackendId,
         admission: Admission,
-        prepare: impl FnOnce()
-            -> Result<(PreparedFileCreate, Option<Arc<RemoteWorkspace>>), BackendError>
+        prepare: impl FnOnce() -> Result<(PreparedFileCreate, Option<AcquiredDirectory>), BackendError>
         + Send
         + 'static,
     ) -> Result<Ticket, BackendError> {
@@ -256,10 +364,20 @@ impl Coordinator {
                 &admission,
                 prepared,
                 || Ok(()),
-                #[cfg(test)]
+                #[cfg(feature = "test-support")]
                 None,
             )
         })
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn is_idle(&self) -> bool {
+        self.0.active.lock().unwrap().is_empty()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn hold_execution_slot(&self, backend: BackendId) -> Result<impl Drop, BackendError> {
+        self.reserve(backend)
     }
 
     fn reserve(&self, backend: BackendId) -> Result<Permit, BackendError> {
@@ -281,6 +399,7 @@ impl Coordinator {
         })
     }
 
+    #[cfg(feature = "test-support")]
     fn spawn(
         &self,
         permit: Permit,
@@ -288,7 +407,7 @@ impl Coordinator {
     ) -> Result<Ticket, BackendError> {
         let ticket = Ticket::pending();
         let completion = Completion(ticket.clone());
-        crate::async_runtime::spawn_blocking(move || {
+        spawn_blocking(move || {
             let result = run(&completion.0);
             drop(permit);
             completion.0.complete(result.err());
@@ -323,8 +442,8 @@ impl Drop for Completion {
         }
     }
 }
-#[cfg(test)]
-pub(super) type ExecuteReplyProbe = Box<dyn FnOnce(&FileCreateObservation) + Send>;
+#[cfg(feature = "test-support")]
+type ExecuteReplyProbe = Box<dyn FnOnce(&FileCreateObservation) + Send>;
 
 /// Both creation entry points consume the prepared grant on this single path.
 fn execute_prepared(
@@ -333,7 +452,7 @@ fn execute_prepared(
     admission: &Admission,
     prepared: PreparedFileCreate,
     before_admit: impl FnOnce() -> Result<(), BackendError>,
-    #[cfg(test)] probe: Option<ExecuteReplyProbe>,
+    #[cfg(feature = "test-support")] probe: Option<ExecuteReplyProbe>,
 ) -> Result<(), BackendError> {
     let intent = prepared.original().intent().clone();
     if &intent.key.backend != backend {
@@ -346,7 +465,7 @@ fn execute_prepared(
     admission.admit()?;
     ticket.remember(intent);
     let observation = observation(prepared.execute());
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     if let Some(probe) = probe {
         probe(&observation);
     }
@@ -380,7 +499,7 @@ fn bounded_detail(mut detail: String) -> String {
 fn error(code: ErrorCode, detail: impl Into<String>) -> BackendError {
     BackendError::new(code, detail)
 }
-fn remote_error(failure: crate::RemoteError) -> BackendError {
+fn remote_error(failure: octarium_client_ipc::request::RequestError) -> BackendError {
     error(
         ErrorCode::UnknownOutcome,
         bounded_detail(failure.to_string()),
@@ -393,7 +512,7 @@ const MAX_PREPARATIONS: usize = 8;
 const CAPTURE_LIFETIME: Duration = Duration::from_secs(25);
 const REVOCATION_POLL: Duration = Duration::from_millis(25);
 
-pub use octarium_ui_files::create::PreparationPhase;
+pub use crate::create::PreparationPhase;
 #[derive(Clone)]
 pub struct PreparationProgress {
     pub phase: PreparationPhase,
@@ -414,6 +533,104 @@ struct Shared {
     changed: Condvar,
     admission: Admission,
 }
+
+/// One mailbox request. Drop withdraws admission if dispatch never started.
+pub struct QueuedPreparation {
+    parent: Option<String>,
+    ticket: RootTicket,
+}
+
+impl QueuedPreparation {
+    pub fn new(parent: String, admission: Admission) -> (Self, RootTicket) {
+        let ticket = RootTicket {
+            state: Arc::new(Mutex::new(PreparationState::Queued)),
+            admission,
+        };
+        (
+            Self {
+                parent: Some(parent),
+                ticket: ticket.clone(),
+            },
+            ticket,
+        )
+    }
+
+    pub fn start(
+        mut self,
+        coordinator: &Coordinator,
+        acquire: impl FnOnce() -> Result<(AcquiredDirectory, ServiceId), BackendError>,
+    ) {
+        let parent = self.parent.take().expect("consume queued capture once");
+        let result = acquire().and_then(|(directory, daemon)| {
+            coordinator.prepare_directory(&directory, daemon, parent, self.ticket.admission.clone())
+        });
+        *self.ticket.state.lock_or_recover() = match result {
+            Ok(started) => PreparationState::Started(started),
+            Err(error) => {
+                self.ticket.admission.withdraw();
+                PreparationState::Refused(error)
+            }
+        };
+    }
+}
+
+impl Drop for QueuedPreparation {
+    fn drop(&mut self) {
+        if self.parent.is_some() {
+            self.ticket.admission.withdraw();
+            *self.ticket.state.lock_or_recover() = PreparationState::Refused(error(
+                ErrorCode::StaleRevision,
+                "The connection closed before directory capture started",
+            ));
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct RootTicket {
+    state: Arc<Mutex<PreparationState>>,
+    admission: Admission,
+}
+
+enum PreparationState {
+    Queued,
+    Started(PreparationTicket),
+    Refused(BackendError),
+}
+
+impl RootTicket {
+    /// Mailbox admission is not a live grant or a durable original.
+    pub fn progress(&self) -> Result<Option<PreparationProgress>, BackendError> {
+        match &*self.state.lock_or_recover() {
+            PreparationState::Queued => Ok(None),
+            PreparationState::Started(ticket) => Ok(Some(ticket.progress())),
+            PreparationState::Refused(error) => Err(error.clone()),
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn confirm(&self, name: String) -> Result<(), BackendError> {
+        self.confirm_kind(name, FileCreateKind::File)
+    }
+
+    pub fn confirm_kind(&self, name: String, kind: FileCreateKind) -> Result<(), BackendError> {
+        match &*self.state.lock_or_recover() {
+            PreparationState::Queued => {
+                Err(error(ErrorCode::Busy, "Directory capture has not started"))
+            }
+            PreparationState::Started(ticket) => ticket.confirm_kind(name, kind),
+            PreparationState::Refused(error) => Err(error.clone()),
+        }
+    }
+
+    pub fn withdraw(&self) -> bool {
+        match &*self.state.lock_or_recover() {
+            PreparationState::Started(ticket) => ticket.withdraw(),
+            _ => self.admission.withdraw(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct PreparationTicket(Arc<Shared>);
 impl PreparationTicket {
@@ -427,16 +644,12 @@ impl PreparationTicket {
     }
     /// Enqueue one explicit confirmation. This does not admit dispatch.
     /// Invalid names and executor Busy retain the same capture, without auto-retry.
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     pub fn confirm(&self, name: String) -> Result<(), BackendError> {
         self.confirm_kind(name, FileCreateKind::File)
     }
 
-    pub(crate) fn confirm_kind(
-        &self,
-        name: String,
-        kind: FileCreateKind,
-    ) -> Result<(), BackendError> {
+    pub fn confirm_kind(&self, name: String, kind: FileCreateKind) -> Result<(), BackendError> {
         // One bounded message, no hidden queue of arbitrary-size GUI strings.
         if name.len() > 255 {
             return Err(error(
@@ -477,20 +690,20 @@ impl Coordinator {
     /// The workspace is borrowed so reservation / pool-start failure cannot drop
     /// the caller's last acquired owner on the GUI thread. Its clone is deposited
     /// directly into a prestarted worker slot; all clone destruction is off-UI.
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     pub fn prepare_root(
         &self,
-        workspace: &Arc<RemoteWorkspace>,
+        workspace: &AcquiredDirectory,
         expected: ServiceId,
         admission: Admission,
     ) -> Result<PreparationTicket, BackendError> {
         self.prepare_root_for(workspace, expected, admission, CAPTURE_LIFETIME)
     }
 
-    #[cfg(test)]
-    pub(super) fn prepare_root_for(
+    #[cfg(feature = "test-support")]
+    pub fn prepare_root_for(
         &self,
-        workspace: &Arc<RemoteWorkspace>,
+        workspace: &AcquiredDirectory,
         expected: ServiceId,
         admission: Admission,
         lifetime: Duration,
@@ -502,7 +715,7 @@ impl Coordinator {
     /// before the naming form becomes ready; confirmation cannot replace it.
     pub fn prepare_directory(
         &self,
-        workspace: &Arc<RemoteWorkspace>,
+        workspace: &AcquiredDirectory,
         expected: ServiceId,
         parent_relative: String,
         admission: Admission,
@@ -518,7 +731,7 @@ impl Coordinator {
 
     fn prepare_directory_for(
         &self,
-        workspace: &Arc<RemoteWorkspace>,
+        workspace: &AcquiredDirectory,
         expected: ServiceId,
         parent_relative: String,
         admission: Admission,
@@ -526,7 +739,7 @@ impl Coordinator {
     ) -> Result<PreparationTicket, BackendError> {
         let withdraw = WithdrawOnExit(admission.clone());
         admission.check()?;
-        if workspace.key().backend != expected.backend {
+        if workspace.target.workspace().backend != expected.backend {
             return Err(error(
                 ErrorCode::WrongBackend,
                 "directory preparation belongs to another backend",
@@ -578,7 +791,7 @@ impl Drop for Reservation {
 }
 /// Pool bounds directory preparations to `MAX_PREPARATIONS` via semaphore and
 /// dispatches each job on the shared blocking pool, keeping zero idle threads.
-pub(super) struct Pool {
+struct Pool {
     permits: Arc<tokio::sync::Semaphore>,
     backends: Arc<Mutex<HashSet<BackendId>>>,
 }
@@ -592,7 +805,7 @@ impl Pool {
     fn submit(
         &self,
         coordinator: Coordinator,
-        workspace: &Arc<RemoteWorkspace>,
+        workspace: &AcquiredDirectory,
         request: PreparationRequest,
         admission: Admission,
         withdraw: WithdrawOnExit,
@@ -647,11 +860,11 @@ impl Pool {
             reservation: Some(Reservation {
                 _permit: permit,
                 backends: self.backends.clone(),
-                backend: workspace.key().backend.clone(),
+                backend: workspace.target.workspace().backend.clone(),
             }),
         };
         drop(backends);
-        crate::async_runtime::spawn_blocking(move || {
+        spawn_blocking(move || {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run()));
         });
         Ok(ticket)
@@ -659,7 +872,7 @@ impl Pool {
 }
 struct Job {
     coordinator: Coordinator,
-    workspace: Option<Arc<RemoteWorkspace>>,
+    workspace: Option<AcquiredDirectory>,
     expected: ServiceId,
     parent_relative: String,
     ticket: PreparationTicket,
@@ -689,7 +902,7 @@ impl Job {
         let workspace = self.workspace.as_ref().expect("worker acquired owner");
         let deadline = Instant::now() + self.lifetime;
         let captured = workspace
-            .files()
+            .target
             .capture_file_directory(&self.expected, self.parent_relative.clone())
             .map_err(remote_error)?;
         check_deadline(deadline)?;
@@ -750,7 +963,8 @@ impl Job {
                         .workspace
                         .as_ref()
                         .expect("acquired owner")
-                        .key()
+                        .target
+                        .workspace()
                         .workspace
                         .clone(),
                     operation: FileOperationId::generate()?,
@@ -775,7 +989,7 @@ impl Job {
             check_deadline(deadline)?;
             let prepared = captured
                 .prepare_kind(intent.key.operation, intent.name, intent.kind)
-                .map_err(|error| remote_error(error.into()))?;
+                .map_err(remote_error)?;
             let execution = Ticket::pending();
             let completion = Completion(execution.clone());
             {
@@ -789,7 +1003,7 @@ impl Job {
                 state.progress.error = None;
                 state.progress.execution = Some(execution.clone());
             }
-            #[cfg(test)]
+            #[cfg(feature = "test-support")]
             let probe = self.coordinator.0.execute_reply.lock().unwrap().take();
             let result = execute_prepared(
                 &execution,
@@ -797,7 +1011,7 @@ impl Job {
                 &self.ticket.0.admission,
                 prepared,
                 || check_deadline(deadline),
-                #[cfg(test)]
+                #[cfg(feature = "test-support")]
                 probe,
             );
             drop(permit);

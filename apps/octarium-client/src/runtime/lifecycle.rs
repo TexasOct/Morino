@@ -57,7 +57,7 @@ impl Connection {
         startup_profile: Option<crate::daemon::ProfileId>,
         local_ready: Arc<AtomicBool>,
     ) -> std::io::Result<Self> {
-        let file_creates = files::create::Owner::new();
+        let file_creates = files::create::Owner::default();
         let worker_file_creates = file_creates.clone();
         let local_preferences = Arc::new(Mutex::new(None));
         let worker_preferences = local_preferences.clone();
@@ -238,7 +238,7 @@ impl Connection {
     }
 
     pub(crate) fn stop(&self) {
-        self.file_creates.stop(&self.stop);
+        self.file_creates.admissions.stop(&self.stop);
         self.sessions.close();
     }
 }

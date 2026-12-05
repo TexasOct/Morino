@@ -138,13 +138,17 @@ fn counting_peer(captures: Arc<AtomicUsize>, executes: Arc<AtomicUsize>) -> Scri
 #[test]
 fn invalid_name_and_executor_busy_keep_the_original_root_capture() {
     let directory = tempfile::tempdir().unwrap();
-    let coordinator = Coordinator::new();
+    let coordinator = Coordinator::default();
     let captures = Arc::new(AtomicUsize::new(0));
     let executes = Arc::new(AtomicUsize::new(0));
     let peer = counting_peer(captures.clone(), executes.clone());
     let workspace = acquire(&peer, directory.path());
     let ticket = coordinator
-        .prepare_root(&workspace, service(), Admission::default())
+        .prepare_root(
+            &acquired_directory(workspace.clone()),
+            service(),
+            Admission::default(),
+        )
         .unwrap();
     let initial = ready(&ticket);
     assert_eq!(initial.authority, Some(authority()));
@@ -161,7 +165,7 @@ fn invalid_name_and_executor_busy_keep_the_original_root_capture() {
     assert_eq!(rejected.error.unwrap().code, ErrorCode::InvalidInput);
     assert_eq!(rejected.authority, initial.authority);
 
-    let busy = coordinator.reserve(backend()).unwrap();
+    let busy = coordinator.hold_execution_slot(backend()).unwrap();
     ticket.confirm("chosen.rs".into()).unwrap();
     let rejected = until(&ticket, |progress| {
         progress.phase == PreparationPhase::Ready && progress.error.is_some()
@@ -189,14 +193,14 @@ fn invalid_name_and_executor_busy_keep_the_original_root_capture() {
 fn expiry_and_withdrawal_do_not_recapture_or_execute() {
     for expire in [false, true] {
         let directory = tempfile::tempdir().unwrap();
-        let coordinator = Coordinator::new();
+        let coordinator = Coordinator::default();
         let captures = Arc::new(AtomicUsize::new(0));
         let executes = Arc::new(AtomicUsize::new(0));
         let peer = counting_peer(captures.clone(), executes.clone());
         let workspace = acquire(&peer, directory.path());
         let ticket = coordinator
             .prepare_root_for(
-                &workspace,
+                &acquired_directory(workspace.clone()),
                 service(),
                 Admission::default(),
                 if expire {
@@ -217,7 +221,11 @@ fn expiry_and_withdrawal_do_not_recapture_or_execute() {
         assert_eq!(executes.load(Ordering::SeqCst), 0);
         // The fixed pool remains reusable; no stale backend reservation leaks.
         let another = coordinator
-            .prepare_root(&workspace, service(), Admission::default())
+            .prepare_root(
+                &acquired_directory(workspace.clone()),
+                service(),
+                Admission::default(),
+            )
             .unwrap();
         ready(&another);
         another.withdraw();
@@ -228,7 +236,7 @@ fn expiry_and_withdrawal_do_not_recapture_or_execute() {
 #[test]
 fn a_late_capture_reply_is_not_ready_and_never_starts_a_replacement_capture() {
     let directory = tempfile::tempdir().unwrap();
-    let coordinator = Coordinator::new();
+    let coordinator = Coordinator::default();
     let (entered, waiting) = mpsc::channel();
     let (release, released) = mpsc::channel();
     let released = Mutex::new(released);
@@ -252,7 +260,12 @@ fn a_late_capture_reply_is_not_ready_and_never_starts_a_replacement_capture() {
     });
     let workspace = acquire(&peer, directory.path());
     let ticket = coordinator
-        .prepare_root_for(&workspace, service(), Admission::default(), Duration::ZERO)
+        .prepare_root_for(
+            &acquired_directory(workspace.clone()),
+            service(),
+            Admission::default(),
+            Duration::ZERO,
+        )
         .unwrap();
     waiting.recv_timeout(Duration::from_secs(2)).unwrap();
     release.send(()).unwrap();
@@ -266,7 +279,7 @@ fn a_late_capture_reply_is_not_ready_and_never_starts_a_replacement_capture() {
 #[test]
 fn admitted_confirmation_retains_workspace_and_original_after_form_owners_drop() {
     let directory = tempfile::tempdir().unwrap();
-    let coordinator = Coordinator::new();
+    let coordinator = Coordinator::default();
     let (entered, waiting) = mpsc::channel();
     let (release, released) = mpsc::channel();
     let released = Mutex::new(released);
@@ -290,7 +303,11 @@ fn admitted_confirmation_retains_workspace_and_original_after_form_owners_drop()
     let weak = Arc::downgrade(&workspace);
     let admission = Admission::default();
     let ticket = coordinator
-        .prepare_root(&workspace, service(), admission.clone())
+        .prepare_root(
+            &acquired_directory(workspace.clone()),
+            service(),
+            admission.clone(),
+        )
         .unwrap();
     ready(&ticket);
     ticket.confirm("retained.rs".into()).unwrap();
@@ -317,7 +334,7 @@ fn admitted_confirmation_retains_workspace_and_original_after_form_owners_drop()
 #[test]
 fn frozen_selected_parent_is_captured_once_before_name_only_confirmation() {
     let directory = tempfile::tempdir().unwrap();
-    let coordinator = Coordinator::new();
+    let coordinator = Coordinator::default();
     let captures = Arc::new(AtomicUsize::new(0));
     let executes = Arc::new(AtomicUsize::new(0));
     let capture_count = captures.clone();
@@ -349,7 +366,7 @@ fn frozen_selected_parent_is_captured_once_before_name_only_confirmation() {
     let workspace = acquire(&peer, directory.path());
     let ticket = coordinator
         .prepare_directory(
-            &workspace,
+            &acquired_directory(workspace.clone()),
             service(),
             "src/linked-folder".into(),
             Admission::default(),

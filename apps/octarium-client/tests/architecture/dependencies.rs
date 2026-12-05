@@ -108,6 +108,28 @@ fn production_file_create_wire_adaptation_stays_in_client_ipc() {
 }
 
 #[test]
+fn files_creation_uses_the_feature_coordinator() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let runtime = root.join("apps/octarium-client/src/runtime/files/create.rs");
+    let app = source(&runtime);
+    assert!(app.contains("octarium_ui_files::create::coordinator"));
+    let words = tokens(&app);
+    for word in [
+        "PreparedFileCreate",
+        "CapturedFileDirectory",
+        "CAPTURE_LIFETIME",
+    ] {
+        assert!(
+            !words.iter().any(|token| token == word),
+            "{word} belongs to Files"
+        );
+    }
+    let mounted = source(&root.join("apps/octarium-client/src/nsh/window/files/create.rs"));
+    assert!(mounted.contains("Preparation::from_ticket"));
+    assert!(!runtime.with_extension("").join("coordinator.rs").exists());
+}
+
+#[test]
 fn production_file_access_wire_exchange_stays_in_client_ipc() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for path in rust_files(&app).into_iter().filter(|path| {

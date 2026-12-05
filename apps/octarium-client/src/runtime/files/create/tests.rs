@@ -30,8 +30,11 @@ use octarium_wire::{
     registry::{CLIENT_IMPORT_FORMAT, WireClientImport},
 };
 
+use super::coordinator::MAX_WAITING;
 use super::*;
 use crate::ipc::fixtures::ScriptedControl;
+
+mod coordinator;
 
 mod preparation;
 
@@ -206,7 +209,7 @@ impl Harness {
     pub(crate) fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let mut worker = session::closing::tests::worker();
-        worker.file_creates = Owner::new();
+        worker.file_creates = Owner::default();
         let (panes, inbox) = mpsc::sync_channel(16);
         worker.pane_intents = inbox;
         let (sessions, _) = mailbox::channel();
@@ -322,7 +325,11 @@ fn queued_navigation_stop_receiver_drop_and_capacity_are_explicit_without_io() {
     let mut harness = Harness::new();
     let ticket = harness.queue();
     assert!(ticket.progress().unwrap().is_none());
-    let old = harness.worker.file_creates.waiting.lock().unwrap()[0].clone();
+    let old = harness
+        .worker
+        .file_creates
+        .admissions
+        .with_waiting(|waiting| waiting[0].clone());
     assert_eq!(harness.connection.select(workspace()).unwrap(), 2);
     assert!(
         !old.is_waiting(),
@@ -343,7 +350,11 @@ fn queued_navigation_stop_receiver_drop_and_capacity_are_explicit_without_io() {
     let mut harness = Harness::new();
     let withdrawn = harness.queue();
     let retained = harness.queue();
-    let other = harness.worker.file_creates.waiting.lock().unwrap()[1].clone();
+    let other = harness
+        .worker
+        .file_creates
+        .admissions
+        .with_waiting(|waiting| waiting[1].clone());
     assert!(withdrawn.withdraw());
     assert!(
         other.is_waiting(),
@@ -376,10 +387,14 @@ fn queued_navigation_stop_receiver_drop_and_capacity_are_explicit_without_io() {
     );
     // Hold registration bookkeeping across stop: stop remains nonblocking, and
     // the shared fence immediately invalidates even unvisited waiting tokens.
-    let gate = harness.worker.file_creates.waiting.lock().unwrap();
-    harness.connection.stop();
-    assert!(gate.iter().all(|admission| !admission.is_waiting()));
-    drop(gate);
+    harness
+        .worker
+        .file_creates
+        .admissions
+        .with_waiting(|waiting| {
+            harness.connection.stop();
+            assert!(waiting.iter().all(|admission| !admission.is_waiting()));
+        });
     drop(harness);
     for ticket in tickets {
         assert_eq!(
@@ -454,11 +469,8 @@ fn failed_preparations_release_waiting_capacity_without_navigation() {
             harness
                 .worker
                 .file_creates
-                .waiting
-                .lock()
-                .unwrap()
-                .iter()
-                .all(|admission| !admission.is_waiting())
+                .admissions
+                .with_waiting(|waiting| waiting.iter().all(|admission| !admission.is_waiting()))
         );
     }
     assert_eq!(captures.load(Ordering::SeqCst), MAX_WAITING + 2);

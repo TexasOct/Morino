@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn preparation_capacity_is_separate_bounded_and_reclaimed_without_sending_execute() {
     let directory = tempfile::tempdir().unwrap();
-    let coordinator = Coordinator::new();
+    let coordinator = Coordinator::default();
     let mut peers = vec![];
     let mut workspaces = vec![];
     let mut tickets = vec![];
@@ -39,14 +39,22 @@ fn preparation_capacity_is_separate_bounded_and_reclaimed_without_sending_execut
         };
         if index < MAX_ACTIVE {
             let ticket = coordinator
-                .prepare_root(&workspace, expected.clone(), Admission::default())
+                .prepare_root(
+                    &acquired_directory(workspace.clone()),
+                    expected.clone(),
+                    Admission::default(),
+                )
                 .unwrap();
             ready(&ticket);
             tickets.push(ticket);
             let rejected = Admission::default();
             assert_eq!(
                 coordinator
-                    .prepare_root(&workspace, expected, rejected.clone())
+                    .prepare_root(
+                        &acquired_directory(workspace.clone()),
+                        expected,
+                        rejected.clone()
+                    )
                     .err()
                     .unwrap()
                     .code,
@@ -57,14 +65,18 @@ fn preparation_capacity_is_separate_bounded_and_reclaimed_without_sending_execut
                 "failed admission cannot leak runtime waiting capacity"
             );
             assert!(
-                coordinator.reserve(backend).is_ok(),
+                coordinator.hold_execution_slot(backend).is_ok(),
                 "naming holds no execution permit"
             );
         } else {
             let rejected = Admission::default();
             assert_eq!(
                 coordinator
-                    .prepare_root(&workspace, expected.clone(), rejected.clone())
+                    .prepare_root(
+                        &acquired_directory(workspace.clone()),
+                        expected.clone(),
+                        rejected.clone()
+                    )
                     .err()
                     .unwrap()
                     .code,
@@ -74,7 +86,11 @@ fn preparation_capacity_is_separate_bounded_and_reclaimed_without_sending_execut
             tickets[0].withdraw();
             finished(&tickets[0]);
             let next = coordinator
-                .prepare_root(&workspace, expected, Admission::default())
+                .prepare_root(
+                    &acquired_directory(workspace.clone()),
+                    expected,
+                    Admission::default(),
+                )
                 .unwrap();
             ready(&next);
             tickets.push(next);
@@ -93,7 +109,7 @@ fn preparation_capacity_is_separate_bounded_and_reclaimed_without_sending_execut
 #[test]
 fn withdrawal_during_capture_and_observer_drop_never_retarget_or_execute() {
     let directory = tempfile::tempdir().unwrap();
-    let coordinator = Coordinator::new();
+    let coordinator = Coordinator::default();
     let (entered, waiting) = mpsc::channel();
     let (release, released) = mpsc::channel();
     let released = Mutex::new(released);
@@ -113,7 +129,11 @@ fn withdrawal_during_capture_and_observer_drop_never_retarget_or_execute() {
     let workspace = acquire(&peer, directory.path());
     let fence = AdmissionFence::default();
     let ticket = coordinator
-        .prepare_root(&workspace, service(), fence.admission().unwrap())
+        .prepare_root(
+            &acquired_directory(workspace.clone()),
+            service(),
+            fence.admission().unwrap(),
+        )
         .unwrap();
     waiting.recv_timeout(Duration::from_secs(2)).unwrap();
     fence.close();
@@ -134,7 +154,7 @@ fn withdrawal_during_capture_and_observer_drop_never_retarget_or_execute() {
     let weak = Arc::downgrade(&workspace);
     let ticket = coordinator
         .prepare_root_for(
-            &workspace,
+            &acquired_directory(workspace.clone()),
             service(),
             Admission::default(),
             Duration::from_millis(150),
@@ -157,7 +177,7 @@ fn withdrawal_during_capture_and_observer_drop_never_retarget_or_execute() {
 #[test]
 fn lost_confirmation_reply_recovers_by_inspecting_the_original_never_recapturing() {
     let directory = tempfile::tempdir().unwrap();
-    let coordinator = Coordinator::new();
+    let coordinator = Coordinator::default();
     let (entered, waiting) = mpsc::channel();
     let (release, released) = mpsc::channel();
     let released = Mutex::new(released);
@@ -188,7 +208,11 @@ fn lost_confirmation_reply_recovers_by_inspecting_the_original_never_recapturing
     });
     let workspace = acquire(&peer, directory.path());
     let ticket = coordinator
-        .prepare_root(&workspace, service(), Admission::default())
+        .prepare_root(
+            &acquired_directory(workspace.clone()),
+            service(),
+            Admission::default(),
+        )
         .unwrap();
     ready(&ticket);
     ticket.confirm("original.rs".into()).unwrap();
@@ -225,7 +249,9 @@ fn lost_confirmation_reply_recovers_by_inspecting_the_original_never_recapturing
     });
     let result = finish(
         &coordinator
-            .inspect(original, replacement.control.clone())
+            .inspect(original, move |original| {
+                replacement.control.inspect_file_create(original)
+            })
             .unwrap(),
     );
     assert!(result.error.is_none());

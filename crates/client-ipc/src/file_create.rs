@@ -214,6 +214,10 @@ pub struct FileCreateTarget {
 }
 
 impl FileCreateTarget {
+    pub fn workspace(&self) -> &WorkspaceKey {
+        &self.workspace
+    }
+
     pub fn new(lane: Arc<Requests>, workspace: WorkspaceKey, bootstrap: &WireBootstrap) -> Self {
         let features = &bootstrap.capabilities.features;
         Self {

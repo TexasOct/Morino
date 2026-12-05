@@ -16,6 +16,7 @@ use crate::{
     },
 };
 
+pub mod coordinator;
 #[cfg(test)]
 mod tests;
 
@@ -46,6 +47,25 @@ pub struct Preparation {
 }
 
 impl Preparation {
+    pub fn from_ticket(ticket: coordinator::RootTicket) -> Rc<Self> {
+        Self::bind(
+            Rc::new(ticket),
+            |ticket| {
+                Ok(ticket.progress()?.map(|p| PreparationSnapshot {
+                    phase: p.phase,
+                    has_authority: p.authority.is_some(),
+                    ready_until: p.ready_until,
+                    error: p.error,
+                    execution: p.execution.map(|execution| execution.progress()),
+                }))
+            },
+            coordinator::RootTicket::confirm_kind,
+            |ticket| {
+                ticket.withdraw();
+            },
+        )
+    }
+
     pub fn bind<T: 'static>(
         ticket: Rc<T>,
         progress: fn(&T) -> Result<Option<PreparationSnapshot>, BackendError>,

@@ -50,7 +50,7 @@ impl Connection {
 
 impl Worker {
     pub(super) fn withdraw_sessions(&mut self) {
-        self.file_creates.withdraw();
+        self.file_creates.admissions.withdraw();
         self.model.viewport_previews.clear();
         self.model.viewport_handoffs.clear();
         self.viewport_handoffs.clear();
@@ -62,7 +62,7 @@ impl Worker {
     }
 
     pub(super) fn retire_sessions(&mut self) {
-        self.file_creates.withdraw();
+        self.file_creates.admissions.withdraw();
         self.model.viewport_previews.clear();
         self.model.viewport_handoffs.clear();
         self.viewport_handoffs.clear();

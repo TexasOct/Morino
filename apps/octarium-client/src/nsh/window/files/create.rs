@@ -3,24 +3,12 @@ use octarium_api::{BackendError, ErrorCode, ServiceId};
 #[cfg(test)]
 use octarium_ui_files::TreeProjectionKey;
 use octarium_ui_files::{
-    create::{CreateController, Preparation, PreparationSnapshot},
+    create::{CreateController, Preparation},
     view::files::{CreateTarget, FileCreateKind},
 };
 
 use super::super::*;
-use crate::runtime::files::create::{Capture, RootTicket};
-
-fn preparation_snapshot(ticket: &RootTicket) -> Result<Option<PreparationSnapshot>, BackendError> {
-    ticket.progress().map(|progress| {
-        progress.map(|p| PreparationSnapshot {
-            phase: p.phase,
-            has_authority: p.authority.is_some(),
-            ready_until: p.ready_until,
-            error: p.error,
-            execution: p.execution.map(|t| t.progress()),
-        })
-    })
-}
+use crate::runtime::files::create::Capture;
 
 impl ViewState {
     pub(crate) fn file_name_visible(&self) -> bool {
@@ -112,14 +100,7 @@ impl ViewState {
             || {
                 let ticket = connection.prepare_file_directory(capture, parent)?;
                 self.dismiss_file_mutation();
-                Ok(Preparation::bind(
-                    Rc::new(ticket),
-                    preparation_snapshot,
-                    RootTicket::confirm_kind,
-                    |ticket| {
-                        ticket.withdraw();
-                    },
-                ))
+                Ok(Preparation::from_ticket(ticket))
             },
         )
     }

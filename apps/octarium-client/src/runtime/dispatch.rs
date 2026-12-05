@@ -39,6 +39,7 @@ impl Worker {
             };
             changed = true;
             match intent {
+                #[cfg(test)]
                 PaneIntent::CreateFile(queued) => queued.dispatch(self),
                 PaneIntent::PrepareFileRoot(queued) => queued.dispatch(self),
                 PaneIntent::RenameRegistry(queued) => queued.dispatch(self),

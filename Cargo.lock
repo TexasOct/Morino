@@ -5614,6 +5614,7 @@ dependencies = [
  "nsh-base",
  "nsh-core",
  "octarium-api",
+ "octarium-client-ipc",
  "octarium-domain",
  "octarium-i18n",
  "octarium-store",

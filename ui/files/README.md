@@ -14,13 +14,14 @@ Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 | `editor/` | retained editors; canonical buffers and `FileResource`, drafts, save |
 | `copy.rs` | copy/move/reveal actions |
 | `create.rs` | retained New File / New Folder controller: preparation, queued confirmation and withdrawal |
+| `create/coordinator.rs` | bounded capture and dispatch on the supplied workspace lease, mailbox tickets and admission fence |
 | `create_receipts.rs` | correlation of the original create result before accepting success |
 | `ports.rs` | the seams the client implements (source files, drafts, Git) |
 | `view/` | NSH file panes |
 
 ## Boundaries
 
-- This crate never opens a socket: the client injects `SourceFiles` and draft persistence.
+- The client supplies acquired lanes for creation, `SourceFiles` for editor access, and draft persistence. Files uses typed `client-ipc` calls on the supplied creation lane.
 - Transport and draft IO run off the UI thread; the actor owns the buffers.
 - Saves carry the loaded generation and a fingerprint expectation; an external change
   fails the save instead of overwriting.

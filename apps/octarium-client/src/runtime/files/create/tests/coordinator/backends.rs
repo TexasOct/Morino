@@ -53,7 +53,7 @@ fn prepared_at(peer: &ScriptedControl, backend: &BackendId) -> PreparedFileCreat
 
 #[test]
 fn a_blocked_backend_does_not_block_or_mix_another_backend_original() {
-    let coordinator = Coordinator::new();
+    let coordinator = Coordinator::default();
     let a = BackendId::parse("daemon-a").unwrap();
     let b = BackendId::parse("daemon-b").unwrap();
     let (entered, waiting) = mpsc::channel();
@@ -156,9 +156,11 @@ fn an_inspection_on_a_foreign_backend_never_sends_the_original_key() {
         }
         None
     });
-    let coordinator = Coordinator::new();
+    let coordinator = Coordinator::default();
     let ticket = coordinator
-        .inspect(original.clone(), peer_b.control.clone())
+        .inspect(original.clone(), move |original| {
+            peer_b.control.inspect_file_create(original)
+        })
         .unwrap();
     let progress = finish(&ticket);
     assert!(

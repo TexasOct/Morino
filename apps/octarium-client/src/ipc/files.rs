@@ -32,6 +32,10 @@ pub struct RemoteFiles {
     directory_patches: bool,
 }
 impl RemoteFiles {
+    pub(crate) fn create_target(&self) -> FileCreateTarget {
+        self.create_target.clone()
+    }
+
     pub(crate) fn new(
         client: Arc<RemoteClient>,
         workspace: WorkspaceKey,

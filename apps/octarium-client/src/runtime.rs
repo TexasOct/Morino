@@ -74,6 +74,7 @@ pub(crate) use workspace::{
 
 /// Intents on the shared bounded worker mailbox.
 enum PaneIntent {
+    #[cfg(test)]
     CreateFile(files::create::Queued),
     PrepareFileRoot(files::create::PreparationQueued),
     RenameRegistry(rename::Queued),

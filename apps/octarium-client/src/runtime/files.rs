@@ -193,7 +193,7 @@ impl Connection {
 
 impl Worker {
     pub(super) fn withdraw_files(&mut self) {
-        self.file_creates.withdraw();
+        self.file_creates.admissions.withdraw();
         // Park the exact owner; navigation is not resource close or disposal.
         if let Ok(mut slot) = self.terminal.lock()
             && let Some(binding) = slot.take()

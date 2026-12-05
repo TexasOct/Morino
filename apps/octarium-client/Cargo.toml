@@ -152,6 +152,7 @@ path    = "tests/gpui_composition_input/main.rs"
 required-features = ["gpui-probes"]
 
 [dev-dependencies]
+octarium-ui-files = { workspace = true, features = ["test-support"] }
 octarium-ui-message = { workspace = true, features = ["test-support"] }
 # Provider-free interaction probe: real engine queue/commit, no native runner.
 nsh-engine.workspace = true

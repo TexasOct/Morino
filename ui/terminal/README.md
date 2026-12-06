@@ -66,7 +66,9 @@ desktop notifications. OSC 7/133 also track the program's cwd and command
 boundaries for the view. The daemon answers OSC 7501 and keeps per-PTY program
 status records. A known agent's report drives the tab's status light and its
 accessible status text, including the reported progress and after reattaching to
-the PTY; there is no separate status row. Kitty and iTerm2 images render from the decoded image
+the PTY. When no agent was admitted, an attributed OSC program report supplies
+the same light and text until its process disappears; there is no separate
+status row. Kitty and iTerm2 images render from the decoded image
 store under the glyphs; their placement uses screen coordinates, so they do not
 follow the component's local scrollback while it is scrolled (needs the scroll
 offset API noted below).

@@ -398,6 +398,7 @@ fn terminal_fixture_content() -> impl IntoElement {
         TerminalClosePhase, TerminalLeaf, terminal_actions, terminal_body, terminal_tab_state,
     };
     let seed = TERMINAL_SEED.with(|s| s.borrow().clone().unwrap());
+    let workspace = seed.scope.workspace().clone();
     let state = ViewState::fixture_unavailable();
     let leaf =
         TerminalLeaf::new(seed.controller, seed.scope, seed.opener).with_external_confirmation();
@@ -410,7 +411,7 @@ fn terminal_fixture_content() -> impl IntoElement {
             712,
             octarium_ui_terminal::view::TabProjection {
                 request: 712,
-                workspace: state.model.with(|model| model.selected.clone()).unwrap(),
+                workspace,
                 actions: actions.clone(),
                 state: terminal_tab_state(leaf.clone(), None, terminal_copy.clone()),
                 agent_kind: None,

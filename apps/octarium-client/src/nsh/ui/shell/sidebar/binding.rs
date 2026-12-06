@@ -86,23 +86,30 @@ impl Binding {
             .clone()
     }
 
-    pub(super) fn rows(&mut self, model: &Model, mode: Mode) -> Vec<Row> {
-        self.ordered_rows(model, mode, None)
+    pub(super) fn rows(
+        &mut self,
+        model: &Model,
+        mode: Mode,
+        lights: &HashMap<octarium_api::WorkspaceKey, octarium_ui_theme::style::StatusLight>,
+    ) -> Vec<Row> {
+        self.ordered_rows(model, mode, lights, None)
     }
 
     pub(super) fn ordered_rows(
         &mut self,
         model: &Model,
         mode: Mode,
+        lights: &HashMap<octarium_api::WorkspaceKey, octarium_ui_theme::style::StatusLight>,
         store: Option<&crate::nsh::window::presentation_contract::ClientStore>,
     ) -> Vec<Row> {
-        self.ordered_rows_for_host(model, mode, store, None)
+        self.ordered_rows_for_host(model, mode, lights, store, None)
     }
 
     pub(super) fn ordered_rows_for_host(
         &mut self,
         model: &Model,
         mode: Mode,
+        lights: &HashMap<octarium_api::WorkspaceKey, octarium_ui_theme::style::StatusLight>,
         store: Option<&crate::nsh::window::presentation_contract::ClientStore>,
         host_filter: Option<&HostSelection>,
     ) -> Vec<Row> {
@@ -381,6 +388,7 @@ impl Binding {
                         &self.agents,
                         mode,
                         diagnostic.is_none(),
+                        lights.get(&row.key).copied(),
                     )),
                     section_start: false,
                     expanded: false,
@@ -418,6 +426,7 @@ impl Binding {
                             &self.agents,
                             mode,
                             false,
+                            None,
                         )),
                         section_start: false,
                         expanded: false,

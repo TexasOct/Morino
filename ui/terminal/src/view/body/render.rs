@@ -467,34 +467,6 @@ pub fn terminal_body(
                     })),
                 ),
         );
-    let program_status = computed({
-        let copy = copy.clone();
-        move || {
-            let report = status.get()?.program_status?;
-            let label = copy(TerminalPageText::ProgramStatus(report.state));
-            let mut line = report
-                .app
-                .map_or(label.clone(), |app| format!("{app} · {label}"));
-            if let Some(progress) = report.progress {
-                line.push_str(&format!(" · {progress}%"));
-            }
-            Some(line)
-        }
-    });
-    let program_status_row = when(
-        move || show_grid.get() && program_status.get().is_some(),
-        move || {
-            view()
-                .px(px(space::SM))
-                .py(px(space::XS))
-                .min_w(px(0.0))
-                .child(
-                    text(move || program_status.get().unwrap_or_default())
-                        .modern_secondary()
-                        .truncate(),
-                )
-        },
-    );
     let notice_text = computed({
         let copy = copy.clone();
         move || {
@@ -571,6 +543,5 @@ pub fn terminal_body(
                 .style_when(move || !show_grid.get(), |s| s.hidden())
                 .child(grid),
         )
-        .child(program_status_row)
         .child(notice)
 }

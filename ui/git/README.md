@@ -15,7 +15,7 @@ window and branch topology).
 | `overview.rs` | foreground demand, warm baseline and display cache, and live overview application |
 | `runtime.rs` | worker-owned reader, visibility demand, warm and live overview cache, and sidebar sweep |
 | `local_summary.rs` | scheduling and applying local sidebar scans |
-| `reader.rs` | one latest read per scope, generation and authority checks, graph paging, intent admission |
+| `reader.rs` | one latest read per scope, generation and authority checks, graph paging, intent admission, and a bounded warm cache keyed by service lifetime, workspace and repository root |
 | `setup.rs` | no-repository drafts: init, first commit, linked worktree |
 | `graph.rs` / `patch.rs` | lane assignment for the commit graph and unified-patch parsing |
 | `view/` | NSH panes; `view::GitModel` is what they read from the App |
@@ -38,6 +38,10 @@ window and branch topology).
   immediately. A workspace has one Git tab. Opening another commit retargets
   that tab for the current scope. Branch identity keeps one tint across rails, chips,
   topology cards, tab and header.
+- Selecting the commit graph or the branch topology admits one fresh read of that
+  view. The previously accepted records stay on screen while it runs; a revisit
+  to a recent project paints from the warm copy first. The cache never crosses a
+  service lifetime or a different repository at the same root.
 - File and folder art in the diff tree uses the shared theme icon set so the
   crate does not depend on the Files feature.
 

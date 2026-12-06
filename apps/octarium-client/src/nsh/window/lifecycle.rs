@@ -137,6 +137,7 @@ impl ViewState {
             draft_visit: signal(0),
             draft_composing: signal(false),
             tab_activity: signal(Default::default()),
+            workspace_status: signal(Default::default()),
             tab_foreground: signal(true),
             tab_foreground_revision: signal(0),
             selected,

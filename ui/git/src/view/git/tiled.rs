@@ -146,6 +146,32 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
     let refresh = read.clone();
     let graph_reload = signal(0u64);
     let topology_reload = signal(0u64);
+    // A view switch is a demand for fresh records: every time the graph or the
+    // topology becomes the visible view, one read is admitted. The pane keeps
+    // the last accepted records on screen while that read runs.
+    let graph_open = computed(move || !detail.get() && !topology_open.get());
+    let graph_seen = signal(false);
+    let topology_seen = signal(false);
+    effect(move || {
+        if graph_open.get() {
+            if !graph_seen.get_untracked() {
+                graph_seen.set(true);
+                graph_reload.update(|n| *n = n.wrapping_add(1));
+            }
+        } else {
+            graph_seen.set(false);
+        }
+    });
+    effect(move || {
+        if topology_open.get() {
+            if !topology_seen.get_untracked() {
+                topology_seen.set(true);
+                topology_reload.update(|n| *n = n.wrapping_add(1));
+            }
+        } else {
+            topology_seen.set(false);
+        }
+    });
     let repository = repository_authority(model);
     let last_topology = signal(None::<(_, _, u64)>);
     effect({
@@ -164,28 +190,16 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
                 last_topology.set(None);
                 return;
             }
-            let (loading, accepted) = model.with(|m| {
-                let git = m;
-                (
-                    git.loading,
-                    git.topology
-                        .as_ref()
-                        .is_some_and(|topology| topology.repository == repo),
-                )
-            });
-            if loading {
+            if model.with(|m| m.loading) {
                 return;
             }
             let reload = topology_reload.get();
             let identity = (scope, repo, reload);
-            let previous = last_topology.get_untracked();
-            if previous.as_ref() != Some(&identity) {
-                let explicit = previous.is_some_and(|(_, _, last_reload)| last_reload != reload);
-                last_topology.set(Some(identity));
-                if explicit || !accepted {
-                    read(topology::query());
-                }
+            if last_topology.get_untracked().as_ref() == Some(&identity) {
+                return;
             }
+            last_topology.set(Some(identity));
+            read(topology::query());
         }
     });
     let show_graph = controls.open.clone();
@@ -198,6 +212,21 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
         .items_center()
         .flex_none()
         .gap(px(space::XXS))
+        // A background refresh keeps records on screen, so the row reports it
+        // instead of blanking the pane or silently swapping the data. The slot
+        // is always reserved so the actions never shift when it appears.
+        .child(
+            view()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .w(px(dimension::COMPACT_CONTROL_HEIGHT))
+                .h(px(dimension::COMPACT_CONTROL_HEIGHT))
+                .child(when(
+                    move || model.with(|m| m.loading),
+                    move || octarium_ui_component::surface::spinner(dimension::COMPACT_ICON),
+                )),
+        )
         .child(
             icon_action("refresh-cw", copy, MessageId::GitRefresh).on_press(move || {
                 if topology_open.get_untracked() {
@@ -784,7 +813,7 @@ fn repository_authority(model: Prop<GitView>) -> Memo<Option<GitRepository>> {
 fn graph(
     model: Prop<GitView>,
     tile: Memo<Option<GitTile>>,
-    detail: Memo<bool>,
+    hidden: Memo<bool>,
     read: Read,
     open: Open,
     copy: GitCopy,
@@ -823,21 +852,21 @@ fn graph(
                 last_query.set(None);
                 return;
             };
-            if detail.get() || model.with(|m| m.loading) {
+            if hidden.get() || model.with(|m| m.loading) {
                 return;
             }
             let query = desired.get();
             let reload = reload.get();
-            let identity = (scope, repo, query.clone(), reload);
             let previous = last_query.get_untracked();
+            let identity = (scope, repo, query.clone(), reload);
             if previous.as_ref() != Some(&identity) {
-                let explicit = previous.is_some_and(|(_, _, _, last_reload)| last_reload != reload);
+                // Any new project, repository, filter or explicit reload is a
+                // demand for records; records already accepted for this exact
+                // demand are never re-read.
                 last_query.set(Some(identity));
-                if explicit || !graph_ready.get_untracked() {
-                    asked.set(None);
-                    scroll.scroll_to_offset(px(0.0), false);
-                    read(graph_action(query, None));
-                }
+                asked.set(None);
+                scroll.scroll_to_offset(px(0.0), false);
+                read(graph_action(query, None));
             }
         }
     });
@@ -1204,7 +1233,7 @@ fn graph(
     .estimated_item_size(px(ROW))
     .load_more_threshold(0.5)
     .on_load_more(move || {
-        if !detail.get_untracked() && tile.get_untracked().is_some() {
+        if !hidden.get_untracked() && tile.get_untracked().is_some() {
             scroll_older(true);
         }
     })
@@ -1223,7 +1252,7 @@ fn graph(
         .flex_col()
         .flex_1()
         .min_h(px(0.0))
-        .style_when(move || detail.get(), |s| s.hidden())
+        .style_when(move || hidden.get(), |s| s.hidden())
         .on_layout(move |frame: &Bounds<Points>| {
             if width.get_untracked() != frame.size.width.0 {
                 width.set(frame.size.width.0);

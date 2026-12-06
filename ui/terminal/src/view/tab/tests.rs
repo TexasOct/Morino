@@ -126,7 +126,7 @@ fn shell_osc_activity_projects_the_matching_agent_without_a_profile() {
     let program = ProgramStatus {
         state: ProgramState::Working,
         app: Some("claude-code".into()),
-        progress: None,
+        progress: Some(42),
     };
     let shell = label_with_program(
         &mut copy,
@@ -137,6 +137,7 @@ fn shell_osc_activity_projects_the_matching_agent_without_a_profile() {
     );
     assert_eq!(shell.agent, Some(Kind::ClaudeCode));
     assert!(shell.accessibility.contains("Working"));
+    assert!(shell.accessibility.contains("42%"));
 
     let mut seen = snapshot(Kind::ClaudeCode);
     seen.session_name = Some("Local session".into());

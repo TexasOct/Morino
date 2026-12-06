@@ -889,6 +889,7 @@ impl Worker {
                 request,
                 incarnation: scope.incarnation,
             },
+            observation.service.clone(),
             observation.workspace.git().service(),
             observation.workspace.workspace_root().to_path_buf(),
             &mut self.model.git,

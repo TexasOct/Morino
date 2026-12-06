@@ -31,7 +31,8 @@ pub(super) fn rank(status: StatusLight) -> u8 {
     match status {
         StatusLight::Error => 0,
         StatusLight::Running => 1,
-        StatusLight::Normal => 2,
+        StatusLight::Done => 2,
+        StatusLight::Normal => 3,
     }
 }
 
@@ -39,6 +40,7 @@ pub(super) const fn message(status: StatusLight) -> MessageId {
     match status {
         StatusLight::Error => MessageId::NavigatorStatusError,
         StatusLight::Running => MessageId::NavigatorStatusRunning,
+        StatusLight::Done => MessageId::NavigatorStatusDone,
         StatusLight::Normal => MessageId::NavigatorStatusNormal,
     }
 }
@@ -98,6 +100,7 @@ impl Summary {
         agents: &HashMap<WorkspaceKey, Vec<&'static AgentMark>>,
         mode: Mode,
         valid: bool,
+        light: Option<StatusLight>,
     ) -> Self {
         let daemon = model
             .registry_service
@@ -136,7 +139,7 @@ impl Summary {
             // Identity validity decides whether this row's facts are admitted,
             // never whether its daemon happens to be reachable.
             status: if valid {
-                status(model, &row.key)
+                light.unwrap_or_else(|| status(model, &row.key))
             } else {
                 StatusLight::Normal
             },

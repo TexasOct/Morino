@@ -281,6 +281,47 @@ fn tiled_graph_reloads_once_after_repository_authority_returns() {
 }
 
 #[test]
+fn tiled_switching_views_pulls_the_visible_records_again() {
+    let mut ui = Mounted::mount(true);
+    ui.update(|| {
+        let model = MODEL.with(|slot| slot.borrow().unwrap());
+        let scope = model.with_untracked(|m| m.scope.clone().unwrap());
+        TILE.with(|slot| {
+            slot.borrow_mut().unwrap().set(Some(tiled::GitTile {
+                scope,
+                target: None,
+            }))
+        });
+    });
+    let take = || INTENTS.with(|slot| std::mem::take(&mut *slot.borrow_mut()));
+    let settle = |ui: &mut Mounted| {
+        ui.update(|| {
+            MODEL.with(|slot| {
+                slot.borrow().unwrap().update(|m| {
+                    m.loading = false;
+                    m.generation += 1;
+                })
+            })
+        });
+    };
+    let intents = take();
+    assert_eq!(intents.len(), 1);
+    assert!(matches!(&intents[0].action, GitAction::Graph(query) if !query.topology));
+
+    settle(&mut ui);
+    ui.press(ui.target("Branch ancestry"));
+    let intents = take();
+    assert_eq!(intents.len(), 1);
+    assert!(matches!(&intents[0].action, GitAction::Graph(query) if query.topology));
+
+    settle(&mut ui);
+    ui.press(ui.target("Commit graph"));
+    let intents = take();
+    assert_eq!(intents.len(), 1);
+    assert!(matches!(&intents[0].action, GitAction::Graph(query) if !query.topology));
+}
+
+#[test]
 fn tiled_topology_waits_for_the_reader_and_recovers_with_repository_authority() {
     let mut ui = Mounted::mount(true);
     let update_git =
@@ -425,6 +466,101 @@ fn tiled_topology_rail_scrolls_and_keeps_branch_rows_inside_it() {
         content.width.0 <= viewport.width.0 + 0.5,
         "a branch row never overflows the rail horizontally"
     );
+}
+
+#[test]
+fn tiled_topology_shows_branch_rank_and_derivation_inside_the_rail() {
+    let mut ui = Mounted::mount(true);
+    ui.update(|| {
+        let model = MODEL.with(|slot| slot.borrow().unwrap());
+        let scope = model.with_untracked(|m| m.scope.clone().unwrap());
+        TILE.with(|slot| {
+            slot.borrow_mut().unwrap().set(Some(tiled::GitTile {
+                scope,
+                target: None,
+            }))
+        });
+    });
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                let snapshot = m.snapshot.as_ref().unwrap();
+                let base = snapshot.value.log[0].clone();
+                let tip = GitCommit {
+                    oid: "b".repeat(40),
+                    parents: vec![base.oid.clone()],
+                    author: "Ada".into(),
+                    committed_at: 0,
+                    subject: "topic tip".into(),
+                };
+                let main = GitBranch {
+                    reference: "refs/heads/main".into(),
+                    oid: base.oid.clone(),
+                    current: false,
+                    upstream: Some("refs/remotes/origin/main".into()),
+                    symbolic_target: None,
+                    remote: false,
+                };
+                let topic = GitBranch {
+                    reference: "refs/heads/octarium/topic".into(),
+                    oid: tip.oid.clone(),
+                    current: true,
+                    upstream: None,
+                    symbolic_target: None,
+                    remote: false,
+                };
+                m.topology = Some(Arc::new(GitObservation {
+                    workspace: snapshot.workspace.clone(),
+                    service: snapshot.service.clone(),
+                    repository: snapshot.repository.clone(),
+                    revision: 3,
+                    observed_at: snapshot.observed_at,
+                    value: GitBranchTopology {
+                        baseline: Some("refs/heads/main".into()),
+                        nodes: vec![
+                            GitBranchNode {
+                                branch: main,
+                                tip: base.clone(),
+                                parent: None,
+                                base: None,
+                                ahead: Some(0),
+                                behind: Some(0),
+                                commits: vec![base.clone()],
+                            },
+                            GitBranchNode {
+                                branch: topic,
+                                tip: tip.clone(),
+                                parent: Some("refs/heads/main".into()),
+                                base: Some(base),
+                                ahead: Some(2),
+                                behind: Some(1),
+                                commits: vec![tip],
+                            },
+                        ],
+                        worktrees: Vec::new(),
+                        limited: false,
+                    },
+                }));
+            })
+        })
+    });
+    ui.press(ui.target("Branch ancestry"));
+    // The rail names the parent and keeps the divergence readable.
+    assert!(ui.has("From"));
+    assert!(ui.has("octarium/topic"));
+    ui.press(ui.target("octarium/topic"));
+    // The detail explains the same relationship with words, not just colours.
+    assert!(ui.has("Ahead"));
+    assert!(ui.has("Behind"));
+    assert!(ui.has("Merge base"));
+    let branches = ui.marker("git-topology-branches");
+    let viewport = ui
+        .core
+        .measure(branches)
+        .expect("branch scroll layout")
+        .frame
+        .size;
+    assert!(ui.scroll_content[&branches].width.0 <= viewport.width.0 + 0.5);
 }
 
 #[test]

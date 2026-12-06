@@ -133,13 +133,21 @@ opt-level       = "s"
 split-debuginfo = "packed"
 strip           = "none"
 
-# 发行构建：性能优先（-O3 + fat LTO + 单 codegen unit，编译最慢）。
+# 发行构建：性能优先（-O3），用 thin LTO 换编译速度。
 # 显式覆盖 release 的优化/调试/符号设置；cargo ship 和打包脚本沿用无符号策略。
 # -O3 相对 -Os 的实测代价：三件套体积 +19%，.app +18%，.dmg +24%，构建 +69%。
+#
+# fat LTO + 1 codegen unit 把整个客户端收成一次单线程代码生成：本机 macOS arm64
+# AppKit 客户端冷构建里 octarium-client 的 bin 单元 241s、lib 单元 133s，占满总时长。
+# 同一提交实测，thin LTO 的 4/8/16 codegen unit 分别把总构建压到 125s/111s/108s，
+# 其中 4 单元已接近上限，且 .app 可执行文件压缩后只从 24.3MB 长到 26.7MB。CI 只有
+# 3 个核，4 单元足以吃满，故取 4。改回 fat LTO 前先复测这里的耗时与体积。
+# CI 实测（macOS arm64 runner，客户端与配套程序三件套）：`dist` 构建 36.1min → 17.7min，
+# 其中客户端及其链接 27.8min → 12.0min；整个发布流程 38.4min → 24.9min，DMG 40.2MB → 44.0MB。
 [profile.dist]
-codegen-units = 1
+codegen-units = 4
 debug         = false
 inherits      = "release"
-lto           = "fat"
+lto           = "thin"
 opt-level     = 3
 strip         = "symbols"

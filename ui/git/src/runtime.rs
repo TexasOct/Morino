@@ -82,11 +82,12 @@ impl Runtime {
     pub fn attach(
         &mut self,
         scope: GitScope,
+        service_id: ServiceId,
         service: GitService,
         root: PathBuf,
         published: &mut GitView,
     ) {
-        self.reader.attach(scope, service, root);
+        self.reader.attach(scope, service_id, service, root);
         *published = self.reader.view.clone();
     }
 

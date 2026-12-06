@@ -551,6 +551,7 @@ fn picker_and_card_recipes_resolve_real_combined_states_on_one_host() {
 fn status_kinds_map_only_to_real_semantic_roles() {
     assert_eq!(status_role(StatusLight::Normal), ColorRole::Quiet);
     assert_eq!(status_role(StatusLight::Running), ColorRole::Accent);
+    assert_eq!(status_role(StatusLight::Done), ColorRole::Success);
     assert_eq!(status_role(StatusLight::Error), ColorRole::Danger);
     assert_ne!(StatusLight::Running, StatusLight::Normal);
     assert_eq!(StatusLight::default(), StatusLight::Normal);

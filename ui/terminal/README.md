@@ -64,8 +64,9 @@ OSC 52 clipboard writes are applied; OSC 9,
 OSC 777 and slow finished commands (OSC 133 `D`, ≥10s, terminal unfocused) show
 desktop notifications. OSC 7/133 also track the program's cwd and command
 boundaries for the view. The daemon answers OSC 7501 and keeps per-PTY program
-status records. The status row shows the highest-priority report and its progress,
-including after reattaching to the PTY. Kitty and iTerm2 images render from the decoded image
+status records. A known agent's report drives the tab's status light and its
+accessible status text, including the reported progress and after reattaching to
+the PTY; there is no separate status row. Kitty and iTerm2 images render from the decoded image
 store under the glyphs; their placement uses screen coordinates, so they do not
 follow the component's local scrollback while it is scrolled (needs the scroll
 offset API noted below).

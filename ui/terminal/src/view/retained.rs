@@ -65,6 +65,7 @@ impl Kind {
         host: RetainedTerminalHost<P>,
     ) -> impl Fn() -> AnyElement + 'static {
         let request = binding.request;
+        let workspace = binding.scope.workspace().clone();
         let agent_kind = binding
             .agent_intent
             .as_ref()
@@ -84,6 +85,7 @@ impl Kind {
         });
         (host.publish)(TabProjection {
             request,
+            workspace,
             actions: terminal_actions(leaf.clone(), None, translations.clone()),
             state: terminal_tab_state(leaf.clone(), None, translations.clone()),
             agent_kind,

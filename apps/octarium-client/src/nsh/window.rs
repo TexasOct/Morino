@@ -95,6 +95,13 @@ pub(crate) struct ViewState {
     pub(crate) draft_composing: Signal<bool>,
     draft_visit: Signal<u64>,
     tab_activity: Signal<tab_activity::Ledger>,
+    /// Workspace lights from the same ledger, so done and error decay on read.
+    pub(crate) workspace_status: Signal<
+        std::collections::HashMap<
+            octarium_api::WorkspaceKey,
+            octarium_ui_theme::style::StatusLight,
+        >,
+    >,
     pub(crate) tab_foreground: Signal<bool>,
     pub(crate) tab_foreground_revision: Signal<u64>,
     pub(crate) selected: Signal<Option<SessionKey>>,

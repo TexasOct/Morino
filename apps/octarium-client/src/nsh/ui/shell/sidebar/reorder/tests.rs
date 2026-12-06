@@ -245,9 +245,14 @@ fn project_drag_displaces_siblings_animates_them_and_persists_drop() {
 
         // Next Binding projection reflects the persisted order [B, A, C].
         let mut binding = crate::nsh::ui::shell::sidebar::binding::Binding::default();
-        let reordered_rows = state
-            .model
-            .with_untracked(|m| binding.ordered_rows(m, Mode::Projects, state.presentation.get()));
+        let reordered_rows = state.model.with_untracked(|m| {
+            binding.ordered_rows(
+                m,
+                Mode::Projects,
+                &Default::default(),
+                state.presentation.get(),
+            )
+        });
         let project_ids: Vec<_> = reordered_rows
             .iter()
             .filter_map(|r| match &r.target {

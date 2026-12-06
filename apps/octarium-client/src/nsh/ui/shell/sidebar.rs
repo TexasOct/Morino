@@ -20,7 +20,7 @@ pub(crate) fn assert_background_activity_row(
     let model = snapshot.into();
     let mut binding = binding::Binding::default();
     for mode in [binding::Mode::Projects, binding::Mode::Activity] {
-        let rows = binding.rows(&model, mode);
+        let rows = binding.rows(&model, mode, &Default::default());
         let row = rows
             .iter()
             .find(|row| matches!(&row.target, binding::Target::Workspace(_, k) if k == key))
@@ -88,6 +88,7 @@ pub(crate) fn navigation(
             projection.borrow_mut().ordered_rows_for_host(
                 model,
                 mode.get(),
+                &state.workspace_status.get(),
                 store.get(),
                 selection.as_ref(),
             )
@@ -390,7 +391,11 @@ pub(crate) fn navigation(
                                         && model.registry_request == Some(captured.request)
                                         && binding
                                             .borrow_mut()
-                                            .rows(model, mode.get_untracked())
+                                            .rows(
+                                                model,
+                                                mode.get_untracked(),
+                                                &state.workspace_status.get(),
+                                            )
                                             .iter()
                                             .any(|current| {
                                                 current.target == captured.target

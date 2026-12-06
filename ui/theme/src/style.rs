@@ -1206,15 +1206,17 @@ pub fn segmented_option(icon: &str) -> nsh_base::ButtonElement {
 }
 
 /// The one status a session or a workspace shows: nothing while quiet,
-/// the theme accent while a turn is open, the alert tone once it failed.
-/// Daemon liveness, connection state and finished turns are not statuses;
-/// a completed turn is normal again. Callers pair the light with real text or
-/// an accessible name, because the light alone never carries the meaning.
+/// the theme accent while a turn is open, the success tone once it finished,
+/// the alert tone once it failed. Done and error are one-shot: reading the
+/// tab or workspace returns it to normal. Daemon liveness and connection
+/// state are not statuses. Callers pair the light with real text or an
+/// accessible name, because the light alone never carries the meaning.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum StatusLight {
     #[default]
     Normal,
     Running,
+    Done,
     Error,
 }
 
@@ -1222,6 +1224,7 @@ fn status_role(kind: StatusLight) -> ColorRole {
     match kind {
         StatusLight::Normal => ColorRole::Quiet,
         StatusLight::Running => ColorRole::Accent,
+        StatusLight::Done => ColorRole::Success,
         StatusLight::Error => ColorRole::Danger,
     }
 }

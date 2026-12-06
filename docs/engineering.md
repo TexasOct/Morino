@@ -91,13 +91,24 @@ rustqual . --no-fail --save-baseline rustqual-baseline.json   # 偿还债务后�
 | `dev` | 本地迭代 | 行号级调试信息，依赖调试信息关闭 |
 | `test` | 测试 | 同 dev |
 | `release`（`cargo rel`） | 本地/QA 性能采样 | 薄 LTO、`opt-level="s"`、`debug=1`、packed split debuginfo、不 strip |
-| `dist`（`cargo ship`） | 发行 | `opt-level=3`、fat LTO、单 codegen unit、无调试信息、strip symbols |
+| `dist`（`cargo ship`） | 发行 | `opt-level=3`、thin LTO、4 个 codegen unit、无调试信息、strip symbols |
 
 macOS 上 `release` 会生成配套 `.dSYM`，采样/LLDB/`atos` 需要把可执行文件与 `.dSYM`
 一起保留，并用 `xcrun dwarfdump --uuid` 核对两侧 UUID。重建不会给已经在跑的进程换符号，
 需要重启再测。
 
 `dist` 只是关掉调试信息与符号并把优化提到 `-O3`，不改变日志详细度或发行策略。
+
+`dist` 用 thin LTO，是因为 fat LTO + 单 codegen unit 会把客户端压成一次单线程收尾：
+本机 macOS arm64 AppKit 冷构建中该 crate 的 bin 单元 241s、lib 单元 133s，占满总时长。
+同一提交实测总构建 fat/1 为 383s，thin 的 4/8/16 单元分别为 125s/111s/108s，4 单元已
+接近上限；`.app` 可执行文件压缩体积 24.3MB → 26.7MB。CI 的 macOS runner 只有 3 个核，
+4 单元即可吃满。若要回到 fat LTO，先复测耗时与体积，不要只改配置而不看发行包大小。
+
+CI 实测（macOS arm64 runner）：`dist` 构建 36.1min → 17.7min，其中客户端与其链接
+27.8min → 12.0min；整个发布流程 38.4min → 24.9min，DMG 40.2MB → 44.0MB。剩余的
+17.7min 里依赖构建已占 5.7min，再提速要看跨次运行的依赖缓存；不同 tag 之间不能互读
+缓存，得由 `main` 上的构建预热。
 
 ## 打包
 

@@ -55,6 +55,7 @@ fn MetadataFixture() -> impl IntoElement {
                     request,
                     octarium_ui_terminal::view::TabProjection {
                         request,
+                        workspace: state.model.with(|model| model.selected.clone()).unwrap(),
                         state: computed(move || {
                             if request == 10 {
                                 lifecycle.get()

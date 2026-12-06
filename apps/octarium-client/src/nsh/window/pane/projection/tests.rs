@@ -825,6 +825,7 @@ fn terminal_projection(state: &ViewState, request: u64) {
             request,
             octarium_ui_terminal::view::TabProjection {
                 request,
+                workspace: state.model.with(|model| model.selected.clone()).unwrap(),
                 state: computed(|| TerminalTabState::Running),
                 agent_kind: None,
                 agent: computed(|| None),

@@ -40,6 +40,7 @@ fn status_tone(status: StatusLight) -> ColorRole {
     match status {
         StatusLight::Normal => ColorRole::Text,
         StatusLight::Running => ColorRole::Accent,
+        StatusLight::Done => ColorRole::Success,
         StatusLight::Error => ColorRole::Danger,
     }
 }

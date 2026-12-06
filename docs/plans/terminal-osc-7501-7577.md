@@ -2,7 +2,7 @@
 
 基于 Octarium `fc6d4990` 的源码及 2026 年 12 月查到的上游资料。现有 PTY 会转发这些字节，两条协议都还没有接入。建议按四个可独立验收的阶段推进。首批用 Pi 验证两条协议，再按 CLI 逐项缩减现有观察代码。
 
-- **OSC 7501 rev 0.4** 提供程序的忙闲、等待原因、结果和进度。daemon 统一解析，上报至已有 Agent 状态投影和通用 PTY 状态视图。 [协议](https://www.superlogical.com/rex/docs/build/program-status)
+- **OSC 7501 rev 0.4** 提供程序的忙闲、等待原因、结果和进度。daemon 统一解析，已知 Agent 的报告驱动标签状态灯与可访问状态文案，不再单独占一行状态条。 [协议](https://www.superlogical.com/rex/docs/build/program-status)
 - **OSC 7577 rev 0.6** 接受由程序认证的恢复指令。首版建议按工作区显式开启，限定为 Octarium 管理的 Pi profile。daemon 重启后，已有标签第一次请求恢复时才消费记录。 [协议](https://www.superlogical.com/rex/docs/build/program-resume)
 
 ## 当前入口

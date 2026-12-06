@@ -51,16 +51,18 @@ pub struct Ledger<K: Eq + Hash, S> {
     entries: HashMap<K, Entry<S>>,
 }
 impl<S> Entry<S> {
-    /// A failed turn outranks ongoing work, so an error is never hidden behind
-    /// a running light. A turn blocked on the user is still open, so waiting
-    /// keeps the running light instead of a fourth state.
+    /// Done and error are one-shot: they last only until the tab is read.
+    /// Ongoing work outranks an unread older result, and failure outranks both
+    /// so a crash is never hidden behind a pulse.
     fn status(&self) -> StatusLight {
-        if self.unread == Some(Outcome::Error) || self.observed.outcome == Some(Outcome::Error) {
-            StatusLight::Error
-        } else if self.observed.active || self.observed.waiting {
-            StatusLight::Running
-        } else {
-            StatusLight::Normal
+        self.status_with(self.unread)
+    }
+    fn status_with(&self, unread: Option<Outcome>) -> StatusLight {
+        match unread {
+            Some(Outcome::Error) => StatusLight::Error,
+            _ if self.observed.active || self.observed.waiting => StatusLight::Running,
+            Some(Outcome::Success) => StatusLight::Done,
+            _ => StatusLight::Normal,
         }
     }
 }
@@ -111,6 +113,15 @@ impl<K: Eq + Hash, S: PartialEq> Ledger<K, S> {
             entry.unread = None;
         }
     }
+    /// A source that disappeared (an interrupted program, a returned shell)
+    /// is no longer working. Its unread result stays until it is read.
+    pub fn release(&mut self, key: &K) {
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.observed.active = false;
+            entry.observed.waiting = false;
+            entry.observed.outcome = None;
+        }
+    }
     pub fn close(&mut self, key: &K) {
         self.entries.remove(key);
     }
@@ -120,6 +131,36 @@ impl<K: Eq + Hash, S: PartialEq> Ledger<K, S> {
             .map_or(Indicator::default(), |entry| Indicator {
                 status: entry.status(),
                 unread: entry.unread,
+            })
+    }
+    /// Every outer group with a retained entry, so a group light can be published.
+    pub fn groups<'a, G>(&'a self, group: impl Fn(&'a K) -> &'a G) -> impl Iterator<Item = &'a G>
+    where
+        G: 'a,
+    {
+        self.entries.keys().map(group)
+    }
+    /// A group shows the strongest state of its own entries. Reading the group
+    /// acknowledges its results, so done and error decay here too.
+    pub fn group<'a, G>(
+        &'a self,
+        group_key: &G,
+        group: impl Fn(&'a K) -> &'a G,
+        reading: bool,
+    ) -> StatusLight
+    where
+        G: PartialEq + 'a,
+    {
+        self.entries
+            .iter()
+            .filter(|(key, _)| group(key) == group_key)
+            .map(|(_, entry)| entry.status_with(if reading { None } else { entry.unread }))
+            .fold(StatusLight::Normal, |strongest, status| match status {
+                StatusLight::Error => StatusLight::Error,
+                _ if strongest == StatusLight::Error => strongest,
+                StatusLight::Running => StatusLight::Running,
+                StatusLight::Done => StatusLight::Done,
+                StatusLight::Normal => strongest,
             })
     }
 }

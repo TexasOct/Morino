@@ -96,6 +96,7 @@ pub(super) fn section_heading(row: ReadSignal<Row>, copy: Copy) -> impl IntoElem
             let (icon, tone) = match status(row) {
                 StatusLight::Error => ("triangle-alert", ColorRole::Danger),
                 StatusLight::Running => ("circle-gauge", ColorRole::Accent),
+                StatusLight::Done => ("circle-check-big", ColorRole::Success),
                 StatusLight::Normal => ("circle-check", ColorRole::Quiet),
             };
             view()

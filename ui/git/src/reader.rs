@@ -6,10 +6,14 @@
 //! only) and run on this reader's one executor. The client adapts its Git lane
 //! to the service; this reader validates every result against the scope,
 //! repository authority and revision it was asked for.
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-    mpsc,
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
 };
 
 use octarium_api::{
@@ -411,6 +415,27 @@ struct Completed {
     result: Outcome,
 }
 
+/// Recently visited Git projects keep their last accepted reads so a returning
+/// pane paints before its refresh lands. The service lifetime is part of the
+/// key: a restarted daemon never lends its predecessor's commits or revisions.
+const WARM_PROJECTS: usize = 8;
+
+#[derive(Clone, PartialEq, Eq)]
+struct WarmKey {
+    service: ServiceId,
+    workspace: WorkspaceKey,
+    root: PathBuf,
+}
+
+struct WarmProject {
+    key: WarmKey,
+    repository: GitRepository,
+    /// Only an unfiltered first page is kept: a filtered page would outlive the
+    /// tile filter that asked for it.
+    graph: Option<Arc<GitObservation<GitGraphPage>>>,
+    topology: Option<Arc<GitObservation<GitBranchTopology>>>,
+}
+
 enum GitExecutor {
     Async {
         handle: tokio::runtime::Handle,
@@ -428,6 +453,11 @@ pub struct GitReader {
     active: Option<Cancel>,
     diff_cache:
         std::collections::VecDeque<(GitCommitTarget, GitCommitFile, bool, Arc<GitCommitDiff>)>,
+    warm: VecDeque<WarmProject>,
+    /// The current graph came from the warm copy, so a lower live revision
+    /// replaces it instead of being refused as stale.
+    warm_restored: bool,
+    service_id: Option<ServiceId>,
     service: Option<GitService>,
     workspace_root: Option<std::path::PathBuf>,
     pub view: GitView,
@@ -461,6 +491,9 @@ impl GitReader {
             results,
             active: None,
             diff_cache: Default::default(),
+            warm: Default::default(),
+            warm_restored: false,
+            service_id: None,
             service: None,
             workspace_root: None,
             view: GitView::default(),
@@ -470,10 +503,12 @@ impl GitReader {
     pub fn attach(
         &mut self,
         scope: GitScope,
+        service_id: ServiceId,
         service: GitService,
         workspace_root: std::path::PathBuf,
     ) {
         self.withdraw();
+        self.service_id = Some(service_id);
         self.service = Some(service);
         self.workspace_root = Some(workspace_root);
         self.view.scope = Some(scope);
@@ -501,6 +536,7 @@ impl GitReader {
         self.view.graph = None;
         self.view.graph_filter = None;
         self.view.topology = None;
+        self.warm_restored = false;
         self.diff_cache.clear();
     }
 
@@ -593,13 +629,90 @@ impl GitReader {
         {
             self.invalidate_repository();
         }
+        if let Some(repository) = repository {
+            self.restore_warm(repository);
+        }
     }
 
     pub fn withdraw(&mut self) {
         self.invalidate_repository();
         self.service = None;
+        self.service_id = None;
         self.workspace_root = None;
+        self.warm_restored = false;
         self.view = GitView::default();
+    }
+
+    /// Repaint one project from its last accepted reads. Only the exact
+    /// repository and service lifetime are reused, and never over data this
+    /// attachment already observed; the caller still refreshes on activation.
+    fn restore_warm(&mut self, repository: &GitRepository) {
+        let (Some(scope), Some(service)) = (self.view.scope.clone(), self.service_id.clone())
+        else {
+            return;
+        };
+        let key = WarmKey {
+            service,
+            workspace: scope.workspace,
+            root: repository.workspace_root.clone(),
+        };
+        let Some(warm) = self.warm.iter().find(|warm| warm.key == key) else {
+            return;
+        };
+        if &warm.repository != repository {
+            return;
+        }
+        if self.view.graph.is_none()
+            && let Some(graph) = &warm.graph
+        {
+            self.view.graph = Some(graph.clone());
+            self.view.graph_filter = Some(GitGraphFilter::default());
+            self.warm_restored = true;
+        }
+        if self.view.topology.is_none()
+            && let Some(topology) = &warm.topology
+        {
+            self.view.topology = Some(topology.clone());
+        }
+    }
+
+    /// Keep what this attachment accepted for the next visit to the project.
+    fn record_warm(&mut self, repository: &GitRepository) {
+        let (Some(scope), Some(service)) = (self.view.scope.clone(), self.service_id.clone())
+        else {
+            return;
+        };
+        let key = WarmKey {
+            service,
+            workspace: scope.workspace,
+            root: repository.workspace_root.clone(),
+        };
+        let graph = self
+            .view
+            .graph_filter
+            .as_ref()
+            .filter(|filter| **filter == GitGraphFilter::default())
+            .and(self.view.graph.clone());
+        let position = self.warm.iter().position(|warm| warm.key == key);
+        let mut warm = position
+            .and_then(|index| self.warm.remove(index))
+            .unwrap_or(WarmProject {
+                key,
+                repository: repository.clone(),
+                graph: None,
+                topology: None,
+            });
+        warm.repository = repository.clone();
+        if let Some(graph) = graph {
+            warm.graph = Some(graph);
+        }
+        if let Some(topology) = self.view.topology.clone() {
+            warm.topology = Some(topology);
+        }
+        self.warm.push_back(warm);
+        while self.warm.len() > WARM_PROJECTS {
+            self.warm.pop_front();
+        }
     }
 
     pub fn submit(&mut self, intent: GitIntent) {
@@ -881,6 +994,7 @@ impl GitReader {
                     .value
                     .topology
                     .ok_or_else(|| "Missing Git branch topology".to_owned())?;
+                let repository = page.repository.clone();
                 self.view.topology = Some(Arc::new(GitObservation {
                     service: page.service,
                     workspace: page.workspace,
@@ -889,6 +1003,7 @@ impl GitReader {
                     observed_at: page.observed_at,
                     value: topology,
                 }));
+                self.record_warm(&repository);
             }
             (GitAction::Graph(query), Outcome::Graph(observation)) => {
                 self.accept_graph(&scope, &query, observation.map_err(|e| e.to_string())?)?;
@@ -980,10 +1095,10 @@ impl GitReader {
     ) -> Result<(), String> {
         self.validate_observation(scope, &page)?;
         if let Some(previous) = &self.view.graph {
-            if previous.service != page.service
-                || previous.repository != page.repository
-                || previous.revision > page.revision
-            {
+            if previous.service != page.service || previous.repository != page.repository {
+                return Err("Stale or foreign Git graph refused".into());
+            }
+            if previous.revision > page.revision && !self.warm_restored {
                 return Err("Stale or foreign Git graph refused".into());
             }
             if query.cursor.is_some() {
@@ -997,7 +1112,12 @@ impl GitReader {
             }
         }
         self.view.graph_filter = Some(query.filter.clone());
+        let repository = page.repository.clone();
         self.view.graph = Some(Arc::new(page));
+        self.warm_restored = false;
+        if query.filter == GitGraphFilter::default() && query.cursor.is_none() {
+            self.record_warm(&repository);
+        }
         Ok(())
     }
 

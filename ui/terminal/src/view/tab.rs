@@ -24,6 +24,8 @@ use crate::{controller::TerminalController, pty::ProgramStatus};
 #[derive(Clone)]
 pub struct TabProjection {
     pub request: u64,
+    /// The workspace this binding belongs to; the Dock aggregates its lights.
+    pub workspace: octarium_api::WorkspaceKey,
     pub actions: TerminalActions,
     pub state: Memo<TerminalTabState>,
     pub agent_kind: Option<TerminalAgentKind>,
@@ -351,15 +353,28 @@ fn label_with_program(
     let matching_program = program
         .filter(|_| state == TerminalTabState::Running)
         .and_then(|report| {
+            // Done and error are one-shot light states; the tab keeps the
+            // product's live activity text instead of repeating a result.
+            if !matches!(
+                report.state,
+                crate::pty::ProgramState::Working
+                    | crate::pty::ProgramState::WaitingForInput
+                    | crate::pty::ProgramState::WaitingForPermission
+                    | crate::pty::ProgramState::WaitingForAuth
+            ) {
+                return None;
+            }
             let kind = TerminalAgentKind::from_program_status_app(report.app.as_deref()?)?;
-            observed
-                .is_none_or(|agent| agent.kind == kind)
-                .then_some((kind, report.state))
+            observed.is_none_or(|agent| agent.kind == kind).then_some((
+                kind,
+                report.state,
+                report.progress,
+            ))
         });
     let intent = (state != TerminalTabState::Running)
         .then_some(intent)
         .flatten();
-    let (close_title, status, agent) = if let Some((kind, activity)) = matching_program {
+    let (close_title, status, agent) = if let Some((kind, activity, progress)) = matching_program {
         let title = observed
             .and_then(|agent| {
                 agent
@@ -368,11 +383,14 @@ fn label_with_program(
                     .filter(|name| !name.trim().is_empty())
             })
             .unwrap_or_else(|| agent_product_name(kind));
-        (
-            title.to_owned(),
-            localize_terminal_page_text(copy, TerminalPageText::ProgramStatus(activity)),
-            Some(kind),
-        )
+        // The tab light carries the state; the accessible name keeps the
+        // reported progress without a second inline strip.
+        let mut status =
+            localize_terminal_page_text(copy, TerminalPageText::ProgramStatus(activity));
+        if let Some(progress) = progress {
+            status.push_str(&format!(" · {progress}%"));
+        }
+        (title.to_owned(), status, Some(kind))
     } else {
         match observed {
             Some(agent) => {
@@ -469,4 +487,4 @@ fn state_copy(state: TerminalTabState) -> TerminalPageText {
 mod activity;
 #[cfg(test)]
 mod tests;
-pub use activity::activity;
+pub use activity::{ActivityScope, activity};

@@ -126,6 +126,7 @@ fn terminal(state: &ViewState) {
             10,
             octarium_ui_terminal::view::TabProjection {
                 request: 10,
+                workspace: state.model.with(|model| model.selected.clone()).unwrap(),
                 state: computed(|| TerminalTabState::NotStarted),
                 agent_kind: None,
                 agent: computed(|| None),

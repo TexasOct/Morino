@@ -136,6 +136,12 @@
 
 将 Git watcher 的三个用例单独串行复跑，统一使用 `/private/tmp`。分支三个均失败。独立 `df1ac2e0` worktree 上，仓库从不存在到初始化和原生变更唤醒仍失败，linked worktree 隔离通过。记录见 `watcher-parity-{branch,main}.log`。
 
+`5832f991` 将 Reserve/Execute 原始凭据、回执关联和结果解释归到 `client-workspace::provisioning`，保留应用选择控制通道的接口。静态检查、52 项架构检查和 48 项定向用例通过。公开 Reserve/Execute 仍待产品接线。
+
+`96b0d906` 拒绝揭示已被取代的工作区，保留已经接管的观察供正常撤收。24 项定向用例通过。该版本的格式、锁定离线工作区检查、严格 Clippy、52 项架构、macOS 宿主与 daemon 残留检查通过。全量串行在客户端库退出 101，677 通过，7 失败，1 忽略。失败为四项 Files/Git 流测试、Git 运行时可见性、紧凑导航抽屉焦点、紧凑终端触控键尺寸。记录见 `observation-reveal-final-*`。
+
+`16a82aaf` 让 `window_reentry` 夹具在启动时选用 AppKit 网格。清除外部 `OCTARIUM_TERMINAL_GRID` 后，基线、导航、文件链接、遮挡和两项释放队列场景全部通过。记录见 `window-reentry-explicit-grid.log`。
+
 ### 最近一轮注册迁移
 
 - Git 标签注册负责打开准入及当前内容投影。删除 `nsh/ui/dock/git.rs`，抽屉和 Dock 共用装配回调。Dock 恢复由各已注册编解码器认领保存载荷。

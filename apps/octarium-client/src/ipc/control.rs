@@ -7,8 +7,10 @@
 use std::{
     path::Path,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
+use octarium_api::ErrorCode;
 use octarium_wire::{
     catalog::{
         WireProjectRegistered, WireRegistrySnapshot, WireWorkspaceDefinition,
@@ -173,12 +175,17 @@ impl ClientControl {
     }
 
     /// Read the registry on the original control lane without reconnecting.
+    /// The daemon refuses a contended registry instead of blocking its backend;
+    /// this read-only operation retains no authority and may back off briefly.
     pub(crate) fn registry_snapshot_at(
         &self,
         expected: &octarium_api::ServiceId,
     ) -> Result<octarium_api::snapshots::RegistrySnapshot, RemoteError> {
-        let registry = self.registry_client_at(expected)?.registry()?;
-        Ok(registry.to_api()?)
+        const BUSY_BUDGET: Duration = Duration::from_millis(250);
+        const BUSY_INTERVAL: Duration = Duration::from_millis(5);
+        let client = self.registry_client_at(expected)?;
+        retry_registry_busy(|| client.registry(), BUSY_BUDGET, BUSY_INTERVAL)
+            .and_then(|registry| Ok(registry.to_api()?))
     }
 
     /// Capture daemon registry identity for a background transaction. A UI may
@@ -573,5 +580,26 @@ impl ClientControl {
         subscription: &mut RemoteSubscription,
     ) -> Result<WireUnsubscribed, RemoteError> {
         subscription.unsubscribe()
+    }
+}
+
+/// A contended registry read retains no authority, so it may be repeated
+/// briefly. The operation and its lane stay fixed; nothing is reconnected.
+fn retry_registry_busy<T>(
+    mut read: impl FnMut() -> Result<T, RemoteError>,
+    budget: Duration,
+    interval: Duration,
+) -> Result<T, RemoteError> {
+    let deadline = Instant::now() + budget;
+    loop {
+        match read() {
+            Err(RemoteError::Operation(error)) if error.code == ErrorCode::Busy => {
+                if Instant::now() >= deadline {
+                    return Err(RemoteError::Operation(error));
+                }
+                std::thread::sleep(interval);
+            }
+            result => return result,
+        }
     }
 }

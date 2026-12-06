@@ -545,14 +545,24 @@ test('runtime rejects incompatible Node engines and incomplete package metadata'
   assert.match(result.stderr, /Incompatible @earendil-works\/pi-ai/);
 });
 
-// npm's SemVer library lets these compatibility fixtures run without any Pi SDK.
-const testSemver = path.resolve(path.dirname(process.execPath), '../lib/node_modules/npm/node_modules/semver');
+// Use npm's SemVer library to exercise compatibility without an installed Pi SDK.
+const bundledSemver = path.resolve(path.dirname(process.execPath), '../lib/node_modules/npm/node_modules/semver');
+function fixtureSemver() {
+  if (fs.existsSync(path.join(bundledSemver, 'package.json'))) return bundledSemver;
+  // Package managers can install npm outside the Node executable's prefix.
+  const npm = spawnSync('npm', ['root', '--global'], { encoding: 'utf8' });
+  assert.equal(npm.status, 0, 'Pi compatibility fixtures require npm on PATH');
+  const semver = path.join(npm.stdout.trim(), 'npm', 'node_modules', 'semver');
+  assert.ok(fs.existsSync(path.join(semver, 'package.json')), `npm SemVer package missing at ${semver}`);
+  return semver;
+}
+let testSemver;
 function compatibleRuntime(t) {
   const f = fixture(t);
   const sdk = f.sdk(path.join(f.root, 'runtime'), 'runtime');
   const modules = path.join(sdk, 'node_modules');
   fs.mkdirSync(modules);
-  fs.symlinkSync(testSemver, path.join(modules, 'semver'));
+  fs.symlinkSync(testSemver ??= fixtureSemver(), path.join(modules, 'semver'));
   const pkg = { name: packageName, type: 'module', version: '1.4.0', engines: { node: '>=22.19.0' },
     bin: { pi: 'dist/cli.js' }, dependencies: { '@earendil-works/pi-ai': '^1.3.0' } };
   const manifest = () => f.write(path.join(sdk, 'package.json'), JSON.stringify(pkg));

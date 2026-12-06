@@ -440,10 +440,13 @@ impl TerminalEmulator for AlacrittyEmulator {
     }
 
     fn line(&self, index: usize) -> TerminalLine {
-        let history = self.term.grid().history_size();
-        let line = alacritty_terminal::index::Line(index as i32 - history as i32);
         let grid = self.term.grid();
-        let columns = self.term.grid().columns();
+        // A retained NSH row can recompute once before a resize removes it.
+        if index >= grid.total_lines() {
+            return TerminalLine::default();
+        }
+        let line = alacritty_terminal::index::Line(index as i32 - grid.history_size() as i32);
+        let columns = grid.columns();
         let row = &grid[line];
         // A full-width background a program painted (a TUI's status bar, a
         // highlighted candidate) is drawn in cells whose text is a space: the
@@ -716,6 +719,17 @@ mod tests {
         let first = emulator.line_count() - 24;
         let line = emulator.line(first);
         assert_eq!(line.text(), "hi");
+    }
+
+    #[test]
+    fn a_row_from_the_old_viewport_is_empty_after_shrinking() {
+        let mut emulator = AlacrittyEmulator::new(NshSize::default(), 100);
+        let old_last_row = emulator.line_count() - 1;
+        let mut smaller = NshSize::default();
+        smaller.rows = 2;
+        emulator.resize(smaller);
+        assert!(old_last_row >= emulator.line_count());
+        assert_eq!(emulator.line(old_last_row), TerminalLine::default());
     }
 
     #[test]

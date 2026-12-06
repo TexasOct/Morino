@@ -399,45 +399,55 @@ fn in_tree_grid_renders_the_pty_text() {
         }
         app.key("delete");
         app.key("enter");
-        app.settle();
+        // NSH dispatch settles before the PTY worker writes. Observe both
+        // plain Enter writes before taking the Shift+Enter baseline.
+        let mut before = 0;
+        for _ in 0..60 {
+            app.settle();
+            let writes = lane.writes.lock().unwrap();
+            if writes
+                .iter()
+                .filter(|bytes| bytes.as_slice() == b"\r")
+                .count()
+                == 2
+            {
+                before = writes.len();
+                break;
+            }
+            drop(writes);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_ne!(before, 0, "both plain Enter writes must reach the PTY");
         // Agent input boxes use Shift+Enter for a newline; the terminal must
         // encode it once, not twice (an unmodified Enter binding must not also
         // fire).
-        let before = lane
-            .writes
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|bytes| bytes.as_slice() == b"\r")
-            .count();
         app.key("shift+enter");
+        let _ = app.core.component_event(
+            node,
+            nsh_core::EventKind::ChangeText,
+            &nsh_core::EventPayload::Text {
+                text: "!".into(),
+                count: 1,
+            },
+        );
         app.settle();
         for _ in 0..60 {
-            std::thread::sleep(Duration::from_millis(10));
-            app.settle();
             if lane
                 .writes
                 .lock()
                 .unwrap()
-                .iter()
-                .filter(|bytes| bytes.as_slice() == b"\r")
-                .count()
-                > before
+                .last()
+                .is_some_and(|bytes| bytes == b"!")
             {
                 break;
             }
+            std::thread::sleep(Duration::from_millis(10));
+            app.settle();
         }
-        let after = lane
-            .writes
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|bytes| bytes.as_slice() == b"\r")
-            .count();
         assert_eq!(
-            after - before,
-            1,
-            "Shift+Enter must send one carriage return"
+            &lane.writes.lock().unwrap()[before..],
+            [b"\r", b"!"],
+            "Shift+Enter must send one carriage return before the next input"
         );
         for _ in 0..80 {
             std::thread::sleep(Duration::from_millis(10));

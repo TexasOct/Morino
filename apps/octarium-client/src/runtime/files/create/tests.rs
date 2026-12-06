@@ -298,10 +298,11 @@ impl MountedHarness {
     pub(crate) fn take_files_intents(&mut self) -> Vec<octarium_ui_files::browser::FilesIntent> {
         let mut files = Vec::new();
         while let Ok(intent) = self.worker.pane_intents.try_recv() {
-            match intent {
-                PaneIntent::Files(intent) => files.push(intent),
-                _ => panic!("expected only the completed operation's read refresh"),
-            }
+            files.push(
+                intent
+                    .into_payload()
+                    .expect("expected the completed operation's read refresh"),
+            );
         }
         files
     }

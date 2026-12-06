@@ -188,7 +188,13 @@ impl Connection {
             },
             {
                 let panes = panes.clone();
-                move |intent| panes.try_send(PaneIntent::Git(Box::new(intent))).is_ok()
+                move |intent| {
+                    panes
+                        .try_send(PaneIntent::new(intent, |intent, worker| {
+                            worker.submit_git_intent(intent)
+                        }))
+                        .is_ok()
+                }
             },
         );
         Ok(Self {

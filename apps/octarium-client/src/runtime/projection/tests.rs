@@ -199,7 +199,7 @@ fn runtime_rapid_preference_intents_compose_from_owner_and_reject_stale_targets(
     let (send, receive) = mpsc::sync_channel(16);
     worker.pane_intents = receive;
     let intent = |scope, key, change| {
-        PaneIntent::Files(FilesIntent {
+        files::tree_command(FilesIntent {
             scope,
             key,
             action: FilesAction::SetPreferences(change),

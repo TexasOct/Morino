@@ -74,24 +74,7 @@ pub(crate) mod workspace;
 use workspace::backend::BackendOwner;
 pub(crate) use workspace::registry::{DraftSettingsReceipt, DraftSettingsResult};
 
-/// Intents on the shared bounded worker mailbox.
-enum PaneIntent {
-    #[cfg(test)]
-    CreateFile(files::create::Queued),
-    PrepareFileRoot(files::create::PreparationQueued),
-    RenameRegistry(rename::Queued),
-    WorkspaceArchive(archive::Action),
-    RemoveProject(archive::RemoveProject),
-    HostChange(archive::HostAction),
-    LocalTls(archive::LocalTlsAction),
-    RenameSession(rename::SessionQueued),
-    CloseSession(octarium_ui_sessions::controller::closing::CloseIntent),
-    Files(FilesIntent),
-    Git(Box<GitIntent>),
-    Registry(workspace::registry::Queued),
-    #[allow(dead_code)]
-    Daemons(daemons::Command),
-}
+use dispatch::PaneIntent;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
 
@@ -346,99 +329,6 @@ struct Worker {
         WorkspaceKey,
         Result<Option<octarium_store::persistence::ClientStateV4>, String>,
     )>,
-}
-
-impl Connection {
-    pub(crate) fn wake_worker(&self) {
-        self.worker_notify.notify_one();
-    }
-
-    pub(crate) fn load_daemon_profiles(
-        &self,
-    ) -> Result<Receiver<Result<crate::daemon::ProfileCatalog, String>>, String> {
-        self.daemon_profiles(|result| daemons::Command::LoadProfiles { result })
-    }
-
-    pub(crate) fn edit_daemon_profiles(
-        &self,
-        revision: u64,
-        change: ProfileChange,
-    ) -> Result<Receiver<Result<crate::daemon::ProfileCatalog, String>>, String> {
-        self.daemon_profiles(|result| daemons::Command::EditProfiles {
-            revision,
-            change,
-            result,
-        })
-    }
-
-    fn daemon_profiles(
-        &self,
-        command: impl FnOnce(
-            mpsc::SyncSender<Result<crate::daemon::ProfileCatalog, String>>,
-        ) -> daemons::Command,
-    ) -> Result<Receiver<Result<crate::daemon::ProfileCatalog, String>>, String> {
-        let (sender, receiver) = mpsc::sync_channel(1);
-        self.panes
-            .try_send(PaneIntent::Daemons(command(sender)))
-            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
-        self.wake_worker();
-        Ok(receiver)
-    }
-
-    /// Connect a registered daemon profile inside the worker without touching UI threads.
-    #[allow(dead_code)]
-    pub(crate) fn connect_daemon(
-        &self,
-        id: crate::daemon::ProfileId,
-    ) -> Result<Receiver<Result<(), String>>, String> {
-        let (sender, receiver) = mpsc::sync_channel(1);
-        self.panes
-            .try_send(PaneIntent::Daemons(daemons::Command::Connect {
-                id,
-                result: sender,
-            }))
-            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
-        self.wake_worker();
-        Ok(receiver)
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn add_daemon_url(
-        &self,
-        id: crate::daemon::ProfileId,
-        label: String,
-        url: String,
-    ) -> Result<Receiver<Result<(), String>>, String> {
-        let (sender, receiver) = mpsc::sync_channel(1);
-        self.panes
-            .try_send(PaneIntent::Daemons(daemons::Command::AddUrlAndConnect {
-                id,
-                label,
-                url,
-                result: sender,
-            }))
-            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
-        self.wake_worker();
-        Ok(receiver)
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn disconnect_daemon(&self, id: crate::daemon::ProfileId) -> Result<(), String> {
-        self.panes
-            .try_send(PaneIntent::Daemons(daemons::Command::Disconnect { id }))
-            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
-        self.wake_worker();
-        Ok(())
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn reload_daemons(&self) -> Result<(), String> {
-        self.panes
-            .try_send(PaneIntent::Daemons(daemons::Command::Reload))
-            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
-        self.wake_worker();
-        Ok(())
-    }
 }
 
 #[cfg(test)]

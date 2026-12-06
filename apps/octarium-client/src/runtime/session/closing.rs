@@ -6,7 +6,9 @@ use crate::runtime::*;
 impl Connection {
     pub(crate) fn close_session(&self, intent: CloseIntent) -> Result<(), String> {
         self.panes
-            .try_send(PaneIntent::CloseSession(intent))
+            .try_send(PaneIntent::new(intent, |queued, worker| {
+                queued.dispatch(&mut worker.session_closes)
+            }))
             .map_err(|e| format!("Session close not admitted: {e}"))
     }
 }

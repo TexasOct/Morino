@@ -6,7 +6,7 @@ pub(crate) use octarium_client_workspace::registry::{
 use super::registry;
 use crate::{
     async_runtime,
-    runtime::{Connection, PaneIntent, Worker},
+    runtime::{Connection, Worker},
 };
 
 type BranchResult = Result<Vec<Branch>, String>;
@@ -21,7 +21,7 @@ impl Connection {
     pub(crate) fn draft_worktree(&self, source: Source) -> Result<Receipt, String> {
         let (reply, receipt) = std::sync::mpsc::sync_channel(1);
         self.panes
-            .try_send(PaneIntent::Registry(registry::Queued::DraftWorktree(
+            .try_send(registry::mailbox_command(registry::Queued::DraftWorktree(
                 Queued { source, reply },
             )))
             .map_err(|_| "The connection is busy or unavailable".to_string())?;

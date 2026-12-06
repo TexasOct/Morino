@@ -102,7 +102,7 @@ impl Connection {
         self.admit_file_create(capture.scope.request, |admission| {
             let ticket = Ticket(Arc::new(Mutex::new(State::Queued)), admission.clone());
             let queued = Queued(Some((capture, parent, name, admission, ticket.clone())));
-            (PaneIntent::CreateFile(queued), ticket)
+            (PaneIntent::new(queued, Queued::dispatch), ticket)
         })
     }
 
@@ -214,7 +214,9 @@ impl Connection {
         self.admit_file_create(capture.scope.request, |admission| {
             let (queued, ticket) = QueuedPreparation::new(parent_relative, admission);
             (
-                PaneIntent::PrepareFileRoot(PreparationQueued(capture, queued)),
+                PaneIntent::new(PreparationQueued(capture, queued), |queued, worker| {
+                    queued.dispatch(worker)
+                }),
                 ticket,
             )
         })

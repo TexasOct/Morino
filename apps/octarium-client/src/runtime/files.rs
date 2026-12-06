@@ -81,7 +81,7 @@ impl Connection {
                 !stop.load(Ordering::Acquire) && request.load(Ordering::Acquire) == expected
             },
             move |refresh| {
-                if panes.try_send(PaneIntent::Files(refresh)).is_ok() {
+                if panes.try_send(tree_command(refresh)).is_ok() {
                     notify.notify_one();
                 }
             },
@@ -127,11 +127,15 @@ impl Connection {
             return Err("Files observation changed".into());
         }
         self.panes
-            .try_send(PaneIntent::Files(intent))
+            .try_send(tree_command(intent))
             .map_err(|e| format!("Files command not admitted: {e}"))?;
         self.wake_worker();
         Ok(())
     }
+}
+
+pub(super) fn tree_command(intent: FilesIntent) -> PaneIntent {
+    PaneIntent::new(intent, |intent, worker| worker.submit_files_intent(intent))
 }
 
 impl Worker {

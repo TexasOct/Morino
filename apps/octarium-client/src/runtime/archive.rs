@@ -53,7 +53,9 @@ pub(super) struct HostAction {
 impl Connection {
     pub(crate) fn remove_project(&self, action: RemoveProject) -> Result<(), String> {
         self.panes
-            .try_send(PaneIntent::RemoveProject(action))
+            .try_send(PaneIntent::new(action, |action, worker| {
+                worker.remove_project(action)
+            }))
             .map_err(|_| "Unable to queue project removal".into())
     }
 
@@ -65,12 +67,15 @@ impl Connection {
     ) -> Result<HostReply, String> {
         let (reply, receiver) = std::sync::mpsc::sync_channel(1);
         self.panes
-            .try_send(PaneIntent::HostChange(HostAction {
-                service,
-                version,
-                change,
-                reply,
-            }))
+            .try_send(PaneIntent::new(
+                HostAction {
+                    service,
+                    version,
+                    change,
+                    reply,
+                },
+                |action, worker| worker.change_host(action),
+            ))
             .map_err(|_| "Unable to queue the host change".to_owned())?;
         self.wake_worker();
         Ok(receiver)
@@ -83,11 +88,14 @@ impl Connection {
     ) -> Result<LocalTlsReply, String> {
         let (reply, receiver) = std::sync::mpsc::sync_channel(1);
         self.panes
-            .try_send(PaneIntent::LocalTls(LocalTlsAction {
-                service,
-                enabled,
-                reply,
-            }))
+            .try_send(PaneIntent::new(
+                LocalTlsAction {
+                    service,
+                    enabled,
+                    reply,
+                },
+                |action, worker| worker.local_tls(action),
+            ))
             .map_err(|_| "Unable to queue secure listener settings".to_owned())?;
         self.wake_worker();
         Ok(receiver)
@@ -104,11 +112,14 @@ impl Connection {
         change: Option<(WorkspaceKey, RegistryVersion, bool)>,
     ) -> Result<(), String> {
         self.panes
-            .try_send(PaneIntent::WorkspaceArchive(Action {
-                request,
-                service,
-                change,
-            }))
+            .try_send(PaneIntent::new(
+                Action {
+                    request,
+                    service,
+                    change,
+                },
+                |action, worker| worker.workspace_archive(action),
+            ))
             .map_err(|_| "Unable to queue workspace archive operation".into())
     }
 }

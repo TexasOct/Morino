@@ -107,6 +107,10 @@ impl Queued {
     }
 }
 
+pub(super) fn mailbox_command(queued: Queued) -> PaneIntent {
+    PaneIntent::with_refusal(queued, Queued::dispatch, Queued::refuse)
+}
+
 impl Connection {
     pub(crate) fn create_workspace(
         &self,
@@ -118,7 +122,7 @@ impl Connection {
     ) -> Result<CreateWorkspaceResult, String> {
         let result = Arc::new(Mutex::new(None));
         self.panes
-            .try_send(PaneIntent::Registry(Queued::CreateWorkspace {
+            .try_send(mailbox_command(Queued::CreateWorkspace {
                 request,
                 service,
                 project,
@@ -142,7 +146,7 @@ impl Connection {
     ) -> Result<DraftSettingsResult, String> {
         let result = Arc::new(Mutex::new(None));
         self.panes
-            .try_send(PaneIntent::Registry(Queued::DraftSettings(
+            .try_send(mailbox_command(Queued::DraftSettings(
                 DraftSettings {
                     backend,
                     service,
@@ -174,7 +178,7 @@ impl Connection {
         {
             let _ = self
                 .panes
-                .try_send(PaneIntent::Registry(Queued::Refresh(refresh)));
+                .try_send(mailbox_command(Queued::Refresh(refresh)));
         }
     }
 }

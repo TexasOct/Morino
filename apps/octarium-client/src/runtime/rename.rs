@@ -116,7 +116,7 @@ impl Connection {
         }
         let (queued, ticket) = RegistryQueue::new(capture, name);
         self.panes
-            .try_send(PaneIntent::RenameRegistry(Queued(queued)))
+            .try_send(PaneIntent::new(Queued(queued), Queued::dispatch))
             .map_err(|_| "The rename command mailbox is busy or unavailable".to_owned())?;
         Ok(Ticket(ticket))
     }
@@ -249,11 +249,10 @@ impl Connection {
         }
         let ticket = SessionTicket::default();
         self.panes
-            .try_send(PaneIntent::RenameSession(SessionQueued(Some((
-                capture,
-                name,
-                ticket.clone(),
-            )))))
+            .try_send(PaneIntent::new(
+                SessionQueued(Some((capture, name, ticket.clone()))),
+                SessionQueued::dispatch,
+            ))
             .map_err(|_| "The rename command mailbox is busy or unavailable".to_owned())?;
         Ok(ticket)
     }

@@ -371,7 +371,9 @@ pub fn toolbar_icon_button(icon_name: &str, size: f32) -> ButtonElement {
 
 /// Touch-target button for compact/mobile surfaces (e.g. touch key bars).
 pub fn touch_button() -> ButtonElement {
-    button(ButtonTone::Ghost, ButtonSize::Touch).px(px(0.0))
+    button(ButtonTone::Ghost, ButtonSize::Touch)
+        .min_w(px(dimension::TOUCH_TARGET))
+        .px(px(0.0))
 }
 
 /// Compact inline disclosure toggle button with rotating or stateful chevron + label.

@@ -31,6 +31,7 @@ pub(super) fn install(state: &ViewState) {
                 state: computed(|| TerminalTabState::NotStarted),
                 agent_kind: None,
                 agent: computed(|| None),
+                program_status: None,
                 actions: TerminalActions {
                     can_launch: yes,
                     can_attach: yes,

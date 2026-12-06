@@ -25,11 +25,16 @@ pub type ShellConfiguration = (Vec<OsString>, Vec<(OsString, OsString)>);
 
 const WRAPPER_MARKER: &str = ".octarium-terminal-wrapper";
 const LIMIT: u64 = 4096;
-const KINDS: [(Kind, &str); 4] = [
+const KINDS: [(Kind, &str); 9] = [
     (Kind::Pi, "pi"),
     (Kind::ClaudeCode, "claude"),
     (Kind::Codex, "codex"),
     (Kind::OpenCode, "opencode"),
+    (Kind::Antigravity, "agy"),
+    (Kind::Kilo, "kilo"),
+    (Kind::Cursor, "cursor-agent"),
+    (Kind::Copilot, "copilot"),
+    (Kind::Droid, "droid"),
 ];
 
 #[derive(Serialize, Deserialize)]
@@ -38,6 +43,7 @@ struct Request {
     token: String,
     program: String,
     pid: u32,
+    restore_context: Option<crate::restore::Context>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -178,6 +184,58 @@ impl ShellIntegration {
         Ok((args, env))
     }
 
+    /// The same invocation entry point a command typed in a shell would use.
+    fn profile_command(&self, kind: Kind) -> OsString {
+        self.directory
+            .path()
+            .join("bin")
+            .join(adapter(kind).program().program)
+            .into()
+    }
+
+    /// Run one foreground command at startup and return to the shell when it exits.
+    pub fn configure_profile(
+        &self,
+        shell: &Path,
+        root: &Path,
+        kind: Kind,
+    ) -> Option<ShellConfiguration> {
+        let (mut args, env) = self.configure(shell).ok()?;
+        let program = self.profile_command(kind);
+        let script = "if CDPATH= cd -- \"$1\"; then command -- \"$2\"; fi; exec \"$0\" -i";
+        match shell.file_name()?.to_str()? {
+            "bash" => {
+                // Keep the same exported invocation wrappers as a plain shell.
+                let bootstrap = args.get_mut(3)?;
+                let prefix = bootstrap.to_str()?.strip_suffix("exec \"$0\" -l\n")?;
+                *bootstrap =
+                    format!("{prefix}exec \"$0\" -ilc \"$1\" \"$0\" \"$2\" \"$3\"\n").into();
+                args.extend([script.into(), root.as_os_str().into(), program]);
+            }
+            "zsh" | "sh" | "ksh" => {
+                args = vec![
+                    "-ilc".into(),
+                    script.into(),
+                    shell.as_os_str().into(),
+                    root.as_os_str().into(),
+                    program,
+                ];
+            }
+            "fish" => {
+                args = vec![
+                    "-ilc".into(),
+                    "if cd -- $argv[1]; command -- $argv[2]; end; exec $argv[3] -i".into(),
+                    "--".into(),
+                    root.as_os_str().into(),
+                    program,
+                    shell.as_os_str().into(),
+                ];
+            }
+            _ => return None,
+        }
+        Some((args, env))
+    }
+
     /// Accept at most one bounded foreground invocation per turn. The endpoint
     /// is fresh per invocation, so delayed hooks cannot mutate a replacement run.
     pub fn accept(&self, shell: u32, foreground: Option<i32>) -> Option<ObservedShellAgent> {
@@ -197,7 +255,10 @@ impl ShellIntegration {
             .ok()?;
         let socket = directory.path().join("events");
         let token = random_hex().ok()?;
-        let receiver = hooks::Receiver::bind(&socket, token.clone(), kind).ok()?;
+        let mut receiver = hooks::Receiver::bind(&socket, token.clone(), kind).ok()?;
+        if request.restore_context.is_some() {
+            receiver.enable_resume();
+        }
         let response = serde_json::to_vec(&Endpoint { socket, token }).ok()?;
         stream.write_all(&response).ok()?;
         Some(ObservedShellAgent {
@@ -205,6 +266,7 @@ impl ShellIntegration {
             pid: request.pid,
             started,
             receiver,
+            restore_context: request.restore_context,
             _directory: directory,
         })
     }
@@ -216,6 +278,7 @@ pub struct ObservedShellAgent {
     pid: u32,
     started: (u64, u64),
     receiver: hooks::Receiver,
+    restore_context: Option<crate::restore::Context>,
     _directory: TempDir,
 }
 impl ObservedShellAgent {
@@ -243,7 +306,13 @@ impl ObservedShellAgent {
         self.is_alive(shell) && foreground_process(self.pid, shell, group)
     }
     pub fn drain(&mut self) -> Vec<TerminalAgentObservation> {
-        self.receiver.drain()
+        let mut events = self.receiver.drain();
+        if let Some(context) = &self.restore_context {
+            context.wrap(&mut events);
+        } else {
+            events.retain(|event| !matches!(event, TerminalAgentObservation::ResumeLocator { .. }));
+        }
+        events
     }
 }
 
@@ -414,6 +483,9 @@ fn launch(
                 token: token.to_string_lossy().into_owned(),
                 program: behavior.program().program.into(),
                 pid: std::process::id(),
+                restore_context: std::env::current_dir()
+                    .ok()
+                    .and_then(|cwd| crate::restore::Context::capture(kind, &executable, &cwd).ok()),
             };
             stream
                 .write_all(&serde_json::to_vec(&request).map_err(|e| e.to_string())?)

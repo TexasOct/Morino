@@ -946,17 +946,30 @@ fn prepare_launch(
     if terminal.closing.load(Ordering::Acquire) {
         return Ok(None);
     }
-    // Keep native configuration alive until AFTER Child's kill/wait guard has
-    // finished, on normal exit, I/O failure and unwinding alike.
-    let prepared = if let Some(request) = agent.request {
+    let helper = std::env::current_exe()?;
+    let integration = octarium_terminal_agents::ShellIntegration::prepare(&helper).ok();
+    let mut shell = default_shell_command(None);
+    if let Some(request) = &agent.request
+        && !agent.resume_only
+        && request.restore.is_none()
+        && terminal.resume_record.is_none()
+        && let Some(configured) = integration.as_ref().and_then(|integration| {
+            integration.configure_profile(Path::new(&shell.0), &root, request.kind.into())
+        })
+    {
+        (shell.1, shell.2) = configured;
+        return shell_launch_spec(terminal, root, size, agent, integration, shell).map(Some);
+    }
+    // Exact restoration and the authenticated Pi pilot still own a specific
+    // invocation. Keep the adapter configuration until its child is reaped.
+    let prepared = if let Some(request) = &agent.request {
         let id = octarium_domain::workspace::WorkspaceTerminalId::parse(&request.terminal)
             .map_err(anyhow::Error::msg)?;
         let kind = request.kind.into();
         let reporter = agent.admission.admit(id, kind)?;
         *terminal.agent.lock_or_recover() = Some(reporter);
-        let helper = std::env::current_exe()?;
         let locator = if let Some(record) = &terminal.resume_record {
-            match request.restore {
+            match request.restore.clone() {
                 None if agent.resume_only => match record.consume()? {
                     Some(Some(locator)) => Some(locator),
                     _ => anyhow::bail!("the OSC 7577 resume record is unavailable"),
@@ -974,7 +987,7 @@ fn prepare_launch(
                 }
             }
         } else {
-            request.restore
+            request.restore.clone()
         };
         let prepared = match locator {
             Some(locator) => octarium_terminal_agents::PreparedAgent::restore_cancellable(
@@ -996,47 +1009,50 @@ fn prepare_launch(
     } else {
         None
     };
-    let integration = if prepared.is_none() {
-        std::env::current_exe()
-            .ok()
-            .and_then(|helper| octarium_terminal_agents::ShellIntegration::prepare(&helper).ok())
-    } else {
-        None
-    };
-    let foreground_observer = if prepared.is_none() {
-        let id = terminal
-            .identity
-            .as_deref()
-            .map(octarium_domain::workspace::WorkspaceTerminalId::parse)
-            .transpose()
-            .map_err(anyhow::Error::msg)?
-            .unwrap_or_default();
-        Some(foreground::Observer::new(agent.admission, id))
-    } else {
-        None
-    };
     if terminal.closing.load(Ordering::Acquire) {
         return Ok(None);
     }
-    let (program, args, extra_env) = if let Some(prepared) = &prepared {
-        (
-            prepared.executable().as_os_str().to_owned(),
-            prepared.arguments().to_vec(),
-            prepared.environment().to_vec(),
-        )
-    } else {
-        default_shell_command(integration.as_ref())
+    let Some(prepared) = prepared else {
+        let shell = default_shell_command(integration.as_ref());
+        return shell_launch_spec(terminal, root, size, agent, integration, shell).map(Some);
     };
     Ok(Some(LaunchSpec {
+        program: prepared.executable().as_os_str().to_owned(),
+        args: prepared.arguments().to_vec(),
+        extra_env: prepared.environment().to_vec(),
+        root,
+        size,
+        prepared: Some(prepared),
+        integration: None,
+        observer: None,
+    }))
+}
+
+fn shell_launch_spec(
+    terminal: &Terminal,
+    root: PathBuf,
+    size: WirePtySize,
+    agent: AgentLaunch,
+    integration: Option<octarium_terminal_agents::ShellIntegration>,
+    (program, args, extra_env): (OsString, Vec<OsString>, Vec<(OsString, OsString)>),
+) -> anyhow::Result<LaunchSpec> {
+    let id = terminal
+        .identity
+        .as_deref()
+        .map(octarium_domain::workspace::WorkspaceTerminalId::parse)
+        .transpose()
+        .map_err(anyhow::Error::msg)?
+        .unwrap_or_default();
+    Ok(LaunchSpec {
         program,
         args,
         extra_env,
         root,
         size,
-        prepared,
+        prepared: None,
         integration,
-        observer: foreground_observer,
-    }))
+        observer: Some(foreground::Observer::new(agent.admission, id)),
+    })
 }
 
 fn default_shell_command(
@@ -1245,6 +1261,19 @@ async fn drive(
         let current_foreground = None;
         #[cfg(unix)]
         {
+            if foreground_observer.is_some()
+                && current_foreground == i32::try_from(process).ok()
+                && child
+                    .foreground
+                    .is_some_and(|group| Some(group) != current_foreground)
+                && terminal
+                    .output
+                    .lock_or_recover()
+                    .programs
+                    .clear_foreground_agents()
+            {
+                terminal.output_changed();
+            }
             child.foreground = current_foreground;
         }
         if !terminal.closing.load(Ordering::Acquire)

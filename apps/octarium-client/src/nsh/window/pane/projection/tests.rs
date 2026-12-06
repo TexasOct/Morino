@@ -828,6 +828,7 @@ fn terminal_projection(state: &ViewState, request: u64) {
                 state: computed(|| TerminalTabState::Running),
                 agent_kind: None,
                 agent: computed(|| None),
+                program_status: None,
                 actions: TerminalActions {
                     can_launch: no,
                     can_attach: no,

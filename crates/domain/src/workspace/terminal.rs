@@ -28,6 +28,22 @@ impl TerminalAgentKind {
         Self::Droid,
     ];
 
+    /// Known product names sent in the OSC 7501 `app` field.
+    pub fn from_program_status_app(app: &str) -> Option<Self> {
+        Some(match app {
+            "pi" => Self::Pi,
+            "claude-code" => Self::ClaudeCode,
+            "codex" => Self::Codex,
+            "opencode" => Self::OpenCode,
+            "antigravity" => Self::Antigravity,
+            "copilot" => Self::Copilot,
+            "kilo" => Self::Kilo,
+            "cursor" => Self::Cursor,
+            "droid" => Self::Droid,
+            _ => return None,
+        })
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::ClaudeCode => "Claude Code",

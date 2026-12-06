@@ -33,6 +33,7 @@ fn TerminalDragFixture() -> impl IntoElement {
                 state: computed(|| TerminalTabState::NotStarted),
                 agent_kind: None,
                 agent: computed(|| None),
+                program_status: None,
                 actions: TerminalActions {
                     can_launch: computed(|| true),
                     can_attach: no,

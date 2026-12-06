@@ -64,6 +64,7 @@ fn MetadataFixture() -> impl IntoElement {
                         }),
                         agent_kind: None,
                         agent: computed(move || source.get()),
+                        program_status: None,
                         actions: TerminalActions {
                             can_launch: no,
                             can_attach: no,
@@ -290,26 +291,20 @@ fn terminal_tabs_render_only_the_title_and_keep_status_in_accessibility() {
 }
 
 #[test]
-fn profile_tabs_use_product_titles_before_observation_and_match_shell_agent_tabs() {
+fn profile_tabs_follow_observed_agents_and_restore_the_shell_title() {
     let mut app = MenuHarness::new(&Root::new::<MetadataFixture>(|| ()), 620.0, 400.0);
     let original = terminal_tab(&app, "Terminal").1;
     let sibling = terminal_tab(&app, "sibling shell");
     app.press("configure agent profile");
-    let profile = terminal_tab(&app, "Pi");
+    let profile = terminal_tab(&app, "Terminal");
     assert_eq!(
         profile.1, original,
         "profile intent must not replace the tab"
     );
-    assert_eq!(
-        app.image_count(original),
-        2,
-        "terminal glyph and product mark"
-    );
     let mut copy = I18n::new(octarium_domain::settings::locale::SupportedLocale::EnUs);
     assert_eq!(
         profile.0,
-        format!("Pi · {}", copy.tr(MessageId::TerminalRunning, &[])),
-        "intent alone must not invent an observed agent state"
+        format!("Terminal · {}", copy.tr(MessageId::TerminalRunning, &[]))
     );
 
     app.press("observe shell agent");
@@ -333,7 +328,7 @@ fn profile_tabs_use_product_titles_before_observation_and_match_shell_agent_tabs
     assert_eq!(terminal_tab(&app, "sibling shell"), sibling);
 
     app.press("clear shell agent");
-    assert_eq!(terminal_tab(&app, "Pi").1, original);
+    assert_eq!(terminal_tab(&app, "Terminal").1, original);
     for (action, status) in [
         ("terminal exited", MessageId::TerminalExited),
         (

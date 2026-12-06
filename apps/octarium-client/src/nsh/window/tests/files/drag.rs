@@ -129,6 +129,7 @@ fn terminal(state: &ViewState) {
                 state: computed(|| TerminalTabState::NotStarted),
                 agent_kind: None,
                 agent: computed(|| None),
+                program_status: None,
                 actions: TerminalActions {
                     can_launch: no,
                     can_attach: no,

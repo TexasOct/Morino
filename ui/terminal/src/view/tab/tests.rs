@@ -120,6 +120,56 @@ fn terminal_tab_label_keeps_intent_separate_from_observed_status() {
 }
 
 #[test]
+fn shell_osc_activity_projects_the_matching_agent_without_a_profile() {
+    use crate::pty::ProgramState;
+    let mut copy = I18n::new(SupportedLocale::EnUs);
+    let program = ProgramStatus {
+        state: ProgramState::Working,
+        app: Some("claude-code".into()),
+        progress: None,
+    };
+    let shell = label_with_program(
+        &mut copy,
+        TerminalTabState::Running,
+        None,
+        None,
+        Some(&program),
+    );
+    assert_eq!(shell.agent, Some(Kind::ClaudeCode));
+    assert!(shell.accessibility.contains("Working"));
+
+    let mut seen = snapshot(Kind::ClaudeCode);
+    seen.session_name = Some("Local session".into());
+    let observed = label_with_program(
+        &mut copy,
+        TerminalTabState::Running,
+        None,
+        Some(&seen),
+        Some(&program),
+    );
+    assert_eq!(observed.title, "Local session");
+    assert!(observed.accessibility.contains("Working"));
+
+    let different = snapshot(Kind::Pi);
+    let conflicting = label_with_program(
+        &mut copy,
+        TerminalTabState::Running,
+        None,
+        Some(&different),
+        Some(&program),
+    );
+    assert_eq!(conflicting.agent, Some(Kind::Pi));
+    let finished = label_with_program(
+        &mut copy,
+        TerminalTabState::Exited,
+        None,
+        None,
+        Some(&program),
+    );
+    assert_eq!(finished.agent, None);
+}
+
+#[test]
 fn a_terminal_without_a_binding_asks_with_the_generic_copy() {
     let prompt = terminal_close_prompt(None);
     let mut copy = I18n::new(SupportedLocale::EnUs);

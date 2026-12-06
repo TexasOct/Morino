@@ -414,6 +414,7 @@ fn terminal_fixture_content() -> impl IntoElement {
                 state: terminal_tab_state(leaf.clone(), None, terminal_copy.clone()),
                 agent_kind: None,
                 agent: octarium_ui_terminal::view::terminal_agent(leaf.clone(), None),
+                program_status: None,
             },
         );
     });

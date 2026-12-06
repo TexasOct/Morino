@@ -69,7 +69,7 @@ impl Kind {
             .agent_intent
             .as_ref()
             .and_then(|intent| intent.kind());
-        let agent = observe_terminal_tab_agent(binding.controller.clone());
+        let (agent, program_status) = observe_terminal_tab_agent(binding.controller.clone());
         let leaf = configure(TerminalLeaf::new(
             binding.controller,
             binding.scope,
@@ -88,6 +88,7 @@ impl Kind {
             state: terminal_tab_state(leaf.clone(), None, translations.clone()),
             agent_kind,
             agent,
+            program_status: Some(program_status),
         });
         set_interval(Duration::from_millis(16), move || {
             count(Counter::FocusTick);

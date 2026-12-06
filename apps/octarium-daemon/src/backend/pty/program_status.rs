@@ -44,6 +44,18 @@ impl ProgramStatus {
         self.records.clear();
     }
 
+    pub(super) fn clear_foreground_agents(&mut self) -> bool {
+        let previous = self.records.len();
+        self.records.retain(|record| {
+            record
+                .app
+                .as_deref()
+                .and_then(octarium_domain::workspace::TerminalAgentKind::from_program_status_app)
+                .is_none()
+        });
+        self.records.len() != previous
+    }
+
     pub(super) fn foreground_ended(&mut self) {
         self.records
             .retain(|record| matches!(record.state, State::Done | State::Error));

@@ -187,6 +187,56 @@ fn osc_7501_status_survives_a_second_attachment_without_replay() {
 }
 
 #[test]
+fn fresh_profile_runs_once_and_returns_to_the_same_terminal() {
+    let fixture = Fixture::with_pi(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.8.0; exit; fi\nprintf '__%s__' PROFILE_RAN\n",
+    );
+    let opener = fixture.workspace.pty_opener();
+    let terminal = opener
+        .open_agent(
+            PtySize {
+                rows: 24,
+                columns: 80,
+                pixel_width: 640,
+                pixel_height: 480,
+            },
+            &WorkspaceTerminalId::new(),
+            octarium_api::terminal_agents::TerminalAgentKind::Pi,
+            None,
+        )
+        .unwrap();
+    pull_until(&terminal, b"__PROFILE_RAN__");
+    terminal
+        .write(b"printf '__%s__' SHELL_STILL_AVAILABLE\n")
+        .unwrap();
+    pull_until(&terminal, b"__SHELL_STILL_AVAILABLE__");
+    terminal.close().unwrap();
+}
+
+#[test]
+fn ordinary_terminal_clears_an_agent_report_when_its_foreground_job_returns() {
+    let fixture = Fixture::new();
+    let terminal = fixture.terminal();
+    terminal
+        .write(b"/bin/sh -c 'printf \"\\033]7501;state=done:app=pi\\007\"; read line'; printf '__%s__' SHELL_RETURNED\n")
+        .unwrap();
+    wait(|| {
+        let Some(output) = terminal.try_pull().unwrap() else {
+            return false;
+        };
+        terminal.parsed(output.next).unwrap();
+        output.program_status.is_some_and(|report| {
+            report.app.as_deref() == Some("pi")
+                && report.state == octarium_wire::pty::WireProgramState::Done
+        })
+    });
+    terminal.write(b"return\n").unwrap();
+    pull_until(&terminal, b"__SHELL_RETURNED__");
+    wait(|| terminal.read(0).unwrap().program_status.is_none());
+    terminal.close().unwrap();
+}
+
+#[test]
 fn secure_listener_carries_binary_pty_io_without_owning_the_process() {
     let fixture = Fixture::new();
     let unix = fixture._daemon.0.as_ref().unwrap().control();
@@ -372,15 +422,27 @@ for line in sys.stdin:
     });
     pull_until(&remote, b"__READY__");
     let retained = remote.read(0).unwrap();
-    let mut locator = None;
-    wait(|| {
-        locator = remote
-            .read(0)
-            .unwrap()
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let locator = loop {
+        let value = remote.read(0).unwrap();
+        if let Some(locator) = value
             .agent
-            .and_then(|agent| agent.resume_locator);
-        locator.is_some()
-    });
+            .as_ref()
+            .and_then(|agent| agent.resume_locator.clone())
+        {
+            break Some(locator);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Pi observer did not publish a locator. Agent: {:?}, PTY: {}",
+            value
+                .agent
+                .as_ref()
+                .map(|agent| (&agent.kind, &agent.lifecycle, &agent.coverage)),
+            String::from_utf8_lossy(&value.bytes)
+        );
+        thread::sleep(Duration::from_millis(20));
+    };
     let resume_store = _directory.path().join("data/daemon-pty-resume-v1");
     let saved = TerminalAgentRestore::new(kind).with_locator(if osc_resume {
         wait(|| std::fs::read_dir(&resume_store).is_ok_and(|mut files| files.next().is_some()));

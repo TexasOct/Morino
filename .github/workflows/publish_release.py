@@ -104,10 +104,6 @@ def metadata(root, key, tag, image, provenance, version, channel, sequence, *, a
     }
     if channel == "nightly":
         extension["build"] = sequence
-    if provenance.get("retained_service_payload"):
-        # Only such a package can replace an installed app without touching
-        # the running services.
-        extension["retains_services"] = True
     manifest = {
         "id": provenance["bundle_id"], "version": version, "octarium": extension,
         "platforms": {"macos-aarch64": platform(image)},

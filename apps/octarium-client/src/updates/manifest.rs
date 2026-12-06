@@ -67,10 +67,6 @@ struct Extension {
     manual_url: Option<String>,
     #[serde(default)]
     withdrawn: bool,
-    /// Packaging retained the installed service executables, so a client-only
-    /// swap can prove daemon continuity.
-    #[serde(default)]
-    retains_services: bool,
 }
 
 pub(super) struct Verified {
@@ -282,7 +278,6 @@ impl Policy {
                 expires_at,
                 action,
                 artifact,
-                retains_services: meta.retains_services,
             });
         }
         Ok(verified)

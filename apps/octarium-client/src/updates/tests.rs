@@ -119,25 +119,6 @@ fn github_updates_prefer_the_signed_zip_and_keep_legacy_dmg_support() {
 }
 
 #[test]
-fn manifest_reports_whether_packaging_retained_installed_services() {
-    for (retained, expected) in [(Some(true), true), (None, false)] {
-        let (policy, feed) = signed(false, |manifest| {
-            if let Some(retained) = retained {
-                manifest["octarium"]["retains_services"] = json!(retained);
-            }
-        });
-        let verified = policy.verify(&feed.raw, &feed.signature, now()).unwrap();
-        assert_eq!(
-            verified
-                .candidate
-                .expect("a newer release")
-                .retains_services,
-            expected
-        );
-    }
-}
-
-#[test]
 fn same_version_nightly_requires_a_higher_build_and_the_nightly_channel() {
     for (version, build, channel, offered) in [
         ("0.1.0", 9, "macos-direct/nightly", true),

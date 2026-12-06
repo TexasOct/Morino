@@ -158,32 +158,6 @@ class NightlyPredecessorTests(unittest.TestCase):
                     nightly.predecessor(root)
                 download.assert_called_once_with(nightly.POINTER, "channel.json", root)
 
-    def test_selection_follows_the_channel_signing_mode(self):
-        internal = {"octarium": {"manual_url":
-            f"https://github.com/{nightly.REPO}/releases/tag/nightly-example"}}
-        for mode, internal_build, expected in (
-            ("1", True, "nightly-example"),
-            ("true", True, "nightly-example"),
-            (None, False, "nightly-example"),
-            ("1", False, ""),
-            (None, True, ""),
-        ):
-            with (
-                patch.dict(
-                    os.environ,
-                    {} if mode is None else {"OCTARIUM_NIGHTLY_MANUAL_INSTALL": mode},
-                    clear=False,
-                ),
-                patch.object(nightly, "newest_package", return_value="nightly-example"),
-                patch.object(nightly, "predecessor", return_value=internal),
-                patch.object(nightly, "is_internal_build", return_value=internal_build),
-                patch("builtins.print") as out,
-            ):
-                os.environ.pop("OCTARIUM_NIGHTLY_MANUAL_INSTALL", None) if mode is None else None
-                nightly.select()
-                printed = out.call_args.args[0] if out.called else ""
-                self.assertEqual(printed, expected, (mode, internal_build))
-
     def test_signed_release_must_belong_to_configured_repository(self):
         manifest = {"octarium": {"manual_url":
             "https://github.com/TexasOct/Octarium/releases/tag/nightly-example"}}
@@ -193,34 +167,6 @@ class NightlyPredecessorTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(SystemExit, "Invalid predecessor"):
             nightly.previous_tag(manifest)
-
-
-class ManifestTests(unittest.TestCase):
-    def test_retained_services_are_advertised_in_the_signed_manifest(self):
-        with tempfile.TemporaryDirectory() as work:
-            root = Path(work)
-            image = root / "Octarium.dmg"
-            image.write_bytes(b"image")
-            provenance = {"bundle_id": "dev.octarium.ui",
-                          "retained_service_payload": {"octarium-daemon": {}}}
-            with patch.object(publish_release, "draft_asset_id", return_value=7), \
-                    patch.object(publish_release, "openssl", return_value="openssl"), \
-                    patch.object(publish_release, "run", return_value=b""), \
-                    patch.object(publish_release, "verify_manifest"):
-                publish_release.metadata(
-                    root, root / "key", "tag", image, provenance, "0.1.0", "nightly", 3
-                )
-            manifest = json.loads((root / "latest.json").read_text())
-            self.assertIs(manifest["octarium"]["retains_services"], True)
-            provenance.pop("retained_service_payload")
-            with patch.object(publish_release, "draft_asset_id", return_value=7), \
-                    patch.object(publish_release, "openssl", return_value="openssl"), \
-                    patch.object(publish_release, "run", return_value=b""), \
-                    patch.object(publish_release, "verify_manifest"):
-                publish_release.metadata(
-                    root, root / "key", "tag", image, provenance, "0.1.0", "nightly", 3
-                )
-            self.assertNotIn("retains_services", json.loads((root / "latest.json").read_text())["octarium"])
 
 
 if __name__ == "__main__":

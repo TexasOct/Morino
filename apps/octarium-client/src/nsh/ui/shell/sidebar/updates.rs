@@ -52,9 +52,9 @@ pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl
             target_arch = "aarch64",
             not(feature = "ota-preview")
         ))]
-        let install = install.clone().filter(|_| {
-            matches!(phase, Status::Ready(_)) && service.can_install_candidate(&candidate)
-        });
+        let install = install
+            .clone()
+            .filter(|_| matches!(phase, Status::Ready(_)) && service.can_install());
         let primary = match phase {
             Status::Downloading(_) => {
                 Some((T::SettingsUpdatesCancelDownload, "x", ButtonTone::Secondary))

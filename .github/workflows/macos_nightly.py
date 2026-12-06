@@ -144,10 +144,6 @@ def is_internal_build(manifest):
     return re.fullmatch(r"Octarium-[A-Za-z0-9.+-]+-macos-arm64-appkit-(unsigned|self-signed)\.dmg", name) is not None
 
 
-def manual():
-    return os.environ.get("OCTARIUM_NIGHTLY_MANUAL_INSTALL") in ("1", "true")
-
-
 def select():
     if not newest_package() and not any(
         release["tag_name"] == POINTER and not release["draft"]
@@ -156,14 +152,12 @@ def select():
         return
     with tempfile.TemporaryDirectory() as work:
         manifest = predecessor(Path(work))
-        if is_internal_build(manifest) == manual():
+        if not is_internal_build(manifest):
             print(previous_tag(manifest))
 
 
 def build():
-    command = [sys.executable, "packaging/distribute.py", "--client-host", "appkit"]
-    if not manual():
-        command.insert(2, "--formal-release")
+    command = [sys.executable, "packaging/distribute.py", "--formal-release", "--client-host", "appkit"]
     tag = os.environ["OCTARIUM_OTA_PREDECESSOR"]
     if not tag:
         subprocess.run(command, check=True)
@@ -174,9 +168,8 @@ def build():
         require(previous_tag(manifest) == tag, "The predecessor changed before packaging")
         require(manifest["id"] == os.environ["OCTARIUM_BUNDLE_ID"], "Predecessor bundle identifier changed")
         artifact, name = predecessor_artifact(manifest)
-        mode = "self-signed" if manual() else "signed"
-        require(re.fullmatch(rf"Octarium-[A-Za-z0-9.+-]+-macos-arm64-appkit-{mode}\.dmg", name),
-                "The predecessor must match this channel's signing mode")
+        require(re.fullmatch(r"Octarium-[A-Za-z0-9.+-]+-macos-arm64-appkit-signed\.dmg", name),
+                "The predecessor must be a formal AppKit build")
         image = download(tag, name, root)
         require(image.stat().st_size == artifact["size"] and sha(image) == artifact["sha256"],
                 "Predecessor DMG hash differs from the signed manifest")

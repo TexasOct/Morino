@@ -51,17 +51,6 @@ impl Publisher {
         })
     }
 
-    /// Internal builds have no Apple anchor to assess, so the candidate must
-    /// carry the installed services unchanged.
-    #[cfg(all(
-        target_os = "macos",
-        target_arch = "aarch64",
-        not(feature = "ota-preview")
-    ))]
-    pub(super) fn requires_retained_services(&self) -> bool {
-        self.continuity.is_some()
-    }
-
     /// Self-signed Nightlies may replace only a copy signed by the certificate
     /// the running app already uses. There is no Apple anchor to assess, so the
     /// comparison against `installed` is the whole identity check.
@@ -99,7 +88,7 @@ impl Publisher {
         self.with_verified_app(image, expected, cancel, |source| {
             super::stage::StagedBundle::copy(installed, source, cancel, |copied| {
                 self.verify_app(copied, expected, cancel)?;
-                super::swap::check_service_pair(installed, copied).map_err(|_| ())
+                super::swap::check_service_layout(installed, copied).map_err(|_| ())
             })
         })
     }

@@ -21,12 +21,7 @@ generated directory before a new build. macOS uses the executable reported by th
 current Cargo invocation, including when Cargo target-directory settings differ;
 it never substitutes an old `target/release` executable. Linux is unchanged.
 
-For a client-only OTA candidate, add `--client-only-from /path/to/Octarium.app`.
-The predecessor is checked with Developer ID for a formal release and with
-`OCTARIUM_SELF_SIGNED_FINGERPRINT` for an internal Nightly; both record
-`retained_service_payload`, which the signed manifest republishes as
-`octarium.retains_services` so the client only offers an in-place install for a
-package that keeps the installed services byte for byte.
+For a client-only OTA candidate, add `--client-only-from /path/to/Octarium.app`
 to `--formal-release`. Use the app from the actual previously shipped DMG.
 The packager verifies the predecessor and both Developer ID service executables,
 then copies the executables without re-signing them. It compares their hashes

@@ -33,7 +33,7 @@
 | iOS App Store / TestFlight | App 内提示和「前往 App Store / TestFlight」，不下载、不替换、不重启。真机发行后才打开；两个渠道分别发布。 |
 | Android / Linux / Windows | 暂不启用。未来 Android 商店包先走商店；Linux 包管理版走包管理器；Windows 或其他直发版按实际发行格式单独接安装器。 |
 
-内部自签 Nightly 的发布者策略与正式渠道不同：没有 Apple 锚点可评估，客户端要求候选 App 的签名证书指纹与已安装 App 完全一致（`=certificate leaf = H"<SHA-1>"` 固定在内置配置里），并且签名清单必须声明 `octarium.retains_services`，表示包内 `octarium-daemon` 与 `octarium-supervisor` 是从上一版原样继承的。打包侧由 `--client-only-from` 完成继承，客户端在暂存时再核对两个配套程序的字节与权限位。切换到这条链需要手动安装一次；此后同一条签名链上的版本才能互相替换，跨过链尾的旧安装仍走手动安装。
+内部自签 Nightly 的发布者策略与正式渠道不同：没有 Apple 锚点可评估，客户端要求候选 App 的签名证书指纹与已安装 App 完全一致（`=certificate leaf = H"<SHA-1>"` 固定在内置配置里）。因此只有同一条签名证书链上的版本才能互相替换，首次进入该渠道仍需手动安装一次。
 
 正式发布用 DMG 首次安装。应用内更新优先使用同一 Release 的 `macos-aarch64-zip` 签名清单条目。ZIP 内的 App 已附加公证票据，解包后和换包前均执行发布者与 Gatekeeper 校验。`macos-aarch64` 继续指向 DMG，兼容旧客户端。
 
@@ -56,7 +56,7 @@ GitHub Release 正文在创建草稿时自动生成 `Changelog`。Stable 以上�
 AppKit 和 GPUI 在打开展示状态存储前获取同一个桌面启动锁。预览在独立客户端数据目录使用同样的锁协议。关闭事件循环后冻结展示状态写入，等待已接收的状态和偏好落盘。布局仍在恢复、保存失败或退出异常时无法完成交接。预览使用显式 `--socket`，保存成功后通过 `exec` 进入预览 helper。helper 对临时包换包，启动候选可执行文件检查原 daemon 的 IPC 握手和服务身份。检查通过后重新启动客户端，检查失败则恢复并启动旧客户端。如果预览 helper 在候选包验收前中断，下次启动会在打开客户端状态前恢复旧包。正式签名 helper、侧栏按钮、重启后的窗口验收和正式包的自动恢复待接入。
 
 1. **先暂存再申请退出。** 将整套 `.app` 放在目标同卷暂存位置，验证签名清单、制品摘要、Bundle ID、Team ID、原生签名、公证及架构，并复验同卷副本。下载或验签失败不触碰旧包；替换前可取消。旧版未集成 updater 的用户需先安装带 updater 的版本。
-2. **整包替换不等于 daemon 升级。** 当前 supervisor 可按 bundle 内的原路径再次拉起 worker，客户端也会从该路径使用两个配套程序。因此 client OTA 要求 `octarium-daemon` 和 `octarium-supervisor` 的相对路径、完整字节和权限位与已安装版本一致，缺失、不一致或无法证明时不换包。正式 client-only 发版使用[打包流程的 `--client-only-from`](../../packaging/macos-release.md)，直接继承已发布、已签名的两个文件并核对最终 DMG；发布前还要验证二者不依赖随客户端更换的 bundle 内容。daemon 的交付与迁移另行设计，不在此流程中补做。
+2. **整包替换会同时更新磁盘上的辅助程序。** 换包以整个 `Octarium.app` 为单位，`octarium-daemon` 与 `octarium-supervisor` 随新包一起落盘；正在运行的 daemon 进程不会被停止、重启或接管，客户端重启后仍连到原进程，下一次启动才使用新二进制。客户端在暂存和换包前仍校验这两个程序与新 App 的发布者签名、相对路径、普通文件类型、可执行位和权限位，但不要求与已安装版本逐字节相同。正式 client-only 发版可用[打包流程的 `--client-only-from`](../../packaging/macos-release.md) 继承已签名包装，但安装不再依赖它。daemon 自身的原地升级、排水和迁移仍另行设计。
 3. **退出和重启仅作用于客户端。** 用户点「安装并重启」才授权。安装专用退出路径保存 UI 状态并停止客户端写入，不调用普通的停止服务退出动作。运行中的托管 daemon、attach-only 和远端进程均不停止、不重启或接管；原有 daemon 工作不需要为客户端换包排空。普通退出、强杀和关闭窗口都不提交安装。
 4. **可恢复的整体替换。** 独立于被替换 bundle 的已签名 macOS helper 等客户端明确完成退出后，按持久化事务原子换包并启动客户端，不拼接 shell 命令、不自动提权。保留旧包直至 AppKit / GPUI 实际启动成功，并验证客户端与原有 daemon 的 IPC 兼容性。验收握手不触发服务启动或版本变更；旧包可恢复也不代表新客户端状态可回读，确认前不提交不可逆的客户端数据迁移。未通过验收不开放正式入口。
 

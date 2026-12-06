@@ -1,10 +1,11 @@
 //! macOS bundle exchange and recovery exercised against disposable bundles.
 //!
 //! The caller must fence desktop startup. The exchange does not control any
-//! service process, and the service executables must remain unchanged.
+//! service process; it only requires that both bundles keep the same service
+//! layout, so a replaced bundle may carry newer service executables.
 use std::{
     fs::{File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Write},
     os::{
         fd::AsRawFd,
         unix::fs::{MetadataExt, OpenOptionsExt},
@@ -173,11 +174,12 @@ impl<'a> Swap<'a> {
         }
     }
 
-    // A managed supervisor can start its daemon from this path after we
-    // replace the bundle. Client OTA may not indirectly change that binary.
+    // The replaceable bundle carries newer service executables, which a
+    // managed supervisor may start after the exchange. Only their layout and
+    // permission bits stay fixed.
     fn check_service_payload(&self) -> io::Result<()> {
         self.validate_directories()?;
-        check_service_pair(
+        check_service_layout(
             &self.directory.join(BUNDLE),
             &self.directory.join(WORKSPACE).join(BUNDLE),
         )
@@ -226,12 +228,14 @@ impl<'a> Swap<'a> {
     }
 }
 
-pub(super) fn check_service_pair(left: &Path, right: &Path) -> io::Result<()> {
+pub(super) fn check_service_layout(left: &Path, right: &Path) -> io::Result<()> {
     let left = service_directory(left)?;
     let right = service_directory(right)?;
     for name in ["octarium-daemon", "octarium-supervisor"] {
-        if !same_service_executable(&left.join(name), &right.join(name))? {
-            return Err(io::Error::other(format!("client OTA cannot change {name}")));
+        if !same_service_layout(&left.join(name), &right.join(name))? {
+            return Err(io::Error::other(format!(
+                "client OTA cannot change the {name} layout"
+            )));
         }
     }
     Ok(())
@@ -246,37 +250,19 @@ fn service_directory(bundle: &Path) -> io::Result<PathBuf> {
     Ok(bin)
 }
 
-fn same_service_executable(left: &Path, right: &Path) -> io::Result<bool> {
+fn same_service_layout(left: &Path, right: &Path) -> io::Result<bool> {
     let open = |path: &Path| {
         OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
             .open(path)
     };
-    let (mut left, mut right) = (open(left)?, open(right)?);
+    let (left, right) = (open(left)?, open(right)?);
     let (a, b) = (left.metadata()?, right.metadata()?);
-    if !a.is_file()
-        || !b.is_file()
-        || a.mode() & 0o111 == 0
-        || a.mode() & 0o7777 != b.mode() & 0o7777
-        || a.len() != b.len()
-    {
-        return Ok(false);
-    }
-    let mut a_buf = [0; 8192];
-    let mut b_buf = [0; 8192];
-    let mut remaining = a.len();
-    while remaining != 0 {
-        let chunk = remaining.min(a_buf.len() as u64) as usize;
-        left.read_exact(&mut a_buf[..chunk])?;
-        right.read_exact(&mut b_buf[..chunk])?;
-        if a_buf[..chunk] != b_buf[..chunk] {
-            return Ok(false);
-        }
-        remaining -= chunk as u64;
-    }
-    let mut extra = [0];
-    Ok(left.read(&mut extra)? == 0 && right.read(&mut extra)? == 0)
+    Ok(a.is_file()
+        && b.is_file()
+        && a.mode() & 0o111 != 0
+        && a.mode() & 0o7777 == b.mode() & 0o7777)
 }
 
 #[cfg(test)]
@@ -506,17 +492,18 @@ mod tests {
     }
 
     #[test]
-    fn refuses_service_binary_changes_before_and_after_recording_the_exchange() {
+    fn accepts_newer_service_binaries_but_refuses_layout_changes() {
         let root = fixture();
         let path = root.path().canonicalize().unwrap();
         let desktop = StoppedDesktop::reserve(&path).unwrap();
         let swap = Swap::open(&path, &desktop).unwrap();
         let staged = path.join(WORKSPACE).join(BUNDLE).join("Contents/MacOS");
         let daemon = staged.join("octarium-daemon");
-        fs::write(&daemon, b"modified daemon").unwrap(); // Same length, different bytes.
+        fs::set_permissions(&daemon, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(begin_fixture(&swap).is_err());
         assert!(!path.join(WORKSPACE).join(JOURNAL).exists());
-        fs::write(&daemon, b"original daemon").unwrap();
+        fs::set_permissions(&daemon, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(&daemon, b"newer daemon").unwrap();
         begin_fixture(&swap).unwrap();
         fs::remove_file(staged.join("octarium-supervisor")).unwrap();
         std::os::unix::fs::symlink(

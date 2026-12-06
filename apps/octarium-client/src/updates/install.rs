@@ -64,12 +64,8 @@ fn install_publisher(installed: &Path) -> Option<super::publisher::Publisher> {
 }
 
 impl Updates {
-    /// Internal builds may only swap in a release whose packaging kept the
-    /// installed service executables byte for byte.
-    pub(crate) fn can_install_candidate(&self, candidate: &super::Candidate) -> bool {
-        self.install_binding().is_some_and(|publisher| {
-            !publisher.requires_retained_services() || candidate.retains_services
-        })
+    pub(crate) fn can_install(&self) -> bool {
+        self.install_binding().is_some()
     }
 
     fn install_binding(&self) -> Option<super::publisher::Publisher> {
@@ -111,11 +107,6 @@ impl Updates {
                 Status::Ready(c) if c.id == id && c.expires_at > (config.now)() => c.clone(),
                 _ => return Err(io::Error::other("update is no longer ready")),
             };
-            if publisher.requires_retained_services() && !candidate.retains_services {
-                return Err(io::Error::other(
-                    "release does not retain installed services",
-                ));
-            }
             let prepared = admission
                 .prepared
                 .take()

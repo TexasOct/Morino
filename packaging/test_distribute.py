@@ -496,52 +496,6 @@ class FormalReleaseTests(unittest.TestCase):
                 ))
             self.assertEqual((app_bin / "octarium").read_bytes(), binary.read_bytes())
 
-    def test_self_signed_client_only_release_retains_predecessor_services(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            stage, binary = self.fixture(root)
-            predecessor = self.predecessor(root)
-            bin_dir = predecessor / "Contents/MacOS"
-            calls = []
-            fingerprint = "A" * 40
-            with (
-                patch.dict(
-                    distribute.os.environ,
-                    {
-                        "OCTARIUM_SELF_SIGNED_FINGERPRINT": fingerprint,
-                        "OCTARIUM_BUNDLE_ID": "dev.octarium.ui",
-                        "OCTARIUM_SELF_SIGNED_KEYCHAIN": str(root / "signing.keychain-db"),
-                    },
-                ),
-                patch.object(distribute, "run", side_effect=self.fake_tools(calls)),
-            ):
-                distribute.macos(
-                    stage, binary, binary, binary, None, client_only_from=predecessor
-                )
-                app_bin = stage / "Octarium.app/Contents/MacOS"
-                for name in distribute.BINARIES[1:]:
-                    self.assertEqual((app_bin / name).read_bytes(), (bin_dir / name).read_bytes())
-                self.assertTrue(any(
-                    args[0] == "codesign" and f'=certificate leaf = H"{fingerprint}"' in args
-                    for args in calls
-                ))
-                self.assertEqual(
-                    distribute.service_payload(stage / "Octarium.app")[
-                        "octarium-daemon"
-                    ]["sha256"],
-                    distribute.sha(bin_dir / "octarium-daemon"),
-                )
-                with (
-                    patch.dict(
-                        distribute.os.environ,
-                        {"OCTARIUM_SELF_SIGNED_FINGERPRINT": "", "OCTARIUM_SELF_SIGNED_KEYCHAIN": ""},
-                    ),
-                    self.assertRaisesRegex(RuntimeError, "self-signed fingerprint"),
-                ):
-                    distribute.macos(
-                        stage, binary, binary, binary, None, client_only_from=predecessor
-                    )
-
     def test_client_only_release_rejects_service_mode_change_in_final_dmg(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

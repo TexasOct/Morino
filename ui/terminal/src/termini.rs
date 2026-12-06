@@ -1,5 +1,5 @@
 //! Bounded, non-authoritative VT replay for the opt-in Termini surface.
-use std::sync::Mutex;
+use std::{collections::VecDeque, sync::Mutex};
 
 use octarium_sync::PoisonExt;
 
@@ -12,14 +12,18 @@ pub(crate) struct Stream(Mutex<Journal>);
 #[derive(Default)]
 struct Journal {
     epoch: u64,
-    bytes: Vec<u8>,
+    origin: usize,
+    bytes: VecDeque<u8>,
     // One bit per possible byte boundary keeps local markers bounded, even
-    // when a key is pressed once per byte. Duplicate markers coalesce.
-    clears: Vec<u64>,
+    // when a key is pressed once per byte. The front word covers origin / 64.
+    clears: VecDeque<u64>,
+    has_clear: bool,
 }
 
 pub(crate) struct Read {
     pub(crate) epoch: u64,
+    pub(crate) offset: usize,
+    pub(crate) missed: bool,
     pub(crate) bytes: Vec<u8>,
     pub(crate) clear_after: bool,
     pub(crate) has_clear: bool,
@@ -29,8 +33,10 @@ impl Stream {
     pub(crate) fn reset(&self, prelude: &[u8]) {
         let mut journal = self.0.lock_or_recover();
         journal.epoch += 1;
+        journal.origin = 0;
         journal.bytes.clear();
         journal.clears.clear();
+        journal.has_clear = false;
         journal.append(prelude);
     }
 
@@ -40,29 +46,29 @@ impl Stream {
 
     pub(crate) fn mark_clear(&self) {
         let mut journal = self.0.lock_or_recover();
-        let offset = journal.bytes.len();
-        let word = offset / 64;
+        let offset = journal.origin + journal.bytes.len();
+        let word = offset / 64 - journal.origin / 64;
         if journal.clears.len() <= word {
             journal.clears.resize(word + 1, 0);
         }
         journal.clears[word] |= 1 << (offset % 64);
+        journal.has_clear = true;
     }
 
     pub(crate) fn read(&self, epoch: u64, offset: usize, consumed_clear: bool) -> Read {
         let journal = self.0.lock_or_recover();
         let same_epoch = epoch == journal.epoch;
-        let start = if same_epoch {
-            offset.min(journal.bytes.len())
-        } else {
-            0
-        };
-        let limit = (start + TURN).min(journal.bytes.len());
-        let first = start + usize::from(same_epoch && consumed_clear);
+        let offset = if same_epoch { offset } else { 0 };
+        let missed = offset < journal.origin;
+        let end = journal.origin + journal.bytes.len();
+        let start = offset.clamp(journal.origin, end);
+        let limit = (start + TURN).min(end);
+        let first = start + usize::from(same_epoch && !missed && consumed_clear);
         let marker = if first > limit || journal.clears.is_empty() {
             None
         } else {
             (first / 64..=limit / 64).find_map(|index| {
-                let word = *journal.clears.get(index)?;
+                let word = *journal.clears.get(index - journal.origin / 64)?;
                 let word = if index == first / 64 {
                     word & (u64::MAX << (first % 64))
                 } else {
@@ -72,28 +78,36 @@ impl Stream {
                 (word != 0 && offset <= limit).then_some(offset)
             })
         };
+        let offset = marker.unwrap_or(limit);
         Read {
             epoch: journal.epoch,
-            bytes: journal.bytes[start..marker.unwrap_or(limit)].to_vec(),
+            offset,
+            missed,
+            bytes: journal
+                .bytes
+                .range(start - journal.origin..offset - journal.origin)
+                .copied()
+                .collect(),
             clear_after: marker.is_some(),
-            has_clear: !journal.clears.is_empty(),
+            has_clear: journal.has_clear,
         }
     }
 }
 
 impl Journal {
     fn append(&mut self, bytes: &[u8]) {
-        if bytes.len() > LIMIT - self.bytes.len() {
-            // A long-lived session outgrew the replay window: keep the stream
-            // live by starting a new epoch at the newest bytes. Readers reset
-            // their emulator and lose only the older scrollback, never the
-            // current screen.
-            self.bytes.clear();
-            self.clears.clear();
-            self.epoch += 1;
+        // Evict the oldest bytes without breaking continuity for readers
+        // that already processed them. Only a lagging reader must reset.
+        let dropped = (self.bytes.len() + bytes.len()).saturating_sub(LIMIT);
+        if dropped != 0 {
+            let old_origin = self.origin;
+            self.origin += dropped;
+            self.bytes.drain(..dropped.min(self.bytes.len()));
+            let expired_words = self.origin / 64 - old_origin / 64;
+            self.clears.drain(..expired_words.min(self.clears.len()));
         }
-        let keep = bytes.len().min(LIMIT);
-        self.bytes.extend_from_slice(&bytes[bytes.len() - keep..]);
+        self.bytes
+            .extend(&bytes[bytes.len().saturating_sub(LIMIT)..]);
     }
 }
 
@@ -110,7 +124,7 @@ mod tests {
         assert_eq!(read.bytes, b"modesone");
         let epoch = read.epoch;
         stream.append(b"two");
-        let read = stream.read(epoch, read.bytes.len(), false);
+        let read = stream.read(epoch, read.offset, false);
         assert_eq!(read.bytes, b"two");
         stream.reset(b"reset");
         let read = stream.read(epoch, 99, false);
@@ -127,29 +141,41 @@ mod tests {
         stream.mark_clear();
         stream.append(b"after");
 
-        let live = stream.read(first.epoch, first.bytes.len(), false);
+        let live = stream.read(first.epoch, first.offset, false);
         assert!(live.bytes.is_empty() && live.clear_after);
         let replay = stream.read(0, 0, false);
         assert_eq!(replay.bytes, b"before");
         assert!(replay.clear_after && replay.has_clear);
-        let tail = stream.read(replay.epoch, replay.bytes.len(), true);
+        let tail = stream.read(replay.epoch, replay.offset, true);
         assert_eq!(tail.bytes, b"after");
         assert!(!tail.clear_after);
 
         stream.reset(b"next epoch");
-        let reset = stream.read(replay.epoch, replay.bytes.len(), true);
+        let reset = stream.read(replay.epoch, replay.offset, true);
         assert_eq!(reset.bytes, b"next epoch");
         assert!(!reset.has_clear);
     }
 
     #[test]
-    fn overflow_falls_back_without_feeding_an_invalid_suffix() {
+    fn rollover_resets_only_readers_behind_the_retained_window() {
         let stream = Stream::default();
-        stream.append(&vec![0; LIMIT]);
-        stream.append(b"overflow");
-        // A new epoch keeps the stream live from the newest bytes.
-        let read = stream.read(0, 0, false);
-        assert_ne!(read.epoch, 0);
-        assert!(read.bytes.ends_with(b"overflow"));
+        stream.append(&vec![0; LIMIT - 2]);
+        stream.mark_clear();
+        stream.append(b"ab");
+        stream.append(&[b'c'; 67]);
+
+        let live = stream.read(0, LIMIT - 2, false);
+        assert!(!live.missed && live.clear_after);
+        assert_eq!(live.offset, LIMIT - 2);
+        let live = stream.read(live.epoch, live.offset, true);
+        assert!(!live.missed && !live.clear_after);
+        assert_eq!(live.offset, LIMIT + 67);
+        assert_eq!(&live.bytes[..2], b"ab");
+        assert_eq!(&live.bytes[2..], &[b'c'; 67]);
+
+        let lagging = stream.read(0, 66, false);
+        assert!(lagging.missed);
+        assert_eq!(lagging.offset, 67 + TURN);
+        assert_eq!(lagging.bytes, vec![0; TURN]);
     }
 }

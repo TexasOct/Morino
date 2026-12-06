@@ -111,9 +111,9 @@ impl Projection {
         }
         let Some(stream) = &self.stream else { return };
         let read = stream.read(self.epoch, self.offset, false);
-        // The byte-only bridge cannot replay local mutations. Use the native
-        // Alacritty frame for the rest of this journal epoch instead.
-        if read.has_clear {
+        // Missing bytes and local mutations require the native Alacritty
+        // frame for the rest of this journal epoch.
+        if read.missed || read.has_clear {
             self.clear();
             self.epoch = read.epoch;
             self.failed = true;
@@ -148,7 +148,7 @@ impl Projection {
         if !bytes.is_empty() {
             // SAFETY: Swift copies the bytes before returning; the view is retained.
             unsafe { (api.feed)(surface, bytes.as_ptr(), bytes.len()) };
-            self.offset += bytes.len();
+            self.offset = read.offset;
         }
     }
 

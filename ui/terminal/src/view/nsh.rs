@@ -317,9 +317,8 @@ impl Grid {
             self.consumed_clear.get(),
         );
         let epoch = read.epoch;
-        if epoch != self.epoch.get() {
+        if epoch != self.epoch.get() || read.missed {
             self.epoch.set(epoch);
-            self.offset.set(0);
             self.consumed_clear.set(false);
             self.sent.set(None);
             self.deferred.set(None);
@@ -332,9 +331,9 @@ impl Grid {
                 read.bytes.len()
             ));
             api.write_bytes(&read.bytes);
-            self.offset.set(self.offset.get() + read.bytes.len());
             self.consumed_clear.set(false);
         }
+        self.offset.set(read.offset);
         if read.clear_after {
             // The upstream API has no local-mutation entry point. An empty
             // local write invalidates the view; the adapter sees this flag

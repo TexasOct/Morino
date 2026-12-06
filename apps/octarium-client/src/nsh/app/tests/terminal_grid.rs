@@ -265,6 +265,65 @@ fn terminal_keeps_static_rows_when_focus_returns_after_transient_layout() {
 }
 
 #[test]
+fn terminal_retains_static_rows_across_replay_window_rollover() {
+    use std::time::Instant;
+
+    let lane = Arc::new(Lane::default());
+    let controller = TerminalController::start().unwrap();
+    let scope = TerminalScope::new(
+        WorkspaceKey {
+            backend: BackendId::parse("local").unwrap(),
+            workspace: WorkspaceId::new(),
+        },
+        std::env::temp_dir(),
+        WorkspaceTerminalId::new(),
+    );
+    let opener = Arc::new(Opener(lane.clone()));
+    controller.launch(1, scope.clone(), opener.clone()).unwrap();
+    FIXTURE.with(|fixture| {
+        *fixture.borrow_mut() = Some(Fixture {
+            controller: controller.clone(),
+            scope,
+            opener,
+            touch_keys: false,
+        });
+    });
+    let mut app = MenuHarness::new(&Root::new::<GridFixture>(|| ()), 640.0, 326.0);
+    let mut wait_for_row = |text: &str| {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        loop {
+            app.settle();
+            if app.texts.values().any(|row| row == text) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "terminal row missing: {text}");
+            std::thread::sleep(Duration::from_millis(16));
+        }
+    };
+
+    let body = b"\x1b[?1049h\x1b[3;1HTranscript row";
+    let ready = b"\x1b[10;1HWaiting";
+    let mut output = body.to_vec();
+    // NUL does not change the VT screen. Fill the replay window before
+    // sending an incremental repaint that only addresses the footer.
+    output.resize(8 * 1024 * 1024 - ready.len(), 0);
+    output.extend_from_slice(ready);
+    *lane.output.lock().unwrap() = output;
+    wait_for_row("Waiting");
+    wait_for_row("Transcript row");
+    lane.output
+        .lock()
+        .unwrap()
+        .extend_from_slice(b"\x1b[10;1HWorking\x1b[K");
+    wait_for_row("Working");
+    assert!(
+        app.texts.values().any(|row| row == "Transcript row"),
+        "the incremental footer repaint must preserve the transcript"
+    );
+    controller.dispose();
+}
+
+#[test]
 fn in_tree_grid_renders_the_pty_text() {
     // Default is the in-tree grid; keep the native escape out of this test.
     // SAFETY: no other thread reads the environment in this test process.

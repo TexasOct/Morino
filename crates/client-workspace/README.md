@@ -12,6 +12,8 @@ serializes acquisition per key on one origin. The last holder hands shutdown
 and release to the lease, which retains the gate until settlement. The app
 supplies the selected backend and fresh-open adapter. `workspace` owns acquire,
 ticket polling, release and member observation on the captured physical lane.
+Acquisition backs off on a ticketless admission refusal (`Busy`) on that lane.
+After a pending reply, progress follows the original ticket.
 Its member observation reduces each authorized inventory to workspace activity
 without caching individual session entries.
 `selection::ObservedLease` validates the source and snapshot before attachment.

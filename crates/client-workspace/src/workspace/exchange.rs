@@ -1,4 +1,7 @@
 //! Request and poll a workspace lease on one already authenticated lane.
+#[cfg(test)]
+mod tests;
+
 use std::{
     future::Future,
     time::{Duration, Instant},
@@ -15,7 +18,7 @@ use octarium_wire::{
         OPERATION_WORKSPACE_RESOLVE, OPERATION_WORKSPACE_RETIRE, WireRetired,
         WireWorkspaceDefinition, WireWorkspacePoll,
     },
-    error::WireBackendError,
+    error::{WireBackendError, WireErrorCode},
     ids::WireWorkspaceKey,
 };
 
@@ -116,7 +119,6 @@ where
     F: Future<Output = Result<serde_json::Value, E>>,
     Nap: Future<Output = ()>,
 {
-    *may_have_interest = true;
     let started = Instant::now();
     let timeout = || AcquireError::Timeout {
         workspace: workspace.workspace.clone(),
@@ -125,14 +127,28 @@ where
     let mut operation = OPERATION_WORKSPACE_ACQUIRE;
     let mut arguments = serde_json::json!({ "workspace": workspace });
     loop {
+        if operation == OPERATION_WORKSPACE_ACQUIRE {
+            *may_have_interest = true;
+        }
         match exchange(operation, arguments.clone()).await {
             Ok(value) => match serde_json::from_value(value).map_err(AcquireError::Codec)? {
                 WireWorkspacePoll::Ready { service, .. } => {
                     return service.to_api().map_err(AcquireError::Daemon);
                 }
                 WireWorkspacePoll::Failed { ticket, error } => {
-                    *may_have_interest =
-                        ticket != 0 && error.code == octarium_wire::error::WireErrorCode::Busy;
+                    *may_have_interest = ticket != 0 && error.code == WireErrorCode::Busy;
+                    // A ticketless Busy from Acquire refused admission before
+                    // creating an interest. Back off without holding custody.
+                    if operation == OPERATION_WORKSPACE_ACQUIRE
+                        && ticket == 0
+                        && error.code == WireErrorCode::Busy
+                    {
+                        if started.elapsed() >= TIMEOUT {
+                            return Err(timeout());
+                        }
+                        sleep(POLL_INTERVAL).await;
+                        continue;
+                    }
                     return Err(AcquireError::Daemon(error));
                 }
                 WireWorkspacePoll::Pending { ticket } => {

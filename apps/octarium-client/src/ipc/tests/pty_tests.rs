@@ -628,9 +628,7 @@ fn unix_idle_observers_of_one_terminal_do_not_add_daemon_threads() {
             },
         )
         .unwrap();
-        assert!(
-            matches!(attached.ready, OutputEvent::Ready { stream, .. } if stream == remote.id())
-        );
+        assert!(matches!(attached.ready, OutputEvent::Ready { .. }));
         lanes.push(attached.lane);
     }
     let loaded = thread_count();

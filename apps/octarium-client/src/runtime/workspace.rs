@@ -916,8 +916,24 @@ impl Worker {
         }
         self.retired_sessions
             .retain(|owner| owner.has_permission_receipts() || owner.has_custody());
-        lease.publish(&self.workspace_lanes, opening(&self.model, &self.request));
-        if snapshot_sessions.is_some() {
+        self.commit_workspace_observation(lease, observation, snapshot_sessions.is_some(), hints);
+        Ok(())
+    }
+
+    fn commit_workspace_observation(
+        &mut self,
+        lease: ObservedLease<RemoteWorkspace>,
+        mut observation: Observation,
+        snapshot_ready: bool,
+        hints: Vec<SessionKey>,
+    ) {
+        // Custody has already moved. Keep the observation for normal withdrawal
+        // even if a newer request or a closed lane prevents the reveal.
+        if !lease.publish(&self.workspace_lanes, opening(&self.model, &self.request)) {
+            self.observation = Some(observation);
+            return;
+        }
+        if snapshot_ready {
             self.reveal_workspace(&mut observation, hints);
         } else {
             observation.initial_hints = Some(hints);
@@ -927,7 +943,6 @@ impl Worker {
         // a control-only reconnect must not reset the retry budget.
         self.reconnect.clear();
         self.model.reconnect = self.reconnect.snapshot();
-        Ok(())
     }
 
     pub(super) fn reveal_workspace(
@@ -935,6 +950,12 @@ impl Worker {
         observation: &mut Observation,
         mut hints: Vec<SessionKey>,
     ) {
+        if !opening(&self.model, &self.request)
+            .matches(self.model.request, observation.workspace.key())
+            || observation.workspace.invalidation().is_some()
+        {
+            return;
+        }
         if hints.is_empty()
             && let Some(store) = self.presentation.get()
             && let Some(key) =

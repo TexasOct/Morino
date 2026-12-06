@@ -54,6 +54,54 @@ fn superseded_workspace_acquisition_releases_without_indexing_or_publishing() {
 }
 
 #[test]
+fn supersession_at_commit_retains_the_observation_for_withdrawal_without_revealing_it() {
+    let mut worker = session::closing::tests::worker();
+    let releases = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let peer = files::create::tests::peer(releases.clone(), |_| None);
+    let key = files::create::tests::capture().scope.workspace;
+    let directory = tempfile::tempdir().unwrap();
+    let remote = RemoteWorkspace::acquire_for_test(
+        &peer.control,
+        key.clone(),
+        directory.path().to_path_buf(),
+    )
+    .unwrap();
+    let observation = Observation::subscribe(remote).ok().unwrap();
+    let selection = SelectionRequest {
+        request: 1,
+        key: key.clone(),
+        hints: Vec::new(),
+    };
+    let lease = ObservedLease::validate(
+        &observation.workspace,
+        &selection,
+        &observation.daemon_service,
+        &observation.service,
+        observation.snapshot(),
+    )
+    .unwrap_or_else(|_| panic!("fixture observation should validate"));
+    let original = Arc::downgrade(&observation.workspace);
+    worker.model.selected = Some(key.clone());
+    worker.model.request = 1;
+    worker.model.status = Status::OpeningWorkspace;
+    worker.request.store(2, Ordering::Release);
+
+    worker.commit_workspace_observation(lease, observation, false, selection.hints);
+
+    assert!(worker.workspace_lanes.try_live(&key).is_none());
+    let mut retained = worker.observation.take().expect("attached observation");
+    assert!(original.ptr_eq(&Arc::downgrade(&retained.workspace)));
+    assert!(
+        retained.initial_hints.is_none(),
+        "cold reveal must not be armed"
+    );
+    assert_eq!(releases.load(Ordering::SeqCst), 0);
+    // The deferred-snapshot path may also race with a newer admission.
+    worker.reveal_workspace(&mut retained, Vec::new());
+    assert_eq!(worker.model.status, Status::OpeningWorkspace);
+}
+
+#[test]
 fn hostname_refresh_tracks_replaced_control_and_unknown_without_mutating_authority() {
     let mut worker = session::closing::tests::worker();
     let backend = octarium_api::BackendId::parse("settings-import").unwrap();

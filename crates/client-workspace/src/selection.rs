@@ -120,7 +120,8 @@ impl Opening<'_> {
         self.matches(selection.request, &selection.key)
     }
 
-    fn matches(&self, request: u64, key: &WorkspaceKey) -> bool {
+    /// Check both the admitted and staged request before exposing the workspace.
+    pub fn matches(&self, request: u64, key: &WorkspaceKey) -> bool {
         self.admitted_request == request
             && self.worker_request == request
             && self.target == Some(key)

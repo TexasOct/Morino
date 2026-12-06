@@ -490,6 +490,7 @@ fn FirstSendShellFixture() -> impl IntoElement {
     let state = ViewState::fixture_unavailable();
     state.page.set(Page::LocalDraft);
     let layout = Layout::new(&state, &Pane::new(&state));
+    super::super::bindings::install_escape(&state, &layout);
     let copy = signal_with(
         Rc::new(RefCell::new(octarium_i18n::I18n::new(
             SupportedLocale::EnUs,
@@ -638,19 +639,14 @@ fn first_send_shell_snaps_the_docked_inspector_but_never_opens_a_compact_drawer(
 }
 
 #[test]
-fn compact_navigation_scrim_dismisses_the_retained_drawer_and_restores_focus() {
+fn escape_dismisses_the_full_width_compact_navigation_and_restores_focus() {
     let root = Root::new::<FirstSendShellFixture>(|| ());
     let mut ui = MenuHarness::without_motion(&root, 420.0, 830.0);
     let trigger = ui.labels["Show sidebar"];
     ui.press("Show sidebar");
-    let scrim = ui.test_ids["compact-navigation-scrim"];
-    assert!((mounted_width(&ui, scrim) - 420.0).abs() < 0.2);
-    assert!(ui.core.component_event(
-        scrim,
-        nsh_core::EventKind::Press,
-        &nsh_core::EventPayload::None
-    ));
-    ui.settle();
+    assert!(!ui.test_ids.contains_key("compact-navigation-scrim"));
+    assert!(ui.labels.contains_key("Hide sidebar"));
+    ui.key("Escape");
     assert_eq!(ui.focused, Some(trigger));
     assert_eq!(ui.labels["Show sidebar"], trigger);
 }

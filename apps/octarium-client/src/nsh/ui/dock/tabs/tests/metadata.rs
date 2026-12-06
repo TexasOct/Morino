@@ -210,10 +210,10 @@ fn terminal_tabs_render_only_the_title_and_keep_status_in_accessibility() {
     let mut texts = HashMap::new();
     for (action, title) in [
         (None, "Terminal"),
-        (Some("configure agent profile"), "Pi"),
+        (Some("configure agent profile"), "Terminal"),
         (Some("observe shell agent"), "shell agent session"),
         (Some("degrade shell agent"), "shell agent session"),
-        (Some("clear shell agent"), "Pi"),
+        (Some("clear shell agent"), "Terminal"),
         (Some("terminal exited"), "Pi"),
         (Some("terminal observation failed"), "Pi"),
     ] {

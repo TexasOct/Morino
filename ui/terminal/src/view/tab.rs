@@ -349,7 +349,7 @@ fn label_with_program(
     program: Option<&ProgramStatus>,
 ) -> TerminalTabLabel {
     let matching_program = program
-        .filter(|report| state == TerminalTabState::Running)
+        .filter(|_| state == TerminalTabState::Running)
         .and_then(|report| {
             let kind = TerminalAgentKind::from_program_status_app(report.app.as_deref()?)?;
             observed

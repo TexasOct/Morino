@@ -39,6 +39,19 @@ pub(super) fn publisher() -> Option<super::publisher::Publisher> {
     super::publisher::Publisher::formal(option_env!("OCTARIUM_EXPECTED_TEAM_ID")?, APP_ID?)
 }
 
+/// The installation policy. A Developer ID build keeps its Apple anchor; an
+/// internal build may only replace a copy signed by the same certificate.
+#[cfg(not(feature = "ota-preview"))]
+pub(super) fn install_publisher(
+    installed: &std::path::Path,
+) -> Option<super::publisher::Publisher> {
+    let bundle = APP_ID?;
+    if let Some(team) = option_env!("OCTARIUM_EXPECTED_TEAM_ID") {
+        return super::publisher::Publisher::formal(team, bundle);
+    }
+    super::publisher::Publisher::continuity(bundle, installed)
+}
+
 #[cfg(not(feature = "ota-preview"))]
 fn nightly_build_marker() -> Option<&'static str> {
     option_env!("OCTARIUM_OTA_NIGHTLY_BUILD").filter(|value| !value.is_empty())

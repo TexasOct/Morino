@@ -1,7 +1,7 @@
-//! The update prompt lives immediately above the shared archive/settings row.
+//! The update prompt lives immediately above the footer divider.
 use super::*;
 use crate::updates::{Status, Updates};
-use octarium_ui_component::button::{ButtonSize, ButtonTone, labeled_button};
+use octarium_ui_component::button::{ButtonSize, ButtonTone, icon_button, labeled_button};
 use octarium_ui_theme::style::space;
 
 pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl IntoElement {
@@ -52,9 +52,9 @@ pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl
             target_arch = "aarch64",
             not(feature = "ota-preview")
         ))]
-        let install = install
-            .clone()
-            .filter(|_| matches!(phase, Status::Ready(_)) && service.can_install());
+        let install = install.clone().filter(|_| {
+            matches!(phase, Status::Ready(_)) && service.can_install_candidate(&candidate)
+        });
         let primary = match phase {
             Status::Downloading(_) => {
                 Some((T::SettingsUpdatesCancelDownload, "x", ButtonTone::Secondary))
@@ -95,8 +95,8 @@ pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl
             }
             _ => None,
         };
-        let later = service.clone();
-        let can_remind = !matches!(phase, Status::Opening(_) | Status::Downloading(_));
+        let dismiss = service.clone();
+        let closable = !matches!(phase, Status::Opening(_) | Status::Downloading(_));
         #[cfg(all(
             target_os = "macos",
             target_arch = "aarch64",
@@ -120,6 +120,7 @@ pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl
                     }
                 })
                 .child(text(move || tr(label)))
+                .into_element()
         });
         #[cfg(not(all(
             target_os = "macos",
@@ -138,74 +139,93 @@ pub(super) fn banner(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>) -> impl
                 })
                 .child(text(move || tr(T::SettingsUpdatesOpen)))
         });
+        let mut secondary: Vec<AnyElement> = Vec::new();
+        if let Some(button) = fallback {
+            secondary.push(button.into_element());
+        }
+        if let Some(button) = manual_image {
+            secondary.push(button);
+        }
         view()
             .flex_col()
             .gap(px(space::XS))
-            .py(px(space::XS))
+            .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
+            .pt(px(dimension::SIDEBAR_FOOTER_INSET_Y))
+            .pb(px(space::SM))
             .min_w(px(0.0))
             .child(
-                text(move || {
-                    copy.with(|i| {
-                        i.borrow_mut().tr(
-                            T::SettingsUpdatesAvailable,
-                            &[("version", UiValue::Text(version.clone()))],
-                        )
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::SM))
+                    .child(
+                        view().flex_1().min_w(px(0.0)).child(
+                            text(move || {
+                                copy.with(|i| {
+                                    i.borrow_mut().tr(
+                                        T::SettingsUpdatesAvailable,
+                                        &[("version", UiValue::Text(version.clone()))],
+                                    )
+                                })
+                            })
+                            .font_weight(weight::STRONG)
+                            .truncate(),
+                        ),
+                    )
+                    .child(closable.then(|| {
+                        icon_button(ButtonTone::Ghost, ButtonSize::Compact, "x")
+                            .accessibility_label(move || Some(tr(T::SettingsUpdatesDismiss).into()))
+                            .on_press(move || dismiss.remind_later(id))
+                    })),
+            )
+            .child(note.map(|note| {
+                text(move || tr(note))
+                    .truncate()
+                    .text_color(style::color(ColorRole::Quiet))
+            }))
+            .child(primary.map(|(label, icon, tone)| {
+                labeled_button(tone, ButtonSize::Compact, icon)
+                    .accessibility_label(move || Some(tr(label).into()))
+                    .on_press(move || match label {
+                        #[cfg(all(
+                            target_os = "macos",
+                            target_arch = "aarch64",
+                            not(feature = "ota-preview")
+                        ))]
+                        T::SettingsUpdatesCancelInstall => service.cancel_install(id),
+                        #[cfg(all(
+                            target_os = "macos",
+                            target_arch = "aarch64",
+                            not(feature = "ota-preview")
+                        ))]
+                        T::SettingsUpdatesInstallRestart => {
+                            if let Some(install) = &install {
+                                (install.0)(id);
+                            }
+                        }
+                        T::SettingsUpdatesCancelDownload => service.cancel_download(id),
+                        T::SettingsUpdatesOpenDmg => {
+                            service.open_dmg(id);
+                        }
+                        T::SettingsUpdatesDownload => {
+                            service.download_dmg(id);
+                        }
+                        _ => {
+                            service
+                                .perform_primary_action(id, |url| drop(open_url(url.to_string())));
+                        }
                     })
-                })
-                .font_weight(weight::STRONG),
-            )
-            .child(
-                note.map(|note| text(move || tr(note)).text_color(style::color(ColorRole::Quiet))),
-            )
-            .child(
+                    .w_full()
+                    .child(text(move || tr(label)).truncate())
+            }))
+            .child((!secondary.is_empty()).then(|| {
                 view()
                     .flex_row()
                     .flex_wrap()
                     .gap(px(space::XS))
-                    .child(primary.map(|(label, icon, tone)| {
-                        labeled_button(tone, ButtonSize::Compact, icon)
-                            .accessibility_label(move || Some(tr(label).into()))
-                            .on_press(move || match label {
-                                #[cfg(all(
-                                    target_os = "macos",
-                                    target_arch = "aarch64",
-                                    not(feature = "ota-preview")
-                                ))]
-                                T::SettingsUpdatesCancelInstall => service.cancel_install(id),
-                                #[cfg(all(
-                                    target_os = "macos",
-                                    target_arch = "aarch64",
-                                    not(feature = "ota-preview")
-                                ))]
-                                T::SettingsUpdatesInstallRestart => {
-                                    if let Some(install) = &install {
-                                        (install.0)(id);
-                                    }
-                                }
-                                T::SettingsUpdatesCancelDownload => service.cancel_download(id),
-                                T::SettingsUpdatesOpenDmg => {
-                                    service.open_dmg(id);
-                                }
-                                T::SettingsUpdatesDownload => {
-                                    service.download_dmg(id);
-                                }
-                                _ => {
-                                    service.perform_primary_action(id, |url| {
-                                        drop(open_url(url.to_string()))
-                                    });
-                                }
-                            })
-                            .child(text(move || tr(label)))
-                    }))
-                    .child(can_remind.then(|| {
-                        labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "clock")
-                            .accessibility_label(move || Some(tr(T::SettingsUpdatesLater).into()))
-                            .on_press(move || later.remind_later(id))
-                            .child(text(move || tr(T::SettingsUpdatesLater)))
-                    }))
-                    .child(fallback)
-                    .child(manual_image),
-            )
+                    .children(secondary)
+                    .into_element()
+            }))
             .into_element()
     })
     .into_element()

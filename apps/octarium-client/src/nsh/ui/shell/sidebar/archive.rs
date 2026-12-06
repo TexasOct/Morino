@@ -661,7 +661,6 @@ pub(super) fn manager(
     view()
         .flex_col()
         .min_h(px(0.0))
-        .child(super::updates::banner(copy))
         .child(
             view()
                 .flex_row()

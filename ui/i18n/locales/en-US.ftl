@@ -86,6 +86,7 @@ settings-updates-cancel-install = Cancel
 settings-updates-last = Last successful check: { $time } (UTC)
 settings-updates-open = Open Download Page
 settings-updates-later = Remind Me Later
+settings-updates-dismiss = Dismiss
 settings-updates-download = Download Update
 settings-updates-downloading = Downloading update…
 settings-updates-cancel-download = Cancel Download

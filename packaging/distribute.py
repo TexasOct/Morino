@@ -186,6 +186,26 @@ def verify_publisher(path, config, bundle=None):
     run("codesign", "--verify", "--deep", "--strict", "-R", "=" + requirement, path)
 
 
+def verify_internal(path, fingerprint, bundle=None):
+    """Require the pinned self-signed certificate, optionally for one bundle."""
+    requirement = f'=certificate leaf = H"{fingerprint}"'
+    if bundle:
+        requirement += f' and identifier "{bundle}"'
+    run("codesign", "--verify", "--deep", "--strict", "-R", requirement, path)
+
+
+def predecessor_verifier(release, bundle=None):
+    """One verifier for the predecessor app and its service executables."""
+    if release:
+        return lambda path: verify_publisher(path, release, bundle)
+    fingerprint = os.environ.get("OCTARIUM_SELF_SIGNED_FINGERPRINT", "")
+    if not re.fullmatch(r"[A-F0-9]{40}", fingerprint):
+        raise RuntimeError(
+            "Client-only packaging requires a formal release or a self-signed fingerprint"
+        )
+    return lambda path: verify_internal(path, fingerprint, bundle)
+
+
 def notarize(archive, stage, profile, *, staple=None, evidence="notary"):
     staple = archive if staple is None else staple
     auth = ("--keychain-profile", profile)
@@ -247,8 +267,8 @@ def notarize(archive, stage, profile, *, staple=None, evidence="notary"):
     run("xcrun", "stapler", "validate", staple)
 
 
-def service_payload(app, release):
-    """Verify and fingerprint the two signed services carried in a formal app."""
+def service_payload(app, verify=None):
+    """Verify and fingerprint the two signed services carried in a predecessor app."""
     directories = (app, app / "Contents", app / "Contents/MacOS")
     if any(not stat.S_ISDIR(path.lstat().st_mode) for path in directories):
         raise RuntimeError("Expected real directories for the macOS service payload")
@@ -258,7 +278,8 @@ def service_payload(app, release):
         mode = path.lstat().st_mode
         if not stat.S_ISREG(mode) or not mode & 0o111:
             raise RuntimeError(f"Expected a regular service executable: {path}")
-        verify_publisher(path, release)
+        if verify is not None:
+            verify(path)
         payload[name] = {"sha256": sha(path), "mode": stat.S_IMODE(mode)}
     return payload
 
@@ -280,11 +301,12 @@ def create_dmg(source, destination):
 def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_HOST, *, client_only_from=None):
     retained = None
     if client_only_from is not None:
-        if not release or client_only_from.name != "Octarium.app":
-            raise RuntimeError("Client-only packaging requires a formal predecessor Octarium.app")
+        if client_only_from.name != "Octarium.app":
+            raise RuntimeError("Client-only packaging requires a predecessor Octarium.app")
         verify_layout(client_only_from)
-        retained = service_payload(client_only_from, release)
-        verify_publisher(client_only_from, release, release["OCTARIUM_BUNDLE_ID"])
+        retained = service_payload(client_only_from, predecessor_verifier(release))
+        bundle = release["OCTARIUM_BUNDLE_ID"] if release else os.environ.get("OCTARIUM_BUNDLE_ID")
+        predecessor_verifier(release, bundle or None)(client_only_from)
         daemon, supervisor = (client_only_from / "Contents/MacOS" / name for name in BINARIES[1:])
 
     app = stage / "Octarium.app"
@@ -362,7 +384,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
     run("codesign", "--verify", "--deep", "--strict", app)
     if release:
         verify_publisher(app, release, release["OCTARIUM_BUNDLE_ID"])
-    if retained is not None and service_payload(app, release) != retained:
+    if retained is not None and service_payload(app) != retained:
         raise RuntimeError("Client-only signing changed the installed service payload")
     ota_zip = None
     if release:
@@ -385,7 +407,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
             verify_publisher(packaged_app, release, release["OCTARIUM_BUNDLE_ID"])
             run("xcrun", "stapler", "validate", packaged_app)
             run("spctl", "--assess", "--type", "execute", "--verbose=2", packaged_app)
-            if retained is not None and service_payload(packaged_app, release) != retained:
+            if retained is not None and service_payload(packaged_app) != retained:
                 raise RuntimeError("Final ZIP changed the retained service payload")
     sums(app)
     image = stage / "dmg-root"
@@ -432,7 +454,7 @@ def macos(stage, binary, daemon, supervisor, release=None, host=DEFAULT_CLIENT_H
             contained_app = mount / app.name
             verify_layout(contained_app)
             verify_publisher(contained_app, release, release["OCTARIUM_BUNDLE_ID"])
-            if retained is not None and service_payload(contained_app, release) != retained:
+            if retained is not None and service_payload(contained_app) != retained:
                 raise RuntimeError("Final DMG changed the retained service payload")
             run("spctl", "--assess", "--type", "execute", "--verbose=2", contained_app)
         finally:
@@ -646,8 +668,11 @@ def main():
         help="Preserve the exact signed service executables from this formal predecessor app",
     )
     args = parser.parse_args()
-    if args.client_only_from and not args.formal_release:
-        parser.error("--client-only-from requires --formal-release")
+    if args.client_only_from and not (
+        args.formal_release
+        or re.fullmatch(r"[A-F0-9]{40}", os.environ.get("OCTARIUM_SELF_SIGNED_FINGERPRINT", ""))
+    ):
+        parser.error("--client-only-from requires --formal-release or a self-signed fingerprint")
     if args.formal_release and (
         args.verify or args.output_dir or platform.system() != "Darwin" or platform.machine() != "arm64"
     ):
@@ -714,7 +739,9 @@ def main():
             }
         )
     if args.client_only_from:
-        provenance["retained_service_payload"] = service_payload(stage / "Octarium.app", release)
+        provenance["retained_service_payload"] = service_payload(
+            stage / "Octarium.app", predecessor_verifier(release)
+        )
     js(stage / "build-provenance.json", provenance)
     print("\n".join(str(p) for p in artifacts))
 

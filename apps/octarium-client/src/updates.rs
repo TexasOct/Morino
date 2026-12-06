@@ -81,6 +81,7 @@ pub(crate) struct Candidate {
     expires_at: DateTime<Utc>,
     action: Option<Url>,
     artifact: Option<Arc<package::Artifact>>,
+    pub(crate) retains_services: bool,
 }
 
 impl Candidate {
@@ -196,7 +197,7 @@ impl Updates {
         {
             let stable = github::config(false);
             let nightly = github::config(true);
-            return match (stable, nightly) {
+            match (stable, nightly) {
                 (Some(stable), Some(nightly)) => Self::with_channels(
                     stable,
                     nightly,
@@ -204,7 +205,7 @@ impl Updates {
                     github::installed_nightly(),
                 ),
                 (stable, nightly) => Self::new(stable.or(nightly)),
-            };
+            }
         }
         #[cfg(not(any(
             all(target_os = "macos", target_arch = "aarch64"),

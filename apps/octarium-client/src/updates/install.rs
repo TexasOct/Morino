@@ -53,11 +53,28 @@ fn installed_bundle() -> io::Result<PathBuf> {
     Ok(bundle.to_owned())
 }
 
+/// The installation policy is fixed for the life of the process: the installed
+/// app decides which signer a replacement must match.
+fn install_publisher(installed: &Path) -> Option<super::publisher::Publisher> {
+    static CACHE: std::sync::OnceLock<Option<super::publisher::Publisher>> =
+        std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| github::install_publisher(installed))
+        .clone()
+}
+
 impl Updates {
-    pub(crate) fn can_install(&self) -> bool {
-        self.active_config().is_some()
-            && github::publisher().is_some()
-            && installed_bundle().is_ok()
+    /// Internal builds may only swap in a release whose packaging kept the
+    /// installed service executables byte for byte.
+    pub(crate) fn can_install_candidate(&self, candidate: &super::Candidate) -> bool {
+        self.install_binding().is_some_and(|publisher| {
+            !publisher.requires_retained_services() || candidate.retains_services
+        })
+    }
+
+    fn install_binding(&self) -> Option<super::publisher::Publisher> {
+        self.active_config()?;
+        install_publisher(&installed_bundle().ok()?)
     }
 
     pub(crate) fn can_cancel_install(&self, id: ReleaseId) -> bool {
@@ -82,7 +99,8 @@ impl Updates {
         socket: PathBuf,
     ) -> io::Result<Installation> {
         let installed = installed_bundle()?;
-        let publisher = github::publisher().ok_or_else(|| io::Error::other("missing publisher"))?;
+        let publisher =
+            install_publisher(&installed).ok_or_else(|| io::Error::other("missing publisher"))?;
         let cancel = Arc::new(AtomicBool::new(false));
         let (candidate, prepared) = {
             let mut admission = self.0.admission.lock().unwrap();
@@ -93,6 +111,11 @@ impl Updates {
                 Status::Ready(c) if c.id == id && c.expires_at > (config.now)() => c.clone(),
                 _ => return Err(io::Error::other("update is no longer ready")),
             };
+            if publisher.requires_retained_services() && !candidate.retains_services {
+                return Err(io::Error::other(
+                    "release does not retain installed services",
+                ));
+            }
             let prepared = admission
                 .prepared
                 .take()
@@ -195,7 +218,8 @@ pub(super) fn recover_on_startup(executable: &Path, user_root: &Path) -> io::Res
     {
         return Err(io::Error::other("cannot identify the predecessor"));
     }
-    let publisher = github::publisher().ok_or_else(|| io::Error::other("missing publisher"))?;
+    let publisher =
+        install_publisher(&installed).ok_or_else(|| io::Error::other("missing publisher"))?;
     let cancel = AtomicBool::new(false);
     for bundle in [&installed, &workspace.join(BUNDLE)] {
         publisher
@@ -280,8 +304,10 @@ fn restart(socket: &Path, version: &semver::Version) -> io::Result<()> {
     let desktop = StoppedDesktop::reserve(user.root())?;
     let permit = SwapPermit::receive(io::stdin().lock(), &desktop)?;
     let swap = Swap::open(parent, &desktop)?;
-    let executable = parent.join(BUNDLE).join(EXECUTABLE);
-    let publisher = github::publisher().ok_or_else(|| io::Error::other("missing publisher"))?;
+    let installed = parent.join(BUNDLE);
+    let executable = installed.join(EXECUTABLE);
+    let publisher =
+        install_publisher(&installed).ok_or_else(|| io::Error::other("missing publisher"))?;
     let result = (|| {
         let previous = probe(&executable, socket)?;
         publisher

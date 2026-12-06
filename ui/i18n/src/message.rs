@@ -111,6 +111,7 @@ messages! {
     SettingsUpdatesLast,
     SettingsUpdatesOpen,
     SettingsUpdatesLater,
+    SettingsUpdatesDismiss,
     SettingsUpdatesDownload,
     SettingsUpdatesDownloading,
     SettingsUpdatesCancelDownload,

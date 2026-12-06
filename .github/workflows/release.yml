@@ -121,7 +121,11 @@ jobs:
           OCTARIUM_EXPECTED_TEAM_ID: ''
           OCTARIUM_NOTARY_PROFILE: ''
           OCTARIUM_SELF_SIGNED_FINGERPRINT: ${{ vars.OCTARIUM_SELF_SIGNED_FINGERPRINT }}
-        run: python3 packaging/distribute.py
+          OCTARIUM_NIGHTLY_MANUAL_INSTALL: ${{ needs.validate.outputs.manual_nightly }}
+        run: |
+          export OCTARIUM_OTA_PREDECESSOR
+          OCTARIUM_OTA_PREDECESSOR=$(python3 .github/workflows/macos_nightly.py select)
+          python3 .github/workflows/macos_nightly.py build
       - name: Remove owned credential material and restore keychain search list
         if: always()
         run: python3 .github/workflows/macos_release.py cleanup

@@ -1,6 +1,6 @@
 # Octarium 跨平台应用更新提案
 
-状态：客户端已实现签名检查和可取消的 DMG 下载，GitHub Releases 正式渠道待配置公钥、发布清单并联调。macOS 一键安装未开放；目前仅在隔离测试中执行应用包交换和恢复。Cloudflare R2 和 iOS 真机分发暂未接入。这里的 OTA 只负责客户端应用分发。macOS 以整个 `Octarium.app` 为替换单位，但不升级、停止或重启 daemon 或 supervisor；本地与远端 daemon 升级另行设计。也不包含 NSH 的 JS 热更新或插件、SDK、Node、Pi 更新。
+状态：客户端已实现签名检查、可取消的下载和「安装并重启」整包交换；正式 Developer ID 渠道待配置签名与公证凭证，内部自签 Nightly 走同一换包流程但用另一套发布者策略。Cloudflare R2 和 iOS 真机分发暂未接入。这里的 OTA 只负责客户端应用分发。macOS 以整个 `Octarium.app` 为替换单位，但不升级、停止或重启 daemon 或 supervisor；本地与远端 daemon 升级另行设计。也不包含 NSH 的 JS 热更新或插件、SDK、Node、Pi 更新。
 
 [Nightly OTA 方案](ota-private-nightly.md) 定义构建标识、公开 Release 拉取和发布顺序。
 
@@ -32,6 +32,8 @@
 | macOS arm64，Developer ID 直发 | 侧栏「归档 / 设置」上方显示新版本。已验证的更新包通过安装门禁后可选择「安装并重启」。也可打开下载页手动安装 DMG。 |
 | iOS App Store / TestFlight | App 内提示和「前往 App Store / TestFlight」，不下载、不替换、不重启。真机发行后才打开；两个渠道分别发布。 |
 | Android / Linux / Windows | 暂不启用。未来 Android 商店包先走商店；Linux 包管理版走包管理器；Windows 或其他直发版按实际发行格式单独接安装器。 |
+
+内部自签 Nightly 的发布者策略与正式渠道不同：没有 Apple 锚点可评估，客户端要求候选 App 的签名证书指纹与已安装 App 完全一致（`=certificate leaf = H"<SHA-1>"` 固定在内置配置里），并且签名清单必须声明 `octarium.retains_services`，表示包内 `octarium-daemon` 与 `octarium-supervisor` 是从上一版原样继承的。打包侧由 `--client-only-from` 完成继承，客户端在暂存时再核对两个配套程序的字节与权限位。切换到这条链需要手动安装一次；此后同一条签名链上的版本才能互相替换，跨过链尾的旧安装仍走手动安装。
 
 正式发布用 DMG 首次安装。应用内更新优先使用同一 Release 的 `macos-aarch64-zip` 签名清单条目。ZIP 内的 App 已附加公证票据，解包后和换包前均执行发布者与 Gatekeeper 校验。`macos-aarch64` 继续指向 DMG，兼容旧客户端。
 

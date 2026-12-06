@@ -3,20 +3,26 @@
 use std::{
     fs::File,
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
+use ring::digest;
 use semver::Version;
 
 const BINARIES: [&str; 3] = ["octarium", "octarium-daemon", "octarium-supervisor"];
 
+/// A Developer ID build anchors on the Apple chain. An internal build cannot:
+/// it only proves the candidate carries the same signing certificate as the
+/// installed app, which the signed manifest already names.
+#[derive(Clone)]
 pub(super) struct Publisher {
-    image_requirement: String,
+    image_requirement: Option<String>,
     app_requirement: String,
     bundle: &'static str,
+    continuity: Option<PathBuf>,
 }
 
 impl Publisher {
@@ -38,10 +44,31 @@ impl Publisher {
         );
         let app_requirement = format!("{image_requirement} and identifier \"{bundle}\"");
         Some(Self {
-            image_requirement,
+            image_requirement: Some(image_requirement),
             app_requirement,
             bundle,
+            continuity: None,
         })
+    }
+
+    /// Internal builds have no Apple anchor to assess, so the candidate must
+    /// carry the installed services unchanged.
+    pub(super) fn requires_retained_services(&self) -> bool {
+        self.continuity.is_some()
+    }
+
+    /// Self-signed Nightlies may replace only a copy signed by the certificate
+    /// the running app already uses. There is no Apple anchor to assess, so the
+    /// comparison against `installed` is the whole identity check.
+    pub(super) fn continuity(bundle: &'static str, installed: &Path) -> Option<Self> {
+        let publisher = Self {
+            image_requirement: None,
+            app_requirement: format!("=identifier \"{bundle}\""),
+            bundle,
+            continuity: Some(installed.to_owned()),
+        };
+        certificate(installed, &AtomicBool::new(false)).ok()?;
+        Some(publisher)
     }
 
     pub(super) fn verify(
@@ -108,19 +135,21 @@ impl Publisher {
             self.verify_app(&app, expected, cancel)?;
             return inspect(&app);
         }
-        codesign(image, &self.image_requirement, cancel)?;
-        run(
-            Command::new("/usr/sbin/spctl")
-                .args([
-                    "--assess",
-                    "--type",
-                    "open",
-                    "--context",
-                    "context:primary-signature",
-                ])
-                .arg(image),
-            cancel,
-        )?;
+        codesign(image, self.image_requirement.as_deref(), cancel)?;
+        if self.continuity.is_none() {
+            run(
+                Command::new("/usr/sbin/spctl")
+                    .args([
+                        "--assess",
+                        "--type",
+                        "open",
+                        "--context",
+                        "context:primary-signature",
+                    ])
+                    .arg(image),
+                cancel,
+            )?;
+        }
         let directory = tempfile::Builder::new()
             .prefix("mount-")
             .tempdir_in(image.parent().and_then(Path::parent).ok_or(())?)
@@ -217,14 +246,19 @@ impl Publisher {
             }
             // The bundle seal covers these bytes, but each companion must
             // also meet the same Developer ID requirement as the image.
-            codesign(&path, &self.image_requirement, cancel)?;
+            codesign(&path, self.image_requirement.as_deref(), cancel)?;
         }
         Ok(())
     }
 
     #[cfg(any(target_arch = "aarch64", test))]
     pub(super) fn verify_identity(&self, app: &Path, cancel: &AtomicBool) -> Result<(), ()> {
-        codesign(app, &self.app_requirement, cancel)?;
+        codesign(app, Some(&self.app_requirement), cancel)?;
+        if let Some(installed) = &self.continuity {
+            return (certificate(app, cancel)? == certificate(installed, cancel)?)
+                .then_some(())
+                .ok_or(());
+        }
         run(
             Command::new("/usr/sbin/spctl")
                 .args(["--assess", "--type", "execute"])
@@ -234,19 +268,38 @@ impl Publisher {
     }
 }
 
+/// SHA-1 of the leaf signing certificate, as Gatekeeper and `codesign` name it.
+fn certificate(app: &Path, cancel: &AtomicBool) -> Result<Vec<u8>, ()> {
+    let directory = tempfile::Builder::new()
+        .prefix("identity-")
+        .tempdir()
+        .map_err(|_| ())?;
+    let prefix = directory.path().join("leaf");
+    let mut command = Command::new("/usr/bin/codesign");
+    command
+        .args(["-d"])
+        .arg(format!("--extract-certificates={}", prefix.display()))
+        .arg(app);
+    run(&mut command, cancel)?;
+    let leaf = std::fs::read(format!("{}0", prefix.display())).map_err(|_| ())?;
+    Ok(digest::digest(&digest::SHA1_FOR_LEGACY_USE_ONLY, &leaf)
+        .as_ref()
+        .to_vec())
+}
+
 fn arm64_executable(header: [u8; 16]) -> bool {
     let le = |start| u32::from_le_bytes(header[start..start + 4].try_into().unwrap());
     // Thin, little endian, 64-bit Mach-O, CPU_TYPE_ARM64, MH_EXECUTE.
     le(0) == 0xfeed_facf && le(4) == 0x0100_000c && le(12) == 2
 }
 
-fn codesign(path: &Path, requirement: &str, cancel: &AtomicBool) -> Result<(), ()> {
-    run(
-        Command::new("/usr/bin/codesign")
-            .args(["--verify", "--deep", "--strict", "-R", requirement])
-            .arg(path),
-        cancel,
-    )
+fn codesign(path: &Path, requirement: Option<&str>, cancel: &AtomicBool) -> Result<(), ()> {
+    let mut command = Command::new("/usr/bin/codesign");
+    command.args(["--verify", "--deep", "--strict"]);
+    if let Some(requirement) = requirement {
+        command.args(["-R", requirement]);
+    }
+    run(command.arg(path), cancel)
 }
 
 pub(super) fn run(command: &mut Command, cancel: &AtomicBool) -> Result<(), ()> {
@@ -279,7 +332,12 @@ mod tests {
     #[test]
     fn accepts_only_literal_formal_signing_identity() {
         let publisher = Publisher::formal("ABCDE12345", "com.octarium.client").unwrap();
-        assert!(publisher.image_requirement.contains("ABCDE12345"));
+        assert!(
+            publisher
+                .image_requirement
+                .as_deref()
+                .is_some_and(|requirement| requirement.contains("ABCDE12345"))
+        );
         assert!(
             publisher
                 .app_requirement
@@ -302,6 +360,17 @@ mod tests {
         ] {
             assert!(Publisher::formal(team, app).is_none());
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn continuity_needs_the_installed_certificate_and_names_only_the_bundle() {
+        let root = tempfile::tempdir().unwrap();
+        let installed = root.path().join("Octarium.app");
+        std::fs::create_dir_all(installed.join("Contents/MacOS")).unwrap();
+        // Unsigned bundles carry no certificate, so no internal replacement
+        // policy can be derived from them.
+        assert!(Publisher::continuity("com.octarium.client", &installed).is_none());
     }
 
     #[cfg(target_os = "macos")]

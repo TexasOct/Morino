@@ -813,3 +813,63 @@ fn mounted_sidebar_drag(case: DragCase) {
         "rendered order should be [B, A, C], got positions B={pos_b}, A={pos_a}, C={pos_c}"
     );
 }
+
+#[test]
+fn update_prompt_stays_on_one_line_above_the_divider_and_dismisses_from_its_corner() {
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    let inset = dimension::SIDEBAR_FOOTER_INSET_X;
+    let render = |width: f32| {
+        let root = Root::new::<FooterActionsFixture>(|| FooterActionsFixtureProps {
+            chinese: false,
+            update: true,
+        });
+        let mut ui = MenuHarness::without_motion(&root, width, 500.0);
+        ui.settle();
+        let title = *ui
+            .texts
+            .iter()
+            .find(|(_, text)| text.contains("0.2.0"))
+            .expect("the update title is mounted")
+            .0;
+        use nsh_core::AccessibilityRole;
+        let archive_text = *ui
+            .texts
+            .iter()
+            .find(|(_, text)| *text == "Archives")
+            .expect("the archive label is mounted")
+            .0;
+        let archives = ui
+            .core
+            .measure(
+                std::iter::successors(Some(archive_text), |id| ui.parents.get(id).copied())
+                    .find(|id| {
+                        ui.accessibility
+                            .get(id)
+                            .is_some_and(|a| a.role == AccessibilityRole::Button)
+                    })
+                    .expect("archives is a semantic button"),
+            )
+            .unwrap();
+        let update = ui.core.measure(ui.labels["Open Download Page"]).unwrap();
+        let dismiss = ui.core.measure(ui.labels["Dismiss"]).unwrap();
+        assert!(
+            ui.texts
+                .values()
+                .all(|text| !text.contains("Remind Me Later")),
+            "the dismiss control replaces the reminder button"
+        );
+        // The prompt's action spans the footer width above the archive row.
+        assert!((update.page.x.0 - inset).abs() < 0.5);
+        assert!((update.page.x.0 + update.frame.size.width.0 - (width - inset)).abs() < 0.5);
+        assert!(update.page.y + update.frame.size.height <= archives.page.y);
+        assert!(dismiss.page.y < update.page.y);
+        assert!(dismiss.page.x.0 > update.page.x.0 + update.frame.size.width.0 / 2.0);
+        ui.core.measure(title).unwrap().frame.size.height
+    };
+    assert_eq!(
+        render(240.0),
+        render(900.0),
+        "the title keeps one line and truncates instead of wrapping"
+    );
+}

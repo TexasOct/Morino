@@ -86,6 +86,7 @@ settings-updates-cancel-install = 取消
 settings-updates-last = 上次成功检查：{ $time }（UTC）
 settings-updates-open = 打开下载页
 settings-updates-later = 稍后提醒
+settings-updates-dismiss = 关闭
 settings-updates-download = 下载更新
 settings-updates-downloading = 正在下载更新…
 settings-updates-cancel-download = 取消下载

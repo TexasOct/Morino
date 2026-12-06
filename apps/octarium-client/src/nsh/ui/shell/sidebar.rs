@@ -1435,20 +1435,26 @@ fn footer(
     view()
         .flex_col()
         .flex_none()
-        .border_t(px(dimension::BORDER))
-        .border_color(style::surface_border())
+        .child(updates::banner(copy))
         .child(
             view()
                 .flex_col()
                 .flex_none()
-                .gap(px(dimension::SIDEBAR_FOOTER_INSET_Y))
-                .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
-                .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
-                .style_when(
-                    move || compact.get(),
-                    |s| s.px(px(style::space::LG)).py(px(style::space::SM)),
-                )
-                .child(archive_manager),
+                .border_t(px(dimension::BORDER))
+                .border_color(style::surface_border())
+                .child(
+                    view()
+                        .flex_col()
+                        .flex_none()
+                        .gap(px(dimension::SIDEBAR_FOOTER_INSET_Y))
+                        .px(px(dimension::SIDEBAR_FOOTER_INSET_X))
+                        .py(px(dimension::SIDEBAR_FOOTER_INSET_Y))
+                        .style_when(
+                            move || compact.get(),
+                            |s| s.px(px(style::space::LG)).py(px(style::space::SM)),
+                        )
+                        .child(archive_manager),
+                ),
         )
 }
 

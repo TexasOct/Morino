@@ -108,6 +108,34 @@
 - `ui-sessions::publication` 合并窗口尚未领取的会话行失效通知，并在请求、服务或工作区发生变化时重置。宿主原子发布快照及对应通知。
 - 完成合并版本的 AppKit 跨功能恢复与输入源候选窗验收，继续核对原生唤醒和全量串行门禁失败。
 
+### 逐包验收记录
+
+以 `df1ac2e0`（`main`、`origin/main`）对比 `c0cc18f3`，按 Cargo 包归集得到 17 个有差异的 crate。`a9e805ce` 合入上游共享 shell 发现与代理启动，`2f94ffa5` 调整挂载标签测试以验证观测状态。`c0cc18f3` 将已保存会话标签的恢复和清理准入归到 `ui/sessions/src/tab/saved.rs`。窗口仍负责实际布局更新、选中状态与原生宿主移除。
+
+| Crate 路径 | 本分支核对的职责 | 验证 |
+| --- | --- | --- |
+| `agents/acp` | ACP 请求、连接与宿主生命周期 | 118 通过，4 忽略 |
+| `agents/codex` | Codex 宿主与回合边界 | 119 通过，9 忽略 |
+| `agents/pi` | Pi SDK 发现、版本兼容与宿主。测试从 npm 安装位置取得 `semver` | 369 通过，3 忽略 |
+| `apps/octarium-client` | 平台装配、请求调度和布局发布 | 52 架构及 27 项保存标签、布局和首发回归通过。前次逐包测试仍有 daemon 许可、流更新与 AppKit 用例失败 |
+| `apps/octarium-daemon` | 执行授权、Git 观察、Unix 接入及 PTY 续接 | 198 通过，3 个 Git 观察用例失败 |
+| `crates/api` | 命令、资源标识、工作区和 Git 契约 | 66 通过 |
+| `crates/client-ipc` | 握手、帧、请求关联、订阅与关闭 | 24 通过 |
+| `crates/client-store` | 展示存档格式、版本和写入回执 | 16 通过 |
+| `crates/client-workspace` | Registry、租约、观察和预热 | 12 通过。公开 Reserve/Execute 生产接线待验收 |
+| `crates/logging` | 日志输出和归档 | 46 通过 |
+| `crates/terminal-agents` | 代理识别和启动描述 | 89 通过 |
+| `ui/files` | 创建与原通道回执、目录观察、编辑器及草稿 | 135 通过 |
+| `ui/git` | 可见需求、观察缓存、命令与回执 | 43 通过 |
+| `ui/i18n` | 本地化消息标识、资源与解析 | 26 通过 |
+| `ui/sessions` | 阅读、回执、草稿、首发及保存标签恢复 | 317 通过 |
+| `ui/surface` | 通用 Dock、关闭结算与交互状态 | 34 通过。关闭确认构造器默认启用危险样式和 `triangle-alert` |
+| `ui/terminal` | PTY 协议、绑定、挂载和观测状态 | 187 单元测试通过。`window_reentry` 未找到已挂载的 AppKit 网格 |
+
+证据在 `.archify/client-extraction-validation/saved-tab-owners-*`。其余 16 个 crate 使用 `cargo test --all-targets --no-fail-fast --locked --offline -- --test-threads=1`，由 daemon 测试脚本启动，退出 101。macOS AppKit 仍需完成跨功能恢复验收。daemon 残留检查通过。
+
+将 Git watcher 的三个用例单独串行复跑，统一使用 `/private/tmp`。分支三个均失败。独立 `df1ac2e0` worktree 上，仓库从不存在到初始化和原生变更唤醒仍失败，linked worktree 隔离通过。记录见 `watcher-parity-{branch,main}.log`。
+
 ### 最近一轮注册迁移
 
 - Git 标签注册负责打开准入及当前内容投影。删除 `nsh/ui/dock/git.rs`，抽屉和 Dock 共用装配回调。Dock 恢复由各已注册编解码器认领保存载荷。

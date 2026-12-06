@@ -28,4 +28,9 @@ or needs a patch or readback. `registry/archive.rs` checks versions and chooses 
 workspace or control lane for archives and removal. The app projects registry
 updates and coordinates editor and layout cleanup.
 
+`provisioning` prepares the Reserve and Execute exchanges and correlates their
+receipts with the complete captured originals. Inspect is read-only and grants
+no authority to send again. The app supplies the selected control lane; the
+public provisioning operations still await a product entry point.
+
 Run `cargo nextest run -p octarium-client-workspace --lib --locked --offline`.

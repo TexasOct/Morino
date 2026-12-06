@@ -1,4 +1,11 @@
-//! Typed exchanges for the durable workspace reservation and execution API.
+//! Typed exchanges and receipt correlation for durable provisioning.
+mod receipts;
+
+pub use receipts::{
+    ExecutionOriginal, ReceiptError, ReservationOriginal, WorkspaceExecutionOutcome,
+    WorkspaceNativeAcceptance, WorkspaceProvisioningOutcome, WorkspaceReservation, draft_execution,
+};
+
 use std::{marker::PhantomData, sync::Arc};
 
 use octarium_api::ServiceId;

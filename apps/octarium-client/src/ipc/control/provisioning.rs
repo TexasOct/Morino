@@ -1,15 +1,11 @@
 //! One Reserve over the admitted control lane; durable Inspect never replays it.
-use octarium_api::{
-    BackendError, ErrorCode, ServiceId, SessionKey,
-    workspace::{
-        drafts::{
-            WorkspaceDraftIntent, WorkspaceDraftProposal, WorkspaceDraftProvisioningOriginal,
-            WorkspaceDraftReservation, WorkspaceDraftSettings,
-        },
-        provisioning::{WorkspaceReservationRecord, WorkspaceReservationState},
-    },
+use octarium_api::{BackendError, ServiceId, workspace::drafts::WorkspaceDraftIntent};
+use octarium_client_workspace::provisioning::{
+    Prepared, ReceiptError, ReservationOriginal, Reserve, inspect_reservation,
 };
-use octarium_client_workspace::provisioning::{Prepared, Reserve, inspect_reservation};
+pub use octarium_client_workspace::provisioning::{
+    WorkspaceProvisioningOutcome, WorkspaceReservation,
+};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_protocol::RequestId;
 use octarium_wire::workspace::provisioning::{
@@ -29,116 +25,39 @@ pub use execution::{
 #[cfg(test)]
 mod tests;
 
-/// Replies deliberately omit the daemon-owned client namespace. Decoding uses a
-/// local placeholder and drops it; correlation never compares or exposes it.
-const OMITTED_CLIENT: &str = "wire-client-omitted";
-
-#[derive(Debug)]
-pub enum WorkspaceProvisioningOutcome {
-    /// Durable registry membership facts only. Never an execution or Send claim.
-    Reserved(Box<WorkspaceReservation>),
-    Missing,
-    Busy(String),
-    Unknown(String),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorkspaceReservation {
-    pub intent: WorkspaceDraftIntent,
-    pub workspace: WorkspaceId,
-    pub session: SessionId,
-    pub state: WorkspaceReservationState,
-    pub revision: u64,
-    pub destination: SessionKey,
-    pub membership_epoch: u64,
-    pub effective_agent: String,
-    pub effective_settings: WorkspaceDraftSettings,
-}
-impl WorkspaceReservation {
-    /// Compact local custody only after comparing the complete captured original.
-    /// Publicly constructed receipts must pass the same correlation boundary.
-    pub fn draft_reservation(
-        &self,
-        original: &WorkspaceDraftProvisioningOriginal,
-    ) -> Result<WorkspaceDraftReservation, BackendError> {
-        original.validate()?;
-        if self.intent != original.intent
-            || self.workspace != original.workspace
-            || self.session != original.session
-        {
-            return Err(BackendError::new(
-                ErrorCode::InvalidInput,
-                "reservation differs from the captured local provisioning original",
-            ));
-        }
-        let reservation = WorkspaceDraftReservation {
-            state: self.state,
-            revision: self.revision,
-            destination: self.destination.clone(),
-            membership_epoch: self.membership_epoch,
-            effective_agent: self.effective_agent.clone(),
-            effective_settings: self.effective_settings.clone(),
-        };
-        reservation.validate_against(
-            &original.intent,
-            &WorkspaceDraftProposal {
-                operation: original.intent.operation.clone(),
-                workspace: original.workspace.clone(),
-                session: original.session.clone(),
-            },
-        )?;
-        Ok(reservation)
-    }
-}
-impl From<WorkspaceReservationRecord> for WorkspaceReservation {
-    fn from(value: WorkspaceReservationRecord) -> Self {
-        Self {
-            intent: value.original.intent,
-            workspace: value.original.workspace,
-            session: value.original.session,
-            state: value.state,
-            revision: value.revision,
-            destination: value.destination,
-            membership_epoch: value.membership_epoch,
-            effective_agent: value.effective_agent,
-            effective_settings: value.effective_settings,
-        }
+fn receipt_error(error: RemoteError) -> ReceiptError {
+    match error {
+        RemoteError::Operation(error) => ReceiptError::Operation(error),
+        error => ReceiptError::Unavailable(error.to_string()),
     }
 }
 
-/// Immutable captured proposal. Retain it before Reserve; Inspect addresses only
-/// this operation and may outlive the original connection and epoch.
+/// Immutable captured proposal for original-only observation.
 #[derive(Clone, Debug)]
-pub struct WorkspaceReservationOriginal {
-    original: WorkspaceDraftProvisioningOriginal,
-}
+pub struct WorkspaceReservationOriginal(ReservationOriginal);
 impl WorkspaceReservationOriginal {
     pub fn new(
         intent: WorkspaceDraftIntent,
         workspace: WorkspaceId,
         session: SessionId,
     ) -> Result<Self, BackendError> {
-        let original = WorkspaceDraftProvisioningOriginal {
-            intent,
-            workspace,
-            session,
-        };
-        original.validate()?;
-        Ok(Self { original })
+        ReservationOriginal::new(intent, workspace, session).map(Self)
     }
+
     pub fn intent(&self) -> &WorkspaceDraftIntent {
-        &self.original.intent
+        self.0.intent()
     }
+
     pub fn workspace(&self) -> &WorkspaceId {
-        &self.original.workspace
+        self.0.workspace()
     }
+
     pub fn session(&self) -> &SessionId {
-        &self.original.session
+        self.0.session()
     }
-    /// The target backend is captured with the original; a replacement control
-    /// lane on the same backend may inspect it at a new epoch.
+
     pub fn backend(&self) -> &octarium_api::BackendId {
-        &self.original.intent.target.backend
+        self.0.backend()
     }
 
     /// Durable observation; never mutates, allocates, acquires or executes.
@@ -148,7 +67,7 @@ impl WorkspaceReservationOriginal {
         expected: &ServiceId,
     ) -> WorkspaceProvisioningOutcome {
         let result = (|| {
-            if expected.backend != self.original.intent.target.backend {
+            if expected.backend != *self.backend() {
                 return Err(RemoteError::Closed(
                     "the provisioning original belongs to another backend".into(),
                 ));
@@ -165,7 +84,7 @@ impl WorkspaceReservationOriginal {
             inspect_reservation(
                 &lane.requests,
                 expected,
-                self.original.intent.operation.as_str().to_owned(),
+                self.intent().operation.as_str().to_owned(),
             )
             .map_err(RemoteError::from)
         })();
@@ -177,48 +96,8 @@ impl WorkspaceReservationOriginal {
         result: Result<WireWorkspaceProvisioningReply, RemoteError>,
         executed: bool,
     ) -> WorkspaceProvisioningOutcome {
-        match result {
-            Ok(reply) => {
-                if let Err(error) = reply.validate() {
-                    return WorkspaceProvisioningOutcome::Unknown(error.to_string());
-                }
-                if reply.operation != self.original.intent.operation.as_str() {
-                    return WorkspaceProvisioningOutcome::Unknown(
-                        "provisioning reply names another operation".into(),
-                    );
-                }
-                match reply.record {
-                    Some(record) => {
-                        let client =
-                            octarium_api::workspace::provisioning::WorkspaceProvisioningClient::parse(
-                                OMITTED_CLIENT,
-                            )
-                            .expect("literal omitted client");
-                        match record.to_api(client) {
-                            Ok(record)
-                                if record.original.intent == self.original.intent
-                                    && record.original.workspace == self.original.workspace
-                                    && record.original.session == self.original.session =>
-                            {
-                                WorkspaceProvisioningOutcome::Reserved(Box::new(record.into()))
-                            }
-                            _ => WorkspaceProvisioningOutcome::Unknown(
-                                "provisioning receipt differs from the captured immutable original"
-                                    .into(),
-                            ),
-                        }
-                    }
-                    None if !executed => WorkspaceProvisioningOutcome::Missing,
-                    None => WorkspaceProvisioningOutcome::Unknown(
-                        "reserve returned no durable receipt; inspect without replay".into(),
-                    ),
-                }
-            }
-            Err(RemoteError::Operation(error)) if error.code == ErrorCode::Busy => {
-                WorkspaceProvisioningOutcome::Busy(error.detail)
-            }
-            Err(error) => WorkspaceProvisioningOutcome::Unknown(error.to_string()),
-        }
+        self.0
+            .observe_reply(result.map_err(receipt_error), executed)
     }
 }
 

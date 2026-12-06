@@ -53,6 +53,11 @@ impl Publisher {
 
     /// Internal builds have no Apple anchor to assess, so the candidate must
     /// carry the installed services unchanged.
+    #[cfg(all(
+        target_os = "macos",
+        target_arch = "aarch64",
+        not(feature = "ota-preview")
+    ))]
     pub(super) fn requires_retained_services(&self) -> bool {
         self.continuity.is_some()
     }

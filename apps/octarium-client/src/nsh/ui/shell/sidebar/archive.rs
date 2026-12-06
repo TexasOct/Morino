@@ -658,45 +658,41 @@ pub(super) fn manager(
         scope.get();
         opened.set(false);
     });
-    view()
-        .flex_col()
-        .min_h(px(0.0))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(space::SM))
-                .child(
-                    view().flex_1().min_w(px(0.0)).child(
-                        octarium_ui_component::button::with_availability(
-                            footer_action("inbox")
-                                .disabled(move || unavailable.get() || blocked.get()),
-                            unavailable,
-                        )
-                        .selected(move || opened.get())
-                        .on_press(move || {
-                            if opened.get_untracked() {
-                                opened.set(false);
-                            } else {
-                                opened.set(true);
-                                refresh_archives(&open, scope.get_untracked());
-                            }
-                        })
-                        .child(text(move || tr(MessageId::NavigatorDaemonArchives)).truncate())
-                        .child(when(
-                            move || {
-                                model.with(|m| {
-                                    m.archive.scope == scope.get() && !m.archive.rows.is_empty()
-                                })
-                            },
-                            move || {
-                                octarium_ui_component::badge::count_badge(move || {
-                                    model.with(|m| m.archive.rows.len().to_string())
-                                })
-                            },
-                        )),
-                    ),
-                )
-                .child(settings_button),
-        )
+    view().flex_col().min_h(px(0.0)).child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(space::SM))
+            .child(
+                view().flex_1().min_w(px(0.0)).child(
+                    octarium_ui_component::button::with_availability(
+                        footer_action("inbox").disabled(move || unavailable.get() || blocked.get()),
+                        unavailable,
+                    )
+                    .selected(move || opened.get())
+                    .on_press(move || {
+                        if opened.get_untracked() {
+                            opened.set(false);
+                        } else {
+                            opened.set(true);
+                            refresh_archives(&open, scope.get_untracked());
+                        }
+                    })
+                    .child(text(move || tr(MessageId::NavigatorDaemonArchives)).truncate())
+                    .child(when(
+                        move || {
+                            model.with(|m| {
+                                m.archive.scope == scope.get() && !m.archive.rows.is_empty()
+                            })
+                        },
+                        move || {
+                            octarium_ui_component::badge::count_badge(move || {
+                                model.with(|m| m.archive.rows.len().to_string())
+                            })
+                        },
+                    )),
+                ),
+            )
+            .child(settings_button),
+    )
 }

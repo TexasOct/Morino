@@ -81,6 +81,16 @@ pub(crate) struct Candidate {
     expires_at: DateTime<Utc>,
     action: Option<Url>,
     artifact: Option<Arc<package::Artifact>>,
+    /// Packaging continuity, read only by the direct-install path. Other
+    /// configurations still parse and retain it from the manifest.
+    #[cfg_attr(
+        not(all(
+            target_os = "macos",
+            target_arch = "aarch64",
+            not(feature = "ota-preview")
+        )),
+        allow(dead_code)
+    )]
     pub(crate) retains_services: bool,
 }
 

@@ -150,6 +150,8 @@
 
 `e853f6ac` 等待普通 Enter 写入 PTY，再校验 Shift+Enter 与下一次输入的写入顺序。`ba97e509` 处理网格缩小时保留行的越界查询。Terminal 的 188 项单元、客户端的 4 项终端网格测试及 6 项 AppKit 重入场景通过，客户端终端测试日志中未出现先前的行索引 panic。记录见 `terminal-viewport-rows-*`。
 
+`00dd0eb5` 的格式、锁定离线工作区检查、严格 Clippy、52 项架构、macOS 宿主和 daemon 残留检查通过。全量串行在客户端库退出 101，679 通过，5 失败，1 忽略。会话详情流重开用例在核对阅读来源时收到 `Busy`，其余四项为 Files/Git 流和 Git 运行时可见性。记录见 `terminal-workspace-final-*`。
+
 ### 最近一轮注册迁移
 
 - Git 标签注册负责打开准入及当前内容投影。删除 `nsh/ui/dock/git.rs`，抽屉和 Dock 共用装配回调。Dock 恢复由各已注册编解码器认领保存载荷。

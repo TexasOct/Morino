@@ -15,10 +15,7 @@ pub use drag::source_selection_after_drag;
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
-use octarium_api::{
-    ErrorCode, ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey,
-    terminal_agents::TerminalAgentKind,
-};
+use octarium_api::{SessionKey, WorkspaceKey, terminal_agents::TerminalAgentKind};
 use octarium_domain::{
     RuntimeState,
     workspace::{SessionTabLabel, SessionTabLabels, WorkspacePanelPayload},
@@ -33,92 +30,6 @@ use octarium_ui_theme::{
     brand::{self, AgentMark},
     style::{self, StatusLight},
 };
-
-use crate::{controller::mailbox::SessionMailbox, row::SessionRow};
-
-/// A missing source may retire a saved tab after the dormant session's draft
-/// state is known and empty. The host also checks for unflushed local edits.
-pub fn can_discard_missing_saved_tab(row: &SessionRow) -> bool {
-    row.incarnation.is_some()
-        && row.generation.is_none()
-        && row.state == RuntimeState::Dormant
-        && row.composer.durable_revision.is_some()
-        && row.composer.all_drafts_empty
-        && row.composer.text.is_empty()
-        && row.composer.attachments.is_empty()
-        && row.composer.images.is_empty()
-        && !row.composer.pending
-        && row.history_error.as_ref().is_some_and(|error| {
-            error.code == ErrorCode::SourceMissing
-                && matches!(error.resource.as_deref(), Some(ResourceKey::Session(key)) if key == &row.key)
-        })
-}
-
-pub struct SavedTabRestore<'a> {
-    workspace: &'a WorkspaceKey,
-    request: u64,
-    service: &'a ServiceId,
-    sessions: &'a [SessionRow],
-}
-
-impl<'a> SavedTabRestore<'a> {
-    /// Restore may request a reading only against the currently observed service for the layout.
-    pub fn register(
-        workspace: &'a WorkspaceKey,
-        request: u64,
-        observed: Option<(&'a ServiceId, &WorkspaceKey)>,
-        sessions: &'a [SessionRow],
-    ) -> Option<Self> {
-        let (service, selected) = observed?;
-        (selected == workspace && service.backend == workspace.backend && service.epoch != 0)
-            .then_some(Self {
-                workspace,
-                request,
-                service,
-                sessions,
-            })
-    }
-
-    pub fn selected<'b>(
-        &self,
-        key: &'b SessionKey,
-        explicitly_closed: impl FnOnce() -> bool,
-    ) -> Option<RestoreAction<'a, 'b>> {
-        (&key.workspace == self.workspace
-            && !self.sessions.iter().any(|row| &row.key == key)
-            && !explicitly_closed())
-        .then_some(RestoreAction {
-            request: self.request,
-            service: self.service,
-            key,
-        })
-    }
-}
-
-pub struct RestoreAction<'a, 'b> {
-    pub request: u64,
-    pub service: &'a ServiceId,
-    pub key: &'b SessionKey,
-}
-
-impl RestoreAction<'_, '_> {
-    pub fn submit(self, mailbox: &SessionMailbox) -> Result<(), String> {
-        mailbox.restore(self.request, self.service.clone(), self.key.clone())
-    }
-}
-
-pub fn restore_saved_tab(
-    workspace: &WorkspaceKey,
-    payload: WorkspacePanelPayload,
-) -> Option<SessionKey> {
-    let WorkspacePanelPayload::Session(session) = payload else {
-        return None;
-    };
-    Some(SessionKey {
-        workspace: workspace.clone(),
-        session,
-    })
-}
 
 pub type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 /// The session's observed settings entry, when the window has one.

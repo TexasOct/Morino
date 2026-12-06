@@ -70,7 +70,7 @@ pub(super) const SESSION: Codec = Codec {
             .saved_tab(key, workspace, labels)
     },
     decode: |_, workspace, payload, _| {
-        octarium_ui_sessions::tab::restore_saved_tab(workspace, payload)
+        octarium_ui_sessions::tab::saved::restore_saved_tab(workspace, payload)
             .map(PaneItem::session)
             .ok_or_else(unsupported)
     },

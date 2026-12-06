@@ -15,7 +15,7 @@ use octarium_domain::workspace::{
     DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels, WorkspacePanelPayload,
     encode_panel_snapshot,
 };
-use octarium_ui_sessions::tab::{RestoreAction, SavedTabRestore};
+use octarium_ui_sessions::tab::saved::{RestoreAction, SavedTabRestore};
 
 use octarium_client_store::ClientStore;
 use octarium_ui_settings::preferences::LocalStateHandle;
@@ -764,15 +764,11 @@ impl ViewState {
         let select_default = !self.first_send_waiting_for_session(model);
         for row in &model.sessions {
             let is_tab = |item: &PaneItem| item.as_session() == Some(&row.key);
-            // Preserve native edits that have not reached the session projection.
-            if &row.key.workspace == workspace
-                && model.service.is_some()
-                && octarium_ui_sessions::tab::can_discard_missing_saved_tab(row)
-                && !self
-                    .session_hosts()
+            if SavedTabRestore::should_retire(workspace, model.service.as_ref(), row, || {
+                self.session_hosts()
                     .iter()
                     .any(|host| host.id.key == row.key && host.composer.retention_pending())
-            {
+            }) {
                 let matches_resource = |resource: &ResourcePlacementId| matches!(&resource.identity, ResourceIdentity::Session { key, .. } if key == &row.key);
                 let has_tab = next.destinations.iter().any(|((key, _), tabs)| {
                     key == workspace

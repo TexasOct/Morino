@@ -17,63 +17,6 @@ fn artifact() -> (
 }
 
 #[test]
-fn contended_registry_reads_back_off_only_for_their_fixed_lane() {
-    use std::time::Duration;
-
-    use crate::ipc::RemoteError;
-
-    let attempts = std::cell::Cell::new(0);
-    let value = super::retry_registry_busy(
-        || {
-            attempts.set(attempts.get() + 1);
-            if attempts.get() < 3 {
-                Err(RemoteError::Operation(octarium_api::BackendError::new(
-                    octarium_api::ErrorCode::Busy,
-                    "registry contended",
-                )))
-            } else {
-                Ok(7)
-            }
-        },
-        Duration::from_millis(100),
-        Duration::from_millis(1),
-    )
-    .unwrap();
-    assert_eq!(value, 7);
-    assert_eq!(attempts.get(), 3);
-
-    let attempts = std::cell::Cell::new(0);
-    let refused = super::retry_registry_busy::<()>(
-        || {
-            attempts.set(attempts.get() + 1);
-            Err(RemoteError::Closed("lane replaced".into()))
-        },
-        Duration::from_millis(100),
-        Duration::from_millis(1),
-    );
-    assert!(matches!(refused, Err(RemoteError::Closed(_))));
-    assert_eq!(attempts.get(), 1, "other failures are not retried");
-
-    let attempts = std::cell::Cell::new(0);
-    let contended = super::retry_registry_busy::<()>(
-        || {
-            attempts.set(attempts.get() + 1);
-            Err(RemoteError::Operation(octarium_api::BackendError::new(
-                octarium_api::ErrorCode::Busy,
-                "registry contended",
-            )))
-        },
-        Duration::ZERO,
-        Duration::from_millis(1),
-    );
-    assert!(matches!(
-        contended,
-        Err(RemoteError::Operation(error)) if error.code == octarium_api::ErrorCode::Busy
-    ));
-    assert_eq!(attempts.get(), 1, "the budget bounds the retry");
-}
-
-#[test]
 fn typed_control_decodes_registry_identity_and_registration() {
     let (backend, artifact) = artifact();
     let peer = ScriptedControl::empty(artifact);

@@ -142,6 +142,14 @@
 
 `16a82aaf` 让 `window_reentry` 夹具在启动时选用 AppKit 网格。清除外部 `OCTARIUM_TERMINAL_GRID` 后，基线、导航、文件链接、遮挡和两项释放队列场景全部通过。记录见 `window-reentry-explicit-grid.log`。
 
+`d91b09c5` 修正紧凑终端触控键的最小宽度。`40d6cff3` 用 Escape 验证紧凑导航全宽目录关闭后的焦点恢复。两项在同一轮全量串行中通过。
+
+`a264d811` 让工作区获取在同一通道有界重试未分配 ticket 的 `Busy`。25 项工作区及重连定向测试通过，热切换恢复在全量串行中通过。该版本的格式、锁定离线工作区检查、严格 Clippy、52 项架构检查、macOS 宿主与 daemon 残留检查通过。全量串行在客户端库退出 101，679 通过，5 失败，1 忽略。失败包括四项 Files/Git 流测试和 Git 运行时可见性。记录见 `workspace-busy-final-*`。
+
+独立的 macOS FSEvents 探针在 `/private/tmp` 两次都未收到 `HEAD` 与普通文件更新，在工作树下收到了两项更新。将 `TMPDIR` 移入工作树后，daemon 的三个观察用例通过一项，客户端的五个观察用例通过一项。记录见 `watcher-os-probe-*` 和 `watcher-worktree-tmp-*`。
+
+`e853f6ac` 等待普通 Enter 写入 PTY，再校验 Shift+Enter 与下一次输入的写入顺序。`ba97e509` 处理网格缩小时保留行的越界查询。Terminal 的 188 项单元、客户端的 4 项终端网格测试及 6 项 AppKit 重入场景通过，客户端终端测试日志中未出现先前的行索引 panic。记录见 `terminal-viewport-rows-*`。
+
 ### 最近一轮注册迁移
 
 - Git 标签注册负责打开准入及当前内容投影。删除 `nsh/ui/dock/git.rs`，抽屉和 Dock 共用装配回调。Dock 恢复由各已注册编解码器认领保存载荷。

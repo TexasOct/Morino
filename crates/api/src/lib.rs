@@ -2,6 +2,7 @@
 pub mod backend;
 pub mod capabilities;
 pub mod commands;
+pub mod draft_scope;
 pub mod error;
 pub mod events;
 pub mod files;
@@ -21,6 +22,7 @@ pub use commands::{
     Command, CommandResult, QueueControlKind, QueueControlReceipt, QueueControlRecovery,
     QueueRecoveryKey, QueueRecoverySnapshot, QueuedText,
 };
+pub use draft_scope::{DraftAdapterError, DraftScope};
 pub use error::{BackendError, ErrorCode};
 pub use events::{Subscription, SubscriptionPoll, Wake};
 pub use identity::{BackendId, FileKey, RequestId, ServiceId, SessionKey, WorkspaceKey};

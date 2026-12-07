@@ -261,6 +261,7 @@ fn refused_permits_explicit_retry_unknown_and_malformed_never_replay() {
 
 #[test]
 fn edit_and_stop_receipt_orders_import_only_canonical_item_recovery_once_and_preserve_draft() {
+    use octarium_api::DraftScope;
     use octarium_api::{
         QueueControlKind, QueueControlReceipt, QueueControlRecovery, QueuedText,
         commands::QueuePayload,
@@ -269,7 +270,6 @@ fn edit_and_stop_receipt_orders_import_only_canonical_item_recovery_once_and_pre
         ConversationDrafts,
         session::{PromptFile, PromptImage},
     };
-    use octarium_store::persistence::DraftScope;
 
     use crate::controller::{
         SessionDraftStore,
@@ -422,9 +422,9 @@ fn edit_and_stop_receipt_orders_import_only_canonical_item_recovery_once_and_pre
 
 #[test]
 fn legacy_receipt_proof_retains_original_payload_and_reports_block_without_import_or_replay() {
+    use octarium_api::DraftScope;
     use octarium_api::{QueueRecoveryKey, SessionDraft, commands::QueuePayload};
     use octarium_domain::ConversationDrafts;
-    use octarium_store::persistence::DraftScope;
 
     use crate::controller::SessionDraftStore;
 

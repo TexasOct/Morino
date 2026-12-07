@@ -718,7 +718,6 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-domain",
                 "octarium-i18n",
                 "octarium-protocol",
-                "octarium-store",
                 "octarium-sync",
                 "octarium-ui-component",
                 "octarium-ui-ipc",
@@ -840,8 +839,6 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-domain",
                 // Owner-local bounded history diagnostics; logging never links UI.
                 "octarium-logging",
-                // Session drafts and feature-owned persistence primitives.
-                "octarium-store",
                 // Draft/acknowledgment queues share neutral recovery.
                 "octarium-sync",
                 "octarium-ui-component",

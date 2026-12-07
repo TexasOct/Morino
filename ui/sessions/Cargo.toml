@@ -24,7 +24,6 @@ octarium-ui-store.workspace      = true
 octarium-domain.workspace       = true
 octarium-i18n.workspace         = true
 octarium-logging.workspace      = true
-octarium-store.workspace        = true
 octarium-sync.workspace         = true
 octarium-ui-component.workspace = true
 octarium-ui-message.workspace   = true

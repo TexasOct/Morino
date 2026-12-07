@@ -112,6 +112,7 @@ impl octarium_ui_files::runtime::DraftPersistenceHost<crate::RemoteWorkspace>
     for ClientDraftPersistenceHost
 {
     type Control = ClientControl;
+    type Seed = ClientStateV4;
 
     fn fetch_seed(
         &self,
@@ -132,7 +133,7 @@ impl octarium_ui_files::runtime::DraftPersistenceHost<crate::RemoteWorkspace>
         client_directory: &Path,
         workspace: &std::sync::Arc<crate::RemoteWorkspace>,
         seed: Option<ClientStateV4>,
-        draft_scope: octarium_store::persistence::DraftScope,
+        draft_scope: octarium_api::DraftScope,
     ) -> Result<std::sync::Arc<dyn octarium_api::files::FilesClientPersistence>, String> {
         let store = open_remote_preferences_with_seed(control, client_directory, workspace, seed)?;
         Ok(std::sync::Arc::new(store.file_drafts(draft_scope)))

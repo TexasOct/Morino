@@ -2,10 +2,11 @@
 use std::sync::Arc;
 
 use crate::file_access::{ImageChunk, OpenedImage};
-use octarium_domain::workspace::WorkspaceFileId;
-use octarium_store::files::{
-    FileImage, FileImageSnapshotExt as _, FileOperationError, MAX_IMAGE_BYTES,
+use octarium_domain::{
+    files::{FileImage, FileOperationError, MAX_IMAGE_BYTES},
+    workspace::WorkspaceFileId,
 };
+use octarium_ui_store::private::file_image_from_snapshot;
 use tokio::sync::Semaphore;
 
 use super::{CapturedSource, read_error};
@@ -100,6 +101,6 @@ impl CapturedSource {
             WorkspaceFileId::new(canonical)
         }
         .map_err(|_| FileOperationError::Denied)?;
-        FileImage::from_snapshot(file_id, Arc::from(bytes), fingerprint)
+        file_image_from_snapshot(file_id, Arc::from(bytes), fingerprint)
     }
 }

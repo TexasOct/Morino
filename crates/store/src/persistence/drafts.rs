@@ -3,7 +3,6 @@
 //! This module is the draft namespace root: it owns the persisted draft records
 //! and exposes the scope keys and the split-generation file-draft adapter.
 
-pub(super) mod draft_scope;
 pub(super) mod file_drafts;
 mod redb_drafts;
 
@@ -22,16 +21,14 @@ use octarium_domain::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub use self::{
-    draft_scope::{DraftAdapterError, DraftScope},
-    file_drafts::{
-        FilesClientPersistence, GenerationDraftStore, copy_workspace_drafts,
-        migrate_workspace_file_drafts_to_session, prepare_client_draft_dir,
-        prepare_client_draft_session_dir,
-    },
+pub use self::file_drafts::{
+    FilesClientPersistence, GenerationDraftStore, copy_workspace_drafts,
+    migrate_workspace_file_drafts_to_session, prepare_client_draft_dir,
+    prepare_client_draft_session_dir,
 };
 use super::base::atomic::write_atomic_with_names;
 use crate::{files::service::MAX_EDITABLE_BYTES, persistence::UiMetadataStore};
+pub use octarium_api::{DraftAdapterError, DraftScope};
 
 const VERSION: u32 = 1;
 // JSON can escape each byte in both the editor and baseline text as six bytes.

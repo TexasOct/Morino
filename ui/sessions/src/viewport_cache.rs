@@ -16,8 +16,8 @@ use std::{
 };
 
 use octarium_api::{SessionKey, snapshots::ViewportSource};
-use octarium_store::persistence::{PrivateBlobStore, hex_digest};
 use octarium_ui_message::transcripts::CapturedViewport;
+use octarium_ui_store::private::{PrivateBlobStore, hex_digest};
 use serde::{Deserialize, Serialize};
 
 pub type Previews = HashMap<SessionKey, Preview>;

@@ -16,11 +16,10 @@ use std::{
 };
 
 use octarium_api::{
-    SessionKey, WorkspaceKey,
+    DraftScope, SessionKey, WorkspaceKey,
     files::{FileDraft, FilesClientPersistence},
 };
 use octarium_domain::workspace::WorkspaceFileId;
-use octarium_store::persistence::DraftScope;
 
 use crate::browser::FilesScope;
 

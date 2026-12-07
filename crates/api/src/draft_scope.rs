@@ -1,6 +1,6 @@
 //! Shared identity validation for client-owned file and session draft storage.
 
-use octarium_api::{
+use crate::{
     BackendId,
     identity::{FileKey, SessionKey, WorkspaceKey},
 };

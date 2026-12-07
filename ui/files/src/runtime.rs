@@ -11,10 +11,9 @@ use std::{
 };
 
 use octarium_api::{
-    BackendId, ServiceId, SessionKey, WorkspaceKey, files::FilesClientPersistence,
+    BackendId, DraftScope, ServiceId, SessionKey, WorkspaceKey, files::FilesClientPersistence,
 };
 use octarium_domain::settings::file_tree::FileTreePreferences;
-use octarium_store::persistence::{ClientStateV4, DraftScope};
 use octarium_ui_ipc::request::Requests;
 
 use crate::browser::FilesScope;
@@ -41,23 +40,27 @@ pub trait FileTreePreferencesStore: Send + Sync + 'static {
     fn retry_open(&self) {}
 }
 
+/// Asynchronous seed fetch outcome returned by [`DraftPersistenceHost::fetch_seed`].
+pub type SeedFuture<S> = Pin<Box<dyn Future<Output = Result<Option<S>, String>> + Send>>;
+
 /// Host adapter for asynchronous remote preference seeding and draft store setup.
 pub trait DraftPersistenceHost<O: FilesWorkspaceOwner>: Send + Sync + 'static {
     type Control: Clone + Send + Sync + 'static;
+    type Seed: Send + 'static;
 
     fn fetch_seed(
         &self,
         control: Self::Control,
         client_directory: PathBuf,
         backend: BackendId,
-    ) -> Pin<Box<dyn Future<Output = Result<Option<ClientStateV4>, String>> + Send>>;
+    ) -> SeedFuture<Self::Seed>;
 
     fn open_drafts(
         &self,
         control: &Self::Control,
         client_directory: &Path,
         workspace: &Arc<O>,
-        seed: Option<ClientStateV4>,
+        seed: Option<Self::Seed>,
         draft_scope: DraftScope,
     ) -> Result<Arc<dyn FilesClientPersistence>, String>;
 }

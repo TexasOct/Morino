@@ -534,7 +534,7 @@ mod tests {
     fn stop_restoration_preserves_draft_without_publishing_success_feedback() {
         use std::time::{Duration, Instant};
 
-        use octarium_store::persistence::DraftScope;
+        use octarium_api::DraftScope;
 
         use crate::controller::SessionDraftStore;
 

@@ -556,12 +556,12 @@ mod tests {
 
 #[cfg(test)]
 mod receipt_origin_tests {
+    use octarium_api::DraftScope;
     use octarium_api::{SessionDraft, requests::RequestQueue};
     use octarium_domain::{
         ConversationDrafts,
         session::{PromptFile, PromptImage},
     };
-    use octarium_store::persistence::DraftScope;
 
     use crate::controller::SessionDraftStore;
 

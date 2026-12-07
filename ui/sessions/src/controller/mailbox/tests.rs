@@ -340,7 +340,7 @@ fn attachment_mailbox_persists_then_delivers_real_contents() {
     let directory = tempfile::tempdir().unwrap();
     let store = crate::controller::SessionDraftStore::new(
         directory.path().join("drafts"),
-        octarium_store::persistence::DraftScope::new(
+        octarium_api::DraftScope::new(
             key.workspace.backend.clone(),
             key.workspace.workspace.clone(),
         ),
@@ -642,7 +642,7 @@ fn compact_uses_native_command_and_clears_draft_only_after_success() {
     let directory = tempfile::tempdir().unwrap();
     let store = crate::controller::SessionDraftStore::new(
         directory.path(),
-        octarium_store::persistence::DraftScope::new(
+        octarium_api::DraftScope::new(
             key.workspace.backend.clone(),
             key.workspace.workspace.clone(),
         ),
@@ -778,7 +778,7 @@ fn multiple_sends_enqueue_exact_files_images_caption_and_keep_new_unsent_occurre
     let directory = tempfile::tempdir().unwrap();
     let store = crate::controller::SessionDraftStore::new(
         directory.path(),
-        octarium_store::persistence::DraftScope::new(
+        octarium_api::DraftScope::new(
             key.workspace.backend.clone(),
             key.workspace.workspace.clone(),
         ),
@@ -1071,7 +1071,7 @@ fn asynchronous_draft_receipt_dirties_only_its_row_without_a_backend_revision() 
     let directory = tempfile::tempdir().unwrap();
     let store = crate::controller::SessionDraftStore::new(
         directory.path(),
-        octarium_store::persistence::DraftScope::new(
+        octarium_api::DraftScope::new(
             key.workspace.backend.clone(),
             key.workspace.workspace.clone(),
         ),

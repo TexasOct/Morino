@@ -2,6 +2,7 @@
 pub mod client_import;
 mod document;
 mod layout;
+pub mod private;
 mod writer;
 
 pub use document::{

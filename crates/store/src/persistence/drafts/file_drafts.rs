@@ -23,11 +23,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 mod tests;
 
-use super::{
-    DraftStore, FileDraft,
-    draft_scope::{DraftAdapterError, DraftScope},
-    redb_drafts::RedbDraftStore,
-};
+use super::{DraftAdapterError, DraftScope, DraftStore, FileDraft, redb_drafts::RedbDraftStore};
 use crate::persistence::{SplitStorePaths, base::atomic::write_atomic};
 
 pub use octarium_api::files::FilesClientPersistence;

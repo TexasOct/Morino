@@ -1,6 +1,5 @@
 //! Choose the namespace for retained file drafts from the observed session order.
-use octarium_api::{SessionKey, WorkspaceKey};
-use octarium_store::persistence::DraftScope;
+use octarium_api::{DraftScope, SessionKey, WorkspaceKey};
 
 pub fn resolve(
     workspace: &WorkspaceKey,

@@ -1,7 +1,7 @@
 //! Close admission and retirement for a retained terminal binding.
 use std::sync::atomic::Ordering;
 
-use octarium_ui_surface::window::close::{CloseDecision, CloseHandle, CloseJob, CloseProgress};
+use octarium_ui_window::window::close::{CloseDecision, CloseHandle, CloseJob, CloseProgress};
 
 use super::Binding;
 use crate::controller::TerminalState;

@@ -5,7 +5,7 @@
 会话内部语义见 [sessions.md](sessions.md)。
 
 相关 crate：`octarium-domain/workspace`、`octarium-api`、`octarium-store/workspaces`、
-`octarium-wire`、`ui/files`、`ui/surface`、`ui/settings`、`octarium-i18n`。
+`octarium-wire`、`ui/files`、`ui/window`、`ui/settings`、`octarium-i18n`。
 
 ## Project
 
@@ -165,12 +165,12 @@ ListDirectory / ResolveFile(path) → FileKey
 
 ## 共享外观层
 
-`ui/theme`、`ui/surface`、`ui/text`、`ui/syntax` 是跨特性的共享层：
+`ui/theme`、`ui/window`、`ui/text`、`ui/syntax` 是跨特性的共享层：
 
 | crate | 职责 |
 | --- | --- |
 | `ui/theme` | Material 主题身份、设计 token、唯一的 NSH 样式适配器 |
-| `ui/surface` | 特性 crate 向 NSH shell 注册的页面贡献、Dock、菜单、通知 |
+| `ui/window` | 特性 crate 向 NSH shell 注册的页面贡献、Dock、菜单、通知 |
 | `ui/text` | 可选中的富文本与有界图片绘制 |
 | `ui/syntax` | 语法资源、增量解析、解析服务与 NSH 高亮器 |
 

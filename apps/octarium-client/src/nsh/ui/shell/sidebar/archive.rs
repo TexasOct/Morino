@@ -1,7 +1,7 @@
 //! Workspace archive actions and unified multi-host archive modal.
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
-use octarium_ui_surface::dialog::{self, Action};
 use octarium_ui_theme::style::space;
+use octarium_ui_window::dialog::{self, Action};
 
 use super::*;
 use octarium_ui_theme::viewport;

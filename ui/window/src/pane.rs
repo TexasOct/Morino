@@ -8,9 +8,9 @@ use std::{
     sync::Arc,
 };
 
+use crate::window::resource::ResourceKey;
 use octarium_api::SessionKey;
 use octarium_domain::workspace::{BrowserTabId, WorkspaceFileId};
-use octarium_ui_surface::window::resource::ResourceKey;
 
 pub trait PanePayload: fmt::Debug + Send + Sync + 'static {
     fn kind(&self) -> &'static str;

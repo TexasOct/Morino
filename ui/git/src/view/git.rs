@@ -40,8 +40,8 @@ fn count(copy: GitCopy, id: MessageId, value: usize) -> String {
             .tr(id, &[("count", UiValue::Unsigned(value as u64))])
     })
 }
-use octarium_ui_surface::{Page, PageDescriptor, PageId};
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_window::{Page, PageDescriptor, PageId};
 
 fn compact_git_segment(icon: &str) -> nsh_base::ButtonElement {
     style::equal_segment(icon)
@@ -281,7 +281,7 @@ pub fn git_panel_localized(
         } else {
             available
         };
-        octarium_ui_surface::dock::splitter::SplitterLayout {
+        octarium_ui_window::dock::splitter::SplitterLayout {
             bounds: [0.0, height, size.width.0, seam],
             ratio: if available > 0.0 {
                 height / available
@@ -1391,7 +1391,7 @@ pub fn git_panel_localized(
                         .child(when(
                             move || !has_tile && model.with(|m| m.target.is_some()),
                             move || {
-                                octarium_ui_surface::dock::splitter::hairline_splitter(
+                                octarium_ui_window::dock::splitter::hairline_splitter(
                                     nsh_core::geometry::Axis::Vertical,
                                     history_split,
                                     blocked,

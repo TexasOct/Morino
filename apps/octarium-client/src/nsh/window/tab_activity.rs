@@ -1,6 +1,6 @@
 //! One observer for the window, not one read receipt per mounted header.
 use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_ui_surface::window::{resource::ResourceKey, tab::activity};
+use octarium_ui_window::window::{resource::ResourceKey, tab::activity};
 
 use super::{pane::item::PaneItem, *};
 use octarium_ui_sessions::tab::SessionTabSnapshot;

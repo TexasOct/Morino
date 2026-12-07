@@ -1,7 +1,7 @@
 //! Leaf-local navigation with shared canonical placement and real-close custody.
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_surface::window::close::{CloseKind, ClosePhase, ClosePrompt};
+use octarium_ui_window::window::close::{CloseKind, ClosePhase, ClosePrompt};
 
 use super::placement::{Destinations, Placements, ResourceIdentity, ResourcePlacementId};
 pub(crate) use crate::nsh::window::pane::item::PaneItem;

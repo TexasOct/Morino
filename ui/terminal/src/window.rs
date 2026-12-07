@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use octarium_ui_surface::window::close::{CloseHandle, CloseKind, ClosePromptItem};
+use octarium_ui_window::window::close::{CloseHandle, CloseKind, ClosePromptItem};
 use octarium_ui_theme::occlusion::PopupExit;
 use octarium_ui_window::{feature::WindowFeature, pane::PaneItem, placement::ResourceIdentity};
 

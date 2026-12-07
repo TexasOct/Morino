@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_ui_files::view::editor::FileDock;
 use octarium_ui_sessions::window::SessionDock;
-use octarium_ui_surface::dock::{retained::RetainedContent, tiling::Projection};
+use octarium_ui_window::dock::{retained::RetainedContent, tiling::Projection};
 use octarium_ui_syntax::service::SyntaxService;
 use octarium_ui_terminal::view::{TerminalDock, TerminalDockActions, TerminalFocus, TerminalFont};
 
@@ -44,13 +44,13 @@ pub(in crate::nsh::ui) fn mount(
     };
     let primary_surface = {
         let state = state.clone();
-        Rc::new(move |leaf: octarium_ui_surface::dock::tiling::LeafId| {
+        Rc::new(move |leaf: octarium_ui_window::dock::tiling::LeafId| {
             state.for_leaf(leaf.0).primary_surface.get()
         })
     };
     let activate = {
         let state = state.clone();
-        Rc::new(move |leaf: octarium_ui_surface::dock::tiling::LeafId| {
+        Rc::new(move |leaf: octarium_ui_window::dock::tiling::LeafId| {
             state.for_leaf(leaf.0).activate()
         })
     };

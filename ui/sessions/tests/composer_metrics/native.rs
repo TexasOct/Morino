@@ -13,7 +13,7 @@ use octarium_ui_sessions::composer::{
     macos,
     protocol::{EditorEvent, EditorMeasure, EditorRequest, EventKind, Selection},
 };
-use octarium_ui_surface::native_view::NativeView;
+use octarium_ui_window::native_view::NativeView;
 
 #[path = "keyboard.rs"]
 mod keyboard;

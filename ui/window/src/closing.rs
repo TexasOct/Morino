@@ -1,16 +1,16 @@
 //! Window-retained close captures, queue types, and close-prompt copy helpers.
 
+use crate::dock::tiling::LeafId;
+pub use crate::window::close::{CloseKind, ClosePhase, ClosePrompt};
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_surface::dock::tiling::LeafId;
-pub use octarium_ui_surface::window::close::{CloseKind, ClosePhase, ClosePrompt};
 
 use crate::{
     pane::PaneItem,
     placement::{ResourceIdentity, ResourcePlacementId},
 };
 
-pub type CloseQueue = octarium_ui_surface::window::close::CloseQueue<CloseCapture>;
+pub type CloseQueue = crate::window::close::CloseQueue<CloseCapture>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CloseCapture {

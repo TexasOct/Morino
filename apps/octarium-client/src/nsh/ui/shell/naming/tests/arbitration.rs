@@ -1,5 +1,5 @@
 //! Window presenters never stack native focus traps or drop queued close custody.
-use octarium_ui_surface::dock::tiling::LeafId;
+use octarium_ui_window::dock::tiling::LeafId;
 
 use super::*;
 use crate::nsh::window::closing::CloseCapture;

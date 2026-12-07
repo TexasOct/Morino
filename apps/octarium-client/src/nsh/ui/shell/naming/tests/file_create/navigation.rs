@@ -5,7 +5,7 @@ use octarium_api::{
 };
 use octarium_ui_files::{browser::FilesScope, view::files::FILES_DRAWER};
 use octarium_ui_store::ClientStore;
-use octarium_ui_surface::{Registry, Surface};
+use octarium_ui_window::{Registry, Surface};
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 use super::*;

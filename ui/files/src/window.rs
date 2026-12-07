@@ -11,7 +11,7 @@ use octarium_api::{BackendError, ServiceId, WorkspaceKey};
 use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
 use octarium_i18n::message::UiText;
 use octarium_ui_ipc::request::Requests;
-use octarium_ui_surface::{
+use octarium_ui_window::{
     dock::tiling::LeafId,
     window::close::{CloseHandle, CloseKind, ClosePromptItem},
 };

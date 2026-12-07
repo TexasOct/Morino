@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_sync::PoisonExt;
-use octarium_ui_surface::window::close::{CloseDecision, CloseHandle, CloseJob, CloseProgress};
+use octarium_ui_window::window::close::{CloseDecision, CloseHandle, CloseJob, CloseProgress};
 
 use super::{Editor, EditorAction};
 

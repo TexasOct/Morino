@@ -24,7 +24,7 @@ use octarium_wire::{
     registry::WireClientImport,
 };
 
-use octarium_ui_surface::window::rename::RenamePhase as Phase;
+use octarium_ui_window::window::rename::RenamePhase as Phase;
 use octarium_ui_workspace::{
     registry::rename::{self as registry_rename, Capture as _},
     runtime::rename::{

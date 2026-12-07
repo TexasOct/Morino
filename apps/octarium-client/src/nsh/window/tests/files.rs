@@ -19,7 +19,7 @@ use octarium_ui_files::{
     browser::FilesScope,
     editor::{Editor, EditorAction, EditorIntent, source::SourceFiles},
 };
-use octarium_ui_surface::dock::tiling::Axis;
+use octarium_ui_window::dock::tiling::Axis;
 
 use crate::nsh::window::{
     closing::ClosePhase,
@@ -310,7 +310,7 @@ fn alias_completion_cannot_capture_or_activate_a_later_locked_owner() {
 #[test]
 fn moved_file_returns_to_its_pane_after_store_reopen_without_replaying_editor_open() {
     use octarium_ui_store::{ClientStore, FlushOutcome};
-    use octarium_ui_surface::dock::tiling::Edge;
+    use octarium_ui_window::dock::tiling::Edge;
 
     use octarium_ui_workspace::controller::{WorkspaceController, content::ContentLayout};
     let directory = tempfile::tempdir().unwrap();

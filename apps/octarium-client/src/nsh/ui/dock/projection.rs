@@ -1,7 +1,7 @@
 //! Flat retained tile projection and native BSP boundary handles.
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_surface::dock::{
+use octarium_ui_window::dock::{
     splitter::{SplitterLayout, splitter},
     tiling::{Axis, Projection, Rect},
 };
@@ -51,7 +51,7 @@ pub(crate) fn projection(
 
 pub(crate) fn rectangle(
     projection: Memo<Projection>,
-    id: octarium_ui_surface::dock::tiling::LeafId,
+    id: octarium_ui_window::dock::tiling::LeafId,
 ) -> Memo<Option<Rect>> {
     computed(move || {
         projection.with(|p| {
@@ -71,7 +71,7 @@ pub(crate) fn retained(
     body: impl Fn(ViewState) -> AnyElement + 'static,
 ) -> impl IntoElement {
     let registry = state.clone();
-    octarium_ui_surface::dock::retained_tiles(
+    octarium_ui_window::dock::retained_tiles(
         move || registry.retained_leaf_ids(),
         move |id| {
             let rect = rectangle(projection, id);

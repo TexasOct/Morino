@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 use nsh_core::prelude::*;
 use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentSnapshot};
 use octarium_i18n::{I18n, message::MessageId, message::UiText, message::UiValue};
-use octarium_ui_surface::{
+use octarium_ui_window::{
     dock::marks::status_glyph,
     window::{
         close::{CloseKind, ClosePrompt},
@@ -185,7 +185,7 @@ pub struct ControllerSnapshot {
 
 pub fn close_summary(
     snapshot: &CloseSnapshot,
-) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
+) -> Option<octarium_ui_window::window::close::ClosePromptItem> {
     let count = snapshot
         .tabs
         .iter()
@@ -202,7 +202,7 @@ pub fn close_summary(
                     })
             })
             .count();
-    (count > 0).then(|| octarium_ui_surface::window::close::ClosePromptItem {
+    (count > 0).then(|| octarium_ui_window::window::close::ClosePromptItem {
         icon: "terminal",
         label: UiText::message(MessageId::WorkspaceCloseCountTerminals)
             .with_arg("count", UiValue::Unsigned(count as u64)),
@@ -220,7 +220,7 @@ pub struct TabHost {
 
 /// This kind's tab construction.
 pub struct Kind;
-impl octarium_ui_surface::window::tab::TabKind for Kind {
+impl octarium_ui_window::window::tab::TabKind for Kind {
     fn id(&self) -> &'static str {
         "terminal"
     }

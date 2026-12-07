@@ -3,7 +3,7 @@
 //! identity from the props the dock card provides.
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_surface::{Page, PageDescriptor, PageId};
+use octarium_ui_window::{Page, PageDescriptor, PageId};
 
 use super::{
     GitCopy, Submit,

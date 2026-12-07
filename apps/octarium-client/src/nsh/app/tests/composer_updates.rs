@@ -42,7 +42,7 @@ fn render_composer_workspace(with_sidebar: bool) -> impl IntoElement {
         SignalEquals::Never,
     );
     state.attach_copy(copy.read_only());
-    let host = fixture_session(&state, octarium_ui_surface::dock::tiling::LeafId(0));
+    let host = fixture_session(&state, octarium_ui_window::dock::tiling::LeafId(0));
     state.model.update(|m| {
         let row = &mut m.sessions[0];
         row.composer.sendable = true;
@@ -94,7 +94,7 @@ fn render_composer_workspace(with_sidebar: bool) -> impl IntoElement {
         }))
         .child(
             workspace_area(&layout, computed(|| true)).child(
-                octarium_ui_surface::dock::frame(layout.compact)
+                octarium_ui_window::dock::frame(layout.compact)
                     .child(workspace_tiles(
                         state.clone(),
                         layout.clone(),

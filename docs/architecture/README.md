@@ -52,7 +52,7 @@ supervisor 只管理进程，不实现业务；`octarium-daemon-manager` 是共�
    `octarium-git`、`octarium-terminal-agents`。client 只允许通过 daemon 触达这些能力。
 2. **`ui/*` 不认识 daemon**。特性 crate 只依赖 `octarium-api` / `octarium-domain` 的值、
    `octarium-store` 中**客户端侧**的持久化类型（偏好、草稿，从不打开后端文档），以及
-   彼此之间的 `ui-surface`。它们通过端口（trait 或闭包）接收由 client 注入的连接实现，
+   彼此之间的 `ui-window`。它们通过端口（trait 或闭包）接收由 client 注入的连接实现，
    自己不开 socket。
 3. **具体 agent 在业务库之外**。`octarium-agent-protocol` 描述 Octarium 需要 agent
    提供什么，不命名任何产品的命令、事件、CLI 参数或文件布局；`octarium-pi`、
@@ -133,18 +133,17 @@ daemon 工作线程完成。UI 帧内不存在服务锁。
 | `octarium-ui-workspace` | 客户端工作区基础框架（无 NSH/业务）：租约、选择、预热、Registry、`controller`、`observation`、`snapshot`、`WorkspaceRuntime`（挂载 `FeatureRegistry`）与 `WorkspaceWindowMount` |
 | [`octarium-ui-plugin`](../../ui/plugin/README.md) | 内置插件的扩展接口、工作区上下文，以及宿主的注册、句柄存储和回调分发 |
 | `octarium-ui-runtime` | 无业务/无 NSH 的客户端运行时内核（`tasks`、`scope`、`profile`、`reconnect`、`mailbox`） |
-| `octarium-ui-window` | 无业务的客户端窗口、分栏与关闭内核（`PaneItem`、`Placements`、`CloseGuard`、`Drag`、`Kinds`、`Activity`） |
+| [`octarium-ui-window`](../../ui/window/README.md) | 无业务的窗口表面内核：页面注册、Dock/tab/关闭契约、`PaneItem`/`Placements`、`CloseGuard`、`Drag`、`Kinds`、`Activity`、菜单/抽屉/通知 |
 | `octarium-ui-theme` | 主题、token、唯一 NSH 样式适配器 |
 | `octarium-ui-component` | 跨 crate 共享的通用 NSH UI 组件原语（按钮、输入、开关、菜单、徽章、弹窗、表面与行） |
-| `octarium-ui-surface` | 页面注册、Dock、tab 外观/关闭能力、菜单、通知 |
 | `octarium-ui-text` / `octarium-ui-syntax` | 富文本与语法高亮 |
 | `octarium-ui-message` | 消息投影与行 DTO |
-| `octarium-ui-sessions` | 会话控制器、运行时插件、窗口宿主/首发交互与转录/输入视图 |
+| `octarium-ui-sessions` | 会话控制器、运行时插件、窗口宿主/首发交互、子代理库存与子会话阅读及转录/输入视图 |
+| `octarium-ui-browser` | 客户端内置 Web 浏览器：标签元数据、窗口 URL 状态、`WindowFeature` 生命周期与工作区链接弹窗 |
 | `octarium-ui-files` | 文件浏览、编辑器、运行时插件与窗口关闭/操作策略 |
 | `octarium-ui-git` | Git 读取、运行时插件、onboarding、提交图谱、提交详情与平铺窗口 |
 | `octarium-ui-settings` | 偏好选择与持久化 worker |
 | `octarium-ui-terminal` | VT 解析、运行时插件、窗口关闭策略、渲染与输入协议 |
-| `octarium-ui-subagents` | 子代理库存与子会话阅读 |
 | `octarium-i18n` | 类型化消息与 Fluent 目录 |
 
 ## 客户端窗口与 UI 模块

@@ -11,7 +11,7 @@ use octarium_ui_git::{
     view::git::{tab::GitPaneItem, tiled::GitTile},
 };
 use octarium_ui_sessions::row::{RowRecord, SessionRow};
-use octarium_ui_surface::dock::tiling::Axis;
+use octarium_ui_window::dock::tiling::Axis;
 
 use crate::nsh::window::{closing::ClosePhase, drag::*};
 

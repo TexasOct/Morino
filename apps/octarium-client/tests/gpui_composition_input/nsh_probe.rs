@@ -16,7 +16,7 @@ use objc2_app_kit::{
     NSWindow,
 };
 use objc2_foundation::{NSNotFound, NSPoint, NSRange, NSRect, NSSize, NSString};
-use octarium_ui_surface::native_view::NativeView;
+use octarium_ui_window::native_view::NativeView;
 
 use super::native::FocusGate;
 
@@ -310,7 +310,7 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
         .child(when(
             move || naming.get(),
             move || {
-                use octarium_ui_surface::naming::{NamingForm, naming_dialog};
+                use octarium_ui_window::naming::{NamingForm, naming_dialog};
                 let value = signal("Old 🐈".to_owned());
                 let enabled = computed(|| true);
                 let disabled = computed(|| false);

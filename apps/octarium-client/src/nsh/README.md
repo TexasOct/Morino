@@ -22,7 +22,7 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 ## 边界
 
 - 视图只读 `view_model`/快照并发意图；不直接调用后端，也不自己开连接。
-- 特性 crate 通过 `ui-surface` 注册页面；NSH 不实现业务逻辑。
+- 特性 crate 通过 `ui-window` 注册页面；NSH 不实现业务逻辑。
 - 原生输入、终端与组合框走平台 surface；其余绘制走 NSH。
 - `window/` 负责首发送的动画、面板归属与关闭准备；首发送的导航权与阅读就绪由 `octarium-ui-sessions::first_prompt` 判定。
 - 无头测试不构成原生交互或视觉验收；视觉以 [DESIGN.md](../../../../DESIGN.md) 的人工验收为准。

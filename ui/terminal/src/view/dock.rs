@@ -1,7 +1,7 @@
 //! Terminal bindings mounted at the Dock's stable content layer.
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
-use octarium_ui_surface::dock::{
+use octarium_ui_window::dock::{
     retained::RetainedContent,
     tiling::{LeafId, Projection},
 };
@@ -146,7 +146,7 @@ impl<O: Clone + 'static> RetainedContent for TerminalDock<O> {
                         activate(id)
                     }
                 });
-                octarium_ui_surface::dock::retained_tile_body(
+                octarium_ui_window::dock::retained_tile_body(
                     &focus,
                     move || {
                         let rect = bounds.get();

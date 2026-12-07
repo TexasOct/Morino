@@ -24,7 +24,7 @@ use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSData, NSDictionary, NSNotFound, NSObject,
     NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect, NSSize, NSString, NSURL,
 };
-use octarium_ui_surface::native_view::NativeView;
+use octarium_ui_window::native_view::NativeView;
 
 use self::text::{composition_selection, named_key, native_string};
 use super::{

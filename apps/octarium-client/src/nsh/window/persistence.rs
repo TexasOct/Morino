@@ -19,7 +19,7 @@ use octarium_ui_sessions::tab::saved::{RestoreAction, SavedTabRestore};
 
 use octarium_ui_settings::preferences::LocalStateHandle;
 use octarium_ui_store::ClientStore;
-use octarium_ui_surface::window::layout as topology;
+use octarium_ui_window::window::layout as topology;
 
 use super::{
     LeafId, Status, Tiling, ViewState,

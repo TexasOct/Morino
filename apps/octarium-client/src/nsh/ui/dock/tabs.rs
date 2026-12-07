@@ -4,8 +4,8 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_surface::{dock::tiling::Edge, menu, window::tab::activity::Outcome};
 use octarium_ui_theme::style::{self, ColorRole, StatusLight, dimension, shape, space};
+use octarium_ui_window::{dock::tiling::Edge, menu, window::tab::activity::Outcome};
 
 use crate::nsh::{
     ui::shell::layout::Layout,
@@ -110,7 +110,7 @@ pub(in crate::nsh) fn session_tab_presentation(
             .sessions_window()
             .saved_session_tab_labels
             .get_untracked();
-        use octarium_ui_surface::window::tab::Tab;
+        use octarium_ui_window::window::tab::Tab;
         let cached = saved
             .as_ref()
             .filter(|(workspace, _)| workspace == &key.workspace)

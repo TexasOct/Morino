@@ -6,7 +6,7 @@
 //! is the honest way to exercise ordinary inactive bodies.
 
 use super::*;
-use octarium_ui_surface::dock::tiling::Axis;
+use octarium_ui_window::dock::tiling::Axis;
 
 use crate::nsh::window::{
     closing::ClosePhase,

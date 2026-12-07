@@ -25,7 +25,7 @@ use octarium_ui_sessions::composer::{
     macos,
     protocol::{AttachmentPaste, EditorRequest, Selection},
 };
-use octarium_ui_surface::native_view::NativeView;
+use octarium_ui_window::native_view::NativeView;
 
 static REBUILD: AtomicU8 = AtomicU8::new(0);
 static CUSTOM_CALLS: AtomicUsize = AtomicUsize::new(0);

@@ -63,7 +63,7 @@ fn fixture_for_host(host: Host) -> impl IntoElement {
         .p_safe_area()
         .child(shell_background(host, mode).optional_label(Some("Shell material".into())))
         .child(
-            octarium_ui_surface::dock::frame(computed(|| false))
+            octarium_ui_window::dock::frame(computed(|| false))
                 .bg(style::surface_fill(SurfaceRole::Canvas))
                 .optional_label(Some("Workspace material".into())),
         )

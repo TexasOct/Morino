@@ -13,7 +13,7 @@ use nsh_core::{
     prelude::*,
     scroll::{self, ScrollHost, ScrollState},
 };
-use octarium_ui_surface::menu::*;
+use octarium_ui_window::menu::*;
 
 /// Minimal host for NSH's shared (GPUI) scroll physics. The test drives frames
 /// explicitly; physics, interruption and the applied-count come from NSH.

@@ -156,7 +156,7 @@ fn switch_with_progressive_frames(
 ) -> SwitchFrames {
     let pane = run(app, |state, _, _| {
         state.leaf_focus.with(|refs| {
-            refs[&octarium_ui_surface::dock::tiling::LeafId(0)]
+            refs[&octarium_ui_window::dock::tiling::LeafId(0)]
                 .node()
                 .unwrap()
         })

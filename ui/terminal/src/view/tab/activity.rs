@@ -3,7 +3,7 @@ use octarium_api::terminal_agents::{
     TerminalAgentKind, TerminalAgentLifecycle as L, TerminalAgentRunId, TerminalAgentSnapshot,
     TerminalAgentTurn as T, TerminalAgentWork as W,
 };
-use octarium_ui_surface::window::tab::activity::{Observation, Outcome};
+use octarium_ui_window::window::tab::activity::{Observation, Outcome};
 
 use crate::pty::{ProgramState as P, ProgramStatus};
 

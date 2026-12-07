@@ -17,7 +17,7 @@ use octarium_ui_sessions::composer::{
     macos,
     protocol::{EditorEvent, EditorRequest, Selection},
 };
-use octarium_ui_surface::native_view::NativeView as AppKitComponent;
+use octarium_ui_window::native_view::NativeView as AppKitComponent;
 use serde_json::Value;
 
 use super::nsh_probe::{

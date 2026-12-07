@@ -1,6 +1,6 @@
 //! Pure Modern shell geometry. A breakpoint never selects or unmounts a resource.
-use octarium_ui_surface::window::resize::ResizeLimits;
 use octarium_ui_theme::design::{breakpoint, dimension};
+use octarium_ui_window::window::resize::ResizeLimits;
 
 pub(super) const NAVIGATION_LIMITS: ResizeLimits =
     ResizeLimits::new(dimension::NAVIGATION_MIN, dimension::NAVIGATION_MAX);

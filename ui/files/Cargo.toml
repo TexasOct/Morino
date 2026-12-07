@@ -19,7 +19,6 @@ octarium-protocol.workspace     = true
 octarium-store.workspace        = true
 octarium-sync.workspace         = true
 octarium-ui-component.workspace = true
-octarium-ui-surface.workspace   = true
 octarium-ui-syntax.workspace    = true
 octarium-ui-text.workspace      = true
 octarium-ui-theme.workspace     = true

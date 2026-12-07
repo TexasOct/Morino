@@ -1,7 +1,7 @@
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::WorkspaceFileId;
-use octarium_ui_surface::dock::tiling::LeafId;
 use octarium_ui_window::closing::ClosePrompt;
+use octarium_ui_window::dock::tiling::LeafId;
 
 use super::*;
 use crate::nsh::window::pane::{item::PaneItem, placement::*};

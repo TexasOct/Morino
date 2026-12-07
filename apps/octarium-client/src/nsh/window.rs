@@ -48,7 +48,7 @@ use octarium_ui_sessions::composer::port::SessionPort;
 #[cfg(test)]
 use octarium_ui_sessions::controller::AgentIntent;
 pub(in crate::nsh) use octarium_ui_store as presentation_contract;
-use octarium_ui_surface::dock::tiling::{Axis, LeafId, Tiling};
+use octarium_ui_window::dock::tiling::{Axis, LeafId, Tiling};
 use octarium_ui_workspace::selection::{SelectionPublication, WorkspaceSelection};
 pub(crate) use workspace::DraftProjectAdd;
 
@@ -166,7 +166,7 @@ pub(crate) struct ViewState {
     pub(crate) closes: Signal<CloseQueue>,
     close_jobs: closing::Jobs,
     pub(crate) close_decisions: Signal<Vec<u64>>,
-    pub(crate) window_close: octarium_ui_surface::window::close::WindowClose,
+    pub(crate) window_close: octarium_ui_window::window::close::WindowClose,
     /// Retained focus-return targets; populated once by each flat pane card.
     pub(crate) leaf_focus: Signal<std::collections::HashMap<LeafId, ElementRef>>,
     pub(crate) content_focus: focus::Registry,

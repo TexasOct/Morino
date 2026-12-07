@@ -5,7 +5,7 @@ use std::{any::Any, hash::Hasher, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_api::{WorkspaceKey, git::GitCommitTarget};
 use octarium_domain::workspace::WorkspacePanelPayload;
-use octarium_ui_surface::window::{
+use octarium_ui_window::window::{
     resource::ResourceKey,
     tab::{Tab, TabKind},
 };

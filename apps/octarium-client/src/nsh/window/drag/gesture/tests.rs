@@ -2,7 +2,7 @@
 
 mod mounted;
 
-use octarium_ui_surface::dock::tiling::Axis;
+use octarium_ui_window::dock::tiling::Axis;
 
 use crate::nsh::window::drag::{gesture::*, tests::run};
 

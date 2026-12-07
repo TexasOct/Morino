@@ -3,7 +3,7 @@
 Shared NSH UI component primitives styled with `octarium-ui-theme`.
 
 **Layer**: UI shared, directly above `octarium-ui-theme` and below `octarium-ui-text`,
-`octarium-ui-surface`, and all feature crates.
+`octarium-ui-window`, and all feature crates.
 
 ## Entry points
 

@@ -2,9 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::dock::tiling::{LeafId, Projection, Rect};
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{BrowserTabId, BrowserUrl, WorkspaceFileId};
-use octarium_ui_surface::dock::tiling::{LeafId, Projection, Rect};
 
 use crate::{closing::CloseCapture, pane::PaneItem};
 
@@ -26,7 +26,7 @@ impl Placements {
     }
 }
 
-pub type Destinations = octarium_ui_surface::window::drag::TabOrder<PaneItem>;
+pub type Destinations = crate::window::drag::TabOrder<PaneItem>;
 
 #[derive(Clone, Default, PartialEq)]
 pub struct Placements {
@@ -63,31 +63,9 @@ impl ResourceIdentity {
 }
 
 impl ResourcePlacementId {
-    /// Successful settlement ignores only observational transcript revision.
-    /// Capture and confirmation continue using full exact identity equality.
-    pub fn same_close_owner(&self, other: &Self) -> bool {
-        self.workspace == other.workspace
-            && match (&self.identity, &other.identity) {
-                (
-                    ResourceIdentity::Session {
-                        authority_request: a,
-                        key: ak,
-                        service: aservice,
-                        incarnation: ai,
-                        generation: ag,
-                        ..
-                    },
-                    ResourceIdentity::Session {
-                        authority_request: b,
-                        key: bk,
-                        service: bservice,
-                        incarnation: bi,
-                        generation: bg,
-                        ..
-                    },
-                ) => a == b && ak == bk && aservice == bservice && ai == bi && ag == bg,
-                _ => self.identity == other.identity,
-            }
+    /// Exact identity: the window compares only what the kind put in the record.
+    pub fn same_identity(&self, other: &Self) -> bool {
+        self == other
     }
 
     /// Logical replacement is workspace-local; receipt identity stays exact.
@@ -107,7 +85,60 @@ impl ResourcePlacementId {
     }
 }
 
+/// Which surface of a leaf a retained body belongs to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LeafSurface {
+    /// The leaf's primary reading surface.
+    Primary,
+    /// The Dock content beside the primary surface.
+    Secondary,
+}
+
 impl Placements {
+    /// The one presentation rule for a retained body: the item is this leaf's
+    /// selected destination and the leaf surface matches what the kind renders
+    /// into. Features pass their own item and expectation, never re-derive it.
+    pub fn presents(
+        &self,
+        workspace: &WorkspaceKey,
+        leaf: LeafId,
+        item: &PaneItem,
+        primary_surface: bool,
+        surface: LeafSurface,
+    ) -> bool {
+        let expected = match surface {
+            LeafSurface::Primary => primary_surface,
+            LeafSurface::Secondary => !primary_surface,
+        };
+        expected
+            && self
+                .destinations
+                .get(&(workspace.clone(), leaf))
+                .and_then(|tabs| tabs.selected.as_ref())
+                .is_some_and(|selected| selected == item)
+    }
+
+    /// Make `item` the selected destination of `leaf` and drop duplicate tabs of
+    /// the same item from other leaves in this workspace.
+    pub fn place_item(&mut self, workspace: &WorkspaceKey, item: &PaneItem, leaf: LeafId) {
+        for ((owning, other), tabs) in &mut self.destinations {
+            if owning == workspace && *other != leaf {
+                tabs.items.retain(|known| known != item);
+                if tabs.selected.as_ref() == Some(item) {
+                    tabs.selected = None;
+                }
+            }
+        }
+        let tabs = self
+            .destinations
+            .entry((workspace.clone(), leaf))
+            .or_default();
+        if !tabs.items.contains(item) {
+            tabs.items.push(item.clone());
+        }
+        tabs.selected = Some(item.clone());
+    }
+
     pub fn place_resource(&mut self, resource: ResourcePlacementId, leaf: LeafId) {
         if let ResourceIdentity::File { file, .. } = &resource.identity {
             self.unopened_files
@@ -170,9 +201,9 @@ mod tests {
 
     #[test]
     fn independent_resource_slots_do_not_clobber_and_compact_only_changes_projection() {
+        use crate::dock::tiling::{Axis, Tiling};
         use octarium_api::BackendId;
         use octarium_domain::workspace::WorkspaceId;
-        use octarium_ui_surface::dock::tiling::{Axis, Tiling};
         let workspace = WorkspaceKey {
             backend: BackendId::parse("backend").unwrap(),
             workspace: WorkspaceId::parse("project").unwrap(),

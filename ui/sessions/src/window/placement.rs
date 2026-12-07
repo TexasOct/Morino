@@ -2,7 +2,7 @@
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_i18n::message::MessageId;
-use octarium_ui_surface::dock::tiling::LeafId;
+use octarium_ui_window::dock::tiling::LeafId;
 use octarium_ui_window::{
     pane::PaneItem,
     placement::{Placements, ResourceIdentity, ResourcePlacementId},

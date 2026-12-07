@@ -11,8 +11,8 @@ use nsh_core::{
     ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size,
     element::{Root, reactive::create_root},
 };
-use octarium_ui_surface::dock::tiling::LeafId;
 use octarium_ui_theme::style::dimension;
+use octarium_ui_window::dock::tiling::LeafId;
 
 use crate::nsh::{ui::dock::projection::*, window::pane::projection::Pane};
 

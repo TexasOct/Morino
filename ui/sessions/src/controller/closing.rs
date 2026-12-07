@@ -11,7 +11,7 @@ use octarium_api::{
     identity::{PreparationToken, RuntimeLease},
 };
 use octarium_sync::PoisonExt;
-use octarium_ui_surface::window::close::{CloseDecision, CloseHandle, CloseJob, CloseProgress};
+use octarium_ui_window::window::close::{CloseDecision, CloseHandle, CloseJob, CloseProgress};
 
 use crate::row::SessionRow;
 

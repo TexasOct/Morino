@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_surface::window::close::ClosePromptItem;
+use octarium_ui_window::window::close::ClosePromptItem;
 
 use crate::controller::creation::FirstSession;
 

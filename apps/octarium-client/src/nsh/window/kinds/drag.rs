@@ -4,7 +4,7 @@ use std::any::Any;
 
 use octarium_api::WorkspaceKey;
 use octarium_ui_files::editor::{ActivationTicket, DragAuthority};
-use octarium_ui_surface::dock::tiling::{Edge, LeafId};
+use octarium_ui_window::dock::tiling::{Edge, LeafId};
 
 use crate::nsh::window::{
     ViewState,

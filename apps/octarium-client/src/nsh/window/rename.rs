@@ -1,6 +1,6 @@
 //! Window-owned naming interaction; effects and original receipts stay runtime-owned.
 use super::*;
-pub(crate) use octarium_ui_surface::window::rename::RenamePhase as Phase;
+pub(crate) use octarium_ui_window::window::rename::RenamePhase as Phase;
 pub(crate) use octarium_ui_workspace::runtime::rename::{
     NameError, ProjectCapture, WorkspaceCapture as Capture, validate_name, validate_registry_name,
 };
@@ -14,7 +14,7 @@ pub(crate) enum Ticket {
     Session(octarium_ui_sessions::controller::naming::SessionTicket),
 }
 
-impl octarium_ui_surface::window::rename::Receipt for Ticket {
+impl octarium_ui_window::window::rename::Receipt for Ticket {
     fn phase(&self) -> Phase {
         match self {
             Self::Registry(ticket) => match ticket.phase() {
@@ -76,8 +76,8 @@ fn session_current(capture: &SessionCapture, model: &Model) -> bool {
     capture.current(model.request, model.observed_scope(), &model.sessions)
 }
 
-pub(super) type Fields = octarium_ui_surface::window::rename::Fields<Ticket>;
-pub(crate) type Naming = octarium_ui_surface::window::rename::Form<Target, Ticket>;
+pub(super) type Fields = octarium_ui_window::window::rename::Fields<Ticket>;
+pub(crate) type Naming = octarium_ui_window::window::rename::Form<Target, Ticket>;
 
 impl ViewState {
     pub(crate) fn can_rename_workspace(

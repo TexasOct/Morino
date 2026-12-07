@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_surface::naming::{NamingForm, naming_dialog};
 use octarium_ui_theme::style::ColorRole;
+use octarium_ui_window::naming::{NamingForm, naming_dialog};
 
 use crate::nsh::window::{
     ViewState,

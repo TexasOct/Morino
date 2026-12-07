@@ -22,7 +22,7 @@ use objc2_foundation::{
     NSDictionary, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize,
     NSString,
 };
-use octarium_ui_surface::native_view::NativeView;
+use octarium_ui_window::native_view::NativeView;
 
 use super::{
     binding::Proposal,

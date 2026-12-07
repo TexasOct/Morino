@@ -5,9 +5,9 @@ use std::{cell::RefCell, collections::VecDeque, rc::Rc, time::Duration};
 use nsh_base::{ToastManager, ToastMotion, ToastOptions};
 use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::UiText};
-use octarium_ui_surface::notifications::{self, ToastContent};
 use octarium_ui_terminal::view::{KIND, TerminalInputRecovery};
 use octarium_ui_theme::design::FeedbackLevel;
+use octarium_ui_window::notifications::{self, ToastContent};
 
 #[cfg(test)]
 mod tests;

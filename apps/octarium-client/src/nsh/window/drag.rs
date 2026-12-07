@@ -3,7 +3,7 @@ mod gesture;
 pub(crate) use gesture::{Coordinator, overlay, tab};
 use nsh_core::prelude::*;
 use octarium_ui_files::editor::DragAuthority;
-use octarium_ui_surface::dock::tiling::{Edge, LeafId};
+use octarium_ui_window::dock::tiling::{Edge, LeafId};
 
 use super::{
     ViewState,

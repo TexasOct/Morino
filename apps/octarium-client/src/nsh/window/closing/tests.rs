@@ -3,7 +3,7 @@
 use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root, prelude::*};
 use octarium_api::{Backend, BackendError, Command, CommandResult, ErrorCode};
 use octarium_ui_sessions::row::{RowRecord, SessionRow};
-use octarium_ui_surface::dock::tiling::LeafId;
+use octarium_ui_window::dock::tiling::LeafId;
 
 use crate::{
     nsh::window::{closing::*, pane::item::PaneItem},

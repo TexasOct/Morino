@@ -4,7 +4,7 @@ use nsh_core::{
     ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, ViewKind, element::Root,
 };
 use octarium_domain::settings::locale::SupportedLocale;
-use octarium_ui_surface::dock::tiling::LeafId;
+use octarium_ui_window::dock::tiling::LeafId;
 
 use crate::nsh::{
     ui::dock::confirmation::*,
@@ -16,7 +16,7 @@ thread_local! { static STATE: RefCell<Option<ViewState>> = const { RefCell::new(
 fn Fixture() -> impl IntoElement {
     let state = ViewState::fixture_unavailable();
     assert_eq!(
-        state.split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal),
+        state.split_leaf(octarium_ui_window::dock::tiling::Axis::Horizontal),
         Some(LeafId(1))
     );
     let capture = CloseCapture {

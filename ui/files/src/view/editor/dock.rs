@@ -2,7 +2,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
-use octarium_ui_surface::dock::{
+use octarium_ui_window::dock::{
     retained::RetainedContent,
     retained_tile_body_with_header,
     tiling::{LeafId, Projection},

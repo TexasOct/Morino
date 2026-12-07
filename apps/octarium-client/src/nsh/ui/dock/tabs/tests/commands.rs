@@ -6,7 +6,7 @@ mod terminal;
 
 use nsh_core::{EventKind, EventPayload, element::Root};
 use octarium_domain::settings::locale::SupportedLocale;
-use octarium_ui_surface::dock::tiling::LeafId;
+use octarium_ui_window::dock::tiling::LeafId;
 
 use super::*;
 use crate::nsh::{ui::shell::menu::tests::MenuHarness, window::drag};

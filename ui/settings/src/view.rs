@@ -9,7 +9,7 @@
 
 use nsh_core::prelude::{AnyElement, IntoElement};
 use octarium_i18n::message::MessageId;
-use octarium_ui_surface::{Page, PageDescriptor, PageId};
+use octarium_ui_window::{Page, PageDescriptor, PageId};
 
 /// Window-owned toast delivery; settings never reserve layout for feedback.
 #[derive(Clone)]

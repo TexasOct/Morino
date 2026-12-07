@@ -9,7 +9,7 @@ use std::{any::Any, cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::ReadSignal;
 use octarium_api::WorkspaceKey;
-use octarium_ui_surface::{
+use octarium_ui_window::{
     dock::tiling::{Edge, LeafId},
     window::{
         close::{CloseKind, ClosePromptItem},

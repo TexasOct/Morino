@@ -157,13 +157,13 @@ fn build_fixture(tiled: bool) -> impl IntoElement {
 }
 
 fn drawer_fixture(model: Signal<GitView>, submit: Submit, copy: GitCopy) -> AnyElement {
-    let mut pages = octarium_ui_surface::Registry::default();
+    let mut pages = octarium_ui_window::Registry::default();
     let block = signal(false);
     BLOCKED.with(|slot| *slot.borrow_mut() = Some(block));
     let blocked = computed(move || block.get());
     let visible = computed(|| true);
     pages
-        .register(octarium_ui_surface::Surface::Drawer, move || {
+        .register(octarium_ui_window::Surface::Drawer, move || {
             GitDrawerPage {
                 model: model.into(),
                 submit: submit.clone(),
@@ -173,13 +173,13 @@ fn drawer_fixture(model: Signal<GitView>, submit: Submit, copy: GitCopy) -> AnyE
             }
         })
         .unwrap();
-    let drawer = octarium_ui_surface::Surface::Drawer;
+    let drawer = octarium_ui_window::Surface::Drawer;
     assert_eq!(pages.descriptor(drawer, GIT_DRAWER.id), Some(GIT_DRAWER));
     pages.mount(drawer, GIT_DRAWER.id).unwrap().into_element()
 }
 #[test]
 fn git_window_registers_as_a_dock_page() {
-    use octarium_ui_surface::{Page, Registry, Surface};
+    use octarium_ui_window::{Page, Registry, Surface};
 
     let mut pages = Registry::default();
     pages

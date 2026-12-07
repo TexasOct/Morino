@@ -2,7 +2,7 @@
 
 use super::*;
 use nsh_core::element::reactive::{Runtime, create_root};
-use octarium_ui_surface::dock::tiling::Axis;
+use octarium_ui_window::dock::tiling::Axis;
 
 use crate::nsh::window::pane::item::PaneItem;
 

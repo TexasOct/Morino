@@ -1,7 +1,7 @@
 //! Generic window close behavior registration descriptor.
 
+use crate::window::close::{CloseHandle, CloseKind, CloseOrder, ClosePromptItem};
 use octarium_api::WorkspaceKey;
-use octarium_ui_surface::window::close::{CloseHandle, CloseKind, CloseOrder, ClosePromptItem};
 
 use crate::{
     pane::PaneItem,

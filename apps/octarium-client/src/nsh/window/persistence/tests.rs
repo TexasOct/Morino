@@ -1,7 +1,7 @@
 mod restart;
 
 use nsh_core::element::reactive::{Runtime, create_root};
-use octarium_ui_surface::dock::tiling::Edge;
+use octarium_ui_window::dock::tiling::Edge;
 
 use crate::nsh::window::persistence::*;
 

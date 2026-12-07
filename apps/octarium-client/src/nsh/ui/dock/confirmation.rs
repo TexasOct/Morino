@@ -8,7 +8,7 @@ use octarium_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
-use octarium_ui_surface::{
+use octarium_ui_window::{
     dialog,
     window::close::{ClosePhase, ClosePrompt, ClosePromptItem},
 };
@@ -412,7 +412,7 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
                 .label(move || SharedString::from(title()))
                 .accessibility_description(move || SharedString::from(detail()))
                 .child(
-                    octarium_ui_surface::window::overlay_scrim(
+                    octarium_ui_window::window::overlay_scrim(
                         move || copy.with(|i| i.borrow_mut().tr(MessageId::NoticeCancel, &[])),
                         move || native_cancel(),
                     )

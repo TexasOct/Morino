@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 use octarium_api::SessionKey;
-use octarium_ui_surface::dock::{
+use octarium_ui_window::dock::{
     retained::RetainedContent,
     retained_tile_body,
     tiling::{LeafId, Projection},

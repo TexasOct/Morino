@@ -14,7 +14,7 @@ use octarium_api::{
     SessionKey, WorkspaceKey,
 };
 use octarium_sync::PoisonExt;
-use octarium_ui_surface::window::rename::RenamePhase as Phase;
+use octarium_ui_window::window::rename::RenamePhase as Phase;
 
 /// Captured from the current observed row, not the currently selected tab.
 #[derive(Clone, Debug, PartialEq, Eq)]

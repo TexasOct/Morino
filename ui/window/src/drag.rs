@@ -2,11 +2,11 @@
 
 use std::any::Any;
 
-use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
-use octarium_ui_surface::{
+use crate::{
     dock::tiling::{Edge, LeafId, Projection, Rect, Tiling},
     window::drag::propose_split_drop,
 };
+use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_ui_theme::style::dimension;
 
 use crate::{

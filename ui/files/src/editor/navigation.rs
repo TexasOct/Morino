@@ -2,7 +2,7 @@
 //! A ticket owns its receipt until acknowledged/dropped; there is no global drain.
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_sync::PoisonExt;
-use octarium_ui_surface::dock::tiling::LeafId;
+use octarium_ui_window::dock::tiling::LeafId;
 
 use super::*;
 

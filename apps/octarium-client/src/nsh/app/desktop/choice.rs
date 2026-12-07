@@ -6,8 +6,8 @@
 //! backdrop, a card, and Escape as the cancel path.
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_surface::dialog::{self, Action};
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_window::dialog::{self, Action};
 
 use super::Desktop;
 

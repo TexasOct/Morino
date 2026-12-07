@@ -47,7 +47,7 @@ impl Kind {
         let bindings = signal_with(Vec::new(), SignalEquals::Never);
         set_interval(Duration::from_millis(16), move || {
             count(Counter::BindingsTick);
-            if <super::TerminalDock<O> as octarium_ui_surface::dock::retained::RetainedContent>::can_reclaim(composing.get_untracked())
+            if <super::TerminalDock<O> as octarium_ui_window::dock::retained::RetainedContent>::can_reclaim(composing.get_untracked())
                 && let Some(next) = read()
                 && bindings.with_untracked(|old| old != &next)
             {

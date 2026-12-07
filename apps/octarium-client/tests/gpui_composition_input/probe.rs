@@ -7,7 +7,7 @@ use nsh_platform_gpui::{
 use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use octarium_ui_surface::native_view::NativeView as AppKitComponent;
+use octarium_ui_window::native_view::NativeView as AppKitComponent;
 
 struct Input(Retained<NSView>);
 impl AppKitComponent for Input {

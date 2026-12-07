@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_files::view::files::FILES_DRAWER;
 use octarium_ui_subagents::view::SUBAGENTS_DRAWER;
-use octarium_ui_surface::drawer::{Drawer, OptionItem, Slide};
+use octarium_ui_window::drawer::{Drawer, OptionItem, Slide};
 
 use crate::nsh::{
     ui::shell::layout::{AuxiliaryPage, Layout},
@@ -48,7 +48,7 @@ pub(crate) fn inspector_frame(
     let close_layout = layout.clone();
     let close_state = state.clone();
     let handle = layout.drawer_handle_guarded(
-        octarium_ui_surface::drawer::resize::DrawerSide::Right,
+        octarium_ui_window::drawer::resize::DrawerSide::Right,
         state.clone(),
         blocked,
         copy,

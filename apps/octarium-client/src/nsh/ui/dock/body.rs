@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 use octarium_ui_git::view::git::tab::{self, GitPaneItem};
-use octarium_ui_surface::window::tab::TabKind;
+use octarium_ui_window::window::tab::TabKind;
 
 use crate::nsh::window::{
     ViewState,
@@ -91,7 +91,7 @@ fn git(state: ViewState, item: PaneItem, copy: TabCopy, _interactive: Memo<bool>
     };
     // The Dock owns the page registry; a fixture without one still mounts the
     // same page directly.
-    match use_context::<octarium_ui_surface::DockPages>() {
+    match use_context::<octarium_ui_window::DockPages>() {
         Some(pages) => {
             provide_context(props.clone());
             pages.0(GIT_DOCK.id).unwrap_or_else(|| props.mount())

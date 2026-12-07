@@ -20,7 +20,6 @@ const UI_CRATES: &[&str] = &[
     "octarium-ui-workspace",
     "octarium-ui-settings",
     "octarium-ui-subagents",
-    "octarium-ui-surface",
     "octarium-ui-syntax",
 ];
 

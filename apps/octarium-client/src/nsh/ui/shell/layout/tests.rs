@@ -38,7 +38,7 @@ fn run_checked(test: impl FnOnce() + 'static) {
 
 fn fixture(width: f32) -> (crate::nsh::ui::shell::layout::ViewState, Layout) {
     let state = crate::nsh::ui::shell::layout::ViewState::fixture_unavailable();
-    state.split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal);
+    state.split_leaf(octarium_ui_window::dock::tiling::Axis::Horizontal);
     let pane = crate::nsh::ui::shell::layout::Pane::new(&state.for_leaf(0));
     let layout = Layout::at_size(&state, &pane, width, 900.0);
     (state, layout)
@@ -186,7 +186,7 @@ fn compact_navigation_can_close_and_reopen_and_respects_both_input_hosts() {
         assert!(layout.navigation_visible.get());
         let composer = crate::nsh::window::tests::session_hosts::fixture_session(
             &state,
-            octarium_ui_surface::dock::tiling::LeafId(1),
+            octarium_ui_window::dock::tiling::LeafId(1),
         )
         .composer;
         composer.composing().set(true);
@@ -208,7 +208,7 @@ fn third_leaf_and_all_native_pins_block_drawers_and_settings_guard() {
         assert!(!layout.navigation_visible.get());
         let third = state
             .for_leaf(1)
-            .split_leaf(octarium_ui_surface::dock::tiling::Axis::Vertical)
+            .split_leaf(octarium_ui_window::dock::tiling::Axis::Vertical)
             .unwrap();
         for pin in [
             crate::nsh::window::tests::session_hosts::fixture_session(&state, third)
@@ -388,7 +388,7 @@ fn composition_blocks_workspace_and_session_navigation() {
         let (state, layout) = fixture(500.0);
         let composer = crate::nsh::window::tests::session_hosts::fixture_session(
             &state,
-            octarium_ui_surface::dock::tiling::LeafId(1),
+            octarium_ui_window::dock::tiling::LeafId(1),
         )
         .composer;
         layout.open_session(&state);

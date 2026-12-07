@@ -1,6 +1,6 @@
 //! Reclaim composers after exact retirement or under the window's soft limit.
 use octarium_api::SessionKey;
-use octarium_ui_surface::dock::retained::RetainedContent;
+use octarium_ui_window::dock::retained::RetainedContent;
 
 use crate::row::SessionRow;
 

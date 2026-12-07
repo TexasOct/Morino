@@ -32,7 +32,7 @@ use octarium_ui_sessions::{
     controller::*,
     row::{RowRecord, SessionRow},
 };
-use octarium_ui_surface::dock::tiling::LeafId;
+use octarium_ui_window::dock::tiling::LeafId;
 
 use octarium_ui_sessions::window::retained_composers;
 
@@ -523,7 +523,7 @@ fn marked_text_is_local_to_the_native_composer_that_received_it() {
         let state = probe().state;
         let left = fixture_session(&state, LeafId(0));
         let right = state
-            .split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal)
+            .split_leaf(octarium_ui_window::dock::tiling::Axis::Horizontal)
             .unwrap();
         (left, fixture_session(&state, right))
     });
@@ -600,7 +600,7 @@ fn retained_host_round_trip(reverse: bool) {
         let a = fixture_session(&p.state, LeafId(0));
         let right = p
             .state
-            .split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal)
+            .split_leaf(octarium_ui_window::dock::tiling::Axis::Horizontal)
             .unwrap();
         let b = fixture_session(&p.state, right);
         (a, b, right)
@@ -691,7 +691,7 @@ fn retained_host_round_trip(reverse: bool) {
         assert_eq!(
             p.state
                 .for_leaf(0)
-                .split_leaf(octarium_ui_surface::dock::tiling::Axis::Vertical),
+                .split_leaf(octarium_ui_window::dock::tiling::Axis::Vertical),
             None
         );
         p.state
@@ -886,7 +886,7 @@ fn publication_during_native_composition_defers_then_poll_recovers_with_old_cust
         let old = fixture_session(&p.state, LeafId(0));
         let right = p
             .state
-            .split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal)
+            .split_leaf(octarium_ui_window::dock::tiling::Axis::Horizontal)
             .unwrap();
         p.state.for_leaf(0).activate();
         (old, right)
@@ -1005,7 +1005,7 @@ fn conversation_preparing_copy_is_scoped_to_current_owner_and_logical_session() 
             let left = fixture_session(&p.state, LeafId(0));
             let right = p
                 .state
-                .split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal)
+                .split_leaf(octarium_ui_window::dock::tiling::Axis::Horizontal)
                 .unwrap();
             let right_host = fixture_session(&p.state, right);
             let (a, b, owner) = if a_in_right {
@@ -1118,7 +1118,7 @@ fn conversation_preparing_copy_follows_moved_host_and_real_composition() {
         let a = fixture_session(&p.state, LeafId(0));
         let right = p
             .state
-            .split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal)
+            .split_leaf(octarium_ui_window::dock::tiling::Axis::Horizontal)
             .unwrap();
         let b = fixture_session(&p.state, right);
         (a, b, right)

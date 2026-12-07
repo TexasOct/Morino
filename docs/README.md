@@ -14,13 +14,13 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | 改启动、连接、握手、关闭、崩溃恢复 | [运行时与生命周期](architecture/runtime.md) | `crates/daemon-manager`、`crates/host`、`apps/octarium-daemon`、`apps/octarium-client/src/ipc` | `cargo nextest run -p octarium-daemon` |
 | 改磁盘布局、身份、迁移、持久化 | [持久化与身份](architecture/persistence.md) | `crates/store`、`crates/paths`、`crates/bootstrap` | `cargo nextest run -p octarium-store` |
 | 改会话、prompt、队列、历史、权限 | [会话](business/sessions.md) | `crates/sessions`、`crates/service`、`ui/sessions`、`ui/message` | `cargo nextest run -p octarium-sessions` |
-| 改项目、工作区、Dock、文件与编辑器 | [工作区与文件](business/workspaces.md) | `crates/store/workspaces`、`ui/files`、`ui/surface` | `cargo nextest run -p octarium-store` |
+| 改项目、工作区、Dock、文件与编辑器 | [工作区与文件](business/workspaces.md) | `crates/store/workspaces`、`ui/files`、`ui/window` | `cargo nextest run -p octarium-store` |
 | 接入或扩展会话 Agent、Terminal Agent | [适配指南](agent-adapters.md) | `agents/*`、`crates/agents`、`crates/terminal-agents`、daemon 注册表 | 指南内的定向验证和[适配结果维度报表](agent-adapters.md#适配结果维度报表) |
 | 改模型目录、子代理观察 | [Agent](business/agents.md) | `agents/*`、`crates/agents` | `cargo nextest run -p octarium-agent-protocol` |
 | 改 Git、终端、PTY | [代码与终端](business/code-and-terminal.md) | `crates/git`、`crates/terminal-agents`、`ui/terminal` | 该文档的验证入口 |
 | 加依赖、搬模块、写测试、跑质量门禁 | [工程约定](engineering.md) | 受影响 crate | 该文档的命令 |
-| 接入 UI 模块，或改窗口、焦点、输入事件、标签行为 | [窗口与事件](architecture/window-and-events.md) · [行为契约与归属](architecture/window-and-events.md#通用行为契约与代码归属) | `apps/octarium-client/src/nsh`、`ui/surface`、功能 crate | 文档中的模块与原生宿主验证 |
-| 改界面视觉与交互 | [DESIGN.md](../DESIGN.md) | `ui/theme`、`ui/surface`、`apps/octarium-client/src/nsh` | 原生人工验收 |
+| 接入 UI 模块，或改窗口、焦点、输入事件、标签行为 | [窗口与事件](architecture/window-and-events.md) · [行为契约与归属](architecture/window-and-events.md#通用行为契约与代码归属) | `apps/octarium-client/src/nsh`、`ui/window`、功能 crate | 文档中的模块与原生宿主验证 |
+| 改界面视觉与交互 | [DESIGN.md](../DESIGN.md) | `ui/theme`、`ui/window`、`apps/octarium-client/src/nsh` | 原生人工验收 |
 
 ## 目录
 

@@ -21,7 +21,7 @@ use octarium_domain::{
     workspace::{SessionTabLabel, SessionTabLabels, WorkspacePanelPayload},
 };
 use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_surface::window::{
+use octarium_ui_window::window::{
     close::{CloseKind, ClosePrompt},
     rename::RenameError,
     tab::Tab,
@@ -217,7 +217,7 @@ impl Tab for SessionTab {
         };
         match self.status {
             Some(status) => {
-                octarium_ui_surface::dock::marks::status_mark(status, brand(agent)).into_element()
+                octarium_ui_window::dock::marks::status_mark(status, brand(agent)).into_element()
             }
             None => brand(agent),
         }
@@ -243,13 +243,13 @@ pub struct CloseSnapshot {
 
 pub fn close_summary(
     snapshot: &CloseSnapshot,
-) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
+) -> Option<octarium_ui_window::window::close::ClosePromptItem> {
     let count = snapshot
         .states
         .iter()
         .filter(|state| state.blocks_archive())
         .count();
-    (count > 0).then(|| octarium_ui_surface::window::close::ClosePromptItem {
+    (count > 0).then(|| octarium_ui_window::window::close::ClosePromptItem {
         icon: "message-square",
         label: UiText::message(MessageId::WorkspaceCloseCountSessions)
             .with_arg("count", UiValue::Unsigned(count as u64)),
@@ -267,7 +267,7 @@ pub struct TabHost {
 
 /// This kind's tab construction.
 pub struct Kind;
-impl octarium_ui_surface::window::tab::TabKind for Kind {
+impl octarium_ui_window::window::tab::TabKind for Kind {
     fn id(&self) -> &'static str {
         "session"
     }

@@ -503,8 +503,8 @@ use super::{
 };
 use crate::view::FileCopy;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_surface::naming::{InlineNamingOptions, NamingForm, inline_naming, naming_dialog};
 use octarium_ui_theme::style::ColorRole;
+use octarium_ui_window::naming::{InlineNamingOptions, NamingForm, inline_naming, naming_dialog};
 use std::rc::Rc;
 
 pub struct FormActions {

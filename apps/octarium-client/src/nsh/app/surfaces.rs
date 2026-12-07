@@ -94,7 +94,7 @@ pub(super) fn mount(
     let ui_family = settings.font_family(FontTarget::Ui);
     let native_ui_family = settings.resolved_ui_font_family();
     use octarium_i18n::message::MessageId;
-    use octarium_ui_surface::{Page, PageDescriptor, PageId, Registry, Surface};
+    use octarium_ui_window::{Page, PageDescriptor, PageId, Registry, Surface};
     const WORKSPACE: PageId = PageId("octarium.workspace/main");
     let pages = std::rc::Rc::new(std::cell::RefCell::new(Registry::default()));
     let settings_page = settings.clone();
@@ -145,7 +145,7 @@ pub(super) fn mount(
     let workspace_state = state.clone();
     let workspace_layout = layout.clone();
     let workspace_pages = pages.clone();
-    let dock_pages = octarium_ui_surface::DockPages(std::rc::Rc::new({
+    let dock_pages = octarium_ui_window::DockPages(std::rc::Rc::new({
         let pages = workspace_pages.clone();
         move |id| pages.borrow().mount(Surface::Dock, id)
     }));
@@ -172,7 +172,7 @@ pub(super) fn mount(
                             move || selected.get() || !workspace_visible.get(),
                             |s| s.hidden(),
                         );
-                let frame = octarium_ui_surface::dock::frame_scoped(compact, move || {
+                let frame = octarium_ui_window::dock::frame_scoped(compact, move || {
                     let dock_visible = computed(move || workspace_visible.get() && selected.get());
                     // One clip, one center lane, one Inspector. Neither editor is
                     // reparented when the draft hands off to the session.
@@ -202,7 +202,7 @@ pub(super) fn mount(
                                     syntax.clone(),
                                 )))
                                 .child(
-                                    octarium_ui_surface::window::retained_page(move || {
+                                    octarium_ui_window::window::retained_page(move || {
                                         !draft_visible.get()
                                     })
                                     .pt(move || {
@@ -334,7 +334,7 @@ pub(super) fn mount(
                                 )),
                         )
                         .child(
-                            octarium_ui_surface::window::retained_page(move || {
+                            octarium_ui_window::window::retained_page(move || {
                                 !settings_open.get()
                             })
                             .pb(move || px(gap.get()))
@@ -348,7 +348,7 @@ pub(super) fn mount(
                             })
                             .child(
                                 style_workspace_frame(
-                                    octarium_ui_surface::dock::frame(compact),
+                                    octarium_ui_window::dock::frame(compact),
                                     compact,
                                 )
                                 .child(
@@ -410,7 +410,7 @@ pub(super) fn mount(
                                 let layout = scrim_layout.clone();
                                 let state = scrim_state.clone();
                                 let blocked = state.clone();
-                                octarium_ui_surface::window::overlay_scrim(
+                                octarium_ui_window::window::overlay_scrim(
                                     move || {
                                         copy.with(|i18n| {
                                             i18n.borrow_mut().tr(

@@ -1,7 +1,7 @@
 //! Session facts for tabs, derived from the same admitted snapshot as the row.
 use octarium_api::{ServiceId, snapshots::SessionSnapshot};
 use octarium_domain::RuntimeState;
-use octarium_ui_surface::window::tab::activity::{Observation, Outcome};
+use octarium_ui_window::window::tab::activity::{Observation, Outcome};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionTabSnapshot {

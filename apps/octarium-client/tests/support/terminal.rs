@@ -14,13 +14,13 @@ use objc2::rc::Retained;
 use objc2_app_kit::NSView;
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
-use octarium_ui_surface::native_view::NativeView;
 use octarium_ui_terminal::{
     controller::{TerminalController, TerminalScope, TerminalState},
     pty::{Pty, PtyOpen, PtyRead, PtyStatus},
     runtime::TerminalSize,
     view::{self, TerminalLeaf},
 };
+use octarium_ui_window::native_view::NativeView;
 use serde_json::Value;
 
 #[derive(Default)]

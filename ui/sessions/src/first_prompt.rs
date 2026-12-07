@@ -9,7 +9,7 @@ use octarium_sync::PoisonExt;
 
 pub mod workspace;
 use octarium_ui_message::rows::RowPresentation;
-use octarium_ui_surface::dock::tiling::LeafId;
+use octarium_ui_window::dock::tiling::LeafId;
 
 use crate::{controller::creation::FirstPromptReceipt, row::SessionRow};
 

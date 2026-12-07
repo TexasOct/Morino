@@ -69,5 +69,5 @@ pub(in crate::nsh) fn draft_visible(state: &ViewState, settings_open: Signal<boo
 #[cfg(test)]
 pub(in crate::nsh) fn draft_area(state: &ViewState, settings_open: Signal<bool>) -> View {
     let visible = draft_visible(state, settings_open);
-    octarium_ui_surface::window::retained_page(move || !visible.get())
+    octarium_ui_window::window::retained_page(move || !visible.get())
 }

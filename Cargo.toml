@@ -45,7 +45,6 @@ octarium-ui-sessions  = { path = "ui/sessions" }
 octarium-ui-settings  = { path = "ui/settings" }
 octarium-ui-store     = { path = "ui/store" }
 octarium-ui-subagents = { path = "ui/subagents" }
-octarium-ui-surface   = { path = "ui/surface" }
 octarium-ui-syntax    = { path = "ui/syntax" }
 octarium-ui-terminal  = { path = "ui/terminal" }
 octarium-ui-text      = { path = "ui/text" }

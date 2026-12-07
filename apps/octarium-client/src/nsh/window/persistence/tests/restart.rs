@@ -25,7 +25,7 @@ fn git_tab_restores_from_disk_in_its_selected_split() {
             .drop_tab_at(
                 &capture,
                 LeafId(0),
-                octarium_ui_surface::dock::tiling::Edge::Right,
+                octarium_ui_window::dock::tiling::Edge::Right,
             )
             .unwrap();
         {
@@ -131,7 +131,7 @@ fn git_tab_restores_only_in_its_saved_workspace_on_return() {
 #[test]
 fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
     use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
-    use octarium_ui_surface::dock::tiling::Edge;
+    use octarium_ui_window::dock::tiling::Edge;
 
     tests::run(|warm, session, _| {
         let dir = tempfile::tempdir().unwrap();
@@ -193,7 +193,7 @@ fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
 #[test]
 fn closing_browser_only_pane_does_not_close_other_panes() {
     use octarium_domain::workspace::BrowserTabId;
-    use octarium_ui_surface::dock::tiling::Edge;
+    use octarium_ui_window::dock::tiling::Edge;
 
     tests::run(|state, a, _| {
         let browser = PaneItem::browser(BrowserTabId::new());
@@ -218,7 +218,7 @@ fn closing_browser_only_pane_does_not_close_other_panes() {
 #[test]
 fn closing_last_browser_tab_collapses_its_split_and_focuses_the_surviving_pane() {
     use octarium_domain::workspace::BrowserTabId;
-    use octarium_ui_surface::dock::tiling::Edge;
+    use octarium_ui_window::dock::tiling::Edge;
 
     tests::run(|state, a, _| {
         let browser = PaneItem::browser(BrowserTabId::new());
@@ -373,7 +373,7 @@ fn accepted_workspace_restores_both_selected_leaves_once_per_request() {
             .drop_tab_at(
                 &drag,
                 LeafId(0),
-                octarium_ui_surface::dock::tiling::Edge::Right,
+                octarium_ui_window::dock::tiling::Edge::Right,
             )
             .unwrap();
         let saved = state.dock_snapshot(&workspace);
@@ -426,7 +426,7 @@ fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
             .drop_tab_at(
                 &drag,
                 LeafId(0),
-                octarium_ui_surface::dock::tiling::Edge::Right,
+                octarium_ui_window::dock::tiling::Edge::Right,
             )
             .unwrap();
         let saved = warm.dock_snapshot(&workspace);

@@ -2,7 +2,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId};
-use octarium_ui_surface::{Page, PageDescriptor, PageId};
+use octarium_ui_window::{Page, PageDescriptor, PageId};
 
 use super::{
     Create, FilesModel, InlineCreate, InlineRename, Open, ResourceMutators, Submit, files_panel,

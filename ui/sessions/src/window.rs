@@ -32,7 +32,7 @@ pub use first_workspace::{FirstWorkspaceHost, WorkspaceOpening};
 pub use hosts::ComposerHostContext;
 use octarium_domain::workspace::SessionTabLabels;
 use octarium_ui_message::view::SendFlightHost;
-use octarium_ui_surface::window::close::{CloseHandle, ClosePromptItem};
+use octarium_ui_window::window::close::{CloseHandle, ClosePromptItem};
 use octarium_ui_window::{
     feature::WindowFeature,
     pane::PaneItem,

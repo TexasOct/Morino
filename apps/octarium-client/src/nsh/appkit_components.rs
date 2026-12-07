@@ -6,8 +6,8 @@ use nsh_platform_macos::{Components, NativeComponent};
 use objc2::rc::Retained;
 use objc2_app_kit::NSView;
 use octarium_ui_sessions::composer::macos as composer;
-use octarium_ui_surface::native_view::NativeView;
 use octarium_ui_terminal::view as terminal;
+use octarium_ui_window::native_view::NativeView;
 use serde_json::Value;
 
 pub(super) fn register(components: &Components) {

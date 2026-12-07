@@ -1,11 +1,11 @@
 //! Window-level tab foreground observation and re-exported activity ledger types.
 
+pub use crate::window::tab::activity::{self, Indicator, Ledger};
 use nsh_core::{
     element::{desktop, lifecycle},
     platform::Lifecycle,
     prelude::{Signal, batch, effect},
 };
-pub use octarium_ui_surface::window::tab::activity::{self, Indicator, Ledger};
 
 pub fn observe_tab_foreground(foreground: Signal<bool>, revision: Signal<u64>) {
     effect(move || {

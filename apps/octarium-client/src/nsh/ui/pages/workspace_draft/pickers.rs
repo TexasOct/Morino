@@ -9,8 +9,8 @@ use crate::nsh::{
 };
 use nsh_core::keymap::When;
 use octarium_ui_sessions::composer::view::{PickerAction, draft_target_picker};
-use octarium_ui_surface::dialog;
 use octarium_ui_theme::style::{ColorRole, dimension};
+use octarium_ui_window::dialog;
 
 #[derive(Clone, Copy)]
 pub(super) struct Pickers {

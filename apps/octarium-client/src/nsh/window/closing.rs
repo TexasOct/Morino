@@ -23,7 +23,7 @@ impl super::ViewState {
 use std::rc::Rc;
 
 use octarium_ui_files::editor::EditorAction;
-use octarium_ui_surface::window::{
+use octarium_ui_window::window::{
     close::{CloseDecision, CloseHandle, CloseOrder},
     close_execution::{CloseHost, CloseJobs},
 };

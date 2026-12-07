@@ -2,7 +2,7 @@
 use std::time::Instant;
 
 use octarium_api::{SessionKey, WorkspaceKey};
-use octarium_ui_surface::dock::tiling::LeafId;
+use octarium_ui_window::dock::tiling::LeafId;
 
 use crate::{
     controller::creation::FirstPromptReceipt,

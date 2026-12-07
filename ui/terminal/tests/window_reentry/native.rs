@@ -24,13 +24,13 @@ use objc2_app_kit::{
 use objc2_foundation::{NSNotificationCenter, NSPoint, NSRange, NSRect, NSSize, NSString};
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
-use octarium_ui_surface::native_view::NativeView;
 use octarium_ui_terminal::{
     controller::{PointerClaimError, TerminalController, TerminalScope, TerminalState},
     pty::{Pty, PtyOpen, PtyRead, PtyStatus},
     runtime::TerminalSize,
     view::{self, TerminalLeaf},
 };
+use octarium_ui_window::native_view::NativeView;
 use serde_json::Value;
 
 type Events = Rc<RefCell<Vec<(String, Value)>>>;

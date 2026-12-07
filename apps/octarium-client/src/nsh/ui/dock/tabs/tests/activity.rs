@@ -36,7 +36,7 @@ fn row(name: &str) -> SessionRow {
 }
 #[component]
 fn ActivityFixture() -> impl IntoElement {
-    use octarium_ui_surface::dock::tiling::Axis;
+    use octarium_ui_window::dock::tiling::Axis;
     let state = ViewState::fixture_unavailable();
     state.observe_tab_foreground();
     state.model.update(|model| {
@@ -307,7 +307,7 @@ fn background_completion_is_unread_until_the_window_regains_focus() {
 #[component]
 fn MarksFixture() -> impl IntoElement {
     use octarium_api::terminal_agents::TerminalAgentKind;
-    use octarium_ui_surface::window::tab::Tab;
+    use octarium_ui_window::window::tab::Tab;
     let copy = signal_with(
         Rc::new(RefCell::new(I18n::new(
             octarium_domain::settings::locale::SupportedLocale::EnUs,

@@ -197,7 +197,7 @@ pub(super) fn context(
     .disabled(move || blocked.navigation_blocked())
     .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
     .popup_style(move |s| {
-        octarium_ui_surface::menu::fit_menu_popup_style(
+        octarium_ui_window::menu::fit_menu_popup_style(
             s,
             content_height,
             dimension::MENU_MIN_WIDTH,
@@ -210,7 +210,7 @@ pub(super) fn context(
     .child(dynamic(move || {
         // The lazy context-menu child is mounted once per opening. Do not
         // read the live row in any of the resulting command callbacks.
-        octarium_ui_surface::menu::fit_menu_body(content_height).children(untracked(|| {
+        octarium_ui_window::menu::fit_menu_body(content_height).children(untracked(|| {
             inventory(
                 state.clone(),
                 pane.clone(),

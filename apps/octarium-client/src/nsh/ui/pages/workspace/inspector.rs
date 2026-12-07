@@ -2,7 +2,7 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
-use octarium_ui_surface::Surface;
+use octarium_ui_window::Surface;
 
 use crate::nsh::{
     ui::shell::{inspector, layout::Layout},
@@ -110,7 +110,7 @@ pub(in crate::nsh) fn workspace_inspector_for_handoff(
                 let layout = dismiss_layout.clone();
                 let state = dismiss_state.clone();
                 let disabled = state.clone();
-                octarium_ui_surface::window::overlay_scrim(
+                octarium_ui_window::window::overlay_scrim(
                     move || {
                         copy.with(|i18n| {
                             i18n.borrow_mut()
@@ -218,7 +218,7 @@ fn inspector_contents(
     use octarium_ui_files::view::files::FILES_DRAWER;
     use octarium_ui_git::view::git::GIT_DRAWER;
     use octarium_ui_subagents::view::SUBAGENTS_DRAWER;
-    use octarium_ui_surface::{Registry, drawer::Slide};
+    use octarium_ui_window::{Registry, drawer::Slide};
 
     use crate::nsh::ui::shell::layout::AuxiliaryPage;
 
@@ -285,7 +285,7 @@ fn inspector_contents(
 
 /// Supply the selected session's exact scope and route Inspect to its request owner.
 fn register_subagents(
-    pages: &mut octarium_ui_surface::Registry,
+    pages: &mut octarium_ui_window::Registry,
     state: ViewState,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) {
@@ -334,7 +334,7 @@ fn register_subagents(
 
 #[cfg(test)]
 pub(in crate::nsh) fn register_files_for_test(
-    pages: &mut octarium_ui_surface::Registry,
+    pages: &mut octarium_ui_window::Registry,
     state: ViewState,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) {
@@ -345,7 +345,7 @@ pub(in crate::nsh) fn register_files_for_test(
 /// composition, hands the file to the selected workspace's editor and shows
 /// the retained file destination.
 fn register_files(
-    pages: &mut octarium_ui_surface::Registry,
+    pages: &mut octarium_ui_window::Registry,
     state: ViewState,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) {
@@ -382,7 +382,7 @@ fn register_files(
 }
 
 fn register_git(
-    pages: &mut octarium_ui_surface::Registry,
+    pages: &mut octarium_ui_window::Registry,
     state: ViewState,
     layout: Layout,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,

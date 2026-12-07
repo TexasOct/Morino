@@ -566,7 +566,7 @@ fn row_menu(
         .disabled(move || !row_has_actions(&guarded, &row.get()))
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
         .popup_style(move |s| {
-            octarium_ui_surface::menu::fit_menu_popup_style(
+            octarium_ui_window::menu::fit_menu_popup_style(
                 s,
                 content_height,
                 dimension::MENU_MIN_WIDTH,
@@ -576,7 +576,7 @@ fn row_menu(
         .trigger(button)
         .child(when(|| true, octarium_ui_theme::occlusion::modal))
         .child(
-            octarium_ui_surface::menu::fit_menu_body(content_height)
+            octarium_ui_window::menu::fit_menu_body(content_height)
                 .child(when(
                     move || matches!(row.get().target, Target::Workspace(..)),
                     move || {
@@ -671,12 +671,12 @@ fn row_menu(
                 ))
                 .child(when(
                     move || matches!(row.get().target, Target::Workspace(..)),
-                    octarium_ui_surface::menu::separator,
+                    octarium_ui_window::menu::separator,
                 ))
                 .child(dynamic(move || {
                     let guarded = state.clone();
                     let select = state.clone();
-                    octarium_ui_surface::menu::action(
+                    octarium_ui_window::menu::action(
                         "pencil",
                         copy.with(|i| i.borrow_mut().tr(MessageId::NavigatorRenameOpen, &[])),
                     )
@@ -714,7 +714,7 @@ fn row_menu(
                     },
                     move || {
                         let state = open_project.clone();
-                        octarium_ui_surface::menu::action(
+                        octarium_ui_window::menu::action(
                             "folder-open",
                             copy.with(|i| {
                                 i.borrow_mut()
@@ -729,7 +729,7 @@ fn row_menu(
                     move || {
                         let state = remove_project.clone();
                         let enabled = state.clone();
-                        octarium_ui_surface::menu::action(
+                        octarium_ui_window::menu::action(
                             "trash",
                             copy.with(|i| {
                                 i.borrow_mut().tr(MessageId::NavigatorRemoveProject, &[])
@@ -751,7 +751,7 @@ fn row_menu(
                         dynamic(move || {
                             let enabled = enabled.clone();
                             let archive_state = archive_state.clone();
-                            octarium_ui_surface::menu::action(
+                            octarium_ui_window::menu::action(
                                 "inbox",
                                 copy.with(|i| {
                                     i.borrow_mut().tr(MessageId::NavigatorArchiveWorkspace, &[])
@@ -1160,11 +1160,11 @@ fn host_menu_pill(
         })
         .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
         .popup_style(move |s| {
-            octarium_ui_surface::menu::fit_menu_popup_style(s, host_menu_height, 244.0, 340.0)
+            octarium_ui_window::menu::fit_menu_popup_style(s, host_menu_height, 244.0, 340.0)
         })
         .trigger(host_trigger)
         .child(
-            octarium_ui_surface::menu::fit_menu_body(host_menu_height)
+            octarium_ui_window::menu::fit_menu_body(host_menu_height)
                 .child(
                     octarium_ui_component::row::section_heading(move || {
                         tr(MessageId::NavigatorHostMenuTitle)
@@ -1291,7 +1291,7 @@ fn host_menu_pill(
                             };
                             let label = tr_args(label, &[("host", UiValue::Text(entry.name))]);
                             group = group.child(
-                                octarium_ui_surface::menu::action(icon, label)
+                                octarium_ui_window::menu::action(icon, label)
                                     .disabled(move || composing.get())
                                     .on_select(move || {
                                         if composing.get() {
@@ -1328,9 +1328,9 @@ fn host_menu_pill(
                         group
                     },
                 ))
-                .child(octarium_ui_surface::menu::separator())
+                .child(octarium_ui_window::menu::separator())
                 .child(dynamic(move || {
-                    octarium_ui_surface::menu::action(
+                    octarium_ui_window::menu::action(
                         "settings-2",
                         tr(MessageId::NavigatorHostManage),
                     )

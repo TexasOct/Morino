@@ -199,8 +199,8 @@ impl ViewState {
             &capture,
             self.leaf_id(),
             match axis {
-                Axis::Horizontal => octarium_ui_surface::dock::tiling::Edge::Right,
-                Axis::Vertical => octarium_ui_surface::dock::tiling::Edge::Bottom,
+                Axis::Horizontal => octarium_ui_window::dock::tiling::Edge::Right,
+                Axis::Vertical => octarium_ui_window::dock::tiling::Edge::Bottom,
             },
         )
     }

@@ -1,24 +1,31 @@
 # octarium-ui-window
 
-Business-free window, pane, and close-coordination kernel for the Octarium client.
+Window surface kernel for the Octarium client: Dock geometry, pane placement,
+tab/close contracts, retained content, and the shell's own chrome widgets.
+Business-free: no vertical feature crate is imported.
 
-Provides:
+## Entry points
 
-- `feature`: re-exports `WindowFeature`, `WindowFeatureHandles`, and `WindowFeatureRegistry` from [octarium-ui-plugin](../plugin/README.md)
-- `pane`: `PaneItem`, `PanePayload`, `ResourceKey`, and custom feature pane handles (such as Git tabs)
-- `placement`: `Placements`, `ResourceIdentity`, and resource placement IDs/records
-- `closing`: `CloseOutcome`, `CloseTargetSummary`, `CloseAdmission`, `CloseGuard`, and multi-target close summary helpers
-- `drag`: `TabDrag`, drop geometry, and tab transfer primitives
-- `kinds`: generic pane-kind descriptors and metadata
-- `activity`: window foreground and tab activity state helpers
-- `browser`: browser/open-url helper utilities
+| Module | Owns |
+|---|---|
+| `dock` | Dock tiling, splitters, drag geometry, status marks, and the `RetainedContent` seam |
+| `window` | tab presentation (`Tab`/`TabKind`), close queue/prompt contracts, layout persistence, rename and resize primitives |
+| `pane` | `PaneItem`, `PanePayload`, `ResourceKey`, and custom feature pane handles |
+| `placement` | `Placements`, `ResourceIdentity`, the shared presentation rule, and resource placement records |
+| `closing` | window close captures, queue aliases, and close-prompt copy |
+| `drag` | pane drag capture, activation contracts, and drop previews |
+| `kinds` | generic pane-kind descriptors and close behavior |
+| `activity` | window foreground and tab activity helpers |
+| `feature` | re-exports the window plugin contract from [octarium-ui-plugin](../plugin/README.md) |
+| `menu`, `drawer`, `dialog`, `notifications`, `naming` | shell chrome and shared presentation widgets |
+| `registry` | in-process page contributions (`Registry`, `Page`, `Surface`, `PageId`) |
 
 ## Boundaries
 
-- Depends only on L0/L1 contracts (`octarium-api`, `octarium-domain`),
-  client UI foundation crates (`octarium-ui-plugin`, `octarium-ui-surface`,
-  `octarium-ui-theme`),
-  `octarium-i18n`, `serde`, and `nsh-core`.
+- Depends on L0/L1 contracts (`octarium-api`, `octarium-domain`,
+  `octarium-i18n`, `octarium-sync`), UI foundation crates
+  (`octarium-ui-component`, `octarium-ui-theme`, `octarium-ui-plugin`), and
+  `nsh-core`/`nsh-base`.
 - Never imports vertical UI feature crates (`octarium-ui-sessions`,
   `octarium-ui-files`, `octarium-ui-terminal`, `octarium-ui-git`, etc.).
 - Feature-specific window models, close policies, and pane items live inside the

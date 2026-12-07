@@ -7,7 +7,7 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_surface::window::{
+use octarium_ui_window::window::{
     close::{CloseKind, ClosePrompt},
     rename::RenameError,
     tab::Tab,
@@ -206,9 +206,9 @@ pub struct CloseSnapshot {
 
 pub fn close_summary(
     snapshot: &CloseSnapshot,
-) -> Option<octarium_ui_surface::window::close::ClosePromptItem> {
+) -> Option<octarium_ui_window::window::close::ClosePromptItem> {
     let count = snapshot.documents.iter().filter(|dirty| **dirty).count();
-    (count > 0).then(|| octarium_ui_surface::window::close::ClosePromptItem {
+    (count > 0).then(|| octarium_ui_window::window::close::ClosePromptItem {
         icon: "file-text",
         label: UiText::message(MessageId::WorkspaceCloseCountFiles)
             .with_arg("count", UiValue::Unsigned(count as u64)),
@@ -234,7 +234,7 @@ pub struct TabHost {
 
 /// This kind's tab construction.
 pub struct Kind;
-impl octarium_ui_surface::window::tab::TabKind for Kind {
+impl octarium_ui_window::window::tab::TabKind for Kind {
     fn id(&self) -> &'static str {
         "file"
     }

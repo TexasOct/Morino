@@ -4,7 +4,7 @@ mod tests;
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::{keymap::When, prelude::*};
-use octarium_ui_surface::dock::{
+use octarium_ui_window::dock::{
     drag::{DragSession, MeasuredTabs, TabDrag},
     tiling::{Edge, LeafId, Projection, Rect},
 };

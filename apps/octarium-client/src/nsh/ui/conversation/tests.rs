@@ -98,7 +98,7 @@ fn ColdReading() -> impl IntoElement {
         SignalEquals::Never,
     );
     state.attach_copy(copy.read_only());
-    let host = fixture_session(&state, octarium_ui_surface::dock::tiling::LeafId(0));
+    let host = fixture_session(&state, octarium_ui_window::dock::tiling::LeafId(0));
     state.model.update(|model| {
         model.sessions[0].transcript = std::sync::Arc::new(projected(rows::next_namespace()));
         model.status = crate::nsh::window::model::Status::Observing;
@@ -249,7 +249,7 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
         SignalEquals::Never,
     );
     state.attach_copy(copy.read_only());
-    let host = fixture_session(&state, octarium_ui_surface::dock::tiling::LeafId(0));
+    let host = fixture_session(&state, octarium_ui_window::dock::tiling::LeafId(0));
     let key = host.id.key.clone();
     // Only the fixture publishes detail; no worker may race the baseline button.
     let (connection, _) = Harness::new().detach();

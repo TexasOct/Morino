@@ -8,7 +8,7 @@ use nsh_core::{
 };
 use octarium_api::identity::{BackendId, RuntimeLease, WorkspaceKey};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
-use octarium_ui_surface::{PageId, Registry, Surface};
+use octarium_ui_window::{PageId, Registry, Surface};
 
 use super::*;
 use crate::{

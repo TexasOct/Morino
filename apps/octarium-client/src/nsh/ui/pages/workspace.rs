@@ -95,7 +95,7 @@ pub(in crate::nsh) fn workspace_visible(
 /// Keep one inset frame for both the workspace landing and the selected workspace.
 pub(in crate::nsh) fn workspace_area(layout: &Layout, visible: Memo<bool>) -> View {
     let gap = layout.gap;
-    octarium_ui_surface::window::retained_page(move || !visible.get())
+    octarium_ui_window::window::retained_page(move || !visible.get())
         .relative()
         .flex_row()
         .px(move || px(gap.get()))
@@ -151,7 +151,7 @@ pub(in crate::nsh) fn workspace_tiles(
     ui_family: Memo<Option<String>>,
     presentation: (
         Memo<bool>,
-        Option<Memo<Option<octarium_ui_surface::dock::tiling::LeafId>>>,
+        Option<Memo<Option<octarium_ui_window::dock::tiling::LeafId>>>,
     ),
     content_fonts: (Memo<String>, Memo<octarium_ui_terminal::view::TerminalFont>),
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
@@ -236,7 +236,7 @@ pub(in crate::nsh) fn workspace_tiles(
     }
     let card_layout = layout.clone();
     let drag_root = element_ref();
-    let mut dock = octarium_ui_surface::window::retained_page(move || {
+    let mut dock = octarium_ui_window::window::retained_page(move || {
         opening.get()
             || (!workspace_visible.get()
                 && early_header.is_none_or(|header| header.get().is_none()))

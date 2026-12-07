@@ -80,7 +80,7 @@ pub(crate) fn termini_enabled() -> bool {
 #[cfg(target_os = "macos")]
 pub fn native_host(
     emit: impl Fn(&str, serde_json::Value) + 'static,
-) -> Box<dyn octarium_ui_surface::native_view::NativeView> {
+) -> Box<dyn octarium_ui_window::native_view::NativeView> {
     appkit::native_host(emit, false)
 }
 
@@ -89,7 +89,7 @@ pub fn native_host(
 #[cfg(target_os = "macos")]
 pub fn native_host_over_workspace(
     emit: impl Fn(&str, serde_json::Value) + 'static,
-) -> Box<dyn octarium_ui_surface::native_view::NativeView> {
+) -> Box<dyn octarium_ui_window::native_view::NativeView> {
     appkit::native_host(emit, true)
 }
 /// The already resolved font; this leaf never edits preferences.

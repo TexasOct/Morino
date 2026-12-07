@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc};
 
 use nsh_core::{element::reactive::create_root, prelude::*};
 use octarium_api::SessionKey;
-use octarium_ui_surface::dock::tiling::LeafId;
+use octarium_ui_window::dock::tiling::LeafId;
 
 use crate::{composer::state::Composer, controller::mailbox::Watermarks};
 

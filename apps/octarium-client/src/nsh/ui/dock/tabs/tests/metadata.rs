@@ -39,7 +39,7 @@ fn MetadataFixture() -> impl IntoElement {
         .model
         .update(|model| model.selected = Some(key("metadata").workspace));
     let right = state
-        .split_leaf(octarium_ui_surface::dock::tiling::Axis::Horizontal)
+        .split_leaf(octarium_ui_window::dock::tiling::Axis::Horizontal)
         .unwrap();
     let first = signal(None);
     let lifecycle = signal(TerminalTabState::Running);

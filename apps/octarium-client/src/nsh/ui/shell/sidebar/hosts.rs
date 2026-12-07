@@ -13,8 +13,8 @@ use crate::{
 };
 use detail::{HostScope, HostTarget};
 use nsh_core::keymap::When;
-use octarium_ui_surface::dialog::{self, Action};
 use octarium_ui_theme::style::space;
+use octarium_ui_window::dialog::{self, Action};
 
 type Locale = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 

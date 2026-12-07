@@ -1,6 +1,6 @@
 //! Register consent, summaries, admission and settlement for each native kind.
 use octarium_api::WorkspaceKey;
-use octarium_ui_surface::window::close::{CloseHandle, CloseKind, CloseOrder, ClosePromptItem};
+use octarium_ui_window::window::close::{CloseHandle, CloseKind, CloseOrder, ClosePromptItem};
 
 use crate::{
     nsh::window::{

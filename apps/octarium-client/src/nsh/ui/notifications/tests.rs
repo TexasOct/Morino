@@ -1,10 +1,14 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
+    rc::Rc,
+    time::Duration,
 };
 
 use nsh_core::{ApproxTextEngine, Core, MountItem, NodeId, Size, element::Root};
-use octarium_ui_terminal::view::TerminalInputFailure;
+use octarium_i18n::message::UiText;
+use octarium_ui_terminal::view::{TerminalInputFailure, TerminalInputRecovery};
+use octarium_ui_theme::design::FeedbackLevel;
 
 use crate::nsh::ui::notifications::*;
 
@@ -32,7 +36,7 @@ fn Fixture() -> impl IntoElement {
     notifications.publish(UiText::verbatim("Bounded fourth"));
     assert_eq!(notifications.manager.with(|m| m.len()), 3);
     assert_eq!(
-        notifications.pending.with(|p| p.borrow().len()),
+        notifications.pending_len(),
         1,
         "burst feedback waits instead of being lost"
     );
@@ -82,7 +86,7 @@ fn bursts_wait_fifo_and_receive_a_full_timeout_when_a_slot_opens() {
         notifications
     });
     assert_eq!(notifications.manager.with(|m| m.len()), 3);
-    assert_eq!(notifications.pending.with(|p| p.borrow().len()), 2);
+    assert_eq!(notifications.pending_len(), 2);
     let future = nsh_core::time::now() + Duration::from_secs(60);
     notifications.manager.with(|m| {
         m.advance(future, false);
@@ -90,7 +94,7 @@ fn bursts_wait_fifo_and_receive_a_full_timeout_when_a_slot_opens() {
         m.advance(future + Duration::from_secs(120), false);
     });
     assert!(notifications.flush_pending());
-    assert!(notifications.pending.with(|p| p.borrow().is_empty()));
+    assert_eq!(notifications.pending_len(), 0);
     notifications.manager.with(|m| {
         let messages = m
             .iter()
@@ -136,13 +140,14 @@ fn input_recovery_fixture() -> (
     for i in 0..3 {
         notifications.publish(UiText::verbatim(format!("transient {i}")));
     }
-    notifications.terminal_input(
-        7,
+    octarium_ui_terminal::window::register_input_recovery_toast(
         TerminalInputRecovery {
             failure: computed(move || failure.get()),
             can_resume: computed(move || can_resume.get()),
             resume: Rc::new(move |id| RESUMED.set(Some(id))),
         },
+        move |item, content| notifications.push_persistent(7, item, content),
+        move |item| notifications.dismiss_persistent(7, item),
     );
     (notifications, failure, can_resume)
 }
@@ -162,9 +167,9 @@ fn terminal_recovery_is_keyed_persistent_actionable_and_withdrawn_on_settlement(
     let runtime = Runtime::default();
     let _entered = runtime.enter();
     let (owner, (notifications, failure, enabled)) = create_root(input_recovery_fixture);
-    let first_id = ToastId::Terminal {
-        binding: 7,
-        failure: 41,
+    let first_id = ToastId::Persistent {
+        group: 7,
+        item: 41,
     };
     let action = notifications.manager.with(|m| {
         assert_eq!(
@@ -216,9 +221,9 @@ fn terminal_recovery_is_keyed_persistent_actionable_and_withdrawn_on_settlement(
         id: 42,
         message: "PTY write failed".into(),
     }));
-    let second_id = ToastId::Terminal {
-        binding: 7,
-        failure: 42,
+    let second_id = ToastId::Persistent {
+        group: 7,
+        item: 42,
     };
     notifications.manager.with(|m| {
         assert!(
@@ -258,8 +263,7 @@ fn retiring_a_terminal_withdraws_its_recovery_without_touching_the_pty() {
     let _entered = runtime.enter();
     let (window_owner, notifications) = create_root(Notifications::new);
     let (terminal_owner, ()) = create_root(|| {
-        notifications.terminal_input(
-            9,
+        octarium_ui_terminal::window::register_input_recovery_toast(
             TerminalInputRecovery {
                 failure: computed(|| {
                     Some(TerminalInputFailure {
@@ -270,12 +274,11 @@ fn retiring_a_terminal_withdraws_its_recovery_without_touching_the_pty() {
                 can_resume: computed(|| true),
                 resume: Rc::new(|_| panic!("retirement must never resume input")),
             },
+            move |item, content| notifications.push_persistent(9, item, content),
+            move |item| notifications.dismiss_persistent(9, item),
         );
     });
-    let id = ToastId::Terminal {
-        binding: 9,
-        failure: 1,
-    };
+    let id = ToastId::Persistent { group: 9, item: 1 };
     let action = notifications
         .manager
         .with(|m| m.get(&id).unwrap().action.clone().unwrap());
@@ -380,7 +383,7 @@ fn ToastOcclusion() -> impl IntoElement {
                             m.dismiss(&id, nsh_core::time::now());
                         }
                     });
-                    notifications.revision.update(|revision| *revision += 1);
+                    notifications.bump_revision();
                 }),
         )
         .child(

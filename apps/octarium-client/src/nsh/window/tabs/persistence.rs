@@ -138,29 +138,30 @@ pub(super) const TERMINAL: Codec = Codec {
         )
     },
     encode: |state, _, _, item, _, _| {
-        let request = item.as_terminal()?;
-        let binding = state
+        let terminal = state
             .connection
             .as_ref()?
-            .feature::<crate::nsh::window::TerminalHandle>()?
-            .retained(request)?;
-        Some(binding.saved().encode())
+            .feature::<crate::nsh::window::TerminalHandle>();
+        octarium_ui_terminal::window::save_terminal_tab(terminal, item)
     },
     decode: |state, workspace, payload, _| {
-        let saved = octarium_ui_terminal::binding::SavedTerminal::decode(payload)
-            .ok_or_else(unsupported)?;
         let terminal = state
             .connection
             .as_ref()
-            .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>())
-            .ok_or("Terminal workspace unavailable")?;
+            .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
         state.model.with_untracked(|model| {
             let (request, _, service) = model
                 .workspace_observation()
                 .filter(|(_, selected, _)| *selected == workspace)
                 .ok_or("Terminal workspace observation unavailable")?;
-            let binding = terminal.restore(request, workspace, service, saved)?;
-            Ok(PaneItem::terminal(binding.request))
+            octarium_ui_terminal::window::restore_terminal_tab(
+                terminal,
+                request,
+                workspace,
+                service,
+                payload,
+            )?
+            .ok_or_else(unsupported)
         })
     },
 };

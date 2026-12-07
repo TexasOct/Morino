@@ -35,13 +35,7 @@ pub(crate) fn confirms_terminal(state: &ViewState, _: &Model, identity: &Resourc
         .connection
         .as_ref()
         .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
-    state
-        .terminal_window()
-        .mounts
-        .projections()
-        .with_untracked(|projections| {
-            octarium_ui_terminal::window::confirms_terminal_close(terminal, projections, identity)
-        })
+    state.terminal_window().confirms_close(terminal, identity)
 }
 
 pub(crate) fn settle_session(
@@ -167,13 +161,7 @@ pub(crate) fn terminal_requirement(state: &ViewState, item: &PaneItem) -> CloseK
         .connection
         .as_ref()
         .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
-    state
-        .terminal_window()
-        .mounts
-        .projections()
-        .with_untracked(|projections| {
-            octarium_ui_terminal::window::terminal_close_requirement(item, terminal, projections)
-        })
+    state.terminal_window().close_requirement(item, terminal)
 }
 
 pub(crate) fn terminal_summary(
@@ -184,13 +172,7 @@ pub(crate) fn terminal_summary(
         .connection
         .as_ref()
         .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
-    state
-        .terminal_window()
-        .mounts
-        .projections()
-        .with_untracked(|projections| {
-            octarium_ui_terminal::window::terminal_close_summary(pane, terminal, projections)
-        })
+    state.terminal_window().close_summary(pane, terminal)
 }
 
 pub(crate) fn file_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {

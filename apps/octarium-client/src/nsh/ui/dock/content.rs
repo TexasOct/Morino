@@ -224,7 +224,13 @@ pub(in crate::nsh::ui) fn mount(
                         )
                     }),
                     recover_input: Box::new(move |recovery| {
-                        notifications.terminal_input(request, recovery)
+                        octarium_ui_terminal::window::register_input_recovery_toast(
+                            recovery,
+                            move |item, content| {
+                                notifications.push_persistent(request, item, content);
+                            },
+                            move |item| notifications.dismiss_persistent(request, item),
+                        )
                     }),
                     close_settled: Box::new(move |leaf| {
                         Pane::new(&exit.for_leaf(leaf.0))

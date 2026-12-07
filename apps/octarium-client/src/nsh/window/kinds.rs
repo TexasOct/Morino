@@ -24,7 +24,11 @@ use super::{
 };
 
 /// Answers from the kind registered for `kind`, when there is one.
-fn with_kind<R>(state: &ViewState, kind: &str, answer: impl FnOnce(&dyn TabKind) -> R) -> Option<R> {
+fn with_kind<R>(
+    state: &ViewState,
+    kind: &str,
+    answer: impl FnOnce(&dyn TabKind) -> R,
+) -> Option<R> {
     state.tab_registry.get(kind).map(answer)
 }
 
@@ -73,7 +77,10 @@ pub(crate) fn is_primary(state: &ViewState, kind: &str) -> bool {
 }
 
 pub(crate) fn restore_selection(state: &ViewState, item: &PaneItem) -> bool {
-    with_kind(state, item.kind(), |kind| kind.restore_selection(state, item)).unwrap_or(false)
+    with_kind(state, item.kind(), |kind| {
+        kind.restore_selection(state, item)
+    })
+    .unwrap_or(false)
 }
 
 pub(crate) fn restore_host(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
@@ -215,11 +222,7 @@ pub(crate) fn confirms(state: &ViewState, identity: &ResourceIdentity) -> bool {
     .unwrap_or(false)
 }
 
-pub(crate) fn settle_close(
-    state: &ViewState,
-    resource: &ResourcePlacementId,
-    phase: SettlePhase,
-) {
+pub(crate) fn settle_close(state: &ViewState, resource: &ResourcePlacementId, phase: SettlePhase) {
     let _ = with_kind(state, resource.identity.kind(), |kind| {
         if let Some(close) = kind.close() {
             close.settle(state, resource, phase);

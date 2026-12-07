@@ -493,11 +493,8 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FeatureRuntime for File
                         wake.wake_by_ref()
                     })
                 {
-                    self.prewarms.insert(
-                        target.workspace.clone(),
-                        target.service.clone(),
-                        prewarm,
-                    );
+                    self.prewarms
+                        .insert(target.workspace.clone(), target.service.clone(), prewarm);
                 }
                 true
             }

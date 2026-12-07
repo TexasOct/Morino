@@ -208,11 +208,8 @@ impl FeatureRuntime for GitFeature {
                     target.workspace,
                 )
                 .prewarm(key);
-                self.prewarms.insert(
-                    target.workspace.clone(),
-                    target.service.clone(),
-                    prewarm,
-                );
+                self.prewarms
+                    .insert(target.workspace.clone(), target.service.clone(), prewarm);
                 true
             }
             PrewarmEvent::Poll { workspace, service } => {

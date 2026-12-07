@@ -21,14 +21,17 @@ pub(super) fn client_plugins(
             _,
             crate::RemoteWorkspace,
             _,
-        >(env, crate::preferences::ClientDraftPersistenceHost)),
+        >(
+            env, crate::preferences::ClientDraftPersistenceHost
+        )),
         registration(octarium_ui_sessions::plugin::plugin::<
             _,
             _,
             crate::RemoteWorkspace,
         >(
             env,
-            env.is_some().then(|| crate::async_runtime::runtime().clone()),
+            env.is_some()
+                .then(|| crate::async_runtime::runtime().clone()),
             env.is_some().then(crate::logging::logger).flatten(),
         )),
     ])

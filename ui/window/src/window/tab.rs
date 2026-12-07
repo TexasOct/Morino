@@ -126,13 +126,7 @@ pub trait TabCloseBehavior {
     /// Re-checks that the captured resource is still the one to close.
     fn confirms(&self, host: &dyn TabHost, identity: &ResourceIdentity) -> bool;
 
-    fn settle(
-        &self,
-        _host: &dyn TabHost,
-        _resource: &ResourcePlacementId,
-        _phase: SettlePhase,
-    ) {
-    }
+    fn settle(&self, _host: &dyn TabHost, _resource: &ResourcePlacementId, _phase: SettlePhase) {}
 
     /// Files are asked about before processes are stopped.
     fn order(&self) -> CloseOrder {

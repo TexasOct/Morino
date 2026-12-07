@@ -150,7 +150,8 @@ where
 {
     let (handle, gate, feature) = match env {
         Some(env) => {
-            let runtime = runtime.expect("tokio runtime handle required when RuntimeEnv is present");
+            let runtime =
+                runtime.expect("tokio runtime handle required when RuntimeEnv is present");
             let (handle, gate, feature) = build::<O>(env, runtime, logger);
             (Some(handle), Some(gate), Some(feature))
         }

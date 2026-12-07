@@ -40,9 +40,9 @@ pub fn registration<C, S, H: Any + Send + Sync + 'static>(
         gate: plugin.gate,
         window: plugin.window,
         kinds: plugin.kinds,
-        insert_handle: plugin
-            .handle
-            .map(|handle| Box::new(move |handles: &mut FeatureHandles| handles.insert(handle)) as _),
+        insert_handle: plugin.handle.map(|handle| {
+            Box::new(move |handles: &mut FeatureHandles| handles.insert(handle)) as _
+        }),
     }
 }
 

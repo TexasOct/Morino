@@ -174,16 +174,13 @@ impl PtyService {
         state.next = id;
         let (input, receive) = mpsc::channel(64);
         let (close_tx, close_rx) = watch::channel(false);
-        let resume_record = launch
-            .as_ref()
-            .filter(|agent| agent.kind == octarium_wire::pty::WirePtyAgentKind::Pi)
-            .and_then(|agent| {
-                resume_osc::Record::for_terminal(
-                    self.resume_root.as_deref()?,
-                    &workspace,
-                    &agent.terminal,
-                )
-            });
+        let resume_record = launch.as_ref().and_then(|agent| {
+            resume_osc::Record::for_terminal(
+                self.resume_root.as_deref()?,
+                &workspace,
+                &agent.terminal,
+            )
+        });
         if agent.resume_only
             && !resume_record
                 .as_ref()
@@ -960,35 +957,64 @@ fn prepare_launch(
         (shell.1, shell.2) = configured;
         return shell_launch_spec(terminal, root, size, agent, integration, shell).map(Some);
     }
-    // Exact restoration and the authenticated Pi pilot still own a specific
-    // invocation. Keep the adapter configuration until its child is reaped.
+    // A validated protocol command runs as this terminal's foreground job;
+    // an adapter locator keeps the adapter's own exact-session restore.
+    let mut command: Option<(Vec<String>, PathBuf)> = None;
+    let restore = agent
+        .request
+        .as_ref()
+        .and_then(|request| request.restore.clone());
+    let locator = if let Some(record) = &terminal.resume_record {
+        match restore {
+            None if agent.resume_only => match record.consume()? {
+                Some(Some(selection)) => match selection {
+                    resume_osc::Selection::Locator(locator) => Some(locator),
+                    resume_osc::Selection::Command { argv, cwd } => {
+                        command = Some((argv, cwd));
+                        None
+                    }
+                },
+                _ => anyhow::bail!("the OSC 7577 resume record is unavailable"),
+            },
+            Some(fallback) => match record.consume()? {
+                Some(Some(selection)) => match selection {
+                    resume_osc::Selection::Locator(locator) => Some(locator),
+                    resume_osc::Selection::Command { argv, cwd } => {
+                        command = Some((argv, cwd));
+                        None
+                    }
+                },
+                Some(None) => {
+                    anyhow::bail!("the OSC 7577 resume record was cleared or already tried")
+                }
+                None => Some(fallback),
+            },
+            None => {
+                record.remove()?;
+                None
+            }
+        }
+    } else {
+        restore
+    };
+    if let Some((argv, cwd)) = command {
+        let configured = integration.as_ref().and_then(|integration| {
+            let (program, rest) = argv.split_first()?;
+            let rest: Vec<OsString> = rest.iter().map(OsString::from).collect();
+            integration.configure_command(Path::new(&shell.0), &cwd, program.as_ref(), &rest)
+        });
+        let Some(configured) = configured else {
+            anyhow::bail!("the OSC 7577 resume command cannot be launched here");
+        };
+        (shell.1, shell.2) = configured;
+        return shell_launch_spec(terminal, cwd, size, agent, integration, shell).map(Some);
+    }
     let prepared = if let Some(request) = &agent.request {
         let id = octarium_domain::workspace::WorkspaceTerminalId::parse(&request.terminal)
             .map_err(anyhow::Error::msg)?;
         let kind = request.kind.into();
         let reporter = agent.admission.admit(id, kind)?;
         *terminal.agent.lock_or_recover() = Some(reporter);
-        let locator = if let Some(record) = &terminal.resume_record {
-            match request.restore.clone() {
-                None if agent.resume_only => match record.consume()? {
-                    Some(Some(locator)) => Some(locator),
-                    _ => anyhow::bail!("the OSC 7577 resume record is unavailable"),
-                },
-                Some(fallback) => match record.consume()? {
-                    Some(Some(locator)) => Some(locator),
-                    Some(None) => {
-                        anyhow::bail!("the OSC 7577 resume record was cleared or already tried")
-                    }
-                    None => Some(fallback),
-                },
-                None => {
-                    record.remove()?;
-                    None
-                }
-            }
-        } else {
-            request.restore.clone()
-        };
         let prepared = match locator {
             Some(locator) => octarium_terminal_agents::PreparedAgent::restore_cancellable(
                 &octarium_api::terminal_agents::TerminalAgentRestore::new(kind)
@@ -1164,6 +1190,11 @@ async fn drive(
         integration,
         observer: mut foreground_observer,
     } = prepared;
+    // The resume record only exists for a profiled launch, so its kind is known.
+    let request_kind = terminal.launch.as_ref().map_or(
+        octarium_domain::workspace::TerminalAgentKind::Pi,
+        |launch| launch.kind.into(),
+    );
     #[cfg(unix)]
     let mut sigchld = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child()).ok();
     let mut observer_failed = false;
@@ -1221,7 +1252,10 @@ async fn drive(
                 resume_update = None;
             }
             if let Some(update) = resume_update.take() {
-                let needs_locator = update.selection.is_some();
+                // Only Pi restores through its adapter locator; other products
+                // store the validated protocol command directly.
+                let needs_locator = update.selection.is_some()
+                    && request_kind == octarium_domain::workspace::TerminalAgentKind::Pi;
                 if needs_locator && (locator.is_none() || locator == tried_locator) {
                     // The native observer and the OSC can arrive in either order.
                     resume_update = Some(update);
@@ -1230,7 +1264,8 @@ async fn drive(
                     let record = record.clone();
                     let root = root.clone();
                     let (saved, update, locator) = tokio::task::spawn_blocking(move || {
-                        let saved = record.apply(&update, locator.as_deref(), &root)?;
+                        let saved =
+                            record.apply(&update, locator.as_deref(), request_kind, &root)?;
                         anyhow::Ok((saved, update, locator))
                     })
                     .await??;
@@ -1368,12 +1403,6 @@ async fn drive(
                                         process,
                                         resume_osc::unix_seconds(),
                                         previous_resume_time,
-                                        prepared.as_ref().and_then(|agent| {
-                                            agent.arguments().windows(2).find_map(|pair| {
-                                                (pair[0] == "--extension")
-                                                    .then(|| pair[1].as_os_str())
-                                            })
-                                        }),
                                     )
                                 })
                             {
@@ -1531,9 +1560,7 @@ pub fn answer(
             schema(body.schema)?;
             if resume_only
                 && !body.agent.as_ref().is_some_and(|agent| {
-                    agent.kind == octarium_wire::pty::WirePtyAgentKind::Pi
-                        && body.terminal.as_deref() == Some(&agent.terminal)
-                        && agent.restore.is_none()
+                    body.terminal.as_deref() == Some(&agent.terminal) && agent.restore.is_none()
                 })
             {
                 return Err(WireBackendError::invalid(

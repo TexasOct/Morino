@@ -24,6 +24,11 @@ impl TerminalAgentAdapter for Pi {
         version_at_least(version, "", [0, 84, 4])
     }
 
+    fn activity_from_program(&self, version: &str) -> bool {
+        // Verified against Pi 1.8.0: idle, working and done reports.
+        version_at_least(version, "", [1, 1, 0])
+    }
+
     fn configure(&self, launch: &mut LaunchContext<'_>) -> Result<(), String> {
         let directory = launch.directory();
         let extension = directory.join("pi.js");

@@ -528,3 +528,87 @@ fn an_interrupted_program_stops_running_but_keeps_its_unread_result() {
         "an unread completion survives its program"
     );
 }
+
+fn program(
+    state: octarium_ui_terminal::pty::ProgramState,
+    app: &str,
+) -> octarium_ui_terminal::pty::ProgramStatus {
+    octarium_ui_terminal::pty::ProgramStatus {
+        state,
+        app: Some(app.into()),
+        progress: None,
+    }
+}
+
+#[test]
+fn the_program_report_replaces_native_activity() {
+    use octarium_ui_terminal::pty::ProgramState as P;
+    let key = key("a");
+    let mut ledger = Ledger::default();
+    let mut agent = terminal();
+    agent.lifecycle = L::Alive;
+    agent.work = W::Working;
+    ledger.observe(
+        key.clone(),
+        terminal_observation(Some(&agent), Some(&program(P::Done, "pi"))).unwrap(),
+        false,
+    );
+    assert_eq!(
+        ledger.indicator(&key).status,
+        StatusLight::Done,
+        "the program owns its activity, even against a native working state"
+    );
+
+    let mut finished = terminal();
+    finished.lifecycle = L::Alive;
+    finished.last_turn = T::Ended;
+    ledger.observe(
+        key.clone(),
+        terminal_observation(Some(&finished), Some(&program(P::Working, "pi"))).unwrap(),
+        false,
+    );
+    assert_eq!(ledger.indicator(&key).status, StatusLight::Running);
+}
+
+#[test]
+fn a_native_lifecycle_failure_survives_a_working_report() {
+    use octarium_ui_terminal::pty::ProgramState as P;
+    let key = key("a");
+    let mut ledger = Ledger::default();
+    let mut agent = terminal();
+    agent.lifecycle = L::StartFailed;
+    ledger.observe(
+        key.clone(),
+        terminal_observation(Some(&agent), Some(&program(P::Working, "pi"))).unwrap(),
+        false,
+    );
+    assert_eq!(ledger.indicator(&key).status, StatusLight::Error);
+    agent.lifecycle = L::Alive;
+    agent.exit_code = Some(2);
+    ledger.observe(
+        key.clone(),
+        terminal_observation(Some(&agent), Some(&program(P::Working, "pi"))).unwrap(),
+        false,
+    );
+    assert_eq!(ledger.indicator(&key).status, StatusLight::Error);
+}
+
+#[test]
+fn a_report_for_another_product_falls_back_to_native_observation() {
+    use octarium_ui_terminal::pty::ProgramState as P;
+    let key = key("a");
+    let mut ledger = Ledger::default();
+    let mut agent = terminal();
+    agent.lifecycle = L::Alive;
+    agent.work = W::Ready;
+    ledger.observe(
+        key.clone(),
+        terminal_observation(Some(&agent), Some(&program(P::Working, "codex"))).unwrap(),
+        false,
+    );
+    assert_eq!(
+        ledger.indicator(&key).status,
+        StatusLight::Normal,
+        "a Codex report cannot speak for a Pi run"
+    );
+}

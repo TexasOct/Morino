@@ -32,29 +32,20 @@ pub fn activity(
     };
     // A program report only speaks for the product it names.
     let osc = program.filter(|_| reported == Some(kind));
-    let active = agent.is_some_and(|agent| {
+    // PTY lifecycle is not activity: a failed start or a non-zero exit stays
+    // authoritative even if the program also claims to be working.
+    let start_failed = agent.is_some_and(|agent| agent.lifecycle == L::StartFailed);
+    let failed_exit = agent.is_some_and(|agent| agent.exit_code.is_some_and(|code| code != 0));
+    let native_active = agent.is_some_and(|agent| {
         matches!(agent.lifecycle, L::Starting | L::Stopping)
             || (agent.lifecycle == L::Alive && agent.work == W::Working)
-    }) || osc.is_some_and(|report| {
-        matches!(
-            report.state,
-            P::Working | P::WaitingForInput | P::WaitingForPermission | P::WaitingForAuth
-        )
     });
-    let waiting = agent
-        .is_some_and(|agent| matches!(agent.work, W::WaitingForInput | W::WaitingForPermission))
-        || osc.is_some_and(|report| {
-            matches!(report.state, P::WaitingForInput | P::WaitingForPermission)
-        });
+    let native_waiting = agent
+        .is_some_and(|agent| matches!(agent.work, W::WaitingForInput | W::WaitingForPermission));
     let native_outcome = agent.and_then(|agent| {
-        if matches!(agent.lifecycle, L::Starting | L::Stopping)
-            || (agent.lifecycle == L::Alive && agent.work == W::Working)
-        {
+        if native_active {
             None
-        } else if agent.lifecycle == L::StartFailed
-            || agent.exit_code.is_some_and(|code| code != 0)
-            || agent.last_turn == T::Failed
-        {
+        } else if start_failed || failed_exit || agent.last_turn == T::Failed {
             Some(Outcome::Error)
         } else if agent.last_turn == T::Ended {
             Some(Outcome::Success)
@@ -62,13 +53,28 @@ pub fn activity(
             None
         }
     });
-    let outcome = native_outcome.or_else(|| {
-        osc.and_then(|report| match report.state {
-            P::Done => Some(Outcome::Success),
-            P::Error => Some(Outcome::Error),
-            _ => None,
-        })
-    });
+    // The protocol is the baseline once a program speaks it; native
+    // observation supplies the fallback until then.
+    let (active, waiting, outcome) = match osc {
+        Some(report) => {
+            let reported = match report.state {
+                P::Done => Some(Outcome::Success),
+                P::Error => Some(Outcome::Error),
+                _ => None,
+            };
+            (
+                matches!(
+                    report.state,
+                    P::Working | P::WaitingForInput | P::WaitingForPermission | P::WaitingForAuth
+                ),
+                matches!(report.state, P::WaitingForInput | P::WaitingForPermission),
+                (start_failed || failed_exit)
+                    .then_some(Outcome::Error)
+                    .or(reported),
+            )
+        }
+        None => (native_active, native_waiting, native_outcome),
+    };
     Some(Observation {
         scope,
         active,

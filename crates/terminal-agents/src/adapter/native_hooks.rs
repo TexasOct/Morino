@@ -59,6 +59,20 @@ impl TerminalAgentAdapter for Profile {
         }
     }
 
+    fn activity_from_program(&self, version: &str) -> bool {
+        match self {
+            // Verified against GitHub Copilot CLI 1.0.121: idle, working, done.
+            Self::Copilot => version_at_least(
+                version.lines().next().unwrap_or("").trim_end_matches('.'),
+                "GitHub Copilot CLI ",
+                [1, 0, 121],
+            ),
+            // Antigravity 1.5.24 reports blocked and idle; its working report
+            // is still unverified, so native activity stays authoritative.
+            Self::Antigravity | Self::Cursor | Self::Droid => false,
+        }
+    }
+
     fn configure(&self, launch: &mut LaunchContext<'_>) -> Result<(), String> {
         let directory = launch.directory().to_owned();
         match self {

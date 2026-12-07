@@ -105,6 +105,7 @@ impl Fixture {
                 ("SHELL", "/bin/sh"),
                 ("HOME", dir.to_str().unwrap()),
                 ("OCTARIUM_PI_BIN", dir.join("fake-pi").to_str().unwrap()),
+                ("OCTARIUM_KILO_BIN", dir.join("fake-kilo").to_str().unwrap()),
                 (
                     "OCTARIUM_OSC7577_WORKSPACES",
                     if osc_resume { "output-test" } else { "" },
@@ -793,4 +794,90 @@ fn unix_slow_observer_gets_explicit_gap_and_detach_does_not_close_process() {
         Some(75)
     );
     reattached.close().unwrap();
+}
+
+fn kilo_script() -> &'static str {
+    r#"#!/usr/bin/env python3
+import base64, hashlib, os, sys, time
+if sys.argv[1:] == ["--version"]:
+    print("7.8.40")
+    raise SystemExit
+if "--resume" in sys.argv:
+    print("__KILO_RESTORED__", flush=True)
+    time.sleep(30)
+    raise SystemExit
+token = os.environ.get("OSC7577_TOKEN")
+if token:
+    argv = ",".join(base64.b64encode(arg.encode()).decode() for arg in ("kilo", "--resume", "kid"))
+    cwd = base64.b64encode(os.getcwd().encode()).decode()
+    body = f"pid={os.getpid()}:time={int(time.time())}:argv={argv}:cwd={cwd}"
+    mac = hashlib.sha256((body + ":" + token).encode()).hexdigest()
+    os.write(1, f"\033]7577;{body}:mac={mac}\033\\".encode())
+print("__KILO_READY__", flush=True)
+time.sleep(30)
+"#
+}
+
+#[test]
+fn osc_7577_restores_a_policy_validated_command_for_any_profile() {
+    use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentRestore};
+    let Fixture {
+        workspace,
+        mut _daemon,
+        _directory,
+    } = Fixture::with_pi_mode(kilo_script(), true);
+    std::fs::write(_directory.path().join("fake-kilo"), kilo_script()).unwrap();
+    std::fs::set_permissions(
+        _directory.path().join("fake-kilo"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let logical = WorkspaceTerminalId::new();
+    let kind = TerminalAgentKind::Kilo;
+    let size = PtySize {
+        rows: 24,
+        columns: 80,
+        pixel_width: 640,
+        pixel_height: 480,
+    };
+    let key = workspace.key().clone();
+    let remote = workspace
+        .pty_opener()
+        .open_agent(size, &logical, kind, None)
+        .unwrap();
+    pull_until(&remote, b"__KILO_READY__");
+    let resume_store = _directory.path().join("data/daemon-pty-resume-v1");
+    wait(|| std::fs::read_dir(&resume_store).is_ok_and(|mut files| files.next().is_some()));
+    drop(remote);
+    drop(workspace);
+    _daemon.0.take().unwrap().shutdown();
+    _daemon.0 = Some(Fixture::start_daemon(_directory.path(), true));
+    let workspace = RemoteWorkspace::open_key(
+        _directory.path().join("d.sock"),
+        key,
+        ClientIdentity {
+            name: "restarted-output-tests".into(),
+            version: "test".into(),
+        },
+    )
+    .unwrap();
+    let restored = workspace
+        .pty_opener()
+        .open_agent(size, &logical, kind, Some(&TerminalAgentRestore::new(kind)))
+        .unwrap();
+    let mut bytes = Vec::new();
+    wait(|| {
+        if let Some(event) = restored.try_pull().unwrap() {
+            bytes.extend_from_slice(&event.bytes);
+            restored.parsed(event.next).unwrap();
+        }
+        bytes
+            .windows(b"__KILO_RESTORED__".len())
+            .any(|window| window == b"__KILO_RESTORED__")
+    });
+    assert!(
+        !bytes.windows(7).any(|window| window == b"\x1b]7577;"),
+        "a restored protocol command stays out of the published stream"
+    );
+    restored.close().unwrap();
 }

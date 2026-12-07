@@ -122,10 +122,9 @@ impl PtyOpener {
         let mut lookup_error = None;
         if restore.is_some_and(|saved| saved.locator().is_none()) {
             match self.lookup_terminal(terminal, Some(kind.into())) {
-                Err(error)
-                    if kind == octarium_api::terminal_agents::TerminalAgentKind::Pi
-                        && error.code == ErrorCode::NotFound =>
-                {
+                // Any profiled terminal may hold a protocol resume record; the
+                // daemon rejects kinds without one.
+                Err(error) if error.code == ErrorCode::NotFound => {
                     lookup_error = Some(error);
                     operation = OPERATION_PTY_RESUME;
                 }

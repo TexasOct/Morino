@@ -4,6 +4,7 @@ use octarium_ui_theme::style::{self, ModernStyled, dimension};
 
 pub mod drag;
 pub mod marks;
+pub mod retained;
 pub mod splitter;
 pub mod tiling;
 

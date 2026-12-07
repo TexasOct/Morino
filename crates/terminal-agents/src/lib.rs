@@ -59,6 +59,9 @@ pub struct PreparedAgent {
     receiver: Option<hooks::Receiver>,
     _directory: Option<TempDir>,
     supported: bool,
+    /// The program reports its own activity (OSC 7501), so adapter state
+    /// events are dropped and the terminal light follows the protocol.
+    program_activity: bool,
     restore_context: Option<restore::Context>,
 }
 
@@ -205,6 +208,7 @@ impl PreparedAgent {
                 receiver: None,
                 _directory: None,
                 supported: false,
+                program_activity: false,
                 restore_context: None,
             });
         }
@@ -217,6 +221,7 @@ impl PreparedAgent {
         let receiver = hooks::Receiver::bind(&socket, token.clone(), kind)?;
         let version = probe_version(&executable, directory.path(), cancelled)?;
         let supported = behavior.version_supported(&version);
+        let program_activity = supported && behavior.activity_from_program(&version);
         let mut arguments = Vec::new();
         let mut environment = Vec::new();
         if supported {
@@ -239,6 +244,7 @@ impl PreparedAgent {
             arguments,
             environment,
             receiver: Some(receiver),
+            program_activity,
             _directory: Some(directory),
             supported,
             restore_context: None,
@@ -262,6 +268,9 @@ impl PreparedAgent {
             return Vec::new();
         };
         let mut events = receiver.drain();
+        if self.program_activity {
+            events.retain(|event| !reports_activity(event));
+        }
         if let Some(context) = &self.restore_context {
             context.wrap(&mut events);
         }
@@ -269,9 +278,33 @@ impl PreparedAgent {
     }
 }
 
+/// Adapter state events that OSC 7501 supersedes. Identity, naming, recovery,
+/// lifecycle and coverage keep flowing from the adapter.
+fn reports_activity(event: &TerminalAgentObservation) -> bool {
+    use TerminalAgentObservation as O;
+    matches!(
+        event,
+        O::Idle
+            | O::State { .. }
+            | O::Working
+            | O::WaitingForInput { .. }
+            | O::WaitingForPermission { .. }
+            | O::RequestResolved { .. }
+            | O::Ready { .. }
+            | O::StopAttempt
+            | O::SessionEnded
+            | O::Interrupted
+    )
+}
+
 #[cfg(test)]
 fn version_supported(kind: TerminalAgentKind, version: &str) -> bool {
     adapter(kind).version_supported(version)
+}
+
+#[cfg(test)]
+fn program_activity(kind: TerminalAgentKind, version: &str) -> bool {
+    adapter(kind).activity_from_program(version)
 }
 
 /// An API compatibility floor, not a release allowlist. Newer releases still
@@ -858,5 +891,77 @@ mod tests {
             TerminalAgentKind::OpenCode,
             "opencode v1.9.0"
         ));
+    }
+    #[test]
+    fn only_verified_clis_take_activity_from_the_program() {
+        for (kind, version) in [
+            (TerminalAgentKind::Pi, "1.8.0"),
+            (TerminalAgentKind::ClaudeCode, "2.1.337 (Claude Code)"),
+            (TerminalAgentKind::Codex, "codex-cli 0.174.0"),
+            (TerminalAgentKind::OpenCode, "opencode v2.4.5"),
+            (TerminalAgentKind::Copilot, "GitHub Copilot CLI 1.0.121."),
+        ] {
+            assert!(program_activity(kind, version), "{kind:?} {version}");
+        }
+        for (kind, version) in [
+            // Older releases still rely on the adapter's own observation.
+            (TerminalAgentKind::Pi, "1.0.0"),
+            (TerminalAgentKind::ClaudeCode, "2.1.294"),
+            (TerminalAgentKind::Codex, "codex-cli 0.173.0"),
+            (TerminalAgentKind::OpenCode, "opencode v2.0.0"),
+            (TerminalAgentKind::Copilot, "GitHub Copilot CLI 1.0.118."),
+            // Not migrated yet: unverified working report or no report at all.
+            (TerminalAgentKind::Antigravity, "1.5.24"),
+            (TerminalAgentKind::Kilo, "7.8.40"),
+            (TerminalAgentKind::Cursor, "2026.12.02-8b70b6c"),
+            (TerminalAgentKind::Droid, "1.28.0"),
+        ] {
+            assert!(!program_activity(kind, version), "{kind:?} {version}");
+        }
+    }
+
+    #[test]
+    fn program_activity_drops_only_the_events_the_protocol_replaces() {
+        use TerminalAgentObservation as O;
+        for event in [
+            O::Idle,
+            O::State {
+                working: true,
+                input: Vec::new(),
+                permission: Vec::new(),
+                last_turn: octarium_api::terminal_agents::TerminalAgentTurn::Unknown,
+            },
+            O::Working,
+            O::WaitingForInput {
+                request: "q".into(),
+            },
+            O::WaitingForPermission {
+                request: "p".into(),
+            },
+            O::RequestResolved {
+                request: "p".into(),
+            },
+            O::Ready {
+                turn: octarium_api::terminal_agents::TerminalAgentTurn::Ended,
+            },
+            O::StopAttempt,
+            O::SessionEnded,
+            O::Interrupted,
+        ] {
+            assert!(reports_activity(&event), "{event:?}");
+        }
+        for event in [
+            O::Started,
+            O::StartFailed,
+            O::SessionSelected,
+            O::SessionName { name: None },
+            O::ResumeLocator { locator: None },
+            O::Connected { complete: true },
+            O::Lost,
+            O::Stopping,
+            O::Exited { code: None },
+        ] {
+            assert!(!reports_activity(&event), "{event:?}");
+        }
     }
 }

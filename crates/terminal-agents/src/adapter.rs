@@ -126,6 +126,12 @@ pub(crate) trait TerminalAgentAdapter: Send + Sync {
         true
     }
     fn version_supported(&self, version: &str) -> bool;
+    /// True when the CLI reports the Program Status Protocol (OSC 7501) for
+    /// this version. Activity then comes from the program itself; the adapter
+    /// keeps supplying identity, session names, resume locators and lifecycle.
+    fn activity_from_program(&self, _version: &str) -> bool {
+        false
+    }
     fn configure(&self, launch: &mut LaunchContext<'_>) -> Result<(), String>;
     fn resume_arguments(&self, target: &TerminalAgentResume) -> Result<Vec<OsString>, String>;
     fn configure_restore(

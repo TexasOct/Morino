@@ -38,6 +38,12 @@ impl TerminalAgentAdapter for Codex {
         version_at_least(version, "codex-cli ", [0, 150, 0])
     }
 
+    fn activity_from_program(&self, version: &str) -> bool {
+        // Verified against codex-cli 0.174.0: idle, working and done.
+        version_at_least(version, "codex-cli ", [0, 174, 0])
+            || version_at_least(version, "", [0, 174, 0])
+    }
+
     fn configure(&self, launch: &mut LaunchContext<'_>) -> Result<(), String> {
         let command = launch.hook_command();
         let hooks = launch.hook_map(EVENTS);

@@ -39,6 +39,11 @@ impl TerminalAgentAdapter for ClaudeCode {
         version_at_least(version, "", [2, 1, 89])
     }
 
+    fn activity_from_program(&self, version: &str) -> bool {
+        // Verified against Claude Code 2.1.337: working, done and idle.
+        version_at_least(version, "", [2, 1, 295])
+    }
+
     fn configure(&self, launch: &mut LaunchContext<'_>) -> Result<(), String> {
         let path = launch.directory().join("settings.json");
         fs::write(&path, json!({"hooks": launch.hook_map(EVENTS)}).to_string())

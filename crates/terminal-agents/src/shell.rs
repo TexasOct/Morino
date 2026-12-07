@@ -200,35 +200,50 @@ impl ShellIntegration {
         root: &Path,
         kind: Kind,
     ) -> Option<ShellConfiguration> {
+        self.configure_command(shell, root, &self.profile_command(kind), &[])
+    }
+
+    /// Run an exact argument vector without a shell string, then return to the
+    /// same shell. Used for protocol-provided resume commands.
+    pub fn configure_command(
+        &self,
+        shell: &Path,
+        root: &Path,
+        program: &std::ffi::OsStr,
+        rest: &[std::ffi::OsString],
+    ) -> Option<ShellConfiguration> {
         let (mut args, env) = self.configure(shell).ok()?;
-        let program = self.profile_command(kind);
-        let script = "if CDPATH= cd -- \"$1\"; then command -- \"$2\"; fi; exec \"$0\" -i";
+        // Run the program as a foreground job, then reopen the login shell so
+        // the terminal stays usable after the agent exits.
+        let script =
+            "if ! CDPATH= cd -- \"$1\"; then exit 1; fi; shift; command -- \"$@\"; exec \"$0\" -i";
         match shell.file_name()?.to_str()? {
             "bash" => {
-                // Keep the same exported invocation wrappers as a plain shell.
                 let bootstrap = args.get_mut(3)?;
                 let prefix = bootstrap.to_str()?.strip_suffix("exec \"$0\" -l\n")?;
                 *bootstrap =
-                    format!("{prefix}exec \"$0\" -ilc \"$1\" \"$0\" \"$2\" \"$3\"\n").into();
-                args.extend([script.into(), root.as_os_str().into(), program]);
+                    format!("{prefix}exec \"$0\" -ilc \"$1\" \"$0\" \"$2\" \"${{@:3}}\"\n").into();
+                args.extend([script.into(), root.as_os_str().into(), program.to_owned()]);
+                args.extend(rest.iter().cloned());
             }
             "zsh" | "sh" | "ksh" => {
                 args = vec![
                     "-ilc".into(),
                     script.into(),
-                    shell.as_os_str().into(),
-                    root.as_os_str().into(),
-                    program,
+                    shell.as_os_str().to_owned(),
+                    root.as_os_str().to_owned(),
+                    program.to_owned(),
                 ];
+                args.extend(rest.iter().cloned());
             }
-            "fish" => {
+            "fish" if rest.is_empty() => {
                 args = vec![
                     "-ilc".into(),
                     "if cd -- $argv[1]; command -- $argv[2]; end; exec $argv[3] -i".into(),
                     "--".into(),
-                    root.as_os_str().into(),
-                    program,
-                    shell.as_os_str().into(),
+                    root.as_os_str().to_owned(),
+                    program.to_owned(),
+                    shell.as_os_str().to_owned(),
                 ];
             }
             _ => return None,

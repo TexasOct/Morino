@@ -29,6 +29,12 @@ impl TerminalAgentAdapter for OpenCode {
         }
     }
 
+    fn activity_from_program(&self, version: &str) -> bool {
+        // Verified against opencode 2.4.5: idle and working reports.
+        version_at_least(version, "opencode v", [2, 2, 0])
+            || version_at_least(version, "", [2, 2, 0])
+    }
+
     fn version_supported(&self, version: &str) -> bool {
         // The combined server/TUI plugin and native Data API shipped in 2.0.
         version_at_least(version, "opencode v", [2, 0, 0])

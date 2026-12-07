@@ -47,7 +47,7 @@ impl Record {
         self.0.is_file()
     }
 
-    pub(super) fn consume(&self) -> anyhow::Result<Option<Option<String>>> {
+    pub(super) fn consume(&self) -> anyhow::Result<Option<Option<Selection>>> {
         use std::{
             io::Read,
             os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -74,43 +74,47 @@ impl Record {
         if bytes.len() as u64 > RECORD_BYTES {
             anyhow::bail!("oversized OSC 7577 resume record");
         }
-        let locator = serde_json::from_slice(&bytes)?;
+        let selection = serde_json::from_slice(&bytes)?;
         // Persist a consumed marker before starting. A fresh report can replace it.
         self.save(None)?;
-        Ok(Some(locator))
+        Ok(Some(selection))
     }
 
+    /// A validated resume command, or an adapter-owned locator that already
+    /// names the exact native session. Neither is executed without policy.
     pub(super) fn apply(
         &self,
         update: &Update,
         locator: Option<&str>,
+        kind: octarium_domain::workspace::TerminalAgentKind,
         root: &Path,
     ) -> anyhow::Result<bool> {
-        let selection = update.selection.as_ref();
-        let locator = locator.filter(|locator| {
-            selection.is_some_and(|selection| {
-                selection.cwd.as_deref().is_none_or(|cwd| {
-                    std::fs::canonicalize(cwd)
-                        .ok()
-                        .zip(std::fs::canonicalize(root).ok())
-                        .is_some_and(|(cwd, root)| cwd == root)
-                }) && octarium_terminal_agents::verify_pi_resume_selection(
-                    locator,
-                    root,
-                    &selection.session,
-                )
+        let selection = update.selection.as_ref().and_then(|selection| {
+            let locator = locator.filter(|locator| {
+                pi_session(&selection.argv).is_some_and(|session| {
+                    octarium_terminal_agents::verify_pi_resume_selection(locator, root, session)
+                })
+            });
+            if kind == octarium_domain::workspace::TerminalAgentKind::Pi {
+                // Pi restores through its adapter so the managed observer and
+                // exact session checks stay in force.
+                return locator.map(|locator| Selection::Locator(locator.to_owned()));
+            }
+            selection.policy(root).then(|| Selection::Command {
+                argv: selection.argv.clone(),
+                cwd: root.to_path_buf(),
             })
         });
-        self.save(locator)?;
-        Ok(locator.is_some())
+        self.save(selection.as_ref())?;
+        Ok(selection.is_some())
     }
 
     pub(super) fn clear(&self) -> anyhow::Result<()> {
         self.save(None)
     }
 
-    fn save(&self, locator: Option<&str>) -> anyhow::Result<()> {
-        let bytes = serde_json::to_vec(&locator)?;
+    fn save(&self, selection: Option<&Selection>) -> anyhow::Result<()> {
+        let bytes = serde_json::to_vec(&selection)?;
         if bytes.len() as u64 > RECORD_BYTES {
             anyhow::bail!("oversized OSC 7577 resume record");
         }
@@ -151,14 +155,7 @@ impl Token {
     }
 
     /// Unauthenticated or stale input never mutates a resume record.
-    pub(super) fn verify(
-        &self,
-        body: &[u8],
-        owner: u32,
-        now: u64,
-        last: u64,
-        extension: Option<&std::ffi::OsStr>,
-    ) -> Option<Update> {
+    pub(super) fn verify(&self, body: &[u8], owner: u32, now: u64, last: u64) -> Option<Update> {
         let marker = b":mac=";
         let index = body.len().checked_sub(marker.len() + 64)?;
         let raw = body.get(..index)?;
@@ -191,7 +188,7 @@ impl Token {
         }
         Some(Update {
             time,
-            selection: pi_selection(fields, extension),
+            selection: reported(fields),
         })
     }
 }
@@ -199,7 +196,7 @@ impl Token {
 pub(super) struct Update {
     pub(super) time: u64,
     /// Omission clears the prior record, including authenticated rejections.
-    pub(super) selection: Option<PiSelection>,
+    pub(super) selection: Option<Reported>,
 }
 
 impl Update {
@@ -208,12 +205,43 @@ impl Update {
     }
 }
 
-pub(super) struct PiSelection {
-    pub(super) session: String,
+/// Durable, already-validated resume intent. Locators belong to an adapter;
+/// commands are executed directly and never through a shell string.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(super) enum Selection {
+    Locator(String),
+    Command {
+        argv: Vec<String>,
+        cwd: std::path::PathBuf,
+    },
+}
+
+/// A program's reported resume command, before policy accepts it.
+pub(super) struct Reported {
+    pub(super) argv: Vec<String>,
     pub(super) cwd: Option<String>,
 }
 
-fn pi_selection(fields: &str, extension: Option<&std::ffi::OsStr>) -> Option<PiSelection> {
+impl Reported {
+    /// The workspace root, a known product program, and the protocol's own
+    /// bounds decide whether this command may be offered for restore.
+    fn policy(&self, root: &Path) -> bool {
+        let Some(cwd) = &self.cwd else { return false };
+        let same_root = std::fs::canonicalize(cwd)
+            .ok()
+            .zip(std::fs::canonicalize(root).ok())
+            .is_some_and(|(cwd, root)| cwd == root);
+        same_root
+            && self.argv.first().is_some_and(|program| {
+                Path::new(program)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| octarium_terminal_agents::kind_for_program(name).is_some())
+            })
+    }
+}
+
+fn reported(fields: &str) -> Option<Reported> {
     let mut keys = std::collections::HashSet::new();
     let mut arguments = None;
     let mut cwd = None;
@@ -240,31 +268,34 @@ fn pi_selection(fields: &str, extension: Option<&std::ffi::OsStr>) -> Option<PiS
                 }
                 cwd = Some(value);
             }
-            // Pi's default profile is the first allowed command shape.
             "mac" | "clear" => return None,
             "need" if !value.is_empty() => return None,
             _ => {}
         }
     }
-    let mut values = arguments?.split(',');
-    if decode(values.next()?)? != "pi" || decode(values.next()?)? != "--session" {
+    let argv = arguments?
+        .split(',')
+        .map(decode)
+        .collect::<Option<Vec<_>>>()?;
+    if argv.is_empty()
+        || argv.len() > 64
+        || argv
+            .iter()
+            .any(|argument| argument.is_empty() || argument.len() > 4096)
+    {
         return None;
     }
-    let session = decode(values.next()?)?;
-    if session.is_empty() || session.len() > 4096 || session.starts_with('-') {
+    Some(Reported { argv, cwd })
+}
+
+/// Pi names its native session after `--session`; other profiled products use
+/// their adapter locator instead of argv inspection.
+fn pi_session(argv: &[String]) -> Option<&str> {
+    let [program, flag, session, ..] = argv else {
         return None;
-    }
-    if let Some(flag) = values.next() {
-        // Pi repeats the managed observer extension in its resume command. We
-        // rebuild that extension on restore, so only accept the live launch path.
-        if decode(flag)? != "--extension"
-            || Some(std::ffi::OsStr::new(&decode(values.next()?)?)) != extension
-            || values.next().is_some()
-        {
-            return None;
-        }
-    }
-    Some(PiSelection { session, cwd })
+    };
+    (program == "pi" && flag == "--session" && !session.is_empty() && !session.starts_with('-'))
+        .then_some(session.as_str())
 }
 
 fn decimal(text: &str) -> Option<u64> {
@@ -295,29 +326,60 @@ fn decode(text: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn encode(args: &[&str], cwd: &Path) -> String {
+        let args = args
+            .iter()
+            .map(|arg| STANDARD.encode(arg))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("argv={args}:cwd={}", STANDARD.encode(cwd.to_str().unwrap()))
+    }
+
     #[test]
-    fn pi_report_accepts_only_the_current_managed_extension() {
-        let encode = |args: &[&str]| {
-            let args = args
-                .iter()
-                .map(|arg| STANDARD.encode(arg))
-                .collect::<Vec<_>>()
-                .join(",");
-            format!("argv={args}")
-        };
-        let owned = std::ffi::OsStr::new("/tmp/current/pi.js");
-        let args = ["pi", "--session", "id", "--extension", "/tmp/current/pi.js"];
-        let report = encode(&args);
-        assert_eq!(pi_selection(&report, Some(owned)).unwrap().session, "id");
-        assert!(pi_selection(&report, None).is_none());
-        assert!(pi_selection(&report, Some(std::ffi::OsStr::new("/tmp/other/pi.js"))).is_none());
+    fn a_reported_command_needs_a_known_program_and_the_workspace_root() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        let report = reported(&encode(&["kilo", "--resume", "abc"], root)).unwrap();
+        assert!(report.policy(root));
+        assert!(pi_session(&report.argv).is_none());
+
+        let other = tempfile::tempdir().unwrap();
+        assert!(!report.policy(other.path()), "cwd must be this workspace");
+
         assert!(
-            pi_selection(
-                &encode(&[&args[..], &["--tools", "bash"]].concat()),
-                Some(owned)
-            )
-            .is_none()
+            !reported(&encode(&["definitely-not-a-product", "resume"], root))
+                .unwrap()
+                .policy(root)
         );
+
+        assert!(
+            reported(&format!(
+                "argv={}:cwd={}",
+                STANDARD.encode("kilo"),
+                STANDARD.encode("workspace")
+            ))
+            .is_none(),
+            "cwd must be absolute"
+        );
+    }
+
+    #[test]
+    fn protocol_bounds_limit_argv_entries() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        let many: Vec<&str> = std::iter::repeat_n("x", 65).collect();
+        assert!(reported(&encode(&many, root)).is_none());
+        let long = "y".repeat(4097);
+        assert!(reported(&encode(&["kilo", long.as_str()], root)).is_none());
+    }
+
+    #[test]
+    fn pi_still_names_its_native_session_for_the_locator_check() {
+        assert_eq!(
+            pi_session(&["pi".into(), "--session".into(), "id".into()]),
+            Some("id")
+        );
+        assert!(pi_session(&["kilo".into(), "resume".into(), "id".into()]).is_none());
     }
 
     #[test]
@@ -325,16 +387,16 @@ mod tests {
         let token = Token("dummy-token-replace-me".into());
         let now = 1_795_543_200;
         let report = b"pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93";
-        let update = token.verify(report, 74877, now, 0, None).unwrap();
+        let update = token.verify(report, 74877, now, 0).unwrap();
         assert_eq!(update.time, now);
         assert!(update.selection.is_none());
-        assert!(token.verify(report, 74878, now, 0, None).is_none());
-        assert!(token.verify(report, 74877, now + 61, 0, None).is_none());
-        assert!(token.verify(report, 74877, now, now + 1, None).is_none());
+        assert!(token.verify(report, 74878, now, 0).is_none());
+        assert!(token.verify(report, 74877, now + 61, 0).is_none());
+        assert!(token.verify(report, 74877, now, now + 1).is_none());
         assert!(
             Token::generate()
                 .unwrap()
-                .verify(report, 74877, now, 0, None)
+                .verify(report, 74877, now, 0)
                 .is_none()
         );
     }

@@ -15,7 +15,7 @@ use octarium_ui_message::{
 use octarium_ui_theme::style::{ColorRole, space};
 
 use super::copy::{SubagentsCopy, args, tr};
-use crate::reading::{ChildReading, ReadingStatus};
+use crate::subagents::reading::{ChildReading, ReadingStatus};
 
 pub(super) fn child_conversation(
     reading: Memo<Option<Arc<ChildReading>>>,

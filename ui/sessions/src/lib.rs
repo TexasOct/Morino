@@ -18,6 +18,7 @@ pub mod history_feedback;
 pub mod publication;
 pub mod row;
 pub mod runtime;
+pub mod subagents;
 pub mod tab;
 pub mod transcript;
 pub mod transport;

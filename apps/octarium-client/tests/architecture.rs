@@ -19,7 +19,6 @@ const UI_CRATES: &[&str] = &[
     "octarium-ui-window",
     "octarium-ui-workspace",
     "octarium-ui-settings",
-    "octarium-ui-subagents",
     "octarium-ui-syntax",
 ];
 
@@ -30,6 +29,7 @@ const RETIRED_UI_CRATES: &[&str] = &[
     "octarium-ui-app",
     "octarium-ui-shell",
     "octarium-ui-framework",
+    "octarium-ui-subagents",
 ];
 
 #[path = "architecture/controls.rs"]

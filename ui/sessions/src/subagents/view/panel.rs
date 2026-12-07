@@ -21,8 +21,8 @@ use super::{
     copy::{SubagentsCopy, args, tr},
     details,
 };
-use crate::{
-    subagents::model::{Row, inventory_rows},
+use crate::subagents::{
+    model::{Row, inventory_rows},
     view_model::{InspectionIntent, SubagentsView},
 };
 

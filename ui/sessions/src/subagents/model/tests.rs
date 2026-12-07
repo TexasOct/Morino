@@ -1,4 +1,5 @@
 //! Row/folding/detail projection tests for the neutral subagent model.
+mod task_view;
 use super::*;
 
 #[test]

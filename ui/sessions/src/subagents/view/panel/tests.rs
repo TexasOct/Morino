@@ -11,7 +11,7 @@ use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_ui_window::{PageId, Registry, Surface};
 
 use super::*;
-use crate::{
+use crate::subagents::{
     view::{SUBAGENTS_DRAWER, SubagentsDrawerPage},
     view_model::{InspectionScope, InspectionView},
 };
@@ -323,13 +323,14 @@ fn explicit_inspection_preserves_exact_custody_and_ime_disconnect_gates() {
         change_source(|source| {
             let target = INTENTS.with(|slot| slot.borrow()[0].1.target.clone());
             source.view.inspection.target = Some(target);
-            source.view.inspection.evidence = Some(Arc::new(crate::evidence::ChildEvidence {
-                facts: "exact facts".into(),
-                task: "exact task".into(),
-                transcript: "bounded transcript".into(),
-                output: "exact output".into(),
-                source: "界".repeat(16_385),
-            }));
+            source.view.inspection.evidence =
+                Some(Arc::new(crate::subagents::evidence::ChildEvidence {
+                    facts: "exact facts".into(),
+                    task: "exact task".into(),
+                    transcript: "bounded transcript".into(),
+                    output: "exact output".into(),
+                    source: "界".repeat(16_385),
+                }));
         })
     });
     assert!(ui.has("exact facts"));

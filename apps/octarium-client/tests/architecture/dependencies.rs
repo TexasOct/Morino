@@ -831,7 +831,6 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-ui-plugin",
                 "octarium-ui-runtime",
                 "octarium-ui-store",
-                "octarium-ui-subagents",
                 // Shared bounded image admission, resident leases and preview;
                 // ui-text has no reverse Sessions dependency.
                 "octarium-ui-text",
@@ -849,23 +848,6 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-i18n",
                 "octarium-ui-theme",
                 "octarium-ui-window",
-            ],
-        ),
-        // Subagents implements the shared drawer contract and emits exact
-        // intents; it never reaches back into Sessions.
-        (
-            "octarium-ui-subagents",
-            &[
-                "nsh-base",
-                "nsh-core",
-                "octarium-api",
-                "octarium-domain",
-                "octarium-i18n",
-                "octarium-ui-component",
-                "octarium-ui-message",
-                "octarium-ui-theme",
-                "octarium-ui-window",
-                "serde_json",
             ],
         ),
         (

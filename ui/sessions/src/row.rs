@@ -14,10 +14,12 @@ use std::{
 use octarium_api::{SessionKey, snapshots::SessionSnapshot};
 use octarium_domain::RuntimeState;
 use octarium_ui_message::rows::TranscriptRow;
-use octarium_ui_subagents::view_model::SubagentsView;
 
-use crate::controller::{
-    AgentView, CompletionView, ComposerView, PermissionView, QueueView, SettingsView, StopView,
+use crate::{
+    controller::{
+        AgentView, CompletionView, ComposerView, PermissionView, QueueView, SettingsView, StopView,
+    },
+    subagents::view_model::SubagentsView,
 };
 
 /// One observed session's read model.

@@ -11,7 +11,7 @@ use super::{
     panel::{Identity, Inspect, Source, kind_label, state_label},
     reading,
 };
-use crate::{subagents::model::inventory_rows, view_model::InspectionIntent};
+use crate::subagents::{model::inventory_rows, view_model::InspectionIntent};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {

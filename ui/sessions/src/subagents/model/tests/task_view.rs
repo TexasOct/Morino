@@ -1,7 +1,7 @@
 //! Task-card projection tests; they decode real history batches via `octarium-pi`.
 use serde_json::json;
 
-use super::*;
+use super::super::*;
 
 fn observations() -> ObservationSnapshot {
     let identity = |run: &str, node: &str| {

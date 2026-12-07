@@ -217,7 +217,7 @@ fn inspector_contents(
 ) -> View {
     use octarium_ui_files::view::files::FILES_DRAWER;
     use octarium_ui_git::view::git::GIT_DRAWER;
-    use octarium_ui_subagents::view::SUBAGENTS_DRAWER;
+    use octarium_ui_sessions::subagents::view::SUBAGENTS_DRAWER;
     use octarium_ui_window::{Registry, drawer::Slide};
 
     use crate::nsh::ui::shell::layout::AuxiliaryPage;
@@ -289,7 +289,7 @@ fn register_subagents(
     state: ViewState,
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
 ) {
-    use octarium_ui_subagents::view::{Inspect, Scope, Source, SubagentsDrawerPage};
+    use octarium_ui_sessions::subagents::view::{Inspect, Scope, Source, SubagentsDrawerPage};
 
     let model = state.model;
     let selected = state.active_session();

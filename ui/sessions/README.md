@@ -3,7 +3,7 @@
 The Sessions feature: one `SessionController` per workspace, the retained transcript
 scroll/paging/follow view, and the composer's UI-thread protocol.
 
-**Layer**: UI feature, top of the feature graph (also used by subagents' host session).
+**Layer**: UI feature, top of the feature graph (also owns `subagents` inspection and child reading).
 
 ## Entry points
 
@@ -17,6 +17,7 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 | `tab.rs`, `tab/saved.rs` | session tab presentation, activity facts, close checks, and saved layout. `saved` decides restoration and retirement using the observed scope, durable draft state, and pending native edits. |
 | `transcript/` | retained transcript view: window, scroll, paging, follow |
 | `composer/` | composer protocol between UI thread and controller |
+| `subagents.rs`, `subagents/` | observed child inventory (`model`), child ancestry replay (`stream`, `reading`), bounded `evidence`, `view_model`, and drawer views |
 | `row.rs` | session list rows |
 | `history_feedback.rs` | honest feedback for history reads |
 

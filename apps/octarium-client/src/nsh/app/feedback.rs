@@ -21,11 +21,11 @@ pub(super) fn install(state: &ViewState) -> Notifications {
             notifications.publish_at(octarium_i18n::message::UiText::verbatim(message), level)
         },
     )));
-    provide_context(octarium_ui_subagents::view::SubagentsFeedback(Rc::new(
-        move |message, level| {
+    provide_context(octarium_ui_sessions::subagents::view::SubagentsFeedback(
+        Rc::new(move |message, level| {
             notifications.publish_at(octarium_i18n::message::UiText::verbatim(message), level)
-        },
-    )));
+        }),
+    ));
     provide_context(octarium_ui_terminal::view::TerminalFeedback(Rc::new(
         move |message, level| {
             notifications.publish_at(octarium_i18n::message::UiText::verbatim(message), level)

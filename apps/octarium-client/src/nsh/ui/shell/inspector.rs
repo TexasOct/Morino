@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId};
 use octarium_ui_files::view::files::FILES_DRAWER;
-use octarium_ui_subagents::view::SUBAGENTS_DRAWER;
+use octarium_ui_sessions::subagents::view::SUBAGENTS_DRAWER;
 use octarium_ui_window::drawer::{Drawer, OptionItem, Slide};
 
 use crate::nsh::{

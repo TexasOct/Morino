@@ -34,13 +34,13 @@ use octarium_sync::PoisonExt;
 use octarium_ui_message::navigation::{
     MAX_VIEWPORT_ROWS, Navigation, NavigationIntent, ViewportSample,
 };
-use octarium_ui_subagents::view_model::InspectionIntent;
 
 use super::{
     AgentIntent, CreatedSession, DecisionIntent, DiscoveryIntent, ImportAttachments, QueueIntent,
     RemoveAttachment, SendIntent, SessionController, SessionHandle, SettingsSubmission, StopIntent,
     details::DemandSlot, history::HistoryPager,
 };
+use crate::subagents::view_model::InspectionIntent;
 use crate::{
     composer::{
         edits::EditAck,
@@ -1451,7 +1451,7 @@ impl SessionInbox {
                 .reading_details
                 .get(&row.key)
                 .map(|detail| {
-                    let mut view = octarium_ui_subagents::view_model::project(detail);
+                    let mut view = crate::subagents::view_model::project(detail);
                     view.inspection = session.inspection_view(request, service, detail);
                     view
                 })

@@ -55,7 +55,6 @@ octarium-ui-git.workspace       = true
 octarium-ui-message.workspace   = true
 octarium-ui-sessions.workspace  = true
 octarium-ui-settings.workspace  = true
-octarium-ui-subagents.workspace = true
 octarium-ui-syntax.workspace    = true
 octarium-ui-window.workspace    = true
 octarium-ui-terminal.workspace  = true

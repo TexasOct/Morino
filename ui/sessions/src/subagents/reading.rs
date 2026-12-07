@@ -1,6 +1,6 @@
 //! Canonical child conversation reading over the shared presentation owner.
 //!
-//! [`crate::stream`] decides the canonical ancestry replay and the producer live
+//! [`crate::subagents::stream`] decides the canonical ancestry replay and the producer live
 //! tail; `octarium_ui_message::presentation` decides rows, tool pairing and
 //! disclosure identity, and `octarium_ui_message::rows` is the one row DTO.
 //! There is no second matching algorithm and no fabricated parent
@@ -23,7 +23,7 @@ use octarium_ui_message::{
     rows::{self, TranscriptRow},
 };
 
-use crate::stream::{ChildConversation, ChildReadingGap, ChildReadingKind};
+use crate::subagents::stream::{ChildConversation, ChildReadingGap, ChildReadingKind};
 
 /// What the visible reading actually is, so an empty ancestry is never shown as
 /// a canonical conversation and a carried reading is never shown as fresh.

@@ -4,13 +4,20 @@
 //! session snapshot are evidence. This module keeps each original request, its
 //! handle, its unknown-outcome tombstone and its retained child `Reader`; the
 //! scope/intent/view records, the reader projection and the bounded evidence
-//! belong to `octarium_ui_subagents`. Views reach it through [`SessionHandle`].
+//! belong to `crate::subagents`. Views reach it through [`SessionHandle`].
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use crate::subagents::{
+    evidence::{self, ChildEvidence},
+    model::inventory_rows,
+    reading::Reader,
+    stream::coherent_inspection,
+    view_model::{InspectionIntent, InspectionScope, InspectionView},
+};
 use octarium_api::{
     BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
     SessionKey, snapshots::SessionSnapshot,
@@ -23,13 +30,6 @@ use octarium_domain::{
     settings::locale::SupportedLocale,
 };
 use octarium_ui_message::locale::SessionLocale;
-use octarium_ui_subagents::{
-    evidence::{self, ChildEvidence},
-    reading::Reader,
-    stream::coherent_inspection,
-    subagents::model::inventory_rows,
-    view_model::{InspectionIntent, InspectionScope, InspectionView},
-};
 
 use super::custody::SessionHandle;
 

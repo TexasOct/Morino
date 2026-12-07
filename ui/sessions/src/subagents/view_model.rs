@@ -13,7 +13,7 @@ use octarium_domain::session::subagents::{
     observation::{ObservationSnapshot, ObservationTarget},
 };
 
-use crate::{evidence::ChildEvidence, reading::ChildReading};
+use crate::subagents::{evidence::ChildEvidence, reading::ChildReading};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InspectionScope {

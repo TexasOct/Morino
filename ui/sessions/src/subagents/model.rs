@@ -399,7 +399,7 @@ pub fn observation_source(inspection: &ObservationInspection, tab: DetailTab) ->
         && inspection.history.is_none()
         && inspection.reply.stream.is_some()
     {
-        let messages = crate::stream::live_messages(inspection);
+        let messages = crate::subagents::stream::live_messages(inspection);
         return (!messages.is_empty())
             .then(|| {
                 messages
@@ -596,7 +596,5 @@ pub fn source(inspection: &SubagentInspection, tab: DetailTab) -> Option<String>
     }
 }
 
-#[cfg(test)]
-mod task_view_tests;
 #[cfg(test)]
 mod tests;

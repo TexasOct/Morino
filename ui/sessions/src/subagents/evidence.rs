@@ -5,7 +5,7 @@
 //! canonical reading or in its place when that is unavailable.
 use octarium_domain::session::subagents::observation::ObservationInspection;
 
-use crate::stream::ChildEvidenceCache;
+use crate::subagents::stream::ChildEvidenceCache;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChildEvidence {

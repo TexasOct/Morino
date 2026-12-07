@@ -233,7 +233,7 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
             pane::projection::Pane,
             session::hosts::tests::{Mailbox, fixture_session},
         },
-        runtime::files::create::tests::Harness,
+        runtime::tests::files_create::Harness,
     };
     use octarium_ui_sessions::history::projection::HistoryView;
     let mut state = ViewState::fixture_unavailable();
@@ -253,7 +253,10 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
         model.status = Status::Observing;
         if cached {
             let service = model.service.clone().unwrap();
-            let since = connection.set_fixture_visible(model.request, &service, &key);
+            let since = connection
+                .feature::<crate::nsh::window::SessionsHandle>()
+                .expect("sessions feature installed")
+                .set_fixture_visible(model.request, &service, &key);
             model
                 .viewport_previews
                 .insert(key.clone(), fixture_preview(key.clone(), service, since));

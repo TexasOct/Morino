@@ -1,5 +1,5 @@
 //! Read branch facts from the selected registered project, without a workspace lease.
-pub(crate) use octarium_client_workspace::registry::{
+pub(crate) use octarium_ui_workspace::registry::{
     WorktreeBranch as Branch, WorktreeSource as Source,
 };
 

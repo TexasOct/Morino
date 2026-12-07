@@ -3,6 +3,8 @@
 //! Each daemon keeps its own `BackendOwner`, `ServiceId`, `ReconnectState`,
 //! `LinkHealthSnapshot`, and host-scoped projects/workspaces. Projects on
 //! different daemons never merge even when paths or titles match.
+use std::collections::HashMap;
+
 use super::{Connection, PaneIntent, Worker};
 
 fn mailbox_command(command: Command) -> PaneIntent {

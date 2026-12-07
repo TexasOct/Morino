@@ -20,8 +20,8 @@ image = { version = "=0.25.10", default-features = false, features = [
 nsh-base = { workspace = true, features = ["term"] }
 nsh-core.workspace = true
 octarium-api.workspace = true
-octarium-client-ipc.workspace = true
-octarium-client-store.workspace = true
+octarium-ui-ipc.workspace = true
+octarium-ui-store.workspace = true
 octarium-domain.workspace = true
 octarium-i18n.workspace = true
 octarium-logging.workspace = true
@@ -29,9 +29,11 @@ octarium-protocol.workspace = true
 octarium-sync.workspace = true
 octarium-transport.workspace = true
 octarium-ui-component.workspace = true
+octarium-ui-runtime.workspace = true
 octarium-ui-surface.workspace = true
 octarium-ui-text.workspace = true
 octarium-ui-theme = { workspace = true, default-features = false }
+octarium-ui-window.workspace = true
 octarium-wire.workspace = true
 # Decoded images and launch settlement carry serde on every host.
 serde.workspace      = true

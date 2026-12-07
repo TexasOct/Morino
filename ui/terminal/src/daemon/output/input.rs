@@ -132,7 +132,7 @@ impl InputWriter {
         Self { shared }
     }
     pub(in crate::daemon) fn write(&self, bytes: &[u8]) -> Result<(), BackendError> {
-        octarium_client_ipc::async_runtime::block_on(self.write_async(bytes))
+        octarium_ui_ipc::async_runtime::block_on(self.write_async(bytes))
     }
     pub(in crate::daemon) async fn write_async(&self, bytes: &[u8]) -> Result<(), BackendError> {
         let result = self.shared.input.submit(bytes)?;

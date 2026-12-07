@@ -23,7 +23,7 @@ fn session_snapshot_is_not_queued_behind_slow_discovery() {
             let entered = entered.clone();
             let gate = gate.clone();
             Box::pin(async move {
-                octarium_client_ipc::async_runtime::spawn_blocking(move || {
+                octarium_ui_ipc::async_runtime::spawn_blocking(move || {
                     entered
                         .send((sequence, matches!(query, Query::Session { .. })))
                         .unwrap();

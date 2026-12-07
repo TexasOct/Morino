@@ -6,14 +6,14 @@
 use std::{sync::Arc, thread, time::Duration};
 
 use octarium_api::{BackendError, ErrorCode, requests::RequestCounter};
-use octarium_client_ipc::LaneHandshakeError;
-use octarium_client_ipc::bootstrap::{ConnectError, ConnectedLane};
-use octarium_client_ipc::control_lane::ControlLane;
-use octarium_client_ipc::inbound::ReaderStartError;
 use octarium_protocol::{CodecError, Hello, RequestId, ServerIdentity};
 #[cfg(test)]
 use octarium_transport::Transport;
 use octarium_transport::{DuplexTransport, FrameLane, HandshakeError, TransportError};
+use octarium_ui_ipc::LaneHandshakeError;
+use octarium_ui_ipc::bootstrap::{ConnectError, ConnectedLane};
+use octarium_ui_ipc::control_lane::ControlLane;
+use octarium_ui_ipc::inbound::ReaderStartError;
 use octarium_wire::{
     catalog::{WireBootstrap, WireWorkspaceDefinition},
     error::WireBackendError,
@@ -25,16 +25,16 @@ use std::time::Instant;
 
 pub(crate) mod session_detail;
 mod subscription;
-pub use octarium_client_ipc::inbound::{
+pub use octarium_ui_ipc::inbound::{
     Invalidation, InvalidationReason, MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame,
 };
-pub use octarium_client_ipc::outbound::{LinkHealth, LinkHealthSnapshot};
-use octarium_client_ipc::outbound::{Outbound, WriteError};
-pub use octarium_client_ipc::request::CALL_TIMEOUT;
-use octarium_client_ipc::request::{Receipt, RequestError, Requests};
-use octarium_client_ipc::subscription::LocalSubscription;
-use octarium_client_workspace::workspace::{SubscribeError, subscribe_workspace};
+pub use octarium_ui_ipc::outbound::{LinkHealth, LinkHealthSnapshot};
+use octarium_ui_ipc::outbound::{Outbound, WriteError};
+pub use octarium_ui_ipc::request::CALL_TIMEOUT;
+use octarium_ui_ipc::request::{Receipt, RequestError, Requests};
+use octarium_ui_ipc::subscription::LocalSubscription;
 use octarium_ui_terminal::daemon::{OutputScope, OutputScopes, PtyLane};
+use octarium_ui_workspace::workspace::{SubscribeError, subscribe_workspace};
 pub use subscription::RemoteSubscription;
 
 #[cfg(test)]
@@ -313,19 +313,19 @@ impl RemoteClient {
     pub(super) fn registry_authority(
         &self,
     ) -> Result<octarium_wire::registry::WireCapturedRegistryAuthority, RemoteError> {
-        octarium_client_workspace::registry::authority(&self.requests).map_err(RemoteError::from)
+        octarium_ui_workspace::registry::authority(&self.requests).map_err(RemoteError::from)
     }
 
     pub(super) fn registry(
         &self,
     ) -> Result<octarium_wire::catalog::WireRegistrySnapshot, RemoteError> {
-        octarium_client_workspace::registry::snapshot(&self.requests).map_err(RemoteError::from)
+        octarium_ui_workspace::registry::snapshot(&self.requests).map_err(RemoteError::from)
     }
 
     pub(super) async fn registry_async(
         &self,
     ) -> Result<octarium_wire::catalog::WireRegistrySnapshot, RemoteError> {
-        octarium_client_workspace::registry::snapshot_async(&self.requests)
+        octarium_ui_workspace::registry::snapshot_async(&self.requests)
             .await
             .map_err(RemoteError::from)
     }
@@ -335,8 +335,7 @@ impl RemoteClient {
         &self,
         root: &std::path::Path,
     ) -> Result<WireWorkspaceDefinition, RemoteError> {
-        octarium_client_workspace::workspace::resolve(&self.requests, root)
-            .map_err(RemoteError::from)
+        octarium_ui_workspace::workspace::resolve(&self.requests, root).map_err(RemoteError::from)
     }
 
     /// Retain a workspace slot on this lane and enable its output scope.
@@ -355,7 +354,7 @@ impl RemoteClient {
         sleep: impl FnMut(Duration) -> F,
         may_have_interest: &mut bool,
     ) -> Result<octarium_api::ServiceId, RemoteError> {
-        use octarium_client_workspace::workspace::{AcquireError, acquire};
+        use octarium_ui_workspace::workspace::{AcquireError, acquire};
 
         let service = acquire(
             workspace,
@@ -498,15 +497,11 @@ impl RemoteClient {
             .map_err(RemoteError::from)
     }
 
-    pub(crate) fn subscription_lane(&self) -> &ControlLane {
-        &self.control_lane
-    }
-
     pub(crate) fn register_members(
         self: &Arc<Self>,
         service: &octarium_api::ServiceId,
-    ) -> Result<octarium_client_workspace::workspace::Members, RequestError> {
-        octarium_client_workspace::workspace::Members::open(
+    ) -> Result<octarium_ui_workspace::workspace::Members, RequestError> {
+        octarium_ui_workspace::workspace::Members::open(
             self.requests.clone(),
             service,
             self.clone(),
@@ -561,7 +556,7 @@ impl RemoteClient {
             self.output_scopes
                 .revoke_workspace(&key, "workspace observation released");
         }
-        octarium_client_workspace::workspace::release(&self.requests, workspace)
+        octarium_ui_workspace::workspace::release(&self.requests, workspace)
             .map_err(RemoteError::from)
     }
 
@@ -573,7 +568,7 @@ impl RemoteClient {
             self.output_scopes
                 .revoke_workspace(&key, "workspace observation released");
         }
-        octarium_client_workspace::workspace::release_async(&self.requests, workspace)
+        octarium_ui_workspace::workspace::release_async(&self.requests, workspace)
             .await
             .map_err(RemoteError::from)
     }
@@ -584,7 +579,7 @@ impl RemoteClient {
             self.output_scopes
                 .revoke_workspace(&key, "workspace observation retired");
         }
-        octarium_client_workspace::workspace::retire(&self.requests, workspace)
+        octarium_ui_workspace::workspace::retire(&self.requests, workspace)
             .map_err(RemoteError::from)
     }
 }

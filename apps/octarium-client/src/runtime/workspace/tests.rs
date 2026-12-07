@@ -4,13 +4,15 @@ use crate::ipc::fixtures::ScriptedControl;
 
 #[test]
 fn superseded_workspace_acquisition_releases_without_indexing_or_publishing() {
-    use octarium_client_workspace::Acquisition;
+    use octarium_ui_workspace::Acquisition;
     use std::sync::atomic::AtomicUsize;
 
-    let mut worker = session::closing::tests::worker();
+    let mut worker = crate::runtime::tests::session_closing::worker();
     let releases = Arc::new(AtomicUsize::new(0));
-    let peer = files::create::tests::peer(releases.clone(), |_| None);
-    let key = files::create::tests::capture().scope.workspace;
+    let peer = crate::runtime::tests::files_create::peer(releases.clone(), |_| None);
+    let key = crate::runtime::tests::files_create::capture()
+        .scope
+        .workspace;
     let daemon = peer.control.daemon_service_id().unwrap();
     let Acquisition::Fresh(open) = worker
         .workspace_lanes
@@ -55,10 +57,12 @@ fn superseded_workspace_acquisition_releases_without_indexing_or_publishing() {
 
 #[test]
 fn supersession_at_commit_retains_the_observation_for_withdrawal_without_revealing_it() {
-    let mut worker = session::closing::tests::worker();
+    let mut worker = crate::runtime::tests::session_closing::worker();
     let releases = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let peer = files::create::tests::peer(releases.clone(), |_| None);
-    let key = files::create::tests::capture().scope.workspace;
+    let peer = crate::runtime::tests::files_create::peer(releases.clone(), |_| None);
+    let key = crate::runtime::tests::files_create::capture()
+        .scope
+        .workspace;
     let directory = tempfile::tempdir().unwrap();
     let remote = RemoteWorkspace::acquire_for_test(
         &peer.control,
@@ -103,7 +107,7 @@ fn supersession_at_commit_retains_the_observation_for_withdrawal_without_reveali
 
 #[test]
 fn hostname_refresh_tracks_replaced_control_and_unknown_without_mutating_authority() {
-    let mut worker = session::closing::tests::worker();
+    let mut worker = crate::runtime::tests::session_closing::worker();
     let backend = octarium_api::BackendId::parse("settings-import").unwrap();
     let artifact = octarium_wire::registry::WireClientImport {
         schema: octarium_wire::WIRE_SCHEMA_VERSION,

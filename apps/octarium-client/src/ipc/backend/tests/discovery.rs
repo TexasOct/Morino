@@ -167,7 +167,7 @@ fn background_activity(streaming: bool) {
         OPERATION_COMMAND, WireCommand, WireCommandRequest, WireCommandResult,
     };
 
-    use octarium_client_workspace::workspace::Members;
+    use octarium_ui_workspace::workspace::Members;
 
     let directory = tempfile::Builder::new()
         .prefix("members-")
@@ -283,9 +283,30 @@ fn background_activity(streaming: bool) {
 
     // Exercise the production runtime too: switch away from A while it has a
     // live session, then raise the permission request from the separate client.
-    let window =
-        crate::runtime::Connection::start_isolated(socket, directory.path().join("client"))
-            .unwrap();
+    let window = crate::runtime::Connection::start_isolated_with(
+        socket,
+        directory.path().join("client"),
+        Box::new(|env, handles, registry| {
+            let (handle, feature) = octarium_ui_git::runtime::install(env)?;
+            handles.insert(handle);
+            registry.register(feature);
+            octarium_ui_files::runtime::install::<crate::RemoteWorkspace, _>(
+                env,
+                handles,
+                registry,
+                crate::preferences::ClientDraftPersistenceHost,
+            );
+            octarium_ui_sessions::runtime::install::<crate::RemoteWorkspace>(
+                env,
+                handles,
+                registry,
+                crate::async_runtime::runtime().clone(),
+                None,
+            );
+            Ok(())
+        }),
+    )
+    .unwrap();
     let wait_model = |predicate: &dyn Fn(&crate::runtime::snapshot::Snapshot) -> bool| {
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         loop {
@@ -304,7 +325,18 @@ fn background_activity(streaming: bool) {
     };
     wait_model(&|model| model.connected && model.workspaces.iter().any(|row| row.key == key));
     let a = window.select(key.clone()).unwrap();
-    wait_model(&|model| model.request == a && model.sessions.iter().any(|row| row.key == session));
+    let sessions = window
+        .feature::<octarium_ui_sessions::runtime::SessionsHandle>()
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let scoped = sessions.take_for_snapshot();
+        if scoped.scope.request == a && scoped.value.sessions.iter().any(|row| row.key == session) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "missing session row");
+        thread::sleep(Duration::from_millis(5));
+    }
     let b = window.select(foreground.clone()).unwrap();
     let before = wait_model(&|model| model.request == b && model.service.is_some());
     let wanted = if streaming {
@@ -338,17 +370,24 @@ fn background_activity(streaming: bool) {
     assert_eq!(after.request, b);
     assert_eq!(after.selected.as_ref(), Some(&foreground));
     assert_eq!(after.service, before.service);
-    assert!(after.sessions.is_empty());
+    assert!(sessions.snapshot().value.sessions.is_empty());
     assert!(
-        after
-            .files
+        window
+            .feature::<octarium_ui_files::runtime::FilesHandle<crate::RemoteWorkspace>>()
+            .unwrap()
+            .snapshot()
+            .value
+            .view
             .scope
             .as_ref()
             .is_none_or(|scope| scope.workspace == foreground)
     );
     assert!(
-        after
-            .git
+        window
+            .feature::<octarium_ui_git::runtime::GitHandle>()
+            .unwrap()
+            .snapshot()
+            .view
             .scope
             .as_ref()
             .is_none_or(|scope| scope.workspace == foreground)

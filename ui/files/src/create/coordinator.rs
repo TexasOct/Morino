@@ -16,8 +16,8 @@ use octarium_api::{
     },
 };
 
-use octarium_client_ipc::async_runtime::spawn_blocking;
 use octarium_sync::PoisonExt;
+use octarium_ui_ipc::async_runtime::spawn_blocking;
 
 use super::exchange::{
     CapturedFileDirectory, FileCreateOutcome, FileCreateTarget, PreparedFileCreate,
@@ -69,6 +69,18 @@ impl Admissions {
     }
 
     pub fn advance(&self, request: &AtomicU64, stop: &AtomicBool, next: u64) -> Result<(), String> {
+        self.advance_with(stop, || {
+            request.store(next, Ordering::Release);
+            Ok(())
+        })
+    }
+
+    /// Coordinate invalidating pending preparations with an outer request-gate chain.
+    pub fn advance_with(
+        &self,
+        stop: &AtomicBool,
+        commit: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut waiting = self
             .waiting
             .try_lock()
@@ -78,8 +90,7 @@ impl Admissions {
         }
         self.fence.invalidate().map_err(|error| error.to_string())?;
         Self::withdraw_waiting(&mut waiting);
-        request.store(next, Ordering::Release);
-        Ok(())
+        commit()
     }
 
     pub fn stop(&self, stop: &AtomicBool) {
@@ -508,7 +519,7 @@ fn bounded_detail(mut detail: String) -> String {
 fn error(code: ErrorCode, detail: impl Into<String>) -> BackendError {
     BackendError::new(code, detail)
 }
-fn remote_error(failure: octarium_client_ipc::request::RequestError) -> BackendError {
+fn remote_error(failure: octarium_ui_ipc::request::RequestError) -> BackendError {
     error(
         ErrorCode::UnknownOutcome,
         bounded_detail(failure.to_string()),

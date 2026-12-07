@@ -2,88 +2,17 @@
 mod gesture;
 pub(crate) use gesture::{Coordinator, overlay, tab};
 use nsh_core::prelude::*;
-use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_ui_files::editor::DragAuthority;
-use octarium_ui_surface::dock::tiling::{Edge, LeafId, Tiling};
-use octarium_ui_surface::window::drag::propose_split_drop;
+use octarium_ui_surface::dock::tiling::{Edge, LeafId};
 
 use super::{
     ViewState,
-    closing::CloseQueue,
     kinds::{self, PollResult, Preparation},
-    pane::{
-        item::PaneItem,
-        placement::{Placements, ResourcePlacementId},
-        projection::Pane,
-    },
+    pane::{item::PaneItem, placement::ResourcePlacementId, projection::Pane},
 };
 
-#[derive(Clone, PartialEq)]
-pub(crate) struct Capture {
-    pub(crate) source: LeafId,
-    pub(crate) item: Option<PaneItem>,
-    resource: Option<ResourcePlacementId>,
-    workspace: WorkspaceKey,
-    request: u64,
-    service: Option<ServiceId>,
-    topology: Tiling,
-    placements: Placements,
-    closes: CloseQueue,
-    selections: Vec<(Option<octarium_api::SessionKey>, bool, u64)>,
-    observed: Vec<(PaneItem, ResourcePlacementId)>,
-    file_authority: Option<DragAuthority>,
-    geometry: Option<gesture::Geometry>,
-}
-
-impl Capture {
-    /// The preview and commit use the same off-side topology proposal.
-    fn proposal(&self, target: LeafId, edge: Edge) -> Option<(Tiling, LeafId)> {
-        let source_tabs = self
-            .placements
-            .destinations
-            .get(&(self.workspace.clone(), self.source))?;
-        let (topology, leaf) = propose_split_drop(
-            &self.topology,
-            self.source,
-            target,
-            edge,
-            self.item.as_ref().map(|_| source_tabs.items.len()),
-        )?;
-        if let Some(geometry) = &self.geometry
-            && !geometry.admits(&self.topology, &topology)
-        {
-            return None;
-        }
-        Some((topology, leaf))
-    }
-
-    pub(in crate::nsh::window) fn workspace(&self) -> &WorkspaceKey {
-        &self.workspace
-    }
-
-    pub(in crate::nsh::window) fn file_authority(&self) -> Option<&DragAuthority> {
-        self.file_authority.as_ref()
-    }
-
-    pub(in crate::nsh::window) fn resource(&self) -> Option<&ResourcePlacementId> {
-        self.resource.as_ref()
-    }
-
-    pub(crate) fn can_drop(&self, target: LeafId, edge: Edge) -> bool {
-        self.geometry.is_some() && self.proposal(target, edge).is_some()
-    }
-}
-
-/// A drop waiting for its kind's asynchronous preparation. The pending state
-/// is opaque: only the registered kind knows what it is.
-pub(crate) struct Activation {
-    pub(in crate::nsh::window) capture: Capture,
-    pub(in crate::nsh::window) target: LeafId,
-    pub(in crate::nsh::window) edge: Option<Edge>,
-    pub(in crate::nsh::window) index: Option<usize>,
-    pub(in crate::nsh::window) kind: &'static str,
-    pub(in crate::nsh::window) pending: Box<dyn std::any::Any>,
-}
+pub(crate) type Capture = octarium_ui_window::drag::DragCapture<DragAuthority>;
+pub(crate) type Activation = octarium_ui_window::drag::DragActivation<DragAuthority>;
 
 impl ViewState {
     pub(crate) fn capture_tab_drag(&self, item: PaneItem) -> Option<Capture> {
@@ -137,7 +66,7 @@ impl ViewState {
                     .then_some((item, resource))
             })
             .collect::<Vec<_>>();
-        let file_authority = if observed.iter().any(|(item, _)| item.kind() == "file") {
+        let authority = if observed.iter().any(|(item, _)| item.kind() == "file") {
             Some(super::kinds::drag::file_authority(self, &workspace)?)
         } else {
             None
@@ -154,7 +83,7 @@ impl ViewState {
             closes: self.closes.get_untracked(),
             selections: self.drag_selections(),
             observed,
-            file_authority,
+            authority,
             geometry: self.dock_drag.geometry(),
         })
     }

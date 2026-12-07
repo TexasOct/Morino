@@ -1,7 +1,7 @@
 use std::task::Waker;
 
 use octarium_api::{SessionKey, snapshots::ViewportSource};
-use octarium_client_ipc::request::{Receipt, RequestError, Requests};
+use octarium_ui_ipc::request::{Receipt, RequestError, Requests};
 use octarium_wire::observe::{OPERATION_VERIFY_VIEWPORT_SOURCE, WireVerifyViewportSource};
 
 /// Read-only verification on the lane that issued the viewport proof.

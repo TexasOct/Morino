@@ -1,8 +1,7 @@
 //! Leaf selection, splits and retained resource placement.
 use super::*;
 
-pub(crate) mod item;
-pub(crate) mod placement;
+pub(crate) use octarium_ui_window::{pane as item, placement};
 pub(crate) mod projection;
 
 impl ViewState {

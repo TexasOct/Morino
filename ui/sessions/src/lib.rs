@@ -17,10 +17,12 @@ pub mod history;
 pub mod history_feedback;
 pub mod publication;
 pub mod row;
+pub mod runtime;
 pub mod tab;
 pub mod transcript;
 pub mod transport;
 pub mod viewport_cache;
+pub mod window;
 
 pub(crate) const COMPACT_COMMAND: &str = "compact";
 

@@ -72,7 +72,6 @@ pub(crate) fn open_remote_preferences(
     build_remote_preference_store(control, document_path, backend_id, seed, None)
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) async fn fetch_remote_preference_seed_async(
     control: &ClientControl,
     directory: &Path,
@@ -90,7 +89,6 @@ pub(crate) async fn fetch_remote_preference_seed_async(
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn open_remote_preferences_with_seed(
     control: &ClientControl,
     directory: &Path,
@@ -105,6 +103,65 @@ pub(crate) fn open_remote_preferences_with_seed(
         seed,
         Some(std::sync::Arc::downgrade(workspace)),
     )
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ClientDraftPersistenceHost;
+
+impl octarium_ui_files::runtime::DraftPersistenceHost<crate::RemoteWorkspace>
+    for ClientDraftPersistenceHost
+{
+    type Control = ClientControl;
+
+    fn fetch_seed(
+        &self,
+        control: Self::Control,
+        client_directory: std::path::PathBuf,
+        backend: BackendId,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Option<ClientStateV4>, String>> + Send>,
+    > {
+        Box::pin(async move {
+            fetch_remote_preference_seed_async(&control, &client_directory, &backend).await
+        })
+    }
+
+    fn open_drafts(
+        &self,
+        control: &Self::Control,
+        client_directory: &Path,
+        workspace: &std::sync::Arc<crate::RemoteWorkspace>,
+        seed: Option<ClientStateV4>,
+        draft_scope: octarium_store::persistence::DraftScope,
+    ) -> Result<std::sync::Arc<dyn octarium_api::files::FilesClientPersistence>, String> {
+        let store = open_remote_preferences_with_seed(control, client_directory, workspace, seed)?;
+        Ok(std::sync::Arc::new(store.file_drafts(draft_scope)))
+    }
+}
+
+pub(crate) struct LocalFileTreePreferences(
+    pub(crate) octarium_ui_settings::preferences::LocalStateHandle,
+);
+
+impl octarium_ui_files::runtime::FileTreePreferencesStore for LocalFileTreePreferences {
+    fn file_tree(&self) -> Option<octarium_domain::settings::file_tree::FileTreePreferences> {
+        self.0.file_tree()
+    }
+
+    fn error(&self) -> Option<String> {
+        self.0.error()
+    }
+
+    fn save_file_tree(
+        &self,
+        preferences: octarium_domain::settings::file_tree::FileTreePreferences,
+    ) -> Result<(), String> {
+        self.0.save_file_tree(preferences)
+    }
+
+    fn retry_open(&self) {
+        self.0.retry_open();
+    }
 }
 
 fn build_remote_preference_store(

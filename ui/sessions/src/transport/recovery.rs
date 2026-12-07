@@ -9,11 +9,11 @@ use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, QueueRecoveryConsumer, RequestHandle,
     WorkspaceKey,
 };
-use octarium_client_ipc::{
+use octarium_sync::PoisonExt;
+use octarium_ui_ipc::{
     async_runtime,
     request::{RequestError, Requests},
 };
-use octarium_sync::PoisonExt;
 use tokio::sync::mpsc as async_mpsc;
 
 use super::commands::QueuedCommand;

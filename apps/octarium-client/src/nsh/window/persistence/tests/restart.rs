@@ -1,4 +1,5 @@
 use octarium_api::ServiceId;
+use octarium_ui_git::view::git::tab::GitPaneItem;
 
 use crate::nsh::window::persistence::*;
 
@@ -38,7 +39,7 @@ fn git_tab_restores_from_disk_in_its_selected_split() {
                 .unwrap();
             assert!(matches!(
                 store.flush(Duration::from_secs(5)),
-                octarium_client_store::FlushOutcome::Durable { .. }
+                octarium_ui_store::FlushOutcome::Durable { .. }
             ));
         }
         let cold = ViewState::fixture_unavailable();
@@ -150,7 +151,7 @@ fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
                 .unwrap();
             assert!(matches!(
                 store.flush(Duration::from_secs(5)),
-                octarium_client_store::FlushOutcome::Durable { .. }
+                octarium_ui_store::FlushOutcome::Durable { .. }
             ));
         }
         let cold = ViewState::fixture_unavailable();
@@ -511,9 +512,8 @@ fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
 fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
     use octarium_ui_theme::brand::agent_mark;
 
-    use crate::{
-        nsh::ui::dock::tabs::session_tab_presentation, runtime::snapshot::SessionTabSnapshot,
-    };
+    use crate::nsh::ui::dock::tabs::session_tab_presentation;
+    use octarium_ui_sessions::tab::SessionTabSnapshot;
 
     tests::run(|warm, background, foreground| {
         let dir = tempfile::tempdir().unwrap();
@@ -536,7 +536,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
             .unwrap();
         assert!(matches!(
             store.flush(Duration::from_secs(5)),
-            octarium_client_store::FlushOutcome::Durable { .. }
+            octarium_ui_store::FlushOutcome::Durable { .. }
         ));
         drop(store);
         let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();

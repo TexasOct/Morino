@@ -38,6 +38,8 @@ pub mod runtime;
 pub mod settlement;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod view;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod window;
 
 // The PTY fixture stays available to the crate's tests.
 #[cfg(test)]

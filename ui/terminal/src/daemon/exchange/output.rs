@@ -6,7 +6,7 @@ use octarium_protocol::{InputResult, OUTPUT_WINDOW_BYTES, OutputMessage};
 use octarium_transport::{FRAME_WRITE_TIMEOUT, TransportError};
 use octarium_wire::{pty::WirePtyOutputMetadata, schema_is_supported};
 
-use octarium_client_ipc::UnixHalf;
+use octarium_ui_ipc::UnixHalf;
 
 pub mod attach;
 

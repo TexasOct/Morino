@@ -1,16 +1,18 @@
 //! Registry reads and request-fenced project settings discovery.
 #[cfg(test)]
 use octarium_api::workspace::drafts::WorkspaceProvisioningId;
-use octarium_client_workspace::registry::{self, DraftSettings};
 use octarium_sync::PoisonExt;
+use octarium_ui_workspace::registry::{self, DraftSettings};
+#[cfg(test)]
+use std::collections::HashSet;
 
 use crate::runtime::*;
 
-pub(crate) use octarium_client_workspace::registry::DraftSettingsReceipt;
+pub(crate) use octarium_ui_workspace::registry::DraftSettingsReceipt;
 
 pub(crate) type DraftSettingsResult = Arc<Mutex<Option<DraftSettingsReceipt>>>;
 pub(crate) type CreateWorkspaceResult =
-    octarium_ui_sessions::first_prompt::workspace::RegistrationReceipt;
+    Arc<Mutex<Option<Result<(WorkspaceKey, octarium_domain::workspace::ProjectId), String>>>>;
 
 #[cfg(test)]
 #[derive(Default)]

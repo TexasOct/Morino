@@ -9,14 +9,18 @@ harness = false
 name    = "composer_metrics"
 path    = "tests/composer_metrics.rs"
 
+[features]
+test-support = []
+
 [dependencies]
 base64.workspace                = true
 image                           = { version = "=0.25.10", default-features = false, features = ["png"] }
 nsh-base.workspace              = true
 nsh-core.workspace              = true
 octarium-api.workspace          = true
-octarium-client-ipc.workspace   = true
-octarium-client-store.workspace = true
+octarium-ui-ipc.workspace        = true
+octarium-ui-runtime.workspace    = true
+octarium-ui-store.workspace      = true
 octarium-domain.workspace       = true
 octarium-i18n.workspace         = true
 octarium-logging.workspace      = true
@@ -28,6 +32,7 @@ octarium-ui-subagents.workspace = true
 octarium-ui-surface.workspace   = true
 octarium-ui-text.workspace      = true
 octarium-ui-theme.workspace     = true
+octarium-ui-window.workspace    = true
 octarium-wire.workspace         = true
 serde.workspace                 = true
 serde_json.workspace            = true

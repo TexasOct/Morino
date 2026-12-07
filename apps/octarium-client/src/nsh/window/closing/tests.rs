@@ -7,7 +7,7 @@ use octarium_ui_surface::dock::tiling::LeafId;
 
 use crate::{
     nsh::window::{closing::*, pane::item::PaneItem},
-    runtime::session::closing::tests::{Harness, Transport, finish, key, prepared},
+    runtime::tests::session_closing::{Harness, Transport, finish, key, prepared},
 };
 
 mod files;

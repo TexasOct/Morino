@@ -1,5 +1,4 @@
 //! Window policy for built-in Dock tabs. The Shell owns dispatch and defaults.
-mod browser;
 mod close;
 pub(super) mod drag;
 pub(crate) mod pane;
@@ -24,8 +23,16 @@ use super::{
     drag::{Activation, Capture},
     pane::{item::PaneItem, projection::Pane},
 };
-pub(in crate::nsh) use browser::KIND as BROWSER_KIND;
 pub(crate) use drag::{PollResult, Preparation};
+pub(in crate::nsh) use octarium_ui_window::browser::KIND as BROWSER_KIND;
+
+fn close_browser(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
+    if let Some(id) = item.as_browser() {
+        state.browser_urls.update(|urls| {
+            urls.remove(&(workspace.clone(), id.clone()));
+        });
+    }
+}
 
 pub(crate) type TabCopy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 type Select = fn(&ViewState, &PaneItem);
@@ -112,7 +119,7 @@ const BUILT_INS: &[TabBehavior] = &[
         ..TabBehavior::new(&octarium_ui_files::view::files::KIND, persistence::FILE)
     },
     TabBehavior {
-        local_close: Some(browser::close_local),
+        local_close: Some(close_browser),
         ..TabBehavior::new(&BROWSER_KIND, persistence::BROWSER)
     },
     TabBehavior::new(&octarium_ui_git::view::git::tab::KIND, persistence::GIT),

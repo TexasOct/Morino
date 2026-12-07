@@ -24,7 +24,7 @@ use octarium_wire::{
 };
 
 use super::*;
-use crate::runtime::files::create::tests::{
+use crate::runtime::tests::files_create::{
     Harness as FilesHarness, MountedHarness, peer as files_peer,
 };
 
@@ -93,8 +93,8 @@ fn MutateFixture() -> impl IntoElement {
         .child(file_mutation_dialogs(state, copy.read_only()))
 }
 
-fn mutate_ui(h: FilesHarness) -> (MenuHarness, MountedHarness) {
-    let mut model = h.model();
+fn mutate_ui(mut h: FilesHarness) -> (MenuHarness, MountedHarness) {
+    let mut model: crate::nsh::window::model::Model = h.model().into();
     let child_path = FilesTreePath::entry("notes.txt").unwrap();
     let child = TreeProjectionItem {
         key: TreeProjectionKey::Node(child_path.clone()),
@@ -105,7 +105,7 @@ fn mutate_ui(h: FilesHarness) -> (MenuHarness, MountedHarness) {
         expanded: false,
         children: vec![],
     };
-    model.files.tree = Some(TreeProjectionItem {
+    let tree = TreeProjectionItem {
         key: root_key(),
         path: FilesTreePath::Root,
         name: "captured root".into(),
@@ -113,9 +113,16 @@ fn mutate_ui(h: FilesHarness) -> (MenuHarness, MountedHarness) {
         is_symlink: false,
         expanded: true,
         children: vec![child],
-    });
+    };
+    model.files.scope = Some(crate::runtime::tests::files_create::capture().scope);
+    model.files.tree = Some(tree.clone());
+    h.seed_tree(tree);
     let (connection, h) = h.detach();
-    CONFIG.with(|s| *s.borrow_mut() = Some((connection, model.into())));
+    let _ = connection
+        .feature::<crate::nsh::window::FilesHandle>()
+        .unwrap()
+        .try_take();
+    CONFIG.with(|s| *s.borrow_mut() = Some((connection, model)));
     let mut ui = MenuHarness::new(&Root::new::<MutateFixture>(|| ()), 420.0, 700.0);
     ui.core
         .set_task_runtime(crate::async_runtime::runtime().clone());

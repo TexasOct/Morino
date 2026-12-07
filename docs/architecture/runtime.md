@@ -36,6 +36,7 @@ octarium-ui
   工作区注册表。
 - daemon 注册是**离线**的：写在客户端目录的 `daemon-profiles-v1.json`（带锁与字节上限）。
   注册不授予进程管理权，运行期回执与工作区租约从不落盘。
+- [`octarium-ui-runtime`](../../ui/runtime/README.md) 持有无业务、无 NSH 的运行时内核（`tasks`、`scope`、`FeatureRuntime` / `FeatureRegistry`、`profile`、`reconnect`、`snapshot`、`observation`、`workspace_controller`、`mailbox`）；Git、Terminal、Files 和 Sessions 的运行时协调各自运行在所属 `ui/*` crate 的 `runtime` 模块中，而 `apps/octarium-client/src/runtime/` 仅保留守护进程连接、生命周期与兼容宿主的薄适配层。
 - 显式连接（`--socket PATH`、已保存的远程条目）是 attach-only：不启动、不重启、
   不接管进程。
 
@@ -126,9 +127,9 @@ daemon 宣告 `workspace.observation.shared.v1` 时，桌面客户端在同一�
 ## 工作区获取与租约
 
 - `Worker::begin_select` 从已选 daemon 打开真实工作区句柄，或者复用同一来源的有效句柄。
-  [`Client Workspace`](../../crates/client-workspace/README.md) 按完整工作区键保留弱索引，
+  [`Client Workspace`](../../ui/workspace/README.md) 按完整工作区键保留弱索引，
   并核对取得结果的来源。Worker 检查选择请求后附加观察，最后一个持有者离开时释放原租约。
-- [`Client IPC`](../../crates/client-ipc/README.md) 负责工作区取得的请求与票据轮询，
+- [`Client IPC`](../../ui/ipc/README.md) 负责工作区取得的请求与票据轮询，
   以及文件创建的目录捕获、执行和原始结果查询。新建文件与文件夹的表单、待确认状态、结果核对
   和刷新策略由 [`ui/files`](../../ui/files/src/create.rs) 持有；运行时票据仍负责在原租约上最终准入。
 - 客户端"获取工作区"得到一组租约（`RuntimeLease`：service + session + generation）。

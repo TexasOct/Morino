@@ -1,15 +1,12 @@
 //! Window-owned session bodies. Placements move; native parents never do.
 
-mod model;
-
 use std::{cell::Cell, rc::Rc};
 
-use model::HostModel;
-use nsh_core::{
-    element::reactive::{Owner, create_root},
-    prelude::*,
-};
+use nsh_core::{element::reactive::create_root, prelude::*};
 use octarium_api::SessionKey;
+pub(crate) use octarium_ui_sessions::window::{
+    HOST_SOFT_LIMIT, HostId, HostModel, SessionComposerHost as SessionHost,
+};
 use octarium_ui_sessions::{composer::state::Composer, controller::mailbox::Watermarks};
 use octarium_ui_surface::dock::tiling::LeafId;
 
@@ -22,56 +19,19 @@ use crate::nsh::window::{
     session::reconcile_selection,
 };
 
-/// Revision/generation are receipt fences, not native-host identity.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct HostId {
-    pub(crate) key: SessionKey,
-    pub(crate) incarnation: Option<u64>,
+fn project_host_model(published: &Model, id: &HostId, retired: bool) -> HostModel {
+    HostModel::project(
+        published.request,
+        published.connected,
+        published.selected.as_ref(),
+        published.service.as_ref(),
+        published.watermarks.permission,
+        published.error.as_deref(),
+        &published.sessions,
+        id,
+        retired,
+    )
 }
-
-#[derive(Clone)]
-pub(crate) struct SessionHost {
-    pub(crate) id: HostId,
-    pub(crate) composer: Composer<HostModel>,
-    pub(crate) model: Signal<HostModel>,
-    owner: Owner,
-    alive: Rc<Cell<bool>>,
-    mounted: Rc<Cell<bool>>,
-    retired: Signal<bool>,
-    last_used: Rc<Cell<u64>>,
-}
-
-impl PartialEq for SessionHost {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
-}
-
-impl SessionHost {
-    pub(crate) fn live(&self) -> bool {
-        self.alive.get() && self.owner.is_live()
-    }
-
-    /// The keyed row is the native parent's lifetime boundary. Dispose reactive
-    /// custody only after that row's callbacks have been disconnected.
-    pub(crate) fn mount(&self) {
-        assert!(!self.mounted.replace(true), "session host mounted twice");
-        let host = self.clone();
-        cleanup(move || {
-            host.mounted.set(false);
-            host.dispose();
-        });
-    }
-
-    fn dispose(&self) {
-        self.alive.set(false);
-        self.owner.dispose();
-    }
-}
-
-/// Admission pressure bound. Inactive bodies are reclaimed only after every
-/// custody, close/reservation and selected-body pin has been released.
-pub(crate) const HOST_SOFT_LIMIT: usize = 8;
 
 impl ViewState {
     pub(crate) fn session_hosts(&self) -> Vec<SessionHost> {
@@ -291,7 +251,7 @@ impl ViewState {
             let (owner, (model, composer, retired)) = create_root(|| {
                 let initial = self
                     .model
-                    .with_untracked(|m| HostModel::project(m, &id, false));
+                    .with_untracked(|m| project_host_model(m, &id, false));
                 let model = signal(initial);
                 let retired = signal(false);
                 let selected = signal(Some(id.key.clone())); // Immutable for this host.
@@ -300,7 +260,7 @@ impl ViewState {
                 effect(move || {
                     // Observe retirement even while the published row is absent.
                     let retired = retired.get();
-                    let next = published.with(|m| HostModel::project(m, &filter_id, retired));
+                    let next = published.with(|m| project_host_model(m, &filter_id, retired));
                     model.set(next);
                 });
                 let error_model = self.model;
@@ -329,16 +289,7 @@ impl ViewState {
                 composer.start();
                 (model, composer, retired)
             });
-            SessionHost {
-                id,
-                composer,
-                model,
-                owner,
-                alive,
-                mounted: Rc::new(Cell::new(false)),
-                retired,
-                last_used,
-            }
+            SessionHost::new(id, composer, model, owner, alive, retired, last_used)
         });
         self.host_custody.borrow_mut().push(host.clone());
         batch(|| {
@@ -460,12 +411,12 @@ impl ViewState {
     }
 
     fn touch_host(&self, host: &SessionHost) {
-        host.last_used.set(self.next_host_recency());
+        host.touch(self.next_host_recency());
     }
 
     fn next_host_recency(&self) -> u64 {
         self.hosts
-            .with_untracked(|hosts| hosts.iter().map(|h| h.last_used.get()).max().unwrap_or(0))
+            .with_untracked(|hosts| hosts.iter().map(|h| h.last_used()).max().unwrap_or(0))
             .saturating_add(1)
     }
 
@@ -532,7 +483,7 @@ impl ViewState {
                     .iter()
                     .enumerate()
                     .filter(|(_, host)| self.host_evictable(host))
-                    .min_by_key(|(index, host)| (host.last_used.get(), *index))
+                    .min_by_key(|(index, host)| (host.last_used(), *index))
                     .map(|(_, host)| host.clone())
             });
             let Some(victim) = victim else {
@@ -548,7 +499,7 @@ impl ViewState {
         }
         // Invalidate callbacks before any keyed row or owner is disposed.
         for host in &removed {
-            host.alive.set(false);
+            host.deactivate();
         }
         self.hosts.update(|hosts| {
             hosts.retain(|host| !removed.iter().any(|old| old.id == host.id));
@@ -559,7 +510,7 @@ impl ViewState {
             .borrow_mut()
             .retain(|host| !removed.iter().any(|old| old.id == host.id));
         for host in removed {
-            if !host.mounted.get() {
+            if !host.is_mounted() {
                 host.dispose();
             }
         }
@@ -598,8 +549,8 @@ impl ViewState {
     pub(in crate::nsh::window) fn cleanup_session_hosts(&self) {
         for host in self.host_custody.borrow_mut().drain(..) {
             // Invalidate callbacks before any keyed row or owner is disposed.
-            if host.mounted.get() {
-                host.alive.set(false);
+            if host.is_mounted() {
+                host.deactivate();
             } else {
                 host.dispose();
             }

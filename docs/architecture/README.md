@@ -40,7 +40,8 @@ supervisor 只管理进程，不实现业务；`octarium-daemon-manager` 是共�
 | L1 契约 | 与传输无关的接口与基础机制 | `octarium-api`、`octarium-agent-protocol`、`octarium-transport`、`octarium-bootstrap`、`octarium-logging` |
 | L0 值类型 | 纯数据、纯路径、纯锁策略 | `octarium-domain`、`octarium-protocol`、`octarium-sync`、`octarium-paths`、`octarium-daemon-manager` |
 | agent 适配 | 具体 agent 产品 | `octarium-pi`、`octarium-codex`、`octarium-claude`、`octarium-acp`（都只依赖 L1 及以下） |
-| UI 特性 | 客户端视图与视图状态 | `ui/` 下十个 `octarium-ui-*` crate，加 `octarium-i18n`（见 [工作区与文件](../business/workspaces.md)） |
+| 客户端基础层 | 无 NSH/业务的通信、存档、工作区、运行时与窗口内核 | `octarium-ui-ipc`、`octarium-ui-store`、`octarium-ui-workspace`、`octarium-ui-runtime`、`octarium-ui-window` |
+| UI 特性 | 客户端视图与视图状态 | `ui/` 下其余 `octarium-ui-*` 特性与原语 crate，加 `octarium-i18n`（见 [工作区与文件](../business/workspaces.md)） |
 
 `octarium-test-support` 是测试专用组合，只被 dev-dependencies 引用。
 
@@ -127,16 +128,21 @@ daemon 工作线程完成。UI 帧内不存在服务锁。
 | `octarium-test-support` | 测试 fixture（仅 dev） |
 | `octarium-agent-protocol` | 中性 agent 端口 |
 | `octarium-pi` / `octarium-codex` / `octarium-claude` / `octarium-acp` | 四个 agent 适配器 |
+| `octarium-ui-ipc` | 客户端认证通道、请求关联与订阅生命周期（无 NSH/业务） |
+| `octarium-ui-store` | 客户端展示存档、CAS 与 Dock 布局序列化（无 NSH/业务） |
+| `octarium-ui-workspace` | 客户端工作区租约、选择、预热与 Registry（无 NSH/业务） |
+| `octarium-ui-runtime` | 无业务/无 NSH 的客户端运行时内核（`tasks`、`scope`、`FeatureRuntime`/`FeatureRegistry`、`profile`、`reconnect`、`snapshot`、`observation`、`workspace_controller`、`mailbox`） |
+| `octarium-ui-window` | 无业务的客户端窗口、分栏与关闭内核（`PaneItem`、`Placements`、`CloseGuard`、`Drag`、`Kinds`、`Activity`） |
 | `octarium-ui-theme` | 主题、token、唯一 NSH 样式适配器 |
 | `octarium-ui-component` | 跨 crate 共享的通用 NSH UI 组件原语（按钮、输入、开关、菜单、徽章、弹窗、表面与行） |
 | `octarium-ui-surface` | 页面注册、Dock、tab 外观/关闭能力、菜单、通知 |
 | `octarium-ui-text` / `octarium-ui-syntax` | 富文本与语法高亮 |
 | `octarium-ui-message` | 消息投影与行 DTO |
-| `octarium-ui-sessions` | 会话控制器、转录视图、输入区 |
-| `octarium-ui-files` | 文件浏览、编辑器 |
-| `octarium-ui-git` | Git 读取、onboarding、提交图谱、提交详情与平铺窗口 |
+| `octarium-ui-sessions` | 会话控制器、运行时插件、窗口宿主/首发交互与转录/输入视图 |
+| `octarium-ui-files` | 文件浏览、编辑器、运行时插件与窗口关闭/操作策略 |
+| `octarium-ui-git` | Git 读取、运行时插件、onboarding、提交图谱、提交详情与平铺窗口 |
 | `octarium-ui-settings` | 偏好选择与持久化 worker |
-| `octarium-ui-terminal` | VT 解析、渲染与输入协议 |
+| `octarium-ui-terminal` | VT 解析、运行时插件、窗口关闭策略、渲染与输入协议 |
 | `octarium-ui-subagents` | 子代理库存与子会话阅读 |
 | `octarium-i18n` | 类型化消息与 Fluent 目录 |
 

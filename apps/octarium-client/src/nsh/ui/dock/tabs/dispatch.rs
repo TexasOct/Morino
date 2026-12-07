@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 
 use octarium_ui_files::view::editor::FileTabLabel;
+use octarium_ui_git::view::git::tab::GitPaneItem;
 use octarium_ui_surface::window::tab::Tab;
 use octarium_ui_theme::style::StatusLight;
 

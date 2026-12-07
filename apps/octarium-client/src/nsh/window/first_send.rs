@@ -1,28 +1,19 @@
 //! Presentation of one new-workspace send. The worker and close policy keep
 //! custody of the original operation independently of what the window shows.
-use std::time::Instant;
-
 use octarium_api::WorkspaceKey;
 #[cfg(test)]
 use octarium_sync::PoisonExt;
 #[cfg(test)]
 use octarium_ui_sessions::first_prompt::READING_GRACE;
 use octarium_ui_sessions::first_prompt::{
-    CreationFollow, CreationFollowContext, Handoff, LeafSelection, Observation, Poll, PollContext,
+    CreationFollow, CreationFollowContext, LeafSelection, Observation, Poll, PollContext,
     creation_follow,
 };
+pub(in crate::nsh) use octarium_ui_sessions::window::FIRST_SEND_DOCK_TIME;
+pub(super) use octarium_ui_sessions::window::FirstSend;
 
+use super::FirstPromptReceipt;
 use super::*;
-use crate::runtime::session::FirstPromptReceipt;
-
-pub(in crate::nsh) const FIRST_SEND_DOCK_TIME: Duration = Duration::from_millis(240);
-
-#[derive(Clone)]
-pub(super) struct FirstSend {
-    prompt: Handoff,
-    dock_started_at: Option<Instant>,
-    dock_progress: f32,
-}
 
 fn leaf_selection(owner: &ViewState) -> LeafSelection {
     LeafSelection {
@@ -87,11 +78,11 @@ impl ViewState {
     }
 
     pub(super) fn start_first_send(&self, receipt: FirstPromptReceipt, animate_dock: bool) {
-        self.first_send.set(Some(FirstSend {
-            prompt: Handoff::new(receipt),
-            dock_started_at: animate_dock.then(nsh_core::time::now),
-            dock_progress: if animate_dock { 0.0 } else { 1.0 },
-        }));
+        self.first_send.set(Some(FirstSend::new(
+            receipt,
+            animate_dock,
+            nsh_core::time::now(),
+        )));
     }
 
     pub(in crate::nsh) fn first_send_held(&self) -> bool {
@@ -257,12 +248,10 @@ impl ViewState {
                 },
                 || {
                     let now = nsh_core::time::now();
-                    progress = dock_started_at.map_or(1.0, |at| {
-                        let linear = now.saturating_duration_since(at).as_secs_f32()
-                            / FIRST_SEND_DOCK_TIME.as_secs_f32();
-                        1.0 - (1.0 - linear.clamp(0.0, 1.0)).powi(3)
-                    });
-                    (now, progress == 1.0)
+                    let (next_progress, settled) =
+                        FirstSend::dock_progress_for(dock_started_at, now);
+                    progress = next_progress;
+                    (now, settled)
                 },
                 |session| model.history.contains_key(session),
             )

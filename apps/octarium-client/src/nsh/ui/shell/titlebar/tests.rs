@@ -314,15 +314,16 @@ fn BranchFactsFixture(props: BranchFactsProps) -> impl IntoElement {
     facts.request = request;
     facts.registry_request = Some(request);
     facts.selected = Some(capture.workspace.clone());
-    facts.workspace_git.insert(
+    let mut model: crate::nsh::window::model::Model = facts.into();
+    model.workspace_git.insert(
         capture.workspace,
-        crate::runtime::snapshot::WorkspaceGitSummary {
+        octarium_ui_git::reader::WorkspaceGitSummary {
             branch: Some(BRANCH.into()),
             worktree: std::path::Path::new("/tmp").join(WORKTREE),
             linked_worktree: true,
         },
     );
-    state.model.set(facts.into());
+    state.model.set(model);
     let layout = Layout::new(
         &state,
         &crate::nsh::window::pane::projection::Pane::new(&state),

@@ -101,7 +101,7 @@ fn client_has_no_files_transport_facade() {
 #[test]
 fn production_file_create_wire_adaptation_stays_in_files() {
     let mut paths = rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
-    paths.extend(rust_files(&workspace_root().join("crates/client-ipc/src")));
+    paths.extend(rust_files(&workspace_root().join("ui/ipc/src")));
     for path in paths.into_iter().filter(|path| !is_test_module_file(path)) {
         for word in tokens(&source(&path)) {
             assert!(
@@ -125,33 +125,48 @@ fn production_file_create_wire_adaptation_stays_in_files() {
 #[test]
 fn files_creation_uses_the_feature_coordinator() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let runtime = root.join("apps/octarium-client/src/runtime/files/create.rs");
-    let app = source(&runtime);
-    assert!(app.contains("octarium_ui_files::create::coordinator"));
-    let words = tokens(&app);
-    for word in [
-        "PreparedFileCreate",
-        "CapturedFileDirectory",
-        "CAPTURE_LIFETIME",
-    ] {
-        assert!(
-            !words.iter().any(|token| token == word),
-            "{word} belongs to Files"
-        );
+    assert!(
+        !root
+            .join("apps/octarium-client/src/runtime/files.rs")
+            .exists()
+    );
+    assert!(
+        !root
+            .join("apps/octarium-client/src/runtime/files/create.rs")
+            .exists()
+    );
+    let plugin = source(&root.join("ui/files/src/runtime.rs"));
+    assert!(plugin.contains("crate::create::coordinator"));
+    let runtime_dir = root.join("apps/octarium-client/src/runtime");
+    for path in rust_files(&runtime_dir)
+        .into_iter()
+        .filter(|path| !is_test_module_file(path))
+    {
+        let words = tokens(&source(&path));
+        for word in [
+            "PreparedFileCreate",
+            "CapturedFileDirectory",
+            "CAPTURE_LIFETIME",
+        ] {
+            assert!(
+                !words.iter().any(|token| token == word),
+                "{} must not own Files creation type {word}",
+                path.display()
+            );
+        }
     }
     let mounted = source(&root.join("apps/octarium-client/src/nsh/window/files/create.rs"));
     let registration = source(&root.join("ui/files/src/create/window.rs"));
     assert!(mounted.contains("self.file_creation.start"));
-    assert!(mounted.contains("connection.prepare_file_directory"));
+    assert!(mounted.contains("prepare_file_directory"));
     assert!(!mounted.contains("Preparation::from_ticket"));
     assert!(registration.contains("Preparation::from_ticket"));
-    assert!(!runtime.with_extension("").join("coordinator.rs").exists());
 }
 
 #[test]
 fn production_file_access_wire_exchange_stays_in_files() {
     let mut paths = rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
-    paths.extend(rust_files(&workspace_root().join("crates/client-ipc/src")));
+    paths.extend(rust_files(&workspace_root().join("ui/ipc/src")));
     for path in paths.into_iter().filter(|path| {
         !is_test_module_file(path) && path.file_name().is_none_or(|name| name != "fixtures.rs")
     }) {
@@ -254,7 +269,7 @@ fn ipc_does_not_own_app_preference_documents_or_native_runtime() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut paths = rust_files(&root.join("ipc"));
     paths.push(root.join("ipc.rs"));
-    paths.extend(rust_files(&workspace_root().join("crates/client-ipc/src")));
+    paths.extend(rust_files(&workspace_root().join("ui/ipc/src")));
     for path in paths.into_iter().filter(|path| {
         !is_test_module_file(path) && path.file_name().is_none_or(|name| name != "fixtures.rs")
     }) {
@@ -270,8 +285,8 @@ fn ipc_does_not_own_app_preference_documents_or_native_runtime() {
 }
 
 #[test]
-fn client_ipc_depends_only_on_daemon_contracts_and_io() {
-    let manifest = workspace_root().join("crates/client-ipc/Cargo.toml");
+fn ui_ipc_depends_only_on_daemon_contracts_and_io() {
+    let manifest = workspace_root().join("ui/ipc/Cargo.toml");
     let allowed = [
         "getrandom", // Physical-lane heartbeat nonces.
         "octarium-api",
@@ -286,14 +301,14 @@ fn client_ipc_depends_only_on_daemon_contracts_and_io() {
     for dependency in production_dependencies(&source(&manifest)) {
         assert!(
             allowed.contains(&dependency.as_str()),
-            "client IPC must not depend on {dependency}"
+            "UI IPC must not depend on {dependency}"
         );
     }
 }
 
 #[test]
-fn client_ipc_names_only_connection_and_request_operations() {
-    let root = workspace_root().join("crates/client-ipc/src");
+fn ui_ipc_names_only_connection_and_request_operations() {
+    let root = workspace_root().join("ui/ipc/src");
     for path in rust_files(&root)
         .into_iter()
         .filter(|path| !is_test_module_file(path))
@@ -318,14 +333,14 @@ fn client_ipc_names_only_connection_and_request_operations() {
 }
 
 #[test]
-fn client_workspace_depends_only_on_workspace_contracts_and_io() {
-    let manifest = workspace_root().join("crates/client-workspace/Cargo.toml");
+fn ui_workspace_depends_only_on_workspace_contracts_and_io() {
+    let manifest = workspace_root().join("ui/workspace/Cargo.toml");
     let allowed = [
         "octarium-api",
-        "octarium-client-ipc",
         "octarium-domain",
         "octarium-protocol",
         "octarium-sync",
+        "octarium-ui-ipc",
         "octarium-wire",
         "serde",
         "serde_json",
@@ -334,20 +349,65 @@ fn client_workspace_depends_only_on_workspace_contracts_and_io() {
     for dependency in production_dependencies(&source(&manifest)) {
         assert!(
             allowed.contains(&dependency.as_str()),
-            "client Workspace must not depend on {dependency}"
+            "UI Workspace must not depend on {dependency}"
+        );
+    }
+}
+
+#[test]
+fn ui_runtime_depends_only_on_foundation_contracts_and_io() {
+    let manifest = workspace_root().join("ui/runtime/Cargo.toml");
+    let allowed = [
+        "octarium-api",
+        "octarium-domain",
+        "octarium-sync",
+        "octarium-ui-ipc",
+        "octarium-ui-store",
+        "octarium-ui-workspace",
+        "serde",
+        "tokio",
+    ];
+    for dependency in production_dependencies(&source(&manifest)) {
+        assert!(
+            allowed.contains(&dependency.as_str()),
+            "UI Runtime must not depend on {dependency}"
+        );
+    }
+}
+
+#[test]
+fn ui_window_depends_only_on_foundation_ui_contracts() {
+    let manifest = workspace_root().join("ui/window/Cargo.toml");
+    let allowed = [
+        "nsh-base",
+        "nsh-core",
+        "octarium-api",
+        "octarium-domain",
+        "octarium-i18n",
+        "octarium-sync",
+        "octarium-ui-runtime",
+        "octarium-ui-store",
+        "octarium-ui-surface",
+        "octarium-ui-theme",
+        "serde_json",
+    ];
+    for dependency in production_dependencies(&source(&manifest)) {
+        assert!(
+            allowed.contains(&dependency.as_str()),
+            "UI Window must not depend on {dependency}"
         );
     }
 }
 
 #[test]
 fn client_presentation_store_stays_outside_the_app() {
-    let manifest = workspace_root().join("crates/client-store/Cargo.toml");
+    let manifest = workspace_root().join("ui/store/Cargo.toml");
     let allowed = [
         "octarium-api",
-        "octarium-client-ipc",
         "octarium-domain",
         "octarium-store",
         "octarium-sync",
+        "octarium-ui-ipc",
         "octarium-wire",
         "serde",
         "serde_json",
@@ -621,18 +681,20 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "nsh-base",
                 "nsh-core",
                 "octarium-api",
-                "octarium-client-ipc",
-                "octarium-client-store",
                 "octarium-domain",
                 "octarium-i18n",
                 "octarium-protocol",
                 "octarium-store",
                 "octarium-sync",
                 "octarium-ui-component",
+                "octarium-ui-ipc",
+                "octarium-ui-runtime",
+                "octarium-ui-store",
                 "octarium-ui-surface",
                 "octarium-ui-syntax",
                 "octarium-ui-text",
                 "octarium-ui-theme",
+                "octarium-ui-window",
                 "octarium-wire",
                 "serde",
                 "serde_json",
@@ -665,8 +727,6 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "nsh-base",
                 "tokio",
                 "octarium-api",
-                "octarium-client-ipc",
-                "octarium-client-store",
                 "octarium-domain",
                 // Terminal owns its localized tab and body presentation.
                 "octarium-i18n",
@@ -675,17 +735,41 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 // Runtime/readiness/mailbox locks share neutral recovery.
                 "octarium-sync",
                 "octarium-transport",
+                "octarium-ui-component",
+                "octarium-ui-ipc",
+                "octarium-ui-runtime",
+                "octarium-ui-store",
+                "octarium-ui-surface",
+                "octarium-ui-text",
+                "octarium-ui-theme",
+                "octarium-ui-window",
                 "octarium-wire",
                 "nsh-core",
                 "objc2",
                 "objc2-app-kit",
                 "objc2-foundation",
-                "octarium-ui-component",
-                "octarium-ui-surface",
-                "octarium-ui-text",
-                "octarium-ui-theme",
                 "serde",
                 "serde_json",
+            ],
+        ),
+        (
+            "octarium-ui-git",
+            &[
+                "nsh-base",
+                "nsh-core",
+                "octarium-api",
+                "octarium-domain",
+                "octarium-i18n",
+                "octarium-sync",
+                "octarium-ui-component",
+                "octarium-ui-ipc",
+                "octarium-ui-runtime",
+                "octarium-ui-surface",
+                "octarium-ui-theme",
+                "octarium-ui-window",
+                "octarium-wire",
+                "serde_json",
+                "tokio",
             ],
         ),
         // Settings owns its own selection, worker, and single-JSON persistence
@@ -718,8 +802,6 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "nsh-core",
                 "octarium-api",
                 // Sessions drives command and detail exchanges on the acquired lane.
-                "octarium-client-ipc",
-                "octarium-client-store",
                 "octarium-domain",
                 // Owner-local bounded history diagnostics; logging never links UI.
                 "octarium-logging",
@@ -728,7 +810,10 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 // Draft/acknowledgment queues share neutral recovery.
                 "octarium-sync",
                 "octarium-ui-component",
+                "octarium-ui-ipc",
                 "octarium-ui-message",
+                "octarium-ui-runtime",
+                "octarium-ui-store",
                 "octarium-ui-subagents",
                 "octarium-ui-surface",
                 // Shared bounded image admission, resident leases and preview;
@@ -747,6 +832,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "objc2-foundation",
                 "octarium-i18n",
                 "octarium-ui-theme",
+                "octarium-ui-window",
             ],
         ),
         // Subagents implements the shared drawer contract and emits exact
@@ -982,4 +1068,37 @@ fn layer_guard_detects_grouped_and_inline_imports() {
         "// use crate::runtime::Connection;",
         "runtime"
     ));
+}
+
+#[test]
+fn runtime_does_not_import_migrated_features() {
+    // Every vertical feature crate migrated onto `octarium-ui-runtime::FeatureRuntime`
+    // is permanently banned from `apps/octarium-client/src/runtime/`.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    assert!(
+        !root.join("runtime/session.rs").exists(),
+        "runtime/session.rs must stay retired inside octarium-ui-sessions"
+    );
+    let mut runtime = rust_files(&root.join("runtime"));
+    runtime.push(root.join("runtime.rs"));
+    let migrated = [
+        "octarium_ui_git",
+        "octarium_ui_terminal",
+        "octarium_ui_files",
+        "octarium_ui_sessions",
+        "octarium_ui_settings",
+        "octarium_ui_subagents",
+    ];
+    for path in runtime
+        .into_iter()
+        .filter(|path| !is_test_module_file(path))
+    {
+        for word in tokens(&source(&path)) {
+            assert!(
+                !migrated.contains(&word.as_str()),
+                "{} must not import migrated feature crate {word}; dispatch via octarium-ui-runtime",
+                path.display()
+            );
+        }
+    }
 }

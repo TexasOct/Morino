@@ -501,7 +501,7 @@ fn FirstSendShellFixture() -> impl IntoElement {
     state.attach_copy(copy);
     super::super::feedback::install(&state);
     let key = fixture_key("first-send-shell");
-    let receipt = crate::runtime::session::FirstPromptReceipt::default();
+    let receipt = octarium_ui_sessions::controller::creation::FirstPromptReceipt::default();
     let observe = state.clone();
     let create = state.clone();
     let start = state.clone();

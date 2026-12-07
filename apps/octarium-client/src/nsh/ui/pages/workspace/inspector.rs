@@ -317,8 +317,9 @@ fn register_subagents(
     let inspect: Inspect = Rc::new(move |request, intent| {
         connection
             .as_ref()
+            .and_then(|connection| connection.feature::<crate::nsh::window::SessionsHandle>())
             .ok_or_else(|| "Connection unavailable; no inspection queued.".to_owned())
-            .and_then(|connection| connection.sessions().inspect_child(request, intent))
+            .and_then(|sessions| sessions.mailbox().inspect_child(request, intent))
     });
     pages
         .register(Surface::Drawer, move || SubagentsDrawerPage {
@@ -355,8 +356,9 @@ fn register_files(
     let submit: Submit = Rc::new(move |intent| {
         connection
             .as_ref()
+            .and_then(|connection| connection.feature::<crate::nsh::window::FilesHandle>())
             .ok_or_else(|| UiText::message(MessageId::ShellFilesUnavailable))?
-            .files(intent)
+            .submit(intent)
             .map_err(UiText::verbatim)
     });
     let open = state.files_open_callback();
@@ -390,7 +392,8 @@ fn register_git(
     let admit = state
         .connection
         .as_ref()
-        .map(|connection| connection.git_submit.clone())
+        .and_then(|connection| connection.feature::<octarium_ui_git::runtime::GitHandle>())
+        .map(|git| git.submit_callback())
         .unwrap_or_else(unavailable_submit);
     let open = octarium_ui_git::view::git::GitWorkspaceOpen(Rc::new({
         let state = state.clone();

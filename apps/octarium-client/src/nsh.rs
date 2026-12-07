@@ -76,8 +76,8 @@ pub(crate) fn retain_preference_shutdown(
         .push(shutdown);
 }
 
-type PresentationStore = octarium_client_store::ClientStore;
-type PreparedPresentationStore = octarium_client_store::PreparedClientStore;
+type PresentationStore = octarium_ui_store::ClientStore;
+type PreparedPresentationStore = octarium_ui_store::PreparedClientStore;
 static PREPARED_PRESENTATION: std::sync::Mutex<Option<Result<PreparedPresentationStore, String>>> =
     std::sync::Mutex::new(None);
 static PRESENTATION: std::sync::OnceLock<Result<PresentationStore, String>> =
@@ -123,7 +123,7 @@ fn finish_preferences(for_install: bool) -> bool {
         .lock()
         .unwrap_or_else(|p| p.into_inner()) = None;
     if let Some(Ok(store)) = PRESENTATION.get() {
-        use octarium_client_store::FlushOutcome;
+        use octarium_ui_store::FlushOutcome;
         let timeout = std::time::Duration::from_secs(2);
         let result = if for_install {
             store.freeze_and_flush(timeout)

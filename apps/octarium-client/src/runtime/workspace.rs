@@ -5,20 +5,16 @@ pub(super) mod prewarm;
 pub(super) mod registry;
 pub(crate) mod worktree;
 
-// Registered foundation; the current product workers are not yet cut over.
-#[allow(dead_code)]
-pub(crate) mod controller;
-
 #[cfg(test)]
 mod tests;
 
-use octarium_client_workspace::{
+use octarium_domain::workspace::ProjectId;
+use octarium_sync::PoisonExt;
+use octarium_ui_workspace::{
     Acquisition, ObservationError, SourceError,
     prewarm::Claim,
     selection::{ObservedLease, Opening, SelectionRequest, retain_readings, validate_snapshot},
 };
-use octarium_domain::workspace::ProjectId;
-use octarium_sync::PoisonExt;
 
 use crate::runtime::*;
 
@@ -32,6 +28,23 @@ pub(super) struct AddProject {
 }
 
 impl Connection {
+    pub(crate) fn workspace_lane(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> Option<std::sync::Arc<crate::ipc::backend::RemoteWorkspace>> {
+        self.workspace_lanes.try_live(workspace)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn files_lease(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> Option<std::sync::Weak<RemoteWorkspace>> {
+        self.workspace_lanes
+            .try_live(workspace)
+            .map(|lease| Arc::downgrade(&lease))
+    }
+
     /// Register only the project. Return its authoritative ID separately from
     /// the coalesced registry publication.
     pub(crate) fn add_project(
@@ -107,8 +120,8 @@ impl Connection {
             .ok_or("Connection request sequence exhausted")?;
         // Gate registration against the new request before the background worker
         // processes navigation. Lock order is action slot -> admission gate only.
-        self.file_create_ingress
-            .advance(&self.request, &self.stop, next)?;
+        self.features
+            .advance_request(&self.request, &self.stop, next)?;
         // A single latest-intent slot coalesces rapid selections. Publish the fence
         // under the same lock, so rejection cannot roll back an already seen intent.
         *pending = Some(action(next));
@@ -124,27 +137,26 @@ impl Observation {
         let daemon_service = workspace.daemon_service_id()?;
         let backend = workspace.backend();
         let service = backend.identity();
-        let sessions =
-            SessionController::observe_workspace(backend.clone(), workspace.key().clone(), None)?;
-        if let Some(snapshot) = sessions.workspace_observation().snapshot {
+        let observer = octarium_ui_runtime::observation::WorkspaceObserver::subscribe(
+            &backend,
+            workspace.key().clone(),
+        )?;
+        if let Some(snapshot) = observer.snapshot() {
             validate_snapshot(snapshot, &service, workspace.key())?;
         }
         Ok(Self {
             backend,
-            sessions,
+            observer,
             service,
             daemon_service,
-            published_cursor: None,
-            details: Default::default(),
-            pending_hints: HashSet::new(),
             initial_hints: None,
-            git_overview: Default::default(),
+            incarnation: 0,
             workspace,
         })
     }
 
     pub(super) fn snapshot(&self) -> Option<&BackendSnapshot> {
-        self.sessions.workspace_observation().snapshot
+        self.observer.snapshot()
     }
 }
 
@@ -256,7 +268,7 @@ impl Worker {
         let reconnecting_primary = self.daemons.primary_backend().is_some()
             || self.model.selected.is_some()
             || self.model.service.is_some()
-            || !self.snapshots.is_empty();
+            || self.has_observed_content;
         let previous_backend = self.daemons.primary_backend().cloned().or_else(|| {
             self.model
                 .registry_service
@@ -286,24 +298,19 @@ impl Worker {
                     ))
                 });
             }
-            self.pending_editor = None;
-            self.pending_preferences = None;
-            self.warm_readings.clear();
             // Reconnection revokes preparation authority, not original request custody.
-            self.session_closes.revoke_authorities();
-            self.terminal.clear_current()?;
-            self.withdraw_workspace_bindings();
-            self.session.withdraw();
-            self.withdraw_sessions();
-            if !reconnecting {
-                // Acquisition is not proof of native-source replacement. On a
-                // reconnect, keep read-only message owners until a validated
-                // service/file or membership replaces them.
-                self.snapshots.clear();
+            let detach_reason = if reconnecting {
+                octarium_ui_runtime::scope::DetachReason::LinkLost
+            } else {
+                octarium_ui_runtime::scope::DetachReason::Reset
+            };
+            self.withdraw_workspace_bindings(detach_reason)
+                .map_err(Failure::from)?;
+            if let Some(mut observation) = self.observation.take() {
+                observation.observer.withdraw();
             }
-            self.retire_sessions();
-            if self.retired_sessions.len() >= 32 {
-                return Err("Original permission observers are retained; reconnect deferred until receipt custody can be transferred.".into());
+            if !reconnecting {
+                self.has_observed_content = false;
             }
         }
         self.backend.disconnect();
@@ -321,8 +328,6 @@ impl Worker {
                 self.publish();
             } else {
                 self.model = Snapshot::connecting(request);
-                // Replacing the connection invalidates every retained native tab.
-                self.model.sessions_reset = true;
                 self.publish();
             }
         }
@@ -339,14 +344,7 @@ impl Worker {
         let primary_hostname = self.backend.server_hostname().flatten();
         self.daemons
             .set_primary_connected(registry_service.clone(), &registry, primary_hostname);
-        if let Some(local) = self
-            .local_preferences
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
-        {
-            local.retry_open();
-        }
+        self.features.notify_primary_connected();
         if selected_on_secondary {
             self.reconnect.clear();
             self.model.reconnect = self.reconnect.snapshot();
@@ -404,57 +402,48 @@ impl Worker {
             &key,
             self.model.service.is_some(),
             self.model.connected,
-            !self.snapshots.is_empty(),
+            self.has_observed_content,
         );
         if retain && self.retained_service.is_none() {
             self.retained_service = self.model.service.clone();
         }
         let withdrawing = Instant::now();
         self.tasks
-            .cancel_where(|group| matches!(group, tasks::TaskGroup::Select(_)));
+            .cancel_groups(|group| matches!(group, tasks::TaskGroup::Select(_)));
         self.task_outcomes
             .lock_or_recover()
             .retain(|outcome| matches!(outcome, TaskOutcome::WorkspacePrewarmed { .. }));
-        self.pending_editor = None;
-        self.pending_preferences = None;
         // Replace the request authority, not a healthy leased lane still
         // retained by the editor, terminal or an outstanding receipt.
-        self.withdraw_workspace_bindings();
-        self.session.withdraw();
-        self.withdraw_sessions();
-        // Keep source-owned readings while revoking operation authority. Only a
-        // validated service/native file or authoritative removal replaces them.
-        if !retain {
-            self.snapshots.clear();
+        let detach_reason = if retain {
+            octarium_ui_runtime::scope::DetachReason::Reconnect
+        } else {
+            octarium_ui_runtime::scope::DetachReason::Navigate
+        };
+        self.withdraw_workspace_bindings(detach_reason)
+            .map_err(Failure::from)?;
+        if let Some(mut observation) = self.observation.take() {
+            observation.observer.withdraw();
         }
-        self.retire_sessions();
+        if !retain {
+            self.has_observed_content = false;
+        }
         crate::logging::workspace_selection(
             request,
             "outgoing_observation",
             "ready",
             withdrawing.elapsed(),
         );
-        if self.retired_sessions.len() >= 32 {
-            return Err(
-                "Original permission observers are still pending; workspace replacement deferred."
-                    .into(),
-            );
-        }
         self.model.request = request;
         self.model.registry_request = None;
         // A newly admitted target is not bound to the outgoing observation.
         self.model.service = None;
         self.model.selected = Some(key.clone());
-        if !retain {
-            self.model.sessions.clear();
-            self.model.session_tabs.clear();
-        }
         self.model.error = None;
         self.model.status = Status::OpeningWorkspace;
         self.publish();
         let selection = self.workspace_lanes.select(key.clone());
         self.retain_content = retain;
-        self.session_closes.revoke_authorities();
         if self.daemons.owns_backend(&key.backend) {
             self.daemons
                 .apply_secondary_to_model(&key.backend, &mut self.model);
@@ -472,45 +461,20 @@ impl Worker {
         {
             return Err("The original daemon service changed".into());
         }
-        let mut hints = ui_hints;
-        if let Some(store) = self.presentation.get() {
-            // Hidden tabs stay in the saved layout. The dock requests their
-            // sessions when selected, so only visible tabs join workspace entry.
-            for session_key in
-                controller::content::ContentLayout::read(store, &key).selected_sessions()
-            {
-                if !hints.contains(&session_key) {
-                    hints.push(session_key);
-                }
-            }
-        }
-        let has_editor = self
-            .editors
-            .lock()
-            .map_err(|_| "Editor registry unavailable")?
-            .contains_key(&key);
-        if !has_editor {
-            let pref_control = control.clone();
-            let pref_dir = self.backend.client_directory().to_path_buf();
-            let pref_backend = key.backend.clone();
-            let pref_key = key.clone();
-            let pref_outcomes = self.task_outcomes.clone();
-            self.tasks
-                .spawn(tasks::TaskGroup::Select(request), async move {
-                    let result = crate::preferences::fetch_remote_preference_seed_async(
-                        &pref_control,
-                        &pref_dir,
-                        &pref_backend,
-                    )
-                    .await;
-                    pref_outcomes
-                        .lock_or_recover()
-                        .push_back(TaskOutcome::PreferencesReady {
-                            request,
-                            workspace: pref_key,
-                            result,
-                        });
-                });
+        let hints = ui_hints;
+        {
+            let scope_healthy = self.scope_healthy();
+            let mut ctx = octarium_ui_runtime::feature::PollContext {
+                now: Instant::now(),
+                stopping: self.stop.load(Ordering::Acquire),
+                active_request: self.model.request,
+                current_request: &self.request,
+                scope_healthy,
+                tasks: &mut self.tasks,
+                ui_wake: &self.ui_wake,
+            };
+            self.features
+                .notify_select_started(request, &key, &control, &mut ctx);
         }
         let started = Instant::now();
         let foreground = SelectionRequest {
@@ -562,7 +526,7 @@ impl Worker {
     fn spawn_workspace_acquisition(
         &mut self,
         selection: SelectionRequest,
-        open: octarium_client_workspace::WorkspaceOpen,
+        open: octarium_ui_workspace::WorkspaceOpen,
         control: ClientControl,
         expected: Option<ProvisionedWorkspace>,
     ) {
@@ -570,7 +534,7 @@ impl Worker {
         let acq_outcomes = self.task_outcomes.clone();
         let request = selection.request;
         self.tasks
-            .spawn(tasks::TaskGroup::Select(request), async move {
+            .spawn_group(tasks::TaskGroup::Select(request), async move {
                 let result = open
                     .acquire_arc(move |key| async move {
                         control
@@ -647,90 +611,9 @@ impl Worker {
                         }
                     }
                 }
-                TaskOutcome::PreferencesReady {
-                    request,
-                    workspace,
-                    result,
-                } => {
-                    if self.model.request != request
-                        || self.request.load(Ordering::Acquire) != request
-                    {
-                        continue;
-                    }
-                    if let Some(pending) = self.pending_editor.take() {
-                        if pending.request == request && pending.scope.workspace == workspace {
-                            self.attach_editor_with_seed(
-                                &pending.control,
-                                pending.scope,
-                                pending.workspace,
-                                result,
-                            );
-                            changed = true;
-                        } else {
-                            self.pending_editor = Some(pending);
-                        }
-                    } else {
-                        self.pending_preferences = Some((request, workspace, result));
-                    }
-                }
-                TaskOutcome::WorkspaceGitReady { sweep } => {
-                    changed |= self.git.apply_summaries(
-                        sweep,
-                        |key, path| {
-                            self.model
-                                .workspaces
-                                .iter()
-                                .any(|row| &row.key == key && row.root() == path)
-                        },
-                        &mut self.model.workspace_git,
-                    );
-                }
             }
         }
         changed
-    }
-
-    fn attach_editor_with_seed(
-        &mut self,
-        control: &ClientControl,
-        scope: FilesScope,
-        editor_workspace: Arc<RemoteWorkspace>,
-        seed_result: Result<Option<octarium_store::persistence::ClientStateV4>, String>,
-    ) {
-        let sessions = editor_workspace.cached_session_keys();
-        let layout = self
-            .presentation
-            .get()
-            .map(|store| controller::content::ContentLayout::read(store, editor_workspace.key()));
-        let editor_result =
-            octarium_ui_files::editor::WorkspaceRegistration::new(&self.editors, &self.request)
-                .start(
-                    &scope,
-                    octarium_ui_files::editor::DraftReaders {
-                        sessions: &sessions,
-                        first_in_empty_dock: layout
-                            .as_ref()
-                            .and_then(|layout| layout.first_session_in_empty_dock(sessions.iter())),
-                        saved_open: layout
-                            .as_ref()
-                            .map(|layout| layout.open_sessions())
-                            .unwrap_or_default(),
-                    },
-                    |draft_scope| {
-                        let store = crate::preferences::open_remote_preferences_with_seed(
-                            control,
-                            self.backend.client_directory(),
-                            &editor_workspace,
-                            seed_result?,
-                        )?;
-                        Ok(Arc::new(store.file_drafts(draft_scope)))
-                    },
-                    || files::registered_editor_source(editor_workspace.clone()),
-                );
-        if let Err(error) = editor_result {
-            self.model.error = Some(format!("Workspace editor unavailable: {error}"));
-        }
-        self.model.files.scope = Some(scope);
     }
 
     fn finish_workspace_acquired(
@@ -762,120 +645,21 @@ impl Worker {
         })?;
         let SelectionRequest {
             request,
-            key,
+            key: _,
             hints,
         } = selection;
-        self.session_closes.register(
-            request,
-            octarium_ui_sessions::controller::closing::CloseAuthority {
-                workspace: observation.workspace.key().clone(),
-                service: observation.service.clone(),
-                backend: observation.workspace.backend(),
-                owner: Some(observation.workspace.clone()),
-            },
-        );
         let retain = std::mem::take(&mut self.retain_content);
-        let service_changed = self
-            .retained_service
-            .as_ref()
-            .is_some_and(|previous| previous != &observation.service);
-        let snapshot_sessions = observation
-            .snapshot()
-            .map(|snapshot| snapshot.sessions.clone());
-        if retain {
-            if let Some(sessions) = snapshot_sessions.as_ref() {
-                self.merge_reconnected_sessions(sessions, &observation.service, service_changed);
-            }
-            // No bootstrap yet: keep the retained readings until events()
-            // applies the authoritative snapshot.
-        } else {
-            self.snapshots = snapshot_sessions
-                .as_ref()
-                .map(|sessions| {
-                    sessions
-                        .iter()
-                        .map(|snapshot| (snapshot.key.clone(), snapshot.clone()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            self.model.sessions = snapshot_sessions
-                .as_ref()
-                .map(|sessions| {
-                    sessions
-                        .iter()
-                        .map(|session| {
-                            // The history owner projects the live snapshot and saved
-                            // prefix after the baseline rows are published.
-                            SessionRow::from_snapshot(session, Arc::default(), 0)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            self.model.session_tabs = self
-                .snapshots
-                .values()
-                .map(|session| {
-                    (
-                        session.key.clone(),
-                        SessionTabSnapshot::from_snapshot(session),
-                    )
-                })
-                .collect();
+        let snapshot_ready = observation.snapshot().is_some();
+        if snapshot_ready {
+            self.has_observed_content = true;
         }
         self.model.service = Some(observation.service.clone());
         self.retained_service = None;
-        if retain {
-            self.model.sessions_reset = service_changed;
-        } else {
-            // A new workspace observation is a full native-scope replacement: the
-            // app must observe every retained row and tab even at equal revisions.
-            self.model.sessions_reset = true;
-        }
-        self.model
-            .sessions_dirty
-            .extend(self.model.sessions.iter().map(|row| row.key.clone()));
-        let scope = self
-            .files
-            .begin_observation(observation.workspace.key().clone(), request)?;
-        let retained =
-            octarium_ui_files::editor::WorkspaceRegistration::new(&self.editors, &self.request)
-                .reattach(&scope, || {
-                    files::registered_editor_source(observation.workspace.clone())
-                })?;
-        if let Some(attached) = retained {
-            if let Err(error) = attached {
-                self.model.error = Some(format!("Workspace editor unavailable: {error}"));
-            }
-            self.model.files.scope = Some(scope.clone());
-        } else if let Some((pref_request, pref_workspace, seed_result)) =
-            self.pending_preferences.take()
-            && pref_request == request
-            && pref_workspace == key
-        {
-            if let Ok(control) = self
-                .daemons
-                .control_for_backend(&self.backend, &key.backend)
-                .cloned()
-            {
-                self.attach_editor_with_seed(
-                    &control,
-                    scope.clone(),
-                    observation.workspace.clone(),
-                    seed_result,
-                );
-            }
-        } else if let Ok(control) = self
-            .daemons
-            .control_for_backend(&self.backend, &key.backend)
-            .cloned()
-        {
-            self.pending_editor = Some(PendingEditorAttachment {
-                request,
-                control,
-                scope: scope.clone(),
-                workspace: observation.workspace.clone(),
-            });
-        }
+        self.observation_incarnation = self
+            .observation_incarnation
+            .checked_add(1)
+            .ok_or("Observation incarnation sequence exhausted")?;
+        let incarnation = self.observation_incarnation;
         // Re-admit navigation only after acquisition validated this control
         // bootstrap against the workspace transport, never its observation epoch.
         self.daemons
@@ -883,41 +667,38 @@ impl Worker {
         self.model.registry_service = Some(expected_daemon.clone());
         self.model.registry_request = Some(request);
         self.model.connected = true;
-        self.git.attach(
-            GitScope {
-                workspace: observation.workspace.key().clone(),
+        observation.incarnation = incarnation;
+        {
+            let owner: Arc<dyn std::any::Any + Send + Sync> = observation.workspace.clone();
+            let attachment = octarium_ui_runtime::scope::ScopeAttachment {
                 request,
-                incarnation: scope.incarnation,
-            },
-            observation.service.clone(),
-            observation.workspace.git().service(),
-            observation.workspace.workspace_root().to_path_buf(),
-            &mut self.model.git,
-        );
-        // Preparing an observation never starts a process. Finish this fallible
-        // acquisition before transferring any session custody.
-        self.terminal.admission(&self.request).publish_observation(
-            request,
-            observation.workspace.key(),
-            observation.workspace.workspace_root(),
-            expected_daemon,
-            &observation.workspace,
-        )?;
-        // Only transfer originals after fallible actor acquisition has finished.
-        // A failed selection must leave their exact previous owner retained.
-        self.session = observation
-            .sessions
-            .inherit_custody(&mut self.retired_sessions, &mut self.draft_factory)?;
-        // Attach only after every fallible acquisition and the atomic custody
-        // move. Refusal remains queue feedback, not a failed ownership transfer.
-        self.session
-            .attach_recovery(&observation.backend, observation.workspace.key());
-        if let Some(snapshot) = observation.snapshot() {
-            self.session.discover_recoveries(&snapshot.queue_recoveries);
+                incarnation,
+                service: &observation.service,
+                daemon_service: &observation.daemon_service,
+                workspace: observation.workspace.key(),
+                root: observation.workspace.workspace_root(),
+                requests: observation.workspace.requests(),
+                owner: &owner,
+                store: self.presentation.get(),
+                reconnecting: retain,
+                restore_hints: &hints,
+                map_request_error: crate::ipc::backend::map_request_error,
+            };
+            let scope_healthy = observation.observer.is_healthy();
+            let mut ctx = octarium_ui_runtime::feature::PollContext {
+                now: Instant::now(),
+                stopping: self.stop.load(Ordering::Acquire),
+                active_request: self.model.request,
+                current_request: &self.request,
+                scope_healthy,
+                tasks: &mut self.tasks,
+                ui_wake: &self.ui_wake,
+            };
+            self.features
+                .notify_scope_attached(&attachment, &mut ctx)
+                .map_err(Failure::from)?;
         }
-        self.retired_sessions
-            .retain(|owner| owner.has_permission_receipts() || owner.has_custody());
-        self.commit_workspace_observation(lease, observation, snapshot_sessions.is_some(), hints);
+        self.commit_workspace_observation(lease, observation, snapshot_ready, hints);
         Ok(())
     }
 
@@ -949,7 +730,7 @@ impl Worker {
     pub(super) fn reveal_workspace(
         &mut self,
         observation: &mut Observation,
-        mut hints: Vec<SessionKey>,
+        hints: Vec<SessionKey>,
     ) {
         if !opening(&self.model, &self.request)
             .matches(self.model.request, observation.workspace.key())
@@ -957,26 +738,34 @@ impl Worker {
         {
             return;
         }
-        if hints.is_empty()
-            && let Some(store) = self.presentation.get()
-            && let Some(key) =
-                controller::content::ContentLayout::read(store, observation.workspace.key())
-                    .first_session_in_empty_dock(self.model.sessions.iter().map(|row| &row.key))
         {
-            hints.push(key.clone());
+            let owner: Arc<dyn std::any::Any + Send + Sync> = observation.workspace.clone();
+            let attachment = octarium_ui_runtime::scope::ScopeAttachment {
+                request: self.model.request,
+                incarnation: observation.incarnation,
+                service: &observation.service,
+                daemon_service: &observation.daemon_service,
+                workspace: observation.workspace.key(),
+                root: observation.workspace.workspace_root(),
+                requests: observation.workspace.requests(),
+                owner: &owner,
+                store: self.presentation.get(),
+                reconnecting: false,
+                restore_hints: &hints,
+                map_request_error: crate::ipc::backend::map_request_error,
+            };
+            let scope_healthy = self.scope_healthy();
+            let mut ctx = octarium_ui_runtime::feature::PollContext {
+                now: Instant::now(),
+                stopping: self.stop.load(Ordering::Acquire),
+                active_request: self.model.request,
+                current_request: &self.request,
+                scope_healthy,
+                tasks: &mut self.tasks,
+                ui_wake: &self.ui_wake,
+            };
+            self.features.notify_scope_revealed(&attachment, &mut ctx);
         }
-        observation.details.admit_prewarmed_details(
-            observation.sessions.workspace_observation().snapshot,
-            &observation.service,
-            &hints,
-            &mut self.inbox,
-            &mut self.warm_readings,
-        );
-        self.prepare_workspace_details(observation, self.model.request, hints);
-        self.git
-            .reveal(&crate::runtime::git::overview_key(observation));
-        self.files
-            .reveal(&files::tree_cache_key(observation), &mut self.model.files);
         self.model.status = Status::Observing;
     }
 
@@ -1015,7 +804,7 @@ impl Worker {
     ) -> Result<ProjectId, String> {
         let control = self.daemons.control_for_service(&self.backend, service)?;
         let (project, registry) =
-            octarium_client_workspace::registry::register_project(control, service, root, || {
+            octarium_ui_workspace::registry::register_project(control, service, root, || {
                 !self.stop.load(Ordering::Acquire) && self.current_registry(request, service)
             })?;
         if self.daemons.update_registry_for(service, &registry)

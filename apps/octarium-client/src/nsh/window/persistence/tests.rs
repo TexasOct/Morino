@@ -16,7 +16,10 @@ pub(super) fn run(test: impl FnOnce(ViewState, SessionKey, SessionKey)) {
 
 #[test]
 fn git_tab_reuses_its_leaf_across_scope_changes_and_closes_immediately() {
-    use octarium_ui_git::{reader::GitScope, view::git::tiled::GitTile};
+    use octarium_ui_git::{
+        reader::GitScope,
+        view::git::{tab::GitPaneItem, tiled::GitTile},
+    };
 
     run(|state, session, _| {
         let workspace = session.workspace;
@@ -148,7 +151,12 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
         // Terminal layout does not need the production frame timer/Core executor.
         let mut state = ViewState::fixture_unavailable();
         state.connection = Some(std::rc::Rc::new(
-            Connection::start_isolated(socket, dir.path().join("client")).unwrap(),
+            Connection::start_isolated_with(
+                socket,
+                dir.path().join("client"),
+                crate::nsh::window::lifecycle::install_client_features(),
+            )
+            .unwrap(),
         ));
         state
     });
@@ -172,13 +180,16 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
             && state
                 .connection
                 .as_ref()
-                .unwrap()
-                .terminal()
+                .and_then(|c| c.feature::<crate::nsh::window::TerminalHandle>())
+                .and_then(|t| t.current())
                 .is_some_and(|b| b.authority_request == state.model.get().request)
     });
     let connection = state.connection.as_ref().unwrap();
-    let a = connection.create_terminal().unwrap();
-    let b = connection.create_terminal().unwrap();
+    let terminal = connection
+        .feature::<crate::nsh::window::TerminalHandle>()
+        .unwrap();
+    let a = terminal.create().unwrap();
+    let b = terminal.create().unwrap();
     let pane = Pane::new(&state.for_leaf(0));
     pane.open_terminal_binding(a.request);
     pane.open_terminal_binding(b.request);
@@ -195,10 +206,10 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
     state.model.update(|model| {
         model.service.as_mut().unwrap().epoch += 1;
     });
-    let count = connection.terminal_bindings().unwrap().len();
+    let count = terminal.active_bindings().unwrap().len();
     assert!(state.restore_dock(&workspace, &saved).is_err());
     assert_eq!(state.dock_snapshot(&workspace), before);
-    assert_eq!(connection.terminal_bindings().unwrap().len(), count);
+    assert_eq!(terminal.active_bindings().unwrap().len(), count);
     state.model.set(accepted);
     state.restore_dock(&workspace, &saved).unwrap();
     assert_eq!(state.dock_snapshot(&workspace), saved);
@@ -210,14 +221,8 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
         Pane::new(&state.for_leaf(right.0)).items().get(),
         vec![PaneItem::terminal(b.request)]
     );
-    assert_eq!(
-        connection.retained_terminal(a.request).unwrap().scope,
-        a.scope
-    );
-    assert_eq!(
-        connection.retained_terminal(b.request).unwrap().scope,
-        b.scope
-    );
+    assert_eq!(terminal.retained(a.request).unwrap().scope, a.scope);
+    assert_eq!(terminal.retained(b.request).unwrap().scope, b.scope);
     // A duplicate logical ID is rejected before any new runtime owner exists.
     let mut duplicate = topology::snapshot(&Tiling::default());
     let LayoutNode::Leaf { tabs, .. } = &mut duplicate.root else {
@@ -225,9 +230,9 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
     };
     let tab = encode_panel_snapshot(&WorkspacePanelPayload::Terminal(a.scope.terminal().clone()));
     *tabs = vec![tab.clone(), tab];
-    let count = connection.terminal_bindings().unwrap().len();
+    let count = terminal.active_bindings().unwrap().len();
     assert!(state.restore_dock(&workspace, &duplicate).is_err());
-    assert_eq!(connection.terminal_bindings().unwrap().len(), count);
+    assert_eq!(terminal.active_bindings().unwrap().len(), count);
     assert_eq!(state.dock_snapshot(&workspace), saved);
     // Validated restoration directly opens every exact logical terminal once.
     wait(&|| {
@@ -254,7 +259,7 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
     };
     assert_ne!(created, a.request);
     assert_ne!(created, b.request);
-    let launched = connection.retained_terminal(created).unwrap();
+    let launched = terminal.retained(created).unwrap();
     wait(&|| {
         launched.controller.latest().is_some_and(|view| {
             view.state == octarium_ui_terminal::controller::TerminalState::Running

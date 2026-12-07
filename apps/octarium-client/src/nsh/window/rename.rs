@@ -2,9 +2,9 @@
 use super::*;
 use crate::runtime::rename::Ticket as RegistryTicket;
 pub(crate) use crate::runtime::rename::{
-    Capture, NameError, Phase, ProjectCapture, SessionCapture, validate_name,
-    validate_registry_name,
+    Capture, NameError, Phase, ProjectCapture, validate_name, validate_registry_name,
 };
+pub(crate) use octarium_ui_sessions::controller::naming::SessionCapture;
 
 #[derive(Clone)]
 pub(crate) enum Ticket {
@@ -165,7 +165,9 @@ impl ViewState {
                         .rename_workspace(capture, name)
                         .map(Ticket::Registry),
                     Target::Session(capture) => connection
-                        .rename_session(capture, name)
+                        .feature::<SessionsHandle>()
+                        .ok_or_else(|| "Session owner is unavailable".to_owned())
+                        .and_then(|sessions| sessions.rename_session(capture, name))
                         .map(Ticket::Session),
                 };
                 Some(ticket)

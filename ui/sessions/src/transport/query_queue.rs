@@ -15,7 +15,7 @@ use octarium_api::{
     BackendError, ErrorCode, Query, QueryResult, RequestHandle, WorkspaceKey,
     requests::{RequestQueue, RequestReceiver, RequestSequence},
 };
-use octarium_client_ipc::{
+use octarium_ui_ipc::{
     outbound::WriteError,
     request::{RequestError, Requests},
 };
@@ -101,14 +101,14 @@ impl Queries {
         let deferred_notify = Arc::new(Notify::new());
         let deferred_task_notify = deferred_notify.clone();
         let deferred_execute = execute.clone();
-        octarium_client_ipc::async_runtime::spawn(async move {
+        octarium_ui_ipc::async_runtime::spawn(async move {
             run_async(deferred_rx, deferred_task_notify, deferred_execute).await;
         });
 
         let (snapshots, snapshots_rx) = RequestQueue::bounded_with_sequence(sequence, capacity);
         let snapshots_notify = Arc::new(Notify::new());
         let snapshots_task_notify = snapshots_notify.clone();
-        octarium_client_ipc::async_runtime::spawn(async move {
+        octarium_ui_ipc::async_runtime::spawn(async move {
             run_async(snapshots_rx, snapshots_task_notify, execute).await;
         });
 

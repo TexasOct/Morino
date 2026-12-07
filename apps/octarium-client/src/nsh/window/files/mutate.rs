@@ -89,7 +89,13 @@ impl ViewState {
                     .model
                     .with_untracked(|model| model.service.clone())
                     .ok_or(FileOperationError::Denied)?;
-                connection.start_file_mutation(target, &service, operation)
+                let files = connection
+                    .feature::<super::super::FilesHandle>()
+                    .ok_or(FileOperationError::Denied)?;
+                let owner = connection
+                    .workspace_lane(&target.scope.workspace)
+                    .ok_or(FileOperationError::Denied)?;
+                files.start_mutation(owner, target, &service, operation)
             },
         );
     }

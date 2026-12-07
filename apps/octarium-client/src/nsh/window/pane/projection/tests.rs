@@ -6,7 +6,10 @@ use octarium_domain::{
     SessionId,
     workspace::{WorkspaceFileId, WorkspaceId},
 };
-use octarium_ui_git::{reader::GitScope, view::git::tiled::GitTile};
+use octarium_ui_git::{
+    reader::GitScope,
+    view::git::{tab::GitPaneItem, tiled::GitTile},
+};
 use octarium_ui_sessions::row::{RowRecord, SessionRow};
 use octarium_ui_surface::dock::tiling::{Axis, LeafId};
 

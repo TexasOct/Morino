@@ -3,17 +3,19 @@
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_ui_files::{browser::FilesView, view::FilesModel};
 use octarium_ui_git::reader::GitView;
+pub(in crate::nsh) use octarium_ui_git::reader::WorkspaceGitSummary;
 use octarium_ui_sessions::{
     composer::state::ComposerModel, controller::mailbox::Watermarks, row::SessionRow,
 };
 
 // Registry row contract for the existing draft and sidebar views.
+use crate::runtime::snapshot::Status as ObservedStatus;
 pub(in crate::nsh) use crate::runtime::snapshot::{
     ATTACHED_DAEMON_ROW, DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState,
-    ProjectRow, ReconnectSnapshot, Snapshot, WorkspaceGitSummary, WorkspaceRow,
+    ProjectRow, ReconnectSnapshot, Snapshot, WorkspaceRow,
 };
-use crate::runtime::snapshot::{SessionTabSnapshot, Status as ObservedStatus};
 use octarium_ui_sessions::history::projection::HistoryView;
+pub(in crate::nsh) use octarium_ui_sessions::tab::SessionTabSnapshot;
 
 /// The connection fact the host pill states. The UI renders it in the current
 /// locale; the session count is read live from the model.
@@ -190,13 +192,37 @@ impl Model {
     pub(crate) fn connecting(request: u64) -> Self {
         Snapshot::connecting(request).into()
     }
+
+    pub(super) fn apply_sessions(
+        &mut self,
+        data: octarium_ui_sessions::runtime::SessionsPublication,
+        preserve_existing_error: bool,
+    ) {
+        self.watermarks = data.watermarks;
+        self.sessions = data.sessions;
+        self.sessions_dirty = data.sessions_dirty;
+        self.sessions_reset = data.sessions_reset;
+        self.history = data.history;
+        self.viewport_previews = data.viewport_previews;
+        self.viewport_handoffs = data.viewport_handoffs;
+        self.session_tabs = data.session_tabs;
+        self.creating = data.creating;
+        self.created = data.created;
+        self.creation_settled = data.creation_settled;
+        if preserve_existing_error {
+            if self.error.is_none() {
+                self.error = data.error;
+            }
+        } else if let Some(error) = data.error {
+            self.error = Some(error);
+        }
+    }
 }
 
 impl From<Snapshot> for Model {
     fn from(snapshot: Snapshot) -> Self {
         let Snapshot {
             request,
-            watermarks,
             service,
             registry_service,
             registry_request,
@@ -213,24 +239,10 @@ impl From<Snapshot> for Model {
             projects,
             workspaces,
             selected,
-            files,
-            git,
-            workspace_git,
-            sessions,
-            sessions_dirty,
-            sessions_reset,
-            history,
-            viewport_previews,
-            viewport_handoffs,
-            session_tabs,
-            creating,
-            created,
-            creation_settled,
-            ..
         } = snapshot;
         Self {
             request,
-            watermarks,
+            watermarks: Default::default(),
             service,
             registry_service,
             registry_request,
@@ -247,19 +259,19 @@ impl From<Snapshot> for Model {
             projects,
             workspaces,
             selected,
-            files,
-            git,
-            workspace_git,
-            sessions,
-            sessions_dirty,
-            sessions_reset,
-            history,
-            viewport_previews,
-            viewport_handoffs,
-            session_tabs,
-            creating,
-            created,
-            creation_settled,
+            files: FilesView::default(),
+            git: GitView::default(),
+            workspace_git: Default::default(),
+            sessions: Default::default(),
+            sessions_dirty: Default::default(),
+            sessions_reset: false,
+            history: Default::default(),
+            viewport_previews: Default::default(),
+            viewport_handoffs: Default::default(),
+            session_tabs: Default::default(),
+            creating: None,
+            created: None,
+            creation_settled: 0,
             active_file: None,
             files_composing: false,
         }

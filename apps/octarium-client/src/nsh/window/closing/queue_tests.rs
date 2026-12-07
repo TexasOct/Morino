@@ -1,7 +1,10 @@
+use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::WorkspaceFileId;
+use octarium_ui_surface::dock::tiling::LeafId;
+use octarium_ui_window::closing::ClosePrompt;
 
 use super::*;
-use crate::nsh::window::pane::placement::*;
+use crate::nsh::window::pane::{item::PaneItem, placement::*};
 fn capture() -> CloseCapture {
     CloseCapture {
         leaf: LeafId(0),

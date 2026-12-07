@@ -123,9 +123,14 @@ pub(crate) fn conversation_reading(
                 .get(&key)
                 .filter(|preview| {
                     model.service.as_ref() == Some(&preview.entry.source.service)
-                        && preview_connection.as_ref().is_some_and(|connection| {
-                            connection.preview_is_current(model.request, &key, preview)
-                        })
+                        && preview_connection
+                            .as_ref()
+                            .and_then(|connection| {
+                                connection.feature::<crate::nsh::window::SessionsHandle>()
+                            })
+                            .is_some_and(|sessions| {
+                                sessions.preview_is_current(model.request, &key, preview)
+                            })
                 })
                 .cloned()
         })

@@ -6,9 +6,10 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::{keymap::When, prelude::*};
 use octarium_ui_surface::dock::{
     drag::{DragSession, MeasuredTabs, TabDrag},
-    tiling::{Edge, LeafId, Projection, Rect, Tiling},
+    tiling::{Edge, LeafId, Projection, Rect},
 };
 use octarium_ui_theme::style::{self, ColorRole, dimension, shape};
+pub(super) use octarium_ui_window::drag::{DragPreview as Preview, Geometry};
 
 use crate::nsh::window::{
     drag::{Capture, ViewState},
@@ -21,62 +22,6 @@ struct Surface {
     projection: Memo<Projection>,
     gap: Memo<f32>,
     size: ReadSignal<(f32, f32)>,
-}
-
-#[derive(Clone, PartialEq)]
-pub(super) struct Geometry {
-    projection: Projection,
-    size: (f32, f32),
-    gap: f32,
-}
-
-impl Geometry {
-    pub(super) fn admits(&self, before: &Tiling, candidate: &Tiling) -> bool {
-        let (width, height) = self.size;
-        let minimum = dimension::SPLIT_PANE_MIN;
-        width.is_finite()
-            && height.is_finite()
-            && self.gap.is_finite()
-            && width > 0.0
-            && height > 0.0
-            && self.gap >= 0.0
-            && self.projection.leaves.len() == before.leaves().len()
-            && before.display(width, height, self.gap, minimum) == self.projection
-            && candidate
-                .project(width, height, self.gap, minimum)
-                .leaves
-                .iter()
-                .all(|(_, rect)| rect.width >= minimum && rect.height >= minimum)
-    }
-
-    fn preview(&self, capture: &Capture, target: LeafId, edge: Edge) -> Option<Preview> {
-        let (candidate, moved) = capture.proposal(target, edge)?;
-        let projection = candidate.project(
-            self.size.0,
-            self.size.1,
-            self.gap,
-            dimension::SPLIT_PANE_MIN,
-        );
-        let rect = projection
-            .leaves
-            .into_iter()
-            .find(|(leaf, _)| *leaf == moved)?
-            .1;
-        Some(Preview {
-            target,
-            edge: Some(edge),
-            index: None,
-            rect,
-        })
-    }
-}
-
-#[derive(Clone, Copy, PartialEq)]
-struct Preview {
-    target: LeafId,
-    edge: Option<Edge>,
-    index: Option<usize>,
-    rect: Rect,
 }
 
 #[derive(Clone)]

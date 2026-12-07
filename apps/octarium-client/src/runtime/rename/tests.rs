@@ -1,19 +1,25 @@
 //! Captured rename receipts, not optimistic labels or current selection.
+use std::collections::HashMap;
+
 use octarium_api::{BackendError, ErrorCode, snapshots::RegistrySnapshot};
 use octarium_domain::workspace::{
     ProjectId, WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance, WorkspaceNaming,
 };
 use octarium_protocol::{OperationRequest, Outcome};
-use octarium_ui_sessions::row::SessionRow;
+use octarium_ui_sessions::{
+    controller::naming::SessionCapture, row::SessionRow, runtime::SessionsHandle,
+    tab::SessionTabSnapshot,
+};
 use octarium_wire::{
     catalog::{
         OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_RELEASE, WireCommandResult,
         WireRegistryCommandRequest, WireRegistrySnapshot, WireRetired, WireWorkspacePoll,
     },
     lifecycle::{
-        OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_SUBSCRIBE,
-        OPERATION_UNSUBSCRIBE, WirePermissionGrant, WirePermissionReleased, WireSubscribeReply,
-        WireSubscribeResult, WireSubscriptionSnapshot, WireUnsubscribed,
+        OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_RECOVERY_ACQUIRE,
+        OPERATION_RECOVERY_RELEASE, OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE,
+        WirePermissionGrant, WirePermissionReleased, WireRecoveryGrant, WireRecoveryReleased,
+        WireSubscribeReply, WireSubscribeResult, WireSubscriptionSnapshot, WireUnsubscribed,
     },
     registry::WireClientImport,
 };
@@ -158,6 +164,13 @@ pub(crate) fn session_peer(
                 OPERATION_PERMISSION_RELEASE => Some(completed(WirePermissionReleased {
                     grant: request.arguments["grant"].as_u64()?,
                 })),
+                OPERATION_RECOVERY_ACQUIRE => Some(completed(WireRecoveryGrant {
+                    grant: 10,
+                    workspace: wire_workspace.clone(),
+                })),
+                OPERATION_RECOVERY_RELEASE => Some(completed(WireRecoveryReleased {
+                    grant: request.arguments["grant"].as_u64()?,
+                })),
                 OPERATION_WORKSPACE_RELEASE => Some(completed(WireRetired {
                     workspace: wire_workspace.clone(),
                 })),
@@ -184,43 +197,57 @@ fn install_registry_control(worker: &mut Worker, control: ClientControl) {
 pub(crate) struct Harness {
     worker: Worker,
     connection: Option<Connection>,
+    sessions: SessionsHandle,
     _directory: Option<tempfile::TempDir>,
 }
 impl Harness {
     pub(crate) fn new(control: ClientControl) -> Self {
-        let mut worker = session::closing::tests::worker();
+        let mut worker = crate::runtime::tests::session_closing::worker();
         worker.model = model().0;
         install_registry_control(&mut worker, control);
         let (panes, inbox) = mpsc::sync_channel(16);
         worker.pane_intents = inbox;
-        let (sessions, _) = mailbox::channel();
+        let worker_notify = Arc::new(tokio::sync::Notify::new());
+        let ui_wake = worker.latest.lock().unwrap().model_wake.clone();
+        worker.ui_wake = ui_wake.clone();
+        let env = octarium_ui_runtime::feature::RuntimeEnv {
+            request: worker.request.clone(),
+            stop: worker.stop.clone(),
+            worker_notify: worker_notify.clone(),
+            ui_wake,
+            client_directory: std::path::PathBuf::new(),
+        };
+        let mut handles = octarium_ui_runtime::feature::FeatureHandles::default();
+        octarium_ui_sessions::runtime::install::<RemoteWorkspace>(
+            &env,
+            &mut handles,
+            &mut worker.features,
+            crate::async_runtime::runtime().clone(),
+            None,
+        );
+        let sessions = handles
+            .get::<SessionsHandle>()
+            .expect("sessions feature installed")
+            .clone();
         let connection = Connection {
             prewarm_window_ready: Arc::default(),
-            worker_notify: Arc::default(),
-            terminal: worker.terminal.clone(),
+            worker_notify,
             actions: worker.actions.clone(),
             latest: worker.latest.clone(),
             request: worker.request.clone(),
             stop: worker.stop.clone(),
-            local_preferences: worker.local_preferences.clone(),
             presentation: worker.presentation.clone(),
-            sessions: Rc::new(sessions),
             locale: worker.locale.clone(),
             panes,
-            reading_demand: worker.reading_demand.clone(),
-            git_demand: worker.git.demand(),
-            git_submit: octarium_ui_git::view::git::unavailable_submit(),
+            features: Arc::new(handles),
             registry_refreshes: Default::default(),
-            file_create_ingress: worker.file_creates.ingress(),
-            file_create_probe: worker.file_creates.clone(),
-            files_refresh_attempts: Default::default(),
             projects: mpsc::sync_channel(1).0,
-            editors: worker.editors.clone(),
             workspace_lanes: worker.workspace_lanes.clone(),
         };
         Self {
             worker,
             connection: Some(connection),
+            sessions,
             _directory: None,
         }
     }
@@ -234,11 +261,50 @@ impl Harness {
             directory.path().to_path_buf(),
         )
         .unwrap();
-        self.worker.observation = Some(match Observation::subscribe(remote) {
+        let observation = match Observation::subscribe(remote) {
             Ok(observation) => observation,
             Err(error) => panic!("session observation subscription failed: {}", error.detail),
-        });
-        self.worker.model = session_model().0;
+        };
+        let fixture = session_model();
+        let owner: Arc<dyn std::any::Any + Send + Sync> = observation.workspace.clone();
+        let attachment = octarium_ui_runtime::scope::ScopeAttachment {
+            request: fixture.snapshot.request,
+            incarnation: 1,
+            service: &observation.service,
+            daemon_service: &observation.daemon_service,
+            workspace: observation.workspace.key(),
+            root: observation.workspace.workspace_root(),
+            requests: observation.workspace.requests(),
+            owner: &owner,
+            store: None,
+            reconnecting: false,
+            restore_hints: &[],
+            map_request_error: crate::ipc::backend::map_request_error,
+        };
+        let mut ctx = octarium_ui_runtime::feature::PollContext {
+            now: Instant::now(),
+            stopping: false,
+            active_request: fixture.snapshot.request,
+            current_request: &self.worker.request,
+            scope_healthy: true,
+            tasks: &mut self.worker.tasks,
+            ui_wake: &self.worker.ui_wake,
+        };
+        self.worker
+            .features
+            .notify_scope_attached(&attachment, &mut ctx)
+            .unwrap();
+        self.sessions.seed_sessions_for_test(
+            octarium_ui_runtime::scope::ScopeStamp {
+                request: fixture.snapshot.request,
+                service: fixture.snapshot.service.clone(),
+                workspace: fixture.snapshot.selected.clone(),
+            },
+            fixture.sessions,
+        );
+        self.worker.observation = Some(observation);
+        self.worker.model = fixture.snapshot;
+        self.worker.poll_features();
         self._directory = Some(directory);
     }
     pub(crate) fn detach(&mut self) -> Connection {
@@ -247,6 +313,7 @@ impl Harness {
     pub(crate) fn pump(&mut self) {
         self.worker.pane_commands();
         self.worker.poll_workspace_rename();
+        self.worker.poll_features();
     }
 }
 
@@ -514,7 +581,7 @@ fn scripted_rename(
 
 fn pending() -> (Worker, Ticket, Capture, Delivery) {
     let (model, capture) = model();
-    let mut worker = session::closing::tests::worker();
+    let mut worker = crate::runtime::tests::session_closing::worker();
     worker.model = model;
     let (ticket, delivery) = scripted_rename(
         &mut worker,
@@ -739,15 +806,22 @@ fn validation_distinguishes_project_collision_from_invalid_text() {
     assert!(validate_name(&model.workspaces, &capture.workspace, "duplicate").is_ok());
 }
 
-pub(crate) fn session_model() -> (Snapshot, SessionCapture) {
-    let (mut model, capture) = model();
-    model.service = Some(capture.service.clone());
-    model.selected = Some(capture.workspace.clone());
+pub(crate) struct SessionModelFixture {
+    pub(crate) snapshot: Snapshot,
+    pub(crate) sessions: Vec<SessionRow>,
+    pub(crate) session_tabs: HashMap<SessionKey, SessionTabSnapshot>,
+    pub(crate) capture: SessionCapture,
+}
+
+pub(crate) fn session_model() -> SessionModelFixture {
+    let (mut snapshot, capture) = model();
+    snapshot.service = Some(capture.service.clone());
+    snapshot.selected = Some(capture.workspace.clone());
     let key = SessionKey {
         workspace: capture.workspace.clone(),
         session: octarium_domain::SessionId::new("session-a"),
     };
-    model.sessions = vec![SessionRow::from_record(
+    let sessions = vec![SessionRow::from_record(
         octarium_ui_sessions::row::RowRecord {
             reading_namespace: 0,
             key: key.clone(),
@@ -770,7 +844,8 @@ pub(crate) fn session_model() -> (Snapshot, SessionCapture) {
             history_error: None,
         },
     )];
-    model.session_tabs.insert(
+    let mut session_tabs = HashMap::new();
+    session_tabs.insert(
         key.clone(),
         SessionTabSnapshot {
             settings_agent: Some("pi".into()),
@@ -783,58 +858,93 @@ pub(crate) fn session_model() -> (Snapshot, SessionCapture) {
         session: key,
         opening_incarnation: 1,
     };
-    (model, capture)
+    SessionModelFixture {
+        snapshot,
+        sessions,
+        session_tabs,
+        capture,
+    }
 }
 
 #[test]
 fn session_capture_requires_original_observation_but_not_an_agent() {
-    let (mut model, capture) = session_model();
-    assert!(session_current(&capture, &model));
-    model
+    let mut fixture = session_model();
+    let scope = fixture
+        .snapshot
+        .service
+        .as_ref()
+        .zip(fixture.snapshot.selected.as_ref())
+        .filter(|_| fixture.snapshot.connected);
+    let capture = fixture.capture.clone();
+    assert!(capture.current(fixture.snapshot.request, scope, &fixture.sessions));
+    fixture
         .session_tabs
         .get_mut(&capture.session)
         .unwrap()
         .settings_agent = Some("codex-acp".into());
-    assert!(session_current(&capture, &model));
-    model.session_tabs.remove(&capture.session);
-    assert!(session_current(&capture, &model));
+    assert!(capture.current(fixture.snapshot.request, scope, &fixture.sessions));
+    fixture.session_tabs.remove(&capture.session);
+    assert!(capture.current(fixture.snapshot.request, scope, &fixture.sessions));
 
     let mut stale_request = capture.clone();
     stale_request.request += 1;
-    assert!(!session_current(&stale_request, &model));
+    assert!(!stale_request.current(fixture.snapshot.request, scope, &fixture.sessions));
     let mut stale_service = capture.clone();
     stale_service.service.epoch += 1;
-    assert!(!session_current(&stale_service, &model));
+    assert!(!stale_service.current(fixture.snapshot.request, scope, &fixture.sessions));
     let mut stale_incarnation = capture.clone();
     stale_incarnation.opening_incarnation += 1;
-    assert!(!session_current(&stale_incarnation, &model));
+    assert!(!stale_incarnation.current(fixture.snapshot.request, scope, &fixture.sessions));
     let wrong_backend = {
         let mut capture = capture.clone();
         capture.session.workspace.backend = octarium_api::BackendId::parse("other").unwrap();
         capture
     };
-    assert!(!session_current(&wrong_backend, &model));
-    model.selected = Some(WorkspaceKey {
+    assert!(!wrong_backend.current(fixture.snapshot.request, scope, &fixture.sessions));
+    fixture.snapshot.selected = Some(WorkspaceKey {
         backend: capture.service.backend.clone(),
         workspace: WorkspaceId::parse("other").unwrap(),
     });
-    assert!(!session_current(&capture, &model));
-    model.selected = Some(capture.session.workspace.clone());
-    model.connected = false;
-    assert!(!session_current(&capture, &model));
-    model.connected = true;
-    let duplicate = model.sessions[0].clone();
-    model.sessions.push(duplicate);
-    assert!(!session_current(&capture, &model));
+    let other_scope = fixture
+        .snapshot
+        .service
+        .as_ref()
+        .zip(fixture.snapshot.selected.as_ref())
+        .filter(|_| fixture.snapshot.connected);
+    assert!(!capture.current(fixture.snapshot.request, other_scope, &fixture.sessions));
+    fixture.snapshot.selected = Some(capture.session.workspace.clone());
+    fixture.snapshot.connected = false;
+    assert!(!capture.current(fixture.snapshot.request, None, &fixture.sessions));
+    fixture.snapshot.connected = true;
+    let live_scope = fixture
+        .snapshot
+        .service
+        .as_ref()
+        .zip(fixture.snapshot.selected.as_ref());
+    let duplicate = fixture.sessions[0].clone();
+    fixture.sessions.push(duplicate);
+    assert!(!capture.current(fixture.snapshot.request, live_scope, &fixture.sessions));
 }
 
 #[test]
 fn stale_session_rename_and_missing_acquired_workspace_are_refused() {
-    let (model, capture) = session_model();
-    let mut worker = session::closing::tests::worker();
-    worker.model = model;
-    let ticket = SessionTicket::default();
-    SessionQueued(Some((capture.clone(), "New name".into(), ticket.clone()))).dispatch(&mut worker);
+    let p = peer(|_| None);
+    let mut harness = Harness::new(p.control.clone());
+    let fixture = session_model();
+    harness.sessions.seed_sessions_for_test(
+        octarium_ui_runtime::scope::ScopeStamp {
+            request: fixture.snapshot.request,
+            service: fixture.snapshot.service.clone(),
+            workspace: fixture.snapshot.selected.clone(),
+        },
+        fixture.sessions.clone(),
+    );
+    let capture = fixture.capture.clone();
+    let ticket = harness
+        .sessions
+        .rename_session(capture.clone(), "New name".into())
+        .unwrap();
+    harness.pump();
     assert!(matches!(
         ticket.phase(),
         Phase::Failed(message) if message == "The captured acquired workspace is unavailable"
@@ -857,11 +967,32 @@ fn stale_session_rename_and_missing_acquired_workspace_are_refused() {
             ..capture.clone()
         },
     ] {
-        let (model, _) = session_model();
-        let mut worker = session::closing::tests::worker();
-        worker.model = model;
-        let ticket = SessionTicket::default();
-        SessionQueued(Some((changed, "New name".into(), ticket.clone()))).dispatch(&mut worker);
+        let mut harness = Harness::new(p.control.clone());
+        let fixture = session_model();
+        harness.sessions.seed_sessions_for_test(
+            octarium_ui_runtime::scope::ScopeStamp {
+                request: fixture.snapshot.request,
+                service: fixture.snapshot.service.clone(),
+                workspace: fixture.snapshot.selected.clone(),
+            },
+            fixture.sessions.clone(),
+        );
+        if changed.request != fixture.snapshot.request {
+            assert_eq!(
+                harness
+                    .sessions
+                    .rename_session(changed, "New name".into())
+                    .err()
+                    .as_deref(),
+                Some("The captured session observation changed")
+            );
+            continue;
+        }
+        let ticket = harness
+            .sessions
+            .rename_session(changed, "New name".into())
+            .unwrap();
+        harness.pump();
         assert!(matches!(
             ticket.phase(),
             Phase::Failed(message) if message == "The captured session observation changed"
@@ -909,13 +1040,16 @@ fn session_rename_uses_the_acquired_original_and_completes_on_applied_receipt() 
         })
     });
     let mut harness = Harness::new(peer.control.clone());
-    let (model, capture) = session_model();
-    harness.worker.model = model;
+    let fixture = session_model();
+    let capture = fixture.capture.clone();
+    harness.worker.model = fixture.snapshot;
     harness.install_session_observation();
     let ticket = harness
         .connection
         .as_ref()
         .unwrap()
+        .feature::<SessionsHandle>()
+        .expect("sessions feature installed")
         .rename_session(capture.clone(), "Renamed".into())
         .unwrap();
     harness.pump();

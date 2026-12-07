@@ -10,6 +10,7 @@ pub(super) fn register_git_tile_opener(
     state: &crate::nsh::window::ViewState,
 ) -> octarium_ui_git::view::git::tiled::Open {
     use crate::nsh::window::pane::item::PaneItem;
+    use octarium_ui_git::view::git::tab::GitPaneItem;
 
     let place = state.clone();
     let connected = state.connection.is_some();

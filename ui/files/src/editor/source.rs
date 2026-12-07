@@ -30,8 +30,8 @@ pub trait SourceFiles: Send + Sync {
 use std::sync::Arc;
 
 use octarium_api::{WorkspaceKey, files::SaveTarget};
-use octarium_client_ipc::request::Requests;
 use octarium_domain::files::FileSaveTarget;
+use octarium_ui_ipc::request::Requests;
 
 use crate::file_access::{AccessError, FileAccess, LoadedText};
 
@@ -147,7 +147,7 @@ impl SourceFiles for CapturedSource {
     }
 
     fn load_image(&self, file: &WorkspaceFileId) -> Result<FileImage, FileOperationError> {
-        octarium_client_ipc::async_runtime::block_on(self.load_image_async(file))
+        octarium_ui_ipc::async_runtime::block_on(self.load_image_async(file))
     }
 
     fn save(&self, request: FileSaveRequest) -> Result<FileFingerprint, FileOperationError> {

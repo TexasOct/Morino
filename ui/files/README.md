@@ -30,7 +30,7 @@ Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 
 ## Boundaries
 
-- The client supplies acquired lanes for creation, `SourceFiles` for editor access, and draft persistence. Files types feature requests and uses shared `client-ipc` to send them on the supplied lane.
+- The client supplies acquired lanes for creation, `SourceFiles` for editor access, and draft persistence. Files types feature requests and uses shared `octarium-ui-ipc` (`ui/ipc`) to send them on the supplied lane.
 - Transport and draft IO run off the UI thread; the actor owns the buffers.
 - Saves carry the loaded generation and a fingerprint expectation; an external change
   fails the save instead of overwriting.

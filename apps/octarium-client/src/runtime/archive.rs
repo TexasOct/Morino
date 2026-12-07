@@ -1,30 +1,15 @@
 //! Background archive management for the authenticated daemon registry.
 use octarium_api::snapshots::RegistryVersion;
-use octarium_client_workspace::registry::archive::{self as registry_archive, ProjectRemoval};
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
+pub(crate) use octarium_ui_runtime::snapshot::{ArchiveView, HostChange, RemoveProject};
+use octarium_ui_workspace::registry::archive::{self as registry_archive, ProjectRemoval};
 
 use super::*;
-
-#[derive(Clone, Default, PartialEq)]
-pub(crate) struct ArchiveView {
-    pub(crate) scope: Option<(u64, ServiceId)>,
-    pub(crate) version: Option<RegistryVersion>,
-    pub(crate) rows: Vec<WorkspaceDefinition>,
-    pub(crate) error: Option<String>,
-    pub(crate) deselected: Option<WorkspaceKey>,
-}
 
 pub(super) struct Action {
     request: u64,
     service: ServiceId,
     change: Option<(WorkspaceKey, RegistryVersion, bool)>,
-}
-
-pub(crate) struct RemoveProject {
-    pub request: u64,
-    pub service: ServiceId,
-    pub project: ProjectId,
-    pub version: RegistryVersion,
 }
 
 pub(crate) type HostReply = std::sync::mpsc::Receiver<Result<(), String>>;
@@ -34,13 +19,6 @@ pub(super) struct LocalTlsAction {
     service: ServiceId,
     enabled: Option<bool>,
     reply: std::sync::mpsc::SyncSender<Result<bool, String>>,
-}
-
-pub(crate) enum HostChange {
-    Name(String),
-    ProjectArchived { project: ProjectId, archived: bool },
-    ProjectName { project: ProjectId, name: String },
-    RegisterProject(std::path::PathBuf),
 }
 
 pub(super) struct HostAction {
@@ -101,7 +79,7 @@ impl Connection {
         Ok(receiver)
     }
 
-    pub(crate) fn install_presentation_store(&self, store: octarium_client_store::ClientStore) {
+    pub(crate) fn install_presentation_store(&self, store: octarium_ui_store::ClientStore) {
         let _ = self.presentation.set(store);
     }
 
@@ -160,22 +138,14 @@ impl Worker {
         project: &ProjectId,
         version: RegistryVersion,
     ) -> Result<(), String> {
-        use octarium_client_store::{FlushOutcome, Patch, Selector};
+        use octarium_ui_store::{FlushOutcome, Patch, Selector};
         let control = self.daemons.control_for_service(&self.backend, service)?;
         let registry = control.registry_snapshot_at(service).map_err(detail)?;
         let lane = control.registry_client_at(service).map_err(detail)?;
         let removal = ProjectRemoval::prepare(lane, registry, service, project, version)?;
         let mut guards = Vec::new();
         for key in removal.keys() {
-            let editor = self
-                .editors
-                .lock()
-                .map_err(|_| "Editor registry unavailable")?
-                .get(key)
-                .cloned();
-            if let Some(editor) = editor {
-                guards.push(editor.prepare_archive()?);
-            }
+            guards.extend(self.features.prepare_workspace_archive(key)?);
         }
         if let Some(store) = self.presentation.get()
             && !matches!(
@@ -192,7 +162,17 @@ impl Worker {
         }
         for key in &keys {
             self.workspace_lanes.forget(key);
-            self.retire_close_workspace(key);
+            let scope_healthy = self.scope_healthy();
+            let mut ctx = octarium_ui_runtime::feature::PollContext {
+                now: Instant::now(),
+                stopping: self.stop.load(Ordering::Acquire),
+                active_request: self.model.request,
+                current_request: &self.request,
+                scope_healthy,
+                tasks: &mut self.tasks,
+                ui_wake: &self.ui_wake,
+            };
+            self.features.notify_workspace_archived(key, &mut ctx);
         }
         if let Some(key) = selected {
             self.clear_archived_selection(&key);
@@ -389,16 +369,10 @@ impl Worker {
     ) -> Result<(), String> {
         let control = self.daemons.control_for_service(&self.backend, service)?;
         let lane = control.registry_client_at(service).map_err(detail)?;
-        let archive_guard = if archived {
-            let editor = self
-                .editors
-                .lock()
-                .map_err(|_| "Editor registry unavailable")?
-                .get(key)
-                .cloned();
-            editor.map(|editor| editor.prepare_archive()).transpose()?
+        let archive_guards = if archived {
+            self.features.prepare_workspace_archive(key)?
         } else {
-            None
+            Vec::new()
         };
         registry_archive::change_archive(
             &self.workspace_lanes,
@@ -408,12 +382,22 @@ impl Worker {
             version,
             archived,
         )?;
-        if let Some(guard) = archive_guard {
+        for guard in archive_guards {
             guard.commit();
         }
         if archived {
             self.workspace_lanes.forget(key);
-            self.retire_close_workspace(key);
+            let scope_healthy = self.scope_healthy();
+            let mut ctx = octarium_ui_runtime::feature::PollContext {
+                now: Instant::now(),
+                stopping: self.stop.load(Ordering::Acquire),
+                active_request: self.model.request,
+                current_request: &self.request,
+                scope_healthy,
+                tasks: &mut self.tasks,
+                ui_wake: &self.ui_wake,
+            };
+            self.features.notify_workspace_archived(key, &mut ctx);
         }
         if archived && self.model.selected.as_ref() == Some(key) {
             self.clear_archived_selection(key);
@@ -421,7 +405,7 @@ impl Worker {
         // The daemon has already confirmed the change. Fence outstanding layout captures
         // independently of whether this workspace happened to be selected in a window.
         if let Some(store) = self.presentation.get() {
-            use octarium_client_store::{Patch, Selector};
+            use octarium_ui_store::{Patch, Selector};
             let epoch = store.read(&Selector::layout(key.clone())).value.epoch;
             let patch = if archived {
                 Patch::ClearWorkspaceReferences {
@@ -442,21 +426,27 @@ impl Worker {
         Ok(())
     }
     fn clear_archived_selection(&mut self, key: &WorkspaceKey) {
-        self.withdraw_workspace_bindings();
-        self.session.withdraw();
-        self.withdraw_sessions();
-        self.retire_sessions();
-        self.snapshots.clear();
-        self.terminal.withdraw_current(key);
+        let _ =
+            self.withdraw_workspace_bindings(octarium_ui_runtime::scope::DetachReason::Navigate);
+        if let Some(mut observation) = self.observation.take() {
+            observation.observer.withdraw();
+        }
+        self.has_observed_content = false;
         self.model.archive.deselected = Some(key.clone());
         self.model.selected = None;
         self.model.service = None;
-        self.model.sessions.clear();
-        self.model.session_tabs.clear();
-        self.model.sessions_reset = true;
-        self.model.git = Default::default();
-        self.model.files = Default::default();
         self.model.status = Status::SelectWorkspace;
+        let scope_healthy = self.scope_healthy();
+        let mut ctx = octarium_ui_runtime::feature::PollContext {
+            now: Instant::now(),
+            stopping: self.stop.load(Ordering::Acquire),
+            active_request: self.model.request,
+            current_request: &self.request,
+            scope_healthy,
+            tasks: &mut self.tasks,
+            ui_wake: &self.ui_wake,
+        };
+        self.features.notify_workspace_archived(key, &mut ctx);
     }
 }
 

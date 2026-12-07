@@ -1,4 +1,4 @@
-//! Worker startup, mailbox composition, polling and bounded shutdown.
+//! Worker startup, plugin composition, polling and bounded shutdown.
 
 use octarium_sync::PoisonExt;
 
@@ -9,12 +9,14 @@ impl Connection {
         profile: crate::management::LocalProfile,
         startup_profile: Option<crate::daemon::ProfileId>,
         local_ready: Arc<AtomicBool>,
+        installer: octarium_ui_runtime::feature::FeatureInstaller,
     ) -> std::io::Result<Self> {
         Self::start_with_profile(
             profile,
             crate::preferences::client_directory(),
             startup_profile,
             local_ready,
+            installer,
         )
     }
 
@@ -24,7 +26,22 @@ impl Connection {
         client_directory: std::path::PathBuf,
         local_ready: Arc<AtomicBool>,
     ) -> std::io::Result<Self> {
-        Self::start_with_profile(profile, client_directory, None, local_ready)
+        Self::start_in_with(
+            profile,
+            client_directory,
+            local_ready,
+            Box::new(|_, _, _| Ok(())),
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn start_in_with(
+        profile: crate::management::LocalProfile,
+        client_directory: std::path::PathBuf,
+        local_ready: Arc<AtomicBool>,
+        installer: octarium_ui_runtime::feature::FeatureInstaller,
+    ) -> std::io::Result<Self> {
+        Self::start_with_profile(profile, client_directory, None, local_ready, installer)
     }
 
     pub(super) fn start_with_profile(
@@ -32,9 +49,16 @@ impl Connection {
         client_directory: std::path::PathBuf,
         startup_profile: Option<crate::daemon::ProfileId>,
         local_ready: Arc<AtomicBool>,
+        installer: octarium_ui_runtime::feature::FeatureInstaller,
     ) -> std::io::Result<Self> {
         let backend = BackendOwner::new(profile, client_directory.clone());
-        Self::start_worker(backend, client_directory, startup_profile, local_ready)
+        Self::start_worker(
+            backend,
+            client_directory,
+            startup_profile,
+            local_ready,
+            installer,
+        )
     }
 
     #[cfg(test)]
@@ -48,6 +72,7 @@ impl Connection {
             client_directory,
             None,
             Arc::new(AtomicBool::new(true)),
+            Box::new(|_, _, _| Ok(())),
         )
     }
 
@@ -56,67 +81,44 @@ impl Connection {
         client_directory: std::path::PathBuf,
         startup_profile: Option<crate::daemon::ProfileId>,
         local_ready: Arc<AtomicBool>,
+        installer: octarium_ui_runtime::feature::FeatureInstaller,
     ) -> std::io::Result<Self> {
-        let file_creates = octarium_ui_files::create::coordinator::Coordinator::default();
-        let file_create_ingress = file_creates.ingress();
-        #[cfg(test)]
-        let file_create_probe = file_creates.clone();
-        let local_preferences = Arc::new(Mutex::new(None));
-        let worker_preferences = local_preferences.clone();
         let presentation = Arc::new(std::sync::OnceLock::new());
         let worker_presentation = presentation.clone();
         let prewarm_window_ready = Arc::new(AtomicBool::new(false));
         let worker_prewarm_window_ready = prewarm_window_ready.clone();
-        let terminal = TerminalRegistration::default();
-        let worker_terminal = terminal.clone();
         let actions = Arc::new(Mutex::new(None));
         let pending = actions.clone();
         let latest = Arc::new(Mutex::new(Latest::default()));
+        let ui_wake = latest.lock_or_recover().model_wake.clone();
         let request = Arc::new(AtomicU64::new(1));
         let stop = Arc::new(AtomicBool::new(false));
         let mailbox = latest.clone();
         let current = request.clone();
         let stopping = stop.clone();
-        let (sessions, inbox) = mailbox::channel_init();
-        let inbox = match crate::logging::logger() {
-            Some(logger) => inbox.with_logger(logger),
-            None => inbox,
-        };
         let locale = Arc::new(Mutex::new(SupportedLocale::default()));
         let worker_locale = locale.clone();
-        let editors = Arc::new(Mutex::new(HashMap::new()));
-        let worker_editors = editors.clone();
         let workspace_lanes = Arc::new(WorkspaceOwner::default());
         let worker_workspace_lanes = workspace_lanes.clone();
         let (panes, pane_intents) = mpsc::sync_channel(16);
-        let reading_demand = session::details::DemandSlot::default();
-        let worker_reading_demand = reading_demand.clone();
         let (projects, project_roots) = mpsc::sync_channel(2);
-        let git = {
-            let _guard = crate::async_runtime::runtime().enter();
-            GitRuntime::start()?
-        };
-        let git_demand = git.demand();
-        // Capture storage policy once; reconnecting never recaptures it. The
-        // injected factory opens each scoped store lazily on the worker.
-        let draft_root = client_directory.join("session-drafts-v1");
-        let draft_runtime = crate::async_runtime::runtime().clone();
-        let draft_factory = DraftFactory::new(move |key| {
-            octarium_ui_sessions::controller::SessionDraftStore::new(
-                draft_root.clone(),
-                octarium_store::persistence::DraftScope::new(
-                    key.workspace.backend.clone(),
-                    key.workspace.workspace.clone(),
-                ),
-            )
-            .start_on(&draft_runtime)
-        });
         let worker_notify = Arc::new(tokio::sync::Notify::new());
         let worker_task_notify = worker_notify.clone();
-        let history_wake_notify = worker_notify.clone();
-        let inbox = inbox.with_wake(Arc::new(move || history_wake_notify.notify_one()));
+        let env = octarium_ui_runtime::feature::RuntimeEnv {
+            request: request.clone(),
+            stop: stop.clone(),
+            worker_notify: worker_notify.clone(),
+            ui_wake: ui_wake.clone(),
+            client_directory,
+        };
+        let mut feature_handles = octarium_ui_runtime::feature::FeatureHandles::default();
+        let mut features = octarium_ui_runtime::feature::FeatureRegistry::default();
+        {
+            let _guard = crate::async_runtime::runtime().enter();
+            installer(&env, &mut feature_handles, &mut features)?;
+        }
+        let feature_handles = Arc::new(feature_handles);
         crate::async_runtime::spawn(async move {
-            let inbox = inbox.into_inbox();
             // Even explicit reconnect/project intents wait for the App to
             // apply all local settings. Teardown never opens a connection.
             while !local_ready.load(Ordering::Acquire) {
@@ -129,99 +131,50 @@ impl Connection {
                 return;
             }
             Worker {
-                terminal: worker_terminal,
-                editors: worker_editors,
-                viewport_cache: {
-                    viewport_cache::remove_legacy_excerpt_cache(&client_directory);
-                    viewport_cache::Cache::memory()
-                },
-                bookmarks: viewport_cache::Cache::open_bookmarks(client_directory.clone()),
-                viewport_handoffs: Default::default(),
                 backend,
                 daemons: daemons::DaemonPool::with_startup_profile(startup_profile),
                 actions: pending,
                 latest: mailbox,
+                ui_wake,
                 request: current,
                 stop: stopping,
                 observation: None,
+                observation_incarnation: 0,
+                has_observed_content: false,
                 model: Snapshot::connecting(1),
                 reconnect: ReconnectState::default(),
                 retained_service: None,
                 retain_content: false,
-                inbox,
-                warm_readings: Default::default(),
                 pane_intents,
-                reading_demand: worker_reading_demand,
-                file_creates,
                 project_roots,
-                creations: Default::default(),
                 renames: Default::default(),
-                session_renames: Default::default(),
-                session_closes: Default::default(),
                 workspace_lanes: worker_workspace_lanes,
-                session: SessionHandle::default(),
-                draft_factory: Some(draft_factory),
-                snapshots: HashMap::new(),
-                retired_sessions: Vec::new(),
                 locale: worker_locale,
                 locale_applied: SupportedLocale::default(),
-                local_preferences: worker_preferences,
                 presentation: worker_presentation,
-                files: Default::default(),
-                git,
-                projected_rows: 0,
                 tasks: tasks::TaskRunner::new(worker_task_notify),
+                features,
                 task_outcomes: Arc::default(),
                 prewarm: Default::default(),
                 prewarm_window_ready: worker_prewarm_window_ready,
-                pending_editor: None,
-                pending_preferences: None,
             }
             .run()
             .await;
         });
-        let git_submit = octarium_ui_git::runtime::register_intents(
-            {
-                let stop = stop.clone();
-                let request = request.clone();
-                move || (!stop.load(Ordering::Acquire)).then(|| request.load(Ordering::Acquire))
-            },
-            {
-                let panes = panes.clone();
-                move |intent| {
-                    panes
-                        .try_send(PaneIntent::new(intent, |intent, worker| {
-                            worker.submit_git_intent(intent)
-                        }))
-                        .is_ok()
-                }
-            },
-        );
         Ok(Self {
             prewarm_window_ready,
             worker_notify,
-            local_preferences,
             presentation,
-            terminal,
-            editors,
             workspace_lanes,
             actions,
             latest,
             request,
             stop,
-            sessions: Rc::new(sessions),
             locale,
             panes,
-            reading_demand,
-            git_demand,
-            git_submit,
+            features: feature_handles,
             #[cfg(test)]
             registry_refreshes: Default::default(),
-            file_create_ingress,
-            #[cfg(test)]
-            file_create_probe,
-            #[cfg(test)]
-            files_refresh_attempts: Default::default(),
             projects,
         })
     }
@@ -231,10 +184,20 @@ impl Connection {
         socket: std::path::PathBuf,
         client_directory: std::path::PathBuf,
     ) -> std::io::Result<Self> {
-        Self::start_in(
+        Self::start_isolated_with(socket, client_directory, Box::new(|_, _, _| Ok(())))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_isolated_with(
+        socket: std::path::PathBuf,
+        client_directory: std::path::PathBuf,
+        installer: octarium_ui_runtime::feature::FeatureInstaller,
+    ) -> std::io::Result<Self> {
+        Self::start_in_with(
             crate::management::LocalProfile::attach(socket),
             client_directory,
             Arc::new(AtomicBool::new(true)),
+            installer,
         )
     }
 
@@ -247,8 +210,7 @@ impl Connection {
     }
 
     pub(crate) fn stop(&self) {
-        self.file_create_ingress.stop(&self.stop);
-        self.sessions.close();
+        self.features.stop_gates(&self.stop);
     }
 }
 
@@ -263,66 +225,81 @@ impl Worker {
         if !self.stop.load(Ordering::Acquire)
             && self.request.load(Ordering::Acquire) == self.model.request
         {
-            let dirty = std::mem::take(&mut self.model.sessions_dirty);
-            let reset = std::mem::take(&mut self.model.sessions_reset);
             let model = self.model.clone();
             let model_wake = {
                 let mut latest = self.latest.lock_or_recover();
-                latest.publish(model, dirty, reset);
+                latest.publish(model);
                 latest.model_wake.clone()
             };
             model_wake.notify_one();
         }
     }
 
-    /// Revoke authority that belonged to the failed physical link while
-    /// retaining the last authoritative readings. Content is removed only by
-    /// [`Self::release`] (an explicit release) or an authoritative snapshot.
-    pub(super) fn withdraw_workspace_bindings(&mut self) {
-        self.file_creates.withdraw();
-        // Park the exact owner; navigation is not resource close or disposal.
-        self.terminal.park_current();
-        self.withdraw_git();
-        if let Some(workspace) = &self.model.selected
-            && let Some(editor) = self
-                .editors
-                .lock()
-                .ok()
-                .and_then(|editors| editors.get(workspace).cloned())
-        {
-            editor.detach();
-        }
-        self.files.withdraw(
-            self.observation.as_ref().map(files::tree_cache_key),
-            &mut self.model.files,
-        );
+    pub(super) fn scope_healthy(&self) -> bool {
+        self.model.connected
+            && self
+                .observation
+                .as_ref()
+                .is_some_and(|observation| observation.observer.is_healthy())
     }
 
-    fn withdraw_link_authority(&mut self) {
-        let _ = self.terminal.clear_current();
-        self.warm_readings.clear();
+    #[cfg(test)]
+    pub(super) fn poll_features(&mut self) -> bool {
+        let scope_healthy = self.scope_healthy();
+        let mut ctx = octarium_ui_runtime::feature::PollContext {
+            now: Instant::now(),
+            stopping: self.stop.load(Ordering::Acquire),
+            active_request: self.model.request,
+            current_request: &self.request,
+            scope_healthy,
+            tasks: &mut self.tasks,
+            ui_wake: &self.ui_wake,
+        };
+        self.features.poll_all(&mut ctx)
+    }
+
+    /// Revoke authority that belonged to the failed physical link while
+    /// retaining the last authoritative readings.
+    pub(super) fn withdraw_workspace_bindings(
+        &mut self,
+        reason: octarium_ui_runtime::scope::DetachReason,
+    ) -> Result<(), String> {
+        let scope_healthy = self.scope_healthy();
+        let mut ctx = octarium_ui_runtime::feature::PollContext {
+            now: Instant::now(),
+            stopping: self.stop.load(Ordering::Acquire),
+            active_request: self.model.request,
+            current_request: &self.request,
+            scope_healthy,
+            tasks: &mut self.tasks,
+            ui_wake: &self.ui_wake,
+        };
+        self.features.notify_scope_detached(reason, &mut ctx)
+    }
+
+    fn withdraw_link_authority(&mut self, reason: octarium_ui_runtime::scope::DetachReason) {
+        let _ = self.withdraw_workspace_bindings(reason);
         self.retain_content = false;
-        self.withdraw_workspace_bindings();
         self.workspace_lanes.prune();
-        self.session.withdraw();
-        self.withdraw_sessions();
+        if let Some(mut observation) = self.observation.take() {
+            observation.observer.withdraw();
+        }
     }
 
     fn fail(&mut self, error: String) {
-        self.withdraw_link_authority();
+        self.withdraw_link_authority(octarium_ui_runtime::scope::DetachReason::LinkLost);
         self.model.error = Some(error);
         self.model.service = None;
         self.model.registry_service = None;
         self.model.registry_request = None;
         // A connection or observation failure is not an authoritative removal.
-        // Keep the retained rows, transcripts and saved history readable.
         self.model.status = Status::ObservationUnavailable;
         self.publish();
-        self.retire_sessions();
     }
 
     fn release(&mut self, error: String) {
-        self.withdraw_link_authority();
+        self.withdraw_link_authority(octarium_ui_runtime::scope::DetachReason::Released);
+        self.has_observed_content = false;
         self.retained_service = None;
         self.reconnect.clear();
         self.model.reconnect = self.reconnect.snapshot();
@@ -332,16 +309,8 @@ impl Worker {
         self.model.service = None;
         self.model.registry_service = None;
         self.model.registry_request = None;
-        self.model.history.clear();
-        for row in &mut self.model.sessions {
-            row.withdraw();
-            row.transcript = Default::default();
-            row.reading_namespace = 0;
-        }
-        self.model.sessions_reset = true;
         self.model.status = Status::ObservationUnavailable;
         self.publish();
-        self.retire_sessions();
     }
 
     /// The physical link is gone. Keep the selected workspace, registry,
@@ -351,7 +320,7 @@ impl Worker {
         if self.retained_service.is_none() {
             self.retained_service = self.model.service.clone();
         }
-        self.withdraw_link_authority();
+        self.withdraw_link_authority(octarium_ui_runtime::scope::DetachReason::LinkLost);
         if self.selected_is_secondary() {
             if let Some(key) = &self.model.selected {
                 self.daemons
@@ -365,7 +334,6 @@ impl Worker {
         self.model.connected = false;
         self.model.status = Status::ObservationUnavailable;
         self.publish();
-        self.retire_sessions();
     }
 
     pub(super) fn detach_startup_profile(&mut self) {
@@ -396,12 +364,8 @@ impl Worker {
 
     pub(super) fn disconnect_selected_daemon(&mut self) {
         self.tasks
-            .cancel_where(|group| matches!(group, tasks::TaskGroup::Select(_)));
-        self.task_outcomes
-            .lock_or_recover()
-            .retain(|outcome| matches!(outcome, TaskOutcome::WorkspaceGitReady { .. }));
-        self.pending_editor = None;
-        self.pending_preferences = None;
+            .cancel_groups(|group| matches!(group, tasks::TaskGroup::Select(_)));
+        self.task_outcomes.lock_or_recover().clear();
         self.model.connected = false;
         self.model.registry_request = None;
         self.model.registry_service = None;
@@ -414,12 +378,11 @@ impl Worker {
         if self.retained_service.is_none() {
             self.retained_service = self.model.service.clone();
         }
-        self.withdraw_link_authority();
+        self.withdraw_link_authority(octarium_ui_runtime::scope::DetachReason::LinkLost);
         self.model.error = Some(error);
         self.model.service = None;
         self.model.status = Status::ObservationUnavailable;
         self.publish();
-        self.retire_sessions();
     }
 
     fn selected_is_secondary(&self) -> bool {
@@ -466,11 +429,7 @@ impl Worker {
         let started = Instant::now();
         let request = self.model.request;
         match self.connect(request) {
-            Ok(()) => {
-                // The budget resets only after the workspace observation is
-                // reacquired; a control-only success can still be followed by
-                // a failed observation.
-            }
+            Ok(()) => {}
             Err(error) => {
                 let cause = error.cause;
                 let detail = error.detail;
@@ -503,8 +462,6 @@ impl Worker {
                         self.observation_lost(detail);
                     }
                 } else {
-                    // Configuration, identity and custody refusals must not
-                    // destroy retained readings; stop the automatic budget.
                     self.reconnect.exhausted = true;
                     self.model.reconnect = self.reconnect.snapshot();
                     self.daemons.set_primary_error(Some(detail.clone()));
@@ -570,50 +527,40 @@ impl Worker {
         tokio::task::block_in_place(|| self.daemons.sync_catalog(&self.backend));
         self.publish();
         let mut stopping_at = None;
+        let mut shutdown_notified = false;
         loop {
-            // The retained business adapters still have synchronous calls. Scope
-            // their work to one turn; the worker itself never parks a thread.
             let wait_interval = tokio::task::block_in_place(|| {
                 let stopping = self.stop.load(Ordering::Acquire);
-                let files_error = self.model.files.error.clone();
-                let mut changed = self.apply_edits();
-                changed |= self.poll_retired_sessions();
+                let mut changed = false;
                 if stopping {
+                    if !shutdown_notified {
+                        shutdown_notified = true;
+                        let scope_healthy = self.scope_healthy();
+                        let mut ctx = octarium_ui_runtime::feature::PollContext {
+                            now: Instant::now(),
+                            stopping: true,
+                            active_request: self.model.request,
+                            current_request: &self.request,
+                            scope_healthy,
+                            tasks: &mut self.tasks,
+                            ui_wake: &self.ui_wake,
+                        };
+                        self.features.notify_shutdown(&mut ctx);
+                    }
                     self.daemons.cancel_dials();
                     self.refuse_queued_panes();
-                    self.withdraw_workspace_bindings();
-                    self.session.withdraw();
-                    self.withdraw_sessions();
-                    if let Some(observation) = &mut self.observation {
-                        changed |= observation.sessions.poll().needs_frame;
-                    }
-                    let deadline =
-                        *stopping_at.get_or_insert_with(|| Instant::now() + Duration::from_secs(5));
-                    if (self.inbox.settled()
-                        && self.session_closes.is_empty()
-                        && self.session.is_settled()
-                        && self
-                            .retired_sessions
-                            .iter()
-                            .all(|owner| owner.permission_receipts_settled())
-                        && self.observation.as_ref().is_none_or(|observation| {
-                            observation.sessions.permission_receipts_settled()
-                        }))
-                        || Instant::now() >= deadline
-                    {
-                        return None;
+                    let _ = self.withdraw_workspace_bindings(
+                        octarium_ui_runtime::scope::DetachReason::Shutdown,
+                    );
+                    if let Some(mut observation) = self.observation.take() {
+                        observation.observer.withdraw();
                     }
                 } else {
                     let action = self.actions.lock_or_recover().take();
                     if let Some(action) = action {
-                        // Draft owners and original observers outlive connection
-                        // replacement. A disk error must not prevent reconnecting.
                         let started = Instant::now();
                         let (stage, result) = match action {
                             Action::Connect(request) => {
-                                // An explicit reconnect cancels the pending
-                                // automatic budget and starts a fresh one only
-                                // if this attempt fails.
                                 self.reconnect.clear();
                                 self.model.reconnect = self.reconnect.snapshot();
                                 ("connect", self.connect(request))
@@ -637,93 +584,78 @@ impl Worker {
                         }
                     }
                     changed |= self.drain_task_outcomes();
-                    for snapshot in self.snapshots.values() {
-                        if self
-                            .session
-                            .fence_context(snapshot, self.model.service.as_ref())
-                        {
-                            changed = true;
-                            self.inbox.mark_dirty(snapshot.key.clone());
-                        }
-                    }
-                    changed |= self.inbox.reconcile_command_discovery(
-                        &mut self.session,
-                        self.model.request,
-                        self.model.service.as_ref(),
-                        &self.snapshots,
-                    );
-                    changed |= self.poll_details();
                     self.poll_workspace_prewarm();
-                    self.poll_git_overview();
-                    self.maybe_probe_workspace_git();
                     changed |= self.add_projects();
-                    changed |= self.create_sessions();
-                    changed |= self.commands();
+                    changed |= self.pane_commands();
                 }
                 changed |= self.maybe_reconnect();
-                changed |= self.poll_creation();
-                changed |= self.poll_first_prompts();
-                self.poll_closes();
                 changed |= self.poll_workspace_rename();
-                let files_changed = self.project_files() || self.model.files.error != files_error;
-                changed |= files_changed;
-                changed |= self.tick_git();
-                changed |= self.git.publish(&mut self.model.git);
-                changed |= self.apply_edits();
-                for snapshot in self.snapshots.values() {
-                    if self.session.reconcile(
-                        snapshot,
-                        self.model.service.as_ref(),
-                        self.inbox.pinned(&snapshot.key),
-                    ) {
-                        changed = true;
-                        self.inbox.mark_dirty(snapshot.key.clone());
+                self.apply_locale();
+                if !stopping {
+                    let catalog = octarium_ui_runtime::scope::WorkspaceCatalog {
+                        connected: self.model.connected,
+                        workspaces: self
+                            .model
+                            .workspaces
+                            .iter()
+                            .map(|row| octarium_ui_runtime::scope::WorkspaceLocation {
+                                key: row.key.clone(),
+                                project_id: row.project_id.clone(),
+                                root: row.root().to_path_buf(),
+                                local: self.model.daemon_for_backend(&row.key.backend).map_or_else(
+                                    || self.backend.local_socket().is_some(),
+                                    |daemon| {
+                                        matches!(
+                                            daemon.endpoint,
+                                            snapshot::DaemonEndpointSummary::Unix { .. }
+                                        )
+                                    },
+                                ),
+                            })
+                            .collect(),
+                    };
+                    let scope_healthy = self.scope_healthy();
+                    let mut ctx = octarium_ui_runtime::feature::PollContext {
+                        now: Instant::now(),
+                        stopping,
+                        active_request: self.model.request,
+                        current_request: &self.request,
+                        scope_healthy,
+                        tasks: &mut self.tasks,
+                        ui_wake: &self.ui_wake,
+                    };
+                    self.features.notify_catalog_updated(&catalog, &mut ctx);
+                }
+                {
+                    let scope_healthy = self.scope_healthy();
+                    let mut ctx = octarium_ui_runtime::feature::PollContext {
+                        now: Instant::now(),
+                        stopping,
+                        active_request: self.model.request,
+                        current_request: &self.request,
+                        scope_healthy,
+                        tasks: &mut self.tasks,
+                        ui_wake: &self.ui_wake,
+                    };
+                    let _ = self.features.poll_all(&mut ctx);
+                }
+                if stopping {
+                    let deadline =
+                        *stopping_at.get_or_insert_with(|| Instant::now() + Duration::from_secs(5));
+                    if self.features.all_settled() || Instant::now() >= deadline {
+                        return None;
                     }
                 }
-                if self.inbox.poll_inspections(
-                    &mut self.session,
-                    self.model.request,
-                    self.model.service.as_ref(),
-                    &self.snapshots,
-                ) {
-                    changed = true;
-                    self.inbox.mark_all_dirty();
-                }
-                changed |= self.inbox.poll_command_discovery(&mut self.session);
-                changed |= self.inbox.deliver_created(&mut self.session);
-                if self
-                    .session
-                    .poll_queue(&self.snapshots, &|key| self.inbox.pinned(key), stopping)
-                {
-                    changed = true;
-                    self.inbox.mark_all_dirty();
-                }
-                changed |= self.apply_locale();
-                changed |= self
-                    .inbox
-                    .poll_history(self.request.load(Ordering::Acquire));
                 changed |= self.refresh_server_hostname();
                 changed |= self.poll_link_health_and_daemons(self.backend.link_health());
-                if changed {
-                    self.project_sessions();
-                }
-                // Publish paging availability from the same snapshot as the reading.
-                changed |= self.project_history();
-                if changed {
+                if changed && !stopping {
                     self.publish();
                 }
-                let executor = crate::async_runtime::runtime();
-                self.viewport_cache.flush(executor, Instant::now());
-                self.bookmarks.flush(executor, Instant::now());
-                let next_deadline = self
-                    .observation
-                    .as_ref()
-                    .and_then(|observation| observation.details.next_deadline());
-                let next_deadline = match (next_deadline, self.reconnect.next_at) {
+                let next_deadline = match (self.reconnect.next_at, self.daemons.next_deadline()) {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (a, b) => a.or(b),
                 };
-                let next_deadline = match (next_deadline, self.daemons.next_deadline()) {
+                let next_deadline = match (next_deadline, self.features.next_deadline()) {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (a, b) => a.or(b),
                 };
@@ -736,15 +668,13 @@ impl Worker {
             };
             self.tasks.wait_tick(wait_interval).await;
         }
-        // Accepted draft writes outlive their observers. Cleanup never joins on the UI.
-        // Process termination is not a flush barrier; an unsaved notice is not durability.
-        self.session.withdraw();
-        self.withdraw_sessions();
-        self.retire_sessions();
+        let _ =
+            self.withdraw_workspace_bindings(octarium_ui_runtime::scope::DetachReason::Shutdown);
+        if let Some(mut observation) = self.observation.take() {
+            observation.observer.withdraw();
+        }
+        self.features.notify_finished();
         self.daemons.disconnect_all();
         self.backend.disconnect();
-        let executor = crate::async_runtime::runtime();
-        self.viewport_cache.finish(executor);
-        self.bookmarks.finish(executor);
     }
 }

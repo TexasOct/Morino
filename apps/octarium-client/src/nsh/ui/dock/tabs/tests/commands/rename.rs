@@ -1,11 +1,10 @@
 //! Rename is captured from the actual inactive-tab menu, never from selection.
+use octarium_ui_sessions::tab::SessionTabSnapshot;
+
 use super::*;
 use crate::{
     nsh::window::rename::Target,
-    runtime::{
-        rename::tests::{Harness, peer},
-        snapshot::SessionTabSnapshot,
-    },
+    runtime::rename::tests::{Harness, peer},
 };
 
 fn eligible_ui(

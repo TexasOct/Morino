@@ -1,18 +1,14 @@
 //! App runtime composition: connection, workspace acquisition and admission,
-//! observation intake and Snapshot publication. Feature owners keep their own
-//! state, originals and fences: session intents cross through the
-//! `ui-sessions` mailbox pair and Files/Git pane intents go to their
-//! `ui-files` actors. No toolkit objects or synchronous IO cross into the
-//! native UI. Shared state and thread-boundary types stay here; the private
-//! submodules group implementation by lifecycle, workspace, terminal, session,
-//! projection and pane wiring.
+//! core registry/lifecycle coordination, and plugin dispatch. Feature owners
+//! keep their own state, originals and fences inside their crates and attach via
+//! `octarium-ui-runtime::feature::FeatureRuntime`. No toolkit objects or
+//! synchronous IO cross into the native UI.
 
 #[cfg(test)]
 use std::thread;
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    rc::Rc,
+    collections::VecDeque,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -22,31 +18,14 @@ use std::{
 };
 
 use octarium_api::{
-    BackendHandle, BackendId, BackendSnapshot, Command, ErrorCode, ServiceId, SessionKey,
-    WorkspaceKey, snapshots::SessionSnapshot,
+    BackendHandle, BackendId, BackendSnapshot, Command, ServiceId, SessionKey, WorkspaceKey,
 };
 #[cfg(test)]
 use octarium_api::{CommandResult, RequestHandle, RequestPoll};
-use octarium_client_workspace::{Binding, WorkspaceOwner};
 use octarium_domain::settings::locale::SupportedLocale;
-use octarium_ui_files::{
-    browser::{FilesIntent, FilesScope, workspace::Runtime as FilesRuntime},
-    editor::Editor,
-};
-#[cfg(test)]
-use octarium_ui_git::reader::GitPresence;
-use octarium_ui_git::{
-    reader::{GitIntent, GitScope, OverviewDemand},
-    runtime::Runtime as GitRuntime,
-};
-use octarium_ui_sessions::{
-    controller::{
-        DraftFactory, SessionController, SessionHandle,
-        mailbox::{self, Admission, Outcome, Projection, SessionInbox, SessionMailbox},
-    },
-    row::SessionRow,
-};
-use snapshot::{SessionTabSnapshot, Snapshot, Status};
+use octarium_ui_runtime::reconnect::ReconnectState;
+pub(crate) use octarium_ui_runtime::snapshot::{self, Latest, Snapshot, Status};
+use octarium_ui_workspace::{Binding, WorkspaceOwner};
 
 use crate::{ClientControl, RemoteWorkspace};
 
@@ -55,26 +34,19 @@ mod daemons;
 pub(crate) use daemons::ProfileChange;
 
 pub(crate) const DAEMON_DISCONNECTED: &str = "Daemon connection was disconnected";
-mod dispatch;
 mod failure;
-pub(crate) mod files;
-mod git;
 mod lifecycle;
 use failure::Failure;
 mod projection;
 pub(crate) mod rename;
-pub(crate) mod session;
-pub(crate) mod snapshot;
-mod tasks;
-mod terminal;
+use octarium_ui_runtime::tasks::{self, TaskRunner};
 #[cfg(test)]
-mod tests;
-use octarium_ui_sessions::viewport_cache;
+pub(crate) mod tests;
 pub(crate) mod workspace;
 use workspace::backend::BackendOwner;
 pub(crate) use workspace::registry::{DraftSettingsReceipt, DraftSettingsResult};
 
-use dispatch::PaneIntent;
+type PaneIntent = octarium_ui_runtime::mailbox::WorkerIntent<Worker>;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
 
@@ -93,96 +65,41 @@ struct ProvisionedWorkspace {
     project: octarium_domain::workspace::ProjectId,
 }
 
-/// The latest published model plus the dirty session keys accumulated from
-/// every publication the UI has not taken yet. `take` moves both out at once;
-/// `publish` unions so coalesced frames cannot lose a dirty key.
-#[derive(Default)]
-pub(crate) struct Latest {
-    model_wake: Arc<tokio::sync::Notify>,
-    // Keep the hint live until the window takes a snapshot. A racing publish
-    // can make the window’s nonblocking take miss, so it must wake it again.
-    model: Option<Snapshot>,
-    session_invalidations: octarium_ui_sessions::publication::Invalidations,
-}
-
-impl Latest {
-    fn publish(
-        &mut self,
-        model: Snapshot,
-        dirty: impl IntoIterator<Item = SessionKey>,
-        reset: bool,
-    ) {
-        self.session_invalidations.record(
-            octarium_ui_sessions::publication::Scope {
-                request: model.request,
-                service: model.service.clone(),
-                workspace: model.selected.clone(),
-            },
-            dirty,
-            reset,
-        );
-        self.model = Some(model);
-    }
-
-    fn take(&mut self) -> Option<Snapshot> {
-        let mut model = self.model.take()?;
-        (model.sessions_dirty, model.sessions_reset) = self.session_invalidations.drain();
-        Some(model)
-    }
-}
-
 /// Only nonblocking channels/atomics cross the UI boundary. Drop never joins.
 pub(crate) struct Connection {
     prewarm_window_ready: Arc<AtomicBool>,
-    presentation: Arc<std::sync::OnceLock<octarium_client_store::ClientStore>>,
+    presentation: Arc<std::sync::OnceLock<octarium_ui_store::ClientStore>>,
     worker_notify: Arc<tokio::sync::Notify>,
-    terminal: TerminalRegistration,
     actions: Arc<Mutex<Option<Action>>>,
     latest: Arc<Mutex<Latest>>,
     request: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
-    local_preferences: Arc<Mutex<Option<octarium_ui_settings::preferences::LocalStateHandle>>>,
-    /// The session intents' UI half; the worker holds its inbox.
-    sessions: Rc<SessionMailbox>,
-    /// Projection input for retained readings; the worker reprojects on change.
+    /// Projection input for locale; features are notified on change.
     locale: Arc<Mutex<SupportedLocale>>,
     panes: SyncSender<PaneIntent>,
-    reading_demand: session::details::DemandSlot,
-    git_demand: OverviewDemand,
-    pub(crate) git_submit: octarium_ui_git::view::git::Submit,
+    features: Arc<octarium_ui_runtime::feature::FeatureHandles>,
     #[cfg(test)]
     registry_refreshes: workspace::registry::Refreshes,
-    file_create_ingress: octarium_ui_files::create::coordinator::Admissions,
-    #[cfg(test)]
-    file_create_probe: octarium_ui_files::create::coordinator::Coordinator,
-    #[cfg(test)]
-    files_refresh_attempts: Arc<Mutex<Option<Vec<FilesIntent>>>>,
     /// Project roots the user chose to register; never a selection.
     projects: SyncSender<workspace::AddProject>,
-    /// Explicit "new session" presses: the workspace and the App's submission.
-    /// Workspace-owned file buffers survive session and workspace navigation.
-    editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
     /// Active workspace lanes, keyed by backend + workspace so cross-daemon
     /// image and file readers resolve the owning daemon directly.
     workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
 }
 
-type TerminalRegistration = octarium_ui_terminal::binding::Retained<RemoteWorkspace>;
-pub(crate) type TerminalBinding = octarium_ui_terminal::binding::Binding<Arc<RemoteWorkspace>>;
+impl Connection {
+    pub(crate) fn feature<H: std::any::Any + Send + Sync + 'static>(&self) -> Option<&H> {
+        self.features.get::<H>()
+    }
+}
 
 struct Observation {
     backend: BackendHandle,
-    sessions: SessionController,
+    observer: octarium_ui_runtime::observation::WorkspaceObserver,
     service: ServiceId,
     daemon_service: ServiceId,
-    published_cursor: Option<octarium_api::identity::EventCursor>,
-    details: session::details::Details,
-    /// Selected sessions pre-opened from saved layout hints before the UI
-    /// publishes its restored reading demand.
-    pending_hints: HashSet<SessionKey>,
-    /// Restore hints waiting for an accepted initial workspace snapshot.
     initial_hints: Option<Vec<SessionKey>>,
-    git_overview: octarium_ui_git::overview::Observation,
+    incarnation: u64,
     // Last field to drop: acquired transport lifetime stays on the worker.
     workspace: Arc<RemoteWorkspace>,
 }
@@ -195,218 +112,57 @@ pub(in crate::runtime) enum TaskOutcome {
         result: Result<Arc<RemoteWorkspace>, Failure>,
     },
     WorkspaceAcquired {
-        selection: octarium_client_workspace::selection::SelectionRequest,
+        selection: octarium_ui_workspace::selection::SelectionRequest,
         started: Instant,
         result: Result<Binding<RemoteWorkspace>, Failure>,
     },
-    PreferencesReady {
-        request: u64,
-        workspace: WorkspaceKey,
-        result: Result<Option<octarium_store::persistence::ClientStateV4>, String>,
-    },
-    WorkspaceGitReady {
-        sweep: octarium_ui_git::local_summary::CompletedSweep,
-    },
-}
-
-struct PendingEditorAttachment {
-    request: u64,
-    control: ClientControl,
-    scope: FilesScope,
-    workspace: Arc<RemoteWorkspace>,
-}
-
-/// Bounded automatic link recovery. It restores a link and observation only;
-/// it never replays a command whose outcome was not authoritatively settled.
-#[derive(Default)]
-struct ReconnectState {
-    attempts: u32,
-    next_at: Option<Instant>,
-    started: Option<Instant>,
-    exhausted: bool,
-}
-
-impl ReconnectState {
-    fn snapshot(&self) -> snapshot::ReconnectSnapshot {
-        snapshot::ReconnectSnapshot {
-            active: self.next_at.is_some(),
-            attempts: self.attempts,
-            exhausted: self.exhausted,
-        }
-    }
-
-    fn clear(&mut self) {
-        *self = Self::default();
-    }
-
-    fn schedule(&mut self, now: Instant) {
-        const BASE: Duration = Duration::from_millis(500);
-        const MAX: Duration = Duration::from_secs(30);
-        const BUDGET: Duration = Duration::from_secs(300);
-        const ATTEMPTS: u32 = 8;
-        if self.exhausted {
-            return;
-        }
-        let started = *self.started.get_or_insert(now);
-        if self.attempts >= ATTEMPTS || now.saturating_duration_since(started) >= BUDGET {
-            self.exhausted = true;
-            self.next_at = None;
-            return;
-        }
-        let factor = 1_u32 << self.attempts.min(6);
-        let delay = BASE.saturating_mul(factor).min(MAX);
-        self.attempts = self.attempts.saturating_add(1);
-        self.next_at = Some(now + delay);
-    }
-
-    fn take_due(&mut self, now: Instant) -> bool {
-        let Some(at) = self.next_at else {
-            return false;
-        };
-        if now < at {
-            return false;
-        }
-        self.next_at = None;
-        true
-    }
 }
 
 struct Worker {
-    prewarm: octarium_client_workspace::prewarm::Prewarm<workspace::prewarm::Ready>,
+    prewarm: octarium_ui_workspace::prewarm::Prewarm<workspace::prewarm::Ready>,
     prewarm_window_ready: Arc<AtomicBool>,
-    presentation: Arc<std::sync::OnceLock<octarium_client_store::ClientStore>>,
-    terminal: TerminalRegistration,
-    editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
+    presentation: Arc<std::sync::OnceLock<octarium_ui_store::ClientStore>>,
     backend: BackendOwner,
     daemons: daemons::DaemonPool,
     actions: Arc<Mutex<Option<Action>>>,
     latest: Arc<Mutex<Latest>>,
+    ui_wake: Arc<tokio::sync::Notify>,
     request: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     observation: Option<Observation>,
+    observation_incarnation: u64,
+    has_observed_content: bool,
     model: Snapshot,
     reconnect: ReconnectState,
-    /// The workspace service retained across a link failure. It is compared
-    /// with the newly acquired observation so retained readings are not
-    /// mistaken for a fresh service scope.
+    /// The workspace service retained across a link failure.
     retained_service: Option<ServiceId>,
-    /// A reconnect reuses the same workspace request and keeps the previous
-    /// readings until the new observation supplies an authoritative snapshot.
     retain_content: bool,
-    /// The session intents' worker half: edits, dispatch, watermarks, rows.
-    inbox: SessionInbox,
-    warm_readings: session::details::WarmReadings,
-    viewport_cache: viewport_cache::Cache,
-    bookmarks: viewport_cache::Cache,
-    viewport_handoffs: viewport_cache::Previews,
     pane_intents: Receiver<PaneIntent>,
-    reading_demand: session::details::DemandSlot,
-    file_creates: octarium_ui_files::create::coordinator::Coordinator,
     project_roots: Receiver<workspace::AddProject>,
-    creations: octarium_ui_sessions::controller::creation::Creations,
     renames: rename::Renames,
-    session_renames: octarium_ui_sessions::controller::naming::Renames,
-    session_closes: octarium_ui_sessions::controller::closing::Closes,
     workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
-    // This weak handle carries no draft state or original request ownership.
-    session: SessionHandle,
-    draft_factory: Option<DraftFactory>,
-    snapshots: HashMap<SessionKey, Arc<SessionSnapshot>>,
-    retired_sessions: Vec<SessionController>,
     /// Where the app publishes its locale; read once per tick.
     locale: Arc<Mutex<SupportedLocale>>,
     locale_applied: SupportedLocale,
-    local_preferences: Arc<Mutex<Option<octarium_ui_settings::preferences::LocalStateHandle>>>,
-    files: FilesRuntime,
-    git: GitRuntime,
-    /// Rows whose controller views the last projection actually rebuilt.
-    projected_rows: usize,
-    tasks: tasks::TaskRunner,
+    tasks: TaskRunner,
+    features: octarium_ui_runtime::feature::FeatureRegistry,
     task_outcomes: Arc<Mutex<VecDeque<TaskOutcome>>>,
-    pending_editor: Option<PendingEditorAttachment>,
-    pending_preferences: Option<(
-        u64,
-        WorkspaceKey,
-        Result<Option<octarium_store::persistence::ClientStateV4>, String>,
-    )>,
 }
 
-#[cfg(test)]
-mod latest_tests {
-    use octarium_api::BackendId;
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+impl Worker {
+    pub(super) fn refuse_queued_panes(&mut self) {
+        octarium_ui_runtime::mailbox::refuse_intents(&self.pane_intents);
+    }
 
-    use super::*;
-
-    fn key(name: &str) -> SessionKey {
-        SessionKey {
-            workspace: WorkspaceKey {
-                backend: BackendId::parse("latest").unwrap(),
-                workspace: WorkspaceId::parse("workspace").unwrap(),
-            },
-            session: SessionId::new(name),
+    pub(super) fn pane_commands(&mut self) -> bool {
+        let mut changed = false;
+        for _ in 0..16 {
+            let Ok(intent) = self.pane_intents.try_recv() else {
+                break;
+            };
+            changed = true;
+            intent.run(self);
         }
-    }
-
-    #[test]
-    fn coalesced_publications_union_dirty_keys_until_taken() {
-        let mut latest = Latest::default();
-        latest.publish(Snapshot::connecting(1), [key("a")], false);
-        latest.publish(Snapshot::connecting(1), [key("b")], false);
-        let model = latest.take().expect("published model");
-        let mut dirty = model.sessions_dirty;
-        dirty.sort_by_key(|key| key.session.to_string());
-        assert_eq!(dirty, vec![key("a"), key("b")]);
-        assert!(!model.sessions_reset);
-        assert!(latest.take().is_none());
-    }
-
-    #[test]
-    fn a_new_request_clears_dirty_keys_even_without_a_callers_reset() {
-        let mut latest = Latest::default();
-        latest.publish(Snapshot::connecting(1), [key("old")], false);
-        latest.publish(Snapshot::connecting(2), [key("new")], false);
-        let model = latest.take().expect("published model");
-        assert_eq!(model.sessions_dirty, vec![key("new")]);
-        assert!(model.sessions_reset);
-    }
-
-    #[test]
-    fn service_or_workspace_replacement_clears_dirty_keys() {
-        let mut first = Snapshot::connecting(1);
-        first.service = Some(ServiceId {
-            backend: BackendId::parse("first").unwrap(),
-            epoch: 1,
-        });
-        first.selected = Some(WorkspaceKey {
-            backend: BackendId::parse("first").unwrap(),
-            workspace: WorkspaceId::parse("first").unwrap(),
-        });
-        let mut latest = Latest::default();
-        latest.publish(first, [key("old")], false);
-
-        let mut second = Snapshot::connecting(1);
-        second.service = Some(ServiceId {
-            backend: BackendId::parse("second").unwrap(),
-            epoch: 1,
-        });
-        second.selected = Some(WorkspaceKey {
-            backend: BackendId::parse("second").unwrap(),
-            workspace: WorkspaceId::parse("second").unwrap(),
-        });
-        latest.publish(second, [key("new")], false);
-        let model = latest.take().expect("published model");
-        assert_eq!(model.sessions_dirty, vec![key("new")]);
-        assert!(model.sessions_reset);
-    }
-
-    #[test]
-    fn replacement_scope_discards_keys_from_the_previous_scope() {
-        let mut latest = Latest::default();
-        latest.publish(Snapshot::connecting(1), [key("old")], false);
-        latest.publish(Snapshot::connecting(2), [key("new")], true);
-        let model = latest.take().expect("published model");
-        assert_eq!(model.sessions_dirty, vec![key("new")]);
-        assert!(model.sessions_reset);
+        changed
     }
 }

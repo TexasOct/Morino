@@ -22,9 +22,11 @@ use crate::{
 
 mod admission;
 mod closing;
+mod feature;
 mod retained;
 mod saved;
 pub use admission::{Admission, BindingOwner};
+pub use feature::{TerminalHandle, install};
 pub use retained::Retained;
 pub use saved::SavedTerminal;
 

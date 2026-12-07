@@ -19,6 +19,8 @@ pub(crate) mod focus;
 pub(in crate::nsh) mod host_settings;
 pub(crate) mod kinds;
 mod lifecycle;
+#[cfg(test)]
+pub(in crate::nsh) use lifecycle::install_client_features as install_client_features_for_test;
 pub(in crate::nsh) mod model;
 pub(crate) mod pane;
 mod persistence;
@@ -44,20 +46,30 @@ use octarium_api::SessionKey;
 pub(crate) use octarium_domain::workspace::FocusTarget;
 pub(in crate::nsh) use octarium_domain::workspace::SessionTabLabels;
 
-pub(in crate::nsh) use octarium_client_store as presentation_contract;
-use octarium_client_workspace::selection::{SelectionPublication, WorkspaceSelection};
 use octarium_ui_sessions::composer::{port::SessionPort, state::ComposerSequencer};
 #[cfg(test)]
 use octarium_ui_sessions::controller::AgentIntent;
+pub(in crate::nsh) use octarium_ui_store as presentation_contract;
 use octarium_ui_surface::dock::tiling::{Axis, LeafId, Tiling};
+use octarium_ui_workspace::selection::{SelectionPublication, WorkspaceSelection};
 pub(crate) use workspace::DraftProjectAdd;
 
 use self::{closing::CloseQueue, pane::placement::Placements};
 use crate::runtime::{Connection, snapshot::WorkspaceRow};
+pub(in crate::nsh) type FilesHandle =
+    octarium_ui_files::runtime::FilesHandle<crate::RemoteWorkspace>;
+pub(in crate::nsh) type SessionsHandle = octarium_ui_sessions::runtime::SessionsHandle;
+pub(in crate::nsh) type TerminalHandle =
+    octarium_ui_terminal::binding::TerminalHandle<crate::RemoteWorkspace>;
+pub(crate) type TerminalBinding =
+    octarium_ui_terminal::binding::Binding<std::sync::Arc<crate::RemoteWorkspace>>;
 pub(in crate::nsh) use crate::runtime::{
     DAEMON_DISCONNECTED, DraftSettingsReceipt, DraftSettingsResult, ProfileChange,
-    session::{FirstPromptReceipt, FirstSession},
-    workspace::{controller as workspace_order, worktree as draft_checkout},
+    workspace::worktree as draft_checkout,
+};
+pub(in crate::nsh) use octarium_ui_runtime::workspace_controller as workspace_order;
+pub(in crate::nsh) use octarium_ui_sessions::controller::creation::{
+    FirstPromptReceipt, FirstSession,
 };
 
 /// Window-owned feedback sink; the UI host supplies the concrete toast.
@@ -193,7 +205,7 @@ pub(crate) struct ViewState {
             octarium_domain::workspace::LayoutFocus,
         )>,
     >,
-    pub(in crate::nsh) presentation: Rc<std::cell::OnceCell<octarium_client_store::ClientStore>>,
+    pub(in crate::nsh) presentation: Rc<std::cell::OnceCell<octarium_ui_store::ClientStore>>,
     layout_checkpoint: LayoutCheckpoint,
     restore_observed_layout: RestoreObservedLayout,
     pub(in crate::nsh) layout_preferences_error: Signal<Option<String>>,

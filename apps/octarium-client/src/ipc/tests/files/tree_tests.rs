@@ -134,9 +134,17 @@ fn fixture() -> Fixture {
     }
 }
 
+fn register_directory_lane(files: &RemoteWorkspace) -> octarium_ui_files::browser::DirectoryLane {
+    octarium_ui_files::browser::DirectoryLane::new(
+        files.requests().clone(),
+        files.key().clone(),
+        files.supports_directory_patches(),
+    )
+}
+
 fn open_root(files: &RemoteWorkspace) -> crate::ipc::remote::RemoteSubscription {
     assert!(
-        crate::runtime::files::register_directory_lane(files).supports_patches(),
+        register_directory_lane(files).supports_patches(),
         "a current daemon must advertise directory patches"
     );
     let stream = crate::async_runtime::runtime()
@@ -174,9 +182,7 @@ fn files_tree_pushes_external_create_and_rename_without_polling() {
     let root = &fixture.root;
     let workspace = fixture.open("files-patches");
     let stream = open_root(&workspace);
-    let mut replica = crate::runtime::files::register_directory_lane(&workspace)
-        .replica()
-        .unwrap();
+    let mut replica = register_directory_lane(&workspace).replica().unwrap();
     let worker = thread::current();
     replica.set_wake(Arc::new(move || worker.unpark()));
     replica.set_interest(vec![(PathBuf::new(), 42)]);
@@ -320,7 +326,7 @@ fn files_and_git_slow_consumers_lose_only_their_own_streams() {
         if event.reason.contains("client buffer overflowed"))
     );
     assert!(
-        matches!(slow_git.poll(), Err(octarium_client_ipc::request::RequestError::Closed(reason))
+        matches!(slow_git.poll(), Err(octarium_ui_ipc::request::RequestError::Closed(reason))
         if reason.contains("client buffer overflowed"))
     );
 
@@ -407,7 +413,7 @@ fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match a_git.poll() {
-            Err(octarium_client_ipc::request::RequestError::Closed(reason))
+            Err(octarium_ui_ipc::request::RequestError::Closed(reason))
                 if reason.contains("lease ended") =>
             {
                 break;

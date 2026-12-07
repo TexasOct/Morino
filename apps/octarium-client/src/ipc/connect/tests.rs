@@ -337,7 +337,7 @@ fn injected_connector_drives_control_workspace_and_replacement_without_unix() {
     assert_eq!(error.detail, "the workspace registry is contended; retry");
     assert_eq!(connector.acquisitions.load(Ordering::SeqCst), 0);
     assert_eq!(connector.registry_busy.load(Ordering::SeqCst), 0);
-    use octarium_client_workspace::{Acquisition, WorkspaceOwner};
+    use octarium_ui_workspace::{Acquisition, WorkspaceOwner};
 
     let owner = WorkspaceOwner::default();
     let key = workspace().to_api().unwrap();

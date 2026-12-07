@@ -11,7 +11,7 @@ use octarium_api::{
     observe::{Baseline, Interest, ResyncReason, Status, StreamId},
     snapshots::{SessionSnapshot, ViewportSource},
 };
-use octarium_client_ipc::{
+use octarium_ui_ipc::{
     inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
     observe::{OpenAck, PreparedOpen},
     request::{RequestError, Requests},

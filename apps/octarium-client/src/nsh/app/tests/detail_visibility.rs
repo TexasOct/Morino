@@ -313,8 +313,14 @@ fn visible_tiles_park_readings_without_releasing_sessions() {
     let a = create();
     let b = create();
     CONNECTION.with(|slot| {
-        *slot.borrow_mut() =
-            Some(Connection::start_isolated(socket, directory.path().join("client")).unwrap())
+        *slot.borrow_mut() = Some(
+            Connection::start_isolated_with(
+                socket,
+                directory.path().join("client"),
+                crate::nsh::window::install_client_features_for_test(),
+            )
+            .unwrap(),
+        )
     });
     let mut app = MenuHarness::new(&Root::new::<DetailTiles>(|| ()), 1100.0, 760.0);
     wait_for(&mut app, "connected", |s| s.model.with(|m| m.connected));
@@ -421,11 +427,11 @@ fn cold_and_warm_workspaces_restore_all_selected_readings() {
 
 #[test]
 fn probe_realistic_large_split_workspace_timings() {
-    use crate::runtime::workspace::controller::{WorkspaceController, content::ContentLayout};
-    use octarium_client_store::ClientStore;
     use octarium_domain::workspace::{
         DesktopLayout, LayoutAxis, LayoutNode, WorkspacePanelPayload, encode_panel_snapshot,
     };
+    use octarium_ui_runtime::workspace_controller::{WorkspaceController, content::ContentLayout};
+    use octarium_ui_store::ClientStore;
     let _logging = crate::logging::start_workspace_probe();
 
     let directory = tempfile::Builder::new()
@@ -646,7 +652,14 @@ fn probe_realistic_large_split_workspace_timings() {
         .unwrap();
 
     CONNECTION.with(|slot| {
-        *slot.borrow_mut() = Some(Connection::start_isolated(socket, client_dir).unwrap())
+        *slot.borrow_mut() = Some(
+            Connection::start_isolated_with(
+                socket,
+                client_dir,
+                crate::nsh::window::install_client_features_for_test(),
+            )
+            .unwrap(),
+        )
     });
     let mut app = MenuHarness::new(&Root::new::<DetailTiles>(|| ()), 1500.0, 800.0);
     run(&mut app, move |state, _, _| {
@@ -682,12 +695,12 @@ fn probe_realistic_large_split_workspace_timings() {
 }
 
 fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_warm: bool) {
-    use octarium_client_store::ClientStore;
     use octarium_domain::workspace::{
         DesktopLayout, LayoutAxis, LayoutNode, WorkspacePanelPayload, encode_panel_snapshot,
     };
+    use octarium_ui_store::ClientStore;
 
-    use crate::runtime::workspace::controller::{WorkspaceController, content::ContentLayout};
+    use octarium_ui_runtime::workspace_controller::{WorkspaceController, content::ContentLayout};
 
     let directory = tempfile::Builder::new()
         .prefix("multi-split-")
@@ -878,7 +891,14 @@ fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_wa
         .unwrap();
 
     CONNECTION.with(|slot| {
-        *slot.borrow_mut() = Some(Connection::start_isolated(socket, client_dir).unwrap())
+        *slot.borrow_mut() = Some(
+            Connection::start_isolated_with(
+                socket,
+                client_dir,
+                crate::nsh::window::install_client_features_for_test(),
+            )
+            .unwrap(),
+        )
     });
     let mut app = MenuHarness::new(&Root::new::<DetailTiles>(|| ()), 1500.0, 800.0);
     run(&mut app, move |state, _, _| {
@@ -889,8 +909,8 @@ fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_wa
     switch_with_progressive_frames(&mut app, key.clone(), &markers);
 
     let expected = keys.clone();
-    let expected_len =
-        message_count.min(crate::runtime::session::INITIAL_DETAIL_TIMELINE_LIMIT as usize);
+    let expected_len = message_count
+        .min(octarium_ui_sessions::controller::details::INITIAL_DETAIL_TIMELINE_LIMIT as usize);
     wait_for(&mut app, "all 3 split panes loaded", move |s| {
         s.model.with(|m| {
             expected.iter().all(|sk| {

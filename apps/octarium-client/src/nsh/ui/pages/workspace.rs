@@ -175,7 +175,9 @@ pub(in crate::nsh) fn workspace_tiles(
             let visible = workspace_visible.get();
             let (request, service) =
                 model.with(|m| (m.request, visible.then(|| m.service.clone()).flatten()));
-            git_connection.set_git_demand(request, service);
+            if let Some(git) = git_connection.feature::<octarium_ui_git::runtime::GitHandle>() {
+                git.set_demand(request, service);
+            }
         });
         let state = state.clone();
         let inspector_page = layout.subagents_visible;
@@ -227,7 +229,9 @@ pub(in crate::nsh) fn workspace_tiles(
         });
         effect(move || {
             let (request, service, visible, inspector) = wanted.get();
-            connection.set_reading_demand(request, service, visible, inspector);
+            if let Some(sessions) = connection.feature::<crate::nsh::window::SessionsHandle>() {
+                sessions.set_reading_demand(request, service, visible, inspector);
+            }
         });
     }
     let card_layout = layout.clone();

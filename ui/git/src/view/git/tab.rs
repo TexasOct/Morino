@@ -1,12 +1,16 @@
 //! The Git dock tab: a Git window is a registered tab kind, not a leaf-owned
 //! overlay. A graph tab belongs to a workspace and uses its current scope.
-use std::{any::Any, rc::Rc};
+use std::{any::Any, hash::Hasher, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_api::{WorkspaceKey, git::GitCommitTarget};
 use octarium_domain::workspace::WorkspacePanelPayload;
-use octarium_ui_surface::window::tab::{Tab, TabKind};
+use octarium_ui_surface::window::{
+    resource::ResourceKey,
+    tab::{Tab, TabKind},
+};
 use octarium_ui_theme::style::{self, ColorRole, dimension};
+use octarium_ui_window::pane::{PaneItem, PanePayload, hash_payload};
 
 use super::tiled::{GitTile, Open};
 use crate::reader::{GitScope, GitView};
@@ -72,6 +76,59 @@ impl GitTab {
             scope: scope.clone(),
             target: None,
         })
+    }
+}
+
+impl PanePayload for GitTab {
+    fn kind(&self) -> &'static str {
+        "git"
+    }
+
+    fn resource_key(&self) -> ResourceKey {
+        ResourceKey::new(
+            "git",
+            serde_json::to_string(self.workspace()).expect("workspace identity is serializable"),
+        )
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn dyn_eq(&self, other: &dyn PanePayload) -> bool {
+        other
+            .as_any()
+            .downcast_ref::<Self>()
+            .is_some_and(|rhs| self == rhs)
+    }
+
+    fn dyn_hash(&self, state: &mut dyn Hasher) {
+        hash_payload(self, state);
+    }
+}
+
+pub trait GitPaneItem {
+    fn git_tab(tab: GitTab) -> Self;
+    fn git(window: GitTile) -> Self;
+    fn git_graph(workspace: WorkspaceKey) -> Self;
+    fn as_git(&self) -> Option<&GitTab>;
+}
+
+impl GitPaneItem for PaneItem {
+    fn git_tab(tab: GitTab) -> Self {
+        Self::custom(tab)
+    }
+
+    fn git(window: GitTile) -> Self {
+        Self::git_tab(window.into())
+    }
+
+    fn git_graph(workspace: WorkspaceKey) -> Self {
+        Self::git_tab(GitTab::Graph(workspace))
+    }
+
+    fn as_git(&self) -> Option<&GitTab> {
+        self.downcast::<GitTab>()
     }
 }
 

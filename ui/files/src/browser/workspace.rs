@@ -5,7 +5,7 @@ use std::{
 };
 
 use octarium_api::ServiceId;
-use octarium_client_store::ClientStore;
+use octarium_ui_store::ClientStore;
 
 use super::DirectoryLane;
 use super::*;

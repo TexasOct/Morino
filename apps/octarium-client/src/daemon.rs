@@ -16,33 +16,7 @@ mod tests;
 
 const MAX_PROFILES: usize = 64;
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize)]
-#[serde(transparent)]
-pub struct ProfileId(String);
-impl ProfileId {
-    pub fn parse(value: impl Into<String>) -> Result<Self, ProfileError> {
-        let value = value.into();
-        if value.is_empty()
-            || value.len() > 64
-            || !value
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-        {
-            return Err(ProfileError::Invalid(
-                "profile id must be 1..64 ASCII letters, digits, '-' or '_'",
-            ));
-        }
-        Ok(Self(value))
-    }
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-impl<'de> Deserialize<'de> for ProfileId {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::parse(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
-    }
-}
+pub use octarium_ui_runtime::profile::{InvalidProfileId, ProfileId};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -348,6 +322,11 @@ impl std::error::Error for ProfileError {}
 impl From<io::Error> for ProfileError {
     fn from(error: io::Error) -> Self {
         Self::Io(error)
+    }
+}
+impl From<InvalidProfileId> for ProfileError {
+    fn from(error: InvalidProfileId) -> Self {
+        Self::Invalid(error.0)
     }
 }
 

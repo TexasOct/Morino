@@ -46,9 +46,17 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     let b = workspace("terminal-b");
     let runtime = nsh_core::element::reactive::Runtime::default();
     let _entered = runtime.enter();
-    let connection = Connection::start_isolated(socket, directory.path().join("client")).unwrap();
+    let connection = Connection::start_isolated_with(
+        socket,
+        directory.path().join("client"),
+        crate::nsh::window::lifecycle::install_client_features(),
+    )
+    .unwrap();
+    let terminal = connection
+        .feature::<crate::nsh::window::TerminalHandle>()
+        .unwrap();
     let wait = |stage: &str,
-                target: Option<&crate::runtime::TerminalBinding>,
+                target: Option<&crate::nsh::window::TerminalBinding>,
                 check: &dyn Fn() -> bool| {
         let deadline = Instant::now() + Duration::from_secs(30);
         while !check() {
@@ -56,7 +64,7 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
                 Instant::now() < deadline,
                 "terminal navigation stalled at {stage}; target={}; current={}",
                 terminal_diagnostic(target),
-                terminal_diagnostic(connection.terminal().as_ref()),
+                terminal_diagnostic(terminal.current().as_ref()),
             );
             thread::sleep(Duration::from_millis(10));
         }
@@ -66,11 +74,11 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     });
     connection.select(a.clone()).unwrap();
     wait("initial workspace a", None, &|| {
-        connection
-            .terminal()
+        terminal
+            .current()
             .is_some_and(|binding| binding.scope.workspace() == &a)
     });
-    let original = connection.prepare_terminal().unwrap();
+    let original = terminal.prepare().unwrap();
     original
         .controller
         .launch(
@@ -90,7 +98,7 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     // explicit creation owns a distinct logical terminal, controller and PTY.
     let mut extra = Vec::new();
     for index in 0..65 {
-        let binding = connection.create_terminal().unwrap();
+        let binding = terminal.create().unwrap();
         assert_ne!(binding.request, original.request);
         assert_ne!(binding.scope.terminal(), original.scope.terminal());
         binding
@@ -109,7 +117,7 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
         });
         extra.push(binding);
     }
-    let active = connection.terminal_bindings().unwrap();
+    let active = terminal.active_bindings().unwrap();
     assert_eq!(active.len(), 66);
     assert!(
         active
@@ -124,8 +132,7 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     let intent = TerminalAgentRestore::new(TerminalAgentKind::Pi)
         .with_locator(Some("saved-native-session".into()));
     let service = original.owner.backend().identity();
-    let restore =
-        |saved| connection.restore_terminal(original.authority_request, &a, &service, saved);
+    let restore = |saved| terminal.restore(original.authority_request, &a, &service, saved);
     let restore_managed = |id, intent| {
         restore(SavedTerminal::Managed {
             id,
@@ -172,17 +179,17 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     let survivor = extra.last().unwrap().clone();
     connection.select(b.clone()).unwrap();
     wait("navigate b", Some(&original), &|| {
-        connection
-            .terminal()
+        terminal
+            .current()
             .is_some_and(|binding| binding.scope.workspace() == &b)
     });
     connection.select(a.clone()).unwrap();
     wait("return a", Some(&original), &|| {
-        connection
-            .terminal()
+        terminal
+            .current()
             .is_some_and(|binding| binding.scope.workspace() == &a)
     });
-    let restored = connection.retained_terminal(original.request).unwrap();
+    let restored = terminal.retained(original.request).unwrap();
     assert_eq!(restored.request, original.request);
     assert_eq!(restored.scope, original.scope);
     assert_ne!(restored.authority_request, original.authority_request);
@@ -190,13 +197,13 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
     let service = restored.owner.backend().identity();
     let shell = || SavedTerminal::Shell(original.scope.terminal().clone());
     assert!(
-        connection
-            .restore_terminal(original.authority_request, &a, &service, shell())
+        terminal
+            .restore(original.authority_request, &a, &service, shell())
             .is_err()
     );
     assert!(
-        connection
-            .restore_terminal(restored.authority_request, &b, &service, shell())
+        terminal
+            .restore(restored.authority_request, &b, &service, shell())
             .is_err()
     );
     let stale_service = octarium_api::ServiceId {
@@ -204,12 +211,11 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
         ..service.clone()
     };
     assert!(
-        connection
-            .restore_terminal(restored.authority_request, &a, &stale_service, shell())
+        terminal
+            .restore(restored.authority_request, &a, &stale_service, shell())
             .is_err()
     );
-    let restore =
-        |saved| connection.restore_terminal(restored.authority_request, &a, &service, saved);
+    let restore = |saved| terminal.restore(restored.authority_request, &a, &service, saved);
     assert_eq!(restore(shell()).unwrap().request, original.request);
     for binding in &extra {
         assert_eq!(
@@ -252,7 +258,7 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
             .store(true, std::sync::atomic::Ordering::Release);
         binding.controller.dispose();
     }
-    let reopened = connection.prepare_terminal().unwrap();
+    let reopened = terminal.prepare().unwrap();
     assert_ne!(reopened.request, original.request);
     assert_eq!(reopened.controller.generation(), 0);
     connection.stop();
@@ -262,7 +268,7 @@ fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
 // Deliberately omit frame, title, process environment, agent and root path.
 // The synthetic daemon fixture's bounded controller error is the failing
 // operation's diagnostic, not terminal output or user input.
-fn terminal_diagnostic(binding: Option<&crate::runtime::TerminalBinding>) -> String {
+fn terminal_diagnostic(binding: Option<&crate::nsh::window::TerminalBinding>) -> String {
     let Some(binding) = binding else {
         return "none".into();
     };

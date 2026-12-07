@@ -17,7 +17,7 @@ pub(crate) fn readings<E: IntoElement + 'static>(
         move |instance, _| {
             let _clips = clips.enter();
             let instance = instance.get_untracked();
-            let hosts = instance.hosts(&state);
+            let hosts = state.session_hosts_for(&instance);
             row(instance.key, hosts)
         },
     )

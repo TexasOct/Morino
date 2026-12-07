@@ -27,9 +27,15 @@ thread_local! {
 fn SessionRoundTrip() -> impl IntoElement {
     let (socket, client) = CONFIG.with(|slot| slot.borrow_mut().take().unwrap());
     let store =
-        octarium_client_store::ClientStore::open_on(&client, crate::async_runtime::runtime())
-            .unwrap();
-    let state = ViewState::fixture(Connection::start_isolated(socket, client).unwrap());
+        octarium_ui_store::ClientStore::open_on(&client, crate::async_runtime::runtime()).unwrap();
+    let state = ViewState::fixture(
+        Connection::start_isolated_with(
+            socket,
+            client,
+            crate::nsh::window::lifecycle::install_client_features(),
+        )
+        .unwrap(),
+    );
     // Keep the production topology owner installed even when hydration fails.
     let preferences = octarium_ui_settings::preferences::Preferences::start(|| {
         Err("test: layout preferences unavailable".into())
@@ -47,6 +53,8 @@ fn SessionRoundTrip() -> impl IntoElement {
             .connection
             .as_ref()
             .unwrap()
+            .feature::<SessionsHandle>()
+            .expect("sessions feature installed")
             .set_reading_demand(request, service, keys, None);
     });
     let retained = state.clone();
@@ -301,7 +309,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
     let mut requested = false;
     let first_title = "首条消息创建工作区";
     let mut workspace = None;
-    let receipt = crate::runtime::session::FirstPromptReceipt::default();
+    let receipt = FirstPromptReceipt::default();
     loop {
         tick(&mut core, driver, &mut host);
         if !requested && run(&mut core, driver, |s| !s.workspace_creation_blocked().get()) {
@@ -313,7 +321,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
                 assert!(model.workspaces.is_empty());
                 s.create_workspace(
                     project,
-                    crate::runtime::session::FirstSession {
+                    FirstSession {
                         initial: octarium_api::commands::SessionInitialState {
                             agent: Some("fixture".into()),
                             name: Some(first_title.into()),
@@ -502,6 +510,8 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
             .connection
             .as_ref()
             .unwrap()
+            .feature::<crate::nsh::window::FilesHandle>()
+            .unwrap()
             .editor(&s.model.get().selected.unwrap())
             .unwrap();
         editor.open(editor.view().scope.unwrap(), target).unwrap();
@@ -537,7 +547,9 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
         s.connection
             .as_ref()
             .unwrap()
-            .retained_terminal(request)
+            .feature::<crate::nsh::window::TerminalHandle>()
+            .unwrap()
+            .retained(request)
             .unwrap()
     });
     let launched = binding.clone();
@@ -548,7 +560,13 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
     // The default slot is not the pane's identity. Keep an idle sibling current
     // so this check deterministically covers a retained, nondefault terminal.
     let sibling = run(&mut core, driver, |s| {
-        s.connection.as_ref().unwrap().create_terminal().unwrap()
+        s.connection
+            .as_ref()
+            .unwrap()
+            .feature::<crate::nsh::window::TerminalHandle>()
+            .unwrap()
+            .create()
+            .unwrap()
     });
     assert_ne!(sibling.request, binding.request);
     // A → B → A must reuse the exact binding/controller and keep A's acquired
@@ -610,7 +628,9 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
         s.connection
             .as_ref()
             .unwrap()
-            .retained_terminal(parked.request)
+            .feature::<crate::nsh::window::TerminalHandle>()
+            .unwrap()
+            .retained(parked.request)
     })
     .expect("the original terminal tab must remain retained");
     assert_eq!(restored.request, binding.request);
@@ -655,7 +675,9 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
             .connection
             .as_ref()
             .unwrap()
-            .retained_terminal(request)
+            .feature::<crate::nsh::window::TerminalHandle>()
+            .unwrap()
+            .retained(request)
             .unwrap();
         assert_ne!(reopened.request, binding.request);
     });

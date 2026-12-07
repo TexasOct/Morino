@@ -1,0 +1,15 @@
+[package]
+edition.workspace = true
+name              = "octarium-ui-ipc"
+version.workspace = true
+
+[dependencies]
+getrandom.workspace          = true
+octarium-api.workspace       = true
+octarium-protocol.workspace  = true
+octarium-sync.workspace      = true
+octarium-transport.workspace = true
+octarium-wire.workspace      = true
+serde.workspace              = true
+serde_json.workspace         = true
+tokio.workspace              = true

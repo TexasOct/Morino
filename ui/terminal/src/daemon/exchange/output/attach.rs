@@ -12,7 +12,7 @@ use octarium_wire::{pty::WirePtyOutputAttach, schema_is_supported};
 
 use super::{Decoder, OutputEvent};
 use crate::daemon::exchange as pty;
-use octarium_client_ipc::request::{RequestError, Requests};
+use octarium_ui_ipc::request::{RequestError, Requests};
 
 pub struct Attachments {
     requests: Arc<Requests>,

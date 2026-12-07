@@ -14,7 +14,7 @@ use octarium_sync::PoisonExt;
 use octarium_transport::Transport;
 use tokio::sync::Notify;
 
-use octarium_client_ipc::{UnixHalf, async_runtime};
+use octarium_ui_ipc::{UnixHalf, async_runtime};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     pty::{WirePtyOutputAttach, WirePtyOutputMetadata, WirePtyStatus},

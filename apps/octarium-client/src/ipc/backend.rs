@@ -24,7 +24,6 @@ use octarium_api::{
     snapshots::SessionSnapshot,
     terminal_agents::TerminalAgentSnapshot,
 };
-use octarium_client_ipc::request::RequestError;
 use octarium_domain::{
     session::{
         permission::{PermissionConsumer, PermissionConsumerGuard},
@@ -36,6 +35,7 @@ use octarium_domain::{
     workspace::{ProjectId, WorkspaceId},
 };
 use octarium_sync::PoisonExt;
+use octarium_ui_ipc::request::RequestError;
 use octarium_ui_sessions::controller::details::DetailWorkspace;
 use octarium_ui_sessions::transport::{
     commands::{Commands, QueuedCommand},
@@ -76,7 +76,7 @@ pub struct RemoteWorkspace {
     root: PathBuf,
     connector: Arc<dyn BusinessConnector>,
     retired: bool,
-    shared: Option<octarium_client_workspace::shared_observation::Lease<Self>>,
+    shared: Option<octarium_ui_workspace::shared_observation::Lease<Self>>,
 }
 
 #[derive(Clone, Copy)]
@@ -98,7 +98,7 @@ fn log_selection_result<T>(
     }
 }
 
-impl octarium_client_workspace::WorkspaceLease for RemoteWorkspace {
+impl octarium_ui_workspace::WorkspaceLease for RemoteWorkspace {
     type Error = RemoteError;
 
     fn key(&self) -> &WorkspaceKey {
@@ -112,18 +112,76 @@ impl octarium_client_workspace::WorkspaceLease for RemoteWorkspace {
     }
 }
 
+impl octarium_ui_terminal::binding::BindingOwner for RemoteWorkspace {
+    fn observation_service(&self) -> ServiceId {
+        self.backend().identity()
+    }
+
+    fn is_live(&self) -> bool {
+        self.invalidation().is_none()
+    }
+
+    fn pty_opener(&self) -> crate::PtyOpener {
+        RemoteWorkspace::pty_opener(self)
+    }
+}
+
+impl octarium_ui_files::runtime::FilesWorkspaceOwner for RemoteWorkspace {
+    fn key(&self) -> &WorkspaceKey {
+        RemoteWorkspace::key(self)
+    }
+
+    fn workspace_root(&self) -> &std::path::Path {
+        RemoteWorkspace::workspace_root(self)
+    }
+
+    fn daemon_service_id(&self) -> Result<ServiceId, String> {
+        RemoteWorkspace::daemon_service_id(self).map_err(|error| error.to_string())
+    }
+
+    fn requests(&self) -> &Arc<octarium_ui_ipc::request::Requests> {
+        RemoteWorkspace::requests(self)
+    }
+
+    fn supports_directory_patches(&self) -> bool {
+        RemoteWorkspace::supports_directory_patches(self)
+    }
+
+    fn register_file_creation(&self) -> octarium_ui_files::create::FileCreateTarget {
+        RemoteWorkspace::register_file_creation(self)
+    }
+
+    fn cached_session_keys(&self) -> Vec<octarium_api::SessionKey> {
+        RemoteWorkspace::cached_session_keys(self)
+    }
+}
+
+impl octarium_ui_sessions::runtime::SessionsWorkspaceOwner for RemoteWorkspace {
+    fn key(&self) -> &WorkspaceKey {
+        RemoteWorkspace::key(self)
+    }
+
+    fn backend(&self) -> BackendHandle {
+        RemoteWorkspace::backend(self)
+    }
+
+    fn detail_workspace(&self) -> DetailWorkspace<'_> {
+        RemoteWorkspace::session_detail_workspace(self)
+    }
+
+    fn is_invalidated(&self) -> bool {
+        RemoteWorkspace::invalidation(self).is_some()
+    }
+}
+
 impl RemoteWorkspace {
     pub(crate) async fn browser_links(
         &self,
         action: octarium_api::workspace::BrowserLinksAction,
     ) -> Result<Vec<octarium_domain::workspace::SharedBrowserLink>, RemoteError> {
-        octarium_client_workspace::workspace::browser_links(
-            &self.client.requests,
-            &self.key,
-            action,
-        )
-        .await
-        .map_err(RemoteError::from)
+        octarium_ui_workspace::workspace::browser_links(&self.client.requests, &self.key, action)
+            .await
+            .map_err(RemoteError::from)
     }
 
     pub(crate) fn archive_client(&self) -> &RemoteClient {
@@ -182,7 +240,7 @@ impl RemoteWorkspace {
     }
 
     /// Filesystem work is evaluated by the daemon on this acquired lane.
-    pub(crate) fn requests(&self) -> &Arc<octarium_client_ipc::request::Requests> {
+    pub(crate) fn requests(&self) -> &Arc<octarium_ui_ipc::request::Requests> {
         &self.client.requests
     }
 
@@ -202,14 +260,11 @@ impl RemoteWorkspace {
     pub(crate) async fn subscribe_files(&self) -> Result<RemoteSubscription, RemoteError> {
         self.client.subscribe_files_async(&self.key).await
     }
-    pub(crate) fn subscription_lane(&self) -> &octarium_client_ipc::control_lane::ControlLane {
-        self.client.subscription_lane()
-    }
 
     #[cfg(all(test, unix))]
     pub(crate) fn observe_git_overview(
         &self,
-    ) -> Result<octarium_ui_git::ipc::overview::Overview, octarium_client_ipc::request::RequestError>
+    ) -> Result<octarium_ui_git::ipc::overview::Overview, octarium_ui_ipc::request::RequestError>
     {
         self.client
             .observe_git_overview(&self.backend.identity(), self.key.clone())
@@ -401,7 +456,7 @@ impl RemoteWorkspace {
                         .to_api()
                         .map_err(RemoteError::from)
                         .and_then(|registry| {
-                            octarium_client_workspace::resolve_root(&registry, key, options.project)
+                            octarium_ui_workspace::resolve_root(&registry, key, options.project)
                                 .map_err(RemoteError::Operation)
                         });
                 }
@@ -1458,6 +1513,10 @@ fn all_subscription_resources(workspace: &WireWorkspaceKey) -> Vec<WireSubscript
         WireSubscriptionResource::QueueRecoveries,
         WireSubscriptionResource::Workspace(workspace.clone()),
     ]
+}
+
+pub(crate) fn map_request_error(error: RequestError) -> BackendError {
+    remote_failed(error.into())
 }
 
 pub(crate) fn remote_failed(error: RemoteError) -> BackendError {

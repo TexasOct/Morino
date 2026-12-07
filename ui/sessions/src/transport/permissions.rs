@@ -9,10 +9,10 @@ mod exchange;
 use exchange as permission;
 pub use exchange::{acquire, release, release_without_wait};
 use octarium_api::{BackendError, ErrorCode, PermissionConsumerRequest, Wake};
-use octarium_client_ipc::request::{RequestError, Requests};
 use octarium_domain::session::permission::{
     PermissionConsumer, PermissionConsumerGuard, PermissionConsumerLease,
 };
+use octarium_ui_ipc::request::{RequestError, Requests};
 use octarium_wire::ids::WireWorkspaceKey;
 use tokio::sync::mpsc as async_mpsc;
 
@@ -49,7 +49,7 @@ impl Permissions {
         let task_sender = sender.clone();
         let task_active = active.clone();
         let task_stop = stop.clone();
-        octarium_client_ipc::async_runtime::spawn(async move {
+        octarium_ui_ipc::async_runtime::spawn(async move {
             while let Some(operation) = receiver.recv().await {
                 flush_releases_async(&client, &releases).await;
                 if matches!(operation, Operation::Stop) {

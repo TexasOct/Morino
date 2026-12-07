@@ -139,7 +139,10 @@ pub(crate) fn tabs(
     let activity = state.clone();
     let file_label = octarium_ui_files::view::editor::editor_tab_label(Rc::new(move || {
         let workspace = model.with_untracked(|model| model.selected.clone())?;
-        connection.as_ref()?.editor(&workspace)
+        connection
+            .as_ref()?
+            .feature::<crate::nsh::window::FilesHandle>()?
+            .editor(&workspace)
     }));
     let rows = computed(move || {
         let saved = activity.saved_session_tab_labels.get();

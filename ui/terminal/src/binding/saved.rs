@@ -1,7 +1,7 @@
 //! Logical terminal identity in the shared layout document.
 use octarium_api::terminal_agents::TerminalAgentRestore;
-use octarium_client_store::{PaneTree, TabContent};
 use octarium_domain::workspace::{WorkspacePanelPayload, WorkspaceTabKey, WorkspaceTerminalId};
+use octarium_ui_store::{PaneTree, TabContent};
 
 pub enum SavedTerminal {
     Shell(WorkspaceTerminalId),

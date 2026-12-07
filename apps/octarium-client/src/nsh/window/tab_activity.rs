@@ -3,7 +3,7 @@ use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_ui_surface::window::{resource::ResourceKey, tab::activity};
 
 use super::{pane::item::PaneItem, *};
-use crate::runtime::snapshot::SessionTabSnapshot;
+use octarium_ui_sessions::tab::SessionTabSnapshot;
 
 #[cfg(test)]
 mod tests;
@@ -25,19 +25,10 @@ pub(super) enum Scope {
 
 impl ViewState {
     pub(in crate::nsh) fn observe_tab_foreground(&self) {
-        let foreground = self.tab_foreground;
-        let revision = self.tab_foreground_revision;
-        effect(move || {
-            let active = nsh_core::element::lifecycle() == nsh_core::platform::Lifecycle::Active
-                && nsh_core::element::desktop::window_state()
-                    .is_some_and(|window| window.focused && window.visible && !window.minimized);
-            if foreground.get_untracked() != active {
-                batch(|| {
-                    revision.update(|value| *value += 1);
-                    foreground.set(active);
-                });
-            }
-        });
+        octarium_ui_window::activity::observe_tab_foreground(
+            self.tab_foreground,
+            self.tab_foreground_revision,
+        );
     }
 
     pub(in crate::nsh) fn tab_indicator(

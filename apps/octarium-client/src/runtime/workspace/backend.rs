@@ -33,7 +33,7 @@ pub(in crate::runtime) struct BackendOwner {
     target: BackendTarget,
     client_directory: PathBuf,
     control: Option<ClientControl>,
-    members: Option<octarium_client_workspace::workspace::Members>,
+    members: Option<octarium_ui_workspace::workspace::Members>,
     next_members: Option<std::time::Instant>,
 }
 

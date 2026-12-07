@@ -104,7 +104,8 @@ impl ViewState {
                             p.get(&request).is_some_and(|p| p.request == request)
                         }) && self.connection.as_ref().is_none_or(|connection| {
                             connection
-                                .retained_terminal(request)
+                                .feature::<crate::nsh::window::TerminalHandle>()
+                                .and_then(|terminal| terminal.retained(request))
                                 .is_some_and(|binding| {
                                     binding.scope.workspace() == workspace
                                         && !binding

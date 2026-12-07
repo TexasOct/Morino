@@ -14,11 +14,11 @@ use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, RequestHandle, SessionKey, WorkspaceKey,
     requests::{AdmittedRequest, Completion, RequestQueue, RequestReceiver, RequestSequence},
 };
-use octarium_client_ipc::{
+use octarium_sync::PoisonExt;
+use octarium_ui_ipc::{
     async_runtime,
     request::{RequestError, Requests},
 };
-use octarium_sync::PoisonExt;
 use tokio::sync::Notify;
 
 const WORKER_IDLE: Duration = Duration::from_millis(200);

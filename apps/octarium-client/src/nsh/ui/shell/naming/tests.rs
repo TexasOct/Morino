@@ -36,17 +36,19 @@ fn naming_content() -> impl IntoElement {
     let occlusion = octarium_ui_theme::occlusion::Occlusion::install();
     let state = ViewState::fixture(CONNECTION.with(|s| s.borrow_mut().take().unwrap()));
     let (mut model, capture) = model();
-    let (session_model, session) = session_model();
-    model.service = session_model.service;
-    model.sessions = session_model.sessions;
-    model.session_tabs = session_model.session_tabs;
-    model.workspaces[0].title = "Old name 🐙".into();
-    let mut duplicate = model.workspaces[0].clone();
+    let fixture = session_model();
+    model.service = fixture.snapshot.service;
+    let mut win_model: crate::nsh::window::model::Model = model.into();
+    win_model.sessions = fixture.sessions;
+    win_model.session_tabs = fixture.session_tabs;
+    let session = fixture.capture;
+    win_model.workspaces[0].title = "Old name 🐙".into();
+    let mut duplicate = win_model.workspaces[0].clone();
     duplicate.key.workspace = octarium_domain::workspace::WorkspaceId::parse("duplicate").unwrap();
     duplicate.title = "Existing".into();
-    model.selected = Some(duplicate.key.clone());
-    model.workspaces.push(duplicate);
-    state.model.set(model.into());
+    win_model.selected = Some(duplicate.key.clone());
+    win_model.workspaces.push(duplicate);
+    state.model.set(win_model);
     let trigger = element_ref();
     let focus = trigger;
     let session_trigger = element_ref();
@@ -443,7 +445,7 @@ fn session_form_keeps_composed_text_and_a_late_native_ack_hidden_without_optimis
     let mut harness = Harness::new(peer.control.clone());
     harness.install_session_observation();
     let mut ui = ui(&mut harness, 700.0, false);
-    let (_, session) = session_model();
+    let session = session_model().capture;
     let workspace = session.session.workspace.clone();
     run(&mut ui, move |state| {
         state.model.update(|model| model.selected = Some(workspace));

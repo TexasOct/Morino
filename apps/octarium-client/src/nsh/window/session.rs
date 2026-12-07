@@ -25,9 +25,11 @@ impl ViewState {
     /// Send one user navigation action under the current dispatch generation.
     pub(crate) fn navigate_messages(&self, source: &ReadingSource, action: Navigation) {
         let Some(namespace) = source.2 else { return };
-        if let Some(connection) = &self.connection {
+        if let Some(connection) = &self.connection
+            && let Some(sessions) = connection.feature::<SessionsHandle>()
+        {
             let intent = Self::navigation_intent(namespace, action);
-            if let Err(error) = connection.sessions().navigate_messages(
+            if let Err(error) = sessions.mailbox().navigate_messages(
                 self.model.with_untracked(|model| model.request),
                 source.0.clone(),
                 intent,
@@ -52,7 +54,11 @@ impl ViewState {
         if self.model.with_untracked(|model| model.request) != request {
             return Err(octarium_api::ErrorCode::StaleGeneration);
         }
-        let Some(connection) = &self.connection else {
+        let Some(sessions) = self
+            .connection
+            .as_ref()
+            .and_then(|connection| connection.feature::<SessionsHandle>())
+        else {
             return Err(octarium_api::ErrorCode::Closed);
         };
         let intent = match trigger {
@@ -74,12 +80,9 @@ impl ViewState {
                 octarium_ui_sessions::controller::mailbox::HistoryRequest::Newer
             }
         };
-        connection.sessions().request_history_direction(
-            request,
-            source.0.clone(),
-            intent,
-            direction,
-        )
+        sessions
+            .mailbox()
+            .request_history_direction(request, source.0.clone(), intent, direction)
     }
     #[cfg(test)]
     pub(in crate::nsh) fn fixture_selection(&self) -> agent::Selection {
@@ -263,8 +266,9 @@ impl ViewState {
             return false;
         }
         if let Some(connection) = &self.connection
-            && let Err(error) = connection
-                .sessions()
+            && let Some(sessions) = connection.feature::<SessionsHandle>()
+            && let Err(error) = sessions
+                .mailbox()
                 .focus(self.model.with_untracked(|m| m.request), key.clone())
         {
             self.model.update(|model| model.error = Some(error));
@@ -314,10 +318,7 @@ impl ViewState {
         self.create_session_with(None);
     }
 
-    pub(super) fn create_session_with(
-        &self,
-        first: Option<crate::runtime::session::FirstSession>,
-    ) -> bool {
+    pub(super) fn create_session_with(&self, first: Option<FirstSession>) -> bool {
         if self.routed {
             return self.active().create_session_with(first);
         }
@@ -331,8 +332,11 @@ impl ViewState {
         ) else {
             return false;
         };
+        let Some(sessions) = connection.feature::<SessionsHandle>() else {
+            return false;
+        };
         let first_receipt = first.as_ref().map(|first| first.receipt.clone());
-        match connection.sessions().try_create(workspace, first) {
+        match sessions.mailbox().try_create(workspace, first) {
             Ok(submission) => {
                 self.session_awaiting.set(Some(submission));
                 if let Some(receipt) = first_receipt {

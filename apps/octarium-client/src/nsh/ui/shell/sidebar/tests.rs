@@ -426,8 +426,8 @@ fn mounted_sidebar_drag(case: DragCase) {
         PointerType, TouchEvent, TouchPhase, TouchPoint, TransformKind, TransitionProps, ViewStyle,
         geometry::Point,
     };
-    use octarium_client_store::{ClientStore, ProjectKey, Selector};
     use octarium_domain::workspace::{ProjectId, WorkspaceId};
+    use octarium_ui_store::{ClientStore, ProjectKey, Selector};
 
     use crate::nsh::{
         ui::shell::layout::Layout,

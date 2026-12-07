@@ -16,7 +16,7 @@ use octarium_wire::{
     lifecycle::WireSubscriptionEventBody,
 };
 
-use octarium_client_ipc::{
+use octarium_ui_ipc::{
     inbound::SubscriptionFrame,
     request::{RequestError, Requests},
     subscription::BoundSubscription,

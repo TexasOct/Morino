@@ -24,7 +24,10 @@ pub(crate) fn retained(
         .expect("retained terminals require the window toast host");
     let connection = state.connection.clone();
     let bindings = KIND.retained_bindings(state.terminal_mounts.composing(), move || {
-        connection.as_ref()?.terminal_bindings()
+        connection
+            .as_ref()?
+            .feature::<crate::nsh::window::TerminalHandle>()?
+            .active_bindings()
     });
     let clips = crate::nsh::host::NativeClips::capture();
     each(

@@ -309,10 +309,10 @@ fn alias_completion_cannot_capture_or_activate_a_later_locked_owner() {
 }
 #[test]
 fn moved_file_returns_to_its_pane_after_store_reopen_without_replaying_editor_open() {
-    use octarium_client_store::{ClientStore, FlushOutcome};
+    use octarium_ui_store::{ClientStore, FlushOutcome};
     use octarium_ui_surface::dock::tiling::Edge;
 
-    use crate::runtime::workspace::controller::{WorkspaceController, content::ContentLayout};
+    use octarium_ui_runtime::workspace_controller::{WorkspaceController, content::ContentLayout};
     let directory = tempfile::tempdir().unwrap();
     run(|| {
         let (state, editor, scope, source) = fixture();

@@ -15,10 +15,10 @@ use octarium_api::{
     observe::{CloseReason, Status as DetailStatus},
     snapshots::{SessionSnapshot, ViewportSource},
 };
-use octarium_client_ipc::request::{RequestError, Requests};
-use octarium_client_store::LayoutRecord;
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
+use octarium_ui_ipc::request::{RequestError, Requests};
+use octarium_ui_store::LayoutRecord;
 
 use crate::{
     controller::{

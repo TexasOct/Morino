@@ -36,9 +36,10 @@ tokio.workspace      = true
 # sys-locale                        = { workspace = true, optional = true }
 
 octarium-api.workspace          = true
-octarium-client-ipc.workspace       = true
-octarium-client-store.workspace     = true
-octarium-client-workspace.workspace = true
+octarium-ui-ipc.workspace          = true
+octarium-ui-runtime.workspace      = true
+octarium-ui-store.workspace        = true
+octarium-ui-workspace.workspace    = true
 octarium-bootstrap.workspace    = true
 octarium-domain.workspace       = true
 octarium-i18n.workspace         = true
@@ -57,6 +58,7 @@ octarium-ui-settings.workspace  = true
 octarium-ui-subagents.workspace = true
 octarium-ui-surface.workspace   = true
 octarium-ui-syntax.workspace    = true
+octarium-ui-window.workspace    = true
 octarium-ui-terminal.workspace  = true
 octarium-ui-text.workspace      = true
 octarium-ui-theme               = { workspace = true, default-features = false }
@@ -154,6 +156,7 @@ required-features = ["gpui-probes"]
 octarium-ui-terminal = { workspace = true, features = ["test-support"] }
 octarium-ui-files = { workspace = true, features = ["test-support"] }
 octarium-ui-message = { workspace = true, features = ["test-support"] }
+octarium-ui-sessions = { workspace = true, features = ["test-support"] }
 # Provider-free interaction probe: real engine queue/commit, no native runner.
 nsh-engine.workspace = true
 octarium-store       = { workspace = true, features = ["test-support"] }

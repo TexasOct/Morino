@@ -163,19 +163,16 @@ fn extracted_implementation_stays_under_its_owner_module() {
         ("ui/terminal/src/view/tab", &["activity"]),
         ("ui/surface/src/window/rename", &["form"]),
         ("ui/surface/src/window/close", &["confirmation"]),
+        ("ui/workspace/src/registry", &["exchange", "rows"]),
         (
-            "crates/client-workspace/src/registry",
-            &["exchange", "rows"],
-        ),
-        (
-            "crates/client-workspace/src/registry/rename",
+            "ui/workspace/src/registry/rename",
             &["naming", "project", "validation", "workspace"],
         ),
         (
-            "crates/client-workspace/src/workspace",
+            "ui/workspace/src/workspace",
             &["exchange", "members", "subscription"],
         ),
-        ("crates/client-store/src/layout", &["dock"]),
+        ("ui/store/src/layout", &["dock"]),
     ] {
         let owner = workspace.join(owner);
         let parent = owner.with_extension("rs");

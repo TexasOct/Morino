@@ -12,6 +12,7 @@ use std::{
 use octarium_ui_files::editor::Editor;
 
 use octarium_api::{
+    WorkspaceKey,
     files::{DraftAdapterError, FileDraft, FilesClientPersistence},
     identity::FileKey,
 };

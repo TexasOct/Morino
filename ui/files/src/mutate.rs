@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use crate::file_access::{AccessError, FileAccess};
 use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_client_ipc::request::Requests;
 use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
+use octarium_ui_ipc::request::Requests;
 
 use crate::{
     FilesTreePath, TreeProjectionKey,
@@ -82,7 +82,7 @@ impl MutationTarget {
         {
             return Err(FileOperationError::Denied);
         }
-        Ok(octarium_client_ipc::async_runtime::spawn(async move {
+        Ok(octarium_ui_ipc::async_runtime::spawn(async move {
             let access = FileAccess::new(&lease.requests, &self.scope.workspace);
             let result = mutation.execute(access, &self.file).await;
             let settled = self.complete(result, editor.as_ref(), |intent| {

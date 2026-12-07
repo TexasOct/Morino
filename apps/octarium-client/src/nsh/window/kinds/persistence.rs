@@ -4,6 +4,7 @@ use std::rc::Rc;
 use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_domain::SessionId;
 use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
+use octarium_ui_git::view::git::tab::GitPaneItem;
 
 use crate::nsh::window::{ViewState, model::Model, pane::item::PaneItem};
 
@@ -130,22 +131,27 @@ pub(super) const TERMINAL: Codec = Codec {
     },
     encode: |state, _, _, item, _, _| {
         let request = item.as_terminal()?;
-        let binding = state.connection.as_ref()?.retained_terminal(request)?;
+        let binding = state
+            .connection
+            .as_ref()?
+            .feature::<crate::nsh::window::TerminalHandle>()?
+            .retained(request)?;
         Some(binding.saved().encode())
     },
     decode: |state, workspace, payload, _| {
         let saved = octarium_ui_terminal::binding::SavedTerminal::decode(payload)
             .ok_or_else(unsupported)?;
-        let connection = state
+        let terminal = state
             .connection
             .as_ref()
+            .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>())
             .ok_or("Terminal workspace unavailable")?;
         state.model.with_untracked(|model| {
             let (request, _, service) = model
                 .workspace_observation()
                 .filter(|(_, selected, _)| *selected == workspace)
                 .ok_or("Terminal workspace observation unavailable")?;
-            let binding = connection.restore_terminal(request, workspace, service, saved)?;
+            let binding = terminal.restore(request, workspace, service, saved)?;
             Ok(PaneItem::terminal(binding.request))
         })
     },

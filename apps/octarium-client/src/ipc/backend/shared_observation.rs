@@ -1,5 +1,5 @@
 //! Bind shared lease custody to one daemon origin.
-use octarium_client_workspace::shared_observation::{Lease, OpenError, SharedObservations};
+use octarium_ui_workspace::shared_observation::{Lease, OpenError, SharedObservations};
 
 use super::*;
 

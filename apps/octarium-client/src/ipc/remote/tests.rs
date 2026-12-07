@@ -4,11 +4,11 @@ use std::sync::{
     mpsc,
 };
 
-use octarium_client_ipc::inbound::{Reply, SubscriptionQueue};
 use octarium_protocol::{
     ChunkFrame, ChunkTarget, ErrorBody, FrameKind, OperationRequest, OperationResult, Outcome,
     deserialize,
 };
+use octarium_ui_ipc::inbound::{Reply, SubscriptionQueue};
 use octarium_wire::lifecycle::{WireResync, WireSubscriptionEvent};
 
 use super::*;

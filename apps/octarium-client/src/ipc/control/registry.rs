@@ -11,10 +11,10 @@ use octarium_api::{
     git::GitBranch,
     snapshots::{ProjectAgentSettings, RegistrySnapshot},
 };
-use octarium_client_workspace::registry::RegistryCommand;
-use octarium_client_workspace::registry::RegistryTransport;
 use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition};
 use octarium_protocol::RequestId;
+use octarium_ui_workspace::registry::RegistryCommand;
+use octarium_ui_workspace::registry::RegistryTransport;
 use octarium_wire::{
     catalog::WireCommandResult,
     lifecycle::{WireCommandOutcome, WireRetainedOutcome},
@@ -25,7 +25,7 @@ use super::{ClientControl, RemoteClient, RemoteError};
 #[cfg(test)]
 mod tests;
 
-pub use octarium_client_workspace::registry::rename::Outcome as RegistryCommandOutcome;
+pub use octarium_ui_workspace::registry::rename::Outcome as RegistryCommandOutcome;
 
 /// Observation authority, including the exact lane/origin and request ID.
 #[derive(Clone)]
@@ -167,15 +167,13 @@ fn decode_observe_outcome(
     }
 }
 
-impl octarium_client_workspace::registry::rename::OriginalObservation
-    for RegistryCommandObservation
-{
+impl octarium_ui_workspace::registry::rename::OriginalObservation for RegistryCommandObservation {
     async fn inspect(&self) -> RegistryCommandOutcome {
         self.observe_async().await
     }
 }
 
-impl octarium_client_workspace::registry::rename::PreparedRename for PreparedRegistryCommand {
+impl octarium_ui_workspace::registry::rename::PreparedRename for PreparedRegistryCommand {
     type Observation = RegistryCommandObservation;
 
     fn observation(&self) -> Self::Observation {

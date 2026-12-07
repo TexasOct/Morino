@@ -1,0 +1,491 @@
+//! Window-scoped session host projection, lifecycle custody, close admission, and first-send state.
+
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use nsh_core::{
+    element::reactive::{Owner, computed},
+    prelude::{Memo, Signal, batch, cleanup},
+};
+use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
+use octarium_ui_surface::window::close::{CloseHandle, ClosePromptItem};
+use octarium_ui_window::{
+    pane::PaneItem,
+    placement::{Placements, ResourceIdentity, ResourcePlacementId},
+};
+
+use crate::{
+    composer::state::{Composer, ComposerModel},
+    controller::{
+        closing::{CloseIntent, ClosedSession},
+        creation::FirstPromptReceipt,
+    },
+    first_prompt::Handoff,
+    row::SessionRow,
+    runtime::SessionsHandle,
+    tab::{CloseSnapshot, close_summary},
+};
+
+pub const HOST_SOFT_LIMIT: usize = 8;
+pub const FIRST_SEND_DOCK_TIME: Duration = Duration::from_millis(240);
+
+/// Revision/generation are receipt fences, not native-host identity.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HostId {
+    pub key: SessionKey,
+    pub incarnation: Option<u64>,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct HostModel {
+    request: u64,
+    connected: bool,
+    pub selected: Option<WorkspaceKey>,
+    service: Option<ServiceId>,
+    permission_submission: u64,
+    pub error: Option<String>,
+    pub sessions: Vec<SessionRow>,
+}
+
+impl HostModel {
+    #[allow(clippy::too_many_arguments)]
+    pub fn project(
+        request: u64,
+        connected: bool,
+        selected: Option<&WorkspaceKey>,
+        service: Option<&ServiceId>,
+        permission_submission: u64,
+        error: Option<&str>,
+        sessions: &[SessionRow],
+        id: &HostId,
+        retired: bool,
+    ) -> Self {
+        let in_scope = !retired && selected == Some(&id.key.workspace);
+        Self {
+            request,
+            connected,
+            selected: selected.cloned(),
+            service: service.cloned(),
+            permission_submission,
+            error: error.map(str::to_owned),
+            // Filter while borrowing: unrelated rows, files, Git and registry
+            // payloads are never cloned or retained by this host.
+            sessions: sessions
+                .iter()
+                .filter(|row| in_scope && row.key == id.key && row.incarnation == id.incarnation)
+                .cloned()
+                .collect(),
+        }
+    }
+}
+
+impl ComposerModel for HostModel {
+    fn request(&self) -> u64 {
+        self.request
+    }
+
+    fn connected(&self) -> bool {
+        self.connected
+    }
+
+    fn workspace(&self) -> Option<&WorkspaceKey> {
+        self.selected.as_ref()
+    }
+
+    fn service(&self) -> Option<&ServiceId> {
+        self.service.as_ref()
+    }
+
+    fn sessions(&self) -> &[SessionRow] {
+        &self.sessions
+    }
+
+    fn permission_submission(&self) -> u64 {
+        self.permission_submission
+    }
+
+    fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    fn set_error(&mut self, error: String) {
+        self.error = Some(error);
+    }
+}
+
+#[derive(Clone)]
+pub struct SessionComposerHost {
+    pub id: HostId,
+    pub composer: Composer<HostModel>,
+    pub model: Signal<HostModel>,
+    pub owner: Owner,
+    alive: Rc<Cell<bool>>,
+    mounted: Rc<Cell<bool>>,
+    pub retired: Signal<bool>,
+    last_used: Rc<Cell<u64>>,
+}
+
+impl PartialEq for SessionComposerHost {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl SessionComposerHost {
+    pub fn new(
+        id: HostId,
+        composer: Composer<HostModel>,
+        model: Signal<HostModel>,
+        owner: Owner,
+        alive: Rc<Cell<bool>>,
+        retired: Signal<bool>,
+        last_used: Rc<Cell<u64>>,
+    ) -> Self {
+        Self {
+            id,
+            composer,
+            model,
+            owner,
+            alive,
+            mounted: Rc::new(Cell::new(false)),
+            retired,
+            last_used,
+        }
+    }
+
+    pub fn live(&self) -> bool {
+        self.alive.get() && self.owner.is_live()
+    }
+
+    pub fn is_mounted(&self) -> bool {
+        self.mounted.get()
+    }
+
+    pub fn last_used(&self) -> u64 {
+        self.last_used.get()
+    }
+
+    pub fn touch(&self, recency: u64) {
+        self.last_used.set(recency);
+    }
+
+    pub fn deactivate(&self) {
+        self.alive.set(false);
+    }
+
+    /// The keyed row is the native parent's lifetime boundary. Dispose reactive
+    /// custody only after that row's callbacks have been disconnected.
+    pub fn mount(&self) {
+        assert!(!self.mounted.replace(true), "session host mounted twice");
+        let host = self.clone();
+        cleanup(move || {
+            host.mounted.set(false);
+            host.dispose();
+        });
+    }
+
+    pub fn dispose(&self) {
+        self.alive.set(false);
+        self.owner.dispose();
+    }
+}
+
+/// Logical tab ownership independent of native composer mount lifetime.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SessionInstance {
+    pub key: SessionKey,
+}
+
+impl SessionInstance {
+    pub fn hosts(&self, hosts: Signal<Vec<SessionComposerHost>>) -> Memo<Vec<SessionComposerHost>> {
+        let key = self.key.clone();
+        computed(move || {
+            hosts.with(|all| {
+                all.iter()
+                    .filter(|host| host.id.key == key)
+                    .cloned()
+                    .collect()
+            })
+        })
+    }
+
+    pub fn collect(
+        instances: Signal<Vec<SessionInstance>>,
+        hosts: Signal<Vec<SessionComposerHost>>,
+        placements: Signal<Placements>,
+    ) {
+        let keep = |instance: &SessionInstance| {
+            hosts.with_untracked(|all| all.iter().any(|h| h.id.key == instance.key))
+                || placements.with_untracked(|p| {
+                    p.destinations.iter().any(|((w, _), tabs)| {
+                        w == &instance.key.workspace
+                            && tabs
+                                .items
+                                .contains(&PaneItem::session(instance.key.clone()))
+                    })
+                })
+        };
+        if instances.with_untracked(|all| all.iter().any(|i| !keep(i))) {
+            batch(|| instances.update(|all| all.retain(keep)));
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct FirstSend {
+    pub prompt: Handoff,
+    pub dock_started_at: Option<Instant>,
+    pub dock_progress: f32,
+}
+
+impl FirstSend {
+    pub fn new(receipt: FirstPromptReceipt, animate_dock: bool, now: Instant) -> Self {
+        Self {
+            prompt: Handoff::new(receipt),
+            dock_started_at: animate_dock.then_some(now),
+            dock_progress: if animate_dock { 0.0 } else { 1.0 },
+        }
+    }
+
+    pub fn dock_progress_for(dock_started_at: Option<Instant>, now: Instant) -> (f32, bool) {
+        let progress = dock_started_at.map_or(1.0, |at| {
+            let linear = now.saturating_duration_since(at).as_secs_f32()
+                / FIRST_SEND_DOCK_TIME.as_secs_f32();
+            1.0 - (1.0 - linear.clamp(0.0, 1.0)).powi(3)
+        });
+        (progress, progress == 1.0)
+    }
+}
+
+pub fn closed_session(identity: &ResourceIdentity) -> Option<ClosedSession<'_>> {
+    let ResourceIdentity::Session {
+        key,
+        incarnation,
+        generation,
+        authority_request,
+        service,
+        ..
+    } = identity
+    else {
+        return None;
+    };
+    Some(ClosedSession {
+        key,
+        incarnation: *incarnation,
+        generation: *generation,
+        request: *authority_request,
+        service: service.as_ref(),
+    })
+}
+
+pub fn confirms_session_close(
+    identity: &ResourceIdentity,
+    request: u64,
+    service: Option<&ServiceId>,
+    sessions: &[SessionRow],
+) -> bool {
+    let ResourceIdentity::Session { revision, .. } = identity else {
+        return false;
+    };
+    closed_session(identity)
+        .is_some_and(|session| session.confirms(*revision, request, service, sessions))
+}
+
+pub fn should_retire_session_host<'a>(
+    resource: &'a ResourcePlacementId,
+    placements: &Placements,
+) -> Option<ClosedSession<'a>> {
+    let session = closed_session(&resource.identity)?;
+    let retire = session.retires_host(placements.resources.keys().filter_map(|known| {
+        if known.workspace != resource.workspace {
+            return None;
+        }
+        let ResourceIdentity::Session {
+            key, incarnation, ..
+        } = &known.identity
+        else {
+            return None;
+        };
+        Some((key, *incarnation, known.same_close_owner(resource)))
+    }));
+    retire.then_some(session)
+}
+
+pub fn admit_session_close(
+    sessions: &SessionsHandle,
+    workspace: &WorkspaceKey,
+    identity: &ResourceIdentity,
+) -> Result<Option<CloseHandle>, String> {
+    let Some(closed) = closed_session(identity) else {
+        return Err("Session close identity mismatch".into());
+    };
+    let (intent, handle) = CloseIntent::capture(
+        workspace.clone(),
+        closed.key.clone(),
+        closed.incarnation,
+        closed.generation,
+        closed.request,
+        closed.service.cloned(),
+    )?;
+    sessions.close_session(intent)?;
+    Ok(Some(handle))
+}
+
+pub fn session_close_summary(
+    pane: Option<&[PaneItem]>,
+    sessions: &[SessionRow],
+) -> Option<ClosePromptItem> {
+    let states = match pane {
+        Some(items) => items
+            .iter()
+            .filter_map(PaneItem::as_session)
+            .filter_map(|key| sessions.iter().find(|row| &row.key == key))
+            .map(|row| row.state.clone())
+            .collect(),
+        None => sessions.iter().map(|row| row.state.clone()).collect(),
+    };
+    close_summary(&CloseSnapshot { states })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use octarium_api::BackendId;
+    use octarium_domain::{RuntimeState, SessionId, workspace::WorkspaceId};
+
+    use super::*;
+    use crate::{
+        controller::{AgentView, CompletionView, ComposerView, QueueView, SettingsView, StopView},
+        row::RowRecord,
+    };
+
+    fn key(name: &str) -> SessionKey {
+        SessionKey {
+            workspace: WorkspaceKey {
+                backend: BackendId::parse("host-model").unwrap(),
+                workspace: WorkspaceId::parse("workspace").unwrap(),
+            },
+            session: SessionId::new(name),
+        }
+    }
+
+    fn row_with_incarnation(key: SessionKey, incarnation: Option<u64>) -> SessionRow {
+        let title = key.session.0.clone();
+        SessionRow::from_record(RowRecord {
+            key,
+            title,
+            state: RuntimeState::Idle,
+            revision: 1,
+            generation: Some(1),
+            incarnation,
+            transcript: Arc::default(),
+            reading_namespace: 0,
+            composer: ComposerView::default(),
+            completion: CompletionView::default(),
+            agent: AgentView::default(),
+            session_settings: Arc::new(SettingsView::default()),
+            subagents: Default::default(),
+            stop: StopView::default(),
+            queue: QueueView::default(),
+            recovery_status: String::new(),
+            permissions: Vec::new(),
+            permission_timeout: None,
+            history_error: None,
+        })
+    }
+
+    #[test]
+    fn projection_keeps_only_exact_host_and_composer_authority() {
+        let key = key("kept");
+        let id = HostId {
+            key: key.clone(),
+            incarnation: Some(1),
+        };
+        let service = ServiceId {
+            backend: key.workspace.backend.clone(),
+            epoch: 7,
+        };
+        let mut kept = row_with_incarnation(key.clone(), Some(1));
+        kept.composer.text = "kept draft".into();
+        let mut sessions = vec![kept, row_with_incarnation(key.clone(), Some(2))];
+        for index in 0..64 {
+            let mut unrelated = key.clone();
+            unrelated.session = SessionId::new(format!("other-{index}"));
+            sessions.push(row_with_incarnation(unrelated, Some(1)));
+        }
+        let projected = HostModel::project(
+            41,
+            true,
+            Some(&key.workspace),
+            Some(&service),
+            29,
+            Some("published refusal"),
+            &sessions,
+            &id,
+            false,
+        );
+        assert_eq!(projected.sessions.len(), 1);
+        assert_eq!(projected.sessions[0].key, key);
+        assert_eq!(projected.sessions[0].incarnation, Some(1));
+        assert_eq!(projected.sessions[0].composer.text, "kept draft");
+        assert_eq!(projected.request(), 41);
+        assert!(projected.connected());
+        assert_eq!(projected.workspace(), Some(&key.workspace));
+        assert_eq!(projected.service(), Some(&service));
+        assert_eq!(projected.permission_submission(), 29);
+        assert_eq!(projected.error(), Some("published refusal"));
+
+        sessions[0].composer.text = "later draft".into();
+        assert_eq!(projected.sessions[0].composer.text, "kept draft");
+        assert!(
+            HostModel::project(
+                41,
+                true,
+                Some(&key.workspace),
+                Some(&service),
+                29,
+                None,
+                &sessions,
+                &id,
+                true,
+            )
+            .sessions
+            .is_empty()
+        );
+        assert!(
+            HostModel::project(
+                41,
+                true,
+                None,
+                Some(&service),
+                29,
+                None,
+                &sessions,
+                &id,
+                false,
+            )
+            .sessions
+            .is_empty()
+        );
+        sessions[0].incarnation = Some(3);
+        assert!(
+            HostModel::project(
+                41,
+                true,
+                Some(&key.workspace),
+                Some(&service),
+                29,
+                None,
+                &sessions,
+                &id,
+                false,
+            )
+            .sessions
+            .is_empty()
+        );
+    }
+}

@@ -591,8 +591,8 @@ mod tests {
         }
         #[component]
         fn Confirmation() -> impl IntoElement {
-            use crate::nsh::window::closing::{CloseKind, ClosePrompt};
             use octarium_i18n::message::UiText;
+            use octarium_ui_window::closing::{CloseKind, ClosePrompt};
 
             let state = ViewState::fixture_unavailable();
             let request = state.window_close.pending();

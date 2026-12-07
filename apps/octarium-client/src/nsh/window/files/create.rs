@@ -10,7 +10,7 @@ use octarium_ui_files::{
 };
 
 use super::super::*;
-use crate::runtime::files::create::Capture;
+use octarium_ui_files::runtime::FileCreateCapture as Capture;
 
 fn observation(model: &model::Model) -> Observation<'_> {
     Observation {
@@ -87,16 +87,20 @@ impl ViewState {
                 connection_available: self.connection.is_some(),
             })
         })?;
-        let connection = self.connection.as_ref().ok_or_else(|| {
-            BackendError::new(ErrorCode::WorkerFailed, "The connection is unavailable")
-        })?;
+        let files = self
+            .connection
+            .as_ref()
+            .and_then(|connection| connection.feature::<super::super::FilesHandle>())
+            .ok_or_else(|| {
+                BackendError::new(ErrorCode::WorkerFailed, "The connection is unavailable")
+            })?;
         (self.file_creation.start)(
             admitted,
             Rc::new(move || {
                 trigger.focus();
             }),
             &mut |parent| {
-                let ticket = connection.prepare_file_directory(capture.clone(), parent)?;
+                let ticket = files.prepare_file_directory(capture.clone(), parent)?;
                 self.dismiss_file_mutation();
                 Ok(ticket)
             },
@@ -135,8 +139,12 @@ impl ViewState {
                 })
             },
             refresh: &|intent| {
-                if let Some(connection) = &self.connection {
-                    let _ = connection.files(intent);
+                if let Some(files) = self
+                    .connection
+                    .as_ref()
+                    .and_then(|connection| connection.feature::<super::super::FilesHandle>())
+                {
+                    let _ = files.submit(intent);
                 }
             },
         });

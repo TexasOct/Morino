@@ -6,7 +6,10 @@ mod transfer;
 use nsh_core::element::reactive::{Runtime, create_root};
 use octarium_api::{BackendId, SessionKey, WorkspaceKey};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
-use octarium_ui_git::{reader::GitScope, view::git::tiled::GitTile};
+use octarium_ui_git::{
+    reader::GitScope,
+    view::git::{tab::GitPaneItem, tiled::GitTile},
+};
 use octarium_ui_sessions::row::{RowRecord, SessionRow};
 use octarium_ui_surface::dock::tiling::Axis;
 

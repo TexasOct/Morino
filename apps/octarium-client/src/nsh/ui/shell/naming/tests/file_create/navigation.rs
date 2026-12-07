@@ -3,8 +3,8 @@ use octarium_api::{
     WorkspaceKey,
     files::operations::{FileCreateObservation, FileOperationStatus},
 };
-use octarium_client_store::ClientStore;
 use octarium_ui_files::{browser::FilesScope, view::files::FILES_DRAWER};
+use octarium_ui_store::ClientStore;
 use octarium_ui_surface::{Registry, Surface};
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
@@ -140,15 +140,23 @@ fn daemon_late_create_receipt_does_not_refresh_after_return_to_the_same_lease() 
     let (a, root_a) = workspace("create-a");
     let (b, root_b) = workspace("create-b");
     let client = directory.path().join("client");
-    let connection = Connection::start_isolated(socket.clone(), client.clone()).unwrap();
+    let connection = Connection::start_isolated_with(
+        socket.clone(),
+        client.clone(),
+        crate::nsh::window::install_client_features_for_test(),
+    )
+    .unwrap();
+    let files = connection
+        .feature::<crate::nsh::window::FilesHandle>()
+        .unwrap();
     let (arrived, reply) = mpsc::channel();
     let (release, held) = mpsc::channel();
-    connection.probe_file_create_reply(move |observation| {
+    files.probe_file_create_reply(move |observation| {
         if arrived.send(observation.clone()).is_ok() {
             let _ = held.recv_timeout(Duration::from_secs(60));
         }
     });
-    assert!(connection.take_files_refresh_attempts().is_empty());
+    assert!(files.take_refresh_attempts().is_empty());
     LIVE_CONFIG.with(|slot| slot.replace(Some((connection, socket, client))));
     let mut ui = MenuHarness::new(&Root::new::<LiveFilesDrawer>(|| ()), 500.0, 700.0);
     wait(&mut ui, "connected", |state| {
@@ -225,7 +233,9 @@ fn daemon_late_create_receipt_does_not_refresh_after_return_to_the_same_lease() 
             .connection
             .as_ref()
             .unwrap()
-            .take_files_refresh_attempts();
+            .feature::<crate::nsh::window::FilesHandle>()
+            .unwrap()
+            .take_refresh_attempts();
         assert!(
             attempts.is_empty(),
             "old scope attempted {} refresh(es) after return",

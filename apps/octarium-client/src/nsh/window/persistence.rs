@@ -17,8 +17,8 @@ use octarium_domain::workspace::{
 };
 use octarium_ui_sessions::tab::saved::{RestoreAction, SavedTabRestore};
 
-use octarium_client_store::ClientStore;
 use octarium_ui_settings::preferences::LocalStateHandle;
+use octarium_ui_store::ClientStore;
 use octarium_ui_surface::window::layout as topology;
 
 use super::{
@@ -30,7 +30,7 @@ use super::{
         projection::Pane,
     },
 };
-use crate::runtime::workspace::controller::{WorkspaceController, content::ContentLayout};
+use octarium_ui_runtime::workspace_controller::{WorkspaceController, content::ContentLayout};
 
 /// Only a live registry for the saved backend can answer whether the key exists.
 fn startup_workspace_present(model: &Model, saved: &WorkspaceKey) -> Option<bool> {
@@ -79,7 +79,7 @@ struct Retained {
     content: Option<ContentLayout>,
     controller: WorkspaceController,
     saves: topology::LayoutSaveSchedule,
-    startup: octarium_client_workspace::selection::StartupSelection,
+    startup: octarium_ui_workspace::selection::StartupSelection,
     terminal_hints_loaded: bool,
 }
 impl Retained {
@@ -182,8 +182,8 @@ impl ViewState {
         if let Some(connection) = &self.connection {
             connection.install_presentation_store(store.clone());
         }
-        if let (Some(connection), Some(local)) = (&self.connection, &local) {
-            connection.install_local_preferences(local.clone());
+        if let Some(local) = &local {
+            self.install_file_tree_preferences(local.clone());
         }
         let retained = Rc::new(RefCell::new(Retained::default()));
         let checkpoint_state = self.clone();
@@ -274,14 +274,18 @@ impl ViewState {
             let (selected, observation_request, startup_selection) =
                 state.model.with_untracked(|model| {
                     if !retained.terminal_hints_loaded && !model.workspaces.is_empty() {
-                        if let Some(connection) = &state.connection {
+                        if let Some(terminal) = state
+                            .connection
+                            .as_ref()
+                            .and_then(|c| c.feature::<crate::nsh::window::TerminalHandle>())
+                        {
                             for row in &model.workspaces {
                                 if let Some(id) =
                                     octarium_ui_terminal::binding::SavedTerminal::first_shell(
                                         ContentLayout::read(&store, &row.key).panes(),
                                     )
                                 {
-                                    connection.restore_terminal_identity(row.key.clone(), id);
+                                    terminal.restore_identity(row.key.clone(), id);
                                 }
                             }
                         }
@@ -303,12 +307,15 @@ impl ViewState {
                 });
             if let Some(saved) = startup_selection {
                 drop(retained);
-                if let Some(connection) = &state.connection
+                if let Some(terminal) = state
+                    .connection
+                    .as_ref()
+                    .and_then(|c| c.feature::<crate::nsh::window::TerminalHandle>())
                     && let Some(id) = octarium_ui_terminal::binding::SavedTerminal::first_shell(
                         ContentLayout::read(&store, &saved).panes(),
                     )
                 {
-                    connection.restore_terminal_identity(saved.clone(), id);
+                    terminal.restore_identity(saved.clone(), id);
                 }
                 state.select_workspace(saved);
                 return;
@@ -562,7 +569,8 @@ impl ViewState {
             if let Some(binding) = self
                 .connection
                 .as_ref()
-                .and_then(|c| c.retained_terminal(request))
+                .and_then(|c| c.feature::<crate::nsh::window::TerminalHandle>())
+                .and_then(|t| t.retained(request))
                 && let Err(error) =
                     binding
                         .controller
@@ -685,7 +693,11 @@ impl ViewState {
         let tree = self.topology.get_untracked();
         let (active, leaves) = (tree.active(), tree.leaves());
         let next = self.placements.with_untracked(|current| {
-            if let Some(connection) = &self.connection {
+            if let Some(sessions) = self
+                .connection
+                .as_ref()
+                .and_then(|connection| connection.feature::<super::SessionsHandle>())
+            {
                 self.request_selected_session_restores(
                     model,
                     workspace,
@@ -694,7 +706,7 @@ impl ViewState {
                     |action| {
                         // Full mailbox: retry on the next pass. The mailbox
                         // and worker deduplicate admitted attempts.
-                        let _ = action.submit(connection.sessions());
+                        let _ = action.submit(sessions.mailbox());
                     },
                 );
             }

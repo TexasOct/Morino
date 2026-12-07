@@ -1,10 +1,8 @@
 //! Captured workspace/session rename, original request custody and non-replaying probes.
-use octarium_client_workspace::registry::rename::{
+pub(crate) use octarium_ui_surface::window::rename::RenamePhase as Phase;
+use octarium_ui_workspace::registry::rename::{
     self as registry_rename, AppliedRename, Capture as _, Publication, Target,
 };
-pub(crate) use octarium_ui_sessions::controller::naming::SessionCapture;
-use octarium_ui_sessions::controller::naming::SessionTicket;
-pub(crate) use octarium_ui_surface::window::rename::RenamePhase as Phase;
 
 use super::*;
 use crate::ipc::RegistryCommandObservation;
@@ -12,7 +10,7 @@ use crate::ipc::RegistryCommandObservation;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub(crate) use octarium_client_workspace::registry::rename::{
+pub(crate) use octarium_ui_workspace::registry::rename::{
     NameError, ProjectCapture, WorkspaceCapture as Capture, validate_name, validate_registry_name,
 };
 
@@ -187,73 +185,5 @@ impl Worker {
         if let Some(executor) = executor {
             crate::async_runtime::spawn(executor);
         }
-    }
-}
-
-fn session_current(capture: &SessionCapture, model: &Snapshot) -> bool {
-    capture.current(model.request, model.observed_scope(), &model.sessions)
-}
-
-pub(super) struct SessionQueued(Option<(SessionCapture, String, SessionTicket)>);
-
-impl Drop for SessionQueued {
-    fn drop(&mut self) {
-        if let Some((_, _, ticket)) = self.0.take() {
-            ticket.fail_before_dispatch("The connection closed before the rename was sent".into());
-        }
-    }
-}
-
-impl SessionQueued {
-    pub(super) fn dispatch(mut self, worker: &mut Worker) {
-        let (capture, name, ticket) = self.0.take().expect("queued rename consumed once");
-        if worker.stop.load(Ordering::Acquire)
-            || worker.request.load(Ordering::Acquire) != capture.request
-            || !session_current(&capture, &worker.model)
-        {
-            ticket.fail_before_dispatch("The captured session observation changed".into());
-            return;
-        }
-        let workspace = capture.session.workspace.clone();
-        let service = capture.service.clone();
-        if let Err(error) = worker.session_renames.start(
-            crate::async_runtime::runtime(),
-            capture,
-            name,
-            ticket.clone(),
-            || {
-                let observation = worker.observation.as_ref()?;
-                (observation.service == service && observation.workspace.key() == &workspace).then(
-                    || {
-                        let owner: Arc<dyn Send + Sync> = observation.workspace.clone();
-                        (observation.backend.clone(), owner)
-                    },
-                )
-            },
-        ) {
-            ticket.fail_before_dispatch(error);
-        }
-    }
-}
-
-impl Connection {
-    pub(crate) fn rename_session(
-        &self,
-        capture: SessionCapture,
-        name: String,
-    ) -> Result<SessionTicket, String> {
-        if self.stop.load(Ordering::Acquire)
-            || self.request.load(Ordering::Acquire) != capture.request
-        {
-            return Err("The captured session observation changed".into());
-        }
-        let ticket = SessionTicket::default();
-        self.panes
-            .try_send(PaneIntent::new(
-                SessionQueued(Some((capture, name, ticket.clone()))),
-                SessionQueued::dispatch,
-            ))
-            .map_err(|_| "The rename command mailbox is busy or unavailable".to_owned())?;
-        Ok(ticket)
     }
 }

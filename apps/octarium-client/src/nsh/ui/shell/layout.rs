@@ -2,6 +2,7 @@
 use nsh_base::ResizeHandleState;
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
+use octarium_ui_git::view::git::tab::GitPaneItem;
 use octarium_ui_surface::drawer::resize::{DrawerSide, ResizeState, resize_grip_with_edge};
 use octarium_ui_theme::design::breakpoint;
 

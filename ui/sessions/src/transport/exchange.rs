@@ -13,7 +13,7 @@ use octarium_wire::{
     ids::WireWorkspaceKey,
 };
 
-use octarium_client_ipc::request::{Receipt, RequestError, Requests};
+use octarium_ui_ipc::request::{Receipt, RequestError, Requests};
 
 #[derive(Debug)]
 pub enum ExchangeError {

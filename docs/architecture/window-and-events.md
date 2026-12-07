@@ -7,7 +7,7 @@
 | 层 | 负责什么 | 从哪里读 |
 | --- | --- | --- |
 | NSH Core、Engine 与平台宿主 | 声明式 `Window`、`WindowRef`、布局、命中和焦点路由；AppKit / GPUI 执行原生窗口请求并回报实际状态 | [NSH 版本与宿主入口](../../apps/octarium-client/src/nsh/README.md)，实际版本以 [`Cargo.lock`](../../Cargo.lock) 为准 |
-| Octarium Shell | 组合 `main` 窗口；决定应用激活、隐藏、关闭和退出；管理工作区、分栏、标签、页面挂载和跨模块快捷键 | [`app.rs`](../../apps/octarium-client/src/nsh/app.rs)、[`app/desktop.rs`](../../apps/octarium-client/src/nsh/app/desktop.rs)、[`window.rs`](../../apps/octarium-client/src/nsh/window.rs) |
+| Octarium Shell | 组合 `main` 窗口；决定应用激活、隐藏、关闭和退出；组装 [`octarium-ui-window`](../../ui/window/README.md) 内核与功能窗口模块（`ui/{sessions,files,terminal}/src/window.rs`、`ui/git/src/view/git/tab.rs`），并管理工作区持久化与页面挂载 | [`app.rs`](../../apps/octarium-client/src/nsh/app.rs)、[`app/desktop.rs`](../../apps/octarium-client/src/nsh/app/desktop.rs)、[`window.rs`](../../apps/octarium-client/src/nsh/window.rs)、[`ui/window`](../../ui/window/README.md) |
 | 功能模块与共享 UI | 功能状态、局部交互与视图；复用页注册、组件和主题，由 client 注入访问后端所需的端口 | [`ui/surface`](../../ui/surface/README.md)、[`ui/component`](../../ui/component/README.md)、[设计规范](../../DESIGN.md) |
 
 `window.rs` 的 `ViewState` 管理工作区 UI，不是原生窗口句柄。NSH 的 `WindowRef` 也不持有会话、标签或 daemon 状态。
@@ -55,7 +55,7 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 
 ## 通用行为契约与代码归属
 
-共用 trait 由 `ui/surface` 定义，功能 crate 提供该资源独有的事实与动作，client Shell 负责注册、路由和跨资源协调。窗口事件和部分 Tab 行为通过回调或描述符接入，**没有一个包揽所有行为的 `Window` / `Tab` trait**。
+共用 trait 由 `ui/surface` 与 `ui/window` 定义，功能 crate 提供该资源独有的事实、窗口模型与动作，client Shell 负责注册、持久化和跨资源协调。窗口事件和部分 Tab 行为通过回调或描述符接入，**没有一个包揽所有行为的 `Window` / `Tab` trait**。
 
 ### 共用 Rust trait
 
@@ -69,7 +69,7 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 
 | 行为 | 当前接入点 | 代码归属 |
 | --- | --- | --- |
-| 关闭判断与确认汇总 | `CloseBehavior` 在同一条注册记录中提供单标签确认、多目标汇总和执行入口；确认与执行仍各自独立 | [`kinds/close/registered.rs`](../../apps/octarium-client/src/nsh/window/kinds/close/registered.rs) 按资源收集具体类型的数据。分栏只看其标签；整窗还看保留的编辑器和终端控制器。汇总按会话、终端、文件排列，无需提示的项不显示。 |
+| 关闭判断与确认汇总 | `CloseBehavior` 在同一条注册记录中提供单标签确认、多目标汇总和执行入口；确认与执行仍各自独立 | [`ui/window/src/closing.rs`](../../ui/window/src/closing.rs) 持有通用 `CloseGuard` 与汇总原语，各功能关闭策略分别归属 [`ui/sessions/src/window.rs`](../../ui/sessions/src/window.rs)、[`ui/terminal/src/window.rs`](../../ui/terminal/src/window.rs) 与 [`ui/files/src/window.rs`](../../ui/files/src/window.rs)，[`kinds/close/registered.rs`](../../apps/octarium-client/src/nsh/window/kinds/close/registered.rs) 按注册表装配。分栏只看其标签；整窗还看保留的编辑器和终端控制器。汇总按会话、终端、文件排列，无需提示的项不显示。 |
 | 关闭请求去重 | `CloseQueue` 接收显式的分栏键；结果仍按完整捕获目标核对 | [`Pane`](../../apps/octarium-client/src/nsh/window/pane/projection.rs) 提供键，[`CloseQueue`](../../ui/surface/src/window/close.rs) 管理请求。 |
 | 重命名 | 功能提供名称校验，Shell 核对当前目标后提交 | [会话](../../ui/sessions/src/tab.rs)和[文件](../../ui/files/src/view/files/tab.rs)提供校验规则；Shell 管理[会话重命名](../../apps/octarium-client/src/nsh/window/rename.rs)和[文件重命名](../../apps/octarium-client/src/nsh/window/files/mutate.rs)的弹窗与请求。 |
 | 调整分栏尺寸 | 拖柄通过回调报告限制范围内的比例 | 共享[分栏拖柄](../../ui/surface/src/dock/splitter.rs)负责拖动和键盘调整；调用方保存状态。原生窗口尺寸仍走 `WindowRef`。 |
@@ -80,7 +80,7 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 | 标签拖放 | `TabDrag`、`DragSession` 和命中位置是共享数据与回调；标签类型记录可提供准备与轮询钩子；没有钩子时直接进入提交流程 | [`ui/surface::dock::drag`](../../ui/surface/src/dock/drag.rs) 管测量与拖动状态；Shell 的 [`drag/gesture.rs`](../../apps/octarium-client/src/nsh/window/drag/gesture.rs) 管手势与预览，[`drop_tab_to`](../../apps/octarium-client/src/nsh/window/drag.rs) 提交布局变更，[`kinds/drag.rs`](../../apps/octarium-client/src/nsh/window/kinds/drag.rs) 接入资源准备。 |
 | 标签与布局保存、恢复 | 恢复选择与宿主的钩子按标签类型注册；布局编解码单独维护；保存的 Dock 数据不是原生窗口坐标 | Shell 的 [`restore_dock`](../../apps/octarium-client/src/nsh/window/persistence.rs) 重建分栏和标签，由 [`kinds/persistence.rs`](../../apps/octarium-client/src/nsh/window/kinds/persistence.rs) 与 [`kinds/restore.rs`](../../apps/octarium-client/src/nsh/window/kinds/restore.rs) 解释各类记录并恢复选择或宿主状态。 |
 
-新增嵌入页面只需提供页面工厂。新增标签类型时，在 [`PaneItem`](../../apps/octarium-client/src/nsh/window/pane/item.rs) 接入标签身份，再到 [`window/kinds.rs`](../../apps/octarium-client/src/nsh/window/kinds.rs) 的 `BUILT_INS` 添加一条记录：先提供 `TabKind`，再按需指定选择、关闭、拖放与恢复钩子。需要 Dock 内容工厂的标签在 `dock/body.rs` 装配。不要为缺省行为另写空实现。 [`ResourceIdentity`](../../apps/octarium-client/src/nsh/window/pane/placement.rs) 是 Shell 内部枚举，这张表不对外开放。
+新增嵌入页面只需提供页面工厂。新增标签类型时，在 [`PaneItem`](../../ui/window/src/pane.rs)（以及需要自定义载荷的 `PanePayload`）接入标签身份，再到 [`window/kinds.rs`](../../apps/octarium-client/src/nsh/window/kinds.rs) 的 `BUILT_INS` 添加一条记录：先提供 `TabKind`，再按需指定选择、关闭、拖放与恢复钩子。需要 Dock 内容工厂的标签在 `dock/body.rs` 装配。不要为缺省行为另写空实现。[`ResourceIdentity`](../../ui/window/src/placement.rs) 与 [`Placements`](../../ui/window/src/placement.rs) 由 `ui/window` 持有通用结构。
 
 ## 如何构建一个功能模块
 

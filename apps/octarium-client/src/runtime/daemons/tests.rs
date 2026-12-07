@@ -19,6 +19,37 @@ impl Drop for DaemonGuard {
     }
 }
 
+fn install_git() -> octarium_ui_runtime::feature::FeatureInstaller {
+    Box::new(|env, handles, registry| {
+        let (handle, feature) = octarium_ui_git::runtime::install(env)?;
+        handles.insert(handle);
+        registry.register(feature);
+        Ok(())
+    })
+}
+
+fn wait_git(
+    connection: &Connection,
+    predicate: impl Fn(&octarium_ui_git::reader::GitView) -> bool,
+) -> octarium_ui_git::reader::GitView {
+    let git = connection
+        .feature::<octarium_ui_git::runtime::GitHandle>()
+        .expect("git feature installed");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let _ = git.try_take();
+        let view = git.snapshot().view;
+        if predicate(&view) {
+            return view;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "multi-daemon git snapshot deadline"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn wait_snapshot(connection: &Connection, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -683,6 +714,7 @@ fn removing_startup_profile_detaches_without_stopping_daemon_or_claiming_local()
         client,
         Some(startup.clone()),
         std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        Box::new(|_, _, _| Ok(())),
     )
     .unwrap();
     let online = wait_snapshot(&connection, |model| {
@@ -739,7 +771,7 @@ fn dead_link_closes_zombie_primary_lane_and_schedules_reconnect() {
         )
         .unwrap(),
     ));
-    let mut worker = crate::runtime::session::closing::tests::worker();
+    let mut worker = crate::runtime::tests::session_closing::worker();
     worker.backend = BackendOwner::new(
         crate::management::LocalProfile::attach(socket),
         directory.path().join("client"),
@@ -854,7 +886,7 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
         .unwrap();
 
     let client_dir = directory.path().join("client");
-    let connection = Connection::start_isolated(socket_a, client_dir).unwrap();
+    let connection = Connection::start_isolated_with(socket_a, client_dir, install_git()).unwrap();
     wait_snapshot(&connection, |model| model.connected);
 
     let remote_id = ProfileId::parse("tcp-host-b").unwrap();
@@ -948,27 +980,29 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
 
     use octarium_api::git::{GitCommitTarget, GitDiffContent, GitGraphQuery};
     use octarium_ui_git::reader::{GitAction, GitIntent, GitView};
-    connection.set_git_demand(select_req, observing_b.service);
-    let ready = wait_snapshot(&connection, |m| {
-        m.git.scope.is_some() && m.git.status().is_some()
+    let git = connection
+        .feature::<octarium_ui_git::runtime::GitHandle>()
+        .unwrap();
+    git.set_demand(select_req, observing_b.service);
+    let ready = wait_git(&connection, |view| {
+        view.scope.is_some() && view.status().is_some()
     });
     let read = |view: &GitView, action| {
-        (connection.git_submit)(GitIntent {
+        git.submit(GitIntent {
             scope: view.scope.clone().unwrap(),
             generation: view.generation,
             action,
         })
         .unwrap();
-        let result = wait_snapshot(&connection, |m| {
-            m.git.generation > view.generation && !m.git.loading
-        })
-        .git;
+        let result = wait_git(&connection, |m| {
+            m.generation > view.generation && !m.loading
+        });
         assert!(result.error.is_none(), "{:?}", result.error);
         assert!(result.graph_error.is_none(), "{:?}", result.graph_error);
         result
     };
     let graph = read(
-        &ready.git,
+        &ready,
         GitAction::Graph(GitGraphQuery {
             filter: Default::default(),
             cursor: None,

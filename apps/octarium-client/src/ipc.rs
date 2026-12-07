@@ -33,11 +33,11 @@ pub use dial::{
     LocalDaemon,
     connector::{default_socket_path, hello_for_socket},
 };
-pub use octarium_client_ipc::{Connection, ConnectionError, hello};
 pub use octarium_ui_files::create::{
     CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, PreparedFileCreate,
 };
 pub use octarium_ui_git::ipc::{GitCancellation, RemoteGit, RemoteGitOperation, RemoteGitResult};
+pub use octarium_ui_ipc::{Connection, ConnectionError, hello};
 pub use octarium_ui_terminal::daemon::{PtyOpener, PtyOutput, PtySize, PtyStatus, RemotePty};
 pub use remote::{
     CALL_TIMEOUT, Invalidation, InvalidationReason, LinkHealth, LinkHealthSnapshot,

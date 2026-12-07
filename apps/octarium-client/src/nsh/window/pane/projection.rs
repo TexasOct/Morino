@@ -243,19 +243,21 @@ impl Pane {
         {
             return;
         }
-        if let Err(error) = connection.terminal_admission().open(
-            model.request,
-            model.selected.as_ref(),
-            agent,
-            |request| {
-                let Some(next) = self.plan_navigation(PaneItem::terminal(request)) else {
-                    return false;
-                };
-                self.publish_navigation(next);
-                self.state.request_terminal_focus(request);
-                true
-            },
-        ) {
+        let Some(terminal) = connection.feature::<crate::nsh::window::TerminalHandle>() else {
+            return;
+        };
+        if let Err(error) =
+            terminal
+                .admission()
+                .open(model.request, model.selected.as_ref(), agent, |request| {
+                    let Some(next) = self.plan_navigation(PaneItem::terminal(request)) else {
+                        return false;
+                    };
+                    self.publish_navigation(next);
+                    self.state.request_terminal_focus(request);
+                    true
+                })
+        {
             self.state.model.update(|m| m.error = Some(error));
         }
     }
@@ -265,7 +267,8 @@ impl Pane {
             .state
             .connection
             .as_ref()
-            .and_then(|c| c.retained_terminal(request))
+            .and_then(|c| c.feature::<crate::nsh::window::TerminalHandle>())
+            .and_then(|t| t.retained(request))
         {
             if let Err(error) = binding.launch_if_idle() {
                 self.state.model.update(|m| m.error = Some(error));

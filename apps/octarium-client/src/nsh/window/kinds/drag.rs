@@ -47,7 +47,7 @@ pub(super) fn file_prepare(
     else {
         return Preparation::Refused;
     };
-    let Some(authority) = capture.file_authority() else {
+    let Some(authority) = capture.authority() else {
         return Preparation::Refused;
     };
     let ticket = match authority.prepare(file, *incarnation) {
@@ -81,7 +81,7 @@ pub(super) fn file_poll(_: &ViewState, pending: &dyn Any, capture: &Capture) -> 
         return PollResult::Cancelled;
     };
     if capture
-        .file_authority()
+        .authority()
         .is_some_and(|authority| authority.is_active(file))
     {
         PollResult::Ready
@@ -100,7 +100,7 @@ pub(crate) fn file_authority(
 }
 
 pub(crate) fn file_authority_is_current(state: &ViewState, capture: &Capture) -> bool {
-    capture.file_authority().is_none_or(|authority| {
+    capture.authority().is_none_or(|authority| {
         let editor = state.file_editor(capture.workspace());
         state
             .model

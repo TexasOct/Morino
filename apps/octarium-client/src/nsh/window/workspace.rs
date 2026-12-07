@@ -6,13 +6,13 @@ use octarium_ui_sessions::first_prompt::workspace::{
     self as first_workspace, Creation, WorkspaceOpen,
 };
 
-use crate::runtime::session::FirstSession;
+use super::FirstSession;
 
 pub(super) struct ProjectRegistration {
     request: u64,
     service: ServiceId,
     page: Page,
-    receipt: octarium_client_workspace::registry::ProjectRegistration,
+    receipt: octarium_ui_workspace::registry::ProjectRegistration,
     destination: ProjectDestination,
 }
 
@@ -263,7 +263,7 @@ impl ViewState {
                     request,
                     service,
                     page: self.page.get_untracked(),
-                    receipt: octarium_client_workspace::registry::ProjectRegistration::new(receipt),
+                    receipt: octarium_ui_workspace::registry::ProjectRegistration::new(receipt),
                     destination,
                 }));
             }

@@ -11,6 +11,12 @@ const UI_CRATES: &[&str] = &[
     "octarium-ui-sessions",
     "octarium-ui-message",
     "octarium-ui-files",
+    "octarium-ui-git",
+    "octarium-ui-ipc",
+    "octarium-ui-runtime",
+    "octarium-ui-store",
+    "octarium-ui-window",
+    "octarium-ui-workspace",
     "octarium-ui-settings",
     "octarium-ui-subagents",
     "octarium-ui-surface",
@@ -18,10 +24,11 @@ const UI_CRATES: &[&str] = &[
 ];
 
 /// Retired shallow crates: their consumed values live with the client App.
+/// `octarium-ui-workspace` was later reused for the non-UI client workspace
+/// foundation crate under `ui/workspace`, guarded by `dependencies.rs`.
 const RETIRED_UI_CRATES: &[&str] = &[
     "octarium-ui-app",
     "octarium-ui-shell",
-    "octarium-ui-workspace",
     "octarium-ui-framework",
 ];
 

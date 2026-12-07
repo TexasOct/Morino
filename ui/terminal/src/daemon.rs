@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_client_ipc::{
+use octarium_transport::OutputConnector;
+use octarium_ui_ipc::{
     outbound::WriteError,
     request::{RequestError, Requests},
 };
-use octarium_transport::OutputConnector;
 pub use octarium_wire::pty::{
     WirePtyOutput as PtyOutput, WirePtySize as PtySize, WirePtyStatus as PtyStatus,
 };

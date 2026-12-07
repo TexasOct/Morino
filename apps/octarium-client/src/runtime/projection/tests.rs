@@ -6,8 +6,10 @@ use octarium_domain::settings::file_tree::{
 };
 use octarium_ui_files::{
     DirectoryReplica, DirectoryUpdate, FilesTreePath, TreeProjectionKey,
-    browser::{Disclosure, FileBrowser, FilesAction},
+    browser::{Disclosure, FileBrowser, FilesAction, FilesIntent, FilesScope, FilesView},
+    runtime::{FilesHandle, FilesPublication},
 };
+use octarium_ui_runtime::scope::ScopeStamp;
 use octarium_ui_settings::preferences::{Preferences, Update};
 
 use super::*;
@@ -30,7 +32,7 @@ fn until(mut ready: impl FnMut() -> bool) {
 }
 fn scope() -> FilesScope {
     FilesScope {
-        workspace: session::closing::tests::key().workspace,
+        workspace: crate::runtime::tests::session_closing::key().workspace,
         request: 1,
         incarnation: 1,
     }
@@ -59,10 +61,30 @@ impl DirectoryReplica for EmptyReplica {
         self.wake = Some(wake);
     }
 }
-fn actor(worker: &mut Worker) {
+fn install_files(worker: &mut Worker) -> FilesHandle<RemoteWorkspace> {
+    let env = octarium_ui_runtime::feature::RuntimeEnv {
+        request: worker.request.clone(),
+        stop: worker.stop.clone(),
+        worker_notify: Arc::new(tokio::sync::Notify::new()),
+        ui_wake: worker.ui_wake.clone(),
+        client_directory: std::path::PathBuf::new(),
+    };
+    let mut handles = octarium_ui_runtime::feature::FeatureHandles::default();
+    octarium_ui_files::runtime::install::<RemoteWorkspace, _>(
+        &env,
+        &mut handles,
+        &mut worker.features,
+        crate::preferences::ClientDraftPersistenceHost,
+    );
+    handles
+        .get::<FilesHandle<RemoteWorkspace>>()
+        .expect("files feature installed")
+        .clone()
+}
+fn actor(worker: &mut Worker, files: &FilesHandle<RemoteWorkspace>) {
     let scope = scope();
-    worker.model.files.scope = Some(scope.clone());
-    worker.files.install_browser_for_test(
+    files.install_browser_for_test(
+        scope.clone(),
         FileBrowser::subscribe(
             scope,
             "root".into(),
@@ -78,8 +100,9 @@ fn actor(worker: &mut Worker) {
         .unwrap(),
     );
     until(|| {
-        worker.project_files();
-        worker.model.files.tree.is_some() && worker.model.files.loading.is_none()
+        worker.poll_features();
+        let view = files.snapshot().value.view;
+        view.tree.is_some() && view.loading.is_none()
     });
 }
 
@@ -88,21 +111,39 @@ fn bootstrap_preference_failure_is_projected_without_replacing_tree_error() {
     let preferences = Preferences::start(|| Err("preference bootstrap refused".into())).unwrap();
     let local = preferences.local_state();
     until(|| matches!(preferences.take(), Some(Update::Error(_))));
-    let mut worker = session::closing::tests::worker();
-    *worker.local_preferences.lock().unwrap() = Some(local);
-    worker.model.files.scope = Some(scope());
-    worker.model.files.error = Some("tree observation failed".into());
-    assert!(worker.project_files());
-    assert_eq!(
-        worker.model.files.error.as_deref(),
-        Some("tree observation failed")
+    let mut worker = crate::runtime::tests::session_closing::worker();
+    let files = install_files(&mut worker);
+    files.install_preferences(Arc::new(crate::preferences::LocalFileTreePreferences(
+        local,
+    )));
+    files.install_browser_for_test(
+        scope(),
+        FileBrowser::subscribe(
+            scope(),
+            "root".into(),
+            || Err("tree observation failed".into()),
+            worker.request.clone(),
+            FileTreePreferences::default(),
+            Disclosure {
+                expanded: vec![],
+                save: Box::new(|_, _| Ok(())),
+            },
+            || {},
+        )
+        .unwrap(),
     );
+    until(|| {
+        worker.poll_features();
+        files.snapshot().value.view.error.is_some()
+    });
+    let view = files.snapshot().value.view;
+    assert_eq!(view.error.as_deref(), Some("tree observation failed"));
     assert_eq!(
-        worker.model.files.preferences_error.as_deref(),
+        view.preferences_error.as_deref(),
         Some("preference bootstrap refused")
     );
     assert!(
-        !worker.project_files(),
+        !worker.poll_features(),
         "same error must not republish on every frame"
     );
 }
@@ -134,16 +175,49 @@ fn retryable_preference_recovery_clears_preferences_error_and_hydrates_file_tree
     preferences.activate();
     until(|| matches!(preferences.take(), Some(Update::Error(_))));
     let local = preferences.local_state();
-    let mut worker = session::closing::tests::worker();
-    *worker.local_preferences.lock().unwrap() = Some(local.clone());
-    worker.model.files.scope = Some(scope());
-    assert!(worker.project_files());
-    assert!(worker.model.files.preferences_error.is_some());
+    let mut worker = crate::runtime::tests::session_closing::worker();
+    let files = install_files(&mut worker);
+    files.install_preferences(Arc::new(crate::preferences::LocalFileTreePreferences(
+        local.clone(),
+    )));
+    files.publish_for_test(
+        ScopeStamp {
+            request: 1,
+            service: None,
+            workspace: Some(scope().workspace),
+        },
+        FilesPublication {
+            view: FilesView {
+                scope: Some(scope()),
+                ..Default::default()
+            },
+            editor_error: None,
+        },
+    );
+    // Drive the runtime projection directly once installed.
+    files.install_browser_for_test(
+        scope(),
+        FileBrowser::subscribe(
+            scope(),
+            "root".into(),
+            || Ok(Box::new(EmptyReplica::default())),
+            worker.request.clone(),
+            FileTreePreferences::default(),
+            Disclosure {
+                expanded: vec![],
+                save: Box::new(|_, _| Ok(())),
+            },
+            || {},
+        )
+        .unwrap(),
+    );
+    assert!(worker.poll_features());
+    assert!(files.snapshot().value.view.preferences_error.is_some());
 
     local.retry_open();
     until(|| matches!(preferences.take(), Some(Update::Recovered(_))));
-    assert!(worker.project_files());
-    assert!(worker.model.files.preferences_error.is_none());
+    assert!(worker.poll_features());
+    assert!(files.snapshot().value.view.preferences_error.is_none());
     assert!(local.file_tree().is_some());
 }
 
@@ -155,9 +229,12 @@ fn writer_failure_survives_actor_progress_and_keeps_exact_admission_diagnostic()
     let preferences = Preferences::start(move || Ok(original)).unwrap();
     until(|| matches!(preferences.take(), Some(Update::Loaded(_))));
     let local = preferences.local_state();
-    let mut worker = session::closing::tests::worker();
-    *worker.local_preferences.lock().unwrap() = Some(local.clone());
-    actor(&mut worker);
+    let mut worker = crate::runtime::tests::session_closing::worker();
+    let files = install_files(&mut worker);
+    files.install_preferences(Arc::new(crate::preferences::LocalFileTreePreferences(
+        local.clone(),
+    )));
+    actor(&mut worker, &files);
     std::fs::write(&path, b"corrupt input").unwrap();
     let expected = FileTreePreferences {
         field: Field::Modified,
@@ -168,21 +245,27 @@ fn writer_failure_survives_actor_progress_and_keeps_exact_admission_diagnostic()
         key,
         action: FilesAction::SetPreferences(Change::SortField(Field::Modified)),
     };
-    worker.submit_files_intent(request(TreeProjectionKey::Node(FilesTreePath::Root)));
-    worker.submit_files_intent(request(TreeProjectionKey::Node(
-        FilesTreePath::entry("child").unwrap(),
-    )));
+    files
+        .submit(request(TreeProjectionKey::Node(FilesTreePath::Root)))
+        .unwrap();
+    files
+        .submit(request(TreeProjectionKey::Node(
+            FilesTreePath::entry("child").unwrap(),
+        )))
+        .unwrap();
+    worker.poll_features();
     until(|| local.error().is_some());
     until(|| {
-        worker.project_files();
-        worker.model.files.preferences == expected
+        worker.poll_features();
+        files.snapshot().value.view.preferences == expected
     });
+    let view = files.snapshot().value.view;
     assert_eq!(
-        worker.model.files.error.as_deref(),
+        view.error.as_deref(),
         Some("File-tree preferences require the current root")
     );
-    assert_eq!(worker.model.files.preferences_error, local.error());
-    assert!(worker.model.files.preferences_error.is_some());
+    assert_eq!(view.preferences_error, local.error());
+    assert!(view.preferences_error.is_some());
     assert_eq!(std::fs::read(path).unwrap(), b"corrupt input");
 }
 
@@ -193,17 +276,16 @@ fn runtime_rapid_preference_intents_compose_from_owner_and_reject_stale_targets(
     let preferences = Preferences::start(move || Ok(original)).unwrap();
     until(|| matches!(preferences.take(), Some(Update::Loaded(_))));
     let local = preferences.local_state();
-    let mut worker = session::closing::tests::worker();
-    *worker.local_preferences.lock().unwrap() = Some(local.clone());
-    actor(&mut worker);
-    let (send, receive) = mpsc::sync_channel(16);
-    worker.pane_intents = receive;
-    let intent = |scope, key, change| {
-        files::tree_command(FilesIntent {
-            scope,
-            key,
-            action: FilesAction::SetPreferences(change),
-        })
+    let mut worker = crate::runtime::tests::session_closing::worker();
+    let files = install_files(&mut worker);
+    files.install_preferences(Arc::new(crate::preferences::LocalFileTreePreferences(
+        local.clone(),
+    )));
+    actor(&mut worker, &files);
+    let intent = |scope, key, change| FilesIntent {
+        scope,
+        key,
+        action: FilesAction::SetPreferences(change),
     };
     let root = TreeProjectionKey::Node(FilesTreePath::Root);
     for change in [
@@ -212,10 +294,9 @@ fn runtime_rapid_preference_intents_compose_from_owner_and_reject_stale_targets(
         Change::ToggleHidden,
         Change::ToggleHidden,
     ] {
-        send.try_send(intent(scope(), root.clone(), change))
-            .unwrap();
+        files.submit(intent(scope(), root.clone(), change)).unwrap();
     }
-    worker.pane_commands();
+    worker.poll_features();
     let expected = FileTreePreferences {
         field: Field::Type,
         direction: Direction::Descending,
@@ -223,25 +304,28 @@ fn runtime_rapid_preference_intents_compose_from_owner_and_reject_stale_targets(
     };
     assert_eq!(local.file_tree(), Some(expected));
     until(|| {
-        worker.project_files();
-        worker.model.files.preferences == expected
+        worker.poll_features();
+        files.snapshot().value.view.preferences == expected
     });
     let mut stale = scope();
     stale.incarnation += 1;
-    send.try_send(intent(stale, root, Change::ToggleHidden))
+    files
+        .submit(intent(stale, root, Change::ToggleHidden))
         .unwrap();
-    send.try_send(intent(
-        scope(),
-        TreeProjectionKey::Node(FilesTreePath::entry("foreign").unwrap()),
-        Change::ToggleHidden,
-    ))
-    .unwrap();
-    worker.pane_commands();
+    files
+        .submit(intent(
+            scope(),
+            TreeProjectionKey::Node(FilesTreePath::entry("foreign").unwrap()),
+            Change::ToggleHidden,
+        ))
+        .unwrap();
+    worker.poll_features();
     assert_eq!(local.file_tree(), Some(expected));
     assert!(
-        worker
-            .model
-            .files
+        files
+            .snapshot()
+            .value
+            .view
             .error
             .as_ref()
             .unwrap()

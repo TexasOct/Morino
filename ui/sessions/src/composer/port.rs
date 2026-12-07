@@ -76,3 +76,70 @@ pub trait SessionPort {
 
     fn session_settings(&self, intent: SettingsSubmission) -> Result<(), String>;
 }
+
+impl<T: SessionPort + ?Sized> SessionPort for std::sync::Arc<T> {
+    fn edit(
+        &self,
+        key: SessionKey,
+        slot: DraftMode,
+        binding: u64,
+        restoration: u64,
+        text: String,
+    ) -> Result<u64, String> {
+        (**self).edit(key, slot, binding, restoration, text)
+    }
+
+    fn take_applied_edits(&self) -> Vec<EditAck> {
+        (**self).take_applied_edits()
+    }
+
+    fn acknowledge_binding(
+        &self,
+        request: u64,
+        key: SessionKey,
+        binding: u64,
+        restoration: u64,
+    ) -> Result<(), String> {
+        (**self).acknowledge_binding(request, key, binding, restoration)
+    }
+
+    fn pin_composition(&self, key: &SessionKey) -> Option<CompositionPin> {
+        (**self).pin_composition(key)
+    }
+
+    fn send(&self, request: u64, intent: SendIntent) -> Result<(), String> {
+        (**self).send(request, intent)
+    }
+
+    fn change_queue_item(&self, request: u64, intent: QueueIntent) -> Result<(), String> {
+        (**self).change_queue_item(request, intent)
+    }
+
+    fn stop_work(&self, request: u64, intent: StopIntent) -> Result<(), String> {
+        (**self).stop_work(request, intent)
+    }
+
+    fn import_attachments(&self, intent: ImportAttachments) -> Result<(), String> {
+        (**self).import_attachments(intent)
+    }
+
+    fn remove_attachment(&self, intent: RemoveAttachment) -> Result<(), String> {
+        (**self).remove_attachment(intent)
+    }
+
+    fn discover_commands(&self, request: u64, intent: DiscoveryIntent) -> Result<(), String> {
+        (**self).discover_commands(request, intent)
+    }
+
+    fn decide(&self, request: u64, intent: DecisionIntent) -> Result<(), String> {
+        (**self).decide(request, intent)
+    }
+
+    fn new_agent_session(&self, request: u64, intent: AgentIntent) -> Result<(), String> {
+        (**self).new_agent_session(request, intent)
+    }
+
+    fn session_settings(&self, intent: SettingsSubmission) -> Result<(), String> {
+        (**self).session_settings(intent)
+    }
+}

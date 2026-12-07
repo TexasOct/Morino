@@ -10,9 +10,6 @@ version = "0.1.0"
 [workspace.dependencies]
 # General crates
 octarium-api          = { path = "crates/api" }
-octarium-client-ipc       = { path = "crates/client-ipc" }
-octarium-client-store     = { path = "crates/client-store" }
-octarium-client-workspace = { path = "crates/client-workspace" }
 octarium-bootstrap    = { path = "crates/bootstrap" }
 octarium-domain       = { path = "crates/domain" }
 octarium-logging      = { path = "crates/logging" }
@@ -40,15 +37,20 @@ octarium-i18n         = { path = "ui/i18n" }
 octarium-ui-component = { path = "ui/component" }
 octarium-ui-files     = { path = "ui/files" }
 octarium-ui-git       = { path = "ui/git" }
+octarium-ui-ipc       = { path = "ui/ipc" }
 octarium-ui-message   = { path = "ui/message" }
+octarium-ui-runtime   = { path = "ui/runtime" }
 octarium-ui-sessions  = { path = "ui/sessions" }
 octarium-ui-settings  = { path = "ui/settings" }
+octarium-ui-store     = { path = "ui/store" }
 octarium-ui-subagents = { path = "ui/subagents" }
 octarium-ui-surface   = { path = "ui/surface" }
 octarium-ui-syntax    = { path = "ui/syntax" }
 octarium-ui-terminal  = { path = "ui/terminal" }
 octarium-ui-text      = { path = "ui/text" }
 octarium-ui-theme     = { path = "ui/theme" }
+octarium-ui-window    = { path = "ui/window" }
+octarium-ui-workspace = { path = "ui/workspace" }
 
 # Agent adapter
 octarium-acp            = { path = "agents/acp" }

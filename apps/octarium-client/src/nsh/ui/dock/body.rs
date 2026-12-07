@@ -4,7 +4,7 @@ pub(in crate::nsh) mod browser;
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
-use octarium_ui_git::view::git::tab;
+use octarium_ui_git::view::git::tab::{self, GitPaneItem};
 use octarium_ui_surface::window::tab::TabKind;
 
 use crate::nsh::window::{
@@ -48,7 +48,8 @@ fn git(state: ViewState, item: PaneItem, copy: TabCopy, _interactive: Memo<bool>
     let submit = state
         .connection
         .as_ref()
-        .map(|connection| connection.git_submit.clone())
+        .and_then(|connection| connection.feature::<octarium_ui_git::runtime::GitHandle>())
+        .map(|git| git.submit_callback())
         .unwrap_or_else(unavailable_submit);
     let toggle = state.clone();
     let navigation = state.clone();

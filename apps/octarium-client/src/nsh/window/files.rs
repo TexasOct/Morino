@@ -86,7 +86,25 @@ impl ViewState {
         if let Some(editor) = self.fixture_editors.borrow().get(workspace) {
             return Some(editor.clone());
         }
-        self.connection.as_ref()?.editor(workspace)
+        self.connection
+            .as_ref()?
+            .feature::<super::FilesHandle>()?
+            .editor(workspace)
+    }
+
+    pub(crate) fn install_file_tree_preferences(
+        &self,
+        local: octarium_ui_settings::preferences::LocalStateHandle,
+    ) {
+        if let Some(files) = self
+            .connection
+            .as_ref()
+            .and_then(|connection| connection.feature::<super::FilesHandle>())
+        {
+            files.install_preferences(std::sync::Arc::new(
+                crate::preferences::LocalFileTreePreferences(local),
+            ));
+        }
     }
     pub(crate) fn cancel_file_preparation(&self) {
         self.terminal_focus.cancel();

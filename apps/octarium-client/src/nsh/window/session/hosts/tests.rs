@@ -1223,3 +1223,44 @@ fn conversation_preparing_copy_follows_moved_host_and_real_composition() {
         );
     });
 }
+
+#[test]
+fn retained_projection_tracks_publication_retirement_and_error_bridge() {
+    use octarium_ui_sessions::composer::state::ComposerModel;
+
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, state) = create_root(ViewState::fixture_unavailable);
+    let host = fixture_session(&state, LeafId(0));
+    state.model.update(|model| {
+        model.request = 53;
+        model.watermarks.permission = 31;
+        model.service.as_mut().unwrap().epoch = 9;
+        model.sessions[0].revision = 12;
+        model.sessions[0].composer.text = "new draft".into();
+    });
+    host.model.with(|model| {
+        assert_eq!(model.request(), 53);
+        assert_eq!(model.permission_submission(), 31);
+        assert_eq!(model.service().unwrap().epoch, 9);
+        assert_eq!(model.sessions.len(), 1);
+        assert_eq!(model.sessions[0].revision, 12);
+        assert_eq!(model.sessions[0].composer.text, "new draft");
+    });
+    host.model
+        .update(|model| model.set_error("local refusal".into()));
+    assert_eq!(
+        state.model.with(|model| model.error.clone()).as_deref(),
+        Some("local refusal")
+    );
+
+    // Empty publications must not unsubscribe the retirement dependency.
+    let saved = state.model.with(|model| model.sessions[0].clone());
+    state.model.update(|model| model.sessions.clear());
+    assert!(host.model.with(|model| model.sessions.is_empty()));
+    host.retired.set(true);
+    state.model.update(|model| model.sessions.push(saved));
+    assert!(host.model.with(|model| model.sessions.is_empty()));
+    assert!(host.composer.current().get().is_none());
+    owner.dispose();
+}

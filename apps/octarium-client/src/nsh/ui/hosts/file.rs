@@ -72,7 +72,12 @@ pub(crate) fn retained(
     syntax: Option<SyntaxService>,
 ) -> impl IntoElement {
     let connection = state.connection.clone();
-    let editors: RetainedEditors = Rc::new(move || connection.as_ref()?.retained_editors());
+    let editors: RetainedEditors = Rc::new(move || {
+        connection
+            .as_ref()?
+            .feature::<crate::nsh::window::FilesHandle>()?
+            .retained_editors()
+    });
     let window = state.clone();
     let mounting = state.clone();
     document_hosts(

@@ -22,7 +22,7 @@ use octarium_wire::files::create::{
 };
 
 use super::*;
-use crate::runtime::files::create::tests::{
+use crate::runtime::tests::files_create::{
     Harness as FilesHarness, MountedHarness, capture, captured, peer as files_peer, receipt,
 };
 
@@ -81,9 +81,10 @@ fn FileFixture() -> impl IntoElement {
             format!("native-occluded:{}", occlusion.blocked())
         }))
 }
-fn files_ui(h: FilesHarness, dark: bool) -> (MenuHarness, MountedHarness) {
-    let mut model = h.model();
-    model.files.tree = Some(TreeProjectionItem {
+fn files_ui(mut h: FilesHarness, dark: bool) -> (MenuHarness, MountedHarness) {
+    let mut model: crate::nsh::window::model::Model = h.model().into();
+    model.files.scope = Some(capture().scope);
+    let tree = TreeProjectionItem {
         key: root_key(),
         path: FilesTreePath::Root,
         name: "captured root".into(),
@@ -91,9 +92,15 @@ fn files_ui(h: FilesHarness, dark: bool) -> (MenuHarness, MountedHarness) {
         is_symlink: false,
         expanded: true,
         children: vec![],
-    });
+    };
+    h.seed_tree(tree.clone());
+    model.files.tree = Some(tree);
     let (connection, h) = h.detach();
-    CONFIG.with(|s| *s.borrow_mut() = Some((connection, model.into())));
+    let _ = connection
+        .feature::<crate::nsh::window::FilesHandle>()
+        .unwrap()
+        .try_take();
+    CONFIG.with(|s| *s.borrow_mut() = Some((connection, model)));
     let mut ui = MenuHarness::new(&Root::new::<FileFixture>(|| ()), 320.0, 700.0);
     ui.core.set_appearance(if dark {
         nsh_core::platform::Appearance::Dark
@@ -306,6 +313,8 @@ fn dismissed_unsent_form_releases_its_slot_and_never_revokes_a_sibling() {
                 .connection
                 .as_ref()
                 .unwrap()
+                .feature::<crate::nsh::window::FilesHandle>()
+                .unwrap()
                 .prepare_file_root(capture())
                 .unwrap(),
         )
@@ -334,7 +343,7 @@ fn dismissed_unsent_form_releases_its_slot_and_never_revokes_a_sibling() {
     until(&mut ui, &mut h, |_| {
         sibling.progress().is_ok_and(|p| {
             p.is_some_and(|p| {
-                p.phase == crate::runtime::files::create::coordinator::PreparationPhase::Ready
+                p.phase == octarium_ui_files::create::coordinator::PreparationPhase::Ready
             })
         })
     });
@@ -342,7 +351,7 @@ fn dismissed_unsent_form_releases_its_slot_and_never_revokes_a_sibling() {
     until(&mut ui, &mut h, |_| {
         sibling.progress().is_ok_and(|p| {
             p.is_some_and(|p| {
-                p.phase == crate::runtime::files::create::coordinator::PreparationPhase::Finished
+                p.phase == octarium_ui_files::create::coordinator::PreparationPhase::Finished
             })
         })
     });

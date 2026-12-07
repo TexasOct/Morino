@@ -16,13 +16,13 @@ crate; its graph excludes the backend execution crates.
 | `lib.rs` | `Connection`, `RemoteClient`, `RemoteWorkspace`, `RemoteBackend` framing boundary, plus the crate-root NSH entries (`App`, `native`, `app_components`) the generated `nsh` hosts and runners call |
 | `ios/` | the iOS executable (`nsh-app-octarium-client-rust-ios`): NSH's release runner around the app's `App` root |
 | `management.rs` | the one seam onto local daemon management: `octarium-daemon-manager` on desktop, attach-only value types on mobile |
-| `ipc/` | daemon connection policy, endpoint dialing, and adapters that bind captured lanes to feature operations. Git exchanges live in [Git](../../ui/git/README.md), PTY custody in [Terminal](../../ui/terminal/README.md), and framing and inbound dispatch in [Client IPC](../../crates/client-ipc/README.md) |
+| `ipc/` | daemon connection policy, endpoint dialing, and adapters that bind captured lanes to feature operations. Git exchanges live in [Git](../../ui/git/README.md), PTY custody in [Terminal](../../ui/terminal/README.md), and framing and inbound dispatch in [Client IPC](../../ui/ipc/README.md) |
 | `daemon/` | offline daemon registrations; worker-only connect flow |
-| `runtime/` | app runtime composition: acquisition, admission, observation intake, snapshot publication |
+| `runtime/` | app runtime composition & host shell over [`octarium-ui-runtime`](../../ui/runtime/README.md) (daemon profiles, reconnect/lifecycle, workspace admission, archive/rename adapters); feature runtimes live in `ui/{git,terminal,files,sessions}/src/runtime.rs` |
 | `preferences.rs` | client-owned preference bootstrap and document decoding |
 | `updates/` | signed application release checks, verified download, and macOS client-only update coordination; does not own daemon lifecycle |
 | `logging.rs` | client logging instance |
-| `nsh/` | NSH implementation: app, windows, pages, launch |
+| `nsh/` | NSH implementation: app, windows, pages, launch, and thin host/persistence wiring over [`octarium-ui-window`](../../ui/window/README.md) and feature `window` modules |
 | `async_runtime.rs` | the client's async executor seam |
 
 ## Boundaries

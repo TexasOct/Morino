@@ -65,8 +65,8 @@ pub(super) fn install(
         if let Err(error) = store {
             state.layout_preferences_error.set(Some(error));
         }
-        if let (Ok(preferences), Some(connection)) = (&preferences, &state.connection) {
-            connection.install_local_preferences(preferences.local_state());
+        if let Ok(preferences) = &preferences {
+            state.install_file_tree_preferences(preferences.local_state());
         }
         let tabs = state.clone();
         set_interval(std::time::Duration::from_millis(100), move || {

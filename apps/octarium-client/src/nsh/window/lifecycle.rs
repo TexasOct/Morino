@@ -13,7 +13,36 @@ fn active_file(
     if &scope.workspace != workspace || scope.request != model.request {
         return None;
     }
-    connection.editor(workspace)?.active_file(scope)
+    connection
+        .feature::<FilesHandle>()?
+        .editor(workspace)?
+        .active_file(scope)
+}
+
+pub(crate) fn install_client_features() -> octarium_ui_runtime::feature::FeatureInstaller {
+    Box::new(|env, handles, registry| {
+        let (git_handle, git_feature) = octarium_ui_git::runtime::install(env)?;
+        handles.insert(git_handle);
+        registry.register(git_feature);
+        let (terminal_handle, terminal_feature) =
+            octarium_ui_terminal::binding::install::<crate::RemoteWorkspace>(env);
+        handles.insert(terminal_handle);
+        registry.register(terminal_feature);
+        octarium_ui_files::runtime::install::<crate::RemoteWorkspace, _>(
+            env,
+            handles,
+            registry,
+            crate::preferences::ClientDraftPersistenceHost,
+        );
+        octarium_ui_sessions::runtime::install::<crate::RemoteWorkspace>(
+            env,
+            handles,
+            registry,
+            crate::async_runtime::runtime().clone(),
+            crate::logging::logger(),
+        );
+        Ok(())
+    })
 }
 
 impl ViewState {
@@ -66,7 +95,12 @@ impl ViewState {
         #[cfg(not(target_os = "macos"))]
         let startup_profile = None;
         Self::with_connection(|| {
-            Connection::start(crate::nsh::profile(), startup_profile, local_ready)
+            Connection::start(
+                crate::nsh::profile(),
+                startup_profile,
+                local_ready,
+                install_client_features(),
+            )
         })
     }
 
@@ -117,9 +151,11 @@ impl ViewState {
                 None
             }
         };
-        let port = connection
-            .as_ref()
-            .map(|connection| connection.sessions().clone() as Rc<dyn SessionPort>);
+        let port = connection.as_ref().and_then(|connection| {
+            connection
+                .feature::<SessionsHandle>()
+                .map(|sessions| Rc::new(sessions.mailbox().clone()) as Rc<dyn SessionPort>)
+        });
         let sequencer = ComposerSequencer::default();
         let (leaf_owner, ()) = create_root(|| ());
         // create_root is detached from parent disposal in NSH 0.5.0.
@@ -250,6 +286,7 @@ impl ViewState {
         };
         let model = self.model;
         self.submit_session_hosts();
+        let mut accepted_snapshot = false;
         if let Some(next) = poller.take().filter(|next| {
             if next.selected.is_none()
                 && let Some(key) = next.archive.deselected.as_ref()
@@ -271,11 +308,34 @@ impl ViewState {
             // edit success proofs travel independently of observation.
             let mut next = Model::from(next);
             next.active_file = active_file(&next, poller);
+            if let Some(sessions) = poller.feature::<SessionsHandle>() {
+                let pub_sessions = sessions.take_for_snapshot();
+                if pub_sessions.scope.request == 0 || pub_sessions.scope.request == next.request {
+                    next.apply_sessions(pub_sessions.value, true);
+                }
+            }
+            if let Some(files) = poller.feature::<FilesHandle>() {
+                let _ = files.try_take();
+                let pub_files = files.snapshot();
+                if pub_files.scope.request == 0 || pub_files.scope.request == next.request {
+                    next.files = pub_files.value.view;
+                    if next.error.is_none() {
+                        next.error = pub_files.value.editor_error;
+                    }
+                }
+            }
+            if let Some(git) = poller.feature::<octarium_ui_git::runtime::GitHandle>() {
+                let _ = git.try_take();
+                let pub_git = git.snapshot();
+                next.git = pub_git.view;
+                next.workspace_git = pub_git.summaries;
+            }
             let observed = next.status == Status::Observing
                 && model.with_untracked(|current| current.status == Status::OpeningWorkspace);
             let request = next.request;
             let started = std::time::Instant::now();
             self.publish_accepted_model(next);
+            accepted_snapshot = true;
             if observed {
                 crate::logging::workspace_selection(
                     request,
@@ -285,6 +345,46 @@ impl ViewState {
                 );
             }
         }
+        if !accepted_snapshot
+            && let Some(sessions) = poller.feature::<SessionsHandle>()
+            && let Some(scoped) = sessions.try_take()
+        {
+            let current_request = model.with_untracked(|m| m.request);
+            if scoped.scope.request == 0 || scoped.scope.request == current_request {
+                model.update(|m| m.apply_sessions(scoped.value, false));
+                self.after_model_published();
+            }
+        }
+        if !accepted_snapshot
+            && let Some(files) = poller.feature::<FilesHandle>()
+            && let Some(scoped) = files.try_take()
+        {
+            let current_request = model.with_untracked(|m| m.request);
+            if scoped.scope.request == 0 || scoped.scope.request == current_request {
+                model.update(|m| {
+                    m.sessions_dirty.clear();
+                    m.sessions_reset = false;
+                    m.files = scoped.value.view;
+                    if let Some(error) = scoped.value.editor_error {
+                        m.error = Some(error);
+                    }
+                });
+            }
+        }
+        if !accepted_snapshot
+            && let Some(git) = poller.feature::<octarium_ui_git::runtime::GitHandle>()
+            && let Some(scoped) = git.try_take()
+        {
+            let current_request = model.with_untracked(|m| m.request);
+            model.update(|m| {
+                m.sessions_dirty.clear();
+                m.sessions_reset = false;
+                if scoped.scope.request == 0 || scoped.scope.request == current_request {
+                    m.git = scoped.value.view;
+                }
+                m.workspace_git = scoped.value.summaries;
+            });
+        }
         self.poll_file_name();
         self.poll_file_navigation();
         let active_file = model.with_untracked(|model| active_file(model, poller));
@@ -293,13 +393,18 @@ impl ViewState {
             model.active_file != active_file || model.files_composing != files_composing
         }) {
             model.update(|model| {
+                model.sessions_dirty.clear();
+                model.sessions_reset = false;
                 model.active_file = active_file;
                 model.files_composing = files_composing;
             });
         }
         // Model rejection must not skip independently retained original outcomes.
         // Neither this channel nor EditAck below is a workspace publication.
-        let created = poller.sessions().take_created();
+        let created = poller
+            .feature::<SessionsHandle>()
+            .map(|sessions| sessions.mailbox().take_created())
+            .unwrap_or_default();
         self.dispatch_created_sessions(created);
         self.poll_project_registration();
         self.poll_workspace_creation();
@@ -316,6 +421,10 @@ impl ViewState {
         // Only the file editor can change Files Tree’s composition state.
         next.files_composing = self.file_composing.get_untracked();
         self.model.set(next);
+        self.after_model_published();
+    }
+
+    fn after_model_published(&self) {
         if let Some(restore) = self.restore_observed_layout.borrow().as_ref() {
             restore(self);
         }

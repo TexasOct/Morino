@@ -1,10 +1,10 @@
 //! Session restoration and reading hints from the retained Dock.
 use octarium_api::{ErrorCode, ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey};
-use octarium_client_store::{LayoutRecord, PaneTree, TabContent};
 use octarium_domain::{
     RuntimeState,
     workspace::{WorkspacePanelPayload, WorkspaceTabKey},
 };
+use octarium_ui_store::{LayoutRecord, PaneTree, TabContent};
 
 use crate::{controller::mailbox::SessionMailbox, row::SessionRow};
 

@@ -1,8 +1,8 @@
 //! Adapt the typed registry calls for the app's archive and settings flows.
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
-use octarium_client_workspace::registry;
-use octarium_client_workspace::registry::archive::{ArchiveLane, ArchiveLease};
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
+use octarium_ui_workspace::registry;
+use octarium_ui_workspace::registry::archive::{ArchiveLane, ArchiveLease};
 
 use super::remote::{RemoteClient, RemoteError};
 
@@ -74,7 +74,7 @@ impl RemoteClient {
     }
 }
 
-fn registry_error(error: octarium_client_ipc::request::RequestError) -> String {
+fn registry_error(error: octarium_ui_ipc::request::RequestError) -> String {
     RemoteError::from(error).to_string()
 }
 

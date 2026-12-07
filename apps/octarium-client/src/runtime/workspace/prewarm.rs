@@ -1,55 +1,44 @@
 use super::super::*;
 use octarium_sync::PoisonExt;
-use octarium_ui_files::browser::workspace::Prewarm as FilesPrewarm;
-use octarium_ui_sessions::controller::details::PrewarmDetails;
-
-use octarium_client_workspace::prewarm::Completion;
+use octarium_ui_workspace::prewarm::Completion;
 
 pub(in crate::runtime) struct Ready {
     pub(super) observation: Observation,
-    readers: PrewarmDetails,
     resources: Option<Resources>,
 }
 
 struct Resources {
-    files: Option<FilesPrewarm>,
-    git: octarium_ui_git::overview::Prewarm,
+    features_settled: bool,
     deadline: Instant,
 }
 
 impl Ready {
     fn settled(&self) -> bool {
-        self.resources.as_ref().is_some_and(|resources| {
-            resources
-                .files
-                .as_ref()
-                .is_none_or(FilesPrewarm::is_settled)
-                && resources.git.is_settled()
-        })
+        self.resources
+            .as_ref()
+            .is_some_and(|resources| resources.features_settled)
     }
 }
 
 impl Resources {
     fn start(
         observation: &Observation,
-        preferences: Option<octarium_domain::settings::file_tree::FileTreePreferences>,
-        waker: &std::task::Waker,
+        store: Option<&octarium_ui_store::ClientStore>,
+        features: &mut octarium_ui_runtime::feature::FeatureRegistry,
+        ctx: &mut octarium_ui_runtime::feature::PollContext<'_>,
     ) -> Self {
-        let wake = waker.clone();
-        let files = preferences.and_then(|preferences| {
-            let directory_lane =
-                crate::runtime::files::register_directory_lane(&observation.workspace);
-            FilesPrewarm::register(
-                files::tree_cache_key(observation),
-                directory_lane,
-                preferences,
-                move || wake.wake_by_ref(),
-            )
-        });
+        let owner: Arc<dyn std::any::Any + Send + Sync> = observation.workspace.clone();
+        let target = octarium_ui_runtime::scope::PrewarmTarget {
+            service: &observation.service,
+            workspace: observation.workspace.key(),
+            root: observation.workspace.workspace_root(),
+            requests: observation.workspace.requests(),
+            owner: &owner,
+            store,
+        };
+        features.notify_prewarm_start(&target, ctx);
         Self {
-            files,
-            git: crate::runtime::git::register_overview(&observation.workspace)
-                .prewarm(crate::runtime::git::overview_key(observation)),
+            features_settled: false,
             deadline: Instant::now() + Duration::from_secs(2),
         }
     }
@@ -63,26 +52,39 @@ impl Worker {
         if !self.model.connected || self.model.request != self.request.load(Ordering::Acquire) {
             return;
         }
-        let candidates = octarium_client_workspace::prewarm::candidates(
-            workspace_rows(&self.model),
-            |backend| self.model.projects_for_backend(backend),
-            |backend| {
-                let control = self
-                    .daemons
-                    .control_for_backend(&self.backend, backend)
+        let Self {
+            prewarm,
+            features,
+            tasks,
+            request,
+            ui_wake,
+            stop,
+            model,
+            presentation,
+            daemons,
+            backend,
+            task_outcomes,
+            ..
+        } = self;
+        let candidates = octarium_ui_workspace::prewarm::candidates(
+            workspace_rows(model),
+            |backend_id| model.projects_for_backend(backend_id),
+            |backend_id| {
+                let control = daemons
+                    .control_for_backend(backend, backend_id)
                     .ok()?
                     .clone();
                 let daemon = control.daemon_service_id().ok()?;
                 Some((control, daemon))
             },
             |key| {
-                self.model
+                model
                     .member_activity
                     .get(key)
                     .map_or(0, |activity| activity.running)
             },
         );
-        let evicted = self.prewarm.poll_ready(
+        let evicted = prewarm.poll_ready(
             |key, current| {
                 candidates
                     .iter()
@@ -92,72 +94,70 @@ impl Worker {
                 if ready.observation.workspace.invalidation().is_some() {
                     return None;
                 }
-                ready.observation.sessions.poll();
-                let state = ready.observation.sessions.workspace_observation();
-                if state.closed || state.released {
+                ready.observation.observer.poll(&ready.observation.backend);
+                if ready.observation.observer.is_closed()
+                    || ready.observation.observer.is_released()
+                {
                     return None;
                 }
-                let readers_ready = ready.readers.poll(
-                    state.snapshot,
-                    &ready.observation.workspace.session_detail_workspace(),
-                    &mut ready.observation.details,
-                    self.tasks.waker(),
-                );
-                if ready.resources.is_none() && readers_ready {
-                    let preferences = self
-                        .local_preferences
-                        .lock_or_recover()
-                        .as_ref()
-                        .and_then(|local| local.file_tree());
+                let mut ctx = octarium_ui_runtime::feature::PollContext {
+                    now: Instant::now(),
+                    stopping: stop.load(Ordering::Acquire),
+                    active_request: model.request,
+                    current_request: request,
+                    scope_healthy: false,
+                    tasks,
+                    ui_wake,
+                };
+                if ready.resources.is_none() {
                     ready.resources = Some(Resources::start(
                         &ready.observation,
-                        preferences,
-                        self.tasks.waker(),
+                        presentation.get(),
+                        features,
+                        &mut ctx,
                     ));
                 }
                 let Some(resources) = ready.resources.as_mut() else {
                     return Some(ready.settled());
                 };
                 if Instant::now() >= resources.deadline {
-                    if let Some(files) = &mut resources.files {
-                        files.cancel()
-                    }
-                    resources.git.cancel();
+                    features.notify_prewarm_cancel(
+                        ready.observation.workspace.key(),
+                        &ready.observation.service,
+                    );
+                    resources.features_settled = true;
                     return Some(ready.settled());
                 }
-                if let Some(files) = &mut resources.files {
-                    self.files.poll_prewarm(files);
-                }
-                self.git
-                    .poll_prewarm(&mut resources.git, self.tasks.waker());
+                resources.features_settled = features.poll_prewarm(
+                    ready.observation.workspace.key(),
+                    &ready.observation.service,
+                    &mut ctx,
+                );
                 Some(ready.settled())
             },
             |key| {
-                self.model
+                model
                     .member_activity
                     .get(key)
                     .is_some_and(|activity| activity.running > 0)
             },
         );
         for ready in evicted {
-            let observation = &ready.observation;
-            observation.details.cache_prewarmed_details(
-                observation.snapshot(),
-                &observation.service,
-                &mut self.warm_readings,
-            );
+            if ready.resources.is_some() {
+                features.notify_prewarm_cancel(
+                    ready.observation.workspace.key(),
+                    &ready.observation.service,
+                );
+            }
         }
         for (row, control, daemon) in candidates {
             let key = row.key.clone();
-            let Some(ticket) = self
-                .prewarm
-                .admit(&key, &daemon, self.model.selected.as_ref())
-            else {
+            let Some(ticket) = prewarm.admit(&key, &daemon, model.selected.as_ref()) else {
                 continue;
             };
             let project = row.project_id.clone();
-            let outcomes = self.task_outcomes.clone();
-            self.tasks.spawn(tasks::TaskGroup::Prewarm, async move {
+            let outcomes = task_outcomes.clone();
+            tasks.spawn_group(tasks::TaskGroup::Prewarm, async move {
                 let result = match tokio::time::timeout(
                     Duration::from_secs(5),
                     control.open_workspace_key_at_async(
@@ -223,25 +223,16 @@ impl Worker {
             }
             Completion::Background => {}
         }
-        if let Ok(mut observation) = result.and_then(Observation::subscribe)
+        if let Ok(observation) = result.and_then(Observation::subscribe)
             && observation.daemon_service == daemon
             && observation.workspace.key() == &key
-            && let Some(store) = self.presentation.get()
+            && self.presentation.get().is_some()
         {
-            let layout = store.read(&octarium_client_store::Selector::layout(key.clone()));
-            let readers = PrewarmDetails::register(
-                layout.value,
-                observation.sessions.workspace_observation().snapshot,
-                &observation.workspace.session_detail_workspace(),
-                &mut observation.details,
-                self.tasks.waker(),
-            );
             self.prewarm.retain(
                 key,
                 daemon,
                 Ready {
                     observation,
-                    readers,
                     resources: None,
                 },
             );

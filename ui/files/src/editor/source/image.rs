@@ -30,7 +30,7 @@ impl Drop for CloseGuard {
     fn drop(&mut self) {
         if let Some(image) = self.image.take() {
             let files = self.files.clone();
-            octarium_client_ipc::async_runtime::spawn(async move {
+            octarium_ui_ipc::async_runtime::spawn(async move {
                 let _ = files.access().close_image(image).await;
             });
         }

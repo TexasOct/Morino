@@ -18,78 +18,25 @@ impl super::ViewState {
 
 use std::rc::Rc;
 
-use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_files::editor::EditorAction;
-pub(crate) use octarium_ui_surface::window::close::{CloseKind, ClosePhase, ClosePrompt};
-use octarium_ui_surface::{
-    dock::tiling::LeafId,
-    window::{
-        close::{CloseDecision, CloseHandle, CloseOrder},
-        close_execution::{CloseHost, CloseJobs},
-    },
+use octarium_ui_surface::window::{
+    close::{CloseDecision, CloseHandle, CloseOrder},
+    close_execution::{CloseHost, CloseJobs},
+};
+pub(crate) use octarium_ui_window::closing::{
+    CloseCapture, CloseKind, ClosePhase, CloseQueue, WindowCloseKind,
 };
 
 use super::{
     ViewState,
     pane::{
-        item::PaneItem,
         placement::{ResourceIdentity, ResourcePlacementId},
         projection::Pane,
     },
 };
 
-pub(crate) type CloseQueue = octarium_ui_surface::window::close::CloseQueue<CloseCapture>;
-
 fn close_order(identity: &ResourceIdentity) -> CloseOrder {
     tab_kinds::closer(identity.kind()).map_or(CloseOrder::Process, |closer| closer.order)
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CloseCapture {
-    pub(crate) leaf: LeafId,
-    pub(crate) workspace: Option<WorkspaceKey>,
-    pub(crate) request: u64,
-    pub(crate) service: Option<ServiceId>,
-    pub(crate) resources: Vec<(PaneItem, ResourceIdentity)>,
-    /// Whole-dock close also owns parked resources from other workspaces.
-    /// Backend must independently prepare/revalidate these exact identities.
-    pub(crate) background: Vec<ResourcePlacementId>,
-    pub(crate) whole_leaf: bool,
-}
-
-/// Origin of a window-level close request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WindowCloseKind {
-    CloseWindow,
-    /// Close the client only: the local service and its terminals keep running.
-    QuitApp,
-    /// Quit the client and stop the local service it launched.
-    QuitService,
-}
-
-impl WindowCloseKind {
-    fn prompt(self) -> ClosePrompt {
-        let (title, detail, action) = match self {
-            Self::CloseWindow => (
-                MessageId::WindowConfirmCloseTitle,
-                MessageId::WindowConfirmCloseDetail,
-                MessageId::WindowConfirmCloseAction,
-            ),
-            Self::QuitApp => (
-                MessageId::WindowConfirmQuitTitle,
-                MessageId::WindowConfirmQuitDetail,
-                MessageId::WindowConfirmQuitAction,
-            ),
-            Self::QuitService => (
-                MessageId::WindowConfirmQuitServiceTitle,
-                MessageId::WindowConfirmQuitServiceDetail,
-                MessageId::WindowConfirmQuitServiceAction,
-            ),
-        };
-        ClosePrompt::new(UiText::message(title), UiText::message(detail))
-            .with_confirm_label(UiText::message(action))
-    }
 }
 
 pub(super) type Jobs = Rc<CloseJobs<CloseCapture, ResourcePlacementId>>;

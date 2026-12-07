@@ -2,11 +2,15 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::dock::tiling::{LeafId, Projection, Rect};
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{BrowserTabId, BrowserUrl, WorkspaceFileId};
 
-use crate::{closing::CloseCapture, pane::PaneItem};
+use crate::{
+    closing::CloseCapture,
+    dock::tiling::{LeafId, Projection, Rect},
+    pane::PaneItem,
+    window::resource::ResourceKey,
+};
 
 impl Placements {
     /// Shared exact-leaf fence for fresh captures and later confirmation.
@@ -28,7 +32,7 @@ impl Placements {
 
 pub type Destinations = crate::window::drag::TabOrder<PaneItem>;
 
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Default)]
 pub struct Placements {
     pub destinations: HashMap<(WorkspaceKey, LeafId), Destinations>,
     /// Explicit restore provenance, never inferred from a missing native owner.
@@ -40,6 +44,19 @@ pub struct Placements {
     /// terminal signal. The resource owner mounts each native host exactly once.
     pub resources: HashMap<ResourcePlacementId, LeafId>,
     pub canonical: HashMap<&'static str, ResourcePlacementId>,
+    /// Kind-owned logical identity. The app installs its tab-kind registry here;
+    /// the window never matches resource kinds itself.
+    pub logical: Option<fn(&ResourceIdentity) -> Option<ResourceKey>>,
+}
+
+impl PartialEq for Placements {
+    fn eq(&self, other: &Self) -> bool {
+        self.destinations == other.destinations
+            && self.unopened_files == other.unopened_files
+            && self.bodies == other.bodies
+            && self.resources == other.resources
+            && self.canonical == other.canonical
+    }
 }
 
 pub type BrowserUrls = HashMap<(WorkspaceKey, BrowserTabId), BrowserUrl>;
@@ -50,51 +67,31 @@ pub struct ResourcePlacementId {
     pub identity: ResourceIdentity,
 }
 
-impl ResourceIdentity {
-    /// The registered close kind for this identity.
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Session { .. } => "session",
-            Self::File { .. } => "file",
-            Self::Terminal { .. } => "terminal",
-            Self::Dock { kind, .. } => kind,
+impl Placements {
+    /// Install the app's kind registry as the source of logical identity.
+    pub fn with_logical(mut self, logical: fn(&ResourceIdentity) -> Option<ResourceKey>) -> Self {
+        self.logical = Some(logical);
+        self
+    }
+
+    /// Logical replacement is kind-owned: equal resolver keys replace, and a
+    /// missing resolver key falls back to exact identity.
+    pub fn replaces(&self, resource: &ResourcePlacementId, known: &ResourcePlacementId) -> bool {
+        if resource == known {
+            return true;
+        }
+        if resource.workspace != known.workspace {
+            return false;
+        }
+        let Some(logical) = self.logical else {
+            return false;
+        };
+        match (logical(&resource.identity), logical(&known.identity)) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
         }
     }
-}
 
-impl ResourcePlacementId {
-    /// Exact identity: the window compares only what the kind put in the record.
-    pub fn same_identity(&self, other: &Self) -> bool {
-        self == other
-    }
-
-    /// Logical replacement is workspace-local; receipt identity stays exact.
-    pub fn replaces(&self, known: &Self) -> bool {
-        self.workspace == known.workspace
-            && match (&self.identity, &known.identity) {
-                (
-                    ResourceIdentity::Session { key: a, .. },
-                    ResourceIdentity::Session { key: b, .. },
-                ) => a == b,
-                (
-                    ResourceIdentity::File { file: a, .. },
-                    ResourceIdentity::File { file: b, .. },
-                ) => a == b,
-                _ => self.identity == known.identity,
-            }
-    }
-}
-
-/// Which surface of a leaf a retained body belongs to.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum LeafSurface {
-    /// The leaf's primary reading surface.
-    Primary,
-    /// The Dock content beside the primary surface.
-    Secondary,
-}
-
-impl Placements {
     /// The one presentation rule for a retained body: the item is this leaf's
     /// selected destination and the leaf surface matches what the kind renders
     /// into. Features pass their own item and expectation, never re-derive it.
@@ -145,11 +142,23 @@ impl Placements {
                 .remove(&(resource.workspace.clone(), file.clone()));
         }
         // Admission must guard this SAME complete set before any mutation.
-        self.resources.retain(|known, _| !resource.replaces(known));
-        for known in self.canonical.values_mut() {
-            if resource.replaces(known) {
-                *known = resource.clone();
+        let replaced: Vec<_> = self
+            .resources
+            .keys()
+            .filter(|known| self.replaces(&resource, known))
+            .cloned()
+            .collect();
+        for known in replaced {
+            self.resources.remove(&known);
+        }
+        let mut rewritten = Vec::new();
+        for (body, known) in &self.canonical {
+            if self.replaces(&resource, known) {
+                rewritten.push(*body);
             }
+        }
+        for body in rewritten {
+            self.canonical.insert(body, resource.clone());
         }
         self.resources.insert(resource, leaf);
     }
@@ -165,6 +174,34 @@ impl Placements {
             .iter()
             .find(|(leaf, _)| leaf == id)
             .map(|(_, rect)| *rect)
+    }
+}
+
+/// Which surface of a leaf a retained body belongs to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LeafSurface {
+    /// The leaf's primary reading surface.
+    Primary,
+    /// The Dock content beside the primary surface.
+    Secondary,
+}
+
+impl ResourceIdentity {
+    /// The registered close kind for this identity.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Session { .. } => "session",
+            Self::File { .. } => "file",
+            Self::Terminal { .. } => "terminal",
+            Self::Dock { kind, .. } => kind,
+        }
+    }
+}
+
+impl ResourcePlacementId {
+    /// Exact identity: the window compares only what the kind put in the record.
+    pub fn same_identity(&self, other: &Self) -> bool {
+        self == other
     }
 }
 

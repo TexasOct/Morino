@@ -108,7 +108,7 @@ fn install_wires_handle_and_feature_lifecycle() {
             owner: &owner,
             store: None,
             reconnecting: false,
-            restore_hints: &[],
+            hints: &(),
             map_request_error: test_map_error,
         };
         feature.on_scope_attached(&attachment, &mut ctx).unwrap();

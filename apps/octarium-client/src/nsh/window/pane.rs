@@ -110,24 +110,23 @@ impl ViewState {
             || self.for_leaf(leaf.0).leaf_close_locked()
             || self.placements.with_untracked(|p| {
                 p.resources.iter().any(|(known, origin)| {
-                    resource.replaces(known) && self.for_leaf(origin.0).leaf_close_locked()
+                    p.replaces(resource, known) && self.for_leaf(origin.0).leaf_close_locked()
                 })
             })
             || self.closes.with_untracked(|q| {
                 q.requests.iter().any(|r| {
-                    r.capture
-                        .background
-                        .iter()
-                        .any(|known| resource.replaces(known))
-                        || r.capture.workspace.as_ref() == Some(&resource.workspace)
-                            && r.capture.resources.iter().any(|(_, identity)| {
-                                resource.replaces(
-                                    &crate::nsh::window::pane::placement::ResourcePlacementId {
-                                        workspace: resource.workspace.clone(),
-                                        identity: identity.clone(),
-                                    },
-                                )
-                            })
+                    r.capture.background.iter().any(|known| {
+                        self.placements
+                            .with_untracked(|p| p.replaces(resource, known))
+                    }) || r.capture.workspace.as_ref() == Some(&resource.workspace)
+                        && r.capture.resources.iter().any(|(_, identity)| {
+                            let known = crate::nsh::window::pane::placement::ResourcePlacementId {
+                                workspace: resource.workspace.clone(),
+                                identity: identity.clone(),
+                            };
+                            self.placements
+                                .with_untracked(|p| p.replaces(resource, &known))
+                        })
                 })
             }))
     }

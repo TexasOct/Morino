@@ -7,33 +7,6 @@ use crate::nsh::window::{
     pane::{item::PaneItem, placement::ResourceIdentity},
 };
 
-pub(super) fn session_selection(state: &ViewState, item: &PaneItem) -> bool {
-    let Some(key) = item.as_session() else {
-        return false;
-    };
-    let known = state
-        .model
-        .with_untracked(|model| model.sessions.iter().any(|row| &row.key == key));
-    state.selected.set(known.then(|| key.clone()));
-    state.primary_surface.set(true);
-    true
-}
-
-pub(super) fn session_host(state: &ViewState, item: &PaneItem, _: &WorkspaceKey) {
-    let Some(key) = item.as_session() else {
-        return;
-    };
-    let known = state
-        .model
-        .with_untracked(|model| model.sessions.iter().any(|row| &row.key == key));
-    if !known || state.selected_host().is_some() {
-        return;
-    }
-    let active = state.topology.with_untracked(|tree| tree.active());
-    state.admit_session(key.clone());
-    state.topology.update(|tree| tree.focus(active));
-}
-
 pub(super) fn file_host(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
     let Some(file) = item.as_file() else {
         return;

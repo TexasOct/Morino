@@ -74,7 +74,7 @@ impl SessionPublication<'_> {
         if !placements
             .resources
             .iter()
-            .any(|(known, leaf)| resource.replaces(known) && *leaf == view.leaf)
+            .any(|(known, leaf)| placements.replaces(&resource, known) && *leaf == view.leaf)
         {
             return None;
         }
@@ -157,8 +157,9 @@ impl SessionsWindowState {
                     .resources
                     .iter()
                     .find_map(|(known, leaf)| {
-                        (resource.replaces(known) && host.session_destination_available(*leaf))
-                            .then_some(*leaf)
+                        (placements.replaces(&resource, known)
+                            && host.session_destination_available(*leaf))
+                        .then_some(*leaf)
                     })
                     .or_else(|| {
                         placements

@@ -139,7 +139,7 @@ fn install_attaches_parks_on_navigate_and_clears_on_link_lost() {
         owner: &wrong_owner,
         store: None,
         reconnecting: false,
-        restore_hints: &[],
+        hints: &(),
         map_request_error: map_err,
     };
     assert!(

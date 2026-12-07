@@ -1,0 +1,82 @@
+//! Tab behavior for the Sessions kind: selection, primary substitution, cold
+//! restore and drag identity. The window supplies facts and actions; the
+//! feature owns the rules.
+
+use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
+use octarium_ui_window::{pane::PaneItem, placement::ResourceIdentity};
+
+/// Facts a session row carries into placement identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionRowFacts {
+    pub incarnation: Option<u64>,
+    pub generation: Option<u64>,
+    pub revision: u64,
+}
+
+/// Window facts and actions the Sessions tab behavior needs.
+pub trait SessionTabHost {
+    fn session_known(&self, key: &SessionKey) -> bool;
+    fn session_row(&self, key: &SessionKey) -> Option<SessionRowFacts>;
+    fn authority_request(&self) -> u64;
+    fn authority_service(&self) -> Option<ServiceId>;
+    fn primary_session(&self) -> Option<SessionKey>;
+    /// Select an already placed tab, including the unobserved-tab path.
+    fn select_session_tab(&self, key: &SessionKey);
+    /// Make the session (or nothing) the leaf's primary reading.
+    fn set_primary_session(&self, key: Option<&SessionKey>);
+    fn selected_host_present(&self) -> bool;
+    /// Admit the session for a restored native host, restoring leaf focus.
+    fn admit_preserving_active(&self, key: &SessionKey);
+}
+
+pub fn select(host: &impl SessionTabHost, item: &PaneItem) {
+    if let Some(key) = item.as_session() {
+        host.select_session_tab(key);
+    }
+}
+
+pub fn primary(host: &impl SessionTabHost, workspace: Option<&WorkspaceKey>) -> Option<PaneItem> {
+    let key = host.primary_session()?;
+    if workspace.is_some_and(|workspace| &key.workspace != workspace) {
+        return None;
+    }
+    Some(PaneItem::session(key))
+}
+
+pub fn restore_selection(host: &impl SessionTabHost, item: &PaneItem) -> bool {
+    let Some(key) = item.as_session() else {
+        return false;
+    };
+    host.set_primary_session(host.session_known(key).then_some(key));
+    true
+}
+
+pub fn restore_host(host: &impl SessionTabHost, item: &PaneItem, _: &WorkspaceKey) {
+    let Some(key) = item.as_session() else {
+        return;
+    };
+    if !host.session_known(key) || host.selected_host_present() {
+        return;
+    }
+    host.admit_preserving_active(key);
+}
+
+pub fn drag_identity(
+    host: &impl SessionTabHost,
+    item: &PaneItem,
+    workspace: &WorkspaceKey,
+) -> Option<ResourceIdentity> {
+    let key = item.as_session()?;
+    if &key.workspace != workspace {
+        return None;
+    }
+    let row = host.session_row(key)?;
+    Some(ResourceIdentity::Session {
+        authority_request: host.authority_request(),
+        key: key.clone(),
+        service: host.authority_service(),
+        incarnation: row.incarnation,
+        generation: row.generation,
+        revision: row.revision,
+    })
+}

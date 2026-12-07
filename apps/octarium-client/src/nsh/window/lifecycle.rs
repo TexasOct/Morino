@@ -211,7 +211,7 @@ impl ViewState {
             leaves: signal_with(Vec::new(), SignalEquals::Never),
             topology: signal(Tiling::default()),
             maximized_leaf: signal(None),
-            placements: signal(Placements::default()),
+            placements: signal(Placements::default().with_logical(super::kinds::pane::logical_key)),
             closed_tabs: signal(Vec::new()),
             naming: signal_with(None, SignalEquals::Never),
             naming_fields: rename::Fields::default(),

@@ -67,6 +67,13 @@ pub(crate) fn item_owns_resource(item: &PaneItem, identity: &ResourceIdentity) -
     }
 }
 
+/// Kind-owned logical identity consumed by window placement.
+pub(crate) fn logical_key(
+    identity: &ResourceIdentity,
+) -> Option<octarium_ui_window::window::resource::ResourceKey> {
+    item(identity).map(|item| item.resource_key())
+}
+
 /// The tab that represents `identity`.
 pub(crate) fn item(identity: &ResourceIdentity) -> Option<PaneItem> {
     Some(match identity {

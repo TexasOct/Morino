@@ -785,7 +785,11 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
         let layout = scope
             .store
             .map(|store| store.read(&Selector::layout(scope.workspace.clone())).value);
-        let hints = scope.restore_hints.to_vec();
+        let hints = scope
+            .hints
+            .downcast_ref::<Vec<SessionKey>>()
+            .cloned()
+            .unwrap_or_default();
         if let Some(active) = &mut self.active {
             if active.sessions.workspace_observation().snapshot.is_none() {
                 let polled = active.sessions.poll();

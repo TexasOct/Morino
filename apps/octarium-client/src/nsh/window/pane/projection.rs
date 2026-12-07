@@ -768,7 +768,7 @@ impl Pane {
                     !octarium_ui_sessions::window::same_close_owner(known, resource)
                 });
                 // Any remaining same-key placement really is a replacement.
-                let replacement = p.resources.keys().any(|known| resource.replaces(known));
+                let replacement = p.resources.keys().any(|known| p.replaces(resource, known));
                 if !replacement
                     && let Some(item) = item.as_ref()
                     && let Some(known) = p

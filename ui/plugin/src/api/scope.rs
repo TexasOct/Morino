@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use octarium_api::{BackendError, ServiceId, SessionKey, WorkspaceKey};
+use octarium_api::{BackendError, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 use octarium_ui_ipc::request::{RequestError, Requests};
 use octarium_ui_store::ClientStore;
@@ -46,7 +46,8 @@ pub struct ScopeAttachment<'a> {
     pub owner: &'a Arc<dyn Any + Send + Sync>,
     pub store: Option<&'a ClientStore>,
     pub reconnecting: bool,
-    pub restore_hints: &'a [SessionKey],
+    /// Kind-owned restore payload; the owning runtime downcasts its own type.
+    pub hints: &'a dyn Any,
     pub map_request_error: fn(RequestError) -> BackendError,
 }
 

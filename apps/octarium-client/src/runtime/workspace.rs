@@ -725,7 +725,7 @@ impl Worker {
                     owner: &owner,
                     store: worker.presentation.get(),
                     reconnecting: retain,
-                    restore_hints: &hints,
+                    hints: &hints,
                     map_request_error: crate::ipc::backend::map_request_error,
                 };
                 let mut ctx = octarium_ui_runtime::feature::PollContext {
@@ -797,7 +797,7 @@ impl Worker {
                     owner: &owner,
                     store: worker.presentation.get(),
                     reconnecting: false,
-                    restore_hints: &hints,
+                    hints: &hints,
                     map_request_error: crate::ipc::backend::map_request_error,
                 };
                 let mut ctx = octarium_ui_runtime::feature::PollContext {

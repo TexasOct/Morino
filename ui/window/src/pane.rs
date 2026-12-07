@@ -46,6 +46,10 @@ impl fmt::Debug for PaneItem {
 }
 
 /// The kind-owned payload; never exposed outside this module.
+///
+/// This is a deliberately closed set of built-in kinds (session, file,
+/// terminal, browser). A feature that adds a window kind uses `Custom` with a
+/// `PanePayload`; it must not add a variant here.
 #[derive(Clone, Debug)]
 enum Payload {
     Session(SessionKey),

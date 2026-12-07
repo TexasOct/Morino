@@ -285,7 +285,7 @@ fn install_wires_request_gate_scope_lifecycle_and_preferences() {
             owner: &erased_owner,
             store: None,
             reconnecting: false,
-            restore_hints: &[],
+            hints: &(),
             map_request_error: |error| BackendError::new(ErrorCode::Closed, error.to_string()),
         };
         registry
@@ -434,7 +434,7 @@ fn archive_prepare_commit_and_archived_clears_foreground_and_fences_editor() {
             owner: &erased_owner,
             store: None,
             reconnecting: false,
-            restore_hints: &[],
+            hints: &(),
             map_request_error: |error| BackendError::new(ErrorCode::Closed, error.to_string()),
         };
         registry

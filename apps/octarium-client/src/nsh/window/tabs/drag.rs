@@ -160,19 +160,6 @@ pub(crate) fn capture(state: &ViewState, item: &PaneItem) -> Option<ResourcePlac
     })
 }
 
-pub(super) fn session_identity(
-    state: &ViewState,
-    model: &Model,
-    item: &PaneItem,
-    workspace: &WorkspaceKey,
-) -> Option<ResourceIdentity> {
-    let key = item.as_session()?;
-    if &key.workspace != workspace {
-        return None;
-    }
-    super::pane::identity(state, model, item)
-}
-
 pub(super) fn file_identity(
     state: &ViewState,
     model: &Model,

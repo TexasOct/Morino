@@ -331,7 +331,7 @@ impl Harness {
             owner: &owner,
             store: None,
             reconnecting: false,
-            restore_hints: &[],
+            hints: &(),
             map_request_error: crate::ipc::backend::map_request_error,
         };
         self.worker.with_workspace_runtime(|worker, ws| {

@@ -20,6 +20,7 @@ mod handle;
 mod publication;
 mod request_gate;
 mod runtime;
+mod tab;
 mod window;
 mod workspace_window;
 
@@ -30,6 +31,11 @@ pub use self::{
     handle::SessionsHandle,
     publication::{SessionsPublication, SessionsSlot},
     runtime::SessionsFeature,
+    tab::{
+        SessionRowFacts, SessionTabHost, drag_identity as session_drag_identity,
+        primary as session_primary, restore_host as session_restore_host,
+        restore_selection as session_restore_selection, select as session_select,
+    },
     workspace_window::{SessionsPlugin, SessionsWindowHost},
 };
 

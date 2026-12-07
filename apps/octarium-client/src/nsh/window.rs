@@ -18,6 +18,7 @@ pub(crate) mod focus;
 pub(in crate::nsh) mod host_settings;
 pub(crate) mod kinds;
 mod lifecycle;
+mod tabs;
 #[cfg(test)]
 pub(in crate::nsh) use lifecycle::install_client_features as install_client_features_for_test;
 pub(in crate::nsh) mod model;

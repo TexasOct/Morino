@@ -20,10 +20,13 @@ use octarium_domain::{settings::locale::SupportedLocale, workspace::ProjectId};
 #[cfg(feature = "test-support")]
 use octarium_sync::PoisonExt;
 use octarium_ui_plugin::api::{
-    runtime::{FeatureRuntime, PollContext, RuntimeEnv},
-    scope::{DetachReason, PrewarmTarget, ScopeAttachment, WorkspaceCatalog},
+    runtime::{FeatureRuntime, PollContext, PrewarmEvent, RuntimeEnv},
+    scope::{DetachReason, ScopeAttachment, WorkspaceCatalog},
 };
-use octarium_ui_runtime::scope::ScopeStamp;
+use octarium_ui_runtime::{
+    prewarm::{PrewarmEntry, Prewarms},
+    scope::ScopeStamp,
+};
 use octarium_ui_store::{LayoutRecord, Selector};
 
 #[cfg(feature = "test-support")]
@@ -72,6 +75,20 @@ struct PrewarmedScope<O> {
     readers: PrewarmDetails,
 }
 
+impl<O: SessionsWorkspaceOwner> PrewarmEntry for PrewarmedScope<O> {
+    fn is_settled(&self) -> bool {
+        if self.owner.is_invalidated() {
+            return true;
+        }
+        let state = self.sessions.workspace_observation();
+        state.closed || state.released
+    }
+
+    fn cancel(&mut self) {
+        self.sessions.withdraw_workspace_observation();
+    }
+}
+
 /// Worker-thread runtime plugin for all session state, observations, details, and history.
 pub struct SessionsFeature<O> {
     pub(super) env: RuntimeEnv,
@@ -81,7 +98,7 @@ pub struct SessionsFeature<O> {
     pub(super) commands: Receiver<SessionCommand>,
     pub(super) publication: Arc<SessionsSlot>,
     active: Option<ActiveScope<O>>,
-    prewarms: HashMap<(WorkspaceKey, ServiceId), PrewarmedScope<O>>,
+    prewarms: Prewarms<PrewarmedScope<O>>,
     warm_readings: WarmReadings,
     pub(super) viewport_cache: viewport_cache::Cache,
     pub(super) bookmarks: viewport_cache::Cache,
@@ -137,7 +154,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             commands,
             publication,
             active: None,
-            prewarms: HashMap::new(),
+            prewarms: Prewarms::default(),
             warm_readings: Default::default(),
             viewport_cache,
             bookmarks,
@@ -675,11 +692,9 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
         let backend = owner.backend();
         let (mut sessions, details) = match self
             .prewarms
-            .remove(&(scope.workspace.clone(), scope.service.clone()))
-            .filter(|entry| {
-                let state = entry.sessions.workspace_observation();
-                !state.closed && !state.released && !entry.owner.is_invalidated()
-            }) {
+            .take(scope.workspace, scope.service)
+            .filter(|entry| !entry.is_settled())
+        {
             Some(entry) => (entry.sessions, entry.details),
             None => (
                 SessionController::observe_workspace(
@@ -911,72 +926,79 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
         Ok(())
     }
 
-    fn on_prewarm_start(&mut self, target: &PrewarmTarget<'_>, ctx: &mut PollContext<'_>) {
-        let Some(owner) = target.owner.clone().downcast::<O>().ok() else {
-            return;
-        };
-        let Some(store) = target.store else {
-            return;
-        };
-        let Ok(sessions) =
-            SessionController::observe_workspace(owner.backend(), target.workspace.clone(), None)
-        else {
-            return;
-        };
-        let layout = store.read(&Selector::layout(target.workspace.clone()));
-        let mut details = Details::default();
-        let readers = PrewarmDetails::register(
-            layout.value,
-            sessions.workspace_observation().snapshot,
-            &owner.detail_workspace(),
-            &mut details,
-            ctx.tasks.waker(),
-        );
-        self.prewarms.insert(
-            (target.workspace.clone(), target.service.clone()),
-            PrewarmedScope {
-                owner,
-                service: target.service.clone(),
-                sessions,
-                details,
-                readers,
-            },
-        );
-    }
-
-    fn on_prewarm_poll(
-        &mut self,
-        workspace: &WorkspaceKey,
-        service: &ServiceId,
-        ctx: &mut PollContext<'_>,
-    ) -> bool {
-        let Some(entry) = self.prewarms.get_mut(&(workspace.clone(), service.clone())) else {
-            return true;
-        };
-        if entry.owner.is_invalidated() {
-            return true;
-        }
-        entry.sessions.poll();
-        let state = entry.sessions.workspace_observation();
-        if state.closed || state.released {
-            return true;
-        }
-        entry.readers.poll(
-            state.snapshot,
-            &entry.owner.detail_workspace(),
-            &mut entry.details,
-            ctx.tasks.waker(),
-        )
-    }
-
-    fn on_prewarm_cancel(&mut self, workspace: &WorkspaceKey, service: &ServiceId) {
-        if let Some(mut entry) = self.prewarms.remove(&(workspace.clone(), service.clone())) {
-            entry.details.cache_prewarmed_details(
-                entry.sessions.workspace_observation().snapshot,
-                &entry.service,
-                &mut self.warm_readings,
-            );
-            entry.sessions.withdraw_workspace_observation();
+    fn on_prewarm(&mut self, event: PrewarmEvent<'_>, ctx: &mut PollContext<'_>) -> bool {
+        match event {
+            PrewarmEvent::Start(target) => {
+                let Some(owner) = target.owner.clone().downcast::<O>().ok() else {
+                    return true;
+                };
+                let Some(store) = target.store else {
+                    return true;
+                };
+                let Ok(sessions) = SessionController::observe_workspace(
+                    owner.backend(),
+                    target.workspace.clone(),
+                    None,
+                ) else {
+                    return true;
+                };
+                let layout = store.read(&Selector::layout(target.workspace.clone()));
+                let mut details = Details::default();
+                let readers = PrewarmDetails::register(
+                    layout.value,
+                    sessions.workspace_observation().snapshot,
+                    &owner.detail_workspace(),
+                    &mut details,
+                    ctx.tasks.waker(),
+                );
+                self.prewarms.insert(
+                    target.workspace.clone(),
+                    target.service.clone(),
+                    PrewarmedScope {
+                        owner,
+                        service: target.service.clone(),
+                        sessions,
+                        details,
+                        readers,
+                    },
+                );
+                true
+            }
+            PrewarmEvent::Poll { workspace, service } => {
+                let Some(mut entry) = self.prewarms.take(workspace, service) else {
+                    return true;
+                };
+                if entry.owner.is_invalidated() {
+                    entry.cancel();
+                    return true;
+                }
+                entry.sessions.poll();
+                let state = entry.sessions.workspace_observation();
+                if state.closed || state.released {
+                    entry.cancel();
+                    return true;
+                }
+                let settled = entry.readers.poll(
+                    state.snapshot,
+                    &entry.owner.detail_workspace(),
+                    &mut entry.details,
+                    ctx.tasks.waker(),
+                );
+                self.prewarms
+                    .insert(workspace.clone(), service.clone(), entry);
+                settled
+            }
+            PrewarmEvent::Cancel { workspace, service } => {
+                if let Some(mut entry) = self.prewarms.take(workspace, service) {
+                    entry.details.cache_prewarmed_details(
+                        entry.sessions.workspace_observation().snapshot,
+                        &entry.service,
+                        &mut self.warm_readings,
+                    );
+                    entry.cancel();
+                }
+                true
+            }
         }
     }
 
@@ -991,17 +1013,7 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
 
     fn on_workspace_archived(&mut self, key: &WorkspaceKey, ctx: &mut PollContext<'_>) {
         self.session_closes.retire_close_workspace(key);
-        let matching: Vec<_> = self
-            .prewarms
-            .keys()
-            .filter(|(ws, _)| ws == key)
-            .cloned()
-            .collect();
-        for entry_key in matching {
-            if let Some(mut entry) = self.prewarms.remove(&entry_key) {
-                entry.sessions.withdraw_workspace_observation();
-            }
-        }
+        self.prewarms.retain_workspace(key);
         if self.selected.as_ref() == Some(key) {
             self.retire_active();
             self.snapshots.clear();

@@ -36,7 +36,10 @@ impl Resources {
             owner: &owner,
             store,
         };
-        features.notify_prewarm_start(&target, ctx);
+        features.notify_prewarm(
+            octarium_ui_runtime::feature::PrewarmEvent::Start(&target),
+            ctx,
+        );
         Self {
             features_settled: false,
             deadline: Instant::now() + Duration::from_secs(2),
@@ -125,16 +128,21 @@ impl Worker {
                     return Some(ready.settled());
                 };
                 if Instant::now() >= resources.deadline {
-                    features.notify_prewarm_cancel(
-                        ready.observation.workspace.key(),
-                        &ready.observation.service,
+                    features.notify_prewarm(
+                        octarium_ui_runtime::feature::PrewarmEvent::Cancel {
+                            workspace: ready.observation.workspace.key(),
+                            service: &ready.observation.service,
+                        },
+                        &mut ctx,
                     );
                     resources.features_settled = true;
                     return Some(ready.settled());
                 }
-                resources.features_settled = features.poll_prewarm(
-                    ready.observation.workspace.key(),
-                    &ready.observation.service,
+                resources.features_settled = features.notify_prewarm(
+                    octarium_ui_runtime::feature::PrewarmEvent::Poll {
+                        workspace: ready.observation.workspace.key(),
+                        service: &ready.observation.service,
+                    },
                     &mut ctx,
                 );
                 Some(ready.settled())
@@ -146,12 +154,26 @@ impl Worker {
                     .is_some_and(|activity| activity.running > 0)
             },
         );
-        for ready in evicted {
-            if ready.resources.is_some() {
-                features.notify_prewarm_cancel(
-                    ready.observation.workspace.key(),
-                    &ready.observation.service,
-                );
+        if evicted.iter().any(|ready| ready.resources.is_some()) {
+            let mut ctx = octarium_ui_runtime::feature::PollContext {
+                now: Instant::now(),
+                stopping: stop.load(Ordering::Acquire),
+                active_request: model.request,
+                current_request: request,
+                scope_healthy: false,
+                tasks,
+                ui_wake,
+            };
+            for ready in evicted {
+                if ready.resources.is_some() {
+                    features.notify_prewarm(
+                        octarium_ui_runtime::feature::PrewarmEvent::Cancel {
+                            workspace: ready.observation.workspace.key(),
+                            service: &ready.observation.service,
+                        },
+                        &mut ctx,
+                    );
+                }
             }
         }
         self.workspace_runtime = Some(workspace_runtime);

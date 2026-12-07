@@ -7,12 +7,12 @@ use std::{
     time::Instant,
 };
 
-use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_api::WorkspaceKey;
 use octarium_domain::settings::locale::SupportedLocale;
 
 use crate::api::{
-    runtime::{ArchiveCommit, FeatureRuntime, PollContext, RequestGate, RuntimeEnv},
-    scope::{DetachReason, PrewarmTarget, ScopeAttachment, WorkspaceCatalog},
+    runtime::{ArchiveCommit, FeatureRuntime, PollContext, PrewarmEvent, RequestGate, RuntimeEnv},
+    scope::{DetachReason, ScopeAttachment, WorkspaceCatalog},
 };
 
 #[derive(Default)]
@@ -158,29 +158,12 @@ impl FeatureRegistry {
         Ok(())
     }
 
-    pub fn notify_prewarm_start(&mut self, target: &PrewarmTarget<'_>, ctx: &mut PollContext<'_>) {
-        for feature in &mut self.features {
-            feature.on_prewarm_start(target, ctx);
-        }
-    }
-
-    pub fn poll_prewarm(
-        &mut self,
-        workspace: &WorkspaceKey,
-        service: &ServiceId,
-        ctx: &mut PollContext<'_>,
-    ) -> bool {
+    pub fn notify_prewarm(&mut self, event: PrewarmEvent<'_>, ctx: &mut PollContext<'_>) -> bool {
         let mut settled = true;
         for feature in &mut self.features {
-            settled &= feature.on_prewarm_poll(workspace, service, ctx);
+            settled &= feature.on_prewarm(event, ctx);
         }
         settled
-    }
-
-    pub fn notify_prewarm_cancel(&mut self, workspace: &WorkspaceKey, service: &ServiceId) {
-        for feature in &mut self.features {
-            feature.on_prewarm_cancel(workspace, service);
-        }
     }
 
     pub fn notify_catalog_updated(
@@ -452,7 +435,7 @@ mod tests {
 
     #[test]
     fn poll_prewarm_visits_every_feature_without_short_circuiting() {
-        use octarium_api::BackendId;
+        use octarium_api::{BackendId, ServiceId};
         use octarium_domain::workspace::WorkspaceId;
 
         struct PrewarmProbe {
@@ -466,14 +449,13 @@ mod tests {
                 self.id
             }
 
-            fn on_prewarm_poll(
-                &mut self,
-                _workspace: &WorkspaceKey,
-                _service: &ServiceId,
-                _ctx: &mut PollContext<'_>,
-            ) -> bool {
-                self.events.lock().unwrap().push(self.id);
-                self.settled
+            fn on_prewarm(&mut self, event: PrewarmEvent<'_>, _ctx: &mut PollContext<'_>) -> bool {
+                if matches!(event, PrewarmEvent::Poll { .. }) {
+                    self.events.lock().unwrap().push(self.id);
+                    self.settled
+                } else {
+                    true
+                }
             }
         }
 
@@ -509,7 +491,13 @@ mod tests {
             ui_wake: &ui_wake,
         };
 
-        assert!(!registry.poll_prewarm(&workspace, &service, &mut ctx));
+        assert!(!registry.notify_prewarm(
+            PrewarmEvent::Poll {
+                workspace: &workspace,
+                service: &service,
+            },
+            &mut ctx,
+        ));
         assert_eq!(*events.lock().unwrap(), vec!["first", "second"]);
     }
 

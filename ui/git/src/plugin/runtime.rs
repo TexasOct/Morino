@@ -10,10 +10,13 @@ use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
 use octarium_ui_ipc::request::Requests;
 use octarium_ui_plugin::api::{
-    runtime::{FeatureRuntime, PollContext, TaskKey},
-    scope::{DetachReason, PrewarmTarget, ScopeAttachment, WorkspaceCatalog},
+    runtime::{FeatureRuntime, PollContext, PrewarmEvent, TaskKey},
+    scope::{DetachReason, ScopeAttachment, WorkspaceCatalog},
 };
-use octarium_ui_runtime::scope::ScopeStamp;
+use octarium_ui_runtime::{
+    prewarm::{PrewarmEntry, Prewarms},
+    scope::ScopeStamp,
+};
 use tokio::sync::mpsc::{self, error::TryRecvError};
 
 use super::publication::{GitPublication, Publisher};
@@ -38,12 +41,22 @@ pub(super) struct GitFeature {
     runtime: Runtime,
     intents: mpsc::Receiver<GitIntent>,
     foreground: Option<ForegroundBinding>,
-    prewarms: HashMap<(WorkspaceKey, ServiceId), Prewarm>,
+    prewarms: Prewarms<Prewarm>,
     catalog: WorkspaceCatalog,
     pending_sweeps: Arc<Mutex<VecDeque<CompletedSweep>>>,
     published_view: GitView,
     summaries: HashMap<WorkspaceKey, WorkspaceGitSummary>,
     publisher: Publisher,
+}
+
+impl PrewarmEntry for Prewarm {
+    fn is_settled(&self) -> bool {
+        Prewarm::is_settled(self)
+    }
+
+    fn cancel(&mut self) {
+        Prewarm::cancel(self);
+    }
 }
 
 impl GitFeature {
@@ -56,7 +69,7 @@ impl GitFeature {
             runtime,
             intents,
             foreground: None,
-            prewarms: HashMap::new(),
+            prewarms: Prewarms::default(),
             catalog: WorkspaceCatalog::default(),
             pending_sweeps: Arc::default(),
             published_view: GitView::default(),
@@ -180,45 +193,40 @@ impl FeatureRuntime for GitFeature {
         Ok(())
     }
 
-    fn on_prewarm_start(&mut self, target: &PrewarmTarget<'_>, _ctx: &mut PollContext<'_>) {
-        let key = OverviewKey {
-            service: target.service.clone(),
-            workspace: target.workspace.clone(),
-            root: target.root.to_path_buf(),
-        };
-        let prewarm = register_workspace(
-            target.requests,
-            target.requests.lane(),
-            target.service.clone(),
-            target.workspace,
-        )
-        .prewarm(key);
-        self.prewarms
-            .insert((target.workspace.clone(), target.service.clone()), prewarm);
-    }
-
-    fn on_prewarm_poll(
-        &mut self,
-        workspace: &WorkspaceKey,
-        service: &ServiceId,
-        ctx: &mut PollContext<'_>,
-    ) -> bool {
-        let key = (workspace.clone(), service.clone());
-        let Some(prewarm) = self.prewarms.get_mut(&key) else {
-            return true;
-        };
-        self.runtime.poll_prewarm(prewarm, ctx.tasks.waker());
-        if prewarm.is_settled() {
-            self.prewarms.remove(&key);
-            true
-        } else {
-            false
-        }
-    }
-
-    fn on_prewarm_cancel(&mut self, workspace: &WorkspaceKey, service: &ServiceId) {
-        if let Some(mut prewarm) = self.prewarms.remove(&(workspace.clone(), service.clone())) {
-            prewarm.cancel();
+    fn on_prewarm(&mut self, event: PrewarmEvent<'_>, ctx: &mut PollContext<'_>) -> bool {
+        match event {
+            PrewarmEvent::Start(target) => {
+                let key = OverviewKey {
+                    service: target.service.clone(),
+                    workspace: target.workspace.clone(),
+                    root: target.root.to_path_buf(),
+                };
+                let prewarm = register_workspace(
+                    target.requests,
+                    target.requests.lane(),
+                    target.service.clone(),
+                    target.workspace,
+                )
+                .prewarm(key);
+                self.prewarms.insert(
+                    target.workspace.clone(),
+                    target.service.clone(),
+                    prewarm,
+                );
+                true
+            }
+            PrewarmEvent::Poll { workspace, service } => {
+                let Some(mut prewarm) = self.prewarms.take(workspace, service) else {
+                    return true;
+                };
+                self.runtime.poll_prewarm(&mut prewarm, ctx.tasks.waker());
+                self.prewarms
+                    .put(workspace.clone(), service.clone(), prewarm)
+            }
+            PrewarmEvent::Cancel { workspace, service } => {
+                self.prewarms.cancel(workspace, service);
+                true
+            }
         }
     }
 
@@ -229,14 +237,7 @@ impl FeatureRuntime for GitFeature {
 
     fn on_workspace_archived(&mut self, key: &WorkspaceKey, ctx: &mut PollContext<'_>) {
         self.summaries.remove(key);
-        self.prewarms.retain(|(ws, _), prewarm| {
-            if ws == key {
-                prewarm.cancel();
-                false
-            } else {
-                true
-            }
-        });
+        self.prewarms.retain_workspace(key);
         if self
             .foreground
             .as_ref()
@@ -324,9 +325,7 @@ impl FeatureRuntime for GitFeature {
     fn on_shutdown(&mut self, ctx: &mut PollContext<'_>) {
         ctx.tasks.cancel_owner("git:summary");
         while self.intents.try_recv().is_ok() {}
-        for (_, mut prewarm) in self.prewarms.drain() {
-            prewarm.cancel();
-        }
+        self.prewarms.drain_cancel();
         self.withdraw_foreground(ctx.active_request);
         self.publish(ctx.active_request);
     }

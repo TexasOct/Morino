@@ -68,6 +68,20 @@ pub trait ArchiveCommit: Send {
     fn commit(self: Box<Self>);
 }
 
+/// Prewarm lifecycle event dispatched to [`FeatureRuntime::on_prewarm`].
+#[derive(Clone, Copy)]
+pub enum PrewarmEvent<'a> {
+    Start(&'a PrewarmTarget<'a>),
+    Poll {
+        workspace: &'a WorkspaceKey,
+        service: &'a ServiceId,
+    },
+    Cancel {
+        workspace: &'a WorkspaceKey,
+        service: &'a ServiceId,
+    },
+}
+
 pub trait FeatureRuntime: Send {
     fn id(&self) -> &'static str {
         std::any::type_name::<Self>()
@@ -102,18 +116,9 @@ pub trait FeatureRuntime: Send {
         Ok(())
     }
 
-    fn on_prewarm_start(&mut self, _target: &PrewarmTarget<'_>, _ctx: &mut PollContext<'_>) {}
-
-    fn on_prewarm_poll(
-        &mut self,
-        _workspace: &WorkspaceKey,
-        _service: &ServiceId,
-        _ctx: &mut PollContext<'_>,
-    ) -> bool {
+    fn on_prewarm(&mut self, _event: PrewarmEvent<'_>, _ctx: &mut PollContext<'_>) -> bool {
         true
     }
-
-    fn on_prewarm_cancel(&mut self, _workspace: &WorkspaceKey, _service: &ServiceId) {}
 
     fn on_catalog_updated(&mut self, _catalog: &WorkspaceCatalog, _ctx: &mut PollContext<'_>) {}
 

@@ -27,7 +27,7 @@ use octarium_sync::PoisonExt;
 use octarium_transport::TransportError;
 use octarium_ui_ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests};
 use octarium_ui_plugin::api::{
-    runtime::{PollContext, RuntimeEnv},
+    runtime::{PollContext, PrewarmEvent, RuntimeEnv},
     scope::{DetachReason, PrewarmTarget, ScopeAttachment},
 };
 use octarium_ui_plugin::host::runtime::{FeatureHandles, FeatureRegistry};
@@ -336,8 +336,14 @@ fn install_wires_request_gate_scope_lifecycle_and_preferences() {
             owner: &erased_owner,
             store: None,
         };
-        registry.notify_prewarm_start(&prewarm_target, &mut ctx);
-        registry.notify_prewarm_cancel(&workspace, &service);
+        registry.notify_prewarm(PrewarmEvent::Start(&prewarm_target), &mut ctx);
+        registry.notify_prewarm(
+            PrewarmEvent::Cancel {
+                workspace: &workspace,
+                service: &service,
+            },
+            &mut ctx,
+        );
 
         handles.advance_request(&env.request, &env.stop, 4).unwrap();
         assert_eq!(env.request.load(Ordering::Acquire), 4);

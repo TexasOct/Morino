@@ -2,6 +2,7 @@
 
 pub mod feature;
 pub mod mailbox;
+pub mod prewarm;
 pub mod profile;
 pub mod reconnect;
 pub mod scope;

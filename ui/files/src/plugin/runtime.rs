@@ -14,10 +14,13 @@ use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceTabKey;
 use octarium_sync::PoisonExt;
 use octarium_ui_plugin::api::{
-    runtime::{ArchiveCommit, FeatureRuntime, PollContext, RuntimeEnv, TaskKey},
-    scope::{DetachReason, PrewarmTarget, ScopeAttachment},
+    runtime::{ArchiveCommit, FeatureRuntime, PollContext, PrewarmEvent, RuntimeEnv, TaskKey},
+    scope::{DetachReason, ScopeAttachment},
 };
-use octarium_ui_runtime::scope::ScopeStamp;
+use octarium_ui_runtime::{
+    prewarm::{PrewarmEntry, Prewarms},
+    scope::ScopeStamp,
+};
 use octarium_ui_store::{ClientStore, LayoutRecord, PaneTree, Selector, TabContent};
 
 #[cfg(feature = "test-support")]
@@ -77,7 +80,17 @@ pub struct FilesFeature<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> {
     pending_editor: Option<PendingEditor<O, H::Control>>,
     pending_seed: Option<SeedOutcome<H::Seed>>,
     seed_outcomes: Arc<Mutex<VecDeque<SeedOutcome<H::Seed>>>>,
-    prewarms: HashMap<(WorkspaceKey, ServiceId), FilesPrewarm>,
+    prewarms: Prewarms<FilesPrewarm>,
+}
+
+impl PrewarmEntry for FilesPrewarm {
+    fn is_settled(&self) -> bool {
+        FilesPrewarm::is_settled(self)
+    }
+
+    fn cancel(&mut self) {
+        FilesPrewarm::cancel(self);
+    }
 }
 
 impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
@@ -106,7 +119,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
             pending_editor: None,
             pending_seed: None,
             seed_outcomes: Arc::default(),
-            prewarms: HashMap::new(),
+            prewarms: Prewarms::default(),
         }
     }
 
@@ -454,57 +467,52 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FeatureRuntime for File
         Ok(())
     }
 
-    fn on_prewarm_start(&mut self, target: &PrewarmTarget<'_>, ctx: &mut PollContext<'_>) {
-        let Some(preferences) = self
-            .preferences
-            .lock_or_recover()
-            .as_ref()
-            .and_then(|prefs| prefs.file_tree())
-        else {
-            return;
-        };
-        let Ok(owner) = Arc::downcast::<O>(Arc::clone(target.owner)) else {
-            return;
-        };
-        let wake = ctx.tasks.waker().clone();
-        let directory = register_directory_lane(&*owner);
-        let cache_key = TreeCacheKey {
-            service: target.service.clone(),
-            workspace: target.workspace.clone(),
-            root: target.root.to_path_buf(),
-        };
-        if let Some(prewarm) =
-            FilesPrewarm::register(cache_key, directory, preferences, move || {
-                wake.wake_by_ref()
-            })
-        {
-            self.prewarms
-                .insert((target.workspace.clone(), target.service.clone()), prewarm);
-        }
-    }
-
-    fn on_prewarm_poll(
-        &mut self,
-        workspace: &WorkspaceKey,
-        service: &ServiceId,
-        _ctx: &mut PollContext<'_>,
-    ) -> bool {
-        let key = (workspace.clone(), service.clone());
-        let Some(prewarm) = self.prewarms.get_mut(&key) else {
-            return true;
-        };
-        self.files.poll_prewarm(prewarm);
-        if prewarm.is_settled() {
-            self.prewarms.remove(&key);
-            true
-        } else {
-            false
-        }
-    }
-
-    fn on_prewarm_cancel(&mut self, workspace: &WorkspaceKey, service: &ServiceId) {
-        if let Some(mut prewarm) = self.prewarms.remove(&(workspace.clone(), service.clone())) {
-            prewarm.cancel();
+    fn on_prewarm(&mut self, event: PrewarmEvent<'_>, ctx: &mut PollContext<'_>) -> bool {
+        match event {
+            PrewarmEvent::Start(target) => {
+                let Some(preferences) = self
+                    .preferences
+                    .lock_or_recover()
+                    .as_ref()
+                    .and_then(|prefs| prefs.file_tree())
+                else {
+                    return true;
+                };
+                let Ok(owner) = Arc::downcast::<O>(Arc::clone(target.owner)) else {
+                    return true;
+                };
+                let wake = ctx.tasks.waker().clone();
+                let directory = register_directory_lane(&*owner);
+                let cache_key = TreeCacheKey {
+                    service: target.service.clone(),
+                    workspace: target.workspace.clone(),
+                    root: target.root.to_path_buf(),
+                };
+                if let Some(prewarm) =
+                    FilesPrewarm::register(cache_key, directory, preferences, move || {
+                        wake.wake_by_ref()
+                    })
+                {
+                    self.prewarms.insert(
+                        target.workspace.clone(),
+                        target.service.clone(),
+                        prewarm,
+                    );
+                }
+                true
+            }
+            PrewarmEvent::Poll { workspace, service } => {
+                let Some(mut prewarm) = self.prewarms.take(workspace, service) else {
+                    return true;
+                };
+                self.files.poll_prewarm(&mut prewarm);
+                self.prewarms
+                    .put(workspace.clone(), service.clone(), prewarm)
+            }
+            PrewarmEvent::Cancel { workspace, service } => {
+                self.prewarms.cancel(workspace, service);
+                true
+            }
         }
     }
 
@@ -526,14 +534,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FeatureRuntime for File
     }
 
     fn on_workspace_archived(&mut self, key: &WorkspaceKey, ctx: &mut PollContext<'_>) {
-        self.prewarms.retain(|(ws, _), prewarm| {
-            if ws == key {
-                prewarm.cancel();
-                false
-            } else {
-                true
-            }
-        });
+        self.prewarms.retain_workspace(key);
         if self
             .attached
             .as_ref()
@@ -586,9 +587,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FeatureRuntime for File
         ctx.tasks.cancel_owner(SEED_TASK_OWNER);
         self.file_creates.withdraw();
         while self.commands.try_recv().is_ok() {}
-        for (_, mut prewarm) in self.prewarms.drain() {
-            prewarm.cancel();
-        }
+        self.prewarms.drain_cancel();
         self.withdraw_foreground(ctx.active_request, ctx);
     }
 }

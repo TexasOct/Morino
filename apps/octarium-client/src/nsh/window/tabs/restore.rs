@@ -8,36 +8,15 @@ use crate::nsh::window::{
 };
 
 pub(super) fn file_host(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
-    let Some(file) = item.as_file() else {
-        return;
-    };
-    let Some(editor) = state.file_editor(workspace) else {
-        return;
-    };
-    let navigation_pending = state.files_window().navigation.borrow().is_some();
-    let navigation = state.placements.with_untracked(|placements| {
-        let placed = placements.resources.iter().filter_map(|(resource, leaf)| {
-            if &resource.workspace != workspace || *leaf != state.leaf_id() {
-                return None;
-            }
-            match &resource.identity {
-                ResourceIdentity::File {
-                    file: known,
-                    incarnation,
-                } if known == file => Some(*incarnation),
-                _ => None,
-            }
-        });
-        octarium_ui_files::editor::restore::selected_navigation(
-            editor,
-            file,
-            placed,
-            navigation_pending,
-        )
+    state.placements.with_untracked(|placements| {
+        octarium_ui_files::window::restore_file_host(
+            state.files_window(),
+            state,
+            item,
+            workspace,
+            placements,
+        );
     });
-    if let Some(navigation) = navigation {
-        state.restore_selected_file(navigation, file.clone());
-    }
 }
 
 pub(super) fn terminal_host(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {

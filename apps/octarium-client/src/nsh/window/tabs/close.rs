@@ -1,71 +1,16 @@
 //! Close behavior registered for built-in Dock kinds.
 pub(crate) mod registered;
 
-use nsh_core::prelude::batch;
-
-use crate::nsh::window::{
-    ViewState,
-    pane::{item::PaneItem, placement::ResourceIdentity},
-};
+use crate::nsh::window::{ViewState, pane::item::PaneItem};
 
 /// A restored file without a native editor can close logically.
 pub(super) fn unopened_file(state: &ViewState, item: &PaneItem) -> bool {
-    let Some(file) = item.as_file() else {
-        return false;
-    };
-    if state.navigation_blocked() || state.leaf_close_locked() {
-        return false;
-    }
-    let Some(workspace) = state.model.with_untracked(|m| m.selected.clone()) else {
-        return false;
-    };
-    if state.file_editor(&workspace).is_some_and(|editor| {
-        editor
-            .view()
-            .documents
-            .iter()
-            .any(|document| &document.file == file)
-    }) {
-        return false;
-    }
-    let id = state.leaf_id();
-    let logical_only = state.placements.with_untracked(|placements| {
-        placements
-            .unopened_files
-            .contains(&(workspace.clone(), file.clone()))
-            && placements
-                .destinations
-                .get(&(workspace.clone(), id))
-                .is_some_and(|tabs| tabs.items.contains(item))
-            && !placements
-                .resources
-                .keys()
-                .chain(placements.canonical.values())
-                .any(|resource| {
-                    resource.workspace == workspace
-                        && matches!(&resource.identity, ResourceIdentity::File { file: known, .. } if known == file)
-                })
-    });
-    if !logical_only {
-        return false;
-    }
-    state.cancel_file_preparation();
-    batch(|| {
-        state.placements.update(|placements| {
-            placements
-                .unopened_files
-                .remove(&(workspace.clone(), file.clone()));
-            if let Some(tabs) = placements.destinations.get_mut(&(workspace.clone(), id)) {
-                tabs.items.retain(|known| known != item);
-                if tabs.selected.as_ref() == Some(item) {
-                    tabs.selected = tabs.items.last().cloned();
-                }
-            }
-        });
-        state
-            .closed_tabs
-            .update(|closed| closed.push((workspace, item.clone())));
-        state.collapse_empty_panes(None);
-    });
-    true
+    octarium_ui_files::window::close_unopened_file(
+        state.files_window(),
+        state,
+        item,
+        state.placements,
+        state.closed_tabs,
+        || state.collapse_empty_panes(None),
+    )
 }

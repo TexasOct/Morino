@@ -27,7 +27,7 @@ pub(crate) use octarium_ui_window::closing::{
     CloseCapture, CloseKind, ClosePhase, CloseQueue, WindowCloseKind,
 };
 use octarium_ui_window::window::{
-    close::{CloseDecision, CloseHandle, CloseOrder},
+    close::{CloseHandle, CloseOrder},
     close_execution::{CloseHost, CloseJobs},
 };
 
@@ -85,12 +85,10 @@ impl ViewState {
             self.poll_close_jobs();
         }
     }
+    
     pub(crate) fn decide_file_close(&self, id: u64, action: EditorAction) {
-        let decision = match action {
-            EditorAction::SaveAndClose => CloseDecision::Save,
-            EditorAction::DiscardAndClose => CloseDecision::Discard,
-            EditorAction::CancelClose => CloseDecision::KeepOpen,
-            _ => return,
+        let Some(decision) = octarium_ui_files::window::editor_close_decision(action) else {
+            return;
         };
         if self.close_jobs.decide(id, decision, |capture, error| {
             Pane::new(&self.for_leaf(capture.leaf.0)).fail_close(id, capture, error, false);
@@ -99,6 +97,7 @@ impl ViewState {
                 .update(|waiting| waiting.retain(|job| *job != id));
         }
     }
+    
     pub(super) fn poll_close_jobs(&self) {
         if self.connection.is_none() {
             return;

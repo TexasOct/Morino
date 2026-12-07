@@ -26,12 +26,8 @@ pub(crate) fn confirms_session(_: &ViewState, model: &Model, identity: &Resource
     )
 }
 
-pub(crate) fn confirms_file(state: &ViewState, model: &Model, identity: &ResourceIdentity) -> bool {
-    model
-        .selected
-        .as_ref()
-        .and_then(|workspace| state.file_editor(workspace))
-        .is_some_and(|editor| octarium_ui_files::window::confirms_file_close(&editor, identity))
+pub(crate) fn confirms_file(state: &ViewState, _: &Model, identity: &ResourceIdentity) -> bool {
+    octarium_ui_files::window::confirms_workspace_file_close(state, identity)
 }
 
 pub(crate) fn confirms_terminal(state: &ViewState, _: &Model, identity: &ResourceIdentity) -> bool {
@@ -133,14 +129,6 @@ fn window_documents(state: &ViewState) -> Vec<octarium_ui_files::editor::Editor>
     editors.unwrap_or_default()
 }
 
-fn file_label(state: &ViewState) -> Option<octarium_ui_files::view::editor::FileTabLabel> {
-    state
-        .model
-        .with_untracked(|model| model.selected.clone())
-        .and_then(|workspace| state.file_editor(&workspace))
-        .and_then(|editor| octarium_ui_files::view::editor::file_tab_label(&editor.view()))
-}
-
 pub(crate) fn session_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
     let Some(key) = item.as_session() else {
         return CloseKind::Direct;
@@ -206,9 +194,9 @@ pub(crate) fn terminal_summary(
 }
 
 pub(crate) fn file_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
-    octarium_ui_files::window::file_close_requirement(
+    octarium_ui_files::window::workspace_file_close_requirement(
+        state,
         item,
-        file_label(state),
         state.connection.is_some(),
     )
 }
@@ -217,7 +205,6 @@ pub(crate) fn file_summary(
     state: &ViewState,
     pane: Option<&[PaneItem]>,
 ) -> Option<ClosePromptItem> {
-    let label = file_label(state);
     let active_file = state
         .model
         .with_untracked(|model| model.active_file.clone());
@@ -226,10 +213,10 @@ pub(crate) fn file_summary(
     } else {
         Vec::new()
     };
-    octarium_ui_files::window::file_close_summary(
+    octarium_ui_files::window::workspace_file_close_summary(
+        state,
         pane,
         active_file.as_ref(),
-        label,
         &retained_editors,
     )
 }

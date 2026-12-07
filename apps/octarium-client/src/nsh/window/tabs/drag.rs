@@ -3,7 +3,7 @@
 use std::any::Any;
 
 use octarium_api::WorkspaceKey;
-use octarium_ui_files::editor::{ActivationTicket, DragAuthority};
+use octarium_ui_files::editor::DragAuthority;
 use octarium_ui_window::{
     dock::tiling::{Edge, LeafId},
     window::tab::{PollResult, Preparation},
@@ -23,56 +23,21 @@ pub(super) fn file_prepare(
     edge: Option<Edge>,
     index: Option<usize>,
 ) -> Preparation {
-    let Some(file) = capture.item.as_ref().and_then(PaneItem::as_file) else {
-        return Preparation::Ready;
-    };
-    let Some(ResourceIdentity::File { incarnation, .. }) =
-        capture.resource().map(|resource| &resource.identity)
-    else {
-        return Preparation::Refused;
-    };
-    let Some(authority) = capture.authority() else {
-        return Preparation::Refused;
-    };
-    let ticket = match authority.prepare(file, *incarnation) {
-        Ok(Some(ticket)) => ticket,
-        Ok(None) => return Preparation::Ready,
-        Err(_) => return Preparation::Refused,
-    };
-    state.files_window().activating.set(true);
-    *state.drag_activation.borrow_mut() = Some(Activation {
-        capture: capture.clone(),
+    octarium_ui_files::window::prepare_file_drag(
+        state.files_window(),
+        capture,
         target,
         edge,
         index,
-        kind: "file",
-        pending: Box::new(ticket),
-    });
-    Preparation::Waiting
+        "file",
+        |activation: Activation| {
+            *state.drag_activation.borrow_mut() = Some(activation);
+        },
+    )
 }
 
 pub(super) fn file_poll(_: &ViewState, pending: &dyn Any, capture: &Capture) -> PollResult {
-    let Some(ticket) = pending.downcast_ref::<ActivationTicket>() else {
-        return PollResult::Failed("File activation state mismatch".into());
-    };
-    let Some(result) = ticket.result() else {
-        return PollResult::Waiting;
-    };
-    if let Err(error) = result {
-        return PollResult::Failed(error);
-    }
-    let Some(file) = capture.item.as_ref().and_then(PaneItem::as_file) else {
-        return PollResult::Cancelled;
-    };
-    if capture
-        .authority()
-        .is_some_and(|authority| authority.is_active(file))
-    {
-        PollResult::Ready
-    } else {
-        // A newer activation superseded this drop; do not commit it.
-        PollResult::Cancelled
-    }
+    octarium_ui_files::window::poll_file_drag(pending, capture)
 }
 
 /// The editor that authorizes a file drop in `workspace`.
@@ -80,15 +45,16 @@ pub(crate) fn file_authority(
     state: &ViewState,
     workspace: &octarium_api::WorkspaceKey,
 ) -> Option<DragAuthority> {
-    DragAuthority::capture(state.file_editor(workspace)?)
+    octarium_ui_files::window::file_drag_authority(state, workspace)
 }
 
 pub(crate) fn file_authority_is_current(state: &ViewState, capture: &Capture) -> bool {
-    capture.authority().is_none_or(|authority| {
-        let editor = state.file_editor(capture.workspace());
-        state
-            .model
-            .with(|model| authority.remains_current(editor.as_ref(), model.files.scope.as_ref()))
+    state.model.with(|model| {
+        octarium_ui_files::window::file_drag_authority_is_current(
+            state,
+            capture,
+            model.files.scope.as_ref(),
+        )
     })
 }
 
@@ -137,17 +103,5 @@ pub(super) fn file_identity(
     item: &PaneItem,
     workspace: &WorkspaceKey,
 ) -> Option<ResourceIdentity> {
-    let file = item.as_file()?;
-    let view = state.file_editor(workspace)?.view();
-    let incarnation = DragAuthority::observed_document(
-        &view,
-        workspace,
-        model.request,
-        model.files.scope.as_ref(),
-        file,
-    )?;
-    Some(ResourceIdentity::File {
-        file: file.clone(),
-        incarnation,
-    })
+    octarium_ui_files::window::file_drag_identity(state, item, workspace, model.files.scope.as_ref())
 }

@@ -67,10 +67,7 @@ impl TabKind for File {
     }
 
     fn blocks_navigation(&self, host: &dyn TabHost) -> bool {
-        client(host).is_some_and(|state| {
-            let files = state.files_window();
-            files.composing.get() || files.activating.get()
-        })
+        client(host).is_some_and(|state| state.files_window().blocks_navigation())
     }
 
     fn drag(&self) -> Option<&dyn TabDragBehavior> {

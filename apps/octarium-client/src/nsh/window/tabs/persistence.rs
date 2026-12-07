@@ -89,16 +89,10 @@ pub(super) const SESSION: Codec = Codec {
 pub(super) const FILE: Codec = Codec {
     kind: "file",
     accepts: |payload| matches!(payload, WorkspacePanelPayload::File(_)),
-    encode: |_, _, _, item, _, _| {
-        item.as_file()
-            .map(octarium_ui_files::editor::restore::saved_tab)
-    },
+    encode: |_, _, _, item, _, _| octarium_ui_files::window::save_file_tab(item),
     decode: |_, workspace, payload, unopened| {
-        let WorkspacePanelPayload::File(file) = payload else {
-            return Err(unsupported());
-        };
-        unopened.insert((workspace.clone(), file.clone()));
-        Ok(PaneItem::file(file))
+        octarium_ui_files::window::restore_file_tab(workspace, payload, unopened)
+            .ok_or_else(unsupported)
     },
 };
 

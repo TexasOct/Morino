@@ -6,7 +6,9 @@
 use octarium_i18n::message::{MessageId, UiText};
 
 mod confirmation;
+mod dialog;
 pub use confirmation::{WindowClose, WindowCloseRequest};
+pub use dialog::{CloseDialogEntry, close_dialog};
 
 #[cfg(test)]
 mod tests;

@@ -22,12 +22,11 @@ impl super::ViewState {
 
 use std::rc::Rc;
 
-use octarium_ui_files::editor::EditorAction;
 pub(crate) use octarium_ui_window::closing::{
     CloseCapture, CloseKind, ClosePhase, CloseQueue, WindowCloseKind,
 };
 use octarium_ui_window::window::{
-    close::{CloseHandle, CloseOrder},
+    close::{CloseDecision, CloseHandle, CloseOrder},
     close_execution::{CloseHost, CloseJobs},
 };
 
@@ -86,15 +85,21 @@ impl ViewState {
         }
     }
     
-    pub(crate) fn decide_file_close(&self, id: u64, action: EditorAction) {
-        let Some(decision) = octarium_ui_files::window::editor_close_decision(action) else {
-            return;
-        };
+    /// Record a user's save/discard/keep-open decision on an awaiting close job.
+    pub(crate) fn decide_close(&self, id: u64, decision: CloseDecision) {
         if self.close_jobs.decide(id, decision, |capture, error| {
             Pane::new(&self.for_leaf(capture.leaf.0)).fail_close(id, capture, error, false);
         }) {
             self.close_decisions
                 .update(|waiting| waiting.retain(|job| *job != id));
+            self.poll_close_jobs();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn decide_file_close(&self, id: u64, action: octarium_ui_files::editor::EditorAction) {
+        if let Some(decision) = octarium_ui_files::window::editor_close_decision(action) {
+            self.decide_close(id, decision);
         }
     }
     

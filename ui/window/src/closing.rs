@@ -1,7 +1,9 @@
 //! Window-retained close captures, queue types, and close-prompt copy helpers.
 
 use crate::dock::tiling::LeafId;
-pub use crate::window::close::{CloseKind, ClosePhase, ClosePrompt};
+pub use crate::window::close::{
+    CloseDecision, CloseDialogEntry, CloseKind, ClosePhase, ClosePrompt, close_dialog,
+};
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiText};
 

@@ -14,6 +14,16 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 | `transport/` | command ordering, the two query queues, permission registration, queue recovery and detail observation on the acquired lane |
 | `history.rs`, `viewport_cache.rs` | publication of saved-history paging status and persistence of reading positions |
 | `publication.rs` | coalesced row invalidations and scope resets across window publications |
+| `plugin.rs` | `install` entry point, handle/plugin exports, and plugin submodule wiring |
+| `plugin/runtime.rs` | `SessionsFeature` (`FeatureRuntime`: scope lifecycle, prewarm, catalog, poll, shutdown) |
+| `plugin/window.rs` | `WindowFeature` implementation for `SessionsWindowState` |
+| `plugin/workspace_window.rs` | `SessionsPlugin` (`WorkspaceWindowPlugin`) and `SessionsWindowHost` |
+| `plugin/request_gate.rs` | `SessionsStopGate` (`RequestGate` closing the session mailbox on stop) |
+| `plugin/handle.rs` | `SessionsHandle` non-blocking UI command and demand ingress |
+| `plugin/publication.rs` | `SessionsPublication` slice and coalescing `SessionsSlot` |
+| `plugin/tests.rs` | plugin installation, stop gate, coalescing slot, and window navigation-block tests |
+| `runtime.rs` | `SessionsWorkspaceOwner` host trait, `runtime/projection.rs` merge helpers, and compatible re-exports |
+| `window.rs`, `window/` | `SessionsWindowState`, composer hosts, placement, and close helpers |
 | `tab.rs`, `tab/saved.rs` | session tab presentation, activity facts, close checks, and saved layout. `saved` decides restoration and retirement using the observed scope, durable draft state, and pending native edits. |
 | `transcript/` | retained transcript view: window, scroll, paging, follow |
 | `composer/` | composer protocol between UI thread and controller |

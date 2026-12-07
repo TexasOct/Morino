@@ -1,14 +1,14 @@
 //! Terminal bindings mounted at the Dock's stable content layer.
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
+use octarium_ui_text::markdown::FileTarget;
 use octarium_ui_window::dock::{
     retained::RetainedContent,
     tiling::{LeafId, Projection},
 };
-use octarium_ui_text::markdown::FileTarget;
 use octarium_ui_window::{
     pane::PaneItem,
-    placement::{Placements, ResourceIdentity, ResourcePlacementId},
+    placement::{LeafSurface, Placements, ResourceIdentity, ResourcePlacementId},
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -18,6 +18,18 @@ use super::{
 use crate::binding::Binding;
 
 type TerminalActions = Rc<dyn Fn(&WorkspaceKey, u64) -> TerminalDockActions>;
+
+/// What the window reports about its workspace observation. The kind decides
+/// whether a binding is visible; the window only supplies facts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Observation {
+    Disconnected,
+    Pending,
+    Observing {
+        workspace: WorkspaceKey,
+        request: u64,
+    },
+}
 type OpenFile = Box<dyn Fn(LeafId, &FileTarget) -> bool>;
 
 pub struct TerminalDock<O> {
@@ -29,7 +41,7 @@ pub struct TerminalDock<O> {
     pub compact: Memo<bool>,
     pub font: Memo<TerminalFont>,
     pub copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
-    pub observation: Rc<dyn Fn() -> Option<(WorkspaceKey, u64)>>,
+    pub observation: Rc<dyn Fn() -> Observation>,
     pub primary_surface: Rc<dyn Fn(LeafId) -> bool>,
     pub has_leaf: Rc<dyn Fn(LeafId) -> bool>,
     pub activate: Rc<dyn Fn(LeafId)>,
@@ -87,15 +99,19 @@ impl<O: Clone + 'static> RetainedContent for TerminalDock<O> {
                     let Some(leaf) = owner.get() else {
                         return false;
                     };
-                    observation().is_some_and(|(observed, authority)| {
-                        observed == workspace && authority == live_binding.get().authority_request
-                    }) && !primary_surface(leaf)
-                        && placements.with(|p| {
-                            p.destinations
-                                .get(&(workspace.clone(), leaf))
-                                .and_then(|d| d.selected.as_ref())
-                                == Some(&PaneItem::terminal(request))
-                        })
+                    matches!(
+                        observation(),
+                        Observation::Observing { workspace: observed, request: authority }
+                            if observed == workspace && authority == live_binding.get().authority_request
+                    ) && placements.with(|placements| {
+                        placements.presents(
+                            &workspace,
+                            leaf,
+                            &PaneItem::terminal(request),
+                            primary_surface(leaf),
+                            LeafSurface::Secondary,
+                        )
+                    })
                 });
                 let geometry = self.geometry;
                 let bounds = computed(move || {

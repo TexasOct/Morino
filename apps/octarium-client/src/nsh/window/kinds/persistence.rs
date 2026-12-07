@@ -97,7 +97,8 @@ pub(super) const BROWSER: Codec = Codec {
     encode: |state, _, workspace, item, _, _| {
         let id = item.as_browser()?;
         let url = state
-            .browser_urls
+            .browser_window()
+            .urls
             .with_untracked(|urls| urls.get(&(workspace.clone(), id.clone())).cloned());
         Some(WorkspacePanelPayload::Browser {
             id: id.clone(),

@@ -163,14 +163,12 @@ fn drawer_fixture(model: Signal<GitView>, submit: Submit, copy: GitCopy) -> AnyE
     let blocked = computed(move || block.get());
     let visible = computed(|| true);
     pages
-        .register(octarium_ui_window::Surface::Drawer, move || {
-            GitDrawerPage {
-                model: model.into(),
-                submit: submit.clone(),
-                blocked,
-                visible,
-                copy,
-            }
+        .register(octarium_ui_window::Surface::Drawer, move || GitDrawerPage {
+            model: model.into(),
+            submit: submit.clone(),
+            blocked,
+            visible,
+            copy,
         })
         .unwrap();
     let drawer = octarium_ui_window::Surface::Drawer;

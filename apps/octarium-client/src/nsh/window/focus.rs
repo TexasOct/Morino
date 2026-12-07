@@ -120,10 +120,17 @@ impl ViewState {
                             })
                             && self
                                 .observed_drag_resource(&PaneItem::terminal(request))
-                                .is_some_and(|current| current.same_close_owner(resource))
+                                .is_some_and(|current| {
+                                    octarium_ui_sessions::window::same_close_owner(
+                                        &current, resource,
+                                    )
+                                })
                             && self.placements.with_untracked(|p| {
                                 p.resources.iter().any(|(current, leaf)| {
-                                    *leaf == intent.leaf && current.same_close_owner(resource)
+                                    *leaf == intent.leaf
+                                        && octarium_ui_sessions::window::same_close_owner(
+                                            current, resource,
+                                        )
                                 })
                             })
                     });

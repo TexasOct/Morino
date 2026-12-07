@@ -8,12 +8,12 @@ use octarium_i18n::{
     I18n,
     message::{MessageId, UiText, UiValue},
 };
+use octarium_ui_terminal::view::TerminalClosePhase;
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typography, weight};
 use octarium_ui_window::{
     dialog,
     window::close::{ClosePhase, ClosePrompt, ClosePromptItem},
 };
-use octarium_ui_terminal::view::TerminalClosePhase;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typography, weight};
 
 use crate::nsh::window::{ViewState, pane::projection::Pane};
 

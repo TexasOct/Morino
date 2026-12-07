@@ -19,7 +19,7 @@ mod body;
 #[cfg(target_os = "macos")]
 mod copy;
 mod dock;
-pub use dock::{TerminalDock, TerminalDockActions};
+pub use dock::{Observation, TerminalDock, TerminalDockActions};
 mod emulator;
 mod links;
 mod mailbox;

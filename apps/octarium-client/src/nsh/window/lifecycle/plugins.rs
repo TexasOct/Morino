@@ -1,129 +1,138 @@
 //! Workspace window mount plugins bridging Runtime feature handles into `ViewState`.
 
-use octarium_ui_workspace::window::{WorkspaceWindowMount, WorkspaceWindowPlugin};
+use octarium_ui_files::plugin::{FilesPlugin, FilesPluginHost};
+use octarium_ui_git::plugin::{GitPlugin, GitWindowHost};
+use octarium_ui_workspace::window::WorkspaceWindowMount;
 
 use super::*;
 
-fn active_file(
-    model: &Model,
-    connection: &Connection,
-) -> Option<octarium_domain::workspace::WorkspaceFileId> {
-    let workspace = model.selected.as_ref()?;
-    let scope = model.files.scope.as_ref()?;
-    if &scope.workspace != workspace || scope.request != model.request {
-        return None;
+impl FilesPluginHost<Model> for ViewState {
+    type Owner = crate::RemoteWorkspace;
+
+    fn files_state(&self) -> &FilesWindow {
+        self.files_window()
     }
-    connection
-        .feature::<FilesHandle>()?
-        .editor(workspace)?
-        .active_file(scope)
+
+    fn files_connection_present(&self) -> bool {
+        self.connection.is_some()
+    }
+
+    fn files_handle(&self) -> Option<&FilesHandle> {
+        self.connection.as_ref()?.feature::<FilesHandle>()
+    }
+
+    fn published_model(&self) -> Signal<Model> {
+        self.model
+    }
+
+    fn request(model: &Model) -> u64 {
+        model.request
+    }
+
+    fn selected_workspace(model: &Model) -> Option<&octarium_api::WorkspaceKey> {
+        model.selected.as_ref()
+    }
+
+    fn files_view(model: &Model) -> &octarium_ui_files::browser::FilesView {
+        &model.files
+    }
+
+    fn active_file(model: &Model) -> Option<&octarium_domain::workspace::WorkspaceFileId> {
+        model.active_file.as_ref()
+    }
+
+    fn files_composing(model: &Model) -> bool {
+        model.files_composing
+    }
+
+    fn set_active_file(
+        model: &mut Model,
+        active_file: Option<octarium_domain::workspace::WorkspaceFileId>,
+    ) {
+        model.active_file = active_file;
+    }
+
+    fn set_files_composing(model: &mut Model, composing: bool) {
+        model.files_composing = composing;
+    }
+
+    fn apply_files_snapshot(
+        model: &mut Model,
+        publication: octarium_ui_files::plugin::FilesPublication,
+    ) {
+        model.files = publication.view;
+        if model.error.is_none() {
+            model.error = publication.editor_error;
+        }
+    }
+
+    fn apply_files_frame(
+        model: &mut Model,
+        publication: octarium_ui_files::plugin::FilesPublication,
+    ) {
+        model.sessions_dirty.clear();
+        model.sessions_reset = false;
+        model.files = publication.view;
+        if let Some(error) = publication.editor_error {
+            model.error = Some(error);
+        }
+    }
+
+    fn apply_files_window_state(
+        model: &mut Model,
+        active_file: Option<octarium_domain::workspace::WorkspaceFileId>,
+        composing: bool,
+    ) {
+        model.sessions_dirty.clear();
+        model.sessions_reset = false;
+        model.active_file = active_file;
+        model.files_composing = composing;
+    }
+
+    fn poll_file_name(&self) {
+        ViewState::poll_file_name(self);
+    }
+
+    fn poll_file_navigation(&self) {
+        ViewState::poll_file_navigation(self);
+    }
 }
 
-struct FilesPlugin;
-
-impl WorkspaceWindowPlugin<ViewState, Model> for FilesPlugin {
-    fn id(&self) -> &'static str {
-        "files"
+impl GitWindowHost<Model> for ViewState {
+    fn git_connection_present(&self) -> bool {
+        self.connection.is_some()
     }
 
-    fn on_snapshot(&self, state: &ViewState, next: &mut Model) {
-        let Some(poller) = state.connection.as_ref() else {
-            return;
-        };
-        next.active_file = active_file(next, poller);
-        if let Some(files) = poller.feature::<FilesHandle>() {
-            let _ = files.try_take();
-            let pub_files = files.snapshot();
-            if pub_files.scope.request == 0 || pub_files.scope.request == next.request {
-                next.files = pub_files.value.view;
-                if next.error.is_none() {
-                    next.error = pub_files.value.editor_error;
-                }
-            }
+    fn git_handle(&self) -> Option<&octarium_ui_git::plugin::GitHandle> {
+        self.connection
+            .as_ref()?
+            .feature::<octarium_ui_git::plugin::GitHandle>()
+    }
+
+    fn published_model(&self) -> Signal<Model> {
+        self.model
+    }
+
+    fn request(model: &Model) -> u64 {
+        model.request
+    }
+
+    fn apply_git_snapshot(model: &mut Model, publication: octarium_ui_git::plugin::GitPublication) {
+        model.git = publication.view;
+        model.workspace_git = publication.summaries;
+    }
+
+    fn apply_git_frame(
+        model: &mut Model,
+        publication: octarium_ui_git::plugin::GitPublication,
+        accept_view: bool,
+    ) {
+        model.sessions_dirty.clear();
+        model.sessions_reset = false;
+        if accept_view {
+            model.git = publication.view;
         }
-    }
-
-    fn before_model_published(&self, state: &ViewState, next: &mut Model) {
-        // Only the file editor can change Files Tree's composition state.
-        next.files_composing = state.files_window().composing.get_untracked();
-    }
-
-    fn on_frame(&self, state: &ViewState, accepted_snapshot: bool) {
-        let Some(poller) = state.connection.as_ref() else {
-            return;
-        };
-        let model = state.model;
-        if !accepted_snapshot
-            && let Some(files) = poller.feature::<FilesHandle>()
-            && let Some(scoped) = files.try_take()
-        {
-            let current_request = model.with_untracked(|m| m.request);
-            if scoped.scope.request == 0 || scoped.scope.request == current_request {
-                model.update(|m| {
-                    m.sessions_dirty.clear();
-                    m.sessions_reset = false;
-                    m.files = scoped.value.view;
-                    if let Some(error) = scoped.value.editor_error {
-                        m.error = Some(error);
-                    }
-                });
-            }
-        }
-        state.poll_file_name();
-        state.poll_file_navigation();
-        let active_file = model.with_untracked(|model| active_file(model, poller));
-        let files_composing = state.files_window().composing.get_untracked();
-        if model.with_untracked(|model| {
-            model.active_file != active_file || model.files_composing != files_composing
-        }) {
-            model.update(|model| {
-                model.sessions_dirty.clear();
-                model.sessions_reset = false;
-                model.active_file = active_file;
-                model.files_composing = files_composing;
-            });
-        }
-    }
-}
-
-struct GitPlugin;
-
-impl WorkspaceWindowPlugin<ViewState, Model> for GitPlugin {
-    fn id(&self) -> &'static str {
-        "git"
-    }
-
-    fn on_snapshot(&self, state: &ViewState, next: &mut Model) {
-        let Some(poller) = state.connection.as_ref() else {
-            return;
-        };
-        if let Some(git) = poller.feature::<octarium_ui_git::runtime::GitHandle>() {
-            let _ = git.try_take();
-            let pub_git = git.snapshot();
-            next.git = pub_git.view;
-            next.workspace_git = pub_git.summaries;
-        }
-    }
-
-    fn on_frame(&self, state: &ViewState, accepted_snapshot: bool) {
-        let Some(poller) = state.connection.as_ref() else {
-            return;
-        };
-        if !accepted_snapshot
-            && let Some(git) = poller.feature::<octarium_ui_git::runtime::GitHandle>()
-            && let Some(scoped) = git.try_take()
-        {
-            let model = state.model;
-            let current_request = model.with_untracked(|m| m.request);
-            model.update(|m| {
-                m.sessions_dirty.clear();
-                m.sessions_reset = false;
-                if scoped.scope.request == 0 || scoped.scope.request == current_request {
-                    m.git = scoped.value.view;
-                }
-                m.workspace_git = scoped.value.summaries;
-            });
-        }
+        model.workspace_git = publication.summaries;
     }
 }
 
@@ -524,6 +533,6 @@ pub(super) fn install_workspace_window_plugins() -> WorkspaceWindowMount<ViewSta
     let mut mount = WorkspaceWindowMount::default();
     mount.register(Box::new(FilesPlugin));
     mount.register(Box::new(GitPlugin));
-    mount.register(Box::new(octarium_ui_sessions::window::SessionsPlugin));
+    mount.register(Box::new(octarium_ui_sessions::plugin::SessionsPlugin));
     mount
 }

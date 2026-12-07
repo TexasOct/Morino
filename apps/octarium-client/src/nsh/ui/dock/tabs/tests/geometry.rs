@@ -110,7 +110,8 @@ fn compact_shell_constrains_long_session_title_to_a_single_line() {
 
 #[component]
 fn BrowserDockFixture() -> impl IntoElement {
-    use crate::nsh::ui::{dock::body::browser::links::Links, notifications::Notifications};
+    use crate::nsh::ui::notifications::Notifications;
+    use octarium_ui_browser::view::{BrowserFeedback, links::Links};
 
     let state = long_title_state();
     state.model.update(|model| {
@@ -132,6 +133,9 @@ fn BrowserDockFixture() -> impl IntoElement {
     let links = Links::install();
     let notifications = Notifications::new();
     provide_context(notifications);
+    provide_context(BrowserFeedback(Rc::new(move |message, level| {
+        notifications.publish_at(message, level);
+    })));
     view()
         .h_full()
         .child(super::super::super::card::pane_card(

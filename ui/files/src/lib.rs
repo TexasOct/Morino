@@ -19,6 +19,7 @@ mod file_access;
 pub use file_access::FileAccess;
 pub mod mutate;
 pub mod navigator;
+pub mod plugin;
 pub mod ports;
 pub mod runtime;
 pub mod view;

@@ -7,12 +7,12 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_ui_theme::style::dimension;
 use octarium_ui_window::window::{
     close::{CloseKind, ClosePrompt},
     rename::RenameError,
     tab::Tab,
 };
-use octarium_ui_theme::style::dimension;
 
 use super::icons::file_source;
 use crate::view::editor::FileTabLabel;

@@ -18,11 +18,11 @@ crate; its graph excludes the backend execution crates.
 | `management.rs` | the one seam onto local daemon management: `octarium-daemon-manager` on desktop, attach-only value types on mobile |
 | `ipc/` | daemon connection policy, endpoint dialing, and adapters that bind captured lanes to feature operations. Git exchanges live in [Git](../../ui/git/README.md), PTY custody in [Terminal](../../ui/terminal/README.md), and framing and inbound dispatch in [Client IPC](../../ui/ipc/README.md) |
 | `daemon/` | connection targets, desktop-managed / attach-only dial policy (`target.rs`, `dial.rs`), link state & dead-link policy (`link.rs`), and offline daemon registrations (`daemon.rs`, `storage.rs`) |
-| `runtime/` | daemon pool/connection management, `WorkspaceRuntimeHost` implementation, and worker framing over [`octarium-ui-runtime`](../../ui/runtime/README.md) and [`octarium-ui-workspace`](../../ui/workspace/README.md); feature runtimes live in `ui/{git,terminal,files,sessions}/src/runtime.rs` and mount into `WorkspaceRuntime` |
+| `runtime/` | daemon pool/connection management, `WorkspaceRuntimeHost` implementation, and worker framing over [`octarium-ui-runtime`](../../ui/runtime/README.md) and [`octarium-ui-workspace`](../../ui/workspace/README.md); feature runtimes live in `ui/{git,terminal,files,sessions}/src/plugin.rs` (and `plugin/runtime.rs`) and mount into `WorkspaceRuntime` |
 | `preferences.rs` | client-owned preference bootstrap and document decoding |
 | `updates/` | signed application release checks, verified download, and macOS client-only update coordination; does not own daemon lifecycle |
 | `logging.rs` | client logging instance |
-| `nsh/` | NSH implementation: app, windows, pages, launch, and thin host/persistence wiring over [`octarium-ui-window`](../../ui/window/README.md), [`octarium-ui-workspace`](../../ui/workspace/README.md) (`WorkspaceWindowMount`), and feature `WindowFeature` modules (`ui/{terminal,files,sessions}/src/window.rs`) |
+| `nsh/` | NSH implementation: app, windows, pages, launch, and thin host/persistence wiring over [`octarium-ui-window`](../../ui/window/README.md), [`octarium-ui-workspace`](../../ui/workspace/README.md) (`WorkspaceWindowMount`), and feature `WindowFeature` modules (`ui/{terminal,files,sessions,browser}/src/plugin/window.rs`) |
 | `async_runtime.rs` | the client's async executor seam |
 
 ## Boundaries

@@ -11,6 +11,7 @@ nsh-base.workspace              = true
 nsh-core.workspace              = true
 octarium-api.workspace          = true
 octarium-ui-ipc.workspace        = true
+octarium-ui-plugin.workspace     = true
 octarium-ui-runtime.workspace    = true
 octarium-ui-store.workspace      = true
 octarium-domain.workspace       = true

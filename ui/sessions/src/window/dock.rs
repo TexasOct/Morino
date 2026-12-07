@@ -8,6 +8,10 @@ use octarium_ui_window::dock::{
     retained_tile_body,
     tiling::{LeafId, Projection},
 };
+use octarium_ui_window::{
+    pane::PaneItem,
+    placement::{LeafSurface, Placements},
+};
 
 use super::{HostId, SessionComposerHost, SessionInstance};
 
@@ -22,7 +26,8 @@ pub struct SessionDock {
     pub projection: Memo<Projection>,
     pub workspace_visible: Memo<bool>,
     pub host_leaf: HostLeaf,
-    pub selected_primary: Rc<dyn Fn(LeafId) -> Option<HostId>>,
+    pub placements: Signal<Placements>,
+    pub primary_surface: Rc<dyn Fn(LeafId) -> bool>,
     pub focus_first: FocusFirst,
     pub native_clip_guard: Rc<dyn Fn() -> Box<dyn std::any::Any>>,
     pub reading: SessionReading,
@@ -60,16 +65,23 @@ impl RetainedContent for SessionDock {
                     })
                 });
                 let workspace_visible = dock.workspace_visible;
-                let selected_primary = dock.selected_primary.clone();
+                let placements = dock.placements;
+                let primary_surface = dock.primary_surface.clone();
+                let key = instance.key.clone();
                 let reading_visible = computed(move || {
                     workspace_visible.get()
                         && rect.get().is_some()
-                        && leaf
-                            .get()
-                            .and_then(|leaf| selected_primary(leaf))
-                            .is_some_and(|selected| {
-                                hosts.with(|hosts| hosts.iter().any(|host| host.id == selected))
+                        && leaf.get().is_some_and(|leaf| {
+                            placements.with(|placements| {
+                                placements.presents(
+                                    &key.workspace,
+                                    leaf,
+                                    &PaneItem::session(key.clone()),
+                                    primary_surface(leaf),
+                                    LeafSurface::Primary,
+                                )
                             })
+                        })
                 });
                 let visible = computed(move || {
                     rect.get().is_some()

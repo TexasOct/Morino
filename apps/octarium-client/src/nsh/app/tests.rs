@@ -7,8 +7,8 @@ mod terminal_grid;
 use nsh_core::{Points, element::Root};
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_settings::view::panel::SettingsPanel;
-use octarium_ui_window::dock::tiling::Axis;
 use octarium_ui_theme::style::{dimension, shape};
+use octarium_ui_window::dock::tiling::Axis;
 
 use super::{bindings::bind_settings_navigation, *};
 use crate::nsh::ui::{
@@ -74,16 +74,13 @@ fn WorkspaceFixture() -> impl IntoElement {
                 }),
         )
         .child(
-            super::surfaces::style_workspace_frame(
-                octarium_ui_window::dock::frame(narrow),
-                narrow,
-            )
-            .optional_label(Some("Workspace frame".into()))
-            .child(tiles)
-            .child(
-                inspector::inspector(state, layout, copy.read_only())
-                    .optional_label(Some("Inspector region".into())),
-            ),
+            super::surfaces::style_workspace_frame(octarium_ui_window::dock::frame(narrow), narrow)
+                .optional_label(Some("Workspace frame".into()))
+                .child(tiles)
+                .child(
+                    inspector::inspector(state, layout, copy.read_only())
+                        .optional_label(Some("Inspector region".into())),
+                ),
         )
 }
 

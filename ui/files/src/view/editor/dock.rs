@@ -2,13 +2,16 @@ use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
+use octarium_ui_syntax::service::SyntaxService;
 use octarium_ui_window::dock::{
     retained::RetainedContent,
     retained_tile_body_with_header,
     tiling::{LeafId, Projection},
 };
-use octarium_ui_syntax::service::SyntaxService;
-use octarium_ui_window::placement::{Placements, ResourceIdentity, ResourcePlacementId};
+use octarium_ui_window::{
+    pane::PaneItem,
+    placement::{LeafSurface, Placements, ResourceIdentity, ResourcePlacementId},
+};
 
 use crate::{browser::FilesScope, editor::Editor};
 
@@ -31,6 +34,7 @@ pub struct FileDock {
     pub copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
     pub syntax: Option<SyntaxService>,
     pub selected_workspace: Rc<dyn Fn() -> Option<WorkspaceKey>>,
+    pub request: Rc<dyn Fn() -> u64>,
     pub primary_surface: Rc<dyn Fn(LeafId) -> bool>,
     pub active_editor: ActiveEditor,
     pub register_focus: RegisterEditorFocus,
@@ -59,7 +63,10 @@ impl RetainedContent for FileDock {
             Rc::new(move |key, editor| {
                 window.selected(key)?;
                 let (current, scope) = (window.active_editor)(&key.workspace)?;
-                (&current == editor && scope.workspace == key.workspace).then_some(scope)
+                (&current == editor
+                    && scope.workspace == key.workspace
+                    && scope.request == (window.request)())
+                .then_some(scope)
             }),
             dock.line_jump,
             move |host| dock.tile(host),
@@ -83,17 +90,20 @@ impl FileDock {
 
     fn selected(&self, key: &DocumentKey) -> Option<LeafId> {
         let leaf = self.owner(key)?;
-        if (self.selected_workspace)().as_ref() != Some(&key.workspace)
-            || (self.primary_surface)(leaf)
-        {
+        if (self.selected_workspace)().as_ref() != Some(&key.workspace) {
             return None;
         }
-        self.placements.with(|p| {
-            p.destinations
-                .get(&(key.workspace.clone(), leaf))
-                .and_then(|destination| destination.selected.as_ref())
-                .filter(|item| item.as_file() == Some(&key.file))
-                .map(|_| leaf)
+        let item = PaneItem::file(key.file.clone());
+        self.placements.with(|placements| {
+            placements
+                .presents(
+                    &key.workspace,
+                    leaf,
+                    &item,
+                    (self.primary_surface)(leaf),
+                    LeafSurface::Secondary,
+                )
+                .then_some(leaf)
         })
     }
 

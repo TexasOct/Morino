@@ -1,0 +1,685 @@
+//! Worker-side `FeatureRuntime` implementation for Files.
+
+use std::{
+    any::Any,
+    collections::{HashMap, VecDeque},
+    sync::{
+        Arc, Mutex,
+        atomic::Ordering,
+        mpsc::{Receiver, TryRecvError},
+    },
+};
+
+use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
+use octarium_domain::workspace::WorkspaceTabKey;
+use octarium_sync::PoisonExt;
+use octarium_ui_plugin::api::{
+    runtime::{ArchiveCommit, FeatureRuntime, PollContext, RuntimeEnv, TaskKey},
+    scope::{DetachReason, PrewarmTarget, ScopeAttachment},
+};
+use octarium_ui_runtime::scope::ScopeStamp;
+use octarium_ui_store::{ClientStore, LayoutRecord, PaneTree, Selector, TabContent};
+
+#[cfg(feature = "test-support")]
+use super::handle::TestCreateState;
+use super::{
+    archive::EditorArchiveCommit,
+    handle::FilesCommand,
+    publication::{FilesPublication, Publisher},
+};
+use crate::{
+    browser::{
+        DirectoryLane, FilesScope, FilesView,
+        workspace::{
+            Foreground, Prewarm as FilesPrewarm, Projection, Runtime as FilesRuntime, TreeCacheKey,
+        },
+    },
+    create::coordinator::{AcquiredDirectory, Coordinator},
+    editor::{
+        DraftReaders, Editor, WorkspaceRegistration,
+        source::{CapturedSource, SourceFiles},
+    },
+    runtime::{
+        DraftPersistenceHost, FileCreateCapture, FileTreePreferencesStore, FilesWorkspaceOwner,
+    },
+};
+
+const SEED_TASK_OWNER: &str = "files:pref-seed";
+
+struct Attached<O: FilesWorkspaceOwner> {
+    service: ServiceId,
+    owner: Arc<O>,
+    store: Option<ClientStore>,
+}
+
+struct PendingEditor<O: FilesWorkspaceOwner, C> {
+    request: u64,
+    control: C,
+    scope: FilesScope,
+    workspace: Arc<O>,
+}
+
+type SeedOutcome<S> = (u64, WorkspaceKey, Result<Option<S>, String>);
+
+pub struct FilesFeature<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> {
+    pub(super) env: RuntimeEnv,
+    pub(super) host: H,
+    pub(super) commands: Receiver<FilesCommand<O>>,
+    pub(super) files: FilesRuntime,
+    pub(super) file_creates: Coordinator,
+    pub(super) editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
+    pub(super) preferences: Arc<Mutex<Option<Arc<dyn FileTreePreferencesStore>>>>,
+    pub(super) publisher: Publisher,
+    pub(super) view: FilesView,
+    pub(super) editor_error: Option<String>,
+    attached: Option<Attached<O>>,
+    pending_control: Option<(u64, H::Control)>,
+    pending_editor: Option<PendingEditor<O, H::Control>>,
+    pending_seed: Option<SeedOutcome<H::Seed>>,
+    seed_outcomes: Arc<Mutex<VecDeque<SeedOutcome<H::Seed>>>>,
+    prewarms: HashMap<(WorkspaceKey, ServiceId), FilesPrewarm>,
+}
+
+impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
+    pub(super) fn new(
+        env: RuntimeEnv,
+        host: H,
+        commands: Receiver<FilesCommand<O>>,
+        file_creates: Coordinator,
+        editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
+        preferences: Arc<Mutex<Option<Arc<dyn FileTreePreferencesStore>>>>,
+        publisher: Publisher,
+    ) -> Self {
+        Self {
+            env,
+            host,
+            commands,
+            files: FilesRuntime::default(),
+            file_creates,
+            editors,
+            preferences,
+            publisher,
+            view: FilesView::default(),
+            editor_error: None,
+            attached: None,
+            pending_control: None,
+            pending_editor: None,
+            pending_seed: None,
+            seed_outcomes: Arc::default(),
+            prewarms: HashMap::new(),
+        }
+    }
+
+    fn current_scope(&self, active_request: u64) -> ScopeStamp {
+        ScopeStamp {
+            request: active_request,
+            service: self.attached.as_ref().map(|a| a.service.clone()),
+            workspace: self
+                .view
+                .scope
+                .as_ref()
+                .map(|scope| scope.workspace.clone()),
+        }
+    }
+
+    fn publish_state(&self, active_request: u64) -> bool {
+        let next = FilesPublication {
+            view: self.view.clone(),
+            editor_error: self.editor_error.clone(),
+        };
+        let scope = self.current_scope(active_request);
+        self.publisher.publish(scope, next)
+    }
+
+    fn attach_editor_with_seed(
+        &mut self,
+        control: &H::Control,
+        scope: FilesScope,
+        workspace: Arc<O>,
+        store: Option<&ClientStore>,
+        seed_result: Result<Option<H::Seed>, String>,
+    ) {
+        let sessions = workspace.cached_session_keys();
+        let layout = store.map(|store| store.read(&Selector::layout(workspace.key().clone())));
+        let first_in_empty_dock = layout.as_ref().and_then(|record| {
+            first_session_in_empty_dock(workspace.key(), &record.value, sessions.iter())
+        });
+        let saved_open = layout
+            .as_ref()
+            .map(|record| saved_layout_sessions(workspace.key(), &record.value, false))
+            .unwrap_or_default();
+        let client_directory = self.env.client_directory.clone();
+        let host = &self.host;
+        let editor_result = WorkspaceRegistration::new(&self.editors, &self.env.request).start(
+            &scope,
+            DraftReaders {
+                sessions: &sessions,
+                first_in_empty_dock,
+                saved_open,
+            },
+            |draft_scope| {
+                host.open_drafts(
+                    control,
+                    &client_directory,
+                    &workspace,
+                    seed_result?,
+                    draft_scope,
+                )
+            },
+            || registered_editor_source(workspace.clone()),
+        );
+        if let Err(error) = editor_result {
+            self.editor_error = Some(format!("Workspace editor unavailable: {error}"));
+        }
+        self.view.scope = Some(scope);
+    }
+
+    fn revalidate_create_scope(
+        &self,
+        capture: &FileCreateCapture,
+        ctx: &PollContext<'_>,
+    ) -> Result<(AcquiredDirectory, ServiceId), BackendError> {
+        if ctx.stopping
+            || ctx.current_request.load(Ordering::Acquire) != capture.scope.request
+            || ctx.active_request != capture.scope.request
+            || !ctx.scope_healthy
+            || self.view.scope.as_ref() != Some(&capture.scope)
+        {
+            return Err(refused(
+                "The captured file-create scope is no longer current",
+            ));
+        }
+        let attached = self
+            .attached
+            .as_ref()
+            .filter(|attached| {
+                attached.owner.key() == &capture.scope.workspace
+                    && attached.service == capture.service
+            })
+            .ok_or_else(|| refused("The captured workspace observation is unavailable"))?;
+        let daemon = attached
+            .owner
+            .daemon_service_id()
+            .map_err(|_| refused("The acquired daemon identity is unavailable"))?;
+        Ok((acquired_directory(attached.owner.clone()), daemon))
+    }
+
+    fn withdraw_foreground(&mut self, active_request: u64, ctx: &mut PollContext<'_>) {
+        ctx.tasks.cancel_owner(SEED_TASK_OWNER);
+        self.file_creates.withdraw();
+        if let Some(attached) = &self.attached
+            && let Some(editor) = self
+                .editors
+                .lock()
+                .ok()
+                .and_then(|editors| editors.get(attached.owner.key()).cloned())
+        {
+            editor.detach();
+        }
+        let cache_key = self.attached.as_ref().map(|attached| TreeCacheKey {
+            service: attached.service.clone(),
+            workspace: attached.owner.key().clone(),
+            root: attached.owner.workspace_root().to_path_buf(),
+        });
+        self.files.withdraw(cache_key, &mut self.view);
+        self.attached = None;
+        self.pending_control = None;
+        self.pending_editor = None;
+        self.pending_seed = None;
+        self.editor_error = None;
+        self.publish_state(active_request);
+    }
+
+    fn drain_seed_outcomes(&mut self, ctx: &PollContext<'_>) {
+        loop {
+            let outcome = self.seed_outcomes.lock_or_recover().pop_front();
+            let Some((request, workspace, result)) = outcome else {
+                break;
+            };
+            if ctx.active_request != request
+                || ctx.current_request.load(Ordering::Acquire) != request
+            {
+                continue;
+            }
+            if let Some(pending) = self.pending_editor.take() {
+                if pending.request == request && pending.scope.workspace == workspace {
+                    let store = self
+                        .attached
+                        .as_ref()
+                        .and_then(|attached| attached.store.clone());
+                    self.attach_editor_with_seed(
+                        &pending.control,
+                        pending.scope,
+                        pending.workspace,
+                        store.as_ref(),
+                        result,
+                    );
+                } else {
+                    self.pending_editor = Some(pending);
+                }
+            } else {
+                self.pending_seed = Some((request, workspace, result));
+            }
+        }
+    }
+
+    fn drain_commands(&mut self, ctx: &PollContext<'_>) {
+        loop {
+            match self.commands.try_recv() {
+                Ok(FilesCommand::Intent(intent)) => {
+                    let prefs = self.preferences.lock_or_recover().clone();
+                    let current_request = ctx.current_request.load(Ordering::Acquire);
+                    self.files
+                        .dispatch(&mut self.view, intent, current_request, |edit| {
+                            let prefs = prefs
+                                .as_ref()
+                                .ok_or("File-tree preferences are unavailable")?;
+                            let mut current = prefs
+                                .file_tree()
+                                .ok_or("File-tree preferences are not hydrated")?;
+                            edit(&mut current);
+                            prefs.save_file_tree(current)?;
+                            Ok(current)
+                        });
+                }
+                Ok(FilesCommand::PrepareCreate(capture, queued)) => {
+                    queued.start(&self.file_creates, || {
+                        self.revalidate_create_scope(&capture, ctx)
+                    });
+                }
+                #[cfg(feature = "test-support")]
+                Ok(FilesCommand::CreateForTest(mut queued)) => {
+                    let (capture, parent, name, admission, ticket, _) =
+                        queued.0.take().expect("consume queued create once");
+                    let result = self.revalidate_create_scope(&capture, ctx).and_then(
+                        |(workspace, daemon)| {
+                            self.file_creates.create(
+                                workspace,
+                                daemon,
+                                parent,
+                                name,
+                                admission.clone(),
+                            )
+                        },
+                    );
+                    *ticket.0.lock_or_recover() = match result {
+                        Ok(started) => TestCreateState::Started(started),
+                        Err(error) => {
+                            admission.withdraw();
+                            TestCreateState::Refused(error)
+                        }
+                    };
+                }
+                #[cfg(feature = "test-support")]
+                Ok(FilesCommand::SetAttachedForTest(scope, service, owner)) => {
+                    self.attached = Some(Attached {
+                        service,
+                        owner,
+                        store: None,
+                    });
+                    self.view.scope = Some(scope);
+                }
+                #[cfg(feature = "test-support")]
+                Ok(FilesCommand::InstallBrowserForTest(scope, browser)) => {
+                    self.view.scope = Some(scope);
+                    self.files.install_browser_for_test(browser);
+                }
+                #[cfg(feature = "test-support")]
+                Ok(FilesCommand::SeedTreeForTest(tree)) => {
+                    self.view.tree = Some(tree);
+                }
+                Ok(FilesCommand::_Phantom(_)) => {}
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            }
+        }
+    }
+}
+
+impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FeatureRuntime for FilesFeature<O, H> {
+    fn id(&self) -> &'static str {
+        "files"
+    }
+
+    fn on_primary_connected(&mut self) {
+        if let Some(prefs) = self.preferences.lock_or_recover().as_ref() {
+            prefs.retry_open();
+        }
+    }
+
+    fn on_select_started(
+        &mut self,
+        request: u64,
+        workspace: &WorkspaceKey,
+        control: &dyn Any,
+        ctx: &mut PollContext<'_>,
+    ) {
+        ctx.tasks.cancel_owner(SEED_TASK_OWNER);
+        self.pending_editor = None;
+        self.pending_seed = None;
+        self.pending_control = None;
+        let Some(control) = control.downcast_ref::<H::Control>().cloned() else {
+            return;
+        };
+        self.pending_control = Some((request, control.clone()));
+        let has_editor = self.editors.lock_or_recover().contains_key(workspace);
+        if !has_editor {
+            let fut = self.host.fetch_seed(
+                control,
+                self.env.client_directory.clone(),
+                workspace.backend.clone(),
+            );
+            let outcomes = self.seed_outcomes.clone();
+            let key = workspace.clone();
+            ctx.tasks
+                .spawn(TaskKey::new(SEED_TASK_OWNER, request), async move {
+                    let result = fut.await;
+                    outcomes.lock_or_recover().push_back((request, key, result));
+                });
+        }
+    }
+
+    fn on_scope_attached(
+        &mut self,
+        scope: &ScopeAttachment<'_>,
+        _ctx: &mut PollContext<'_>,
+    ) -> Result<(), String> {
+        let owner = Arc::downcast::<O>(Arc::clone(scope.owner))
+            .map_err(|_| "Workspace owner type mismatch for octarium-ui-files".to_owned())?;
+        let files_scope = self
+            .files
+            .begin_observation(scope.workspace.clone(), scope.request)
+            .map_err(str::to_owned)?;
+        self.attached = Some(Attached {
+            service: scope.service.clone(),
+            owner: owner.clone(),
+            store: scope.store.cloned(),
+        });
+        self.editor_error = None;
+        let retained = WorkspaceRegistration::new(&self.editors, &self.env.request)
+            .reattach(&files_scope, || registered_editor_source(owner.clone()))?;
+        if let Some(attached) = retained {
+            if let Err(error) = attached {
+                self.editor_error = Some(format!("Workspace editor unavailable: {error}"));
+            }
+            self.view.scope = Some(files_scope);
+        } else if self
+            .pending_control
+            .as_ref()
+            .is_some_and(|(req, _)| *req == scope.request)
+        {
+            let control = self.pending_control.as_ref().unwrap().1.clone();
+            if self
+                .pending_seed
+                .as_ref()
+                .is_some_and(|(req, ws, _)| *req == scope.request && ws == scope.workspace)
+            {
+                let (_, _, seed_result) = self.pending_seed.take().unwrap();
+                let store = scope.store.cloned();
+                self.attach_editor_with_seed(
+                    &control,
+                    files_scope,
+                    owner,
+                    store.as_ref(),
+                    seed_result,
+                );
+            } else {
+                self.pending_editor = Some(PendingEditor {
+                    request: scope.request,
+                    control,
+                    scope: files_scope,
+                    workspace: owner,
+                });
+            }
+        } else {
+            self.view.scope = Some(files_scope);
+        }
+        self.publish_state(scope.request);
+        Ok(())
+    }
+
+    fn on_scope_revealed(&mut self, scope: &ScopeAttachment<'_>, _ctx: &mut PollContext<'_>) {
+        self.files.reveal(
+            &TreeCacheKey {
+                service: scope.service.clone(),
+                workspace: scope.workspace.clone(),
+                root: scope.root.to_path_buf(),
+            },
+            &mut self.view,
+        );
+        self.publish_state(scope.request);
+    }
+
+    fn on_scope_detached(
+        &mut self,
+        _reason: DetachReason,
+        ctx: &mut PollContext<'_>,
+    ) -> Result<(), String> {
+        self.withdraw_foreground(ctx.active_request, ctx);
+        Ok(())
+    }
+
+    fn on_prewarm_start(&mut self, target: &PrewarmTarget<'_>, ctx: &mut PollContext<'_>) {
+        let Some(preferences) = self
+            .preferences
+            .lock_or_recover()
+            .as_ref()
+            .and_then(|prefs| prefs.file_tree())
+        else {
+            return;
+        };
+        let Ok(owner) = Arc::downcast::<O>(Arc::clone(target.owner)) else {
+            return;
+        };
+        let wake = ctx.tasks.waker().clone();
+        let directory = register_directory_lane(&*owner);
+        let cache_key = TreeCacheKey {
+            service: target.service.clone(),
+            workspace: target.workspace.clone(),
+            root: target.root.to_path_buf(),
+        };
+        if let Some(prewarm) =
+            FilesPrewarm::register(cache_key, directory, preferences, move || {
+                wake.wake_by_ref()
+            })
+        {
+            self.prewarms
+                .insert((target.workspace.clone(), target.service.clone()), prewarm);
+        }
+    }
+
+    fn on_prewarm_poll(
+        &mut self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        _ctx: &mut PollContext<'_>,
+    ) -> bool {
+        let key = (workspace.clone(), service.clone());
+        let Some(prewarm) = self.prewarms.get_mut(&key) else {
+            return true;
+        };
+        self.files.poll_prewarm(prewarm);
+        if prewarm.is_settled() {
+            self.prewarms.remove(&key);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn on_prewarm_cancel(&mut self, workspace: &WorkspaceKey, service: &ServiceId) {
+        if let Some(mut prewarm) = self.prewarms.remove(&(workspace.clone(), service.clone())) {
+            prewarm.cancel();
+        }
+    }
+
+    fn prepare_workspace_archive(
+        &mut self,
+        key: &WorkspaceKey,
+    ) -> Result<Option<Box<dyn ArchiveCommit>>, String> {
+        let editor = self
+            .editors
+            .lock()
+            .map_err(|_| "Editor registry unavailable")?
+            .get(key)
+            .cloned();
+        let Some(editor) = editor else {
+            return Ok(None);
+        };
+        let guard = editor.prepare_archive()?;
+        Ok(Some(Box::new(EditorArchiveCommit(guard))))
+    }
+
+    fn on_workspace_archived(&mut self, key: &WorkspaceKey, ctx: &mut PollContext<'_>) {
+        self.prewarms.retain(|(ws, _), prewarm| {
+            if ws == key {
+                prewarm.cancel();
+                false
+            } else {
+                true
+            }
+        });
+        if self
+            .attached
+            .as_ref()
+            .is_some_and(|attached| attached.owner.key() == key)
+        {
+            self.withdraw_foreground(ctx.active_request, ctx);
+        } else if self
+            .view
+            .scope
+            .as_ref()
+            .is_some_and(|scope| &scope.workspace == key)
+        {
+            self.view = FilesView::default();
+            self.editor_error = None;
+            self.publish_state(ctx.active_request);
+        }
+    }
+
+    fn poll(&mut self, ctx: &mut PollContext<'_>) -> bool {
+        if !ctx.stopping {
+            self.drain_seed_outcomes(ctx);
+            self.drain_commands(ctx);
+        }
+        let prefs = self.preferences.lock_or_recover().clone();
+        let wake = ctx.tasks.waker().clone();
+        let attached = self.attached.as_ref();
+        self.files.project(
+            &mut self.view,
+            Projection {
+                foreground: attached.map(|attached| Foreground {
+                    workspace: attached.owner.key(),
+                    root: attached.owner.workspace_root(),
+                    directory: || register_directory_lane(&*attached.owner),
+                    supports_directory_create: attached
+                        .owner
+                        .register_file_creation()
+                        .supports_directory_create(),
+                }),
+                request: &self.env.request,
+                preferences: prefs.as_ref().and_then(|prefs| prefs.file_tree()),
+                preferences_error: prefs.as_ref().and_then(|prefs| prefs.error()),
+                store: attached.and_then(|attached| attached.store.clone()),
+                wake: move || wake.wake_by_ref(),
+            },
+        );
+        self.publish_state(ctx.active_request)
+    }
+
+    fn on_shutdown(&mut self, ctx: &mut PollContext<'_>) {
+        ctx.tasks.cancel_owner(SEED_TASK_OWNER);
+        self.file_creates.withdraw();
+        while self.commands.try_recv().is_ok() {}
+        for (_, mut prewarm) in self.prewarms.drain() {
+            prewarm.cancel();
+        }
+        self.withdraw_foreground(ctx.active_request, ctx);
+    }
+}
+
+pub(super) fn refused(detail: &str) -> BackendError {
+    BackendError::new(ErrorCode::StaleRevision, detail)
+}
+
+fn acquired_directory<O: FilesWorkspaceOwner>(owner: Arc<O>) -> AcquiredDirectory {
+    AcquiredDirectory::new(owner.register_file_creation(), owner)
+}
+
+fn register_directory_lane<O: FilesWorkspaceOwner>(owner: &O) -> DirectoryLane {
+    DirectoryLane::new(
+        owner.requests().clone(),
+        owner.key().clone(),
+        owner.supports_directory_patches(),
+    )
+}
+
+fn registered_editor_source<O: FilesWorkspaceOwner>(owner: Arc<O>) -> Arc<dyn SourceFiles> {
+    Arc::new(
+        CapturedSource::new(owner.requests().clone(), owner.key().clone()).retain_workspace(owner),
+    )
+}
+
+fn saved_layout_sessions(
+    workspace: &WorkspaceKey,
+    record: &LayoutRecord,
+    selected_only: bool,
+) -> Vec<octarium_api::SessionKey> {
+    let mut sessions = Vec::new();
+    if !record.cleared {
+        collect_layout_sessions(
+            workspace,
+            &record.layout.panes,
+            selected_only,
+            &mut sessions,
+        );
+        sessions.retain(|key| !record.layout.closed_sessions.contains(&key.session));
+    }
+    sessions
+}
+
+fn collect_layout_sessions(
+    workspace: &WorkspaceKey,
+    tree: &PaneTree,
+    selected_only: bool,
+    out: &mut Vec<octarium_api::SessionKey>,
+) {
+    match tree {
+        PaneTree::Split { first, second, .. } => {
+            collect_layout_sessions(workspace, first, selected_only, out);
+            collect_layout_sessions(workspace, second, selected_only, out);
+        }
+        PaneTree::Pane { tabs, selected, .. } => {
+            for tab in tabs {
+                if selected_only && selected.is_none_or(|id| id != tab.id) {
+                    continue;
+                }
+                let TabContent::Workspace {
+                    target: WorkspaceTabKey::Session { session_id },
+                } = &tab.content
+                else {
+                    continue;
+                };
+                let key = octarium_api::SessionKey {
+                    workspace: workspace.clone(),
+                    session: session_id.clone(),
+                };
+                if !out.contains(&key) {
+                    out.push(key);
+                }
+            }
+        }
+    }
+}
+
+fn first_session_in_empty_dock<'a>(
+    workspace: &WorkspaceKey,
+    record: &LayoutRecord,
+    mut sessions: impl Iterator<Item = &'a octarium_api::SessionKey>,
+) -> Option<&'a octarium_api::SessionKey> {
+    let layout = &record.layout;
+    if record.cleared || !matches!(&layout.panes, PaneTree::Pane { tabs, .. } if tabs.is_empty()) {
+        return None;
+    }
+    sessions
+        .find(|key| &key.workspace == workspace && !layout.closed_sessions.contains(&key.session))
+}

@@ -88,30 +88,39 @@ impl SessionPublication<'_> {
     }
 }
 
-pub fn place_session(
-    placements: &mut Placements,
-    resource: ResourcePlacementId,
-    key: &SessionKey,
-    leaf: LeafId,
-) {
-    let item = PaneItem::session(key.clone());
-    placements.place_resource(resource, leaf);
-    for ((workspace, other), tabs) in &mut placements.destinations {
-        if workspace == &key.workspace && *other != leaf {
-            tabs.items.retain(|known| known != &item);
-            if tabs.selected.as_ref() == Some(&item) {
-                tabs.selected = None;
-            }
+/// Close identity is owned by the kind: a session's observational transcript
+/// revision is not part of its close owner, every other identity is exact.
+pub fn same_close_owner(a: &ResourcePlacementId, b: &ResourcePlacementId) -> bool {
+    if a.workspace != b.workspace {
+        return false;
+    }
+    match (&a.identity, &b.identity) {
+        (
+            ResourceIdentity::Session {
+                authority_request: a_request,
+                key: a_key,
+                service: a_service,
+                incarnation: a_incarnation,
+                generation: a_generation,
+                ..
+            },
+            ResourceIdentity::Session {
+                authority_request: b_request,
+                key: b_key,
+                service: b_service,
+                incarnation: b_incarnation,
+                generation: b_generation,
+                ..
+            },
+        ) => {
+            a_request == b_request
+                && a_key == b_key
+                && a_service == b_service
+                && a_incarnation == b_incarnation
+                && a_generation == b_generation
         }
+        _ => a.same_identity(b),
     }
-    let tabs = placements
-        .destinations
-        .entry((key.workspace.clone(), leaf))
-        .or_default();
-    if !tabs.items.contains(&item) {
-        tabs.items.push(item.clone());
-    }
-    tabs.selected = Some(item);
 }
 
 pub trait SessionPlacementHost {

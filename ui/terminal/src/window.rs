@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 
-use octarium_ui_window::window::close::{CloseHandle, CloseKind, ClosePromptItem};
 use octarium_ui_theme::occlusion::PopupExit;
-use octarium_ui_window::{feature::WindowFeature, pane::PaneItem, placement::ResourceIdentity};
+use octarium_ui_window::window::close::{CloseHandle, CloseKind, ClosePromptItem};
+use octarium_ui_window::{pane::PaneItem, placement::ResourceIdentity};
 
 use crate::{
     binding::{BindingOwner, TerminalHandle},
@@ -35,16 +35,6 @@ impl<C: Clone + PartialEq + 'static> Default for TerminalWindowState<C> {
             mounts: WindowMounts::default(),
             focus: WindowFocus::default(),
         }
-    }
-}
-
-impl<C: Clone + PartialEq + 'static> WindowFeature for TerminalWindowState<C> {
-    fn id(&self) -> &'static str {
-        "terminal"
-    }
-
-    fn blocks_navigation(&self) -> bool {
-        self.mounts.composing().get()
     }
 }
 

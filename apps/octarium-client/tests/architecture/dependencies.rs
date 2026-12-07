@@ -135,8 +135,10 @@ fn files_creation_uses_the_feature_coordinator() {
             .join("apps/octarium-client/src/runtime/files/create.rs")
             .exists()
     );
-    let plugin = source(&root.join("ui/files/src/runtime.rs"));
-    assert!(plugin.contains("crate::create::coordinator"));
+    let plugin = source(&root.join("ui/files/src/plugin.rs"));
+    let plugin_runtime = source(&root.join("ui/files/src/plugin/runtime.rs"));
+    assert!(plugin.contains("create::coordinator"));
+    assert!(plugin_runtime.contains("create::coordinator"));
     let runtime_dir = root.join("apps/octarium-client/src/runtime");
     for path in rust_files(&runtime_dir)
         .into_iter()
@@ -720,6 +722,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-sync",
                 "octarium-ui-component",
                 "octarium-ui-ipc",
+                "octarium-ui-plugin",
                 "octarium-ui-runtime",
                 "octarium-ui-store",
                 "octarium-ui-syntax",
@@ -753,7 +756,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-transport",
                 "octarium-ui-component",
                 "octarium-ui-ipc",
-                "octarium-ui-runtime",
+                "octarium-ui-plugin",
                 "octarium-ui-store",
                 "octarium-ui-text",
                 "octarium-ui-theme",

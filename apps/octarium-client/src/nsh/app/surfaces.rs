@@ -334,31 +334,29 @@ pub(super) fn mount(
                                 )),
                         )
                         .child(
-                            octarium_ui_window::window::retained_page(move || {
-                                !settings_open.get()
-                            })
-                            .pb(move || px(gap.get()))
-                            .pr(move || px(gap.get()))
-                            .pl(move || {
-                                px(if navigation_visible.get() {
-                                    0.0
-                                } else {
-                                    gap.get()
+                            octarium_ui_window::window::retained_page(move || !settings_open.get())
+                                .pb(move || px(gap.get()))
+                                .pr(move || px(gap.get()))
+                                .pl(move || {
+                                    px(if navigation_visible.get() {
+                                        0.0
+                                    } else {
+                                        gap.get()
+                                    })
                                 })
-                            })
-                            .child(
-                                style_workspace_frame(
-                                    octarium_ui_window::dock::frame(compact),
-                                    compact,
-                                )
                                 .child(
-                                    workspace_pages
-                                        .borrow()
-                                        .mount(Surface::Window, SettingsPage::DESCRIPTOR.id)
-                                        .expect("registered settings page"),
-                                )
-                                .child(navigation_edge(settings_edge, settings_edge_state)),
-                            ),
+                                    style_workspace_frame(
+                                        octarium_ui_window::dock::frame(compact),
+                                        compact,
+                                    )
+                                    .child(
+                                        workspace_pages
+                                            .borrow()
+                                            .mount(Surface::Window, SettingsPage::DESCRIPTOR.id)
+                                            .expect("registered settings page"),
+                                    )
+                                    .child(navigation_edge(settings_edge, settings_edge_state)),
+                                ),
                         )
                         .child(
                             view()

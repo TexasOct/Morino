@@ -1,0 +1,84 @@
+//! Files runtime and window plugin installation, handles, and lifecycle callbacks.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, mpsc},
+};
+
+use octarium_ui_plugin::{
+    api::runtime::RuntimeEnv,
+    host::runtime::{FeatureHandles, FeatureRegistry},
+};
+
+use crate::{
+    create::coordinator::Coordinator,
+    runtime::{DraftPersistenceHost, FilesWorkspaceOwner},
+};
+
+mod archive;
+mod handle;
+mod publication;
+mod request_gate;
+mod runtime;
+mod window;
+mod workspace_window;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(feature = "test-support")]
+pub use self::handle::FileCreateTicket;
+pub use self::{
+    handle::FilesHandle,
+    publication::FilesPublication,
+    runtime::FilesFeature,
+    workspace_window::{FilesPlugin, FilesPluginHost},
+};
+
+/// Install the Files runtime plugin, request gate, and UI handle into the
+/// shared `octarium-ui-runtime` containers.
+pub fn install<O, H>(
+    env: &RuntimeEnv,
+    handles: &mut FeatureHandles,
+    registry: &mut FeatureRegistry,
+    host: H,
+) where
+    O: FilesWorkspaceOwner,
+    H: DraftPersistenceHost<O>,
+{
+    let file_creates = Coordinator::default();
+    let file_create_ingress = file_creates.ingress();
+    #[cfg(feature = "test-support")]
+    let file_create_probe = file_creates.clone();
+    let editors = Arc::new(Mutex::new(HashMap::new()));
+    let preferences = Arc::new(Mutex::new(None));
+    let publisher = publication::Publisher::new(env.ui_wake.clone());
+    let (tx, rx) = mpsc::sync_channel(16);
+
+    let handle = FilesHandle {
+        env: env.clone(),
+        commands: tx,
+        editors: editors.clone(),
+        file_create_ingress: file_create_ingress.clone(),
+        preferences: preferences.clone(),
+        publisher: publisher.clone(),
+        #[cfg(feature = "test-support")]
+        file_create_probe,
+        #[cfg(feature = "test-support")]
+        refresh_attempts: Arc::new(Mutex::new(Vec::new())),
+        #[cfg(feature = "test-support")]
+        submitted_intents: Arc::new(Mutex::new(Vec::new())),
+    };
+    let feature = Box::new(FilesFeature::new(
+        env.clone(),
+        host,
+        rx,
+        file_creates,
+        editors,
+        preferences,
+        publisher,
+    ));
+    handles.insert(handle);
+    handles.register_gate(Box::new(request_gate::FileCreateGate(file_create_ingress)));
+    registry.register(feature);
+}

@@ -4,16 +4,16 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 use nsh_core::prelude::*;
 use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentSnapshot};
 use octarium_i18n::{I18n, message::MessageId, message::UiText, message::UiValue};
+use octarium_ui_theme::{
+    brand,
+    style::{self, StatusLight, dimension},
+};
 use octarium_ui_window::{
     dock::marks::status_glyph,
     window::{
         close::{CloseKind, ClosePrompt},
         tab::Tab,
     },
-};
-use octarium_ui_theme::{
-    brand,
-    style::{self, StatusLight, dimension},
 };
 
 use super::{TerminalActions, TerminalPageText, TerminalTabState, localize_terminal_page_text};

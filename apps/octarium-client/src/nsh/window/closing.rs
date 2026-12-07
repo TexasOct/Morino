@@ -23,12 +23,12 @@ impl super::ViewState {
 use std::rc::Rc;
 
 use octarium_ui_files::editor::EditorAction;
+pub(crate) use octarium_ui_window::closing::{
+    CloseCapture, CloseKind, ClosePhase, CloseQueue, WindowCloseKind,
+};
 use octarium_ui_window::window::{
     close::{CloseDecision, CloseHandle, CloseOrder},
     close_execution::{CloseHost, CloseJobs},
-};
-pub(crate) use octarium_ui_window::closing::{
-    CloseCapture, CloseKind, ClosePhase, CloseQueue, WindowCloseKind,
 };
 
 use super::{

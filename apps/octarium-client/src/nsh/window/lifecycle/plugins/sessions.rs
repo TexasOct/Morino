@@ -9,11 +9,11 @@ use crate::nsh::window::pane::{
 use octarium_ui_message::navigation::Navigation;
 use octarium_ui_sessions::{
     controller::CreatedSession,
+    plugin::SessionsWindowHost,
     transcript::{HistoryTrigger, ReadingSource},
     window::{
         self as sessions, ComposerHostContext, ComposerPlacement, CreationStatus, HOST_SOFT_LIMIT,
         HostId, HostModel, SessionComposerHost, SessionPlacementHost, SessionPublication,
-        SessionsWindowHost,
     },
 };
 
@@ -317,7 +317,8 @@ impl SessionPlacementHost for ViewState {
         });
         batch(|| {
             self.placements.update(|placements| {
-                sessions::place_session(placements, resource, &key, id);
+                placements.place_resource(resource, id);
+                placements.place_item(&key.workspace, &item, id);
             });
             for (index, leaf) in self.leaves.get_untracked().iter().enumerate() {
                 if index != id.0 && leaf.selected.get_untracked().as_ref() == Some(&key) {

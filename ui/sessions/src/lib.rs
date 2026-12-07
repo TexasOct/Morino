@@ -15,6 +15,7 @@ pub mod draft;
 pub mod first_prompt;
 pub mod history;
 pub mod history_feedback;
+pub mod plugin;
 pub mod publication;
 pub mod row;
 pub mod runtime;

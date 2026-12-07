@@ -19,9 +19,9 @@ mod first_send;
 mod first_workspace;
 mod hosts;
 mod placement;
-mod plugin;
 mod reclaim;
 
+pub use crate::plugin::{SessionsPlugin, SessionsWindowHost};
 pub use actions::{
     CreationStatus, create_session, dispatch_created_sessions, navigate_messages,
     reconcile_selection, request_history,
@@ -34,14 +34,13 @@ use octarium_domain::workspace::SessionTabLabels;
 use octarium_ui_message::view::SendFlightHost;
 use octarium_ui_window::window::close::{CloseHandle, ClosePromptItem};
 use octarium_ui_window::{
-    feature::WindowFeature,
     pane::PaneItem,
     placement::{Placements, ResourceIdentity, ResourcePlacementId},
 };
 pub use placement::{
-    ComposerPlacement, SessionPlacementHost, SessionPublication, SessionTransition, place_session,
+    ComposerPlacement, SessionPlacementHost, SessionPublication, SessionTransition,
+    same_close_owner,
 };
-pub use plugin::{SessionsPlugin, SessionsWindowHost};
 pub use reclaim::ComposerReclaim;
 
 use crate::{
@@ -106,17 +105,6 @@ impl SessionsWindowState {
 
     pub fn set_port(&self, port: Option<Rc<dyn SessionPort>>) {
         *self.port.borrow_mut() = port;
-    }
-}
-
-impl WindowFeature for SessionsWindowState {
-    fn id(&self) -> &'static str {
-        "sessions"
-    }
-
-    fn blocks_navigation(&self) -> bool {
-        self.hosts
-            .with(|hosts| hosts.iter().any(|host| host.composer.composing().get()))
     }
 }
 
@@ -397,7 +385,11 @@ pub fn should_retire_session_host<'a>(
         else {
             return None;
         };
-        Some((key, *incarnation, known.same_close_owner(resource)))
+        Some((
+            key,
+            *incarnation,
+            placement::same_close_owner(known, resource),
+        ))
     }));
     retire.then_some(session)
 }
@@ -575,18 +567,5 @@ mod tests {
             .sessions
             .is_empty()
         );
-    }
-
-    #[test]
-    fn sessions_window_state_registers_plugin_id_and_unblocked_default() {
-        let runtime = nsh_core::element::reactive::Runtime::default();
-        let _entered = runtime.enter();
-        let (owner, ()) = nsh_core::element::reactive::create_root(|| {
-            let state = SessionsWindowState::new(None);
-            assert_eq!(state.id(), "sessions");
-            assert!(!state.blocks_navigation());
-            assert!(state.port().is_none());
-        });
-        owner.dispose();
     }
 }

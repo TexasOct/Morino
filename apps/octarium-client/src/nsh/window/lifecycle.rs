@@ -11,16 +11,16 @@ pub(crate) fn install_client_features() -> octarium_ui_runtime::feature::Feature
         handles.insert(git_handle);
         registry.register(git_feature);
         let (terminal_handle, terminal_feature) =
-            octarium_ui_terminal::binding::install::<crate::RemoteWorkspace>(env);
+            octarium_ui_terminal::plugin::install::<crate::RemoteWorkspace>(env);
         handles.insert(terminal_handle);
         registry.register(terminal_feature);
-        octarium_ui_files::runtime::install::<crate::RemoteWorkspace, _>(
+        octarium_ui_files::plugin::install::<crate::RemoteWorkspace, _>(
             env,
             handles,
             registry,
             crate::preferences::ClientDraftPersistenceHost,
         );
-        octarium_ui_sessions::runtime::install::<crate::RemoteWorkspace>(
+        octarium_ui_sessions::plugin::install::<crate::RemoteWorkspace>(
             env,
             handles,
             registry,

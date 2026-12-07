@@ -13,7 +13,12 @@ window and branch topology).
 | `port.rs` | the lane seam the client adapts; blocking work runs off the UI thread |
 | `ipc/` and `ipc.rs` | requests and subscription polling on the captured workspace lane |
 | `overview.rs` | foreground demand, warm baseline and display cache, and live overview application |
-| [`plugin.rs`](src/plugin.rs) | `install`, `GitHandle`, and Git’s `FeatureRuntime` callbacks |
+| [`plugin.rs`](src/plugin.rs) | `install` entry point, exports, and plugin submodule wiring |
+| `plugin/runtime.rs` | `GitFeature` (`FeatureRuntime`: attach, reveal, prewarm, catalog, archive, poll, shutdown) |
+| `plugin/handle.rs` | `GitHandle` demand, intent submission, and snapshot reading |
+| `plugin/publication.rs` | `GitPublication` payload and latest-wins snapshot publisher |
+| `plugin/workspace_window.rs` | `GitPlugin` (`WorkspaceWindowPlugin`) and `GitWindowHost` |
+| `plugin/tests.rs` | plugin installation, scope lifecycle, and stale-intent checks |
 | [`runtime.rs`](src/runtime.rs) | worker-owned reader, visibility demand, warm and live overview cache, and sidebar sweep |
 | `local_summary.rs` | scheduling and applying local sidebar scans |
 | `reader.rs` | one latest read per scope, generation and authority checks, graph paging, intent admission, and a bounded warm cache keyed by service lifetime, workspace and repository root |

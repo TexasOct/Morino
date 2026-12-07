@@ -4,9 +4,9 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_ui_files::view::editor::FileDock;
 use octarium_ui_sessions::window::SessionDock;
-use octarium_ui_window::dock::{retained::RetainedContent, tiling::Projection};
 use octarium_ui_syntax::service::SyntaxService;
 use octarium_ui_terminal::view::{TerminalDock, TerminalDockActions, TerminalFocus, TerminalFont};
+use octarium_ui_window::dock::{retained::RetainedContent, tiling::Projection};
 
 use crate::nsh::{
     host::NativeClips,
@@ -79,18 +79,15 @@ pub(in crate::nsh::ui) fn mount(
             Rc::new(move || state.model.with(|model| model.selected.clone()))
         },
         primary_surface: primary_surface.clone(),
+        request: {
+            let state = state.clone();
+            Rc::new(move || state.model.with(|model| model.request))
+        },
         active_editor: {
             let state = state.clone();
             Rc::new(move |workspace| {
                 let editor = state.file_editor(workspace)?;
-                let scope = state.model.with(|model| {
-                    model
-                        .files
-                        .scope
-                        .as_ref()
-                        .filter(|scope| scope.request == model.request)
-                        .cloned()
-                })?;
+                let scope = state.model.with(|model| model.files.scope.clone())?;
                 Some((editor, scope))
             })
         },
@@ -145,10 +142,19 @@ pub(in crate::nsh::ui) fn mount(
             let state = state.clone();
             Rc::new(move || {
                 state.model.with(|model| {
-                    if !matches!(model.status, Status::Observing) {
-                        return None;
+                    if !model.connected {
+                        octarium_ui_terminal::view::Observation::Disconnected
+                    } else if matches!(model.status, Status::Observing) {
+                        match model.selected.clone() {
+                            Some(workspace) => octarium_ui_terminal::view::Observation::Observing {
+                                workspace,
+                                request: model.request,
+                            },
+                            None => octarium_ui_terminal::view::Observation::Pending,
+                        }
+                    } else {
+                        octarium_ui_terminal::view::Observation::Pending
                     }
-                    Some((model.selected.clone()?, model.request))
                 })
             })
         },
@@ -237,16 +243,10 @@ pub(in crate::nsh::ui) fn mount(
             let state = state.clone();
             Rc::new(move |id| state.host_leaf(id))
         },
-        selected_primary: {
+        placements: state.placements,
+        primary_surface: {
             let state = state.clone();
-            Rc::new(move |leaf| {
-                let leaf = state.for_leaf(leaf.0);
-                leaf.primary_surface
-                    .get()
-                    .then(|| leaf.selected_host())
-                    .flatten()
-                    .map(|host| host.id)
-            })
+            Rc::new(move |leaf| state.for_leaf(leaf.0).primary_surface.get())
         },
         focus_first: {
             let state = state.clone();

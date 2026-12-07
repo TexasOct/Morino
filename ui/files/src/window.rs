@@ -11,12 +11,12 @@ use octarium_api::{BackendError, ServiceId, WorkspaceKey};
 use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
 use octarium_i18n::message::UiText;
 use octarium_ui_ipc::request::Requests;
+use octarium_ui_theme::design::FeedbackLevel;
 use octarium_ui_window::{
     dock::tiling::LeafId,
     window::close::{CloseHandle, CloseKind, ClosePromptItem},
 };
-use octarium_ui_theme::design::FeedbackLevel;
-use octarium_ui_window::{feature::WindowFeature, pane::PaneItem, placement::ResourceIdentity};
+use octarium_ui_window::{pane::PaneItem, placement::ResourceIdentity};
 
 pub use self::navigation::{image_source_host, image_source_host_dynamic};
 use crate::{
@@ -136,16 +136,6 @@ impl FilesWindowState {
     }
 }
 
-impl WindowFeature for FilesWindowState {
-    fn id(&self) -> &'static str {
-        "files"
-    }
-
-    fn blocks_navigation(&self) -> bool {
-        self.composing.get() || self.activating.get()
-    }
-}
-
 pub fn confirms_file_close(editor: &Editor, identity: &ResourceIdentity) -> bool {
     let ResourceIdentity::File { file, incarnation } = identity else {
         return false;
@@ -208,30 +198,4 @@ pub fn file_close_summary(
             .collect(),
     };
     close_summary(&CloseSnapshot { documents })
-}
-
-#[cfg(test)]
-mod tests {
-    use nsh_core::element::reactive::{Owner, Runtime, create_root};
-
-    use super::*;
-
-    #[test]
-    fn files_window_state_reports_navigation_blocks() {
-        let runtime = Runtime::default();
-        let _entered = runtime.enter();
-        let (owner, ()) = create_root(|| {
-            let state = FilesWindowState::new(Owner::current());
-            assert_eq!(state.id(), "files");
-            assert!(!state.blocks_navigation());
-            state.composing.set(true);
-            assert!(state.blocks_navigation());
-            state.composing.set(false);
-            state.activating.set(true);
-            assert!(state.blocks_navigation());
-            state.activating.set(false);
-            assert!(!state.blocks_navigation());
-        });
-        owner.dispose();
-    }
 }

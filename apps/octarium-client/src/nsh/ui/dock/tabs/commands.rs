@@ -117,10 +117,13 @@ impl Target {
         if let Some(resource) = &self.resource {
             if !state
                 .observed_drag_resource(&self.row.item)
-                .is_some_and(|current| current.same_close_owner(resource))
+                .is_some_and(|current| {
+                    octarium_ui_sessions::window::same_close_owner(&current, resource)
+                })
                 || !state.placements.with(|p| {
                     p.resources.iter().any(|(current, leaf)| {
-                        *leaf == state.leaf_id() && current.same_close_owner(resource)
+                        *leaf == state.leaf_id()
+                            && octarium_ui_sessions::window::same_close_owner(current, resource)
                     })
                 })
             {

@@ -28,11 +28,11 @@ pub(super) fn session_source_changed(previous: &SessionSnapshot, next: &SessionS
 }
 
 /// Rows/native tab facts rebuilt from one immutable session snapshot.
-pub(super) struct MergedSessions {
-    pub(super) sessions: Vec<SessionRow>,
-    pub(super) tabs: HashMap<SessionKey, SessionTabSnapshot>,
-    pub(super) snapshots: HashMap<SessionKey, Arc<SessionSnapshot>>,
-    pub(super) dirty: Vec<SessionKey>,
+pub(crate) struct MergedSessions {
+    pub(crate) sessions: Vec<SessionRow>,
+    pub(crate) tabs: HashMap<SessionKey, SessionTabSnapshot>,
+    pub(crate) snapshots: HashMap<SessionKey, Arc<SessionSnapshot>>,
+    pub(crate) dirty: Vec<SessionKey>,
     #[cfg(test)]
     pub(super) rows_built: usize,
     #[cfg(test)]
@@ -61,7 +61,7 @@ pub(super) fn merge_sessions(
     )
 }
 
-pub(super) fn merge_sessions_with(
+pub(crate) fn merge_sessions_with(
     previous_snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,
     previous_rows: &mut HashMap<SessionKey, SessionRow>,
     previous_tabs: &mut HashMap<SessionKey, SessionTabSnapshot>,
@@ -146,7 +146,7 @@ pub(super) fn merge_sessions_with(
 
 /// Keys that disappeared from the source since the last observation. They
 /// stay in the dirty publication even though no row remains to carry them.
-pub(super) fn removed_session_keys(
+pub(crate) fn removed_session_keys(
     previous_rows: &HashMap<SessionKey, SessionRow>,
     previous_tabs: &HashMap<SessionKey, SessionTabSnapshot>,
     next_snapshots: &HashMap<SessionKey, Arc<SessionSnapshot>>,

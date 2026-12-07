@@ -1,13 +1,13 @@
-//! Session publication and composer lifecycle on a workspace window.
+//! Workspace window plugin bridging Sessions publications and composer lifecycle.
+
 use nsh_core::prelude::*;
 use octarium_ui_plugin::api::workspace_window::WorkspaceWindowPlugin;
 
+use super::{SessionsHandle, SessionsPublication};
 use crate::{
     controller::{CreatedSession, mailbox::Watermarks},
-    runtime::{SessionsHandle, SessionsPublication},
+    window::SessionsWindowState,
 };
-
-use super::SessionsWindowState;
 
 pub trait SessionsWindowHost<M: 'static> {
     fn sessions_state(&self) -> &SessionsWindowState;

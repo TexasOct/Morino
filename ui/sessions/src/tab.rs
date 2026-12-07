@@ -21,14 +21,14 @@ use octarium_domain::{
     workspace::{SessionTabLabel, SessionTabLabels, WorkspacePanelPayload},
 };
 use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_ui_theme::{
+    brand::{self, AgentMark},
+    style::{self, StatusLight},
+};
 use octarium_ui_window::window::{
     close::{CloseKind, ClosePrompt},
     rename::RenameError,
     tab::Tab,
-};
-use octarium_ui_theme::{
-    brand::{self, AgentMark},
-    style::{self, StatusLight},
 };
 
 pub type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;

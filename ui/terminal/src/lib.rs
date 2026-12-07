@@ -33,6 +33,7 @@ pub mod input_protocol;
 pub mod memory;
 pub mod palette;
 pub mod perf;
+pub mod plugin;
 pub mod pty;
 pub mod runtime;
 pub mod settlement;

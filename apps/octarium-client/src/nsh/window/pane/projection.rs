@@ -761,10 +761,12 @@ impl Pane {
                 // A transcript revision can advance after placement without
                 // changing the resource. Remove that original owner only; a
                 // different authority/incarnation/generation must survive.
-                p.resources
-                    .retain(|known, _| !known.same_close_owner(resource));
-                p.canonical
-                    .retain(|_, known| !known.same_close_owner(resource));
+                p.resources.retain(|known, _| {
+                    !octarium_ui_sessions::window::same_close_owner(known, resource)
+                });
+                p.canonical.retain(|_, known| {
+                    !octarium_ui_sessions::window::same_close_owner(known, resource)
+                });
                 // Any remaining same-key placement really is a replacement.
                 let replacement = p.resources.keys().any(|known| resource.replaces(known));
                 if !replacement

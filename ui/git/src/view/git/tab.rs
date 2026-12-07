@@ -5,12 +5,12 @@ use std::{any::Any, hash::Hasher, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_api::{WorkspaceKey, git::GitCommitTarget};
 use octarium_domain::workspace::WorkspacePanelPayload;
+use octarium_ui_theme::style::{self, ColorRole, dimension};
+use octarium_ui_window::pane::{PaneItem, PanePayload, hash_payload};
 use octarium_ui_window::window::{
     resource::ResourceKey,
     tab::{Tab, TabKind},
 };
-use octarium_ui_theme::style::{self, ColorRole, dimension};
-use octarium_ui_window::pane::{PaneItem, PanePayload, hash_payload};
 
 use super::tiled::{GitTile, Open};
 use crate::reader::{GitScope, GitView};

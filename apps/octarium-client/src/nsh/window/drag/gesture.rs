@@ -4,11 +4,11 @@ mod tests;
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::{keymap::When, prelude::*};
+use octarium_ui_theme::style::{self, ColorRole, dimension, shape};
 use octarium_ui_window::dock::{
     drag::{DragSession, MeasuredTabs, TabDrag},
     tiling::{Edge, LeafId, Projection, Rect},
 };
-use octarium_ui_theme::style::{self, ColorRole, dimension, shape};
 pub(super) use octarium_ui_window::drag::{DragPreview as Preview, Geometry};
 
 use crate::nsh::window::{

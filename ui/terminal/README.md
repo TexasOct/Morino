@@ -11,6 +11,12 @@ authenticated lane and the acquired workspace grant.
 | Module | Owns |
 | --- | --- |
 | `binding/` | logical binding allocation, retained workspace authority, layout identity codec, launch and close admission |
+| `plugin.rs` | `install` entry point, `TerminalHandle` export, and plugin submodule wiring |
+| `plugin/runtime.rs` | `TerminalFeature` (`FeatureRuntime`: attach, detach, archive, shutdown) |
+| `plugin/window.rs` | `WindowFeature` implementation for `TerminalWindowState` |
+| `plugin/handle.rs` | `TerminalHandle` UI command ingress for creating, restoring, and querying bindings |
+| `plugin/tests.rs` | plugin installation, detach/reattach, archive, and window navigation-block tests |
+| `window.rs` | `TerminalWindowState` and close helpers (`confirms_terminal_close`, `admit_terminal_close`, `terminal_close_requirement`, `terminal_close_summary`) |
 | `view/mounts.rs` | window-scoped tab projections and composition pins, registered by retained native mounts |
 | `focus/` | explicit terminal focus requests, popup exit, timeout, and native focus acknowledgement |
 | `daemon/` | captured PTY binding, readiness, output credit, input settlement and stream cancellation. `daemon/exchange.rs` owns the internal PTY exchanges. |

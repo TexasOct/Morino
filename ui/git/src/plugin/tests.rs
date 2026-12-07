@@ -1,19 +1,31 @@
 use std::{
-    path::Path,
-    sync::atomic::{AtomicBool, AtomicU64},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64},
+    },
     time::Instant,
 };
 
-use octarium_api::{BackendError, BackendId};
+use octarium_api::{BackendError, BackendId, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceId;
 use octarium_protocol::{Epoch, Limits, ServerIdentity};
 use octarium_transport::TransportError;
-use octarium_ui_ipc::{control_lane::ControlLane, outbound::Outbound, request::RequestError};
+use octarium_ui_ipc::{
+    control_lane::ControlLane,
+    outbound::Outbound,
+    request::{RequestError, Requests},
+};
+use octarium_ui_plugin::api::{
+    runtime::{PollContext, RuntimeEnv},
+    scope::{DetachReason, ScopeAttachment},
+};
 use octarium_ui_runtime::tasks::TaskRunner;
 use tokio::sync::Notify;
 
 use super::*;
-use crate::{reader::GitAction, setup::SetupStep};
+use crate::reader::{GitAction, GitIntent, GitScope};
+use crate::setup::SetupStep;
 
 struct DummyTransport;
 

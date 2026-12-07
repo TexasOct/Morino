@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use octarium_api::{BackendId, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 
-use super::summary::{GitFacts, Summary};
+use super::summary::Summary;
 use crate::nsh::{
     ui::shell::sidebar::model::{NavigationModel, ProjectRow},
-    window::model::Model,
+    window::model::{Model, WorkspaceGitSummary},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -57,7 +57,7 @@ pub(super) struct HostSelection {
 pub(super) struct Binding {
     backend: Option<BackendId>,
     git_service: Option<ServiceId>,
-    git: HashMap<WorkspaceKey, GitFacts>,
+    git: HashMap<WorkspaceKey, WorkspaceGitSummary>,
     agents: HashMap<WorkspaceKey, Vec<&'static octarium_ui_theme::brand::AgentMark>>,
     projects: HashMap<ProjectId, ProjectId>,
     next_project: u64,
@@ -130,15 +130,17 @@ impl Binding {
             self.git.clear();
             self.agents.clear();
         }
-        if let Some((key, git)) = GitFacts::observed(model) {
+        if let Some((key, git)) = model.git.observed_summary(
+            model.connected,
+            model.request,
+            model.registry_request,
+            model.selected.as_ref(),
+            model.registry_service.as_ref(),
+        ) {
             self.git.insert(key.clone(), git);
         }
         for (key, summary) in &model.workspace_git {
-            self.git.entry(key.clone()).or_insert_with(|| GitFacts {
-                branch: summary.branch.clone(),
-                worktree: summary.worktree.clone(),
-                linked_worktree: summary.linked_worktree,
-            });
+            self.git.entry(key.clone()).or_insert_with(|| summary.clone());
         }
         let has_workspace = |key: &WorkspaceKey| {
             model.workspaces.iter().any(|row| &row.key == key)

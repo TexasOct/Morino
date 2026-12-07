@@ -10,7 +10,7 @@ use octarium_domain::{
 use super::*;
 use crate::nsh::ui::shell::sidebar::{
     binding::Target,
-    summary::{GitFacts, Summary},
+    summary::Summary,
 };
 
 const TITLE: &str = "继续优化包含很长中文和 English words 的工作区标题";
@@ -55,7 +55,7 @@ fn Fixture(props: FixtureProps) -> impl IntoElement {
             host_index: 0,
             project: props.activity_view.get().then(|| project.into()),
             project_title: project.into(),
-            git: Some(GitFacts {
+            git: Some(crate::nsh::window::model::WorkspaceGitSummary {
                 branch: Some(branch.into()),
                 worktree: Path::new("/worktrees").join(worktree),
                 linked_worktree: true,
@@ -206,7 +206,7 @@ fn main_checkout_uses_localized_project_dir_and_renders_agent_icons() {
                 host_index: 0,
                 project: None,
                 project_title: "minipi-ui".into(),
-                git: Some(GitFacts {
+                git: Some(crate::nsh::window::model::WorkspaceGitSummary {
                     branch: Some("main".into()),
                     worktree: Path::new("/projects/minipi-ui").to_path_buf(),
                     linked_worktree: false,

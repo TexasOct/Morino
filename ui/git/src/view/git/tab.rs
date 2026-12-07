@@ -32,7 +32,11 @@ impl From<GitTile> for GitTab {
 }
 
 impl GitTab {
-    fn admit(view: &GitView, scope: GitScope, target: Option<GitCommitTarget>) -> Option<Self> {
+    pub(super) fn admit(
+        view: &GitView,
+        scope: GitScope,
+        target: Option<GitCommitTarget>,
+    ) -> Option<Self> {
         if view.scope.as_ref() != Some(&scope)
             || target
                 .as_ref()
@@ -50,6 +54,17 @@ impl GitTab {
 
     pub fn restore(workspace: &WorkspaceKey, payload: WorkspacePanelPayload) -> Option<Self> {
         matches!(payload, WorkspacePanelPayload::Git).then(|| Self::Graph(workspace.clone()))
+    }
+
+    pub fn save_item(item: &PaneItem, workspace: &WorkspaceKey) -> Option<WorkspacePanelPayload> {
+        item.as_git()?.save(workspace)
+    }
+
+    pub fn restore_item(
+        workspace: &WorkspaceKey,
+        payload: WorkspacePanelPayload,
+    ) -> Option<PaneItem> {
+        Self::restore(workspace, payload).map(PaneItem::git_tab)
     }
 
     pub fn workspace(&self) -> &WorkspaceKey {

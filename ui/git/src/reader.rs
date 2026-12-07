@@ -242,6 +242,41 @@ impl GitView {
             .and_then(|overview| overview.status())
     }
 
+    /// Return the sidebar summary for the currently observed workspace repository when authenticated.
+    pub fn observed_summary(
+        &self,
+        connected: bool,
+        request: u64,
+        registry_request: Option<u64>,
+        selected: Option<&WorkspaceKey>,
+        registry_service: Option<&ServiceId>,
+    ) -> Option<(&WorkspaceKey, WorkspaceGitSummary)> {
+        let scope = self.scope.as_ref()?;
+        if !matches!(self.presence, GitPresence::Repository) {
+            return None;
+        }
+        let overview = self.overview.as_ref()?;
+        let repository = overview.repository()?;
+        let status = overview.status()?;
+        let service = registry_service?;
+        if !connected
+            || scope.request != request
+            || registry_request != Some(request)
+            || selected != Some(&scope.workspace)
+            || scope.workspace.backend != service.backend
+        {
+            return None;
+        }
+        Some((
+            &scope.workspace,
+            WorkspaceGitSummary {
+                branch: status.head.branch.clone(),
+                worktree: repository.worktree_root.clone(),
+                linked_worktree: repository.git_directory != repository.common_directory,
+            },
+        ))
+    }
+
     pub fn displayed_status(&self) -> Option<&GitStatus> {
         self.status().or_else(|| {
             self.cached_overview

@@ -407,7 +407,7 @@ fn register_git(
         .register(Surface::Drawer, move || {
             provide_context(open.clone());
             provide_context(octarium_ui_git::view::git::tiled::OpenGitTile(
-                crate::nsh::ui::dock::register_git_tile_opener(&state),
+                octarium_ui_git::view::git::tile_opener(&state),
             ));
             GitDrawerPage {
                 model: Prop::bind(move || state.model.with(|m| m.git.clone())),

@@ -136,6 +136,81 @@ impl GitWindowHost<Model> for ViewState {
     }
 }
 
+impl octarium_ui_git::view::git::GitDockHost for ViewState {
+    fn git_model(&self) -> Prop<octarium_ui_git::reader::GitView> {
+        let model = self.model;
+        Prop::bind(move || model.with(|m| m.git.clone()))
+    }
+
+    fn git_composing(&self) -> Memo<bool> {
+        let model = self.model;
+        computed(move || model.with(|m| m.files_composing))
+    }
+
+    fn git_submit(&self) -> octarium_ui_git::view::git::Submit {
+        self.connection
+            .as_ref()
+            .and_then(|connection| connection.feature::<octarium_ui_git::runtime::GitHandle>())
+            .map(|git| git.submit_callback())
+            .unwrap_or_else(octarium_ui_git::view::git::unavailable_submit)
+    }
+
+    fn git_active(&self) -> Memo<bool> {
+        self.is_active()
+    }
+
+    fn git_maximized(&self, leaf: LeafId) -> bool {
+        self.maximized_leaf.get() == Some(leaf)
+    }
+
+    fn git_toggle_maximized(&self, leaf: LeafId) {
+        if !self.navigation_blocked() {
+            self.activate();
+            self.maximized_leaf.update(|current| {
+                *current = if *current == Some(leaf) {
+                    None
+                } else {
+                    Some(leaf)
+                };
+            });
+        }
+    }
+
+    fn git_worktree_workspace(
+        &self,
+        source: &octarium_api::WorkspaceKey,
+        path: &std::path::Path,
+    ) -> Option<octarium_api::WorkspaceKey> {
+        self.model.with(|model| {
+            let mut rows = model.workspaces.iter().filter(|row| {
+                row.key.backend == source.backend && row.project_id.as_path() == path
+            });
+            let row = rows.next()?;
+            (row.key != *source && rows.next().is_none()).then(|| row.key.clone())
+        })
+    }
+
+    fn git_open_workspace(&self, key: octarium_api::WorkspaceKey) {
+        self.select_workspace(key);
+    }
+
+    fn git_open_tab(&self, item: crate::nsh::window::pane::item::PaneItem) {
+        self.open_tab(item);
+    }
+
+    fn git_selected_tab(&self) -> Memo<Option<crate::nsh::window::pane::item::PaneItem>> {
+        crate::nsh::window::pane::projection::Pane::new(self).selected()
+    }
+
+    fn git_leaf_id(&self) -> LeafId {
+        ViewState::leaf_id(self)
+    }
+
+    fn git_connected(&self) -> bool {
+        self.connection.is_some()
+    }
+}
+
 mod browser;
 mod sessions;
 

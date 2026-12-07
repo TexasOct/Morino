@@ -4,7 +4,6 @@ use std::rc::Rc;
 use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_domain::SessionId;
 use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
-use octarium_ui_git::view::git::tab::GitPaneItem;
 
 use crate::nsh::window::{ViewState, model::Model, pane::item::PaneItem};
 
@@ -121,10 +120,11 @@ pub(super) const BROWSER: Codec = Codec {
 pub(super) const GIT: Codec = Codec {
     kind: "git",
     accepts: |payload| matches!(payload, WorkspacePanelPayload::Git),
-    encode: |_, _, workspace, item, _, _| item.as_git()?.save(workspace),
+    encode: |_, _, workspace, item, _, _| {
+        octarium_ui_git::view::git::tab::GitTab::save_item(item, workspace)
+    },
     decode: |_, workspace, payload, _| {
-        octarium_ui_git::view::git::tab::GitTab::restore(workspace, payload)
-            .map(PaneItem::git_tab)
+        octarium_ui_git::view::git::tab::GitTab::restore_item(workspace, payload)
             .ok_or_else(unsupported)
     },
 };

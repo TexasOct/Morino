@@ -1,13 +1,12 @@
 //! Workspace display facts. Registry membership does not grant observation authority.
-use std::{collections::HashMap, path::PathBuf};
+use std::collections::HashMap;
 
 use octarium_api::{WorkspaceKey, observe::summary::Activity as MemberActivity};
 use octarium_i18n::message::MessageId;
-use octarium_ui_git::reader::GitPresence;
 use octarium_ui_theme::{brand::AgentMark, style::StatusLight};
 
 use super::binding::Mode;
-use crate::nsh::window::model::{Model, WorkspaceRow};
+use crate::nsh::window::model::{Model, WorkspaceGitSummary, WorkspaceRow};
 
 /// The three states a workspace row shows, in the same grammar as a session
 /// tab. Daemon liveness, connection state and finished work are not statuses:
@@ -46,48 +45,12 @@ pub(super) const fn message(status: StatusLight) -> MessageId {
 }
 
 #[derive(Clone, PartialEq)]
-pub(super) struct GitFacts {
-    pub(super) branch: Option<String>,
-    pub(super) worktree: PathBuf,
-    pub(super) linked_worktree: bool,
-}
-
-impl GitFacts {
-    pub(super) fn observed(model: &Model) -> Option<(&WorkspaceKey, Self)> {
-        let scope = model.git.scope.as_ref()?;
-        if !matches!(model.git.presence, GitPresence::Repository) {
-            return None;
-        }
-        let overview = model.git.overview.as_ref()?;
-        let repository = overview.repository()?;
-        let status = overview.status()?;
-        let service = model.registry_service.as_ref()?;
-        if !model.connected
-            || scope.request != model.request
-            || model.registry_request != Some(model.request)
-            || model.selected.as_ref() != Some(&scope.workspace)
-            || scope.workspace.backend != service.backend
-        {
-            return None;
-        }
-        Some((
-            &scope.workspace,
-            Self {
-                branch: status.head.branch.clone(),
-                worktree: repository.worktree_root.clone(),
-                linked_worktree: repository.git_directory != repository.common_directory,
-            },
-        ))
-    }
-}
-
-#[derive(Clone, PartialEq)]
 pub(super) struct Summary {
     pub(super) daemon: String,
     pub(super) host_index: usize,
     pub(super) project: Option<String>,
     pub(super) project_title: String,
-    pub(super) git: Option<GitFacts>,
+    pub(super) git: Option<WorkspaceGitSummary>,
     pub(super) agents: Vec<&'static AgentMark>,
     pub(super) status: StatusLight,
 }
@@ -96,7 +59,7 @@ impl Summary {
     pub(super) fn for_workspace(
         model: &Model,
         row: &WorkspaceRow,
-        git: &HashMap<WorkspaceKey, GitFacts>,
+        git: &HashMap<WorkspaceKey, WorkspaceGitSummary>,
         agents: &HashMap<WorkspaceKey, Vec<&'static AgentMark>>,
         mode: Mode,
         valid: bool,
@@ -118,11 +81,7 @@ impl Summary {
                     .is_some_and(|service| service.backend == row.key.backend)
             })
             .unwrap_or(0);
-        let fallback_git = model.workspace_git.get(&row.key).map(|item| GitFacts {
-            branch: item.branch.clone(),
-            worktree: item.worktree.clone(),
-            linked_worktree: item.linked_worktree,
-        });
+        let fallback_git = model.workspace_git.get(&row.key).cloned();
         Self {
             daemon,
             host_index,

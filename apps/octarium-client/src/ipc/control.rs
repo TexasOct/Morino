@@ -525,7 +525,7 @@ impl ClientControl {
         &self,
         workspace: &WireWorkspaceKey,
     ) -> Result<PermissionLease, RemoteError> {
-        let grant = octarium_ui_sessions::transport::permissions::acquire(
+        let grant = octarium_ui_workspace::transport::permissions::acquire(
             &self.client.requests,
             workspace,
         )?;

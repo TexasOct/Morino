@@ -13,6 +13,7 @@
 //! - Protocol values stay wire values: `octarium-api` types are mapped before they reach this crate
 //!   and after they leave it.
 use octarium_ui_ipc::async_runtime;
+mod adapters;
 pub mod daemon;
 mod ipc;
 mod logging;

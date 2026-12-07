@@ -409,7 +409,7 @@ fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
 
     use octarium_api::observe::{CloseReason, ResyncReason, Status};
 
-    fn wait_for(detail: &mut crate::ipc::SessionDetail, wanted: Option<&str>) {
+    fn wait_for(detail: &mut crate::adapters::SessionDetail, wanted: Option<&str>) {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if let Some(view) = detail.poll().expect("live session detail") {

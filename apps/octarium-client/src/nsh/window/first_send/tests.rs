@@ -25,8 +25,8 @@ use octarium_ui_sessions::history::projection::HistoryView;
 pub(super) fn baseline() -> HistoryView {
     HistoryView {
         initial_loading: false,
-        status: crate::HistoryStatus {
-            load: crate::HistoryLoad::NotLoaded,
+        status: octarium_ui_sessions::history::HistoryStatus {
+            load: octarium_ui_sessions::history::HistoryLoad::NotLoaded,
             stale: false,
             pages: 0,
             has_older: false,

@@ -1120,6 +1120,24 @@ fn runtime_does_not_import_migrated_features() {
             );
         }
     }
+
+    let mut ipc = rust_files(&root.join("ipc"));
+    ipc.push(root.join("ipc.rs"));
+    assert!(
+        !root.join("ipc/remote/session_detail.rs").exists(),
+        "ipc/remote/session_detail.rs must stay retired outside client ipc"
+    );
+    for path in ipc.into_iter().filter(|path| !is_test_module_file(path)) {
+        let content = source(&path);
+        let prod = content.split("#[cfg(test)]").next().unwrap_or_default();
+        for word in tokens(prod) {
+            assert!(
+                !migrated.contains(&word.as_str()),
+                "{} must not import migrated feature crate {word}; bind feature owners in adapters.rs",
+                path.display()
+            );
+        }
+    }
 }
 
 #[test]

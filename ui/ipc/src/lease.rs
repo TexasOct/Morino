@@ -1,4 +1,5 @@
-//! Local observation lifetimes. An old opener never follows a reacquired lease.
+//! Workspace-scoped observation lease lifetimes and deferred revocation.
+
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
@@ -7,62 +8,77 @@ use std::{
 use octarium_api::WorkspaceKey;
 use octarium_sync::PoisonExt;
 
-use super::Shared;
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Consumer handle registered on a workspace lease for deferred revocation on teardown.
+pub trait Revocable: Send + Sync {
+    fn revoke_deferred(&self, reason: String) -> Option<Wake>;
+}
 
 #[derive(Default)]
-pub struct OutputScopes(Mutex<Scopes>);
+pub struct LeaseScopes(Mutex<Scopes>);
+
 #[derive(Default)]
 struct Scopes {
     closed: Option<String>,
-    current: HashMap<WorkspaceKey, Arc<OutputScope>>,
-    all: Vec<(WorkspaceKey, Weak<OutputScope>)>,
+    current: HashMap<WorkspaceKey, Arc<LeaseScope>>,
+    all: Vec<(WorkspaceKey, Weak<LeaseScope>)>,
 }
+
 #[derive(Default)]
-pub struct OutputScope(Mutex<Scope>);
+pub struct LeaseScope(Mutex<Scope>);
+
 #[derive(Default)]
 struct Scope {
     revoked: Option<String>,
-    streams: Vec<Weak<Shared>>,
+    consumers: Vec<Weak<dyn Revocable>>,
 }
-impl OutputScope {
+
+impl LeaseScope {
     pub fn check(&self) -> Result<(), String> {
         match &self.0.lock_or_recover().revoked {
             Some(reason) => Err(reason.clone()),
             None => Ok(()),
         }
     }
-    pub(super) fn register(&self, stream: &Arc<Shared>) -> Result<(), String> {
+
+    pub fn register<T: Revocable + 'static>(&self, consumer: &Arc<T>) -> Result<(), String> {
         let mut scope = self.0.lock_or_recover();
         if let Some(reason) = &scope.revoked {
             return Err(reason.clone());
         }
-        scope.streams.retain(|stream| stream.strong_count() != 0);
-        scope.streams.push(Arc::downgrade(stream));
+        scope
+            .consumers
+            .retain(|consumer| consumer.strong_count() != 0);
+        let weak = Arc::downgrade(consumer) as Weak<dyn Revocable>;
+        scope.consumers.push(weak);
         Ok(())
     }
+
     pub fn revoke(&self, reason: &str) {
         for wake in self.revoke_deferred(reason) {
             wake();
         }
     }
 
-    fn revoke_deferred(&self, reason: &str) -> Vec<super::Wake> {
-        let streams = {
+    fn revoke_deferred(&self, reason: &str) -> Vec<Wake> {
+        let consumers = {
             let mut scope = self.0.lock_or_recover();
             scope.revoked.get_or_insert_with(|| reason.to_owned());
-            std::mem::take(&mut scope.streams)
+            std::mem::take(&mut scope.consumers)
         };
-        streams
+        consumers
             .into_iter()
-            .filter_map(|stream| stream.upgrade())
-            .filter_map(|stream| stream.revoke_deferred(reason.to_owned()))
+            .filter_map(|consumer| consumer.upgrade())
+            .filter_map(|consumer| consumer.revoke_deferred(reason.to_owned()))
             .collect()
     }
 }
-impl OutputScopes {
+
+impl LeaseScopes {
     pub fn acquired(&self, key: WorkspaceKey) {
         let mut scopes = self.0.lock_or_recover();
-        let scope = Arc::new(OutputScope::default());
+        let scope = Arc::new(LeaseScope::default());
         if let Some(reason) = &scopes.closed {
             scope.revoke(reason);
         }
@@ -70,14 +86,16 @@ impl OutputScopes {
         scopes.all.push((key.clone(), Arc::downgrade(&scope)));
         scopes.current.insert(key, scope);
     }
-    pub fn scope(&self, key: &WorkspaceKey) -> Arc<OutputScope> {
+
+    pub fn scope(&self, key: &WorkspaceKey) -> Arc<LeaseScope> {
         let scopes = self.0.lock_or_recover();
         scopes.current.get(key).cloned().unwrap_or_else(|| {
-            let scope = Arc::new(OutputScope::default());
+            let scope = Arc::new(LeaseScope::default());
             scope.revoke("workspace output observation was not acquired");
             scope
         })
     }
+
     pub fn revoke_workspace(&self, key: &WorkspaceKey, reason: &str) {
         let victims: Vec<_> = {
             let mut scopes = self.0.lock_or_recover();
@@ -97,9 +115,10 @@ impl OutputScopes {
             wake();
         }
     }
+
     /// Revoke every inbox now; the caller owns notification ordering relative
     /// to original outcomes and subscription closure.
-    pub fn revoke_all_deferred(&self, reason: &str) -> Vec<super::Wake> {
+    pub fn revoke_all_deferred(&self, reason: &str) -> Vec<Wake> {
         let victims: Vec<_> = {
             let mut scopes = self.0.lock_or_recover();
             scopes.closed.get_or_insert_with(|| reason.to_owned());

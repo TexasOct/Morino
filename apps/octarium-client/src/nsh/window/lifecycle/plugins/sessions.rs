@@ -115,7 +115,7 @@ impl ViewState {
     pub(crate) fn request_history(
         &self,
         source: &ReadingSource,
-        demand: crate::HistoryDemand,
+        demand: octarium_ui_sessions::history::HistoryDemand,
         request: u64,
         trigger: HistoryTrigger,
     ) -> Result<(), octarium_api::ErrorCode> {

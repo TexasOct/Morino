@@ -97,7 +97,7 @@ fn ready_failures_cancel_independent_noncloneable_output_handles() {
         let service = client.acquire_workspace(&target.workspace).unwrap();
         let scope = client.workspace_output_scope(&target.workspace.to_api().unwrap());
         let result = OutputProbe::open(
-            &client.pty_lane,
+            &client.pty_lane(),
             &scope,
             WirePtyOutputAttach {
                 target: target.clone(),
@@ -169,7 +169,7 @@ fn clean_eof_after_end_preserves_queued_bytes_and_final_parser_credit() {
         // Drop, rather than shutdown/reset, so the receiver sees clean EOF.
     });
     let output = OutputProbe::open(
-        &client.pty_lane,
+        &client.pty_lane(),
         &scope,
         WirePtyOutputAttach {
             target,

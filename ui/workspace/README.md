@@ -42,6 +42,8 @@ updates and coordinates editor and layout cleanup.
 `provisioning` prepares the Reserve and Execute exchanges and correlates their
 receipts with the complete captured originals. Inspect is read-only and grants
 no authority to send again. The app supplies the selected control lane; the
-public provisioning operations still await a product entry point.
+public provisioning operations still await a product entry point. `transport`
+provides the workspace command queue, query queues, permission registration,
+and queue-recovery exchanges used by the client `Backend`.
 
 Run `cargo nextest run -p octarium-ui-workspace --lib --locked --offline`.

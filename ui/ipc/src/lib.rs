@@ -6,6 +6,7 @@ pub mod control_lane;
 mod framed_connection;
 mod handshake;
 pub mod inbound;
+pub mod lease;
 pub mod observe;
 pub mod outbound;
 pub mod request;

@@ -1984,8 +1984,8 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
     // Bypass draft admission: both Git checkout operations must be fenced by
     // the daemon, before allocating a managed directory or mutating Git.
     {
-        use crate::{GitCancellation, RemoteGitOperation, RemoteGitResult};
         use octarium_api::git::{GitMutation, GitWorktreeCheckout};
+        use octarium_ui_git::ipc::{GitCancellation, RemoteGitOperation, RemoteGitResult};
 
         let lane = control.registry_client_at(&service).unwrap();
         octarium_ui_workspace::registry::set_project_archived(

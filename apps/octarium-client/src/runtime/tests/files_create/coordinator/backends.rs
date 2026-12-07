@@ -26,7 +26,10 @@ fn peer_at(
         },
     )
 }
-fn prepared_at(peer: &ScriptedControl, backend: &BackendId) -> PreparedFileCreate {
+fn prepared_at(
+    peer: &ScriptedControl,
+    backend: &BackendId,
+) -> octarium_ui_files::create::PreparedFileCreate {
     let mut bootstrap = bootstrap();
     bootstrap.service.backend = WireBackendId {
         value: backend.as_str().into(),

@@ -22,8 +22,10 @@ use octarium_wire::{
     registry::{CLIENT_IMPORT_FORMAT, WireClientImport},
 };
 
-use crate::{CapturedFileDirectory, ipc::fixtures::ScriptedControl};
-use octarium_ui_files::create::{FileCreateOriginal, FileCreateOutcome, FileCreateTarget};
+use crate::ipc::fixtures::ScriptedControl;
+use octarium_ui_files::create::{
+    CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, FileCreateTarget,
+};
 
 fn completed(value: impl serde::Serialize) -> Outcome {
     Outcome::Completed {

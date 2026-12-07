@@ -141,7 +141,7 @@ fn test_client_with_cancel(
     writer: impl Transport + 'static,
     cancel: impl Transport + 'static,
 ) -> RemoteClient {
-    let output_scopes = Arc::new(OutputScopes::default());
+    let output_scopes = Arc::new(LeaseScopes::default());
     let lane = control_lane(Box::new(cancel), &output_scopes);
     test_client_with_lane(writer, lane, output_scopes)
 }
@@ -149,7 +149,7 @@ fn test_client_with_cancel(
 fn test_client_with_lane(
     writer: impl Transport + 'static,
     control_lane: Arc<ControlLane>,
-    output_scopes: Arc<OutputScopes>,
+    output_scopes: Arc<LeaseScopes>,
 ) -> RemoteClient {
     let session = octarium_transport::Session {
         server: ServerIdentity {
@@ -169,7 +169,8 @@ fn test_client_with_lane(
     RemoteClient {
         outbound,
         output_scopes,
-        pty_lane: PtyLane::new(requests.clone(), None),
+        output_connector: None,
+        shared_resource: std::sync::OnceLock::new(),
         session,
         requests,
         control_lane,

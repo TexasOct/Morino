@@ -12,7 +12,7 @@ use octarium_protocol::{
     PROTOCOL_VERSION, ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
 };
 use octarium_transport::{Session, Transport, UnixTransport, accept_with};
-use octarium_ui_sessions::transport::permissions::Permissions;
+use octarium_ui_workspace::transport::permissions::Permissions;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities},

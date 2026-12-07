@@ -29,7 +29,8 @@ use octarium_wire::{
     registry::{CLIENT_IMPORT_FORMAT, WireClientImport},
 };
 
-use crate::{PreparedFileCreate, RemoteWorkspace, ipc::fixtures::ScriptedControl};
+use crate::{RemoteWorkspace, ipc::fixtures::ScriptedControl};
+use octarium_ui_files::create::PreparedFileCreate;
 use octarium_ui_files::create::coordinator::*;
 
 fn acquired_directory(workspace: Arc<RemoteWorkspace>) -> AcquiredDirectory {

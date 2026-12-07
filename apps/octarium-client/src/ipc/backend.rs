@@ -35,9 +35,8 @@ use octarium_domain::{
     workspace::{ProjectId, WorkspaceId},
 };
 use octarium_sync::PoisonExt;
-use octarium_ui_ipc::request::RequestError;
-use octarium_ui_sessions::controller::details::DetailWorkspace;
-use octarium_ui_sessions::transport::{
+use octarium_ui_ipc::{lease::LeaseScope, request::RequestError};
+use octarium_ui_workspace::transport::{
     commands::{Commands, QueuedCommand},
     query_queue::Queries,
     recovery::Recoveries,
@@ -58,7 +57,6 @@ use super::{
     },
 };
 
-pub use octarium_ui_sessions::history::{HistoryDemand, HistoryLoad, HistoryStatus};
 #[cfg(test)]
 #[cfg(unix)]
 #[path = "backend/tests/permission_tests.rs"]
@@ -112,71 +110,21 @@ impl octarium_ui_workspace::WorkspaceLease for RemoteWorkspace {
     }
 }
 
-impl octarium_ui_terminal::binding::BindingOwner for RemoteWorkspace {
-    fn observation_service(&self) -> ServiceId {
-        self.backend().identity()
-    }
-
-    fn is_live(&self) -> bool {
-        self.invalidation().is_none()
-    }
-
-    fn pty_opener(&self) -> crate::PtyOpener {
-        RemoteWorkspace::pty_opener(self)
-    }
-}
-
-impl octarium_ui_files::runtime::FilesWorkspaceOwner for RemoteWorkspace {
-    fn key(&self) -> &WorkspaceKey {
-        RemoteWorkspace::key(self)
-    }
-
-    fn workspace_root(&self) -> &std::path::Path {
-        RemoteWorkspace::workspace_root(self)
-    }
-
-    fn daemon_service_id(&self) -> Result<ServiceId, String> {
-        RemoteWorkspace::daemon_service_id(self).map_err(|error| error.to_string())
-    }
-
-    fn requests(&self) -> &Arc<octarium_ui_ipc::request::Requests> {
-        RemoteWorkspace::requests(self)
-    }
-
-    fn supports_directory_patches(&self) -> bool {
-        RemoteWorkspace::supports_directory_patches(self)
-    }
-
-    fn register_file_creation(&self) -> octarium_ui_files::create::FileCreateTarget {
-        RemoteWorkspace::register_file_creation(self)
-    }
-
-    fn cached_session_keys(&self) -> Vec<octarium_api::SessionKey> {
-        RemoteWorkspace::cached_session_keys(self)
-    }
-}
-
-impl octarium_ui_sessions::runtime::SessionsWorkspaceOwner for RemoteWorkspace {
-    fn key(&self) -> &WorkspaceKey {
-        RemoteWorkspace::key(self)
-    }
-
-    fn backend(&self) -> BackendHandle {
-        RemoteWorkspace::backend(self)
-    }
-
-    fn detail_workspace(&self) -> DetailWorkspace<'_> {
-        RemoteWorkspace::session_detail_workspace(self)
-    }
-
-    fn is_invalidated(&self) -> bool {
-        RemoteWorkspace::invalidation(self).is_some()
-    }
-}
-
 impl RemoteWorkspace {
-    pub(crate) fn client(&self) -> &RemoteClient {
+    pub(crate) fn client(&self) -> &Arc<RemoteClient> {
         &self.client
+    }
+
+    pub(crate) fn service_id(&self) -> &ServiceId {
+        &self.backend.service
+    }
+
+    pub(crate) fn retired(&self) -> bool {
+        self.retired
+    }
+
+    pub(crate) fn output_scope(&self) -> &Arc<LeaseScope> {
+        &self.backend.output_scope
     }
 
     /// Daemon identity captured by this lane, distinct from the workspace epoch.
@@ -187,94 +135,9 @@ impl RemoteWorkspace {
             .map_err(|error| RemoteError::Closed(error.to_string()))
     }
 
-    /// Subscribe on the original workspace lane without opening the session.
-    pub fn observe_session_detail(
-        &self,
-        key: octarium_api::SessionKey,
-        timeline_limit: std::num::NonZeroU64,
-    ) -> Result<super::remote::session_detail::SessionDetail, RemoteError> {
-        if key.workspace != self.key {
-            return Err(RemoteError::Operation(BackendError::new(
-                ErrorCode::Denied,
-                "session does not belong to this workspace",
-            )));
-        }
-        self.client
-            .observe_session_detail(&self.backend.identity(), key, timeline_limit)
-    }
-
-    /// Revalidate a display-only proof on the original leased connection.
-    /// This does not open a reading, acquire a lease or fetch history.
-    pub fn verify_viewport_source(
-        &self,
-        key: &octarium_api::SessionKey,
-        source: &octarium_api::snapshots::ViewportSource,
-    ) -> Result<bool, RemoteError> {
-        let Some(receipt) = self
-            .session_detail_workspace()
-            .start_viewport_verification(key, source)?
-        else {
-            return Ok(false);
-        };
-        receipt
-            .wait(&self.client.requests)
-            .map_err(RemoteError::from)
-    }
-
-    pub(crate) fn session_detail_workspace(&self) -> DetailWorkspace<'_> {
-        DetailWorkspace {
-            requests: &self.client.requests,
-            key: &self.key,
-            service: &self.backend.service,
-            retired: self.retired,
-        }
-    }
-
     /// Filesystem work is evaluated by the daemon on this acquired lane.
     pub(crate) fn requests(&self) -> &Arc<octarium_ui_ipc::request::Requests> {
         &self.client.requests
-    }
-
-    pub(crate) fn supports_directory_patches(&self) -> bool {
-        octarium_ui_files::browser::supports_directory_patches(&self.bootstrap())
-    }
-
-    pub(crate) fn register_file_creation(&self) -> octarium_ui_files::create::FileCreateTarget {
-        octarium_ui_files::create::FileCreateTarget::new(
-            self.requests().clone(),
-            self.key.clone(),
-            &self.bootstrap(),
-        )
-    }
-
-    #[cfg(all(test, unix))]
-    pub(crate) async fn subscribe_files(&self) -> Result<RemoteSubscription, RemoteError> {
-        self.client.subscribe_files_async(&self.key).await
-    }
-
-    #[cfg(all(test, unix))]
-    pub(crate) fn observe_git_overview(
-        &self,
-    ) -> Result<octarium_ui_git::ipc::overview::Overview, octarium_ui_ipc::request::RequestError>
-    {
-        self.client
-            .observe_git_overview(&self.backend.identity(), self.key.clone())
-    }
-
-    /// Git work uses this acquired lane, never an unleased control connection.
-    pub fn git(&self) -> crate::RemoteGit {
-        crate::RemoteGit::new(self.client.requests.clone(), self.key.clone(), |error| {
-            remote_failed(error.into())
-        })
-    }
-
-    pub fn pty_opener(&self) -> crate::PtyOpener {
-        crate::PtyOpener::new(
-            self.client.pty_lane.clone(),
-            self.key.clone(),
-            self.backend.identity(),
-            self.backend.output_scope.clone(),
-        )
     }
 
     pub(crate) fn revoke_pty_observation(&self) {
@@ -288,12 +151,6 @@ impl RemoteWorkspace {
             lease.mark_archived();
         }
         self.revoke_pty_observation();
-    }
-
-    /// Spawn a login shell in the daemon's authoritative workspace root.
-    /// Call from a background executor; the daemon retains the process on drop.
-    pub fn open_pty(&self, size: crate::PtySize) -> Result<crate::RemotePty, BackendError> {
-        self.pty_opener().open(size)
     }
 
     /// Resolve a root and acquire its workspace through captured connection authority.
@@ -733,11 +590,11 @@ pub struct RemoteBackend {
     observation_invalidation: Arc<Mutex<Option<Invalidation>>>,
     permissions: PermissionConsumer,
     wire_workspace: WireWorkspaceKey,
-    permission_control: octarium_ui_sessions::transport::permissions::Permissions,
+    permission_control: octarium_ui_workspace::transport::permissions::Permissions,
     recovery_control: Recoveries,
     next_typed_request: AtomicU64,
     client: Arc<RemoteClient>,
-    output_scope: Arc<octarium_ui_terminal::daemon::OutputScope>,
+    output_scope: Arc<LeaseScope>,
     // Serialize dequeue/commit with full refresh so replaced-stream frames
     // cannot overwrite the fresh snapshot. Wakes run after both locks release.
     subscription: Arc<tokio::sync::Mutex<Option<RemoteSubscription>>>,
@@ -780,7 +637,7 @@ impl RemoteBackend {
         let workspace = WireWorkspaceKey::from(&key);
         let stop = Arc::new(AtomicBool::new(false));
         let permissions = PermissionConsumer::default();
-        let permission_control = octarium_ui_sessions::transport::permissions::Permissions::start(
+        let permission_control = octarium_ui_workspace::transport::permissions::Permissions::start(
             client.requests.clone(),
             workspace.clone(),
             permissions.clone(),
@@ -1252,7 +1109,7 @@ async fn event_loop_async(
     subscription: Arc<tokio::sync::Mutex<Option<RemoteSubscription>>>,
     stop: Arc<AtomicBool>,
     observation_invalidation: Arc<Mutex<Option<Invalidation>>>,
-    output_scope: Arc<octarium_ui_terminal::daemon::OutputScope>,
+    output_scope: Arc<LeaseScope>,
 ) {
     let notify = Arc::new(tokio::sync::Notify::new());
     let waker = std::task::Waker::from(Arc::new(EventBridgeWake(notify.clone())));

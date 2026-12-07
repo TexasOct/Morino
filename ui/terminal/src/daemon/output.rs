@@ -24,8 +24,7 @@ use super::{PtyLane, PtyOutput};
 
 mod input;
 pub(super) use input::InputWriter;
-mod scopes;
-pub use scopes::{OutputScope, OutputScopes};
+pub use octarium_ui_ipc::lease::{LeaseScope as OutputScope, LeaseScopes as OutputScopes};
 #[cfg(feature = "test-support")]
 pub mod fixture;
 
@@ -76,6 +75,12 @@ impl Shared {
         self.credit.notify_one();
         let _ = self.cancel.lock_or_recover().shutdown();
         wake
+    }
+}
+
+impl octarium_ui_ipc::lease::Revocable for Shared {
+    fn revoke_deferred(&self, error: String) -> Option<octarium_ui_ipc::lease::Wake> {
+        Shared::revoke_deferred(self, error)
     }
 }
 /// Pack a validated, contiguous byte stream within the receive window. Only

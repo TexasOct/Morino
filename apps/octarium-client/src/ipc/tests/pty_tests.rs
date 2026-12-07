@@ -10,7 +10,9 @@ use octarium_ui_terminal::{
 };
 use octarium_wire::pty::{WirePtyOutputAttach, WirePtyStatus};
 
-use crate::{PtyOpener, PtySize, RemoteClient, RemotePty};
+use octarium_ui_terminal::daemon::{PtyOpener, PtySize, RemotePty};
+
+use crate::RemoteClient;
 
 #[path = "pty_tests/closed.rs"]
 mod closed;
@@ -619,7 +621,7 @@ fn unix_idle_observers_of_one_terminal_do_not_add_daemon_threads() {
     let mut lanes = Vec::new();
     for _ in 0..16 {
         let attached = test_support::attach(
-            &fixture.workspace.client().pty_lane,
+            &fixture.workspace.client().pty_lane(),
             &connector,
             WirePtyOutputAttach {
                 target: test_support::target(&remote),
@@ -721,7 +723,7 @@ fn unix_release_clears_queued_output_and_old_handles_stay_revoked_after_reacquir
     );
     let key = workspace.to_api().unwrap();
     let new_opener = PtyOpener::new(
-        client.pty_lane.clone(),
+        client.pty_lane(),
         key.clone(),
         service,
         client.workspace_output_scope(&key),

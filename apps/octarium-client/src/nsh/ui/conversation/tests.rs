@@ -271,8 +271,8 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
     let layout = Layout::new(&state, &Pane::new(&state));
     let baseline = |initial_loading| HistoryView {
         initial_loading,
-        status: crate::HistoryStatus {
-            load: crate::HistoryLoad::NotLoaded,
+        status: octarium_ui_sessions::history::HistoryStatus {
+            load: octarium_ui_sessions::history::HistoryLoad::NotLoaded,
             stale: false,
             pages: 0,
             has_older: false,

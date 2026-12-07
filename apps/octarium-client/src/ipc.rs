@@ -18,7 +18,7 @@ pub(crate) mod fixtures;
 mod pty_tests;
 pub(crate) mod remote;
 
-pub use backend::{HistoryDemand, HistoryLoad, HistoryStatus, RemoteBackend, RemoteWorkspace};
+pub use backend::{RemoteBackend, RemoteWorkspace};
 pub use connect::{BusinessConnection, BusinessConnector};
 pub use control::{
     ClientControl, PermissionLease, PreparedRegistryCommand, PreparedWorkspaceExecution,
@@ -32,14 +32,8 @@ pub use dial::{
     LocalDaemon,
     connector::{default_socket_path, hello_for_socket},
 };
-pub use octarium_ui_files::create::{
-    CapturedFileDirectory, FileCreateOriginal, FileCreateOutcome, PreparedFileCreate,
-};
-pub use octarium_ui_git::ipc::{GitCancellation, RemoteGit, RemoteGitOperation, RemoteGitResult};
 pub use octarium_ui_ipc::{Connection, ConnectionError, hello};
-pub use octarium_ui_terminal::daemon::{PtyOpener, PtyOutput, PtySize, PtyStatus, RemotePty};
 pub use remote::{
     CALL_TIMEOUT, Invalidation, InvalidationReason, LinkHealth, LinkHealthSnapshot,
     MAX_SUBSCRIPTION_EVENTS, RemoteClient, RemoteError, RemoteSubscription, SubscriptionFrame,
-    session_detail::SessionDetail,
 };

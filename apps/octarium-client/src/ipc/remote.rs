@@ -23,17 +23,16 @@ use octarium_wire::{
 #[cfg(test)]
 use std::time::Instant;
 
-pub(crate) mod session_detail;
 mod subscription;
 pub use octarium_ui_ipc::inbound::{
     Invalidation, InvalidationReason, MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame,
 };
+use octarium_ui_ipc::lease::{LeaseScope, LeaseScopes};
 pub use octarium_ui_ipc::outbound::{LinkHealth, LinkHealthSnapshot};
 use octarium_ui_ipc::outbound::{Outbound, WriteError};
 pub use octarium_ui_ipc::request::CALL_TIMEOUT;
 use octarium_ui_ipc::request::{Receipt, RequestError, Requests};
 use octarium_ui_ipc::subscription::LocalSubscription;
-use octarium_ui_terminal::daemon::{OutputScope, OutputScopes, PtyLane};
 use octarium_ui_workspace::workspace::{SubscribeError, subscribe_workspace};
 pub use subscription::RemoteSubscription;
 
@@ -159,8 +158,9 @@ impl RemoteReceipt {
 /// One live connection to a daemon, shared by every remote backend it serves.
 pub struct RemoteClient {
     outbound: Arc<Outbound>,
-    output_scopes: Arc<OutputScopes>,
-    pub(super) pty_lane: PtyLane,
+    output_scopes: Arc<LeaseScopes>,
+    output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
+    shared_resource: std::sync::OnceLock<Box<dyn std::any::Any + Send + Sync>>,
     session: octarium_transport::Session,
     pub(super) requests: Arc<Requests>,
     control_lane: Arc<ControlLane>,
@@ -203,7 +203,7 @@ impl RemoteClient {
         output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
         expected: Option<&octarium_api::ServiceId>,
     ) -> Result<(Arc<Self>, WireBootstrap), RemoteError> {
-        let output_scopes = Arc::new(OutputScopes::default());
+        let output_scopes = Arc::new(LeaseScopes::default());
         let scopes = output_scopes.clone();
         let (lane, bootstrap) = ConnectedLane::connect(
             lane,
@@ -222,7 +222,8 @@ impl RemoteClient {
         let client = Arc::new(Self {
             outbound: lane.outbound,
             output_scopes,
-            pty_lane: PtyLane::new(lane.requests.clone(), output_connector),
+            output_connector,
+            shared_resource: std::sync::OnceLock::new(),
             session: lane.session,
             requests: lane.requests,
             control_lane: lane.control_lane,
@@ -429,22 +430,36 @@ impl RemoteClient {
         )
     }
 
+    pub(crate) fn requests(&self) -> &Arc<Requests> {
+        &self.requests
+    }
+
     #[cfg(all(test, unix))]
-    pub(crate) async fn subscribe_files_async(
-        self: &Arc<Self>,
-        workspace: &octarium_api::WorkspaceKey,
-    ) -> Result<RemoteSubscription, RemoteError> {
+    pub(crate) fn control_lane(&self) -> &Arc<ControlLane> {
+        &self.control_lane
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn subscribe_local(self: &Arc<Self>) -> (u64, RemoteSubscription) {
         let id = self.control_lane.reserve_subscription_id();
         let stream = RemoteSubscription {
             client: self.clone(),
             local: LocalSubscription::register(&self.control_lane, id, None),
         };
-        octarium_ui_files::browser::open_directory_stream(&self.requests, id, workspace).await?;
-        Ok(stream)
+        (id, stream)
     }
 
-    pub(crate) fn requests(&self) -> &Arc<Requests> {
-        &self.requests
+    pub(crate) fn shared_resource<T: Clone + Send + Sync + 'static>(
+        &self,
+        init: impl FnOnce(&Arc<Requests>, Option<Arc<dyn octarium_transport::OutputConnector>>) -> T,
+    ) -> T {
+        let boxed = self
+            .shared_resource
+            .get_or_init(|| Box::new(init(&self.requests, self.output_connector.clone())));
+        boxed
+            .downcast_ref::<T>()
+            .expect("shared_resource initialized with consistent type")
+            .clone()
     }
 
     async fn subscribe_mode_async(
@@ -507,20 +522,6 @@ impl RemoteClient {
         )
     }
 
-    #[cfg(all(test, unix))]
-    pub(crate) fn observe_git_overview(
-        &self,
-        service: &octarium_api::ServiceId,
-        workspace: octarium_api::WorkspaceKey,
-    ) -> Result<octarium_ui_git::ipc::overview::Overview, RequestError> {
-        octarium_ui_git::ipc::overview::Overview::open(
-            self.requests.clone(),
-            &self.control_lane,
-            service,
-            workspace,
-        )
-    }
-
     /// Diagnostic liveness of this physical lane.
     pub fn link_health(&self) -> LinkHealthSnapshot {
         self.outbound.link_health()
@@ -533,10 +534,10 @@ impl RemoteClient {
         self.requests.disconnect(reason);
     }
 
-    pub(super) fn workspace_output_scope(
+    pub(crate) fn workspace_output_scope(
         &self,
         key: &octarium_api::WorkspaceKey,
-    ) -> Arc<OutputScope> {
+    ) -> Arc<LeaseScope> {
         self.output_scopes.scope(key)
     }
 
@@ -584,7 +585,7 @@ impl RemoteClient {
 }
 
 #[cfg(test)]
-fn control_lane(cancel: Box<dyn Transport>, output_scopes: &Arc<OutputScopes>) -> Arc<ControlLane> {
+fn control_lane(cancel: Box<dyn Transport>, output_scopes: &Arc<LeaseScopes>) -> Arc<ControlLane> {
     let output_scopes = output_scopes.clone();
     Arc::new(ControlLane::new(cancel, move |reason| {
         output_scopes.revoke_all_deferred(reason)

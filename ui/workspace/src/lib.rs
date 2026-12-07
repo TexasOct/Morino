@@ -17,6 +17,7 @@ pub mod runtime;
 pub mod selection;
 pub mod shared_observation;
 pub mod snapshot;
+pub mod transport;
 pub mod window;
 pub mod workspace;
 

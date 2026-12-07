@@ -28,7 +28,7 @@ fn an_already_delivered_reply_is_not_lost_to_a_following_close() {
             unreachable!()
         }
     }
-    let output_scopes = Arc::new(OutputScopes::default());
+    let output_scopes = Arc::new(LeaseScopes::default());
     let lane = control_lane(Box::new(CapturedFrames(Arc::default())), &output_scopes);
     let client = test_client_with_lane(
         CompleteThenClose { lane: lane.clone() },

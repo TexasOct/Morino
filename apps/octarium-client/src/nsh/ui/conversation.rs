@@ -14,6 +14,7 @@ use octarium_i18n::message::MessageId;
 use octarium_ui_message::navigation::PublishedProjection;
 use octarium_ui_sessions::{
     composer::view::{ComposerCardRef, panel},
+    history::{HistoryDemand as SessionHistoryDemand, HistoryLoad as SessionHistoryLoad},
     history_feedback::history_feedback,
     transcript::{
         HistoryDirection, HistoryLoad, HistoryPaging, HistoryReadStatus, MessageNavigation,
@@ -247,12 +248,12 @@ pub(crate) fn conversation_reading(
         status: computed(move || {
             history_status.get().map(|status| HistoryReadStatus {
                 load: match status.load {
-                    crate::HistoryLoad::NotLoaded | crate::HistoryLoad::Ready => HistoryLoad::Idle,
-                    crate::HistoryLoad::LoadingTail | crate::HistoryLoad::LoadingOlder => {
+                    SessionHistoryLoad::NotLoaded | SessionHistoryLoad::Ready => HistoryLoad::Idle,
+                    SessionHistoryLoad::LoadingTail | SessionHistoryLoad::LoadingOlder => {
                         HistoryLoad::Loading
                     }
-                    crate::HistoryLoad::LoadingNewer => HistoryLoad::LoadingNewer,
-                    crate::HistoryLoad::Failed(code) => HistoryLoad::Failed(code),
+                    SessionHistoryLoad::LoadingNewer => HistoryLoad::LoadingNewer,
+                    SessionHistoryLoad::Failed(code) => HistoryLoad::Failed(code),
                 },
                 stale: status.stale,
                 cache_revision: status.cache_revision,
@@ -278,12 +279,12 @@ pub(crate) fn conversation_reading(
             // A newer demand reads history the pager already parked, so it never
             // falls back to reopening the tail.
             let demand = match direction {
-                HistoryDirection::Newer => crate::HistoryDemand::Newer,
+                HistoryDirection::Newer => SessionHistoryDemand::Newer,
                 HistoryDirection::Earlier => match status {
                     Some(status) if !status.stale && status.pages > 0 => {
-                        crate::HistoryDemand::Older
+                        SessionHistoryDemand::Older
                     }
-                    _ => crate::HistoryDemand::Tail,
+                    _ => SessionHistoryDemand::Tail,
                 },
             };
             history_request.request_history(&source, demand, generation, trigger)

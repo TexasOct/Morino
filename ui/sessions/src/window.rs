@@ -106,6 +106,35 @@ impl SessionsWindowState {
     pub fn set_port(&self, port: Option<Rc<dyn SessionPort>>) {
         *self.port.borrow_mut() = port;
     }
+
+    /// Whether an active session composer IME composition blocks window navigation.
+    pub fn blocks_navigation(&self) -> bool {
+        self.hosts
+            .with(|hosts| hosts.iter().any(|host| host.composer.composing().get()))
+    }
+
+    /// Retain the latest label map across row-less publications before the checkpoint writes to disk.
+    pub fn remember_tab_labels(&self, workspace: &WorkspaceKey, labels: &SessionTabLabels) {
+        let unchanged = self.saved_session_tab_labels.with_untracked(|saved| {
+            saved
+                .as_ref()
+                .is_some_and(|(scope, previous)| scope == workspace && previous.as_ref() == labels)
+        });
+        if !unchanged {
+            self.saved_session_tab_labels
+                .set(Some((workspace.clone(), Rc::new(labels.clone()))));
+        }
+    }
+
+    /// The retained saved labels for `workspace`, when the window still holds them.
+    pub fn saved_tab_labels(&self, workspace: &WorkspaceKey) -> Option<Rc<SessionTabLabels>> {
+        self.saved_session_tab_labels.with_untracked(|saved| {
+            saved
+                .as_ref()
+                .filter(|(scope, _)| scope == workspace)
+                .map(|(_, labels)| labels.clone())
+        })
+    }
 }
 
 /// Revision/generation are receipt fences, not native-host identity.

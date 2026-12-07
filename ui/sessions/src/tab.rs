@@ -7,7 +7,7 @@
 mod activity;
 mod drag;
 
-pub use activity::SessionTabSnapshot;
+pub use activity::{SessionActivityTracker, SessionTabSnapshot};
 pub mod saved;
 
 pub use drag::source_selection_after_drag;

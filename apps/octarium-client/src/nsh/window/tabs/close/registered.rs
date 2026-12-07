@@ -127,14 +127,10 @@ pub(crate) fn session_requirement(state: &ViewState, item: &PaneItem) -> CloseKi
     let Some(key) = item.as_session() else {
         return CloseKind::Direct;
     };
-    let saved = state
-        .sessions_window()
-        .saved_session_tab_labels
-        .get_untracked();
+    let saved = state.sessions_window().saved_tab_labels(&key.workspace);
     let cached = saved
         .as_ref()
-        .filter(|(workspace, _)| workspace == &key.workspace)
-        .and_then(|(_, labels)| labels.get(&key.session.0))
+        .and_then(|labels| labels.get(&key.session.0))
         .cloned();
     state.model.with_untracked(|model| {
         let title = model.session_tab_label(key, cached.as_ref()).0;

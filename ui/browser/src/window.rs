@@ -4,7 +4,7 @@ use std::{future::Future, pin::Pin};
 
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey, workspace::BrowserLinksAction};
-use octarium_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink};
+use octarium_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink, WorkspacePanelPayload};
 use octarium_ui_window::dock::tiling::LeafId;
 use octarium_ui_window::{pane::PaneItem, placement::BrowserUrls};
 
@@ -39,6 +39,26 @@ impl BrowserWindowState {
             urls.remove(&(workspace.clone(), id.clone()));
         });
     }
+
+    pub fn save_tab(
+        &self,
+        workspace: &WorkspaceKey,
+        item: &PaneItem,
+    ) -> Option<WorkspacePanelPayload> {
+        let id = item.as_browser()?;
+        let url = self.url(workspace, id);
+        Some(WorkspacePanelPayload::Browser {
+            id: id.clone(),
+            url,
+        })
+    }
+}
+
+pub fn restore_browser_tab(payload: WorkspacePanelPayload) -> Option<PaneItem> {
+    let WorkspacePanelPayload::Browser { id, .. } = payload else {
+        return None;
+    };
+    Some(PaneItem::browser(id))
 }
 
 /// Bound workspace/service/leaf scope for workspace shared links queries.

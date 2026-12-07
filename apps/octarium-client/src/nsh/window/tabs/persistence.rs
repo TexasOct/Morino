@@ -1,7 +1,7 @@
 //! Saved tab payloads dispatched through the registered tab kinds.
 use std::rc::Rc;
 
-use octarium_api::{SessionKey, WorkspaceKey};
+use octarium_api::WorkspaceKey;
 use octarium_domain::SessionId;
 use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
 
@@ -98,22 +98,9 @@ pub(super) const FILE: Codec = Codec {
 pub(super) const BROWSER: Codec = Codec {
     kind: "browser",
     accepts: |payload| matches!(payload, WorkspacePanelPayload::Browser { .. }),
-    encode: |state, _, workspace, item, _, _| {
-        let id = item.as_browser()?;
-        let url = state
-            .browser_window()
-            .urls
-            .with_untracked(|urls| urls.get(&(workspace.clone(), id.clone())).cloned());
-        Some(WorkspacePanelPayload::Browser {
-            id: id.clone(),
-            url,
-        })
-    },
+    encode: |state, _, workspace, item, _, _| state.browser_window().save_tab(workspace, item),
     decode: |_, _, payload, _| {
-        let WorkspacePanelPayload::Browser { id, .. } = payload else {
-            return Err(unsupported());
-        };
-        Ok(PaneItem::browser(id))
+        octarium_ui_browser::window::restore_browser_tab(payload).ok_or_else(unsupported)
     },
 };
 
@@ -173,15 +160,7 @@ pub(crate) fn remember_labels(
     workspace: &WorkspaceKey,
     labels: &SessionTabLabels,
 ) {
-    let saved_labels = state.sessions_window().saved_session_tab_labels;
-    let unchanged = saved_labels.with_untracked(|saved| {
-        saved
-            .as_ref()
-            .is_some_and(|(scope, previous)| scope == workspace && previous.as_ref() == labels)
-    });
-    if !unchanged {
-        saved_labels.set(Some((workspace.clone(), Rc::new(labels.clone()))));
-    }
+    state.sessions_window().remember_tab_labels(workspace, labels);
 }
 
 /// The saved labels for `workspace`, when the window still holds them.
@@ -189,15 +168,7 @@ pub(crate) fn saved_labels(
     state: &ViewState,
     workspace: &WorkspaceKey,
 ) -> Option<Rc<SessionTabLabels>> {
-    state
-        .sessions_window()
-        .saved_session_tab_labels
-        .with_untracked(|saved| {
-            saved
-                .as_ref()
-                .filter(|(scope, _)| scope == workspace)
-                .map(|(_, labels)| labels.clone())
-        })
+    state.sessions_window().saved_tab_labels(workspace)
 }
 
 /// Session tabs the reader explicitly closed, sorted and deduplicated.
@@ -205,30 +176,14 @@ pub(crate) fn closed_session_tab_ids(
     state: &ViewState,
     workspace: &WorkspaceKey,
 ) -> Vec<SessionId> {
-    let mut ids: Vec<_> = state.closed_tabs.with_untracked(|closed| {
-        closed
-            .iter()
-            .filter(|(key, _)| key == workspace)
-            .filter_map(|(_, item)| item.as_session().map(|session| session.session.clone()))
-            .collect()
-    });
-    ids.sort_by(|a, b| a.0.cmp(&b.0));
-    ids.dedup();
-    ids
+    state
+        .closed_tabs
+        .with_untracked(|closed| octarium_ui_sessions::tab::saved::closed_session_tab_ids(closed, workspace))
 }
 
 /// Restore the explicit-close memory of a saved layout.
 pub(crate) fn restore_closed_tabs(state: &ViewState, workspace: &WorkspaceKey, ids: &[SessionId]) {
     state.closed_tabs.update(|closed| {
-        closed.retain(|(key, _)| key != workspace);
-        closed.extend(ids.iter().map(|session| {
-            (
-                workspace.clone(),
-                PaneItem::session(SessionKey {
-                    workspace: workspace.clone(),
-                    session: session.clone(),
-                }),
-            )
-        }));
+        octarium_ui_sessions::tab::saved::restore_closed_session_tabs(closed, workspace, ids);
     });
 }

@@ -1,10 +1,11 @@
 //! Session restoration and reading hints from the retained Dock.
 use octarium_api::{ErrorCode, ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey};
 use octarium_domain::{
-    RuntimeState,
+    RuntimeState, SessionId,
     workspace::{WorkspacePanelPayload, WorkspaceTabKey},
 };
 use octarium_ui_store::{LayoutRecord, PaneTree, TabContent};
+use octarium_ui_window::pane::PaneItem;
 
 use crate::{controller::mailbox::SessionMailbox, row::SessionRow};
 
@@ -167,4 +168,37 @@ pub fn first_in_empty_dock<'a>(
     }
     sessions
         .find(|key| &key.workspace == workspace && !layout.closed_sessions.contains(&key.session))
+}
+
+/// Session tabs the reader explicitly closed in `workspace`, sorted and deduplicated.
+pub fn closed_session_tab_ids(
+    closed: &[(WorkspaceKey, PaneItem)],
+    workspace: &WorkspaceKey,
+) -> Vec<SessionId> {
+    let mut ids: Vec<_> = closed
+        .iter()
+        .filter(|(key, _)| key == workspace)
+        .filter_map(|(_, item)| item.as_session().map(|session| session.session.clone()))
+        .collect();
+    ids.sort_by(|a, b| a.0.cmp(&b.0));
+    ids.dedup();
+    ids
+}
+
+/// Replace the explicit-close memory for `workspace` from a saved layout.
+pub fn restore_closed_session_tabs(
+    closed: &mut Vec<(WorkspaceKey, PaneItem)>,
+    workspace: &WorkspaceKey,
+    ids: &[SessionId],
+) {
+    closed.retain(|(key, _)| key != workspace);
+    closed.extend(ids.iter().map(|session| {
+        (
+            workspace.clone(),
+            PaneItem::session(SessionKey {
+                workspace: workspace.clone(),
+                session: session.clone(),
+            }),
+        )
+    }));
 }

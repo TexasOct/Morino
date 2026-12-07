@@ -38,8 +38,6 @@ impl TabKind for Browser {
         let (Some(state), Some(id)) = (client(host), item.as_browser()) else {
             return;
         };
-        state.browser_window().urls.update(|urls| {
-            urls.remove(&(workspace.clone(), id.clone()));
-        });
+        state.browser_window().remove_url(workspace, id);
     }
 }

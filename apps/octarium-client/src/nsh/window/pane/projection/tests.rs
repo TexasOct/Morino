@@ -1155,3 +1155,131 @@ fn all_leaf_and_native_composition_pins_block_split_close_focus_and_destinations
         }
     });
 }
+
+#[test]
+fn dock_local_kinds_select_through_generic_navigation() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let selected = workspace("select");
+        state.model.update(|m| m.selected = Some(selected.clone()));
+        let request = state.model.with_untracked(|m| m.request);
+        let git = PaneItem::git(git_tile(&selected, request, None));
+        let browser = PaneItem::browser(octarium_domain::workspace::BrowserTabId::new());
+        state.placements.update(|p| {
+            let tabs = p
+                .destinations
+                .entry((selected.clone(), LeafId(0)))
+                .or_default();
+            tabs.items = vec![git.clone(), browser.clone()];
+            tabs.selected = Some(git.clone());
+        });
+        let pane = Pane::new(&state);
+        let destination = || {
+            state.placements.with_untracked(|p| {
+                p.destinations
+                    .get(&(selected.clone(), LeafId(0)))
+                    .and_then(|tabs| tabs.selected.clone())
+            })
+        };
+        // These kinds supply no selection hook: the window still plans and
+        // publishes its own navigation for them.
+        pane.select(browser.clone());
+        assert_eq!(destination(), Some(browser));
+        assert!(!state.primary_surface.get_untracked());
+        pane.select(git.clone());
+        assert_eq!(destination(), Some(git));
+    });
+}
+
+#[test]
+fn primary_surface_keeps_its_logical_session_tab_without_a_primary_session() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let selected = workspace("primary");
+        state.model.update(|m| m.selected = Some(selected.clone()));
+        let item = PaneItem::session(SessionKey {
+            workspace: selected.clone(),
+            session: SessionId::new("kept"),
+        });
+        state.primary_surface.set(true);
+        state.selected.set(None);
+        state.placements.update(|p| {
+            let tabs = p
+                .destinations
+                .entry((selected.clone(), LeafId(0)))
+                .or_default();
+            tabs.items = vec![item.clone()];
+            tabs.selected = Some(item.clone());
+        });
+        // The session kind owns the primary surface, so no primary tab is not
+        // the same as no selection: the logical tab stays selected.
+        assert_eq!(Pane::new(&state).selected().get(), Some(item));
+    });
+}
+
+#[test]
+fn kind_owned_drag_identity_never_falls_back_to_placement_identity() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let shown = workspace("shown");
+        let placed = workspace("placed");
+        state.model.update(|m| {
+            m.selected = Some(shown);
+            m.sessions = vec![row(&placed, "a")];
+        });
+        let item = PaneItem::session(SessionKey {
+            workspace: placed,
+            session: SessionId::new("a"),
+        });
+        assert!(
+            state
+                .model
+                .with_untracked(|model| crate::nsh::window::tabs::pane::identity(
+                    &state, model, &item,
+                ))
+                .is_some(),
+            "the window's placement identity resolves this tab"
+        );
+        // A kind that supplies drag identity owns the answer: it cannot be
+        // captured here, and the window must not move another resource instead.
+        assert!(
+            crate::nsh::window::kinds::drag_capture(&state, &item).is_none(),
+            "the kind refuses the capture instead of falling back"
+        );
+    });
+}
+
+#[test]
+fn a_closed_browser_tab_drops_its_saved_url() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let selected = workspace("browser");
+        state.model.update(|m| m.selected = Some(selected.clone()));
+        let id = octarium_domain::workspace::BrowserTabId::new();
+        let item = PaneItem::browser(id.clone());
+        let url = octarium_domain::workspace::BrowserUrl::parse("https://example.com").unwrap();
+        state.browser_window().urls.update(|urls| {
+            urls.insert((selected.clone(), id.clone()), url);
+        });
+        state.placements.update(|p| {
+            let tabs = p
+                .destinations
+                .entry((selected.clone(), LeafId(0)))
+                .or_default();
+            tabs.items = vec![item.clone()];
+            tabs.selected = Some(item.clone());
+        });
+        Pane::new(&state).close(&item);
+        assert!(
+            state
+                .browser_window()
+                .urls
+                .with_untracked(|urls| !urls.contains_key(&(selected.clone(), id.clone())))
+        );
+        assert!(state.placements.with_untracked(|p| {
+            p.destinations
+                .get(&(selected.clone(), LeafId(0)))
+                .is_none_or(|tabs| !tabs.items.contains(&item))
+        }));
+    });
+}

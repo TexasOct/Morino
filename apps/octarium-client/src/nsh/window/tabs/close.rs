@@ -1,5 +1,5 @@
 //! Close behavior registered for built-in Dock kinds.
-pub(super) mod registered;
+pub(crate) mod registered;
 
 use nsh_core::prelude::batch;
 

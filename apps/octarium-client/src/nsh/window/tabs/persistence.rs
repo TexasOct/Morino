@@ -26,10 +26,19 @@ type Decode = fn(
     &mut UnopenedFiles,
 ) -> Result<PaneItem, String>;
 
+/// One built-in kind's saved tab: which payload it owns and how to map it.
 pub(super) struct Codec {
+    kind: &'static str,
     accepts: fn(&WorkspacePanelPayload) -> bool,
     encode: Encode,
     decode: Decode,
+}
+
+/// Every built-in kind's codec, in registration order.
+const CODECS: &[Codec] = &[SESSION, TERMINAL, FILE, BROWSER, GIT];
+
+fn codec_for(kind: &str) -> Option<&'static Codec> {
+    CODECS.iter().find(|codec| codec.kind == kind)
 }
 
 pub(crate) fn encode(
@@ -40,7 +49,7 @@ pub(crate) fn encode(
     saved: Option<&SessionTabLabels>,
     labels: &mut SessionTabLabels,
 ) -> Option<WorkspacePanelPayload> {
-    (super::behavior(item.kind())?.codec.encode)(state, model, workspace, item, saved, labels)
+    (codec_for(item.kind())?.encode)(state, model, workspace, item, saved, labels)
 }
 
 pub(crate) fn decode(
@@ -49,9 +58,8 @@ pub(crate) fn decode(
     payload: WorkspacePanelPayload,
     unopened: &mut UnopenedFiles,
 ) -> Result<PaneItem, String> {
-    let codec = super::BUILT_INS
+    let codec = CODECS
         .iter()
-        .map(|behavior| &behavior.codec)
         .find(|codec| (codec.accepts)(&payload))
         .ok_or_else(unsupported)?;
     (codec.decode)(state, workspace, payload, unopened)
@@ -62,6 +70,7 @@ fn unsupported() -> String {
 }
 
 pub(super) const SESSION: Codec = Codec {
+    kind: "session",
     accepts: |payload| matches!(payload, WorkspacePanelPayload::Session(_)),
     encode: |_, model, workspace, item, saved, labels| {
         let key = item.as_session()?;
@@ -78,6 +87,7 @@ pub(super) const SESSION: Codec = Codec {
 };
 
 pub(super) const FILE: Codec = Codec {
+    kind: "file",
     accepts: |payload| matches!(payload, WorkspacePanelPayload::File(_)),
     encode: |_, _, _, item, _, _| {
         item.as_file()
@@ -93,6 +103,7 @@ pub(super) const FILE: Codec = Codec {
 };
 
 pub(super) const BROWSER: Codec = Codec {
+    kind: "browser",
     accepts: |payload| matches!(payload, WorkspacePanelPayload::Browser { .. }),
     encode: |state, _, workspace, item, _, _| {
         let id = item.as_browser()?;
@@ -114,6 +125,7 @@ pub(super) const BROWSER: Codec = Codec {
 };
 
 pub(super) const GIT: Codec = Codec {
+    kind: "git",
     accepts: |payload| matches!(payload, WorkspacePanelPayload::Git),
     encode: |_, _, workspace, item, _, _| item.as_git()?.save(workspace),
     decode: |_, workspace, payload, _| {
@@ -124,6 +136,7 @@ pub(super) const GIT: Codec = Codec {
 };
 
 pub(super) const TERMINAL: Codec = Codec {
+    kind: "terminal",
     accepts: |payload| {
         matches!(
             payload,

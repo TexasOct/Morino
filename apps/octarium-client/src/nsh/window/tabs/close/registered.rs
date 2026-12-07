@@ -1,6 +1,6 @@
-//! Register consent, summaries, admission and settlement for each native kind.
+//! Close callbacks the built-in kinds' close behaviors delegate to.
 use octarium_api::WorkspaceKey;
-use octarium_ui_window::window::close::{CloseHandle, CloseKind, CloseOrder, ClosePromptItem};
+use octarium_ui_window::window::close::{CloseHandle, CloseKind, ClosePromptItem};
 
 use crate::{
     nsh::window::{
@@ -14,43 +14,7 @@ use crate::{
     runtime::Connection,
 };
 
-pub(crate) type CloseBehavior =
-    octarium_ui_window::kinds::CloseBehavior<ViewState, Connection, Model>;
-
-pub(crate) const SESSION_CLOSE: CloseBehavior = CloseBehavior {
-    requirement: session_requirement,
-    summary: session_summary,
-    admit: session,
-    confirms: confirms_session,
-    settle_selection: Some(session_selection),
-    settle_host: Some(session_host),
-    order: CloseOrder::Process,
-    checkpoint: false,
-};
-
-pub(crate) const TERMINAL_CLOSE: CloseBehavior = CloseBehavior {
-    requirement: terminal_requirement,
-    summary: terminal_summary,
-    admit: terminal,
-    confirms: confirms_terminal,
-    settle_selection: None,
-    settle_host: None,
-    order: CloseOrder::Process,
-    checkpoint: true,
-};
-
-pub(crate) const FILE_CLOSE: CloseBehavior = CloseBehavior {
-    requirement: file_requirement,
-    summary: file_summary,
-    admit: file,
-    confirms: confirms_file,
-    settle_selection: None,
-    settle_host: None,
-    order: CloseOrder::Decision,
-    checkpoint: false,
-};
-
-fn confirms_session(_: &ViewState, model: &Model, identity: &ResourceIdentity) -> bool {
+pub(crate) fn confirms_session(_: &ViewState, model: &Model, identity: &ResourceIdentity) -> bool {
     octarium_ui_sessions::window::confirms_session_close(
         identity,
         model.request,
@@ -59,7 +23,7 @@ fn confirms_session(_: &ViewState, model: &Model, identity: &ResourceIdentity) -
     )
 }
 
-fn confirms_file(state: &ViewState, model: &Model, identity: &ResourceIdentity) -> bool {
+pub(crate) fn confirms_file(state: &ViewState, model: &Model, identity: &ResourceIdentity) -> bool {
     model
         .selected
         .as_ref()
@@ -67,7 +31,7 @@ fn confirms_file(state: &ViewState, model: &Model, identity: &ResourceIdentity) 
         .is_some_and(|editor| octarium_ui_files::window::confirms_file_close(&editor, identity))
 }
 
-fn confirms_terminal(state: &ViewState, _: &Model, identity: &ResourceIdentity) -> bool {
+pub(crate) fn confirms_terminal(state: &ViewState, _: &Model, identity: &ResourceIdentity) -> bool {
     let terminal = state
         .connection
         .as_ref()
@@ -81,7 +45,7 @@ fn confirms_terminal(state: &ViewState, _: &Model, identity: &ResourceIdentity) 
         })
 }
 
-fn session_selection(leaf: &ViewState, resource: &ResourcePlacementId) {
+pub(crate) fn session_selection(leaf: &ViewState, resource: &ResourcePlacementId) {
     let Some(session) = octarium_ui_sessions::window::closed_session(&resource.identity) else {
         return;
     };
@@ -100,7 +64,7 @@ fn session_selection(leaf: &ViewState, resource: &ResourcePlacementId) {
     }
 }
 
-fn session_host(view: &ViewState, resource: &ResourcePlacementId) {
+pub(crate) fn session_host(view: &ViewState, resource: &ResourcePlacementId) {
     let retire = view.placements.with_untracked(|placements| {
         octarium_ui_sessions::window::should_retire_session_host(resource, placements)
             .map(|closed| (closed.key.clone(), closed.incarnation))
@@ -110,7 +74,7 @@ fn session_host(view: &ViewState, resource: &ResourcePlacementId) {
     }
 }
 
-fn session(
+pub(crate) fn admit_session(
     connection: &Connection,
     _id: u64,
     workspace: &WorkspaceKey,
@@ -122,7 +86,7 @@ fn session(
     octarium_ui_sessions::window::admit_session_close(sessions, workspace, identity)
 }
 
-fn file(
+pub(crate) fn admit_file(
     connection: &Connection,
     _id: u64,
     workspace: &WorkspaceKey,
@@ -134,7 +98,7 @@ fn file(
     octarium_ui_files::window::admit_file_close(files, workspace, identity)
 }
 
-fn terminal(
+pub(crate) fn admit_terminal(
     connection: &Connection,
     id: u64,
     _workspace: &WorkspaceKey,
@@ -166,7 +130,7 @@ fn file_label(state: &ViewState) -> Option<octarium_ui_files::view::editor::File
         .and_then(|editor| octarium_ui_files::view::editor::file_tab_label(&editor.view()))
 }
 
-fn session_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
+pub(crate) fn session_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
     let Some(key) = item.as_session() else {
         return CloseKind::Direct;
     };
@@ -190,13 +154,16 @@ fn session_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
     })
 }
 
-fn session_summary(state: &ViewState, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
+pub(crate) fn session_summary(
+    state: &ViewState,
+    pane: Option<&[PaneItem]>,
+) -> Option<ClosePromptItem> {
     state.model.with_untracked(|model| {
         octarium_ui_sessions::window::session_close_summary(pane, &model.sessions)
     })
 }
 
-fn terminal_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
+pub(crate) fn terminal_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
     let terminal = state
         .connection
         .as_ref()
@@ -210,7 +177,10 @@ fn terminal_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
         })
 }
 
-fn terminal_summary(state: &ViewState, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
+pub(crate) fn terminal_summary(
+    state: &ViewState,
+    pane: Option<&[PaneItem]>,
+) -> Option<ClosePromptItem> {
     let terminal = state
         .connection
         .as_ref()
@@ -224,7 +194,7 @@ fn terminal_summary(state: &ViewState, pane: Option<&[PaneItem]>) -> Option<Clos
         })
 }
 
-fn file_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
+pub(crate) fn file_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
     octarium_ui_files::window::file_close_requirement(
         item,
         file_label(state),
@@ -232,7 +202,10 @@ fn file_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
     )
 }
 
-fn file_summary(state: &ViewState, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
+pub(crate) fn file_summary(
+    state: &ViewState,
+    pane: Option<&[PaneItem]>,
+) -> Option<ClosePromptItem> {
     let label = file_label(state);
     let active_file = state
         .model

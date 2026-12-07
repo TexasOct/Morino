@@ -7,7 +7,7 @@ use octarium_ui_sessions::plugin::{
 };
 use octarium_ui_window::{pane::PaneItem, placement::ResourceIdentity};
 
-use super::super::{ViewState, model::Model};
+use super::super::ViewState;
 
 impl SessionTabHost for ViewState {
     fn session_known(&self, key: &SessionKey) -> bool {
@@ -82,7 +82,6 @@ pub(super) fn restore_host(state: &ViewState, item: &PaneItem, workspace: &Works
 
 pub(super) fn drag_identity(
     state: &ViewState,
-    _model: &Model,
     item: &PaneItem,
     workspace: &WorkspaceKey,
 ) -> Option<ResourceIdentity> {

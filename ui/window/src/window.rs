@@ -6,6 +6,7 @@ use octarium_ui_theme::style;
 pub mod close;
 pub mod close_execution;
 pub mod drag;
+pub mod kinds;
 pub mod layout;
 pub mod rename;
 pub mod resize;

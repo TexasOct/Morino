@@ -4,7 +4,6 @@ pub mod activity;
 pub mod closing;
 pub mod drag;
 pub mod feature;
-pub mod kinds;
 pub mod pane;
 pub mod placement;
 

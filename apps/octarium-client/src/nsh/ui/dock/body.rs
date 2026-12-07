@@ -3,13 +3,14 @@
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
+use octarium_ui_browser::tab::KIND as BROWSER_KIND;
 use octarium_ui_git::view::git::tab::{self, GitPaneItem};
 use octarium_ui_window::window::tab::TabKind;
 
 use crate::nsh::window::{
     ViewState,
-    kinds::{BROWSER_KIND, TabCopy},
     pane::{item::PaneItem, projection::Pane},
+    tabs::TabCopy,
 };
 
 type Body = fn(ViewState, PaneItem, TabCopy, Memo<bool>) -> AnyElement;

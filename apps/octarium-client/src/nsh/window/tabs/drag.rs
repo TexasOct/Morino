@@ -4,33 +4,17 @@ use std::any::Any;
 
 use octarium_api::WorkspaceKey;
 use octarium_ui_files::editor::{ActivationTicket, DragAuthority};
-use octarium_ui_window::dock::tiling::{Edge, LeafId};
+use octarium_ui_window::{
+    dock::tiling::{Edge, LeafId},
+    window::tab::{PollResult, Preparation},
+};
 
 use crate::nsh::window::{
     ViewState,
     drag::{Activation, Capture},
     model::Model,
-    pane::{
-        item::PaneItem,
-        placement::{ResourceIdentity, ResourcePlacementId},
-        projection::Pane,
-    },
+    pane::{item::PaneItem, placement::ResourceIdentity, projection::Pane},
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Preparation {
-    Ready,
-    Waiting,
-    Refused,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum PollResult {
-    Waiting,
-    Ready,
-    Cancelled,
-    Failed(String),
-}
 
 pub(super) fn file_prepare(
     state: &ViewState,
@@ -145,21 +129,8 @@ pub(crate) fn publish_selection(
         .update(|revision| *revision += 1);
 }
 
-/// The canonical resource for `item` in the window's current registry.
-pub(crate) fn capture(state: &ViewState, item: &PaneItem) -> Option<ResourcePlacementId> {
-    state.model.with(|m| {
-        let workspace = m.selected.clone()?;
-        let identity = match super::behavior(item.kind()).and_then(|entry| entry.drag_identity) {
-            Some(capture) => capture(state, m, item, &workspace),
-            None => super::pane::identity(state, m, item),
-        }?;
-        Some(ResourcePlacementId {
-            workspace,
-            identity,
-        })
-    })
-}
-
+/// The exact resource a file drop carries: only a document this window still
+/// observes can be captured.
 pub(super) fn file_identity(
     state: &ViewState,
     model: &Model,

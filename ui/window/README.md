@@ -14,7 +14,7 @@ Business-free: no vertical feature crate is imported.
 | `placement` | `Placements`, `ResourceIdentity`, the shared presentation rule, and resource placement records |
 | `closing` | window close captures, queue aliases, and close-prompt copy |
 | `drag` | pane drag capture, activation contracts, and drop previews |
-| `kinds` | generic pane-kind descriptors and close behavior |
+| `window::kinds` | the window's registered tab kinds, in registration order |
 | `activity` | window foreground and tab activity helpers |
 | `feature` | re-exports the window plugin contract from [octarium-ui-plugin](../plugin/README.md) |
 | `menu`, `drawer`, `dialog`, `notifications`, `naming` | shell chrome and shared presentation widgets |

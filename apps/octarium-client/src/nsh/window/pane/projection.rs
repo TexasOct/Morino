@@ -176,10 +176,10 @@ impl Pane {
         if self.state.navigation_blocked() || !self.items.with(|items| items.contains(&item)) {
             return;
         }
-        // Selecting a tab runs its kind's registered side effect; kinds with
-        // none simply become the leaf selection.
-        if let Some(select) = kinds::selection(item.kind()) {
-            select(&self.state, &item);
+        // Selecting a tab runs its kind's own hook; kinds with none keep the
+        // window's generic navigation.
+        if kinds::owns_selection(item.kind()) {
+            kinds::select(&self.state, &item);
         } else if let Some(next) = self.plan_navigation(item.clone()) {
             self.publish_navigation(next);
         }
@@ -337,14 +337,14 @@ impl ViewState {
                 candidate.kind() == item.kind()
                     && kinds::merge_key(candidate.kind(), candidate.identity()).as_ref()
                         == Some(key)
-            } else if super::kinds::pane::is_resource_tab(&item) {
+            } else if super::tabs::pane::is_resource_tab(&item) {
                 candidate == &item
             } else {
                 host.is_some_and(|host| kinds::native_body(candidate.kind()) == Some(host))
             }
         };
         let moves_resource =
-            |identity: &ResourceIdentity| super::kinds::pane::item_owns_resource(&item, identity);
+            |identity: &ResourceIdentity| super::tabs::pane::item_owns_resource(&item, identity);
         // Plan the complete workspace-local transfer before changing anything.
         let mut next = self.placements.get_untracked();
         let mut origins = Vec::new();
@@ -377,7 +377,7 @@ impl ViewState {
         }
         let resource = self
             .model
-            .with_untracked(|m| super::kinds::pane::identity(self, m, &item))
+            .with_untracked(|m| super::tabs::pane::identity(self, m, &item))
             .map(|identity| ResourcePlacementId {
                 workspace: workspace.clone(),
                 identity,
@@ -490,7 +490,7 @@ impl Pane {
                 if let Some(identity) = self
                     .state
                     .model
-                    .with_untracked(|model| kinds::pane::identity(&self.state, model, item))
+                    .with_untracked(|model| super::tabs::pane::identity(&self.state, model, item))
                 {
                     placements.resources.remove(&ResourcePlacementId {
                         workspace: workspace.clone(),
@@ -586,7 +586,7 @@ impl Pane {
                 if !kinds::requires_backend(item.kind()) {
                     continue;
                 }
-                let identity = super::kinds::pane::identity(&self.state, m, &item)?;
+                let identity = super::tabs::pane::identity(&self.state, m, &item)?;
                 resources.push((item, identity));
             }
             // Leaf IDs are workspace-local topology addresses, not custody of
@@ -669,18 +669,23 @@ impl Pane {
                 .find(|r| r.id == id && r.phase == ClosePhase::Confirming)
                 .map(|r| r.capture.clone())
         })?;
-        if !self.state.model.with_untracked(|m| {
+        let current = self.state.model.with_untracked(|m| {
             m.request == capture.request
                 && m.selected == capture.workspace
                 && m.service == capture.service
-                && capture.resources.iter().all(|(_, identity)| {
-                    kinds::closer(identity.kind())
-                        .is_some_and(|closer| (closer.confirms)(&self.state, m, identity))
-                })
-        }) || !self
-            .state
-            .topology
-            .with_untracked(|t| t.contains(capture.leaf))
+        });
+        // Each kind re-checks its own captured resource against the window it
+        // still observes.
+        let confirmed = current
+            && capture
+                .resources
+                .iter()
+                .all(|(_, identity)| kinds::confirms(&self.state, identity));
+        if !confirmed
+            || !self
+                .state
+                .topology
+                .with_untracked(|t| t.contains(capture.leaf))
         {
             self.state.closes.update(|q| q.invalidate(id));
             return None;
@@ -755,7 +760,7 @@ impl Pane {
         if !owned {
             return false;
         }
-        let item = super::kinds::pane::item(&resource.identity);
+        let item = super::tabs::pane::item(&resource.identity);
         batch(|| {
             self.state.placements.update(|p| {
                 // A transcript revision can advance after placement without
@@ -787,11 +792,7 @@ impl Pane {
                     });
                 }
             });
-            if let Some(settle) = crate::nsh::window::kinds::closer(resource.identity.kind())
-                .and_then(|closer| closer.settle_selection)
-            {
-                settle(&self.state.for_leaf(capture.leaf.0), resource);
-            }
+            kinds::settle_close_selection(&self.state.for_leaf(capture.leaf.0), resource);
         });
         true
     }

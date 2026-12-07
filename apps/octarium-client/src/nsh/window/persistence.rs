@@ -112,7 +112,7 @@ impl Retained {
         let mut layout = state.try_dock_snapshot(workspace)?;
         // Retain the latest labels across row-less publications, even before
         // the debounced checkpoint reaches disk.
-        super::kinds::persistence::remember_labels(state, workspace, &layout.session_tab_labels);
+        super::tabs::persistence::remember_labels(state, workspace, &layout.session_tab_labels);
         // Mounting a native target and its focus acknowledgement are asynchronous.
         // A temporary pane fallback must not overwrite the saved content target.
         self.publication.preserve_focus(
@@ -411,7 +411,7 @@ impl ViewState {
                     *tabs = items
                         .iter()
                         .map(|item| {
-                            Some(encode_panel_snapshot(&super::kinds::persistence::encode(
+                            Some(encode_panel_snapshot(&super::tabs::persistence::encode(
                                 state, model, workspace, item, saved, labels,
                             )?))
                         })
@@ -420,7 +420,7 @@ impl ViewState {
             }
             Some(())
         }
-        let saved = super::kinds::persistence::saved_labels(self, workspace);
+        let saved = super::tabs::persistence::saved_labels(self, workspace);
         self.model.with_untracked(|model| {
             fill(
                 self,
@@ -432,7 +432,7 @@ impl ViewState {
             )
         })?;
         layout.closed_session_tab_ids =
-            super::kinds::persistence::closed_session_tab_ids(self, workspace);
+            super::tabs::persistence::closed_session_tab_ids(self, workspace);
         layout.focus = self
             .focused_content
             .with_untracked(|focused| {
@@ -469,7 +469,7 @@ impl ViewState {
                 if let WorkspacePanelPayload::Browser { id, url: Some(url) } = &payload {
                     browser_urls.insert((workspace.clone(), id.clone()), url.clone());
                 }
-                super::kinds::persistence::decode(
+                super::tabs::persistence::decode(
                     self,
                     workspace,
                     payload,
@@ -505,7 +505,7 @@ impl ViewState {
             if &resource.workspace != workspace {
                 return true;
             }
-            let Some(item) = super::kinds::pane::item(&resource.identity) else {
+            let Some(item) = super::tabs::pane::item(&resource.identity) else {
                 // Dock-local placement is rebuilt from the decoded tabs below.
                 return false;
             };
@@ -552,12 +552,12 @@ impl ViewState {
         tree.reserve_leaf_ids(self.leaves.with_untracked(Vec::len));
         batch(|| {
             self.browser_window().urls.set(browser_urls);
-            super::kinds::persistence::restore_closed_tabs(
+            super::tabs::persistence::restore_closed_tabs(
                 self,
                 workspace,
                 &layout.closed_session_tab_ids,
             );
-            super::kinds::persistence::remember_labels(self, workspace, &layout.session_tab_labels);
+            super::tabs::persistence::remember_labels(self, workspace, &layout.session_tab_labels);
             self.placements.set(placements);
             self.topology.set(tree);
             self.restore_leaf_selections(workspace);

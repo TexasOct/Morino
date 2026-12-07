@@ -43,7 +43,7 @@ pub(crate) fn identity(
     // its registered merge key is the whole placement identity.
     Some(ResourceIdentity::Dock {
         kind: item.kind(),
-        key: super::merge_key(item.kind(), item.identity())?,
+        key: crate::nsh::window::kinds::merge_key(item.kind(), item.identity())?,
     })
 }
 

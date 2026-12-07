@@ -40,7 +40,7 @@ use super::{
 };
 
 fn close_order(identity: &ResourceIdentity) -> CloseOrder {
-    tab_kinds::closer(identity.kind()).map_or(CloseOrder::Process, |closer| closer.order)
+    tab_kinds::close_order(identity)
 }
 
 pub(super) type Jobs = Rc<CloseJobs<CloseCapture, ResourcePlacementId>>;
@@ -94,14 +94,13 @@ impl ViewState {
         }
     }
     pub(super) fn poll_close_jobs(&self) {
-        let Some(connection) = &self.connection else {
+        if self.connection.is_none() {
             return;
-        };
+        }
         let waiting = self.close_jobs.poll(|id, capture, execution| {
             let host = CapturedCloseHost {
                 view: self,
                 pane: Pane::new(&self.for_leaf(capture.leaf.0)),
-                connection,
                 id,
                 capture,
             };
@@ -150,7 +149,6 @@ impl ViewState {
 struct CapturedCloseHost<'a> {
     view: &'a ViewState,
     pane: Pane,
-    connection: &'a crate::runtime::Connection,
     id: u64,
     capture: &'a CloseCapture,
 }
@@ -163,15 +161,7 @@ impl CloseHost<ResourcePlacementId> for CapturedCloseHost<'_> {
     }
 
     fn admit(&self, resource: &ResourcePlacementId) -> Result<Option<CloseHandle>, String> {
-        match tab_kinds::closer(resource.identity.kind()) {
-            Some(closer) => (closer.admit)(
-                self.connection,
-                self.id,
-                &resource.workspace,
-                &resource.identity,
-            ),
-            None => Err("Unsupported close kind".into()),
-        }
+        tab_kinds::admit(self.view, self.id, &resource.workspace, &resource.identity)
     }
 
     fn settle(&self, resource: &ResourcePlacementId) -> bool {
@@ -180,11 +170,7 @@ impl CloseHost<ResourcePlacementId> for CapturedCloseHost<'_> {
     }
 
     fn settle_host(&self, resource: &ResourcePlacementId) {
-        if let Some(settle) =
-            tab_kinds::closer(resource.identity.kind()).and_then(|closer| closer.settle_host)
-        {
-            settle(self.view, resource);
-        }
+        tab_kinds::settle_close_host(self.view, resource);
     }
 
     fn cancel(&self) -> bool {
@@ -198,9 +184,9 @@ impl CloseHost<ResourcePlacementId> for CapturedCloseHost<'_> {
     fn resolve(&self, completed: &[ResourcePlacementId]) -> bool {
         let resolved = self.pane.resolve_close(self.id, self.capture);
         if resolved
-            && completed.iter().any(|resource| {
-                tab_kinds::closer(resource.identity.kind()).is_some_and(|closer| closer.checkpoint)
-            })
+            && completed
+                .iter()
+                .any(|resource| tab_kinds::checkpoints(&resource.identity))
         {
             self.view.checkpoint_layout();
         }

@@ -3,12 +3,15 @@ mod gesture;
 pub(crate) use gesture::{Coordinator, overlay, tab};
 use nsh_core::prelude::*;
 use octarium_ui_files::editor::DragAuthority;
-use octarium_ui_window::dock::tiling::{Edge, LeafId};
+use octarium_ui_window::{
+    dock::tiling::{Edge, LeafId},
+    window::tab::{PollResult, Preparation},
+};
 
 use super::{
-    ViewState,
-    kinds::{self, PollResult, Preparation},
+    ViewState, kinds,
     pane::{item::PaneItem, placement::ResourcePlacementId, projection::Pane},
+    tabs,
 };
 
 pub(crate) type Capture = octarium_ui_window::drag::DragCapture<DragAuthority>;
@@ -67,7 +70,7 @@ impl ViewState {
             })
             .collect::<Vec<_>>();
         let authority = if observed.iter().any(|(item, _)| item.kind() == "file") {
-            Some(super::kinds::drag::file_authority(self, &workspace)?)
+            Some(super::tabs::drag::file_authority(self, &workspace)?)
         } else {
             None
         };
@@ -112,7 +115,7 @@ impl ViewState {
                     && m.request == capture.request
                     && m.service == capture.service
             })
-            && kinds::drag::file_authority_is_current(self, capture)
+            && tabs::drag::file_authority_is_current(self, capture)
             && self.topology.get() == capture.topology
             && self.placements.get() == capture.placements
             && self.closes.get() == capture.closes
@@ -136,7 +139,7 @@ impl ViewState {
     }
 
     pub(crate) fn observed_drag_resource(&self, item: &PaneItem) -> Option<ResourcePlacementId> {
-        super::kinds::drag::capture(self, item)
+        kinds::drag_capture(self, item)
     }
 
     /// Called by pointer and keyboard paths. No split is published before all
@@ -268,7 +271,7 @@ impl ViewState {
         let origin = self.for_leaf(capture.source.0);
         let destination = self.for_leaf(next.0);
         batch(|| {
-            kinds::drag::publish_selection(
+            tabs::drag::publish_selection(
                 &origin,
                 &destination,
                 item,

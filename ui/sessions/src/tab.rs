@@ -265,7 +265,7 @@ pub struct TabHost {
     pub copy: Option<Copy>,
 }
 
-pub const KIND_ID: &'static str = "session";
+pub const KIND_ID: &str = "session";
 
 /// Builds a session tab from its identity and published host facts.
 pub fn build_tab<'a>(

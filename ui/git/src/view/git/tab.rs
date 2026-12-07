@@ -12,7 +12,7 @@ use octarium_ui_window::window::{resource::ResourceKey, tab::Tab};
 use super::tiled::{GitTile, Open};
 use crate::reader::{GitScope, GitView};
 
-pub const KIND_ID: &'static str = "git";
+pub const KIND_ID: &str = "git";
 pub const REQUIRES_BACKEND: bool = false;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

@@ -218,7 +218,7 @@ pub struct TabHost {
     pub copy: Option<ReadSignal<Rc<RefCell<I18n>>>>,
 }
 
-pub const KIND_ID: &'static str = "terminal";
+pub const KIND_ID: &str = "terminal";
 pub const NATIVE_BODY: Option<&'static str> = Some("terminal");
 
 /// Builds a terminal tab from its identity and published host facts.

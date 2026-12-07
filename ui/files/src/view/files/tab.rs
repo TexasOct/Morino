@@ -232,7 +232,7 @@ pub struct TabHost {
     pub copy: Option<Copy>,
 }
 
-pub const KIND_ID: &'static str = "file";
+pub const KIND_ID: &str = "file";
 pub const NATIVE_BODY: Option<&'static str> = Some("editor");
 
 /// Builds a file tab from its identity and published host facts.

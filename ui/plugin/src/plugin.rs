@@ -22,13 +22,15 @@ pub struct Plugin<C, S, H> {
     pub handle: Option<H>,
 }
 
+type HandleInsert = Box<dyn FnOnce(&mut FeatureHandles)>;
+
 /// Type-erased registration record produced from [`Plugin`] via [`registration`].
 pub struct Registration<C, S> {
     pub feature: Option<Box<dyn FeatureRuntime>>,
     pub gate: Option<Box<dyn RequestGate>>,
     pub window: Option<Box<dyn WorkspaceWindowPlugin<C, S>>>,
     pub kinds: &'static [&'static str],
-    insert_handle: Option<Box<dyn FnOnce(&mut FeatureHandles)>>,
+    insert_handle: Option<HandleInsert>,
 }
 
 /// Converts a typed [`Plugin`] into a homogeneous [`Registration`] for host lists.

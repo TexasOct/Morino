@@ -10,7 +10,7 @@ use octarium_ui_window::window::tab::Tab;
 
 pub type TabCopy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 
-pub const KIND_ID: &'static str = "browser";
+pub const KIND_ID: &str = "browser";
 pub const REQUIRES_BACKEND: bool = false;
 
 struct BrowserTab(TabCopy);

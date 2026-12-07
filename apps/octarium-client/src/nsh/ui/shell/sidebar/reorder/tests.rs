@@ -37,7 +37,7 @@ fn setup_state_with_projects() -> (
     let state = ViewState::fixture_unavailable();
     let _ = state.presentation.set(store);
 
-    let (mut snapshot, _) = crate::runtime::rename::tests::model();
+    let (mut snapshot, _) = crate::runtime::tests::rename::model();
     let ws_a = snapshot.workspaces.pop().unwrap();
     let p_a = ws_a.project_id.clone();
     let p_b = project_id("/project-b");

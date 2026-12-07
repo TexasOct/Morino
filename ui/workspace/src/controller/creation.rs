@@ -1,6 +1,7 @@
 //! New and first-send intents. Persisted draft/original custody remains with
 //! the existing draft owner; nothing here is an alternative document format.
 
+use crate::provisioning::{WorkspaceNativeAcceptance, WorkspaceReservation};
 use octarium_api::{
     BackendError, RequestId, WorkspaceKey,
     workspace::drafts::{
@@ -8,7 +9,6 @@ use octarium_api::{
         WorkspaceDraftProvisioningOriginal, WorkspaceDraftReservation,
     },
 };
-use octarium_ui_workspace::provisioning::{WorkspaceNativeAcceptance, WorkspaceReservation};
 
 use super::{ProjectScope, Refusal, WorkspaceController};
 

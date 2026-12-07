@@ -83,10 +83,10 @@ pub(crate) fn retained(
     document_hosts(
         editors,
         syntax,
-        state.file_composing,
+        state.files_window().composing,
         copy,
         Rc::new(move |key, editor| window_scope(&window, key, editor)),
-        state.file_line_jump,
+        state.files_window().line_jump,
         move |host| {
             let focus_key = host.key.clone();
             mounting.register_content_focus(

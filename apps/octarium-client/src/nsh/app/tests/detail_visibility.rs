@@ -430,8 +430,8 @@ fn probe_realistic_large_split_workspace_timings() {
     use octarium_domain::workspace::{
         DesktopLayout, LayoutAxis, LayoutNode, WorkspacePanelPayload, encode_panel_snapshot,
     };
-    use octarium_ui_runtime::workspace_controller::{WorkspaceController, content::ContentLayout};
     use octarium_ui_store::ClientStore;
+    use octarium_ui_workspace::controller::{WorkspaceController, content::ContentLayout};
     let _logging = crate::logging::start_workspace_probe();
 
     let directory = tempfile::Builder::new()
@@ -700,7 +700,7 @@ fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_wa
     };
     use octarium_ui_store::ClientStore;
 
-    use octarium_ui_runtime::workspace_controller::{WorkspaceController, content::ContentLayout};
+    use octarium_ui_workspace::controller::{WorkspaceController, content::ContentLayout};
 
     let directory = tempfile::Builder::new()
         .prefix("multi-split-")

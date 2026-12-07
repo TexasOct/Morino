@@ -367,10 +367,11 @@ pub(crate) fn conversation_reading(
                 as crate::nsh::window::LinkFeedback
         });
     let transcript_navigation = message_navigation.clone();
-    let flight = state.send_flight;
+    let sessions_window = state.sessions_window();
+    let flight = sessions_window.send_flight;
     // Each retained reading observes its own composer once, not per commit.
     let reading_key = session_key.get_untracked();
-    if reading_key.is_some_and(|key| state.flight_observed.borrow_mut().insert(key)) {
+    if reading_key.is_some_and(|key| sessions_window.flight_observed.borrow_mut().insert(key)) {
         flight::observe(flight, hosts, session_key, reading_active);
     }
     provide_context(flight);

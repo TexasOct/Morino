@@ -13,7 +13,6 @@
 )]
 pub(crate) mod closing;
 pub(crate) mod drag;
-pub(crate) mod files;
 pub(in crate::nsh) mod first_send;
 pub(crate) mod focus;
 pub(in crate::nsh) mod host_settings;
@@ -28,7 +27,7 @@ pub(crate) mod rename;
 pub(crate) mod session;
 pub(super) mod tab_activity;
 mod workspace;
-use session::{agent, hosts as session_hosts, reconcile_selection};
+use session::{agent, reconcile_selection};
 
 #[cfg(test)]
 mod tests;
@@ -46,7 +45,7 @@ use octarium_api::SessionKey;
 pub(crate) use octarium_domain::workspace::FocusTarget;
 pub(in crate::nsh) use octarium_domain::workspace::SessionTabLabels;
 
-use octarium_ui_sessions::composer::{port::SessionPort, state::ComposerSequencer};
+use octarium_ui_sessions::composer::port::SessionPort;
 #[cfg(test)]
 use octarium_ui_sessions::controller::AgentIntent;
 pub(in crate::nsh) use octarium_ui_store as presentation_contract;
@@ -63,14 +62,22 @@ pub(in crate::nsh) type TerminalHandle =
     octarium_ui_terminal::binding::TerminalHandle<crate::RemoteWorkspace>;
 pub(crate) type TerminalBinding =
     octarium_ui_terminal::binding::Binding<std::sync::Arc<crate::RemoteWorkspace>>;
-pub(in crate::nsh) use crate::runtime::{
-    DAEMON_DISCONNECTED, DraftSettingsReceipt, DraftSettingsResult, ProfileChange,
-    workspace::worktree as draft_checkout,
+pub(crate) type FilesWindow = octarium_ui_files::window::FilesWindowState;
+pub(crate) type SessionsWindow = octarium_ui_sessions::window::SessionsWindowState;
+pub(crate) type TerminalWindow = octarium_ui_terminal::window::TerminalWindowState<focus::Capture>;
+pub(in crate::nsh) use crate::runtime::{DAEMON_DISCONNECTED, ProfileChange, WorkspaceHandle};
+pub(in crate::nsh) use octarium_ui_workspace::runtime::{
+    DraftSettingsReceipt, DraftSettingsResult,
 };
-pub(in crate::nsh) use octarium_ui_runtime::workspace_controller as workspace_order;
+pub(in crate::nsh) mod draft_checkout {
+    pub(in crate::nsh) use octarium_ui_workspace::runtime::{
+        DraftWorktreeReceipt as Receipt, WorktreeBranch as Branch, WorktreeSource as Source,
+    };
+}
 pub(in crate::nsh) use octarium_ui_sessions::controller::creation::{
     FirstPromptReceipt, FirstSession,
 };
+pub(in crate::nsh) use octarium_ui_workspace::controller as workspace_order;
 
 /// Window-owned feedback sink; the UI host supplies the concrete toast.
 pub(crate) type LinkFeedback =
@@ -120,27 +127,11 @@ pub(crate) struct ViewState {
     /// Presentation pin: the leaf shows its primary reading, not a native-body
     /// tab. The Pane derives the primary item from the registered kind.
     pub(crate) primary_surface: Signal<bool>,
-    pub(crate) file_composing: Signal<bool>,
-    /// Incremented whenever a user-initiated file open publishes placement.
-    pub(crate) file_opened: Signal<u64>,
-    /// Short actor activation reservation; distinct from composition and close.
-    file_activating: Signal<bool>,
-    file_navigation: Rc<std::cell::RefCell<Option<files::Navigation>>>,
-    file_navigation_registration: octarium_ui_files::editor::WindowNavigationRegistration,
-    pub(crate) file_line_jump: Signal<Option<octarium_ui_files::view::editor::DocumentLineJump>>,
     drag_activation: Rc<std::cell::RefCell<Option<drag::Activation>>>,
     pub(crate) dock_drag: drag::Coordinator,
-    pub(crate) terminal_mounts: octarium_ui_terminal::view::WindowMounts,
     /// The app's shell copy, set before any session host exists so authored
     /// composer status reaches the native editor in the locale in effect.
     copy: Rc<Cell<Option<ShellCopy>>>,
-    /// Last observed display-only labels for the active workspace's layout.
-    pub(in crate::nsh) saved_session_tab_labels: Signal<
-        Option<(
-            octarium_api::WorkspaceKey,
-            Rc<octarium_domain::workspace::SessionTabLabels>,
-        )>,
-    >,
     pub(crate) connection: Option<Rc<Connection>>,
     #[cfg(test)]
     pub(in crate::nsh) fixture_editors: Rc<
@@ -151,13 +142,6 @@ pub(crate) struct ViewState {
             >,
         >,
     >,
-    /// The session intents into the same worker as `connection`, seen only
-    /// through `SessionPort`. The composer holds the same port.
-    pub(crate) port: Option<Rc<dyn SessionPort>>,
-    hosts: Signal<Vec<session_hosts::SessionHost>>,
-    instances: Signal<Vec<session::instance::SessionInstance>>,
-    // Cleanup must not read signals: NSH may dispose their owner first.
-    host_custody: Rc<std::cell::RefCell<Vec<session_hosts::SessionHost>>>,
     workspace_selection: Signal<WorkspaceSelection>,
     agent_selection: Signal<agent::Selection>,
     selection_revision: Signal<u64>,
@@ -180,9 +164,6 @@ pub(crate) struct ViewState {
     >,
     pub(crate) naming: Signal<Option<rename::Naming>>,
     naming_fields: rename::Fields,
-    pub(crate) file_creation: octarium_ui_files::create::window::Registration,
-    pub(crate) file_mutation: ReadSignal<Option<files::mutate::FileMutation>>,
-    file_mutation_registration: octarium_ui_files::view::files::form::MutationRegistration,
     pub(crate) closes: Signal<CloseQueue>,
     close_jobs: closing::Jobs,
     pub(crate) close_decisions: Signal<Vec<u64>>,
@@ -190,15 +171,10 @@ pub(crate) struct ViewState {
     /// Retained focus-return targets; populated once by each flat pane card.
     pub(crate) leaf_focus: Signal<std::collections::HashMap<LeafId, ElementRef>>,
     pub(crate) content_focus: focus::Registry,
-    pub(crate) terminal_focus: octarium_ui_terminal::focus::WindowFocus<
-        focus::Capture,
-        octarium_ui_theme::occlusion::PopupExit,
-    >,
-    /// Composer-to-transcript send feedback. Window-owned so every retained
-    /// reading row observes the same signal across commits.
-    pub(crate) send_flight: octarium_ui_message::view::SendFlightHost,
-    /// One send observer per retained reading, registered by its first commit.
-    pub(crate) flight_observed: Rc<std::cell::RefCell<std::collections::HashSet<SessionKey>>>,
+    window_features: Rc<octarium_ui_window::feature::WindowFeatureHandles>,
+    window_feature_registry:
+        Rc<std::cell::RefCell<octarium_ui_window::feature::WindowFeatureRegistry>>,
+    workspace_mount: Rc<octarium_ui_workspace::window::WorkspaceWindowMount<ViewState, Model>>,
     pub(crate) focused_content: Signal<
         Option<(
             octarium_api::WorkspaceKey,
@@ -209,13 +185,10 @@ pub(crate) struct ViewState {
     layout_checkpoint: LayoutCheckpoint,
     restore_observed_layout: RestoreObservedLayout,
     pub(in crate::nsh) layout_preferences_error: Signal<Option<String>>,
-    workspace_creation: Signal<Option<octarium_ui_sessions::first_prompt::workspace::Creation>>,
-    first_send: Signal<Option<first_send::FirstSend>>,
     project_registration: Rc<std::cell::RefCell<Option<workspace::ProjectRegistration>>>,
     leaf_owner: Owner,
     leaf_index: usize,
     routed: bool,
-    sequencer: ComposerSequencer,
 }
 
 /// Only leaf-local handles live in this registry: no connection, poller or

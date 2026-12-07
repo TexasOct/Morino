@@ -96,40 +96,56 @@ fn unknown_backend_a_does_not_block_b_or_probe_through_b_and_same_backend_reconn
     });
     let mut h = Harness::new(peer_a.control.clone());
     h.worker.model = model_a;
-    let ticket_a = h
-        .worker
-        .begin_workspace_rename(capture_a.clone(), "New name".into());
+    let ticket_a = begin_workspace_rename(&mut h.worker, capture_a.clone(), "New name".into());
     until(|| matches!(ticket_a.phase(), Phase::Unknown(_)));
-    h.worker.poll_workspace_rename();
-    assert_eq!(h.worker.renames.unresolved().count(), 1);
+    poll_workspace_rename(&mut h.worker);
+    assert_eq!(
+        h.worker
+            .workspace_runtime
+            .as_ref()
+            .unwrap()
+            .unresolved()
+            .count(),
+        1
+    );
 
     h.worker.backend.disconnect();
     h.worker.model = model_b;
     install_registry_control(&mut h.worker, peer_b.control.clone());
-    let ticket_b = h
-        .worker
-        .begin_workspace_rename(capture_b.clone(), "New name".into());
+    let ticket_b = begin_workspace_rename(&mut h.worker, capture_b.clone(), "New name".into());
     until(|| ticket_b.phase() == Phase::Completed);
-    h.worker.poll_workspace_rename();
+    poll_workspace_rename(&mut h.worker);
     assert_eq!(h.worker.model.workspaces[0].title, "New name");
     assert_eq!(
-        h.worker.renames.unresolved().count(),
+        h.worker
+            .workspace_runtime
+            .as_ref()
+            .unwrap()
+            .unresolved()
+            .count(),
         1,
         "A's unknown outcome remains owned"
     );
     let mut next_epoch = capture_a.clone();
     next_epoch.service.epoch += 1;
-    let replacement_attempt = h
-        .worker
-        .begin_workspace_rename(next_epoch, "Replacement name".into());
+    let replacement_attempt =
+        begin_workspace_rename(&mut h.worker, next_epoch, "Replacement name".into());
     assert!(matches!(replacement_attempt.phase(), Phase::Failed(_)));
 
     h.worker.model.workspaces[0].title = "B stays current".into();
     ticket_a.check().unwrap();
     until(|| ticket_a.phase() == Phase::Completed);
-    h.worker.poll_workspace_rename();
+    poll_workspace_rename(&mut h.worker);
     assert_eq!(h.worker.model.workspaces[0].title, "B stays current");
-    assert!(h.worker.renames.unresolved().next().is_none());
+    assert!(
+        h.worker
+            .workspace_runtime
+            .as_ref()
+            .unwrap()
+            .unresolved()
+            .next()
+            .is_none()
+    );
     let calls_a = calls_a.lock().unwrap();
     let calls_b = calls_b.lock().unwrap();
     assert_eq!(
@@ -176,7 +192,7 @@ fn original_ticket_completes_or_can_be_inspected_after_its_worker_is_gone() {
             _ => None,
         });
         let mut h = Harness::new(peer.control.clone());
-        let ticket = h.worker.begin_workspace_rename(capture, "New name".into());
+        let ticket = begin_workspace_rename(&mut h.worker, capture, "New name".into());
         arrived.recv_timeout(Duration::from_secs(3)).unwrap();
         drop(h);
         release.send(()).unwrap();
@@ -202,9 +218,13 @@ fn queued_rename_is_refused_without_sending_when_stopping_or_losing_its_worker()
         });
         let mut h = Harness::new(peer.control.clone());
         let connection = h.detach();
-        let ticket = connection
-            .rename_workspace(model().1, "New name".into())
-            .unwrap();
+        let ticket = Ticket(
+            connection
+                .feature::<WorkspaceHandle>()
+                .unwrap()
+                .rename_workspace(model().1, "New name".into())
+                .unwrap(),
+        );
         assert_eq!(ticket.phase(), Phase::Pending);
         match mode {
             "receiver-drop" => {
@@ -262,14 +282,24 @@ fn unresolved_backend_capacity_refuses_without_evicting_any_original() {
     });
     worker.model = model().0;
     install_registry_control(&mut worker, peer.control.clone());
-    let refused = worker.begin_workspace_rename(model().1, "New name".into());
+    let refused = begin_workspace_rename(&mut worker, model().1, "New name".into());
     assert!(matches!(refused.phase(), Phase::Failed(detail) if detail.contains("capacity")));
     assert_eq!(*calls.lock().unwrap(), 0);
-    assert_eq!(worker.renames.unresolved().count(), MAX_UNRESOLVED_RENAMES);
+    assert_eq!(
+        worker
+            .workspace_runtime
+            .as_ref()
+            .unwrap()
+            .unresolved()
+            .count(),
+        MAX_UNRESOLVED_RENAMES
+    );
     for (capture, ticket) in retained {
         assert!(
             worker
-                .renames
+                .workspace_runtime
+                .as_ref()
+                .unwrap()
                 .unresolved()
                 .any(|backend| backend == &capture.workspace.backend)
         );

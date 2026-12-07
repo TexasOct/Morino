@@ -76,10 +76,10 @@ fn terminal_prompt(
 pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> impl IntoElement {
     let queue = state.closes;
     let window_close = state.window_close.pending();
-    let projection = state.terminal_mounts.projections();
+    let projection = state.terminal_window().mounts.projections();
     let decisions = state.close_decisions;
     let naming = state.naming;
-    let files = state.file_creation.active();
+    let files = state.files_window().creation.active();
     let naming_visible = computed(move || {
         naming.with(|n| n.as_ref().is_some_and(|n| n.visible.get()))
             || files.with(|f| f.as_ref().is_some_and(|f| f.visible.get()))

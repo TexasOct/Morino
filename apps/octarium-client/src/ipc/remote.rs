@@ -443,7 +443,6 @@ impl RemoteClient {
         Ok(stream)
     }
 
-    #[cfg(test)]
     pub(crate) fn requests(&self) -> &Arc<Requests> {
         &self.requests
     }

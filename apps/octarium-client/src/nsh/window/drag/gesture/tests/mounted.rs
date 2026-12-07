@@ -311,8 +311,8 @@ fn composition_cancels_pending_release_even_if_it_ends_before_measurement() {
     mounted.touch("drag tab", TouchPhase::Start, (150.0, 95.0));
     mounted.touch("drag tab", TouchPhase::Move, (1699.0, 680.0));
     mounted.touch("drag tab", TouchPhase::End, (1699.0, 680.0));
-    mounted.engine(|state| state.file_composing.set(true));
-    mounted.engine(|state| state.file_composing.set(false));
+    mounted.engine(|state| state.files_window().composing.set(true));
+    mounted.engine(|state| state.files_window().composing.set(false));
     mounted.settle();
     mounted.engine(|state| {
         assert_eq!(state.topology.get().leaves(), vec![LeafId(0)]);

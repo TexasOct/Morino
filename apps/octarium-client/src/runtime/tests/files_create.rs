@@ -221,19 +221,21 @@ fn install_files(
         client_directory,
     };
     let mut handles = octarium_ui_runtime::feature::FeatureHandles::default();
-    octarium_ui_files::runtime::install::<RemoteWorkspace, _>(
-        &env,
-        &mut handles,
-        &mut worker.features,
-        crate::preferences::ClientDraftPersistenceHost,
-    );
-    octarium_ui_sessions::runtime::install::<RemoteWorkspace>(
-        &env,
-        &mut handles,
-        &mut worker.features,
-        crate::async_runtime::runtime().clone(),
-        None,
-    );
+    worker.with_workspace_runtime(|_, ws| {
+        octarium_ui_files::runtime::install::<RemoteWorkspace, _>(
+            &env,
+            &mut handles,
+            ws.features_mut(),
+            crate::preferences::ClientDraftPersistenceHost,
+        );
+        octarium_ui_sessions::runtime::install::<RemoteWorkspace>(
+            &env,
+            &mut handles,
+            ws.features_mut(),
+            crate::async_runtime::runtime().clone(),
+            None,
+        );
+    });
     let files = handles
         .get::<FilesHandle<RemoteWorkspace>>()
         .expect("files feature installed")

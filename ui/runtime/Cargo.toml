@@ -9,6 +9,5 @@ octarium-domain.workspace       = true
 octarium-sync.workspace         = true
 octarium-ui-ipc.workspace       = true
 octarium-ui-store.workspace     = true
-octarium-ui-workspace.workspace = true
 serde.workspace                 = true
 tokio.workspace                 = true

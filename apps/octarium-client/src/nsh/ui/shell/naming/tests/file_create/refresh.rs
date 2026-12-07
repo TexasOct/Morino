@@ -88,7 +88,14 @@ fn completion_refreshes_only_the_original_parent_once_and_never_a_later_scope() 
             let output = completed.clone();
             run(&mut ui, move |state| {
                 state.poll_connection();
-                output.set(state.file_creation.active().get_untracked().is_none());
+                output.set(
+                    state
+                        .files_window()
+                        .creation
+                        .active()
+                        .get_untracked()
+                        .is_none(),
+                );
             });
             if completed.get() {
                 break;

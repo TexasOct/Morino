@@ -73,7 +73,8 @@ fn confirms_terminal(state: &ViewState, _: &Model, identity: &ResourceIdentity) 
         .as_ref()
         .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
     state
-        .terminal_mounts
+        .terminal_window()
+        .mounts
         .projections()
         .with_untracked(|projections| {
             octarium_ui_terminal::window::confirms_terminal_close(terminal, projections, identity)
@@ -169,7 +170,10 @@ fn session_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
     let Some(key) = item.as_session() else {
         return CloseKind::Direct;
     };
-    let saved = state.saved_session_tab_labels.get_untracked();
+    let saved = state
+        .sessions_window()
+        .saved_session_tab_labels
+        .get_untracked();
     let cached = saved
         .as_ref()
         .filter(|(workspace, _)| workspace == &key.workspace)
@@ -198,7 +202,8 @@ fn terminal_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
         .as_ref()
         .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
     state
-        .terminal_mounts
+        .terminal_window()
+        .mounts
         .projections()
         .with_untracked(|projections| {
             octarium_ui_terminal::window::terminal_close_requirement(item, terminal, projections)
@@ -211,7 +216,8 @@ fn terminal_summary(state: &ViewState, pane: Option<&[PaneItem]>) -> Option<Clos
         .as_ref()
         .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
     state
-        .terminal_mounts
+        .terminal_window()
+        .mounts
         .projections()
         .with_untracked(|projections| {
             octarium_ui_terminal::window::terminal_close_summary(pane, terminal, projections)

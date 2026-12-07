@@ -41,7 +41,7 @@ pub(super) fn file_host(state: &ViewState, item: &PaneItem, workspace: &Workspac
     let Some(editor) = state.file_editor(workspace) else {
         return;
     };
-    let navigation_pending = state.file_navigation.borrow().is_some();
+    let navigation_pending = state.files_window().navigation.borrow().is_some();
     let navigation = state.placements.with_untracked(|placements| {
         let placed = placements.resources.iter().filter_map(|(resource, leaf)| {
             if &resource.workspace != workspace || *leaf != state.leaf_id() {

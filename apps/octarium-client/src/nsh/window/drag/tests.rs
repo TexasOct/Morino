@@ -140,7 +140,7 @@ fn stale_or_locked_tab_drop_does_not_split_or_move_anything() {
                     state.model.update(|m| m.sessions[0].incarnation = Some(2));
                 }
                 3 => {
-                    state.file_composing.set(true);
+                    state.files_window().composing.set(true);
                 }
                 _ => {
                     Pane::new(&leaf).close(&PaneItem::session(a));

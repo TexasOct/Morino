@@ -8,11 +8,15 @@ impl super::ViewState {
                 self.closes
                     .with(|q| q.unavailable || q.foreground(ids).is_some())
             })
-            || self.terminal_mounts.projections().with(|projections| {
-                projections
-                    .values()
-                    .any(|terminal| terminal.actions.confirmation_open.get())
-            })
+            || self
+                .terminal_window()
+                .mounts
+                .projections()
+                .with(|projections| {
+                    projections
+                        .values()
+                        .any(|terminal| terminal.actions.confirmation_open.get())
+                })
     }
 }
 

@@ -53,7 +53,10 @@ impl ViewState {
         let Some(connection) = &self.connection else {
             return Ok(());
         };
-        connection.remove_project(crate::runtime::archive::RemoveProject {
+        let Some(workspace) = connection.feature::<WorkspaceHandle>() else {
+            return Err("Workspace owner is unavailable".into());
+        };
+        workspace.remove_project(octarium_ui_workspace::snapshot::RemoveProject {
             request,
             service,
             project,
@@ -199,6 +202,7 @@ impl ViewState {
     ) -> Result<draft_checkout::Receipt, String> {
         self.connection
             .as_ref()
+            .and_then(|connection| connection.feature::<WorkspaceHandle>())
             .ok_or_else(|| "Daemon connection unavailable".to_owned())?
             .draft_worktree(source)
     }
@@ -337,8 +341,8 @@ impl ViewState {
         let state = self.clone();
         computed(move || {
             state.connection.is_none()
-                || state.workspace_creation.get().is_some()
-                || state.first_send.with(Option::is_some)
+                || state.sessions_window().workspace_creation.get().is_some()
+                || state.sessions_window().first_send.with(Option::is_some)
                 || state.navigation_blocked()
                 || state.model.with(|model| !model.connected)
         })
@@ -394,18 +398,23 @@ impl ViewState {
         let Some(connection) = &self.connection else {
             return false;
         };
+        let Some(workspace) = connection.feature::<WorkspaceHandle>() else {
+            return false;
+        };
         let Some(title) = first.initial.name.clone() else {
             return false;
         };
-        match connection.create_workspace(request, service.clone(), project, title, worktree_base) {
+        match workspace.create_workspace(request, service.clone(), project, title, worktree_base) {
             Ok(receipt) => {
                 self.start_first_send(first.receipt.clone(), animate_dock);
-                self.workspace_creation.set(Some(Creation::Registering {
-                    request,
-                    service,
-                    receipt,
-                    first,
-                }));
+                self.sessions_window()
+                    .workspace_creation
+                    .set(Some(Creation::Registering {
+                        request,
+                        service,
+                        receipt,
+                        first,
+                    }));
                 true
             }
             Err(error) => {
@@ -416,7 +425,8 @@ impl ViewState {
     }
 
     pub(super) fn poll_workspace_creation(&self) {
-        match self.workspace_creation.get_untracked() {
+        let workspace_creation = self.sessions_window().workspace_creation;
+        match workspace_creation.get_untracked() {
             Some(Creation::Registering {
                 request,
                 service,
@@ -428,14 +438,14 @@ impl ViewState {
                 }) {
                     // A newer workspace selection/reconnect wins. A registered row
                     // remains in the daemon even if we no longer open it here.
-                    self.workspace_creation.set(None);
+                    workspace_creation.set(None);
                     *first.receipt.lock_or_recover() = Some(false);
                     return;
                 }
                 let Some(result) = receipt.lock_or_recover().take() else {
                     return;
                 };
-                self.workspace_creation.set(None);
+                workspace_creation.set(None);
                 let result = result.and_then(|(key, project)| {
                     first_workspace::admit_registered_workspace(
                         self.page.get_untracked() == Page::LocalDraft,
@@ -452,7 +462,7 @@ impl ViewState {
                         self.first_send_opening(request, key.clone());
                         self.present_workspace_selection(selection);
                     });
-                    self.workspace_creation.set(Some(Creation::Opening {
+                    workspace_creation.set(Some(Creation::Opening {
                         request,
                         key,
                         first: first.clone(),
@@ -480,12 +490,12 @@ impl ViewState {
                     self.first_send_owns_navigation(&first.receipt)
                 }) {
                     WorkspaceOpen::Abandon => {
-                        self.workspace_creation.set(None);
+                        workspace_creation.set(None);
                         *first.receipt.lock_or_recover() = Some(false);
                     }
                     WorkspaceOpen::Wait => {}
                     WorkspaceOpen::CreateSession => {
-                        self.workspace_creation.set(None);
+                        workspace_creation.set(None);
                         if !self.create_session_with(Some(first.clone())) {
                             *first.receipt.lock_or_recover() = Some(false);
                         }

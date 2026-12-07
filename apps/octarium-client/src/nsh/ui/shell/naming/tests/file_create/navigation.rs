@@ -170,7 +170,8 @@ fn daemon_late_create_receipt_does_not_refresh_after_return_to_the_same_lease() 
     ui.press("New file");
     wait(&mut ui, "directory ready", |state| {
         state
-            .file_creation
+            .files_window()
+            .creation
             .active()
             .get_untracked()
             .and_then(|naming| naming.ready().get_untracked().then_some(()))
@@ -201,7 +202,8 @@ fn daemon_late_create_receipt_does_not_refresh_after_return_to_the_same_lease() 
     run(&mut ui, move |state| {
         assert!(!state.file_name_visible());
         let progress = state
-            .file_creation
+            .files_window()
+            .creation
             .active()
             .get_untracked()
             .unwrap()
@@ -213,7 +215,8 @@ fn daemon_late_create_receipt_does_not_refresh_after_return_to_the_same_lease() 
     release.send(()).unwrap();
     wait(&mut ui, "silent settlement after returning to A", |state| {
         state
-            .file_creation
+            .files_window()
+            .creation
             .active()
             .get_untracked()
             .is_none()

@@ -138,7 +138,7 @@ fn open(s: &ViewState, e: &Editor, scope: &FilesScope, name: &str) {
     (s.files_open_callback())(scope.clone(), file(name)).unwrap();
     wait(|| {
         s.poll_file_navigation();
-        e.view().active == Some(file(name)) && s.file_navigation.borrow().is_none()
+        e.view().active == Some(file(name)) && s.files_window().navigation.borrow().is_none()
     });
 }
 fn release(source: &Source) {
@@ -148,7 +148,7 @@ fn release(source: &Source) {
 fn settle(s: &ViewState) {
     wait(|| {
         s.poll_file_navigation();
-        s.file_navigation.borrow().is_none()
+        s.files_window().navigation.borrow().is_none()
     });
 }
 fn barrier(e: &Editor, scope: &FilesScope, source: &Source) {
@@ -312,7 +312,7 @@ fn moved_file_returns_to_its_pane_after_store_reopen_without_replaying_editor_op
     use octarium_ui_store::{ClientStore, FlushOutcome};
     use octarium_ui_surface::dock::tiling::Edge;
 
-    use octarium_ui_runtime::workspace_controller::{WorkspaceController, content::ContentLayout};
+    use octarium_ui_workspace::controller::{WorkspaceController, content::ContentLayout};
     let directory = tempfile::tempdir().unwrap();
     run(|| {
         let (state, editor, scope, source) = fixture();
@@ -435,13 +435,13 @@ fn explicit_file_link_uses_the_originating_leaf_and_reuses_the_external_tab() {
 
         let relative = octarium_ui_text::markdown::parse_file_link("src/main.rs#L49").unwrap();
         assert!(other.open_file_link(&scope.workspace, &relative, None));
-        assert!(origin.file_line_jump.get().is_none());
+        assert!(origin.files_window().line_jump.get().is_none());
         settle(&origin);
         let file = WorkspaceFileId::from_absolute_path("/daemon/project/src/main.rs").unwrap();
         let view = editor.view();
         assert_eq!(view.active, Some(file.clone()));
         assert_eq!(origin.topology.get().active(), other.leaf_id());
-        let jump = origin.file_line_jump.get().unwrap();
+        let jump = origin.files_window().line_jump.get().unwrap();
         let document = view.documents.iter().find(|d| d.file == file).unwrap();
         assert_eq!(jump.line, 49);
         assert_eq!(jump.key.file, file);
@@ -450,9 +450,9 @@ fn explicit_file_link_uses_the_originating_leaf_and_reuses_the_external_tab() {
         assert!(jump.editor == editor);
 
         assert!(origin.open_file_link(&scope.workspace, &target, None));
-        assert!(origin.file_line_jump.get().is_none());
+        assert!(origin.files_window().line_jump.get().is_none());
         settle(&origin);
-        assert!(origin.file_line_jump.get().is_none());
+        assert!(origin.files_window().line_jump.get().is_none());
     });
 }
 #[test]
@@ -518,7 +518,7 @@ fn activation_ack_reservation_prevents_close_or_navigation_before_placement() {
         open(&s, &e, &scope, "y");
         open(&s, &e, &scope, "x");
         Pane::new(&s).select(PaneItem::file(file("y")));
-        assert!(s.file_activating.get_untracked());
+        assert!(s.files_window().activating.get_untracked());
         let before = s.placements.get();
         Pane::new(&s).close(&PaneItem::file(file("x")));
         assert!(s.closes.get().requests.is_empty());
@@ -529,7 +529,7 @@ fn activation_ack_reservation_prevents_close_or_navigation_before_placement() {
         settle(&s);
         barrier(&e, &scope, &source);
         assert_eq!(e.view().active, Some(file("y")));
-        assert!(!s.file_activating.get_untracked());
+        assert!(!s.files_window().activating.get_untracked());
         Pane::new(&s).close(&PaneItem::file(file("y")));
         assert_eq!(s.closes.get().requests.len(), 1);
     });
@@ -561,7 +561,8 @@ fn real_callback_first_async_open_becomes_capturable_without_reselection() {
         release(&source);
         wait(|| {
             s.poll_file_navigation();
-            e.view().documents.iter().any(|d| d.editable) && s.file_navigation.borrow().is_none()
+            e.view().documents.iter().any(|d| d.editable)
+                && s.files_window().navigation.borrow().is_none()
         });
         Pane::new(&s).close(&PaneItem::file(file("delayed")));
         assert_eq!(
@@ -588,13 +589,13 @@ fn completed_preparation_close_cancel_never_replays_or_becomes_fallback_selectio
                 .iter()
                 .any(|d| d.file == file("delayed") && d.editable)
         });
-        assert!(s.file_navigation.borrow().is_some());
+        assert!(s.files_window().navigation.borrow().is_some());
         assert_eq!(e.view().active, Some(file("x")));
         let before = s.placements.get();
         let pane = Pane::new(&s);
         let confirm = crate::nsh::window::closing::CloseKind::Confirm(Default::default());
         pane.close_with(&PaneItem::file(file("x")), confirm.clone());
-        assert!(s.file_navigation.borrow().is_none());
+        assert!(s.files_window().navigation.borrow().is_none());
         let id = s.closes.get().requests[0].id;
         pane.cancel_close(id);
         settle(&s);

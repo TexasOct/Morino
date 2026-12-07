@@ -5666,7 +5666,6 @@ dependencies = [
  "octarium-sync",
  "octarium-ui-ipc",
  "octarium-ui-store",
- "octarium-ui-workspace",
  "serde",
  "tokio",
 ]
@@ -5871,6 +5870,8 @@ dependencies = [
  "octarium-protocol",
  "octarium-sync",
  "octarium-ui-ipc",
+ "octarium-ui-runtime",
+ "octarium-ui-store",
  "octarium-wire",
  "serde",
  "serde_json",

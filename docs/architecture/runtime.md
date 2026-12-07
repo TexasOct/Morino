@@ -36,7 +36,7 @@ octarium-ui
   工作区注册表。
 - daemon 注册是**离线**的：写在客户端目录的 `daemon-profiles-v1.json`（带锁与字节上限）。
   注册不授予进程管理权，运行期回执与工作区租约从不落盘。
-- [`octarium-ui-runtime`](../../ui/runtime/README.md) 持有无业务、无 NSH 的运行时内核（`tasks`、`scope`、`FeatureRuntime` / `FeatureRegistry`、`profile`、`reconnect`、`snapshot`、`observation`、`workspace_controller`、`mailbox`）；Git、Terminal、Files 和 Sessions 的运行时协调各自运行在所属 `ui/*` crate 的 `runtime` 模块中，而 `apps/octarium-client/src/runtime/` 仅保留守护进程连接、生命周期与兼容宿主的薄适配层。
+- [`octarium-ui-runtime`](../../ui/runtime/README.md) 持有无业务、无 NSH 的纯运行时内核（`tasks`、`scope`、`FeatureRuntime` / `FeatureRegistry`、`profile`、`reconnect`、`mailbox`）；[`octarium-ui-workspace`](../../ui/workspace/README.md) 作为独立低耦合的工作区基础框架 crate 持有 `controller`、`observation`、`snapshot` 与 `WorkspaceRuntime` 并承载 `FeatureRegistry`；Git、Terminal、Files 和 Sessions 的运行时协调各自运行在所属 `ui/*` crate 的 `runtime` 模块中，而 `apps/octarium-client/src/runtime/` 仅保留 daemon 管理、连接生命期与 `WorkspaceRuntimeHost` 端口适配。
 - 显式连接（`--socket PATH`、已保存的远程条目）是 attach-only：不启动、不重启、
   不接管进程。
 

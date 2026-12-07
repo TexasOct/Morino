@@ -457,6 +457,8 @@ fn multi_daemon_pool_keeps_host_projects_separate_and_isolates_failures() {
 
     // Creating a workspace for the shared project path on daemon B routes to B only.
     let created_rx = connection
+        .feature::<crate::runtime::WorkspaceHandle>()
+        .unwrap()
         .create_workspace(
             observing_b.request,
             observing_b.registry_service.clone().unwrap(),
@@ -929,14 +931,27 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
         Err(crate::RemoteError::Operation(error)) if error.code == octarium_api::ErrorCode::Unsupported
     ));
     assert!(
-        lane.set_host_name(service, version.clone(), "Forbidden".into())
-            .unwrap_err()
-            .contains("requires an authenticated local connection")
+        octarium_ui_workspace::registry::set_host_name(
+            lane.requests(),
+            service,
+            version.clone(),
+            "Forbidden".into(),
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("requires an authenticated local connection")
     );
     assert!(
-        lane.set_project_archived(service, project, version.clone(), true)
-            .unwrap_err()
-            .contains("requires an authenticated local connection")
+        octarium_ui_workspace::registry::set_project_archived(
+            lane.requests(),
+            service,
+            project.as_path(),
+            version.clone(),
+            true,
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("requires an authenticated local connection")
     );
     let unchanged = control_b.registry_snapshot().unwrap();
     assert_eq!(unchanged.version.as_ref(), Some(version));

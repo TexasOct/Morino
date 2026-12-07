@@ -52,9 +52,12 @@ impl Worker {
         if !self.model.connected || self.model.request != self.request.load(Ordering::Acquire) {
             return;
         }
+        let mut workspace_runtime = self
+            .workspace_runtime
+            .take()
+            .expect("workspace runtime mounted");
         let Self {
             prewarm,
-            features,
             tasks,
             request,
             ui_wake,
@@ -66,6 +69,7 @@ impl Worker {
             task_outcomes,
             ..
         } = self;
+        let features = workspace_runtime.features_mut();
         let candidates = octarium_ui_workspace::prewarm::candidates(
             workspace_rows(model),
             |backend_id| model.projects_for_backend(backend_id),
@@ -150,6 +154,7 @@ impl Worker {
                 );
             }
         }
+        self.workspace_runtime = Some(workspace_runtime);
         for (row, control, daemon) in candidates {
             let key = row.key.clone();
             let Some(ticket) = prewarm.admit(&key, &daemon, model.selected.as_ref()) else {

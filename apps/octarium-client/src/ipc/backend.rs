@@ -184,7 +184,7 @@ impl RemoteWorkspace {
             .map_err(RemoteError::from)
     }
 
-    pub(crate) fn archive_client(&self) -> &RemoteClient {
+    pub(crate) fn client(&self) -> &RemoteClient {
         &self.client
     }
 

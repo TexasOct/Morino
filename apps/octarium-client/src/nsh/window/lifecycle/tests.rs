@@ -106,10 +106,10 @@ fn accepted_publication_preserves_equality_and_settles_leaf_waits() {
     assert_eq!(leaf.session_awaiting.get(), None);
     // Marked text defers selection reconciliation until composition releases it.
     next.sessions.clear();
-    state.file_composing.set(true);
+    state.files_window().composing.set(true);
     batch(|| state.publish_accepted_model(next.clone()));
     assert!(leaf.selected.get().is_some());
-    state.file_composing.set(false);
+    state.files_window().composing.set(false);
     batch(|| state.publish_accepted_model(next));
     assert_eq!(leaf.selected.get(), None);
     observer.dispose();

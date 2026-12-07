@@ -1,9 +1,8 @@
 //! Control connection, project registration and workspace acquisition.
 
 pub(super) mod backend;
+pub(super) mod host;
 pub(super) mod prewarm;
-pub(super) mod registry;
-pub(crate) mod worktree;
 
 #[cfg(test)]
 mod tests;
@@ -137,7 +136,7 @@ impl Observation {
         let daemon_service = workspace.daemon_service_id()?;
         let backend = workspace.backend();
         let service = backend.identity();
-        let observer = octarium_ui_runtime::observation::WorkspaceObserver::subscribe(
+        let observer = octarium_ui_workspace::observation::WorkspaceObserver::subscribe(
             &backend,
             workspace.key().clone(),
         )?;
@@ -209,11 +208,11 @@ impl Worker {
         );
         let mut changed = report.changed;
         if let Some(observation) = &self.observation {
-            let obs_health = observation.workspace.archive_client().link_health();
+            let obs_health = observation.workspace.client().link_health();
             if daemons::is_dead_link(Some(obs_health)) {
                 observation
                     .workspace
-                    .archive_client()
+                    .client()
                     .disconnect("Heartbeat probe timed out after 3 consecutive misses");
             }
         }
@@ -344,7 +343,7 @@ impl Worker {
         let primary_hostname = self.backend.server_hostname().flatten();
         self.daemons
             .set_primary_connected(registry_service.clone(), &registry, primary_hostname);
-        self.features.notify_primary_connected();
+        self.with_workspace_runtime(|_, ws| ws.features_mut().notify_primary_connected());
         if selected_on_secondary {
             self.reconnect.clear();
             self.model.reconnect = self.reconnect.snapshot();
@@ -464,17 +463,19 @@ impl Worker {
         let hints = ui_hints;
         {
             let scope_healthy = self.scope_healthy();
-            let mut ctx = octarium_ui_runtime::feature::PollContext {
-                now: Instant::now(),
-                stopping: self.stop.load(Ordering::Acquire),
-                active_request: self.model.request,
-                current_request: &self.request,
-                scope_healthy,
-                tasks: &mut self.tasks,
-                ui_wake: &self.ui_wake,
-            };
-            self.features
-                .notify_select_started(request, &key, &control, &mut ctx);
+            self.with_workspace_runtime(|worker, ws| {
+                let mut ctx = octarium_ui_runtime::feature::PollContext {
+                    now: Instant::now(),
+                    stopping: worker.stop.load(Ordering::Acquire),
+                    active_request: worker.model.request,
+                    current_request: &worker.request,
+                    scope_healthy,
+                    tasks: &mut worker.tasks,
+                    ui_wake: &worker.ui_wake,
+                };
+                ws.features_mut()
+                    .notify_select_started(request, &key, &control, &mut ctx);
+            });
         }
         let started = Instant::now();
         let foreground = SelectionRequest {
@@ -670,33 +671,35 @@ impl Worker {
         observation.incarnation = incarnation;
         {
             let owner: Arc<dyn std::any::Any + Send + Sync> = observation.workspace.clone();
-            let attachment = octarium_ui_runtime::scope::ScopeAttachment {
-                request,
-                incarnation,
-                service: &observation.service,
-                daemon_service: &observation.daemon_service,
-                workspace: observation.workspace.key(),
-                root: observation.workspace.workspace_root(),
-                requests: observation.workspace.requests(),
-                owner: &owner,
-                store: self.presentation.get(),
-                reconnecting: retain,
-                restore_hints: &hints,
-                map_request_error: crate::ipc::backend::map_request_error,
-            };
             let scope_healthy = observation.observer.is_healthy();
-            let mut ctx = octarium_ui_runtime::feature::PollContext {
-                now: Instant::now(),
-                stopping: self.stop.load(Ordering::Acquire),
-                active_request: self.model.request,
-                current_request: &self.request,
-                scope_healthy,
-                tasks: &mut self.tasks,
-                ui_wake: &self.ui_wake,
-            };
-            self.features
-                .notify_scope_attached(&attachment, &mut ctx)
-                .map_err(Failure::from)?;
+            self.with_workspace_runtime(|worker, ws| {
+                let attachment = octarium_ui_runtime::scope::ScopeAttachment {
+                    request,
+                    incarnation,
+                    service: &observation.service,
+                    daemon_service: &observation.daemon_service,
+                    workspace: observation.workspace.key(),
+                    root: observation.workspace.workspace_root(),
+                    requests: observation.workspace.requests(),
+                    owner: &owner,
+                    store: worker.presentation.get(),
+                    reconnecting: retain,
+                    restore_hints: &hints,
+                    map_request_error: crate::ipc::backend::map_request_error,
+                };
+                let mut ctx = octarium_ui_runtime::feature::PollContext {
+                    now: Instant::now(),
+                    stopping: worker.stop.load(Ordering::Acquire),
+                    active_request: worker.model.request,
+                    current_request: &worker.request,
+                    scope_healthy,
+                    tasks: &mut worker.tasks,
+                    ui_wake: &worker.ui_wake,
+                };
+                ws.features_mut()
+                    .notify_scope_attached(&attachment, &mut ctx)
+            })
+            .map_err(Failure::from)?;
         }
         self.commit_workspace_observation(lease, observation, snapshot_ready, hints);
         Ok(())
@@ -740,31 +743,34 @@ impl Worker {
         }
         {
             let owner: Arc<dyn std::any::Any + Send + Sync> = observation.workspace.clone();
-            let attachment = octarium_ui_runtime::scope::ScopeAttachment {
-                request: self.model.request,
-                incarnation: observation.incarnation,
-                service: &observation.service,
-                daemon_service: &observation.daemon_service,
-                workspace: observation.workspace.key(),
-                root: observation.workspace.workspace_root(),
-                requests: observation.workspace.requests(),
-                owner: &owner,
-                store: self.presentation.get(),
-                reconnecting: false,
-                restore_hints: &hints,
-                map_request_error: crate::ipc::backend::map_request_error,
-            };
             let scope_healthy = self.scope_healthy();
-            let mut ctx = octarium_ui_runtime::feature::PollContext {
-                now: Instant::now(),
-                stopping: self.stop.load(Ordering::Acquire),
-                active_request: self.model.request,
-                current_request: &self.request,
-                scope_healthy,
-                tasks: &mut self.tasks,
-                ui_wake: &self.ui_wake,
-            };
-            self.features.notify_scope_revealed(&attachment, &mut ctx);
+            self.with_workspace_runtime(|worker, ws| {
+                let attachment = octarium_ui_runtime::scope::ScopeAttachment {
+                    request: worker.model.request,
+                    incarnation: observation.incarnation,
+                    service: &observation.service,
+                    daemon_service: &observation.daemon_service,
+                    workspace: observation.workspace.key(),
+                    root: observation.workspace.workspace_root(),
+                    requests: observation.workspace.requests(),
+                    owner: &owner,
+                    store: worker.presentation.get(),
+                    reconnecting: false,
+                    restore_hints: &hints,
+                    map_request_error: crate::ipc::backend::map_request_error,
+                };
+                let mut ctx = octarium_ui_runtime::feature::PollContext {
+                    now: Instant::now(),
+                    stopping: worker.stop.load(Ordering::Acquire),
+                    active_request: worker.model.request,
+                    current_request: &worker.request,
+                    scope_healthy,
+                    tasks: &mut worker.tasks,
+                    ui_wake: &worker.ui_wake,
+                };
+                ws.features_mut()
+                    .notify_scope_revealed(&attachment, &mut ctx);
+            });
         }
         self.model.status = Status::Observing;
     }

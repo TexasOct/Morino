@@ -24,11 +24,60 @@ use octarium_wire::{
     registry::WireClientImport,
 };
 
+use octarium_ui_surface::window::rename::RenamePhase as Phase;
+use octarium_ui_workspace::{
+    registry::rename::{self as registry_rename, Capture as _},
+    runtime::rename::{
+        NameError, ProjectCapture, RegistryCapture, RenameTicket, WorkspaceCapture as Capture,
+        queue_rename, validate_name,
+    },
+    snapshot::WorkspaceRow,
+};
+
 use super::*;
 use crate::{
-    ipc::{RegistryCommandOutcome, fixtures::ScriptedControl},
-    runtime::snapshot::WorkspaceRow,
+    ipc::{RegistryCommandObservation, RegistryCommandOutcome, fixtures::ScriptedControl},
+    runtime::{Connection, Snapshot, Worker, WorkspaceHandle, WorkspaceRuntime},
 };
+use std::{
+    sync::{Arc, Mutex, atomic::Ordering, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone)]
+struct Ticket(RenameTicket<RegistryCommandObservation>);
+
+impl Ticket {
+    fn phase(&self) -> Phase {
+        match self.0.phase() {
+            registry_rename::Phase::Pending => Phase::Pending,
+            registry_rename::Phase::Completed => Phase::Completed,
+            registry_rename::Phase::Failed(reason) => Phase::Failed(reason),
+            registry_rename::Phase::Unknown(reason) => Phase::Unknown(reason),
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        crate::async_runtime::spawn(self.0.check_future()?);
+        Ok(())
+    }
+}
+
+fn begin_workspace_rename(worker: &mut Worker, capture: Capture, name: String) -> Ticket {
+    let (queued, ticket) = queue_rename(RegistryCapture::Workspace(capture), name);
+    let mut rt = worker.workspace_runtime.take().unwrap();
+    rt.begin_rename(queued, worker);
+    worker.workspace_runtime = Some(rt);
+    Ticket(ticket)
+}
+
+fn poll_workspace_rename(worker: &mut Worker) -> bool {
+    let mut rt = worker.workspace_runtime.take().unwrap();
+    let changed = rt.poll_renames(worker);
+    worker.workspace_runtime = Some(rt);
+    changed
+}
 
 mod backends;
 
@@ -218,13 +267,17 @@ impl Harness {
             client_directory: std::path::PathBuf::new(),
         };
         let mut handles = octarium_ui_runtime::feature::FeatureHandles::default();
+        let mut features = octarium_ui_runtime::feature::FeatureRegistry::default();
         octarium_ui_sessions::runtime::install::<RemoteWorkspace>(
             &env,
             &mut handles,
-            &mut worker.features,
+            &mut features,
             crate::async_runtime::runtime().clone(),
             None,
         );
+        let (ws_handle, ws_runtime) = WorkspaceRuntime::install(&env, features);
+        handles.insert(ws_handle);
+        worker.workspace_runtime = Some(ws_runtime);
         let sessions = handles
             .get::<SessionsHandle>()
             .expect("sessions feature installed")
@@ -281,19 +334,20 @@ impl Harness {
             restore_hints: &[],
             map_request_error: crate::ipc::backend::map_request_error,
         };
-        let mut ctx = octarium_ui_runtime::feature::PollContext {
-            now: Instant::now(),
-            stopping: false,
-            active_request: fixture.snapshot.request,
-            current_request: &self.worker.request,
-            scope_healthy: true,
-            tasks: &mut self.worker.tasks,
-            ui_wake: &self.worker.ui_wake,
-        };
-        self.worker
-            .features
-            .notify_scope_attached(&attachment, &mut ctx)
-            .unwrap();
+        self.worker.with_workspace_runtime(|worker, ws| {
+            let mut ctx = octarium_ui_runtime::feature::PollContext {
+                now: Instant::now(),
+                stopping: false,
+                active_request: fixture.snapshot.request,
+                current_request: &worker.request,
+                scope_healthy: true,
+                tasks: &mut worker.tasks,
+                ui_wake: &worker.ui_wake,
+            };
+            ws.features_mut()
+                .notify_scope_attached(&attachment, &mut ctx)
+                .unwrap();
+        });
         self.sessions.seed_sessions_for_test(
             octarium_ui_runtime::scope::ScopeStamp {
                 request: fixture.snapshot.request,
@@ -312,7 +366,10 @@ impl Harness {
     }
     pub(crate) fn pump(&mut self) {
         self.worker.pane_commands();
-        self.worker.poll_workspace_rename();
+        let mut rt = self.worker.workspace_runtime.take().unwrap();
+        rt.drain(&mut self.worker);
+        rt.poll_renames(&mut self.worker);
+        self.worker.workspace_runtime = Some(rt);
         self.worker.poll_features();
     }
 }
@@ -553,11 +610,13 @@ fn scripted_rename(
         .unwrap()
         .observation();
     let request = capture.scope().0;
-    let (queued, ticket) = RegistryQueue::new(capture, name.into());
+    let (queued, ticket) = queue_rename(capture, name.into());
     let (sender, result) = tokio::sync::oneshot::channel();
     let task = worker
-        .renames
-        .begin(
+        .workspace_runtime
+        .as_mut()
+        .unwrap()
+        .begin_rename_with(
             queued,
             || false,
             || request,
@@ -615,12 +674,20 @@ fn exact_receipt_updates_only_the_captured_row_without_selection_or_older_rollba
         delivery,
         RegistryCommandOutcome::Completed(Box::new(receipt(&capture))),
     );
-    assert!(worker.poll_workspace_rename());
+    assert!(poll_workspace_rename(&mut worker));
     assert_eq!(ticket.phase(), Phase::Completed);
-    assert!(worker.renames.unresolved().next().is_none());
+    assert!(
+        worker
+            .workspace_runtime
+            .as_ref()
+            .unwrap()
+            .unresolved()
+            .next()
+            .is_none()
+    );
     assert_eq!(worker.model.workspaces[0].title, "New name");
     assert_eq!(worker.model.selected, Some(other));
-    assert!(!worker.poll_workspace_rename());
+    assert!(!poll_workspace_rename(&mut worker));
     for replaced_service in [false, true] {
         let (mut worker, ticket, capture, delivery) = pending();
         worker.model.workspaces[0].title = "Newer name".into();
@@ -632,7 +699,7 @@ fn exact_receipt_updates_only_the_captured_row_without_selection_or_older_rollba
             delivery,
             RegistryCommandOutcome::Completed(Box::new(receipt(&capture))),
         );
-        worker.poll_workspace_rename();
+        poll_workspace_rename(&mut worker);
         assert_eq!(worker.model.workspaces[0].title, "Newer name");
         assert_eq!(
             ticket.phase(),
@@ -671,22 +738,46 @@ fn mismatched_or_ambiguous_receipts_keep_custody_without_changing_the_name() {
             _ => RegistryCommandOutcome::Completed(Box::new(result)),
         };
         complete(delivery, outcome);
-        worker.poll_workspace_rename();
+        poll_workspace_rename(&mut worker);
         assert!(matches!(ticket.phase(), Phase::Unknown(_)));
-        assert!(worker.renames.unresolved().next().is_some());
+        assert!(
+            worker
+                .workspace_runtime
+                .as_ref()
+                .unwrap()
+                .unresolved()
+                .next()
+                .is_some()
+        );
         assert_eq!(worker.model.workspaces[0].title, "Old name");
-        let second = worker.begin_workspace_rename(capture, "Third name".into());
+        let second = begin_workspace_rename(&mut worker, capture, "Third name".into());
         assert!(matches!(second.phase(), Phase::Failed(_)));
-        assert!(worker.renames.unresolved().next().is_some());
+        assert!(
+            worker
+                .workspace_runtime
+                .as_ref()
+                .unwrap()
+                .unresolved()
+                .next()
+                .is_some()
+        );
     }
     let (mut worker, ticket, _, delivery) = pending();
     complete(
         delivery,
         RegistryCommandOutcome::Failed(BackendError::new(ErrorCode::StaleRevision, "name changed")),
     );
-    worker.poll_workspace_rename();
+    poll_workspace_rename(&mut worker);
     assert!(matches!(ticket.phase(), Phase::Failed(_)));
-    assert!(worker.renames.unresolved().next().is_none());
+    assert!(
+        worker
+            .workspace_runtime
+            .as_ref()
+            .unwrap()
+            .unresolved()
+            .next()
+            .is_none()
+    );
     assert_eq!(worker.model.workspaces[0].title, "Old name");
 }
 
@@ -715,9 +806,17 @@ fn stale_capture_and_ambiguous_identity_are_refused_before_any_rpc() {
             4 => h.worker.model.connected = false,
             _ => unreachable!(),
         }
-        let ticket = h.worker.begin_workspace_rename(capture, "New name".into());
+        let ticket = begin_workspace_rename(&mut h.worker, capture, "New name".into());
         assert!(matches!(ticket.phase(), Phase::Failed(_)));
-        assert!(h.worker.renames.unresolved().next().is_none());
+        assert!(
+            h.worker
+                .workspace_runtime
+                .as_ref()
+                .unwrap()
+                .unresolved()
+                .next()
+                .is_none()
+        );
         assert_eq!(*calls.lock().unwrap(), 0);
     }
 }
@@ -748,12 +847,15 @@ fn original_execution_is_nonblocking_and_selection_changes_never_retarget_it() {
         })
     });
     let mut h = Harness::new(peer.control.clone());
-    let ticket = h
-        .connection
-        .as_ref()
-        .unwrap()
-        .rename_workspace(expected.clone(), "New name".into())
-        .unwrap();
+    let ticket = Ticket(
+        h.connection
+            .as_ref()
+            .unwrap()
+            .feature::<WorkspaceHandle>()
+            .unwrap()
+            .rename_workspace(expected.clone(), "New name".into())
+            .unwrap(),
+    );
     h.pump();
     arrived.recv_timeout(Duration::from_secs(3)).unwrap();
     assert_eq!(ticket.phase(), Phase::Pending);

@@ -14,17 +14,25 @@ fn starting_composition_closes_the_context_menu_and_ending_it_does_not_reopen() 
         let old_close = ui.labels["Close tab"];
         run(&mut ui, move |state| {
             if terminal {
-                state.terminal_mounts.composing_for_test().set(true);
+                state
+                    .terminal_window()
+                    .mounts
+                    .composing_for_test()
+                    .set(true);
             } else {
-                state.file_composing.set(true);
+                state.files_window().composing.set(true);
             }
         });
         assert!(ui.menu_items().is_empty());
         run(&mut ui, move |state| {
             if terminal {
-                state.terminal_mounts.composing_for_test().set(false);
+                state
+                    .terminal_window()
+                    .mounts
+                    .composing_for_test()
+                    .set(false);
             } else {
-                state.file_composing.set(false);
+                state.files_window().composing.set(false);
             }
         });
         assert!(ui.menu_items().is_empty());
@@ -55,12 +63,12 @@ fn ime_navigation_guard_does_not_dim_dock_tabs_or_panel_menus() {
         ui.labels[&copy.tr(MessageId::WorkspacePanelOptions, &[])],
     ];
     let opacity = targets.map(|id| ui.styles[&id].opacity);
-    run(&mut ui, |state| state.file_composing.set(true));
+    run(&mut ui, |state| state.files_window().composing.set(true));
     for (id, opacity) in targets.into_iter().zip(opacity) {
         assert!(ui.accessibility[&id].state.disabled);
         assert_eq!(ui.styles[&id].opacity, opacity, "IME dimmed {id:?}");
     }
-    run(&mut ui, |state| state.file_composing.set(false));
+    run(&mut ui, |state| state.files_window().composing.set(false));
     for (id, opacity) in targets.into_iter().zip(opacity) {
         assert!(!ui.accessibility[&id].state.disabled);
         assert_eq!(ui.styles[&id].opacity, opacity);

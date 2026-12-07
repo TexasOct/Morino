@@ -4,7 +4,7 @@ use octarium_ui_sessions::tab::SessionTabSnapshot;
 use super::*;
 use crate::{
     nsh::window::rename::Target,
-    runtime::rename::tests::{Harness, peer},
+    runtime::tests::rename::{Harness, peer},
 };
 
 fn eligible_ui(

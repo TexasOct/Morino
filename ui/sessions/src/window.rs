@@ -1,29 +1,36 @@
 //! Window-scoped session host projection, lifecycle custody, close admission, and first-send state.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
+    collections::HashSet,
     rc::Rc,
     time::{Duration, Instant},
 };
 
 use nsh_core::{
     element::reactive::{Owner, computed},
-    prelude::{Memo, Signal, batch, cleanup},
+    prelude::{Memo, Signal, SignalEquals, batch, cleanup, signal, signal_with},
 };
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
+use octarium_domain::workspace::SessionTabLabels;
+use octarium_ui_message::view::SendFlightHost;
 use octarium_ui_surface::window::close::{CloseHandle, ClosePromptItem};
 use octarium_ui_window::{
+    feature::WindowFeature,
     pane::PaneItem,
     placement::{Placements, ResourceIdentity, ResourcePlacementId},
 };
 
 use crate::{
-    composer::state::{Composer, ComposerModel},
+    composer::{
+        port::SessionPort,
+        state::{Composer, ComposerModel, ComposerSequencer},
+    },
     controller::{
         closing::{CloseIntent, ClosedSession},
         creation::FirstPromptReceipt,
     },
-    first_prompt::Handoff,
+    first_prompt::{Handoff, workspace::Creation as WorkspaceCreation},
     row::SessionRow,
     runtime::SessionsHandle,
     tab::{CloseSnapshot, close_summary},
@@ -31,6 +38,64 @@ use crate::{
 
 pub const HOST_SOFT_LIMIT: usize = 8;
 pub const FIRST_SEND_DOCK_TIME: Duration = Duration::from_millis(240);
+
+/// Window-scoped Sessions state registered as a `WindowFeature` plugin.
+#[derive(Clone)]
+pub struct SessionsWindowState {
+    pub port: Rc<RefCell<Option<Rc<dyn SessionPort>>>>,
+    pub hosts: Signal<Vec<SessionComposerHost>>,
+    pub instances: Signal<Vec<SessionInstance>>,
+    // Cleanup must not read signals: NSH may dispose their owner first.
+    pub host_custody: Rc<RefCell<Vec<SessionComposerHost>>>,
+    /// Last observed display-only labels for the active workspace's layout.
+    pub saved_session_tab_labels: Signal<Option<(WorkspaceKey, Rc<SessionTabLabels>)>>,
+    /// Composer-to-transcript send feedback. Window-owned so every retained
+    /// reading row observes the same signal across commits.
+    pub send_flight: SendFlightHost,
+    /// One send observer per retained reading, registered by its first commit.
+    pub flight_observed: Rc<RefCell<HashSet<SessionKey>>>,
+    pub workspace_creation: Signal<Option<WorkspaceCreation>>,
+    pub first_send: Signal<Option<FirstSend>>,
+    pub sequencer: ComposerSequencer,
+}
+
+impl SessionsWindowState {
+    pub fn new(port: Option<Rc<dyn SessionPort>>) -> Self {
+        Self {
+            port: Rc::new(RefCell::new(port)),
+            hosts: signal(Vec::new()),
+            instances: signal(Vec::new()),
+            host_custody: Rc::default(),
+            saved_session_tab_labels: signal(None),
+            send_flight: SendFlightHost {
+                expecting_fresh_user: signal(false),
+            },
+            flight_observed: Rc::default(),
+            workspace_creation: signal_with(None, SignalEquals::Never),
+            first_send: signal_with(None, SignalEquals::Never),
+            sequencer: ComposerSequencer::default(),
+        }
+    }
+
+    pub fn port(&self) -> Option<Rc<dyn SessionPort>> {
+        self.port.borrow().clone()
+    }
+
+    pub fn set_port(&self, port: Option<Rc<dyn SessionPort>>) {
+        *self.port.borrow_mut() = port;
+    }
+}
+
+impl WindowFeature for SessionsWindowState {
+    fn id(&self) -> &'static str {
+        "sessions"
+    }
+
+    fn blocks_navigation(&self) -> bool {
+        self.hosts
+            .with(|hosts| hosts.iter().any(|host| host.composer.composing().get()))
+    }
+}
 
 /// Revision/generation are receipt fences, not native-host identity.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -487,5 +552,18 @@ mod tests {
             .sessions
             .is_empty()
         );
+    }
+
+    #[test]
+    fn sessions_window_state_registers_plugin_id_and_unblocked_default() {
+        let runtime = nsh_core::element::reactive::Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = nsh_core::element::reactive::create_root(|| {
+            let state = SessionsWindowState::new(None);
+            assert_eq!(state.id(), "sessions");
+            assert!(!state.blocks_navigation());
+            assert!(state.port().is_none());
+        });
+        owner.dispose();
     }
 }

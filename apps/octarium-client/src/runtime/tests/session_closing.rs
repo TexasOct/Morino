@@ -84,6 +84,14 @@ pub(crate) fn key() -> SessionKey {
 }
 
 pub(in crate::runtime) fn worker() -> Worker {
+    let env = octarium_ui_runtime::feature::RuntimeEnv {
+        request: Arc::new(AtomicU64::new(1)),
+        stop: Arc::new(AtomicBool::new(false)),
+        worker_notify: Arc::default(),
+        ui_wake: Arc::default(),
+        client_directory: std::path::PathBuf::new(),
+    };
+    let (_, workspace_runtime) = WorkspaceRuntime::install(&env, Default::default());
     Worker {
         backend: BackendOwner::new(
             crate::management::LocalProfile::attach(std::path::PathBuf::new()),
@@ -92,9 +100,9 @@ pub(in crate::runtime) fn worker() -> Worker {
         daemons: daemons::DaemonPool::default(),
         actions: Arc::default(),
         latest: Arc::default(),
-        ui_wake: Arc::default(),
-        request: Arc::new(AtomicU64::new(1)),
-        stop: Arc::new(AtomicBool::new(false)),
+        ui_wake: env.ui_wake,
+        request: env.request,
+        stop: env.stop,
         observation: None,
         observation_incarnation: 0,
         has_observed_content: false,
@@ -104,13 +112,12 @@ pub(in crate::runtime) fn worker() -> Worker {
         retain_content: false,
         pane_intents: mpsc::sync_channel(1).1,
         project_roots: mpsc::sync_channel(1).1,
-        renames: Default::default(),
+        workspace_runtime: Some(workspace_runtime),
         workspace_lanes: Arc::default(),
         locale: Arc::new(Mutex::new(SupportedLocale::default())),
         locale_applied: SupportedLocale::default(),
         presentation: Arc::default(),
         tasks: tasks::TaskRunner::default(),
-        features: Default::default(),
         task_outcomes: Arc::default(),
         prewarm: Default::default(),
         prewarm_window_ready: Arc::default(),
@@ -140,19 +147,21 @@ impl Harness {
             client_directory: std::path::PathBuf::new(),
         };
         let mut feature_handles = octarium_ui_runtime::feature::FeatureHandles::default();
-        octarium_ui_files::runtime::install::<RemoteWorkspace, _>(
-            &env,
-            &mut feature_handles,
-            &mut worker.features,
-            crate::preferences::ClientDraftPersistenceHost,
-        );
-        octarium_ui_sessions::runtime::install::<RemoteWorkspace>(
-            &env,
-            &mut feature_handles,
-            &mut worker.features,
-            crate::async_runtime::runtime().clone(),
-            None,
-        );
+        worker.with_workspace_runtime(|_, ws| {
+            octarium_ui_files::runtime::install::<RemoteWorkspace, _>(
+                &env,
+                &mut feature_handles,
+                ws.features_mut(),
+                crate::preferences::ClientDraftPersistenceHost,
+            );
+            octarium_ui_sessions::runtime::install::<RemoteWorkspace>(
+                &env,
+                &mut feature_handles,
+                ws.features_mut(),
+                crate::async_runtime::runtime().clone(),
+                None,
+            );
+        });
         let files = feature_handles
             .get::<octarium_ui_files::runtime::FilesHandle<RemoteWorkspace>>()
             .expect("files feature installed")

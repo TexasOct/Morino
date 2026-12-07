@@ -25,33 +25,37 @@ fn TerminalDragFixture() -> impl IntoElement {
     let (state, _, _) = populate(ViewState::fixture_unavailable());
     let no = computed(|| false);
     let noop: Rc<dyn Fn()> = Rc::new(|| {});
-    state.terminal_mounts.projections_for_test().update(|p| {
-        p.insert(
-            10,
-            octarium_ui_terminal::view::TabProjection {
-                request: 10,
-                workspace: state.model.with(|model| model.selected.clone()).unwrap(),
-                state: computed(|| TerminalTabState::NotStarted),
-                agent_kind: None,
-                agent: computed(|| None),
-                program_status: None,
-                actions: TerminalActions {
-                    can_launch: computed(|| true),
-                    can_attach: no,
-                    can_close: no,
-                    confirmation_open: no,
-                    close_decision: computed(|| None),
-                    can_confirm_close: no,
-                    can_cancel_close: no,
-                    confirm_close: noop.clone(),
-                    cancel_close: noop.clone(),
-                    launch: Rc::new(|| LAUNCHES.set(LAUNCHES.get() + 1)),
-                    attach: noop.clone(),
-                    close: noop,
+    state
+        .terminal_window()
+        .mounts
+        .projections_for_test()
+        .update(|p| {
+            p.insert(
+                10,
+                octarium_ui_terminal::view::TabProjection {
+                    request: 10,
+                    workspace: state.model.with(|model| model.selected.clone()).unwrap(),
+                    state: computed(|| TerminalTabState::NotStarted),
+                    agent_kind: None,
+                    agent: computed(|| None),
+                    program_status: None,
+                    actions: TerminalActions {
+                        can_launch: computed(|| true),
+                        can_attach: no,
+                        can_close: no,
+                        confirmation_open: no,
+                        close_decision: computed(|| None),
+                        can_confirm_close: no,
+                        can_cancel_close: no,
+                        confirm_close: noop.clone(),
+                        cancel_close: noop.clone(),
+                        launch: Rc::new(|| LAUNCHES.set(LAUNCHES.get() + 1)),
+                        attach: noop.clone(),
+                        close: noop,
+                    },
                 },
-            },
-        );
-    });
+            );
+        });
     let pane = Pane::new(&state);
     pane.open_terminal_binding(10);
     let items = pane.items();
@@ -138,11 +142,11 @@ fn TerminalDragFixture() -> impl IntoElement {
             );
             assert!(state.closes.get().requests.is_empty());
             assert_eq!(LAUNCHES.get(), 1, "drop must finish terminal activation");
-            assert!(state.terminal_focus.pending_for_test());
+            assert!(state.terminal_window().focus.pending_for_test());
             state.try_terminal_focus(10, true);
             state.try_terminal_focus(10, true);
             assert_eq!(FOCUSES.get(), 1);
-            assert!(!state.terminal_focus.pending_for_test());
+            assert!(!state.terminal_window().focus.pending_for_test());
             assert_eq!(
                 state.focused_content.get(),
                 Some((

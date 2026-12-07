@@ -182,8 +182,8 @@ impl Layout {
         });
         let selected = pane.selected();
         let composing = state.composing();
-        let file_composing = state.file_composing;
-        let terminal_composing = state.terminal_mounts.composing();
+        let file_composing = state.files_window().composing;
+        let terminal_composing = state.terminal_window().mounts.composing();
         let conversation_visible = computed(move || {
             composing.get()
                 || (!file_composing.get()
@@ -275,7 +275,7 @@ impl Layout {
         let overlay = layout.clone();
         let lease = octarium_ui_theme::occlusion::Lease::focus_only();
         effect(move || lease.set(overlay.focus_overlay_open()));
-        let file_opened = state.file_opened;
+        let file_opened = state.files_window().opened;
         let opened_layout = layout.clone();
         let seen_file_open = std::cell::Cell::new(file_opened.get_untracked());
         effect(move || {
@@ -362,8 +362,8 @@ impl Layout {
     pub(crate) fn for_pane(&self, state: &ViewState, pane: &Pane) -> Self {
         let selected = pane.selected();
         let composing = state.composing();
-        let file = state.file_composing;
-        let terminal = state.terminal_mounts.composing();
+        let file = state.files_window().composing;
+        let terminal = state.terminal_window().mounts.composing();
         let placements = state.placements;
         let id = state.leaf_id();
         let editor_here = computed(move || {
@@ -476,7 +476,8 @@ impl Layout {
     pub(crate) fn show_auxiliary(&self, state: &ViewState, choice: AuxiliaryPage) {
         if state.navigation_blocked()
             || state
-                .file_creation
+                .files_window()
+                .creation
                 .active()
                 .with(|naming| naming.as_ref().is_some_and(|file| file.composing.get()))
         {
@@ -652,13 +653,17 @@ impl Layout {
         }
         escape_admitted(
             state.navigation_blocked(),
-            state.file_composing.get(),
-            state.terminal_mounts.composing().get(),
-            state.terminal_mounts.projections().with(|projection| {
-                projection
-                    .values()
-                    .any(|projection| projection.actions.confirmation_open.get())
-            }),
+            state.files_window().composing.get(),
+            state.terminal_window().mounts.composing().get(),
+            state
+                .terminal_window()
+                .mounts
+                .projections()
+                .with(|projection| {
+                    projection
+                        .values()
+                        .any(|projection| projection.actions.confirmation_open.get())
+                }),
             (self.compact.get() && self.navigation_overlay_open.get())
                 || (self.inspector_overlay.get() && self.inspector_overlay_open.get()),
         )

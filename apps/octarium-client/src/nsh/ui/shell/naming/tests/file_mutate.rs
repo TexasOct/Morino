@@ -263,7 +263,7 @@ fn file_rename_and_delete_dialogs_execute_wire_operations_and_surface_errors() {
 
 #[test]
 fn tree_mutation_confirmation_refuses_a_replaced_files_scope() {
-    use crate::nsh::window::files::mutate::FileMutation;
+    use octarium_ui_files::view::files::form::FileMutation;
 
     let peer = files_peer(Arc::default(), |_| None);
     let mut harness = FilesHarness::new();
@@ -277,7 +277,7 @@ fn tree_mutation_confirmation_refuses_a_replaced_files_scope() {
             if rename {
                 (state.files_mutate_callbacks().rename)(target, element_ref()).unwrap();
                 let FileMutation::Rename { value, .. } =
-                    state.file_mutation.get_untracked().unwrap()
+                    state.files_window().mutation.get_untracked().unwrap()
                 else {
                     panic!("expected rename form");
                 };
@@ -285,7 +285,13 @@ fn tree_mutation_confirmation_refuses_a_replaced_files_scope() {
             } else {
                 (state.files_mutate_callbacks().delete)(target, element_ref()).unwrap();
             }
-            let token = state.file_mutation.get_untracked().unwrap().token().clone();
+            let token = state
+                .files_window()
+                .mutation
+                .get_untracked()
+                .unwrap()
+                .token()
+                .clone();
             state
                 .model
                 .update(|model| model.files.scope.as_mut().unwrap().incarnation += 1);
@@ -294,7 +300,7 @@ fn tree_mutation_confirmation_refuses_a_replaced_files_scope() {
             } else {
                 state.confirm_file_delete(&token);
             }
-            let (pending, error) = match state.file_mutation.get_untracked().unwrap() {
+            let (pending, error) = match state.files_window().mutation.get_untracked().unwrap() {
                 FileMutation::Rename { pending, error, .. }
                 | FileMutation::Delete { pending, error, .. } => (pending, error),
             };
@@ -370,7 +376,8 @@ fn tab_rename_dialog_rejects_stale_callbacks_and_submits_once() {
     let captured = prior.clone();
     run(&mut ui, move |state| {
         *captured.borrow_mut() = state
-            .file_mutation
+            .files_window()
+            .mutation
             .with_untracked(|form| form.as_ref().map(|form| form.token().clone()));
         state.dismiss_file_mutation();
     });
@@ -380,7 +387,13 @@ fn tab_rename_dialog_rejects_stale_callbacks_and_submits_once() {
     assert!(ui.has_test_id("shared-naming-dialog"));
     assert_eq!(renames.load(Ordering::SeqCst), 0);
     run(&mut ui, |state| {
-        let token = state.file_mutation.get_untracked().unwrap().token().clone();
+        let token = state
+            .files_window()
+            .mutation
+            .get_untracked()
+            .unwrap()
+            .token()
+            .clone();
         let (listener, ()) = nsh_core::element::reactive::create_root(|| {
             state.confirm_file_rename(&token);
         });

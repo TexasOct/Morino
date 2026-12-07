@@ -3,7 +3,6 @@
 //! Blocking calls belong on the caller's background executor; workspace tokens
 //! and cancellation admission remain memory-only. This module never opens a
 //! backend store or constructs an agent runtime.
-mod archive;
 pub(crate) mod backend;
 mod connect;
 mod control;

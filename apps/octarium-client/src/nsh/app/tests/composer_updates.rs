@@ -30,10 +30,12 @@ fn ComposerWorkspaceWithSidebar() -> impl IntoElement {
 }
 
 fn render_composer_workspace(with_sidebar: bool) -> impl IntoElement {
-    let mut state = ViewState::fixture_unavailable();
+    let state = ViewState::fixture_unavailable();
     let mailbox = Rc::new(Mailbox::default());
     MAILBOX.with(|slot| *slot.borrow_mut() = Some(mailbox.clone()));
-    state.port = Some(mailbox as Rc<dyn SessionPort>);
+    state
+        .sessions_window()
+        .set_port(Some(mailbox as Rc<dyn SessionPort>));
     provide_context(crate::nsh::ui::notifications::Notifications::new());
     let copy = signal_with(
         Rc::new(RefCell::new(octarium_i18n::I18n::new(

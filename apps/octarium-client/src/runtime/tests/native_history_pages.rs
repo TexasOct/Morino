@@ -286,6 +286,8 @@ fn two_unix_clients_page_pi_history_in_a_linked_checkout() {
     assert!(base.status.success());
     let base = String::from_utf8(base.stdout).unwrap().trim().to_owned();
     let pending = connection
+        .feature::<WorkspaceHandle>()
+        .unwrap()
         .create_workspace(
             model.request,
             service,

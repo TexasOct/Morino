@@ -33,6 +33,10 @@ impl WindowFeatureHandles {
 pub trait WindowFeature {
     fn id(&self) -> &'static str;
 
+    fn blocks_navigation(&self) -> bool {
+        false
+    }
+
     fn on_poll(&mut self) {}
 
     fn on_workspace_selected(&mut self, _workspace: Option<&WorkspaceKey>) {}
@@ -54,6 +58,12 @@ impl WindowFeatureRegistry {
             "duplicate window feature registration for id '{id}'"
         );
         self.features.push(feature);
+    }
+
+    pub fn any_blocks_navigation(&self) -> bool {
+        self.features
+            .iter()
+            .any(|feature| feature.blocks_navigation())
     }
 
     pub fn poll_all(&mut self) {
@@ -129,6 +139,36 @@ mod tests {
         registry.poll_all();
         registry.notify_shutdown();
         assert_eq!(*events.borrow(), vec!["select", "poll", "shutdown"]);
+    }
+
+    #[test]
+    fn registry_reports_navigation_blocks() {
+        struct BlockingFeature {
+            id: &'static str,
+            blocked: bool,
+        }
+        impl WindowFeature for BlockingFeature {
+            fn id(&self) -> &'static str {
+                self.id
+            }
+
+            fn blocks_navigation(&self) -> bool {
+                self.blocked
+            }
+        }
+
+        let mut registry = WindowFeatureRegistry::default();
+        assert!(!registry.any_blocks_navigation());
+        registry.register(Box::new(BlockingFeature {
+            id: "idle",
+            blocked: false,
+        }));
+        assert!(!registry.any_blocks_navigation());
+        registry.register(Box::new(BlockingFeature {
+            id: "active",
+            blocked: true,
+        }));
+        assert!(registry.any_blocks_navigation());
     }
 
     #[test]

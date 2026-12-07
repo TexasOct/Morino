@@ -23,33 +23,37 @@ pub(super) fn install(state: &ViewState) {
             CALLS.with(|calls| calls.set(calls.get() + 1));
         }
     });
-    state.terminal_mounts.projections_for_test().update(|p| {
-        p.insert(
-            10,
-            octarium_ui_terminal::view::TabProjection {
-                request: 10,
-                workspace: state.model.with(|model| model.selected.clone()).unwrap(),
-                state: computed(|| TerminalTabState::NotStarted),
-                agent_kind: None,
-                agent: computed(|| None),
-                program_status: None,
-                actions: TerminalActions {
-                    can_launch: yes,
-                    can_attach: yes,
-                    can_close: no,
-                    confirmation_open: no,
-                    close_decision: computed(|| None),
-                    can_confirm_close: no,
-                    can_cancel_close: no,
-                    confirm_close: noop.clone(),
-                    cancel_close: noop.clone(),
-                    launch: action.clone(),
-                    attach: action,
-                    close: noop,
+    state
+        .terminal_window()
+        .mounts
+        .projections_for_test()
+        .update(|p| {
+            p.insert(
+                10,
+                octarium_ui_terminal::view::TabProjection {
+                    request: 10,
+                    workspace: state.model.with(|model| model.selected.clone()).unwrap(),
+                    state: computed(|| TerminalTabState::NotStarted),
+                    agent_kind: None,
+                    agent: computed(|| None),
+                    program_status: None,
+                    actions: TerminalActions {
+                        can_launch: yes,
+                        can_attach: yes,
+                        can_close: no,
+                        confirmation_open: no,
+                        close_decision: computed(|| None),
+                        can_confirm_close: no,
+                        can_cancel_close: no,
+                        confirm_close: noop.clone(),
+                        cancel_close: noop.clone(),
+                        launch: action.clone(),
+                        attach: action,
+                        close: noop,
+                    },
                 },
-            },
-        );
-    });
+            );
+        });
 }
 fn prepare(ui: &mut MenuHarness) {
     run(ui, |state| {
@@ -125,7 +129,8 @@ fn eligible_terminal_action_activates_only_its_captured_binding_once() {
             );
             assert_eq!(
                 state
-                    .terminal_mounts
+                    .terminal_window()
+                    .mounts
                     .projections_for_test()
                     .with_untracked(|p| p[&10].request),
                 10
@@ -205,9 +210,13 @@ fn retired_terminal_projection_or_binding_cannot_inherit_an_old_menu() {
         let start = ui.labels[&start_or_attach(&ui, false)];
         run(&mut ui, move |state| {
             if remove_projection {
-                state.terminal_mounts.projections_for_test().update(|p| {
-                    p.remove(&10);
-                });
+                state
+                    .terminal_window()
+                    .mounts
+                    .projections_for_test()
+                    .update(|p| {
+                        p.remove(&10);
+                    });
             } else {
                 state.placements.update(|p| {
                     for destination in p.destinations.values_mut() {
@@ -241,7 +250,8 @@ fn valid_terminal_move_keeps_binding_and_never_launches_another_process() {
         // activating an unstarted terminal on move; owner_lifetime covers that.
         let running = computed(|| TerminalTabState::Running);
         state
-            .terminal_mounts
+            .terminal_window()
+            .mounts
             .projections_for_test()
             .update(|projections| {
                 projections.get_mut(&10).unwrap().state = running;
@@ -268,7 +278,8 @@ fn valid_terminal_move_keeps_binding_and_never_launches_another_process() {
         );
         assert_eq!(
             state
-                .terminal_mounts
+                .terminal_window()
+                .mounts
                 .projections_for_test()
                 .with_untracked(|p| p[&10].request),
             10

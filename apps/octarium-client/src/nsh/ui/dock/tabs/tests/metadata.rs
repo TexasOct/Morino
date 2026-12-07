@@ -48,7 +48,8 @@ fn MetadataFixture() -> impl IntoElement {
     let noop: Rc<dyn Fn()> = Rc::new(|| {});
     for (request, source) in [(10, first), (20, second)] {
         state
-            .terminal_mounts
+            .terminal_window()
+            .mounts
             .projections_for_test()
             .update(|projections| {
                 projections.insert(
@@ -118,7 +119,8 @@ fn MetadataFixture() -> impl IntoElement {
             let state = state.clone();
             move || {
                 state
-                    .terminal_mounts
+                    .terminal_window()
+                    .mounts
                     .projections_for_test()
                     .update(|projections| {
                         projections.get_mut(&10).unwrap().agent_kind = Some(TerminalAgentKind::Pi);
@@ -127,7 +129,8 @@ fn MetadataFixture() -> impl IntoElement {
         }))
         .child(view().label("remove agent profile").on_press(move || {
             state
-                .terminal_mounts
+                .terminal_window()
+                .mounts
                 .projections_for_test()
                 .update(|projections| {
                     projections.get_mut(&10).unwrap().agent_kind = None;

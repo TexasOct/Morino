@@ -1,9 +1,11 @@
 //! Window-owned naming interaction; effects and original receipts stay runtime-owned.
 use super::*;
-use crate::runtime::rename::Ticket as RegistryTicket;
-pub(crate) use crate::runtime::rename::{
-    Capture, NameError, Phase, ProjectCapture, validate_name, validate_registry_name,
+pub(crate) use octarium_ui_surface::window::rename::RenamePhase as Phase;
+pub(crate) use octarium_ui_workspace::runtime::rename::{
+    NameError, ProjectCapture, WorkspaceCapture as Capture, validate_name, validate_registry_name,
 };
+use octarium_ui_workspace::runtime::rename::{Phase as WorkspaceRenamePhase, RenameTicket};
+type RegistryTicket = RenameTicket<crate::ipc::RegistryCommandObservation>;
 pub(crate) use octarium_ui_sessions::controller::naming::SessionCapture;
 
 #[derive(Clone)]
@@ -15,14 +17,22 @@ pub(crate) enum Ticket {
 impl octarium_ui_surface::window::rename::Receipt for Ticket {
     fn phase(&self) -> Phase {
         match self {
-            Self::Registry(ticket) => ticket.phase(),
+            Self::Registry(ticket) => match ticket.phase() {
+                WorkspaceRenamePhase::Pending => Phase::Pending,
+                WorkspaceRenamePhase::Completed => Phase::Completed,
+                WorkspaceRenamePhase::Failed(reason) => Phase::Failed(reason),
+                WorkspaceRenamePhase::Unknown(reason) => Phase::Unknown(reason),
+            },
             Self::Session(ticket) => ticket.phase(),
         }
     }
 
     fn check(&self) -> Result<(), String> {
         match self {
-            Self::Registry(ticket) => ticket.check(),
+            Self::Registry(ticket) => {
+                crate::async_runtime::spawn(ticket.check_future()?);
+                Ok(())
+            }
             Self::Session(ticket) => ticket.check(),
         }
     }
@@ -35,16 +45,12 @@ pub(crate) enum Target {
     Session(SessionCapture),
 }
 impl Target {
-    pub(crate) fn validate(
-        &self,
-        model: &Model,
-        value: &str,
-    ) -> Result<(), crate::runtime::rename::NameError> {
+    pub(crate) fn validate(&self, model: &Model, value: &str) -> Result<(), NameError> {
         match self {
             Self::Project(_) => validate_registry_name(value),
             Self::Workspace(capture) => validate_name(&model.workspaces, &capture.workspace, value),
             Self::Session(_) => octarium_ui_sessions::tab::validate_session_title(value)
-                .map_err(|_| crate::runtime::rename::NameError::Invalid),
+                .map_err(|_| NameError::Invalid),
         }
     }
     pub(crate) fn current(&self, model: &Model) -> bool {
@@ -159,10 +165,14 @@ impl ViewState {
                 let connection = self.connection.as_ref()?;
                 let ticket = match capture.clone() {
                     Target::Project(capture) => connection
-                        .rename_project(capture, name)
+                        .feature::<WorkspaceHandle>()
+                        .ok_or_else(|| "Workspace owner is unavailable".to_owned())
+                        .and_then(|ws| ws.rename_project(capture, name))
                         .map(Ticket::Registry),
                     Target::Workspace(capture) => connection
-                        .rename_workspace(capture, name)
+                        .feature::<WorkspaceHandle>()
+                        .ok_or_else(|| "Workspace owner is unavailable".to_owned())
+                        .and_then(|ws| ws.rename_workspace(capture, name))
                         .map(Ticket::Registry),
                     Target::Session(capture) => connection
                         .feature::<SessionsHandle>()

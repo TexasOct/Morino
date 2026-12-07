@@ -13,6 +13,7 @@ use crate::LocalDaemon;
 
 pub(crate) mod files_create;
 mod native_history_pages;
+pub(crate) mod rename;
 pub(crate) mod session_closing;
 mod session_creation;
 
@@ -221,6 +222,8 @@ fn archive_and_restore_an_observed_workspace_preserves_explicit_reacquisition() 
     let first_service = current.service.clone();
     let service = current.registry_service.unwrap();
     connection
+        .feature::<WorkspaceHandle>()
+        .unwrap()
         .workspace_archive(
             current.request,
             service.clone(),
@@ -261,6 +264,8 @@ fn archive_and_restore_an_observed_workspace_preserves_explicit_reacquisition() 
     );
 
     connection
+        .feature::<WorkspaceHandle>()
+        .unwrap()
         .workspace_archive(
             archived.request,
             service,
@@ -306,6 +311,8 @@ fn revisiting_and_archiving_a_workspace_does_not_block_its_same_root_neighbor() 
         .to_api()
         .unwrap();
     connection
+        .feature::<WorkspaceHandle>()
+        .unwrap()
         .workspace_archive(first.request, first.registry_service.clone().unwrap(), None)
         .unwrap();
     wait_model(&connection, |model| {
@@ -335,6 +342,8 @@ fn revisiting_and_archiving_a_workspace_does_not_block_its_same_root_neighbor() 
             .is_some_and(|scope| scope.request == request)
     });
     connection
+        .feature::<WorkspaceHandle>()
+        .unwrap()
         .workspace_archive(
             request,
             revisited.registry_service.unwrap(),
@@ -1756,9 +1765,14 @@ fn deleting_project_removes_active_and_archived_workspaces_without_deleting_file
     let service = control.daemon_service_id().unwrap();
     let client = control.control_client().unwrap();
     let version = control.registry_snapshot().unwrap().version.unwrap();
-    client
-        .set_workspace_archived(&service, &archived, version, true)
-        .unwrap();
+    octarium_ui_workspace::registry::set_workspace_archived(
+        client.requests(),
+        &service,
+        &archived,
+        version,
+        true,
+    )
+    .unwrap();
     connection.select(active.clone()).unwrap();
     let snapshot = control.registry_snapshot().unwrap();
     let project = snapshot.projects[0].id.clone();
@@ -1769,7 +1783,9 @@ fn deleting_project_removes_active_and_archived_workspaces_without_deleting_file
             && model.status == Status::Observing
     });
     connection
-        .remove_project(super::archive::RemoveProject {
+        .feature::<WorkspaceHandle>()
+        .unwrap()
+        .remove_project(octarium_ui_workspace::snapshot::RemoveProject {
             request: model.request,
             service: service.clone(),
             project: project.clone(),
@@ -1786,21 +1802,31 @@ fn deleting_project_removes_active_and_archived_workspaces_without_deleting_file
     let snapshot = control.registry_snapshot().unwrap();
     assert!(snapshot.projects.is_empty());
     assert!(snapshot.workspaces.is_empty());
-    assert!(client.workspace_archives().unwrap().1.is_empty());
+    assert!(
+        octarium_ui_workspace::registry::archive::ArchiveLane::archives(client.requests().as_ref())
+            .unwrap()
+            .1
+            .is_empty()
+    );
     control
         .register_project(&root, "Worker again", None)
         .unwrap();
     let restored = control.registry_snapshot().unwrap();
     assert_eq!(restored.projects[0].id, project);
     assert!(restored.workspaces.is_empty());
-    assert!(client.workspace_archives().unwrap().1.is_empty());
+    assert!(
+        octarium_ui_workspace::registry::archive::ArchiveLane::archives(client.requests().as_ref())
+            .unwrap()
+            .1
+            .is_empty()
+    );
     assert_eq!(std::fs::read(marker).unwrap(), b"keep me");
     connection.stop();
 }
 
 #[test]
 fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout() {
-    use super::workspace::worktree::Source;
+    use octarium_ui_workspace::runtime::WorktreeSource as Source;
 
     fn git(root: &std::path::Path, args: &[&str]) -> String {
         let output = std::process::Command::new("git")
@@ -1864,6 +1890,8 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
             .clone(),
     };
     let branches = connection
+        .feature::<WorkspaceHandle>()
+        .unwrap()
         .draft_worktree(source.clone())
         .unwrap()
         .recv_timeout(Duration::from_secs(10))
@@ -1888,8 +1916,14 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
         use octarium_api::git::{GitMutation, GitWorktreeCheckout};
 
         let lane = control.registry_client_at(&service).unwrap();
-        lane.set_project_archived(&service, &source.project, registry.version.unwrap(), true)
-            .unwrap();
+        octarium_ui_workspace::registry::set_project_archived(
+            lane.requests(),
+            &service,
+            source.project.as_path(),
+            registry.version.unwrap(),
+            true,
+        )
+        .unwrap();
         let workspace = control.open_workspace_key(key.clone()).unwrap();
         let explicit = directory.path().join("explicit-checkout");
         for action in [
@@ -1923,11 +1957,19 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
         assert!(!directory.path().join("data/worktrees").exists());
         let archived = control.registry_snapshot_at(&service).unwrap();
         assert!(archived.archived_projects.contains(&source.project));
-        lane.set_project_archived(&service, &source.project, archived.version.unwrap(), false)
-            .unwrap();
+        octarium_ui_workspace::registry::set_project_archived(
+            lane.requests(),
+            &service,
+            source.project.as_path(),
+            archived.version.unwrap(),
+            false,
+        )
+        .unwrap();
     }
 
     let result = connection
+        .feature::<WorkspaceHandle>()
+        .unwrap()
         .create_workspace(
             model.request,
             service,

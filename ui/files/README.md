@@ -25,6 +25,7 @@ Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 | `create/exchange.rs`, `create/receipts.rs` | creation on the original lane and correlation of the result before accepting success |
 | `browser/directory_stream.rs` | directory subscriptions, interest and baseline verification on the acquired lane |
 | `mutate.rs` | captured rename and delete targets, typed execution and success follow-ups |
+| `window.rs`, `window/` | Files window plugin (`FilesWindowState`), `FilesWindowHost` seam, and navigation/create/mutate window orchestration |
 | `ports.rs` | the seams the client implements (source files, drafts, Git) |
 | `view/` | NSH file panes |
 

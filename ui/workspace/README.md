@@ -1,9 +1,18 @@
 # Client Workspace
 
+Foundational, low-coupling workspace framework crate for the Octarium client.
+
 The production Worker uses `selection` to correlate foreground completions with
 an admitted request and workspace, and `prewarm` to manage background opens,
-observation retention, and promotion to the foreground. The app supplies daemon
-routing, task scheduling, and the adapters for session, Files, and Git warmups.
+observation retention, and promotion to the foreground. `runtime` provides
+`WorkspaceHandle` / `WorkspaceRuntime` (which also owns and ticks
+`octarium_ui_runtime::feature::FeatureRegistry` on behalf of mounted plugins)
+covering workspace archive, project/workspace rename, workspace creation, host
+settings, local TLS, and draft worktrees. `window` provides
+`WorkspaceWindowMount` / `WorkspaceWindowPlugin` as the window lifecycle mount
+point for feature plugins, while `controller`, `observation`, and `snapshot` own
+workspace ordering, registry projection, and observation state. The app supplies
+daemon routing, task scheduling, and narrow host adapters.
 
 `WorkspaceOwner` shares a weak index keyed by the full workspace identity.
 It checks the original daemon identity, workspace key, and observation snapshot

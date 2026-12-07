@@ -3,7 +3,7 @@ use crate::nsh::window::model::{ProjectRow as RegistryProject, Status};
 
 #[test]
 fn expanded_empty_project_has_a_scoped_create_row_only_in_project_view() {
-    let (snapshot, _) = crate::runtime::rename::tests::model();
+    let (snapshot, _) = crate::runtime::tests::rename::model();
     let mut model = Model::from(snapshot);
     let workspace = model.workspaces.pop().unwrap();
     let project = workspace.project_id.clone();
@@ -54,7 +54,7 @@ fn expanded_empty_project_has_a_scoped_create_row_only_in_project_view() {
 
 #[test]
 fn activity_view_includes_collapsed_workspaces_without_changing_disclosure() {
-    let (snapshot, _) = crate::runtime::rename::tests::model();
+    let (snapshot, _) = crate::runtime::tests::rename::model();
     let mut model = Model::from(snapshot);
     let primary = model.workspaces[0].clone();
     let mut observed = primary.clone();
@@ -134,7 +134,7 @@ fn ordered_rows_respects_local_project_order_only_in_project_view() {
     let store =
         octarium_ui_store::ClientStore::open_on(dir.path(), crate::async_runtime::runtime())
             .unwrap();
-    let (mut snapshot, _) = crate::runtime::rename::tests::model();
+    let (mut snapshot, _) = crate::runtime::tests::rename::model();
     let ws_a = snapshot.workspaces.pop().unwrap();
     let p_a = ws_a.project_id.clone();
     let p_b = ProjectId::from_persisted_path(std::path::Path::new("/project-b")).unwrap();

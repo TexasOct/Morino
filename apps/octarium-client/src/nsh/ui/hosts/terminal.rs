@@ -23,7 +23,7 @@ pub(crate) fn retained(
     let notifications = use_context::<crate::nsh::ui::notifications::Notifications>()
         .expect("retained terminals require the window toast host");
     let connection = state.connection.clone();
-    let bindings = KIND.retained_bindings(state.terminal_mounts.composing(), move || {
+    let bindings = KIND.retained_bindings(state.terminal_window().mounts.composing(), move || {
         connection
             .as_ref()?
             .feature::<crate::nsh::window::TerminalHandle>()?
@@ -47,7 +47,7 @@ pub(crate) fn retained(
             };
             let placements = state.placements;
             let owner = computed(move || placements.with(|p| p.resources.get(&resource).copied()));
-            let mount = state.terminal_mounts.mount(request);
+            let mount = state.terminal_window().mounts.mount(request);
             let pin = mount.composing();
             let host_state = state.clone();
             let visible = computed(move || {

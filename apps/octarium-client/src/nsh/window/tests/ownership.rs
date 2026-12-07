@@ -87,8 +87,10 @@ impl SessionPort for BindingMailbox {
 
 fn receipt_fixture() -> (ViewState, CreatedSession, SessionKey) {
     let (owner, state) = create_root(|| {
-        let mut state = ViewState::fixture_unavailable().for_leaf(0);
-        state.port = Some(Rc::new(BindingMailbox));
+        let state = ViewState::fixture_unavailable().for_leaf(0);
+        state
+            .sessions_window()
+            .set_port(Some(Rc::new(BindingMailbox)));
         state
     });
     // Keep fixture signals under a retained root, while actions run outside its

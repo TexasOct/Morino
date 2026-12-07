@@ -1,0 +1,559 @@
+//! Non-blocking workspace runtime commands and handle for archive, rename,
+//! project creation, and worktree/draft settings discovery.
+
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
+    time::Instant,
+};
+
+use octarium_api::{BackendId, ServiceId, WorkspaceKey, snapshots::RegistryVersion};
+use octarium_domain::workspace::ProjectId;
+use octarium_sync::PoisonExt;
+use octarium_ui_runtime::{
+    feature::{FeatureRegistry, PollContext, RuntimeEnv},
+    scope::WorkspaceCatalog,
+};
+use tokio::sync::Notify;
+
+use self::rename::{AppliedRename, OriginalObservation, PreparedRename, Publication};
+pub use self::rename::{
+    NameError, Phase as RenamePhase, ProjectCapture, RegistryCapture, RenameQueue, RenameTicket,
+    WorkspaceCapture, WorkspaceRenames, validate_name, validate_registry_name,
+};
+pub use crate::registry::{DraftSettings, DraftSettingsReceipt, WorktreeBranch, WorktreeSource};
+use crate::snapshot::{HostChange, RemoveProject, Snapshot};
+
+pub mod rename;
+
+pub type HostReply = Receiver<Result<(), String>>;
+pub type LocalTlsReply = Receiver<Result<bool, String>>;
+pub type CreateWorkspaceResult = Arc<Mutex<Option<Result<(WorkspaceKey, ProjectId), String>>>>;
+pub type DraftSettingsResult = Arc<Mutex<Option<DraftSettingsReceipt>>>;
+pub type DraftWorktreeReceipt = Receiver<Result<Vec<WorktreeBranch>, String>>;
+
+pub struct ArchiveAction {
+    pub request: u64,
+    pub service: ServiceId,
+    pub change: Option<(WorkspaceKey, RegistryVersion, bool)>,
+}
+
+pub struct HostAction {
+    pub service: ServiceId,
+    pub version: RegistryVersion,
+    pub change: HostChange,
+    pub reply: SyncSender<Result<(), String>>,
+}
+
+pub struct LocalTlsAction {
+    pub service: ServiceId,
+    pub enabled: Option<bool>,
+    pub reply: SyncSender<Result<bool, String>>,
+}
+
+pub struct DraftWorktreeJob {
+    pub source: WorktreeSource,
+    pub reply: SyncSender<Result<Vec<WorktreeBranch>, String>>,
+}
+
+pub struct CreateWorkspaceAction {
+    pub request: u64,
+    pub service: ServiceId,
+    pub project: ProjectId,
+    pub title: String,
+    pub worktree_base: Option<String>,
+    pub result: CreateWorkspaceResult,
+}
+
+pub enum WorkspaceCommand<Obs: OriginalObservation + 'static> {
+    RemoveProject(RemoveProject),
+    ChangeHost(HostAction),
+    LocalTls(LocalTlsAction),
+    Archive(ArchiveAction),
+    Rename(RenameQueue<Obs>),
+    CreateWorkspace(CreateWorkspaceAction),
+    DraftSettings(DraftSettings, DraftSettingsResult),
+    DraftWorktree(DraftWorktreeJob),
+}
+
+/// Non-blocking UI handle for workspace registry, archive, rename, and draft commands.
+pub struct WorkspaceHandle<Obs: OriginalObservation + 'static> {
+    request: Arc<AtomicU64>,
+    stop: Arc<AtomicBool>,
+    worker_notify: Arc<Notify>,
+    commands: SyncSender<WorkspaceCommand<Obs>>,
+}
+
+impl<Obs: OriginalObservation + 'static> Clone for WorkspaceHandle<Obs> {
+    fn clone(&self) -> Self {
+        Self {
+            request: self.request.clone(),
+            stop: self.stop.clone(),
+            worker_notify: self.worker_notify.clone(),
+            commands: self.commands.clone(),
+        }
+    }
+}
+
+impl<Obs: OriginalObservation + Send + 'static> WorkspaceHandle<Obs> {
+    fn send(&self, cmd: WorkspaceCommand<Obs>, busy_error: &str) -> Result<(), String> {
+        self.commands
+            .try_send(cmd)
+            .map_err(|_| busy_error.to_owned())?;
+        self.worker_notify.notify_one();
+        Ok(())
+    }
+
+    pub fn remove_project(&self, action: RemoveProject) -> Result<(), String> {
+        self.send(
+            WorkspaceCommand::RemoveProject(action),
+            "Unable to queue project removal",
+        )
+    }
+
+    pub fn change_host(
+        &self,
+        service: ServiceId,
+        version: RegistryVersion,
+        change: HostChange,
+    ) -> Result<HostReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::ChangeHost(HostAction {
+                service,
+                version,
+                change,
+                reply,
+            }),
+            "Unable to queue the host change",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn local_tls(
+        &self,
+        service: ServiceId,
+        enabled: Option<bool>,
+    ) -> Result<LocalTlsReply, String> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::LocalTls(LocalTlsAction {
+                service,
+                enabled,
+                reply,
+            }),
+            "Unable to queue secure listener settings",
+        )?;
+        Ok(receiver)
+    }
+
+    pub fn workspace_archive(
+        &self,
+        request: u64,
+        service: ServiceId,
+        change: Option<(WorkspaceKey, RegistryVersion, bool)>,
+    ) -> Result<(), String> {
+        self.send(
+            WorkspaceCommand::Archive(ArchiveAction {
+                request,
+                service,
+                change,
+            }),
+            "Unable to queue workspace archive operation",
+        )
+    }
+
+    pub fn rename_workspace(
+        &self,
+        capture: WorkspaceCapture,
+        name: String,
+    ) -> Result<RenameTicket<Obs>, String> {
+        self.rename_registry(RegistryCapture::Workspace(capture), name)
+    }
+
+    pub fn rename_project(
+        &self,
+        capture: ProjectCapture,
+        name: String,
+    ) -> Result<RenameTicket<Obs>, String> {
+        self.rename_registry(RegistryCapture::Project(capture), name)
+    }
+
+    fn rename_registry(
+        &self,
+        capture: RegistryCapture,
+        name: String,
+    ) -> Result<RenameTicket<Obs>, String> {
+        if self.stop.load(Ordering::Acquire)
+            || self.request.load(Ordering::Acquire)
+                != crate::registry::rename::Capture::scope(&capture).0
+        {
+            return Err("The captured registry observation changed".into());
+        }
+        let (queued, ticket) = RenameQueue::new(capture, name);
+        self.send(
+            WorkspaceCommand::Rename(queued),
+            "The rename command mailbox is busy or unavailable",
+        )?;
+        Ok(RenameTicket(ticket))
+    }
+
+    pub fn create_workspace(
+        &self,
+        request: u64,
+        service: ServiceId,
+        project: ProjectId,
+        title: String,
+        worktree_base: Option<String>,
+    ) -> Result<CreateWorkspaceResult, String> {
+        let result = Arc::new(Mutex::new(None));
+        self.send(
+            WorkspaceCommand::CreateWorkspace(CreateWorkspaceAction {
+                request,
+                service,
+                project,
+                title,
+                worktree_base,
+                result: result.clone(),
+            }),
+            "Workspace creation mailbox busy or unavailable",
+        )?;
+        Ok(result)
+    }
+
+    pub fn discover_draft_settings(
+        &self,
+        backend: BackendId,
+        service: ServiceId,
+        request: u64,
+        project: std::path::PathBuf,
+        agent: Option<String>,
+    ) -> Result<DraftSettingsResult, String> {
+        let result = Arc::new(Mutex::new(None));
+        self.send(
+            WorkspaceCommand::DraftSettings(
+                DraftSettings {
+                    backend,
+                    service,
+                    request,
+                    project,
+                    agent,
+                },
+                result.clone(),
+            ),
+            "Draft settings request mailbox busy or unavailable",
+        )?;
+        Ok(result)
+    }
+
+    pub fn draft_worktree(&self, source: WorktreeSource) -> Result<DraftWorktreeReceipt, String> {
+        let (reply, receipt) = mpsc::sync_channel(1);
+        self.send(
+            WorkspaceCommand::DraftWorktree(DraftWorktreeJob { source, reply }),
+            "The connection is busy or unavailable",
+        )?;
+        Ok(receipt)
+    }
+}
+
+/// Host port implemented by the client worker to execute daemon-bound workspace commands.
+pub trait WorkspaceRuntimeHost<Obs: OriginalObservation + 'static> {
+    type PreparedRename: PreparedRename<Observation = Obs> + Send + 'static;
+
+    fn is_stopping(&self) -> bool;
+    fn current_request(&self) -> u64;
+    fn snapshot(&self) -> &Snapshot;
+    fn snapshot_mut(&mut self) -> &mut Snapshot;
+    fn current_registry(&self, request: u64, service: &ServiceId) -> bool;
+    fn refresh_registry(&mut self, request: u64, service: &ServiceId);
+    fn remove_project(&mut self, action: RemoveProject, features: &mut FeatureRegistry);
+    fn change_host(&mut self, action: HostAction);
+    fn local_tls(&self, action: LocalTlsAction);
+    fn workspace_archive(&mut self, action: ArchiveAction, features: &mut FeatureRegistry);
+    fn create_workspace(
+        &mut self,
+        action: &CreateWorkspaceAction,
+    ) -> Result<(WorkspaceKey, ProjectId), String>;
+    fn read_draft_settings(&mut self, draft: DraftSettings, result: DraftSettingsResult);
+    fn draft_worktree(&self, job: DraftWorktreeJob);
+    fn prepare_registry_rename(
+        &self,
+        capture: &RegistryCapture,
+        name: &str,
+    ) -> Result<Self::PreparedRename, String>;
+    fn spawn_rename(&self, future: Pin<Box<dyn Future<Output = ()> + Send>>);
+}
+
+pub struct WorkspaceRuntime<Obs: OriginalObservation + 'static> {
+    commands: Receiver<WorkspaceCommand<Obs>>,
+    renames: WorkspaceRenames<Obs>,
+    features: FeatureRegistry,
+}
+
+impl<Obs: OriginalObservation + Send + 'static> WorkspaceRuntime<Obs> {
+    pub fn install(env: &RuntimeEnv, features: FeatureRegistry) -> (WorkspaceHandle<Obs>, Self) {
+        let (commands_tx, commands_rx) = mpsc::sync_channel(32);
+        let handle = WorkspaceHandle {
+            request: env.request.clone(),
+            stop: env.stop.clone(),
+            worker_notify: env.worker_notify.clone(),
+            commands: commands_tx,
+        };
+        let runtime = Self {
+            commands: commands_rx,
+            renames: WorkspaceRenames::default(),
+            features,
+        };
+        (handle, runtime)
+    }
+
+    pub fn features(&self) -> &FeatureRegistry {
+        &self.features
+    }
+
+    pub fn features_mut(&mut self) -> &mut FeatureRegistry {
+        &mut self.features
+    }
+
+    pub fn tick_features(
+        &mut self,
+        catalog: Option<&WorkspaceCatalog>,
+        ctx: &mut PollContext<'_>,
+    ) -> bool {
+        if let Some(catalog) = catalog {
+            self.features.notify_catalog_updated(catalog, ctx);
+        }
+        self.features.poll_all(ctx)
+    }
+
+    pub fn shutdown(&mut self, ctx: &mut PollContext<'_>) {
+        self.features.notify_shutdown(ctx);
+    }
+
+    pub fn finish(&mut self) {
+        self.features.notify_finished();
+    }
+
+    pub fn all_settled(&self) -> bool {
+        self.features.all_settled()
+    }
+
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.features.next_deadline()
+    }
+
+    pub fn drain(&mut self, host: &mut impl WorkspaceRuntimeHost<Obs>) -> bool {
+        let mut changed = false;
+        for _ in 0..16 {
+            let Ok(command) = self.commands.try_recv() else {
+                break;
+            };
+            changed = true;
+            match command {
+                WorkspaceCommand::RemoveProject(action) => {
+                    host.remove_project(action, &mut self.features);
+                }
+                WorkspaceCommand::ChangeHost(action) => host.change_host(action),
+                WorkspaceCommand::LocalTls(action) => host.local_tls(action),
+                WorkspaceCommand::Archive(action) => {
+                    host.workspace_archive(action, &mut self.features);
+                }
+                WorkspaceCommand::Rename(queued) => self.begin_rename(queued, host),
+                WorkspaceCommand::CreateWorkspace(action) => {
+                    let created = host.create_workspace(&action);
+                    *action.result.lock_or_recover() = Some(created);
+                }
+                WorkspaceCommand::DraftSettings(draft, result) => {
+                    host.read_draft_settings(draft, result);
+                }
+                WorkspaceCommand::DraftWorktree(job) => host.draft_worktree(job),
+            }
+        }
+        changed
+    }
+
+    pub fn begin_rename(
+        &mut self,
+        queued: RenameQueue<Obs>,
+        host: &impl WorkspaceRuntimeHost<Obs>,
+    ) {
+        let executor = self.renames.begin(
+            queued,
+            || host.is_stopping(),
+            || host.current_request(),
+            |capture, name| host.prepare_registry_rename(capture, name),
+        );
+        if let Some(executor) = executor {
+            host.spawn_rename(executor);
+        }
+    }
+
+    pub fn poll_renames(&mut self, host: &mut impl WorkspaceRuntimeHost<Obs>) -> bool {
+        let mut renames = std::mem::take(&mut self.renames);
+        let changed = renames.poll(|request, service, publication| match publication {
+            Publication::Applied(AppliedRename::Workspace(rename)) => {
+                let model = host.snapshot_mut();
+                if let Some(row) = model
+                    .workspaces
+                    .iter_mut()
+                    .find(|row| &row.key == rename.key())
+                {
+                    rename.patch(
+                        model.registry_service.as_ref(),
+                        &mut row.title,
+                        &mut row.naming,
+                    );
+                }
+            }
+            Publication::Applied(AppliedRename::Project(rename)) => {
+                let covered = host.current_registry(request, service) && {
+                    let model = host.snapshot();
+                    rename.covered_by(
+                        model.registry_service.as_ref(),
+                        model
+                            .projects
+                            .iter()
+                            .map(|row| (&row.id, row.version.as_ref(), row.title.as_str())),
+                    )
+                };
+                if !covered {
+                    host.refresh_registry(request, service);
+                }
+            }
+            Publication::Readback => host.refresh_registry(request, service),
+        });
+        self.renames = renames;
+        changed
+    }
+
+    pub fn unresolved(&self) -> impl Iterator<Item = &BackendId> {
+        self.renames.unresolved()
+    }
+
+    pub fn begin_rename_with<P: PreparedRename<Observation = Obs> + Send + 'static>(
+        &mut self,
+        queued: RenameQueue<Obs>,
+        stopped: impl Fn() -> bool,
+        request: impl Fn() -> u64,
+        prepare: impl FnOnce(&RegistryCapture, &str) -> Result<P, String>,
+    ) -> Option<Pin<Box<dyn Future<Output = ()> + Send>>> {
+        self.renames.begin(queued, stopped, request, prepare)
+    }
+
+    pub fn refuse_all(&mut self) {
+        while let Ok(command) = self.commands.try_recv() {
+            match command {
+                WorkspaceCommand::CreateWorkspace(action) => {
+                    *action.result.lock_or_recover() = Some(Err(
+                        "The connection closed before the workspace was created".into(),
+                    ));
+                }
+                WorkspaceCommand::DraftSettings(draft, result) => {
+                    *result.lock_or_recover() = Some(draft.receipt(Err(
+                        "The connection closed before draft settings were read".into(),
+                    )));
+                }
+                WorkspaceCommand::RemoveProject(_)
+                | WorkspaceCommand::ChangeHost(_)
+                | WorkspaceCommand::LocalTls(_)
+                | WorkspaceCommand::Archive(_)
+                | WorkspaceCommand::Rename(_)
+                | WorkspaceCommand::DraftWorktree(_) => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use octarium_domain::workspace::WorkspaceNaming;
+
+    use super::*;
+    use crate::registry::rename::Outcome;
+
+    #[derive(Clone)]
+    struct DummyObs;
+
+    impl OriginalObservation for DummyObs {
+        async fn inspect(&self) -> Outcome {
+            Outcome::Pending
+        }
+    }
+
+    struct DummyPrepared;
+
+    impl PreparedRename for DummyPrepared {
+        type Observation = DummyObs;
+
+        fn observation(&self) -> Self::Observation {
+            DummyObs
+        }
+
+        async fn execute(self) -> Outcome {
+            Outcome::Pending
+        }
+    }
+
+    fn test_env() -> RuntimeEnv {
+        RuntimeEnv {
+            request: Arc::new(AtomicU64::new(1)),
+            stop: Arc::new(AtomicBool::new(false)),
+            worker_notify: Arc::new(Notify::new()),
+            ui_wake: Arc::new(Notify::new()),
+            client_directory: std::path::PathBuf::new(),
+        }
+    }
+
+    #[test]
+    fn enqueue_and_refuse_all_settles_pending_draft_and_rename() {
+        let env = test_env();
+        let (handle, mut runtime) =
+            WorkspaceRuntime::<DummyObs>::install(&env, FeatureRegistry::default());
+        let service = ServiceId {
+            backend: BackendId::parse("ws-runtime-test").unwrap(),
+            epoch: 1,
+        };
+        let project = ProjectId::from_persisted_path(std::path::Path::new("/tmp/ws-proj")).unwrap();
+        let workspace = WorkspaceKey {
+            backend: service.backend.clone(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("one").unwrap(),
+        };
+
+        let create = handle
+            .create_workspace(1, service.clone(), project.clone(), "Title".into(), None)
+            .unwrap();
+        let draft = handle
+            .discover_draft_settings(
+                service.backend.clone(),
+                service.clone(),
+                1,
+                project.as_path().to_path_buf(),
+                None,
+            )
+            .unwrap();
+        let ticket = handle
+            .rename_workspace(
+                WorkspaceCapture {
+                    request: 1,
+                    service,
+                    workspace,
+                    naming: WorkspaceNaming::legacy_preserved(),
+                },
+                "Renamed".into(),
+            )
+            .unwrap();
+
+        runtime.refuse_all();
+
+        assert!(create.lock_or_recover().as_ref().unwrap().is_err());
+        assert!(draft.lock_or_recover().as_ref().unwrap().result.is_err());
+        assert!(matches!(ticket.phase(), RenamePhase::Failed(_)));
+
+        let _ = std::mem::size_of::<DummyPrepared>();
+    }
+}

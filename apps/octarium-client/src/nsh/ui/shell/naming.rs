@@ -167,7 +167,7 @@ pub(crate) fn inline_file_create(
 ) -> octarium_ui_files::view::files::InlineCreate {
     octarium_ui_files::view::files::InlineCreate(Rc::new(move |anchor| {
         use octarium_ui_files::{FilesTreePath, TreeProjectionKey};
-        let files = state.file_creation.active();
+        let files = state.files_window().creation.active();
         let create_state = state.clone();
         let model = state.model;
         let depth = anchor.as_ref().map_or(0, |(_, _, depth)| *depth);
@@ -254,9 +254,9 @@ pub(crate) fn inline_file_rename(
     state: ViewState,
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> octarium_ui_files::view::files::InlineRename {
-    use crate::nsh::window::files::mutate::FileMutation;
+    use octarium_ui_files::view::files::form::FileMutation;
 
-    let active_signal = state.file_mutation;
+    let active_signal = state.files_window().mutation;
     let active = Rc::new(
         move |scope: &octarium_ui_files::browser::FilesScope,
               key: &octarium_ui_files::TreeProjectionKey| {
@@ -277,7 +277,7 @@ pub(crate) fn inline_file_rename(
         move |scope: octarium_ui_files::browser::FilesScope,
               key: octarium_ui_files::TreeProjectionKey,
               depth: usize| {
-            let current = slot_state.file_mutation;
+            let current = slot_state.files_window().mutation;
             let form_state = slot_state.clone();
             each(
                 move || {
@@ -309,11 +309,11 @@ pub(crate) fn inline_file_rename(
 
 fn file_rename_form(
     state: ViewState,
-    mutation: crate::nsh::window::files::mutate::FileMutation,
+    mutation: octarium_ui_files::view::files::form::FileMutation,
     depth: Option<usize>,
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> AnyElement {
-    use crate::nsh::window::files::mutate::FileMutation;
+    use octarium_ui_files::view::files::form::FileMutation;
     let FileMutation::Rename {
         token,
         target,
@@ -356,9 +356,9 @@ pub(crate) fn file_mutation_dialogs(
     state: ViewState,
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
-    use crate::nsh::window::files::mutate::FileMutation;
+    use octarium_ui_files::view::files::form::FileMutation;
 
-    let current = state.file_mutation;
+    let current = state.files_window().mutation;
     each(
         move || {
             current.with(|mutation| match mutation.as_ref() {

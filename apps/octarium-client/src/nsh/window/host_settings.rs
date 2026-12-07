@@ -8,7 +8,8 @@ use crate::{
 
 use super::ViewState;
 
-pub(in crate::nsh) use crate::runtime::archive::{HostChange, HostReply, LocalTlsReply};
+pub(in crate::nsh) use octarium_ui_workspace::runtime::{HostReply, LocalTlsReply};
+pub(in crate::nsh) use octarium_ui_workspace::snapshot::HostChange;
 
 pub(in crate::nsh) type HostProfilesReply =
     std::sync::mpsc::Receiver<Result<ProfileCatalog, String>>;
@@ -44,6 +45,8 @@ impl ViewState {
         change: HostChange,
     ) -> Result<HostReply, String> {
         self.host_connection()?
+            .feature::<super::WorkspaceHandle>()
+            .ok_or_else(|| "Workspace owner unavailable".to_owned())?
             .change_host(service, version, change)
     }
 
@@ -52,7 +55,10 @@ impl ViewState {
         service: ServiceId,
         enabled: Option<bool>,
     ) -> Result<LocalTlsReply, String> {
-        self.host_connection()?.local_tls(service, enabled)
+        self.host_connection()?
+            .feature::<super::WorkspaceHandle>()
+            .ok_or_else(|| "Workspace owner unavailable".to_owned())?
+            .local_tls(service, enabled)
     }
 
     pub(in crate::nsh) fn connect_daemon(&self, id: ProfileId) -> Result<HostReply, String> {

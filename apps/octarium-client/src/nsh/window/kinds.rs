@@ -280,7 +280,12 @@ pub(super) fn window_close_rows(state: &ViewState) -> Vec<ClosePromptItem> {
     rows.extend(
         octarium_ui_sessions::first_prompt::workspace::close_summary(
             state.first_send_pending(),
-            || state.workspace_creation.with_untracked(Option::is_some),
+            || {
+                state
+                    .sessions_window()
+                    .workspace_creation
+                    .with_untracked(Option::is_some)
+            },
         ),
     );
     rows

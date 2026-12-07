@@ -35,7 +35,7 @@ fn project_host_model(published: &Model, id: &HostId, retired: bool) -> HostMode
 
 impl ViewState {
     pub(crate) fn session_hosts(&self) -> Vec<SessionHost> {
-        self.hosts.get()
+        self.sessions_window().hosts.get()
     }
 
     pub(crate) fn selected_host(&self) -> Option<SessionHost> {
@@ -46,7 +46,7 @@ impl ViewState {
                 .find(|r| r.key == key)
                 .map(|r| r.incarnation)
         })?;
-        self.hosts.with(|hosts| {
+        self.sessions_window().hosts.with(|hosts| {
             hosts
                 .iter()
                 .find(|h| {
@@ -149,7 +149,7 @@ impl ViewState {
                 key: key.clone(),
                 incarnation: row.incarnation,
             };
-            let body_present = self.hosts.with_untracked(|hosts| {
+            let body_present = self.sessions_window().hosts.with_untracked(|hosts| {
                 hosts
                     .iter()
                     .any(|h| h.id == id && !h.retired.get_untracked())
@@ -227,7 +227,8 @@ impl ViewState {
             key: key.clone(),
             incarnation,
         };
-        if let Some(admitted_host) = self
+        let sessions = self.sessions_window();
+        if let Some(admitted_host) = sessions
             .hosts
             .with_untracked(|hosts| hosts.iter().find(|h| h.id == id).cloned())
         {
@@ -275,13 +276,13 @@ impl ViewState {
                 let mut composer = Composer::with_sequencer(
                     model,
                     selected,
-                    self.port.clone(),
+                    sessions.port(),
                     Rc::new(move || {
                         if end_alive.get() {
                             state.host_composition_end(&end_id);
                         }
                     }),
-                    self.sequencer.clone(),
+                    sessions.sequencer.clone(),
                 );
                 if let Some(render) = render {
                     composer = composer.with_render(render);
@@ -291,10 +292,10 @@ impl ViewState {
             });
             SessionHost::new(id, composer, model, owner, alive, retired, last_used)
         });
-        self.host_custody.borrow_mut().push(host.clone());
+        sessions.host_custody.borrow_mut().push(host.clone());
         batch(|| {
             self.ensure_instance(key);
-            self.hosts.update(|hosts| hosts.push(host));
+            sessions.hosts.update(|hosts| hosts.push(host));
         });
         true
     }
@@ -303,7 +304,7 @@ impl ViewState {
         // Authoritative replacement withdraws command authority immediately,
         // but an existing marked native transaction must remain on screen
         // until its real end callback releases the pin.
-        if !self.hosts.with(|hs| {
+        if !self.sessions_window().hosts.with(|hs| {
             hs.iter().any(|h| {
                 &h.id == id
                     && h.live()
@@ -367,7 +368,7 @@ impl ViewState {
         key: &SessionKey,
         incarnation: Option<u64>,
     ) {
-        for host in self.hosts.get_untracked() {
+        for host in self.sessions_window().hosts.get_untracked() {
             if &host.id.key == key && host.id.incarnation == incarnation {
                 host.retired.set(true);
             }
@@ -376,7 +377,8 @@ impl ViewState {
 
     fn collect_session_hosts(&self) {
         let removed = self.model.with_untracked(|model| {
-            self.hosts.with_untracked(|hosts| {
+            let hosts_signal = self.sessions_window().hosts;
+            hosts_signal.with_untracked(|hosts| {
                 for host in hosts {
                     if model.sessions.iter().any(|row| {
                         row.key == host.id.key
@@ -387,7 +389,7 @@ impl ViewState {
                     }
                 }
             });
-            self.hosts.with_untracked(|hosts| {
+            hosts_signal.with_untracked(|hosts| {
                 hosts
                     .iter()
                     // Filtering/sync effects can still be queued inside a frame's
@@ -415,7 +417,8 @@ impl ViewState {
     }
 
     fn next_host_recency(&self) -> u64 {
-        self.hosts
+        self.sessions_window()
+            .hosts
             .with_untracked(|hosts| hosts.iter().map(|h| h.last_used()).max().unwrap_or(0))
             .saturating_add(1)
     }
@@ -474,11 +477,12 @@ impl ViewState {
     }
 
     fn reclaim_session_hosts(&self, limit: usize) {
+        let hosts_signal = self.sessions_window().hosts;
         loop {
-            if self.hosts.with_untracked(Vec::len) <= limit {
+            if hosts_signal.with_untracked(Vec::len) <= limit {
                 return;
             }
-            let victim = self.hosts.with_untracked(|hosts| {
+            let victim = hosts_signal.with_untracked(|hosts| {
                 hosts
                     .iter()
                     .enumerate()
@@ -501,12 +505,14 @@ impl ViewState {
         for host in &removed {
             host.deactivate();
         }
-        self.hosts.update(|hosts| {
+        let sessions = self.sessions_window();
+        sessions.hosts.update(|hosts| {
             hosts.retain(|host| !removed.iter().any(|old| old.id == host.id));
         });
         // Mounted rows dispose their owner through keyed cleanup; unmounted
         // bodies have no keyed lifetime left to wait for.
-        self.host_custody
+        sessions
+            .host_custody
             .borrow_mut()
             .retain(|host| !removed.iter().any(|old| old.id == host.id));
         for host in removed {
@@ -517,21 +523,21 @@ impl ViewState {
     }
 
     pub(in crate::nsh::window) fn submit_session_hosts(&self) {
-        for host in self.hosts.get_untracked() {
+        for host in self.sessions_window().hosts.get_untracked() {
             host.composer.submit_pending();
         }
     }
 
     pub(in crate::nsh::window) fn observe_session_hosts(&self, watermarks: Watermarks) {
-        for host in self.hosts.get_untracked() {
+        for host in self.sessions_window().hosts.get_untracked() {
             host.composer.observe_watermarks(watermarks);
         }
     }
 
     pub(in crate::nsh::window) fn drain_session_acknowledgements(&self) {
         let acks = self
-            .port
-            .as_ref()
+            .sessions_window()
+            .port()
             .map_or_else(Vec::new, |port| port.take_applied_edits());
         self.acknowledge_session_hosts(acks);
     }
@@ -540,14 +546,14 @@ impl ViewState {
         &self,
         acks: Vec<octarium_ui_sessions::composer::edits::EditAck>,
     ) {
-        for host in self.hosts.get_untracked() {
+        for host in self.sessions_window().hosts.get_untracked() {
             host.composer.retire_applied_edits(acks.clone());
         }
         self.collect_session_hosts();
     }
 
     pub(in crate::nsh::window) fn cleanup_session_hosts(&self) {
-        for host in self.host_custody.borrow_mut().drain(..) {
+        for host in self.sessions_window().host_custody.borrow_mut().drain(..) {
             // Invalidate callbacks before any keyed row or owner is disposed.
             if host.is_mounted() {
                 host.deactivate();

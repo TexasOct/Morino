@@ -4,7 +4,7 @@ Business-free window, pane, and close-coordination kernel for the Octarium clien
 
 Provides:
 
-- `feature`: `PaneFeature` / `PaneRegistry` and typed pane item registration
+- `feature`: `WindowFeature`, `WindowFeatureHandles`, and `WindowFeatureRegistry` (typed plugin registration and unified navigation-blocking aggregation)
 - `pane`: `PaneItem`, `PanePayload`, `ResourceKey`, and custom feature pane handles (such as Git tabs)
 - `placement`: `Placements`, `ResourceIdentity`, and resource placement IDs/records
 - `closing`: `CloseOutcome`, `CloseTargetSummary`, `CloseAdmission`, `CloseGuard`, and multi-target close summary helpers

@@ -227,7 +227,7 @@ fn partial_success(drift: bool) {
         harness.pump();
         finish(&transport, Ok(CommandResult::Applied { revision: 0 }));
         harness.pump();
-        state.file_composing.set(true);
+        state.files_window().composing.set(true);
         state.poll_close_jobs();
         harness.pump();
         assert!(
@@ -240,7 +240,7 @@ fn partial_success(drift: bool) {
             2,
             "composition must delay settlement and the next admission without replaying success"
         );
-        state.file_composing.set(false);
+        state.files_window().composing.set(false);
         state.poll_close_jobs();
         harness.pump();
         assert!(

@@ -16,7 +16,7 @@ use crate::{
     nsh::ui::shell::menu::tests::MenuHarness,
     runtime::{
         Connection,
-        rename::tests::{Harness, model, peer, session_model, session_peer},
+        tests::rename::{Harness, model, peer, session_model, session_peer},
     },
 };
 

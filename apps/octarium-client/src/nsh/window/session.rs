@@ -142,7 +142,7 @@ impl ViewState {
                         owner
                             .selected_host()
                             .is_some_and(|host| host.composer.composing().get_untracked())
-                            || self.file_composing.get_untracked()
+                            || self.files_window().composing.get_untracked()
                             || !primary_surface.get_untracked()
                             || self.navigation_blocked()
                             || owner

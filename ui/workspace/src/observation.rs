@@ -1,5 +1,6 @@
 //! Business-free workspace observation stream backed by the acquired workspace lane.
 
+use crate::selection::validate_snapshot;
 use octarium_api::{
     BackendError, BackendHandle, BackendSnapshot, ErrorCode, ServiceId, Subscription,
     SubscriptionPoll, WorkspaceKey,
@@ -7,7 +8,6 @@ use octarium_api::{
     identity::{EventCursor, ResourceKey},
     snapshots::RegistrySnapshot,
 };
-use octarium_ui_workspace::selection::validate_snapshot;
 
 const EVENT_QUOTA: usize = 64;
 

@@ -102,6 +102,7 @@ pub(crate) fn page(
         move |(request, service, project, agent)| {
             connection
                 .as_ref()
+                .and_then(|c| c.feature::<crate::nsh::window::WorkspaceHandle>())
                 .ok_or_else(|| "The connection worker is unavailable".to_owned())?
                 .discover_draft_settings(
                     service.backend.clone(),

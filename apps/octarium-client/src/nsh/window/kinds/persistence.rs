@@ -164,15 +164,14 @@ pub(crate) fn remember_labels(
     workspace: &WorkspaceKey,
     labels: &SessionTabLabels,
 ) {
-    let unchanged = state.saved_session_tab_labels.with_untracked(|saved| {
+    let saved_labels = state.sessions_window().saved_session_tab_labels;
+    let unchanged = saved_labels.with_untracked(|saved| {
         saved
             .as_ref()
             .is_some_and(|(scope, previous)| scope == workspace && previous.as_ref() == labels)
     });
     if !unchanged {
-        state
-            .saved_session_tab_labels
-            .set(Some((workspace.clone(), Rc::new(labels.clone()))));
+        saved_labels.set(Some((workspace.clone(), Rc::new(labels.clone()))));
     }
 }
 
@@ -181,12 +180,15 @@ pub(crate) fn saved_labels(
     state: &ViewState,
     workspace: &WorkspaceKey,
 ) -> Option<Rc<SessionTabLabels>> {
-    state.saved_session_tab_labels.with_untracked(|saved| {
-        saved
-            .as_ref()
-            .filter(|(scope, _)| scope == workspace)
-            .map(|(_, labels)| labels.clone())
-    })
+    state
+        .sessions_window()
+        .saved_session_tab_labels
+        .with_untracked(|saved| {
+            saved
+                .as_ref()
+                .filter(|(scope, _)| scope == workspace)
+                .map(|(_, labels)| labels.clone())
+        })
 }
 
 /// Session tabs the reader explicitly closed, sorted and deduplicated.

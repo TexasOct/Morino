@@ -117,6 +117,8 @@ impl Connection {
             let _guard = crate::async_runtime::runtime().enter();
             installer(&env, &mut feature_handles, &mut features)?;
         }
+        let (workspace_handle, workspace_runtime) = WorkspaceRuntime::install(&env, features);
+        feature_handles.insert(workspace_handle);
         let feature_handles = Arc::new(feature_handles);
         crate::async_runtime::spawn(async move {
             // Even explicit reconnect/project intents wait for the App to
@@ -147,13 +149,12 @@ impl Connection {
                 retain_content: false,
                 pane_intents,
                 project_roots,
-                renames: Default::default(),
+                workspace_runtime: Some(workspace_runtime),
                 workspace_lanes: worker_workspace_lanes,
                 locale: worker_locale,
                 locale_applied: SupportedLocale::default(),
                 presentation: worker_presentation,
                 tasks: tasks::TaskRunner::new(worker_task_notify),
-                features,
                 task_outcomes: Arc::default(),
                 prewarm: Default::default(),
                 prewarm_window_ready: worker_prewarm_window_ready,
@@ -246,22 +247,25 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn poll_features(&mut self) -> bool {
         let scope_healthy = self.scope_healthy();
-        let mut ctx = octarium_ui_runtime::feature::PollContext {
-            now: Instant::now(),
-            stopping: self.stop.load(Ordering::Acquire),
-            active_request: self.model.request,
-            current_request: &self.request,
-            scope_healthy,
-            tasks: &mut self.tasks,
-            ui_wake: &self.ui_wake,
-        };
-        self.features.poll_all(&mut ctx)
+        self.with_workspace_runtime(|worker, ws| {
+            let mut ctx = octarium_ui_runtime::feature::PollContext {
+                now: Instant::now(),
+                stopping: worker.stop.load(Ordering::Acquire),
+                active_request: worker.model.request,
+                current_request: &worker.request,
+                scope_healthy,
+                tasks: &mut worker.tasks,
+                ui_wake: &worker.ui_wake,
+            };
+            ws.features_mut().poll_all(&mut ctx)
+        })
     }
 
     /// Revoke authority that belonged to the failed physical link while
     /// retaining the last authoritative readings.
-    pub(super) fn withdraw_workspace_bindings(
+    pub(super) fn withdraw_workspace_bindings_with(
         &mut self,
+        features: &mut octarium_ui_runtime::feature::FeatureRegistry,
         reason: octarium_ui_runtime::scope::DetachReason,
     ) -> Result<(), String> {
         let scope_healthy = self.scope_healthy();
@@ -274,7 +278,16 @@ impl Worker {
             tasks: &mut self.tasks,
             ui_wake: &self.ui_wake,
         };
-        self.features.notify_scope_detached(reason, &mut ctx)
+        features.notify_scope_detached(reason, &mut ctx)
+    }
+
+    pub(super) fn withdraw_workspace_bindings(
+        &mut self,
+        reason: octarium_ui_runtime::scope::DetachReason,
+    ) -> Result<(), String> {
+        self.with_workspace_runtime(|worker, ws| {
+            worker.withdraw_workspace_bindings_with(ws.features_mut(), reason)
+        })
     }
 
     fn withdraw_link_authority(&mut self, reason: octarium_ui_runtime::scope::DetachReason) {
@@ -536,16 +549,18 @@ impl Worker {
                     if !shutdown_notified {
                         shutdown_notified = true;
                         let scope_healthy = self.scope_healthy();
-                        let mut ctx = octarium_ui_runtime::feature::PollContext {
-                            now: Instant::now(),
-                            stopping: true,
-                            active_request: self.model.request,
-                            current_request: &self.request,
-                            scope_healthy,
-                            tasks: &mut self.tasks,
-                            ui_wake: &self.ui_wake,
-                        };
-                        self.features.notify_shutdown(&mut ctx);
+                        self.with_workspace_runtime(|worker, ws| {
+                            let mut ctx = octarium_ui_runtime::feature::PollContext {
+                                now: Instant::now(),
+                                stopping: true,
+                                active_request: worker.model.request,
+                                current_request: &worker.request,
+                                scope_healthy,
+                                tasks: &mut worker.tasks,
+                                ui_wake: &worker.ui_wake,
+                            };
+                            ws.shutdown(&mut ctx);
+                        });
                     }
                     self.daemons.cancel_dials();
                     self.refuse_queued_panes();
@@ -587,62 +602,52 @@ impl Worker {
                     self.poll_workspace_prewarm();
                     changed |= self.add_projects();
                     changed |= self.pane_commands();
+                    changed |= self.with_workspace_runtime(|worker, ws| ws.drain(worker));
                 }
                 changed |= self.maybe_reconnect();
-                changed |= self.poll_workspace_rename();
+                changed |= self.with_workspace_runtime(|worker, ws| ws.poll_renames(worker));
                 self.apply_locale();
-                if !stopping {
-                    let catalog = octarium_ui_runtime::scope::WorkspaceCatalog {
-                        connected: self.model.connected,
-                        workspaces: self
-                            .model
-                            .workspaces
-                            .iter()
-                            .map(|row| octarium_ui_runtime::scope::WorkspaceLocation {
-                                key: row.key.clone(),
-                                project_id: row.project_id.clone(),
-                                root: row.root().to_path_buf(),
-                                local: self.model.daemon_for_backend(&row.key.backend).map_or_else(
-                                    || self.backend.local_socket().is_some(),
-                                    |daemon| {
-                                        matches!(
-                                            daemon.endpoint,
-                                            snapshot::DaemonEndpointSummary::Unix { .. }
-                                        )
-                                    },
-                                ),
-                            })
-                            .collect(),
-                    };
-                    let scope_healthy = self.scope_healthy();
-                    let mut ctx = octarium_ui_runtime::feature::PollContext {
-                        now: Instant::now(),
-                        stopping,
-                        active_request: self.model.request,
-                        current_request: &self.request,
-                        scope_healthy,
-                        tasks: &mut self.tasks,
-                        ui_wake: &self.ui_wake,
-                    };
-                    self.features.notify_catalog_updated(&catalog, &mut ctx);
-                }
+                let catalog = (!stopping).then(|| octarium_ui_runtime::scope::WorkspaceCatalog {
+                    connected: self.model.connected,
+                    workspaces: self
+                        .model
+                        .workspaces
+                        .iter()
+                        .map(|row| octarium_ui_runtime::scope::WorkspaceLocation {
+                            key: row.key.clone(),
+                            project_id: row.project_id.clone(),
+                            root: row.root().to_path_buf(),
+                            local: self.model.daemon_for_backend(&row.key.backend).map_or_else(
+                                || self.backend.local_socket().is_some(),
+                                |daemon| {
+                                    matches!(
+                                        daemon.endpoint,
+                                        snapshot::DaemonEndpointSummary::Unix { .. }
+                                    )
+                                },
+                            ),
+                        })
+                        .collect(),
+                });
                 {
                     let scope_healthy = self.scope_healthy();
-                    let mut ctx = octarium_ui_runtime::feature::PollContext {
-                        now: Instant::now(),
-                        stopping,
-                        active_request: self.model.request,
-                        current_request: &self.request,
-                        scope_healthy,
-                        tasks: &mut self.tasks,
-                        ui_wake: &self.ui_wake,
-                    };
-                    let _ = self.features.poll_all(&mut ctx);
+                    self.with_workspace_runtime(|worker, ws| {
+                        let mut ctx = octarium_ui_runtime::feature::PollContext {
+                            now: Instant::now(),
+                            stopping,
+                            active_request: worker.model.request,
+                            current_request: &worker.request,
+                            scope_healthy,
+                            tasks: &mut worker.tasks,
+                            ui_wake: &worker.ui_wake,
+                        };
+                        let _ = ws.tick_features(catalog.as_ref(), &mut ctx);
+                    });
                 }
                 if stopping {
                     let deadline =
                         *stopping_at.get_or_insert_with(|| Instant::now() + Duration::from_secs(5));
-                    if self.features.all_settled() || Instant::now() >= deadline {
+                    if self.workspace_runtime_ref().all_settled() || Instant::now() >= deadline {
                         return None;
                     }
                 }
@@ -655,10 +660,11 @@ impl Worker {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (a, b) => a.or(b),
                 };
-                let next_deadline = match (next_deadline, self.features.next_deadline()) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                };
+                let next_deadline =
+                    match (next_deadline, self.workspace_runtime_ref().next_deadline()) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
                 Some(next_deadline.map_or(POLL_INTERVAL, |deadline| {
                     POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now()))
                 }))
@@ -673,7 +679,7 @@ impl Worker {
         if let Some(mut observation) = self.observation.take() {
             observation.observer.withdraw();
         }
-        self.features.notify_finished();
+        self.with_workspace_runtime(|_, ws| ws.finish());
         self.daemons.disconnect_all();
         self.backend.disconnect();
     }

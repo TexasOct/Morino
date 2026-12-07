@@ -70,12 +70,14 @@ fn install_files(worker: &mut Worker) -> FilesHandle<RemoteWorkspace> {
         client_directory: std::path::PathBuf::new(),
     };
     let mut handles = octarium_ui_runtime::feature::FeatureHandles::default();
-    octarium_ui_files::runtime::install::<RemoteWorkspace, _>(
-        &env,
-        &mut handles,
-        &mut worker.features,
-        crate::preferences::ClientDraftPersistenceHost,
-    );
+    worker.with_workspace_runtime(|_, ws| {
+        octarium_ui_files::runtime::install::<RemoteWorkspace, _>(
+            &env,
+            &mut handles,
+            ws.features_mut(),
+            crate::preferences::ClientDraftPersistenceHost,
+        );
+    });
     handles
         .get::<FilesHandle<RemoteWorkspace>>()
         .expect("files feature installed")

@@ -823,36 +823,40 @@ fn terminal_projection(state: &ViewState, request: u64) {
     use octarium_ui_terminal::view::{TerminalActions, TerminalTabState};
     let no = computed(|| false);
     let noop: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(|| {});
-    state.terminal_mounts.projections_for_test().update(|p| {
-        p.insert(
-            request,
-            octarium_ui_terminal::view::TabProjection {
+    state
+        .terminal_window()
+        .mounts
+        .projections_for_test()
+        .update(|p| {
+            p.insert(
                 request,
-                workspace: state
-                    .model
-                    .with(|model| model.selected.clone())
-                    .unwrap_or_else(|| workspace("projection")),
-                state: computed(|| TerminalTabState::Running),
-                agent_kind: None,
-                agent: computed(|| None),
-                program_status: None,
-                actions: TerminalActions {
-                    can_launch: no,
-                    can_attach: no,
-                    can_close: no,
-                    confirmation_open: no,
-                    close_decision: computed(|| None),
-                    can_confirm_close: no,
-                    can_cancel_close: no,
-                    confirm_close: noop.clone(),
-                    cancel_close: noop.clone(),
-                    launch: noop.clone(),
-                    attach: noop.clone(),
-                    close: noop,
+                octarium_ui_terminal::view::TabProjection {
+                    request,
+                    workspace: state
+                        .model
+                        .with(|model| model.selected.clone())
+                        .unwrap_or_else(|| workspace("projection")),
+                    state: computed(|| TerminalTabState::Running),
+                    agent_kind: None,
+                    agent: computed(|| None),
+                    program_status: None,
+                    actions: TerminalActions {
+                        can_launch: no,
+                        can_attach: no,
+                        can_close: no,
+                        confirmation_open: no,
+                        close_decision: computed(|| None),
+                        can_confirm_close: no,
+                        can_cancel_close: no,
+                        confirm_close: noop.clone(),
+                        cancel_close: noop.clone(),
+                        launch: noop.clone(),
+                        attach: noop.clone(),
+                        close: noop,
+                    },
                 },
-            },
-        );
-    });
+            );
+        });
 }
 
 #[test]
@@ -1134,8 +1138,8 @@ fn all_leaf_and_native_composition_pins_block_split_close_focus_and_destinations
             crate::nsh::window::session::hosts::tests::fixture_session(&state, third)
                 .composer
                 .composing(),
-            state.file_composing,
-            state.terminal_mounts.composing_for_test(),
+            state.files_window().composing,
+            state.terminal_window().mounts.composing_for_test(),
         ] {
             let before = state.topology.get();
             pin.set(true);

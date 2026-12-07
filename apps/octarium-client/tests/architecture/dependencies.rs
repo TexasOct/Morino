@@ -155,9 +155,19 @@ fn files_creation_uses_the_feature_coordinator() {
             );
         }
     }
-    let mounted = source(&root.join("apps/octarium-client/src/nsh/window/files/create.rs"));
+    assert!(
+        !root
+            .join("apps/octarium-client/src/nsh/window/files.rs")
+            .exists()
+    );
+    assert!(
+        !root
+            .join("apps/octarium-client/src/nsh/window/files/create.rs")
+            .exists()
+    );
+    let mounted = source(&root.join("ui/files/src/window/create.rs"));
     let registration = source(&root.join("ui/files/src/create/window.rs"));
-    assert!(mounted.contains("self.file_creation.start"));
+    assert!(mounted.contains("(self.creation.start)"));
     assert!(mounted.contains("prepare_file_directory"));
     assert!(!mounted.contains("Preparation::from_ticket"));
     assert!(registration.contains("Preparation::from_ticket"));
@@ -341,6 +351,8 @@ fn ui_workspace_depends_only_on_workspace_contracts_and_io() {
         "octarium-protocol",
         "octarium-sync",
         "octarium-ui-ipc",
+        "octarium-ui-runtime",
+        "octarium-ui-store",
         "octarium-wire",
         "serde",
         "serde_json",
@@ -363,7 +375,6 @@ fn ui_runtime_depends_only_on_foundation_contracts_and_io() {
         "octarium-sync",
         "octarium-ui-ipc",
         "octarium-ui-store",
-        "octarium-ui-workspace",
         "serde",
         "tokio",
     ];
@@ -1100,5 +1111,85 @@ fn runtime_does_not_import_migrated_features() {
                 path.display()
             );
         }
+    }
+}
+
+#[test]
+fn workspace_mounts_runtime_feature_registry() {
+    let root = workspace_root();
+    assert!(
+        !root
+            .join("apps/octarium-client/src/ipc/archive.rs")
+            .exists(),
+        "apps/octarium-client/src/ipc/archive.rs must stay retired inside octarium-ui-workspace"
+    );
+    let client_runtime = source(&root.join("apps/octarium-client/src/runtime.rs"));
+    let client_prod = client_runtime
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or_default();
+    assert!(
+        !tokens(client_prod)
+            .iter()
+            .any(|word| word == "FeatureRegistry"),
+        "apps/octarium-client/src/runtime.rs must mount FeatureRegistry inside WorkspaceRuntime rather than owning it directly"
+    );
+
+    let ws_runtime = source(&root.join("ui/workspace/src/runtime.rs"));
+    let ws_prod = ws_runtime.split("#[cfg(test)]").next().unwrap_or_default();
+    assert!(
+        tokens(ws_prod).iter().any(|word| word == "FeatureRegistry"),
+        "ui/workspace/src/runtime.rs must own FeatureRegistry"
+    );
+}
+
+#[test]
+fn window_lifecycle_mounts_plugins_through_workspace() {
+    let root = workspace_root();
+    let window_src = source(&root.join("apps/octarium-client/src/nsh/window.rs"));
+    let view_state_body = window_src
+        .split("pub(crate) struct ViewState {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("ViewState struct body present");
+    let window_tokens = tokens(view_state_body);
+    for retired in [
+        "terminal_mounts",
+        "terminal_focus",
+        "file_composing",
+        "file_navigation",
+        "file_creation",
+        "file_mutation",
+        "host_custody",
+        "send_flight",
+        "workspace_creation",
+        "first_send",
+    ] {
+        assert!(
+            !window_tokens.iter().any(|word| word == retired),
+            "ViewState in nsh/window.rs must not own migrated peer feature field {retired}"
+        );
+    }
+
+    let lifecycle_src = source(&root.join("apps/octarium-client/src/nsh/window/lifecycle.rs"));
+    let lifecycle_prod = lifecycle_src
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or_default();
+    let lifecycle_tokens = tokens(lifecycle_prod);
+    for direct in [
+        "poll_file_name",
+        "poll_file_navigation",
+        "dispatch_created_sessions",
+        "poll_workspace_creation",
+        "poll_first_send",
+        "drain_session_acknowledgements",
+        "reconcile_session_hosts",
+        "cleanup_session_hosts",
+    ] {
+        assert!(
+            !lifecycle_tokens.iter().any(|word| word == direct),
+            "nsh/window/lifecycle.rs must not directly schedule {direct}; mount via WorkspaceWindowMount"
+        );
     }
 }

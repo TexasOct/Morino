@@ -275,7 +275,8 @@ impl Pane {
             }
         } else if let Some(projection) = self
             .state
-            .terminal_mounts
+            .terminal_window()
+            .mounts
             .projections()
             .with_untracked(|p| p.get(&request).cloned())
             && projection.state.get_untracked() == TerminalTabState::NotStarted

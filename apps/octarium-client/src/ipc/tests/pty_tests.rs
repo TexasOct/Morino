@@ -300,7 +300,7 @@ fn unix_new_client_restores_logical_shell_without_replacing_process() {
     let key = fixture.workspace.key().clone();
     fixture
         .workspace
-        .archive_client()
+        .client()
         .disconnect("restart fixture: old UI exited");
     drop(remote);
     let next = RemoteWorkspace::open_key(
@@ -543,7 +543,7 @@ fn unix_managed_restore_without_locator_only_attaches_and_never_spawns_on_miss()
     let key = fixture.workspace.key().clone();
     fixture
         .workspace
-        .archive_client()
+        .client()
         .disconnect("restart fixture: managed UI exited");
     drop(remote);
     let next = RemoteWorkspace::open_key(
@@ -618,7 +618,7 @@ fn unix_idle_observers_of_one_terminal_do_not_add_daemon_threads() {
     let mut lanes = Vec::new();
     for _ in 0..16 {
         let attached = test_support::attach(
-            &fixture.workspace.archive_client().pty_lane,
+            &fixture.workspace.client().pty_lane,
             &connector,
             WirePtyOutputAttach {
                 target: test_support::target(&remote),
@@ -702,7 +702,7 @@ fn unix_release_clears_queued_output_and_old_handles_stay_revoked_after_reacquir
     remote.write(b"printf '__OLD_QUEUED__'\n").unwrap();
     let output = OutputProbe::from_pty(&remote);
     wait(|| output.outstanding() > 0);
-    let client = fixture.workspace.archive_client();
+    let client = fixture.workspace.client();
     let workspace = fixture.workspace.key().into();
     client.release_workspace(&workspace).unwrap();
     assert!(remote.try_pull().is_err());
@@ -750,7 +750,7 @@ fn unix_control_disconnect_revokes_output_before_buffer_can_be_pulled() {
     wait(|| output.outstanding() > 0);
     fixture
         .workspace
-        .archive_client()
+        .client()
         .disconnect("test control disconnect");
     assert!(remote.try_pull().is_err());
     assert!(output.queue_is_empty());

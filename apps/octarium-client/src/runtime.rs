@@ -17,19 +17,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::{
-    BackendHandle, BackendId, BackendSnapshot, Command, ServiceId, SessionKey, WorkspaceKey,
-};
+use octarium_api::{BackendHandle, BackendSnapshot, ServiceId, SessionKey, WorkspaceKey};
 #[cfg(test)]
-use octarium_api::{CommandResult, RequestHandle, RequestPoll};
+use octarium_api::{BackendId, Command, CommandResult, RequestHandle, RequestPoll};
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_runtime::reconnect::ReconnectState;
-pub(crate) use octarium_ui_runtime::snapshot::{self, Latest, Snapshot, Status};
+pub(crate) type WorkspaceHandle =
+    octarium_ui_workspace::runtime::WorkspaceHandle<crate::ipc::RegistryCommandObservation>;
+pub(crate) type WorkspaceRuntime =
+    octarium_ui_workspace::runtime::WorkspaceRuntime<crate::ipc::RegistryCommandObservation>;
+pub(crate) use octarium_ui_workspace::snapshot::{self, Latest, Snapshot, Status};
 use octarium_ui_workspace::{Binding, WorkspaceOwner};
 
 use crate::{ClientControl, RemoteWorkspace};
 
-pub(crate) mod archive;
 mod daemons;
 pub(crate) use daemons::ProfileChange;
 
@@ -38,13 +39,11 @@ mod failure;
 mod lifecycle;
 use failure::Failure;
 mod projection;
-pub(crate) mod rename;
 use octarium_ui_runtime::tasks::{self, TaskRunner};
 #[cfg(test)]
 pub(crate) mod tests;
 pub(crate) mod workspace;
 use workspace::backend::BackendOwner;
-pub(crate) use workspace::registry::{DraftSettingsReceipt, DraftSettingsResult};
 
 type PaneIntent = octarium_ui_runtime::mailbox::WorkerIntent<Worker>;
 
@@ -79,7 +78,7 @@ pub(crate) struct Connection {
     panes: SyncSender<PaneIntent>,
     features: Arc<octarium_ui_runtime::feature::FeatureHandles>,
     #[cfg(test)]
-    registry_refreshes: workspace::registry::Refreshes,
+    registry_refreshes: workspace::host::Refreshes,
     /// Project roots the user chose to register; never a selection.
     projects: SyncSender<workspace::AddProject>,
     /// Active workspace lanes, keyed by backend + workspace so cross-daemon
@@ -91,11 +90,15 @@ impl Connection {
     pub(crate) fn feature<H: std::any::Any + Send + Sync + 'static>(&self) -> Option<&H> {
         self.features.get::<H>()
     }
+
+    pub(crate) fn install_presentation_store(&self, store: octarium_ui_store::ClientStore) {
+        let _ = self.presentation.set(store);
+    }
 }
 
 struct Observation {
     backend: BackendHandle,
-    observer: octarium_ui_runtime::observation::WorkspaceObserver,
+    observer: octarium_ui_workspace::observation::WorkspaceObserver,
     service: ServiceId,
     daemon_service: ServiceId,
     initial_hints: Option<Vec<SessionKey>>,
@@ -139,19 +142,40 @@ struct Worker {
     retain_content: bool,
     pane_intents: Receiver<PaneIntent>,
     project_roots: Receiver<workspace::AddProject>,
-    renames: rename::Renames,
+    pub(in crate::runtime) workspace_runtime: Option<WorkspaceRuntime>,
     workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
     /// Where the app publishes its locale; read once per tick.
     locale: Arc<Mutex<SupportedLocale>>,
     locale_applied: SupportedLocale,
     tasks: TaskRunner,
-    features: octarium_ui_runtime::feature::FeatureRegistry,
     task_outcomes: Arc<Mutex<VecDeque<TaskOutcome>>>,
 }
 
 impl Worker {
+    pub(super) fn with_workspace_runtime<R>(
+        &mut self,
+        f: impl FnOnce(&mut Self, &mut WorkspaceRuntime) -> R,
+    ) -> R {
+        let mut runtime = self
+            .workspace_runtime
+            .take()
+            .expect("workspace runtime mounted");
+        let result = f(self, &mut runtime);
+        self.workspace_runtime = Some(runtime);
+        result
+    }
+
+    pub(super) fn workspace_runtime_ref(&self) -> &WorkspaceRuntime {
+        self.workspace_runtime
+            .as_ref()
+            .expect("workspace runtime mounted")
+    }
+
     pub(super) fn refuse_queued_panes(&mut self) {
         octarium_ui_runtime::mailbox::refuse_intents(&self.pane_intents);
+        if let Some(workspace_runtime) = self.workspace_runtime.as_mut() {
+            workspace_runtime.refuse_all();
+        }
     }
 
     pub(super) fn pane_commands(&mut self) -> bool {

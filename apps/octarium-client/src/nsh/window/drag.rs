@@ -182,7 +182,7 @@ impl ViewState {
                 *self.drag_activation.borrow_mut() = Some(activation);
             }
             PollResult::Ready => {
-                self.file_activating.set(false);
+                self.files_window().activating.set(false);
                 self.commit_drag(
                     &activation.capture,
                     activation.target,
@@ -190,9 +190,9 @@ impl ViewState {
                     activation.index,
                 );
             }
-            PollResult::Cancelled => self.file_activating.set(false),
+            PollResult::Cancelled => self.files_window().activating.set(false),
             PollResult::Failed(error) => {
-                self.file_activating.set(false);
+                self.files_window().activating.set(false);
                 self.model.update(|m| m.error = Some(error));
             }
         }

@@ -143,7 +143,8 @@ fn ready(ui: &mut MenuHarness, h: &mut MountedHarness) {
             state.poll_connection();
             output.set(
                 state
-                    .file_creation
+                    .files_window()
+                    .creation
                     .active()
                     .get_untracked()
                     .is_some_and(|form| form.ready().get_untracked()),
@@ -332,7 +333,14 @@ fn dismissed_unsent_form_releases_its_slot_and_never_revokes_a_sibling() {
         let output = retired.clone();
         run(&mut ui, move |state| {
             state.poll_connection();
-            output.set(state.file_creation.active().get_untracked().is_none());
+            output.set(
+                state
+                    .files_window()
+                    .creation
+                    .active()
+                    .get_untracked()
+                    .is_none(),
+            );
         });
         assert!(
             Instant::now() < deadline,
@@ -357,7 +365,12 @@ fn dismissed_unsent_form_releases_its_slot_and_never_revokes_a_sibling() {
     });
     run(&mut ui, |state| {
         assert!(
-            state.file_creation.active().get_untracked().is_none(),
+            state
+                .files_window()
+                .creation
+                .active()
+                .get_untracked()
+                .is_none(),
             "finished, unsent hidden forms must release window custody"
         )
     });
@@ -383,7 +396,8 @@ fn dismissed_unsent_form_releases_its_slot_and_never_revokes_a_sibling() {
     run(&mut ui, |state| {
         assert_eq!(
             state
-                .file_creation
+                .files_window()
+                .creation
                 .active()
                 .get_untracked()
                 .unwrap()
@@ -447,7 +461,14 @@ fn a_hidden_create_settles_without_focus_or_replay_and_releases_the_form() {
             let output = settled.clone();
             run(&mut ui, move |state| {
                 state.poll_connection();
-                output.set(state.file_creation.active().get_untracked().is_none());
+                output.set(
+                    state
+                        .files_window()
+                        .creation
+                        .active()
+                        .get_untracked()
+                        .is_none(),
+                );
             });
             assert!(Instant::now() < deadline);
             thread::yield_now();
@@ -503,7 +524,14 @@ fn target_replacement_retires_an_unsent_form_instead_of_reviving_it() {
         let output = retired.clone();
         run(&mut ui, move |state| {
             state.poll_connection();
-            output.set(state.file_creation.active().get_untracked().is_none());
+            output.set(
+                state
+                    .files_window()
+                    .creation
+                    .active()
+                    .get_untracked()
+                    .is_none(),
+            );
         });
         assert!(Instant::now() < deadline);
         thread::yield_now();

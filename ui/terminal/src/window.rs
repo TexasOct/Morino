@@ -3,12 +3,50 @@
 use std::collections::HashMap;
 
 use octarium_ui_surface::window::close::{CloseHandle, CloseKind, ClosePromptItem};
-use octarium_ui_window::{pane::PaneItem, placement::ResourceIdentity};
+use octarium_ui_theme::occlusion::PopupExit;
+use octarium_ui_window::{feature::WindowFeature, pane::PaneItem, placement::ResourceIdentity};
 
 use crate::{
     binding::{BindingOwner, TerminalHandle},
-    view::{CloseSnapshot, ControllerSnapshot, TabProjection, close_kind, close_summary},
+    focus::WindowFocus,
+    view::{
+        CloseSnapshot, ControllerSnapshot, TabProjection, WindowMounts, close_kind, close_summary,
+    },
 };
+
+/// Window-scoped terminal state registered as a `WindowFeature` plugin.
+pub struct TerminalWindowState<C: Clone + PartialEq + 'static> {
+    pub mounts: WindowMounts,
+    pub focus: WindowFocus<C, PopupExit>,
+}
+
+impl<C: Clone + PartialEq + 'static> Clone for TerminalWindowState<C> {
+    fn clone(&self) -> Self {
+        Self {
+            mounts: self.mounts,
+            focus: self.focus,
+        }
+    }
+}
+
+impl<C: Clone + PartialEq + 'static> Default for TerminalWindowState<C> {
+    fn default() -> Self {
+        Self {
+            mounts: WindowMounts::default(),
+            focus: WindowFocus::default(),
+        }
+    }
+}
+
+impl<C: Clone + PartialEq + 'static> WindowFeature for TerminalWindowState<C> {
+    fn id(&self) -> &'static str {
+        "terminal"
+    }
+
+    fn blocks_navigation(&self) -> bool {
+        self.mounts.composing().get()
+    }
+}
 
 pub fn confirms_terminal_close<O: BindingOwner>(
     terminal: Option<&TerminalHandle<O>>,

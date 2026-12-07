@@ -4,8 +4,9 @@ use octarium_api::{
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
+use octarium_ui_ipc::request::Requests;
 
-use crate::{WorkspaceLease, WorkspaceOwner};
+use crate::{WorkspaceLease, WorkspaceOwner, registry};
 
 pub trait ArchiveLane {
     fn archives(&self) -> Result<(RegistryVersion, Vec<WorkspaceDefinition>), String>;
@@ -110,5 +111,45 @@ impl<'a> ProjectRemoval<'a> {
             .map_or(control, |workspace| workspace.archive_lane());
         lane.remove_project(self.service, self.project, self.version)?;
         Ok((self.keys, selected))
+    }
+}
+
+impl ArchiveLane for Requests {
+    fn archives(&self) -> Result<(RegistryVersion, Vec<WorkspaceDefinition>), String> {
+        let response = registry::archives(self).map_err(|error| error.to_string())?;
+        let rows = response
+            .workspaces
+            .iter()
+            .map(|row| row.to_api())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        Ok((
+            RegistryVersion {
+                generation: response.version.generation,
+                revision: response.version.revision,
+            },
+            rows,
+        ))
+    }
+
+    fn change_archive(
+        &self,
+        service: &ServiceId,
+        key: &WorkspaceKey,
+        version: RegistryVersion,
+        archived: bool,
+    ) -> Result<(), String> {
+        registry::set_workspace_archived(self, service, key, version, archived)
+            .map_err(|error| error.to_string())
+    }
+
+    fn remove_project(
+        &self,
+        service: &ServiceId,
+        project: &ProjectId,
+        version: RegistryVersion,
+    ) -> Result<(), String> {
+        registry::remove_project(self, service, project.as_path(), version)
+            .map_err(|error| error.to_string())
     }
 }

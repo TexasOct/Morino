@@ -14,7 +14,7 @@ fn inactive_file_drag_waits_for_actor_ack_and_moves_only_the_captured_file() {
         let tree = state.topology.get();
         let placements = state.placements.get();
         assert_eq!(state.drop_tab_at(&capture, LeafId(0), Edge::Right), None);
-        assert!(state.file_activating.get());
+        assert!(state.files_window().activating.get());
         assert!(state.drag_activation.borrow().is_some());
         // Even a fast Actor reply cannot publish navigation before its poll.
         assert_eq!(state.topology.get(), tree);
@@ -23,7 +23,7 @@ fn inactive_file_drag_waits_for_actor_ack_and_moves_only_the_captured_file() {
             state.poll_drag_activation();
             state.drag_activation.borrow().is_none()
         });
-        assert!(!state.file_activating.get());
+        assert!(!state.files_window().activating.get());
         assert_eq!(editor.view().active, Some(file("x")));
         let leaves = state.topology.get().leaves();
         assert_eq!(leaves.len(), 2);
@@ -83,7 +83,7 @@ fn drag_rejects_same_request_but_replaced_full_file_scope() {
             "old full-scope capture must be stale"
         );
         assert_eq!(state.drop_tab_at(&capture, LeafId(0), Edge::Right), None);
-        assert!(!state.file_activating.get());
+        assert!(!state.files_window().activating.get());
         assert_eq!(state.topology.get(), tree);
         assert!(state.placements.get() == placements);
     });
@@ -111,7 +111,7 @@ fn completed_old_activation_ack_cannot_publish_after_full_scope_replacement() {
             .update(|model| model.files.scope = Some(scope.clone()));
         state.poll_drag_activation();
         assert!(state.drag_activation.borrow().is_none());
-        assert!(!state.file_activating.get());
+        assert!(!state.files_window().activating.get());
         assert_eq!(state.topology.get(), tree);
         assert!(state.placements.get() == placements);
     });
@@ -121,33 +121,37 @@ fn terminal(state: &ViewState) {
     use octarium_ui_terminal::view::{TerminalActions, TerminalTabState};
     let no = computed(|| false);
     let noop: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(|| {});
-    state.terminal_mounts.projections_for_test().update(|p| {
-        p.insert(
-            10,
-            octarium_ui_terminal::view::TabProjection {
-                request: 10,
-                workspace: state.model.with(|model| model.selected.clone()).unwrap(),
-                state: computed(|| TerminalTabState::NotStarted),
-                agent_kind: None,
-                agent: computed(|| None),
-                program_status: None,
-                actions: TerminalActions {
-                    can_launch: no,
-                    can_attach: no,
-                    can_close: no,
-                    confirmation_open: no,
-                    close_decision: computed(|| None),
-                    can_confirm_close: no,
-                    can_cancel_close: no,
-                    confirm_close: noop.clone(),
-                    cancel_close: noop.clone(),
-                    launch: noop.clone(),
-                    attach: noop.clone(),
-                    close: noop,
+    state
+        .terminal_window()
+        .mounts
+        .projections_for_test()
+        .update(|p| {
+            p.insert(
+                10,
+                octarium_ui_terminal::view::TabProjection {
+                    request: 10,
+                    workspace: state.model.with(|model| model.selected.clone()).unwrap(),
+                    state: computed(|| TerminalTabState::NotStarted),
+                    agent_kind: None,
+                    agent: computed(|| None),
+                    program_status: None,
+                    actions: TerminalActions {
+                        can_launch: no,
+                        can_attach: no,
+                        can_close: no,
+                        confirmation_open: no,
+                        close_decision: computed(|| None),
+                        can_confirm_close: no,
+                        can_cancel_close: no,
+                        confirm_close: noop.clone(),
+                        cancel_close: noop.clone(),
+                        launch: noop.clone(),
+                        attach: noop.clone(),
+                        close: noop,
+                    },
                 },
-            },
-        );
-    });
+            );
+        });
 }
 
 #[test]
@@ -193,7 +197,7 @@ fn terminal_drag_selects_the_remaining_file_without_moving_its_resource() {
             }
         }
         assert_eq!(
-            state.terminal_mounts.projections_for_test().get()[&10].request,
+            state.terminal_window().mounts.projections_for_test().get()[&10].request,
             10
         );
         assert!(state.closes.get().requests.is_empty());

@@ -8,11 +8,16 @@ use std::{
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
 
+pub mod controller;
+pub mod observation;
 pub mod prewarm;
 pub mod provisioning;
 pub mod registry;
+pub mod runtime;
 pub mod selection;
 pub mod shared_observation;
+pub mod snapshot;
+pub mod window;
 pub mod workspace;
 
 /// Identity and liveness reported by an actual acquired lease.

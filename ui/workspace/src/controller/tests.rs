@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use crate::provisioning::{WorkspaceNativeAcceptance, WorkspaceReservation};
 use octarium_api::{
     BackendId, RequestId, ServiceId, WorkspaceKey,
     snapshots::RegistryVersion,
@@ -9,7 +10,6 @@ use octarium_domain::{
     SessionId,
     workspace::{ProjectId, WorkspaceId},
 };
-use octarium_ui_workspace::provisioning::{WorkspaceNativeAcceptance, WorkspaceReservation};
 
 use super::{
     ProjectScope, Refusal, WorkspaceController,

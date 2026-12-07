@@ -85,7 +85,8 @@ fn send(
         return;
     }
     if let Some(connection) = &state.connection
-        && let Err(error) = connection.workspace_archive(request, service, change)
+        && let Some(workspace) = connection.feature::<crate::nsh::window::WorkspaceHandle>()
+        && let Err(error) = workspace.workspace_archive(request, service, change)
     {
         state.model.update(|m| m.error = Some(error));
     }

@@ -1,23 +1,9 @@
 //! Window initialization, polling and accepted model publication.
 use super::*;
 
+mod plugins;
 #[cfg(test)]
 mod tests;
-
-fn active_file(
-    model: &Model,
-    connection: &Connection,
-) -> Option<octarium_domain::workspace::WorkspaceFileId> {
-    let workspace = model.selected.as_ref()?;
-    let scope = model.files.scope.as_ref()?;
-    if &scope.workspace != workspace || scope.request != model.request {
-        return None;
-    }
-    connection
-        .feature::<FilesHandle>()?
-        .editor(workspace)?
-        .active_file(scope)
-}
 
 pub(crate) fn install_client_features() -> octarium_ui_runtime::feature::FeatureInstaller {
     Box::new(|env, handles, registry| {
@@ -70,14 +56,31 @@ impl ViewState {
         })
     }
 
+    pub(crate) fn window_feature<H: 'static>(&self) -> Option<&H> {
+        self.window_features.get::<H>()
+    }
+
+    pub(crate) fn files_window(&self) -> &FilesWindow {
+        self.window_feature::<FilesWindow>()
+            .expect("files window feature installed")
+    }
+
+    pub(crate) fn sessions_window(&self) -> &SessionsWindow {
+        self.window_feature::<SessionsWindow>()
+            .expect("sessions window feature installed")
+    }
+
+    pub(crate) fn terminal_window(&self) -> &TerminalWindow {
+        self.window_feature::<TerminalWindow>()
+            .expect("terminal window feature installed")
+    }
+
     pub(crate) fn navigation_blocked(&self) -> bool {
-        self.file_composing.get()
-            || self.file_activating.get()
-            || self.draft_composing.get()
-            || self.terminal_mounts.composing().get()
+        self.draft_composing.get()
             || self
-                .hosts
-                .with(|hosts| hosts.iter().any(|host| host.composer.composing().get()))
+                .window_feature_registry
+                .borrow()
+                .any_blocks_navigation()
     }
 
     pub(crate) fn composition_blocked(&self) -> Memo<bool> {
@@ -136,7 +139,6 @@ impl ViewState {
         ));
         let selected = signal(None::<SessionKey>);
         let primary_surface = signal(true);
-        let file_composing = signal(false);
         let agent_selection = signal(agent::Selection::default());
         let selection_revision = signal(0_u64);
         let agent_awaiting = signal(None::<u64>);
@@ -156,13 +158,22 @@ impl ViewState {
                 .feature::<SessionsHandle>()
                 .map(|sessions| Rc::new(sessions.mailbox().clone()) as Rc<dyn SessionPort>)
         });
-        let sequencer = ComposerSequencer::default();
         let (leaf_owner, ()) = create_root(|| ());
         // create_root is detached from parent disposal in NSH 0.5.0.
         cleanup(move || leaf_owner.dispose());
         let owner = Owner::current();
-        let file_mutation_registration =
-            octarium_ui_files::view::files::form::register_mutations(owner);
+        let mut window_features = octarium_ui_window::feature::WindowFeatureHandles::default();
+        let mut window_feature_registry =
+            octarium_ui_window::feature::WindowFeatureRegistry::default();
+        let files_window = FilesWindow::new(owner);
+        window_features.insert(files_window.clone());
+        window_feature_registry.register(Box::new(files_window));
+        let sessions_window = SessionsWindow::new(port);
+        window_features.insert(sessions_window.clone());
+        window_feature_registry.register(Box::new(sessions_window));
+        let terminal_window = TerminalWindow::default();
+        window_features.insert(terminal_window.clone());
+        window_feature_registry.register(Box::new(terminal_window));
         let state = Self {
             owner,
             model,
@@ -178,24 +189,12 @@ impl ViewState {
             tab_foreground_revision: signal(0),
             selected,
             primary_surface,
-            file_composing,
-            file_opened: signal(0),
-            file_activating: signal(false),
-            file_navigation: Rc::default(),
-            file_navigation_registration: octarium_ui_files::editor::register_window_navigation(),
-            file_line_jump: signal(None),
             drag_activation: Rc::default(),
             dock_drag: drag::Coordinator::new(),
-            terminal_mounts: Default::default(),
             copy: Rc::default(),
-            saved_session_tab_labels: signal(None),
             connection,
             #[cfg(test)]
             fixture_editors: Rc::default(),
-            port,
-            hosts: signal(Vec::new()),
-            instances: signal(Vec::new()),
-            host_custody: Rc::default(),
             workspace_selection,
             agent_selection,
             selection_revision,
@@ -209,32 +208,24 @@ impl ViewState {
             closed_tabs: signal(Vec::new()),
             naming: signal_with(None, SignalEquals::Never),
             naming_fields: rename::Fields::default(),
-            file_creation: octarium_ui_files::create::window::register(),
-            file_mutation: file_mutation_registration.active(),
-            file_mutation_registration,
             closes: signal(CloseQueue::default()),
             close_jobs: Default::default(),
             close_decisions: signal(Vec::new()),
             window_close: Default::default(),
             leaf_focus: signal(std::collections::HashMap::new()),
             content_focus: Default::default(),
-            terminal_focus: Default::default(),
-            send_flight: octarium_ui_message::view::SendFlightHost {
-                expecting_fresh_user: signal(false),
-            },
-            flight_observed: Rc::default(),
+            window_features: Rc::new(window_features),
+            window_feature_registry: Rc::new(std::cell::RefCell::new(window_feature_registry)),
+            workspace_mount: Rc::new(plugins::install_workspace_window_plugins()),
             focused_content: signal(None),
             presentation: Default::default(),
             layout_checkpoint: Default::default(),
             restore_observed_layout: Default::default(),
             layout_preferences_error: signal(None),
-            workspace_creation: signal_with(None, SignalEquals::Never),
-            first_send: signal_with(None, SignalEquals::Never),
             project_registration: Rc::default(),
             leaf_owner,
             leaf_index: 0,
             routed: true,
-            sequencer,
         };
         state.leaves.set(vec![state.leaf()]);
         state.observe_tab_activity();
@@ -269,7 +260,7 @@ impl ViewState {
             }
         });
         let releasing = state.clone();
-        cleanup(move || releasing.cleanup_session_hosts());
+        cleanup(move || releasing.workspace_mount.cleanup(&releasing));
         state
     }
 
@@ -280,12 +271,12 @@ impl ViewState {
         self.poll_drag_activation();
         self.poll_close_jobs();
         self.poll_name();
-        self.reconcile_session_hosts();
+        self.workspace_mount.pre_frame(self);
         let Some(poller) = &self.connection else {
             return;
         };
         let model = self.model;
-        self.submit_session_hosts();
+        self.workspace_mount.before_snapshot(self);
         let mut accepted_snapshot = false;
         if let Some(next) = poller.take().filter(|next| {
             if next.selected.is_none()
@@ -307,29 +298,7 @@ impl ViewState {
             // Old observation models may be discarded, but their local
             // edit success proofs travel independently of observation.
             let mut next = Model::from(next);
-            next.active_file = active_file(&next, poller);
-            if let Some(sessions) = poller.feature::<SessionsHandle>() {
-                let pub_sessions = sessions.take_for_snapshot();
-                if pub_sessions.scope.request == 0 || pub_sessions.scope.request == next.request {
-                    next.apply_sessions(pub_sessions.value, true);
-                }
-            }
-            if let Some(files) = poller.feature::<FilesHandle>() {
-                let _ = files.try_take();
-                let pub_files = files.snapshot();
-                if pub_files.scope.request == 0 || pub_files.scope.request == next.request {
-                    next.files = pub_files.value.view;
-                    if next.error.is_none() {
-                        next.error = pub_files.value.editor_error;
-                    }
-                }
-            }
-            if let Some(git) = poller.feature::<octarium_ui_git::runtime::GitHandle>() {
-                let _ = git.try_take();
-                let pub_git = git.snapshot();
-                next.git = pub_git.view;
-                next.workspace_git = pub_git.summaries;
-            }
+            self.workspace_mount.apply_snapshot(self, &mut next);
             let observed = next.status == Status::Observing
                 && model.with_untracked(|current| current.status == Status::OpeningWorkspace);
             let request = next.request;
@@ -345,111 +314,23 @@ impl ViewState {
                 );
             }
         }
-        if !accepted_snapshot
-            && let Some(sessions) = poller.feature::<SessionsHandle>()
-            && let Some(scoped) = sessions.try_take()
-        {
-            let current_request = model.with_untracked(|m| m.request);
-            if scoped.scope.request == 0 || scoped.scope.request == current_request {
-                model.update(|m| m.apply_sessions(scoped.value, false));
-                self.after_model_published();
-            }
-        }
-        if !accepted_snapshot
-            && let Some(files) = poller.feature::<FilesHandle>()
-            && let Some(scoped) = files.try_take()
-        {
-            let current_request = model.with_untracked(|m| m.request);
-            if scoped.scope.request == 0 || scoped.scope.request == current_request {
-                model.update(|m| {
-                    m.sessions_dirty.clear();
-                    m.sessions_reset = false;
-                    m.files = scoped.value.view;
-                    if let Some(error) = scoped.value.editor_error {
-                        m.error = Some(error);
-                    }
-                });
-            }
-        }
-        if !accepted_snapshot
-            && let Some(git) = poller.feature::<octarium_ui_git::runtime::GitHandle>()
-            && let Some(scoped) = git.try_take()
-        {
-            let current_request = model.with_untracked(|m| m.request);
-            model.update(|m| {
-                m.sessions_dirty.clear();
-                m.sessions_reset = false;
-                if scoped.scope.request == 0 || scoped.scope.request == current_request {
-                    m.git = scoped.value.view;
-                }
-                m.workspace_git = scoped.value.summaries;
-            });
-        }
-        self.poll_file_name();
-        self.poll_file_navigation();
-        let active_file = model.with_untracked(|model| active_file(model, poller));
-        let files_composing = self.file_composing.get_untracked();
-        if model.with_untracked(|model| {
-            model.active_file != active_file || model.files_composing != files_composing
-        }) {
-            model.update(|model| {
-                model.sessions_dirty.clear();
-                model.sessions_reset = false;
-                model.active_file = active_file;
-                model.files_composing = files_composing;
-            });
-        }
-        // Model rejection must not skip independently retained original outcomes.
-        // Neither this channel nor EditAck below is a workspace publication.
-        let created = poller
-            .feature::<SessionsHandle>()
-            .map(|sessions| sessions.mailbox().take_created())
-            .unwrap_or_default();
-        self.dispatch_created_sessions(created);
         self.poll_project_registration();
-        self.poll_workspace_creation();
-        self.poll_first_send();
-        self.drain_session_acknowledgements();
-        // Recheck deferred capacity/composition/close transitions even when
-        // this frame carries no new worker publication.
-        self.reconcile_session_hosts();
+        self.workspace_mount.poll_frame(self, accepted_snapshot);
     }
 
     /// Accepted worker publication, shared with in-memory lifecycle regressions.
     /// The poller performs the workspace/request acceptance check before entry.
     pub(super) fn publish_accepted_model(&self, mut next: Model) {
-        // Only the file editor can change Files Tree’s composition state.
-        next.files_composing = self.file_composing.get_untracked();
+        self.workspace_mount.before_model_published(self, &mut next);
         self.model.set(next);
         self.after_model_published();
     }
 
-    fn after_model_published(&self) {
+    pub(super) fn after_model_published(&self) {
         if let Some(restore) = self.restore_observed_layout.borrow().as_ref() {
             restore(self);
         }
-        // Borrow the accepted publication for follow-up instead of cloning the
-        // whole model. Signal reads retain this snapshot across nested writes.
-        self.model.with_untracked(|next| {
-            self.reconcile_session_hosts();
-            self.observe_session_hosts(next.watermarks);
-            let open = self.topology.with_untracked(Tiling::leaves);
-            for (index, leaf) in self.leaves.get_untracked().iter().enumerate() {
-                if leaf
-                    .agent_awaiting
-                    .get()
-                    .is_some_and(|submission| next.watermarks.agent >= submission)
-                {
-                    leaf.agent_awaiting.set(None);
-                }
-                if !self.navigation_blocked() {
-                    reconcile_selection(next, leaf.selected, leaf.selection_revision);
-                }
-                if open.contains(&LeafId(index)) {
-                    self.for_leaf(index).follow_created_session(next);
-                }
-            }
-        });
+        self.workspace_mount.after_model_published(self);
     }
 
     pub(in crate::nsh) fn mark_preview_mounted(

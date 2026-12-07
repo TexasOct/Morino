@@ -440,7 +440,7 @@ fn mounted_sidebar_drag(case: DragCase) {
     let dir = tempfile::tempdir().unwrap();
     let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
 
-    let (mut snapshot, _) = crate::runtime::rename::tests::model();
+    let (mut snapshot, _) = crate::runtime::tests::rename::model();
     let mut ws_a = snapshot.workspaces.pop().unwrap();
     ws_a.title = "Workspace A".into();
     let p_a = ws_a.project_id.clone();

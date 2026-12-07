@@ -79,7 +79,8 @@ impl Target {
             resource,
             terminal_projected: row.item.as_terminal().is_some_and(|id| {
                 state
-                    .terminal_mounts
+                    .terminal_window()
+                    .mounts
                     .projections()
                     .with_untracked(|p| p.contains_key(&id))
             }),
@@ -142,7 +143,7 @@ impl Target {
         }
         !self.terminal_projected
             || self.row.item.as_terminal().is_some_and(|id| {
-                state.terminal_mounts.projections().with(|p| {
+                state.terminal_window().mounts.projections().with(|p| {
                     p.get(&id)
                         .is_some_and(|projection| projection.request == id)
                 })
@@ -353,7 +354,8 @@ pub(super) fn inventory(
     }
     if let Some(id) = target.row.item.as_terminal()
         && let Some(projection) = state
-            .terminal_mounts
+            .terminal_window()
+            .mounts
             .projections()
             .with_untracked(|p| p.get(&id).cloned())
     {

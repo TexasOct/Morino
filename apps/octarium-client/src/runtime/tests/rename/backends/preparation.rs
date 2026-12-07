@@ -100,9 +100,7 @@ fn stopping_during_control_preparation_refuses_before_sending_the_rename() {
         );
         true
     });
-    let ticket = h
-        .worker
-        .begin_workspace_rename(model().1, "New name".into());
+    let ticket = begin_workspace_rename(&mut h.worker, model().1, "New name".into());
     stopper.join().unwrap();
     let mutation_sent = replacement.join().unwrap();
     assert!(
@@ -111,5 +109,13 @@ fn stopping_during_control_preparation_refuses_before_sending_the_rename() {
     );
     assert!(matches!(ticket.phase(), Phase::Failed(_)));
     assert!(ticket.check().is_err());
-    assert!(h.worker.renames.unresolved().next().is_none());
+    assert!(
+        h.worker
+            .workspace_runtime
+            .as_ref()
+            .unwrap()
+            .unresolved()
+            .next()
+            .is_none()
+    );
 }

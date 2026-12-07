@@ -17,7 +17,7 @@ use crate::{
     },
     runtime::{
         Connection,
-        rename::tests::{Harness, model, peer},
+        tests::rename::{Harness, model, peer},
     },
 };
 
@@ -180,7 +180,7 @@ fn project_menu_freezes_authority_at_dialog_open_and_refuses_a_newer_revision() 
         state.confirm_name();
         assert!(matches!(
             naming.phase.get_untracked(),
-            Some(crate::runtime::rename::Phase::Failed(_))
+            Some(octarium_ui_surface::window::rename::RenamePhase::Failed(_))
         ));
         assert_eq!(state.model.with_untracked(|m| m.selected.clone()), selected);
     });

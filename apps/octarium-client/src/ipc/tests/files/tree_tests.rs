@@ -163,7 +163,7 @@ fn open_root(files: &RemoteWorkspace) -> crate::ipc::remote::RemoteSubscription 
 }
 
 fn set_root(files: &RemoteWorkspace, subscription: u64, token: u64) -> Result<u64, RemoteError> {
-    files.archive_client().call(
+    files.client().call(
         OPERATION_FILES_TREE,
         serde_json::to_value(WireFilesTreeRequest {
             schema: WIRE_SCHEMA_VERSION,
@@ -212,10 +212,7 @@ fn files_tree_release_fences_old_interest_and_preserves_the_other_client() {
     let stream_a = open_root(files_a);
     let stream_b = open_root(files_b);
 
-    files_a
-        .archive_client()
-        .release_workspace(&a.key().into())
-        .unwrap();
+    files_a.client().release_workspace(&a.key().into()).unwrap();
     let stale = set_root(files_a, stream_a.id(), 8);
     assert!(
         matches!(stale, Err(RemoteError::Operation(error)) if error.code == octarium_api::ErrorCode::NotOpen)
@@ -369,7 +366,7 @@ fn archiving_a_workspace_preserves_same_root_files_and_git_streams() {
     wait_git(&mut a_git, |view| view.status().unwrap().paths.is_empty());
     wait_git(&mut b_git, |view| view.status().unwrap().paths.is_empty());
 
-    let lane = a.archive_client();
+    let lane = a.client();
     let archives = || {
         lane.call::<WireWorkspaceArchives>(
             OPERATION_WORKSPACE_ARCHIVES,

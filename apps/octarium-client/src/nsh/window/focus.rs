@@ -45,7 +45,7 @@ impl ViewState {
         resource: ResourcePlacementId,
         exit: PopupExit,
     ) {
-        self.terminal_focus.request_after_popup(
+        self.terminal_window().focus.request_after_popup(
             request,
             exit,
             popup_status,
@@ -67,7 +67,7 @@ impl ViewState {
     }
 
     pub(crate) fn update_terminal_focus_blockers(&self, occlusion: Occlusion, other: bool) {
-        self.terminal_focus.update_blockers(
+        self.terminal_window().focus.update_blockers(
             occlusion.blocked() || other,
             || other || self.navigation_blocked(),
             popup_status,
@@ -75,12 +75,13 @@ impl ViewState {
     }
 
     pub(crate) fn request_terminal_focus(&self, request: u64) {
-        self.terminal_focus
+        self.terminal_window()
+            .focus
             .request(request, || self.terminal_focus_capture(None));
     }
 
     pub(crate) fn try_terminal_focus(&self, request: u64, visible: bool) {
-        self.terminal_focus.poll(
+        self.terminal_window().focus.poll(
             request,
             visible,
             popup_status,
@@ -100,21 +101,26 @@ impl ViewState {
                             .is_some_and(|d| d.selected == Some(PaneItem::terminal(request)))
                     })
                     && intent.resource.as_ref().is_none_or(|resource| {
-                        self.terminal_mounts.projections().with_untracked(|p| {
-                            p.get(&request).is_some_and(|p| p.request == request)
-                        }) && self.connection.as_ref().is_none_or(|connection| {
-                            connection
-                                .feature::<crate::nsh::window::TerminalHandle>()
-                                .and_then(|terminal| terminal.retained(request))
-                                .is_some_and(|binding| {
-                                    binding.scope.workspace() == workspace
-                                        && !binding
-                                            .retired
-                                            .load(std::sync::atomic::Ordering::Acquire)
-                                })
-                        }) && self
-                            .observed_drag_resource(&PaneItem::terminal(request))
-                            .is_some_and(|current| current.same_close_owner(resource))
+                        self.terminal_window()
+                            .mounts
+                            .projections()
+                            .with_untracked(|p| {
+                                p.get(&request).is_some_and(|p| p.request == request)
+                            })
+                            && self.connection.as_ref().is_none_or(|connection| {
+                                connection
+                                    .feature::<crate::nsh::window::TerminalHandle>()
+                                    .and_then(|terminal| terminal.retained(request))
+                                    .is_some_and(|binding| {
+                                        binding.scope.workspace() == workspace
+                                            && !binding
+                                                .retired
+                                                .load(std::sync::atomic::Ordering::Acquire)
+                                    })
+                            })
+                            && self
+                                .observed_drag_resource(&PaneItem::terminal(request))
+                                .is_some_and(|current| current.same_close_owner(resource))
                             && self.placements.with_untracked(|p| {
                                 p.resources.iter().any(|(current, leaf)| {
                                     *leaf == intent.leaf && current.same_close_owner(resource)

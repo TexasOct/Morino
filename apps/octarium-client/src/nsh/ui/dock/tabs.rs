@@ -106,7 +106,10 @@ pub(in crate::nsh) fn session_tab_presentation(
         SignalEquals::Never,
     );
     state.model.with_untracked(|model| {
-        let saved = state.saved_session_tab_labels.get_untracked();
+        let saved = state
+            .sessions_window()
+            .saved_session_tab_labels
+            .get_untracked();
         use octarium_ui_surface::window::tab::Tab;
         let cached = saved
             .as_ref()
@@ -135,7 +138,7 @@ pub(crate) fn tabs(
     let selected = pane.selected();
     let pane_active = state.is_active();
     let connection = state.connection.clone();
-    let terminal_projection = state.terminal_mounts.projections();
+    let terminal_projection = state.terminal_window().mounts.projections();
     let activity = state.clone();
     let file_label = octarium_ui_files::view::editor::editor_tab_label(Rc::new(move || {
         let workspace = model.with_untracked(|model| model.selected.clone())?;
@@ -145,7 +148,7 @@ pub(crate) fn tabs(
             .editor(&workspace)
     }));
     let rows = computed(move || {
-        let saved = activity.saved_session_tab_labels.get();
+        let saved = activity.sessions_window().saved_session_tab_labels.get();
         items.with(|items| {
             model.with(|model| {
                 let label = file_label.get();
@@ -310,8 +313,11 @@ pub(crate) fn tabs(
                                                     let status = computed(move || row.with(|r| r.indicator.status));
                                                     dynamic({
                                                         let model = state.model;
-                                                        let terminals = state.terminal_mounts.projections();
-                                                        let saved = state.saved_session_tab_labels;
+                                                        let terminals =
+                                                            state.terminal_window().mounts.projections();
+                                                        let saved = state
+                                                            .sessions_window()
+                                                            .saved_session_tab_labels;
                                                         move || {
                                                             let item = row.with(|row| row.item.clone());
                                                             model.with(|m| {

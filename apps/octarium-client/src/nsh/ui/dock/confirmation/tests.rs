@@ -406,20 +406,24 @@ fn terminal_fixture_content() -> impl IntoElement {
     let actions = terminal_actions(leaf.clone(), None, terminal_copy.clone());
     let ready = actions.can_close;
     effect(move || TERMINAL_READY.with(|value| value.set(ready.get())));
-    state.terminal_mounts.projections_for_test().update(|p| {
-        p.insert(
-            712,
-            octarium_ui_terminal::view::TabProjection {
-                request: 712,
-                workspace,
-                actions: actions.clone(),
-                state: terminal_tab_state(leaf.clone(), None, terminal_copy.clone()),
-                agent_kind: None,
-                agent: octarium_ui_terminal::view::terminal_agent(leaf.clone(), None),
-                program_status: None,
-            },
-        );
-    });
+    state
+        .terminal_window()
+        .mounts
+        .projections_for_test()
+        .update(|p| {
+            p.insert(
+                712,
+                octarium_ui_terminal::view::TabProjection {
+                    request: 712,
+                    workspace,
+                    actions: actions.clone(),
+                    state: terminal_tab_state(leaf.clone(), None, terminal_copy.clone()),
+                    agent_kind: None,
+                    agent: octarium_ui_terminal::view::terminal_agent(leaf.clone(), None),
+                    program_status: None,
+                },
+            );
+        });
     let copy = signal_with(
         Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,

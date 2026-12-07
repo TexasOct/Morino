@@ -30,7 +30,7 @@ use super::{
         projection::Pane,
     },
 };
-use octarium_ui_runtime::workspace_controller::{WorkspaceController, content::ContentLayout};
+use octarium_ui_workspace::controller::{WorkspaceController, content::ContentLayout};
 
 /// Only a live registry for the saved backend can answer whether the key exists.
 fn startup_workspace_present(model: &Model, saved: &WorkspaceKey) -> Option<bool> {

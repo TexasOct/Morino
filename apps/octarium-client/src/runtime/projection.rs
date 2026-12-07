@@ -25,7 +25,7 @@ impl Worker {
             return;
         }
         self.locale_applied = locale;
-        self.features.notify_locale_changed(locale);
+        self.with_workspace_runtime(|_, ws| ws.features_mut().notify_locale_changed(locale));
     }
 
     pub(super) fn events(&mut self) -> Result<bool, Failure> {

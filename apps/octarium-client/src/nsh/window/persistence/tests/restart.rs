@@ -471,9 +471,9 @@ fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
         let left = cold.for_leaf(0);
         let pane = Pane::new(&left);
         let picked = PaneItem::session(a.clone());
-        left.file_composing.set(true);
+        left.files_window().composing.set(true);
         pane.select(picked.clone());
-        left.file_composing.set(false);
+        left.files_window().composing.set(false);
         assert_eq!(requests(), vec![b.clone(), c.clone()]);
         cold.model.update(|m| m.connected = false);
         pane.select(picked.clone());
@@ -909,7 +909,7 @@ fn confirmed_native_absence_removes_only_its_tab_but_read_failure_does_not() {
         // Logical tab cleanup, not a native-editor custody fixture: populate()
         // creates proposals which cannot be adopted without mounted controls.
         state.cleanup_session_hosts();
-        state.hosts.set(Vec::new());
+        state.sessions_window().hosts.set(Vec::new());
         use octarium_api::{BackendError, ErrorCode, ServiceId, identity::ResourceKey};
         let service = ServiceId {
             backend: a.workspace.backend.clone(),

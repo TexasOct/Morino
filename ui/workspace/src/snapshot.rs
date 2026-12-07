@@ -3,18 +3,16 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+pub use crate::registry::{ProjectRow, WorkspaceRow, active_projects, project_registry_rows};
 use octarium_api::{
     BackendId, ServiceId, WorkspaceKey,
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
 use octarium_ui_ipc::outbound::LinkHealthSnapshot;
-pub use octarium_ui_workspace::registry::{
-    ProjectRow, WorkspaceRow, active_projects, project_registry_rows,
-};
 
-use crate::profile::ProfileId;
-pub use crate::reconnect::ReconnectSnapshot;
+use octarium_ui_runtime::profile::ProfileId;
+pub use octarium_ui_runtime::reconnect::ReconnectSnapshot;
 
 #[derive(Clone, Default, PartialEq)]
 pub struct ArchiveView {

@@ -152,27 +152,31 @@ impl ViewState {
                 }
             });
             let mut released = Vec::new();
-            state.terminal_mounts.projections().with(|projections| {
-                for (&binding, projection) in projections {
-                    let agent = projection.agent.get();
-                    let program = projection.program_status.and_then(|status| status.get());
-                    let key = (
-                        projection.workspace.clone(),
-                        PaneItem::terminal(binding).resource_key(),
-                    );
-                    match octarium_ui_terminal::view::tab_activity(
-                        agent.as_deref(),
-                        program.as_ref(),
-                    ) {
-                        Some(observed) => {
-                            observations.push((key, observed.map_scope(Scope::Terminal)))
+            state
+                .terminal_window()
+                .mounts
+                .projections()
+                .with(|projections| {
+                    for (&binding, projection) in projections {
+                        let agent = projection.agent.get();
+                        let program = projection.program_status.and_then(|status| status.get());
+                        let key = (
+                            projection.workspace.clone(),
+                            PaneItem::terminal(binding).resource_key(),
+                        );
+                        match octarium_ui_terminal::view::tab_activity(
+                            agent.as_deref(),
+                            program.as_ref(),
+                        ) {
+                            Some(observed) => {
+                                observations.push((key, observed.map_scope(Scope::Terminal)))
+                            }
+                            // An interrupted program reports nothing. Without this
+                            // the last "working" state would outlive its source.
+                            None => released.push(key),
                         }
-                        // An interrupted program reports nothing. Without this
-                        // the last "working" state would outlive its source.
-                        None => released.push(key),
                     }
-                }
-            });
+                });
             let mut next = state.tab_activity.get_untracked();
             for (key, observed) in observations {
                 // A closed logical tab still advances its read watermark, so

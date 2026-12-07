@@ -214,8 +214,8 @@ fn third_leaf_and_all_native_pins_block_drawers_and_settings_guard() {
             crate::nsh::window::session::hosts::tests::fixture_session(&state, third)
                 .composer
                 .composing(),
-            state.file_composing,
-            state.terminal_mounts.composing_for_test(),
+            state.files_window().composing,
+            state.terminal_window().mounts.composing_for_test(),
         ] {
             pin.set(true);
             // Titlebar settings/theme entry uses this exact shared admission guard.
@@ -484,7 +484,10 @@ fn CompactEditorFixture() -> impl IntoElement {
                     let active = open_file_state.active();
                     crate::nsh::window::pane::projection::Pane::new(&active)
                         .open_file(crate::nsh::window::pane::item::PaneItem::file(file.clone()));
-                    open_file_state.file_opened.update(|seq| *seq += 1);
+                    open_file_state
+                        .files_window()
+                        .opened
+                        .update(|seq| *seq += 1);
                 }),
         )
         .child(

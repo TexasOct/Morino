@@ -55,7 +55,7 @@ pub(super) fn file_prepare(
         Ok(None) => return Preparation::Ready,
         Err(_) => return Preparation::Refused,
     };
-    state.file_activating.set(true);
+    state.files_window().activating.set(true);
     *state.drag_activation.borrow_mut() = Some(Activation {
         capture: capture.clone(),
         target,

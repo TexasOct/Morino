@@ -86,8 +86,10 @@ fn ColdReading() -> impl IntoElement {
             session::hosts::tests::{Mailbox, fixture_session},
         },
     };
-    let mut state = ViewState::fixture_unavailable();
-    state.port = Some(Rc::new(Mailbox::default()));
+    let state = ViewState::fixture_unavailable();
+    state
+        .sessions_window()
+        .set_port(Some(Rc::new(Mailbox::default())));
     provide_context(crate::nsh::ui::notifications::Notifications::new());
     let copy = signal_with(
         Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
@@ -237,7 +239,9 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
     };
     use octarium_ui_sessions::history::projection::HistoryView;
     let mut state = ViewState::fixture_unavailable();
-    state.port = Some(Rc::new(Mailbox::default()));
+    state
+        .sessions_window()
+        .set_port(Some(Rc::new(Mailbox::default())));
     let copy = signal_with(
         Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
             octarium_domain::settings::locale::SupportedLocale::EnUs,

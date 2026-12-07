@@ -45,7 +45,7 @@ pub(crate) struct Model {
         std::collections::HashMap<WorkspaceKey, octarium_api::observe::summary::WorkspaceActivity>,
     >,
     pub(crate) registry_version: Option<octarium_api::snapshots::RegistryVersion>,
-    pub(crate) archive: crate::runtime::archive::ArchiveView,
+    pub(crate) archive: octarium_ui_workspace::snapshot::ArchiveView,
     pub(crate) status: Status,
     pub(crate) error: Option<String>,
     pub(crate) connected: bool,

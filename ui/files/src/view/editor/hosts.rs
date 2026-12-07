@@ -181,7 +181,10 @@ pub fn document_hosts(
             .collect();
         let busy = pins.with_untracked(|pins| {
             pins.iter()
-                .filter(|(_, marked, pending)| *marked || *pending)
+                .filter(|(_, marked, pending)| {
+                    use octarium_ui_surface::dock::retained::RetainedContent;
+                    !super::FileDock::can_reclaim((*marked, *pending))
+                })
                 .map(|(key, _, _)| key.clone())
                 .collect::<Vec<_>>()
         });

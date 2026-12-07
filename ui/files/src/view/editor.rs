@@ -13,7 +13,9 @@ use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_syntax::service::{CatalogRead, CatalogSnapshot, SyntaxService};
 
 mod body;
+mod dock;
 mod hosts;
+pub use dock::FileDock;
 mod preview;
 pub use body::{FileTabLabel, editor_body, editor_tab_label, file_tab_label};
 use hosts::HostedDocument;

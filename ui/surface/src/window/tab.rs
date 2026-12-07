@@ -46,7 +46,9 @@ pub trait TabKind {
     }
 
     /// The native body this kind grows into, by body id. `None` means the tab
-    /// renders entirely inside the dock.
+    /// renders entirely inside the dock. Retained bodies use
+    /// [`RetainedContent`](crate::dock::retained::RetainedContent) for mounting
+    /// and reclamation policy.
     fn native_body(&self) -> Option<&'static str> {
         None
     }

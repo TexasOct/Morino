@@ -318,16 +318,25 @@ impl ViewState {
     /// Accepted worker publication, shared with in-memory lifecycle regressions.
     /// The poller performs the workspace/request acceptance check before entry.
     pub(super) fn publish_accepted_model(&self, mut next: Model) {
-        self.workspace_mount.before_model_published(self, &mut next);
+        self.workspace_mount.publish(
+            self,
+            &mut next,
+            octarium_ui_workspace::window::PublishPhase::Before,
+        );
         self.model.set(next);
-        self.after_model_published();
+        self.on_model_published();
     }
 
-    pub(super) fn after_model_published(&self) {
+    pub(super) fn on_model_published(&self) {
         if let Some(restore) = self.restore_observed_layout.borrow().as_ref() {
             restore(self);
         }
-        self.workspace_mount.after_model_published(self);
+        let mut model = self.model.get_untracked();
+        self.workspace_mount.publish(
+            self,
+            &mut model,
+            octarium_ui_workspace::window::PublishPhase::After,
+        );
     }
 
     pub(in crate::nsh) fn mark_preview_mounted(

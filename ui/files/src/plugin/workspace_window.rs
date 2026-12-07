@@ -3,7 +3,7 @@
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::WorkspaceFileId;
-use octarium_ui_plugin::api::workspace_window::WorkspaceWindowPlugin;
+use octarium_ui_plugin::api::workspace_window::{PublishPhase, WorkspaceWindowPlugin};
 
 use super::{FilesHandle, FilesPublication};
 use crate::{browser::FilesView, runtime::FilesWorkspaceOwner, window::FilesWindowState};
@@ -64,9 +64,11 @@ impl<H: FilesPluginHost<M>, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for 
         }
     }
 
-    fn before_model_published(&self, host: &H, model: &mut M) {
-        // Only the file editor can change Files Tree's composition state.
-        H::set_files_composing(model, host.files_state().composing.get_untracked());
+    fn on_publish(&self, host: &H, model: &mut M, phase: PublishPhase) {
+        if phase == PublishPhase::Before {
+            // Only the file editor can change Files Tree's composition state.
+            H::set_files_composing(model, host.files_state().composing.get_untracked());
+        }
     }
 
     fn on_frame(&self, host: &H, accepted_snapshot: bool) {

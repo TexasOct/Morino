@@ -1,7 +1,7 @@
 //! Workspace window plugin bridging Sessions publications and composer lifecycle.
 
 use nsh_core::prelude::*;
-use octarium_ui_plugin::api::workspace_window::WorkspaceWindowPlugin;
+use octarium_ui_plugin::api::workspace_window::{PublishPhase, WorkspaceWindowPlugin};
 
 use super::{SessionsHandle, SessionsPublication};
 use crate::{
@@ -17,7 +17,7 @@ pub trait SessionsWindowHost<M: 'static> {
     fn request(model: &M) -> u64;
     fn watermarks(model: &M) -> Watermarks;
     fn apply_sessions(model: &mut M, sessions: SessionsPublication, snapshot: bool);
-    fn after_model_published(&self);
+    fn on_model_published(&self);
     fn reconcile_composers(&self);
     fn apply_session_selection(&self, model: &M);
     fn dispatch_created_sessions(&self, created: Vec<CreatedSession>);
@@ -45,13 +45,13 @@ impl<H: SessionsWindowHost<M>, M: Clone + 'static> WorkspaceWindowPlugin<H, M> f
         }
     }
 
-    fn after_model_published(&self, host: &H) {
-        host.published_model().with_untracked(|model| {
+    fn on_publish(&self, host: &H, model: &mut M, phase: PublishPhase) {
+        if phase == PublishPhase::After {
             host.reconcile_composers();
             host.sessions_state()
                 .observe_composers(H::watermarks(model));
             host.apply_session_selection(model);
-        });
+        }
     }
 
     fn on_frame(&self, host: &H, accepted_snapshot: bool) {
@@ -66,7 +66,7 @@ impl<H: SessionsWindowHost<M>, M: Clone + 'static> WorkspaceWindowPlugin<H, M> f
                 || scoped.scope.request == model.with_untracked(H::request))
         {
             model.update(|model| H::apply_sessions(model, scoped.value, false));
-            host.after_model_published();
+            host.on_model_published();
         }
         // Outcomes and editor acknowledgements can arrive even if the frame's
         // workspace publication was rejected.

@@ -50,8 +50,8 @@ impl SessionsWindowHost<Model> for ViewState {
         model.apply_sessions(sessions, snapshot);
     }
 
-    fn after_model_published(&self) {
-        ViewState::after_model_published(self);
+    fn on_model_published(&self) {
+        ViewState::on_model_published(self);
     }
 
     fn reconcile_composers(&self) {

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::api::workspace_window::WorkspaceWindowPlugin;
+use crate::api::workspace_window::{PublishPhase, WorkspaceWindowPlugin};
 
 pub struct WorkspaceWindowMount<C, S> {
     plugins: Vec<Box<dyn WorkspaceWindowPlugin<C, S>>>,
@@ -46,15 +46,9 @@ impl<C, S> WorkspaceWindowMount<C, S> {
         }
     }
 
-    pub fn before_model_published(&self, cx: &C, model: &mut S) {
+    pub fn publish(&self, cx: &C, model: &mut S, phase: PublishPhase) {
         for plugin in &self.plugins {
-            plugin.before_model_published(cx, model);
-        }
-    }
-
-    pub fn after_model_published(&self, cx: &C) {
-        for plugin in &self.plugins {
-            plugin.after_model_published(cx);
+            plugin.on_publish(cx, model, phase);
         }
     }
 
@@ -100,13 +94,16 @@ mod tests {
             snapshot.push(self.id);
         }
 
-        fn before_model_published(&self, _: &(), model: &mut Vec<&'static str>) {
-            self.events.borrow_mut().push("before_model_published");
-            model.push("published");
-        }
-
-        fn after_model_published(&self, _: &()) {
-            self.events.borrow_mut().push("after_model_published");
+        fn on_publish(&self, _: &(), model: &mut Vec<&'static str>, phase: PublishPhase) {
+            match phase {
+                PublishPhase::Before => {
+                    self.events.borrow_mut().push("publish_before");
+                    model.push("published");
+                }
+                PublishPhase::After => {
+                    self.events.borrow_mut().push("publish_after");
+                }
+            }
         }
 
         fn on_frame(&self, _: &(), accepted_snapshot: bool) {
@@ -138,8 +135,8 @@ mod tests {
         mount.pre_frame(&());
         mount.before_snapshot(&());
         mount.apply_snapshot(&(), &mut snapshot);
-        mount.before_model_published(&(), &mut snapshot);
-        mount.after_model_published(&());
+        mount.publish(&(), &mut snapshot, PublishPhase::Before);
+        mount.publish(&(), &mut snapshot, PublishPhase::After);
         mount.poll_frame(&(), true);
         mount.poll_frame(&(), false);
         mount.cleanup(&());
@@ -153,10 +150,10 @@ mod tests {
                 "before_snapshot",
                 "snapshot",
                 "snapshot",
-                "before_model_published",
-                "before_model_published",
-                "after_model_published",
-                "after_model_published",
+                "publish_before",
+                "publish_before",
+                "publish_after",
+                "publish_after",
                 "frame_accepted",
                 "frame_accepted",
                 "frame_incremental",

@@ -162,7 +162,7 @@ impl Worker {
             self.model.selected.as_ref(),
         )?;
         for guard in guards {
-            guard.commit();
+            guard();
         }
         for key in &keys {
             self.workspace_lanes.forget(key);
@@ -234,7 +234,7 @@ impl Worker {
             archived,
         )?;
         for guard in archive_guards {
-            guard.commit();
+            guard();
         }
         if archived {
             self.workspace_lanes.forget(key);

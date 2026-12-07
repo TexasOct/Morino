@@ -11,7 +11,7 @@ use octarium_api::WorkspaceKey;
 use octarium_domain::settings::locale::SupportedLocale;
 
 use crate::api::{
-    runtime::{ArchiveCommit, FeatureRuntime, PollContext, PrewarmEvent, RequestGate, RuntimeEnv},
+    runtime::{FeatureRuntime, PollContext, PrewarmEvent, RequestGate, RuntimeEnv},
     scope::{DetachReason, ScopeAttachment, WorkspaceCatalog},
 };
 
@@ -179,7 +179,7 @@ impl FeatureRegistry {
     pub fn prepare_workspace_archive(
         &mut self,
         key: &WorkspaceKey,
-    ) -> Result<Vec<Box<dyn ArchiveCommit>>, String> {
+    ) -> Result<Vec<Box<dyn FnOnce()>>, String> {
         let mut commits = Vec::new();
         for feature in &mut self.features {
             if let Some(commit) = feature.prepare_workspace_archive(key)? {
@@ -580,13 +580,6 @@ mod tests {
         use octarium_api::BackendId;
         use octarium_domain::workspace::WorkspaceId;
 
-        struct ProbeCommit(Arc<Mutex<Vec<&'static str>>>);
-        impl ArchiveCommit for ProbeCommit {
-            fn commit(self: Box<Self>) {
-                self.0.lock().unwrap().push("committed");
-            }
-        }
-
         struct ProbeFeature {
             log: Arc<Mutex<Vec<&'static str>>>,
             fail_archive: bool,
@@ -613,12 +606,15 @@ mod tests {
             fn prepare_workspace_archive(
                 &mut self,
                 _key: &WorkspaceKey,
-            ) -> Result<Option<Box<dyn ArchiveCommit>>, String> {
+            ) -> Result<Option<Box<dyn FnOnce()>>, String> {
                 if self.fail_archive {
                     return Err("dirty editor".into());
                 }
                 self.log.lock().unwrap().push("prepared");
-                Ok(Some(Box::new(ProbeCommit(self.log.clone()))))
+                let log = self.log.clone();
+                Ok(Some(Box::new(move || {
+                    log.lock().unwrap().push("committed");
+                })))
             }
         }
 
@@ -649,7 +645,7 @@ mod tests {
         let commits = registry.prepare_workspace_archive(&key).unwrap();
         assert_eq!(commits.len(), 1);
         for commit in commits {
-            commit.commit();
+            commit();
         }
         assert_eq!(
             *log.lock().unwrap(),

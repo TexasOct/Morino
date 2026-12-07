@@ -455,7 +455,7 @@ fn archive_prepare_commit_and_archived_clears_foreground_and_fences_editor() {
         let commits = registry.prepare_workspace_archive(&workspace).unwrap();
         assert_eq!(commits.len(), 1);
         for commit in commits {
-            commit.commit();
+            commit();
         }
 
         // Committed archive fence blocks fresh editor open commands.

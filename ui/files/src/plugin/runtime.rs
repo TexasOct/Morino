@@ -14,7 +14,7 @@ use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceTabKey;
 use octarium_sync::PoisonExt;
 use octarium_ui_plugin::api::{
-    runtime::{ArchiveCommit, FeatureRuntime, PollContext, PrewarmEvent, RuntimeEnv, TaskKey},
+    runtime::{FeatureRuntime, PollContext, PrewarmEvent, RuntimeEnv, TaskKey},
     scope::{DetachReason, ScopeAttachment},
 };
 use octarium_ui_runtime::{
@@ -26,7 +26,7 @@ use octarium_ui_store::{ClientStore, LayoutRecord, PaneTree, Selector, TabConten
 #[cfg(feature = "test-support")]
 use super::handle::TestCreateState;
 use super::{
-    archive::EditorArchiveCommit,
+    archive,
     handle::FilesCommand,
     publication::{FilesPublication, Publisher},
 };
@@ -519,7 +519,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FeatureRuntime for File
     fn prepare_workspace_archive(
         &mut self,
         key: &WorkspaceKey,
-    ) -> Result<Option<Box<dyn ArchiveCommit>>, String> {
+    ) -> Result<Option<Box<dyn FnOnce()>>, String> {
         let editor = self
             .editors
             .lock()
@@ -530,7 +530,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FeatureRuntime for File
             return Ok(None);
         };
         let guard = editor.prepare_archive()?;
-        Ok(Some(Box::new(EditorArchiveCommit(guard))))
+        Ok(Some(archive::commit(guard)))
     }
 
     fn on_workspace_archived(&mut self, key: &WorkspaceKey, ctx: &mut PollContext<'_>) {

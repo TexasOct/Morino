@@ -29,7 +29,7 @@ Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 | `plugin/runtime.rs` | `FilesFeature` (`FeatureRuntime`: attach, reveal, prewarm, archive, poll, shutdown) |
 | `plugin/workspace_window.rs` | `FilesPlugin` (`WorkspaceWindowPlugin`) and `FilesPluginHost` |
 | `plugin/request_gate.rs` | `FileCreateGate` (`RequestGate` for request switching and stop) |
-| `plugin/archive.rs` | `EditorArchiveCommit` (`ArchiveCommit` for retained editor archive fences) |
+| `plugin/archive.rs` | archive commit closure adapter for retained editor archive fences |
 | `plugin/handle.rs` | `FilesHandle` UI command ingress, mutation launch, and creation preparation |
 | `plugin/publication.rs` | `FilesPublication` payload and latest-wins snapshot publisher |
 | `plugin/tests.rs` | plugin installation, request gate, archive commit, and window state tests |

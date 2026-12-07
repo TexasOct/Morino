@@ -62,12 +62,6 @@ pub trait RequestGate: Send + Sync {
     fn on_stop(&self, stop: &AtomicBool);
 }
 
-/// Two-phase commit handle for workspace archival checks (for example, unsaved
-/// editor buffers).
-pub trait ArchiveCommit: Send {
-    fn commit(self: Box<Self>);
-}
-
 /// Prewarm lifecycle event dispatched to [`FeatureRuntime::on_prewarm`].
 #[derive(Clone, Copy)]
 pub enum PrewarmEvent<'a> {
@@ -125,7 +119,7 @@ pub trait FeatureRuntime: Send {
     fn prepare_workspace_archive(
         &mut self,
         _key: &WorkspaceKey,
-    ) -> Result<Option<Box<dyn ArchiveCommit>>, String> {
+    ) -> Result<Option<Box<dyn FnOnce()>>, String> {
         Ok(None)
     }
 

@@ -12,6 +12,7 @@ use octarium_ui_terminal::view::TabProjection as Projection;
 type Locale = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 
 pub(super) struct Context<'a> {
+    pub(super) state: &'a ViewState,
     pub(super) copy: Locale,
     pub(super) model: &'a Model,
     pub(super) saved_session_labels: Option<&'a (
@@ -36,7 +37,7 @@ pub(super) fn tab<'a>(
             .scope
             .clone()
             .map(|scope| Box::new(scope) as Box<dyn std::any::Any>);
-        return crate::nsh::window::kinds::tab(item.kind(), item.identity(), host);
+        return crate::nsh::window::kinds::tab(cx.state, item.kind(), item.identity(), host);
     }
     let host: Box<dyn std::any::Any> = if item.as_browser().is_some() {
         Box::new(cx.copy)
@@ -76,7 +77,7 @@ pub(super) fn tab<'a>(
             copy: Some(cx.copy),
         })
     };
-    crate::nsh::window::kinds::tab(item.kind(), item.identity(), Some(host))
+    crate::nsh::window::kinds::tab(cx.state, item.kind(), item.identity(), Some(host))
 }
 
 pub(super) fn decoration(

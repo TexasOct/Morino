@@ -39,13 +39,16 @@ use super::{
     },
 };
 
-fn close_order(identity: &ResourceIdentity) -> CloseOrder {
-    tab_kinds::close_order(identity)
+fn close_order(state: &ViewState, identity: &ResourceIdentity) -> CloseOrder {
+    tab_kinds::close_order(state, identity)
 }
 
 pub(super) type Jobs = Rc<CloseJobs<CloseCapture, ResourcePlacementId>>;
 
-fn captured_resources(capture: &CloseCapture) -> Vec<(CloseOrder, ResourcePlacementId)> {
+fn captured_resources(
+    state: &ViewState,
+    capture: &CloseCapture,
+) -> Vec<(CloseOrder, ResourcePlacementId)> {
     let mut resources = Vec::new();
     if let Some(workspace) = &capture.workspace {
         resources.extend(
@@ -65,7 +68,7 @@ fn captured_resources(capture: &CloseCapture) -> Vec<(CloseOrder, ResourcePlacem
     }
     resources
         .into_iter()
-        .map(|resource| (close_order(&resource.identity), resource))
+        .map(|resource| (close_order(state, &resource.identity), resource))
         .collect()
 }
 
@@ -75,7 +78,10 @@ mod queue_tests;
 mod tests;
 impl ViewState {
     pub(crate) fn start_close(&self, id: u64, capture: CloseCapture) {
-        if self.close_jobs.start(id, capture, captured_resources) {
+        if self
+            .close_jobs
+            .start(id, capture, |capture| captured_resources(self, capture))
+        {
             self.poll_close_jobs();
         }
     }
@@ -190,7 +196,7 @@ impl CloseHost<ResourcePlacementId> for CapturedCloseHost<'_> {
         if resolved
             && completed
                 .iter()
-                .any(|resource| tab_kinds::checkpoints(&resource.identity))
+                .any(|resource| tab_kinds::checkpoints(self.view, &resource.identity))
         {
             self.view.checkpoint_layout();
         }
@@ -200,23 +206,31 @@ impl CloseHost<ResourcePlacementId> for CapturedCloseHost<'_> {
 
 #[cfg(test)]
 mod order_tests {
+    use nsh_core::element::reactive::{Runtime, create_root};
     use octarium_domain::workspace::WorkspaceFileId;
 
     use super::*;
 
     #[test]
     fn files_and_processes_supply_distinct_close_ranks() {
-        let file = ResourceIdentity::File {
-            file: WorkspaceFileId::new("notes.md").unwrap(),
-            incarnation: 0,
-        };
-        assert_eq!(close_order(&file), CloseOrder::Decision);
-        assert_eq!(
-            close_order(&ResourceIdentity::Terminal { binding_request: 1 }),
-            CloseOrder::Process
-        );
-        assert!(
-            close_order(&file) < close_order(&ResourceIdentity::Terminal { binding_request: 1 })
-        );
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let state = ViewState::fixture_unavailable();
+            let file = ResourceIdentity::File {
+                file: WorkspaceFileId::new("notes.md").unwrap(),
+                incarnation: 0,
+            };
+            assert_eq!(close_order(&state, &file), CloseOrder::Decision);
+            assert_eq!(
+                close_order(&state, &ResourceIdentity::Terminal { binding_request: 1 }),
+                CloseOrder::Process
+            );
+            assert!(
+                close_order(&state, &file)
+                    < close_order(&state, &ResourceIdentity::Terminal { binding_request: 1 })
+            );
+        });
+        owner.dispose();
     }
 }

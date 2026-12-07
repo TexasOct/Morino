@@ -1,6 +1,9 @@
 //! Terminal runtime and window plugin installation, handle, and lifecycle callbacks.
 
-use octarium_ui_plugin::api::runtime::{FeatureRuntime, RuntimeEnv};
+use octarium_ui_plugin::{
+    api::runtime::{FeatureRuntime, RuntimeEnv},
+    plugin::Plugin,
+};
 
 use crate::binding::{BindingOwner, Retained};
 
@@ -22,4 +25,21 @@ pub fn install<O: BindingOwner + Send + Sync + 'static>(
     };
     let feature = Box::new(runtime::TerminalFeature { retained });
     (handle, feature)
+}
+
+pub fn plugin<C, S, O: BindingOwner + Send + Sync + 'static>(
+    env: Option<&RuntimeEnv>,
+) -> Plugin<C, S, TerminalHandle<O>> {
+    let (handle, feature) = env.map(install::<O>).unzip();
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let kinds: &'static [&'static str] = &[crate::view::KIND_ID];
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    let kinds: &'static [&'static str] = &[];
+    Plugin {
+        feature,
+        gate: None,
+        window: None,
+        kinds,
+        handle,
+    }
 }

@@ -1,7 +1,7 @@
 //! Workspace window mount plugins bridging Runtime feature handles into `ViewState`.
 
-use octarium_ui_files::plugin::{FilesPlugin, FilesPluginHost};
-use octarium_ui_git::plugin::{GitPlugin, GitWindowHost};
+use octarium_ui_files::plugin::FilesPluginHost;
+use octarium_ui_git::plugin::GitWindowHost;
 use octarium_ui_workspace::window::WorkspaceWindowMount;
 
 use super::*;
@@ -531,8 +531,10 @@ impl ViewState {
 
 pub(super) fn install_workspace_window_plugins() -> WorkspaceWindowMount<ViewState, Model> {
     let mut mount = WorkspaceWindowMount::default();
-    mount.register(Box::new(FilesPlugin));
-    mount.register(Box::new(GitPlugin));
-    mount.register(Box::new(octarium_ui_sessions::plugin::SessionsPlugin));
+    for plugin in
+        super::client_plugins(None).expect("window plugin registration without runtime cannot fail")
+    {
+        plugin.install_window(&mut mount);
+    }
     mount
 }

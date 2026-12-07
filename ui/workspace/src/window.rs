@@ -3,4 +3,5 @@
 pub use octarium_ui_plugin::{
     api::workspace_window::{PublishPhase, WorkspaceWindowPlugin},
     host::workspace_window::WorkspaceWindowMount,
+    plugin::{Plugin, Registration, registration},
 };

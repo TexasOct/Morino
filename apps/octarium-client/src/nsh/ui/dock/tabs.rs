@@ -153,6 +153,7 @@ pub(crate) fn tabs(
             model.with(|model| {
                 let label = file_label.get();
                 let cx = dispatch::Context {
+                    state: &activity,
                     copy,
                     model,
                     file_label: label.as_ref(),
@@ -318,6 +319,7 @@ pub(crate) fn tabs(
                                                         let saved = state
                                                             .sessions_window()
                                                             .saved_session_tab_labels;
+                                                        let view = state.clone();
                                                         move || {
                                                             let item = row.with(|row| row.item.clone());
                                                             model.with(|m| {
@@ -326,6 +328,7 @@ pub(crate) fn tabs(
                                                                 dispatch::decoration(
                                                                     &item,
                                                                     &dispatch::Context {
+                                                                        state: &view,
                                                                         copy,
                                                                         model: m,
                                                                         file_label: label.as_ref(),

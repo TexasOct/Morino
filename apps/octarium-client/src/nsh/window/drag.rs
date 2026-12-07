@@ -253,7 +253,7 @@ impl ViewState {
         );
         let resource = capture.resource.clone()?;
         placements.resources.insert(resource.clone(), next);
-        if let Some(body) = kinds::native_body(item.kind()) {
+        if let Some(body) = kinds::native_body(self, item.kind()) {
             placements.bodies.insert(body, next);
             placements.canonical.insert(body, resource);
         }

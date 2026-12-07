@@ -7,6 +7,7 @@
 | 工作区运行时 | [`FeatureRuntime` 与任务接口](src/api/runtime.rs)、[工作区上下文](src/api/scope.rs) | [`FeatureRegistry` 与 `FeatureHandles`](src/host/runtime.rs) |
 | 窗口句柄 | 类型化窗口状态 | [`WindowFeatureHandles`](src/host/window.rs) |
 | 工作区窗口 | [`WorkspaceWindowPlugin`](src/api/workspace_window.rs) | [`WorkspaceWindowMount`](src/host/workspace_window.rs) |
+| 统一注册 | [`Plugin` 与 `registration`](src/plugin.rs) | [`Registration`](src/plugin.rs) |
 
 Git、Terminal、Files 和 Sessions 的插件实现在各自的 `ui/` crate。客户端在 `install_client_features` 注册运行时插件，并在窗口初始化时装配窗口插件。[客户端装配入口](../../apps/octarium-client/src/nsh/window/lifecycle.rs)
 

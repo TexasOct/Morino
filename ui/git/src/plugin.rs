@@ -1,6 +1,12 @@
 //! Git's runtime plugin, installation entry point, and installed handle.
 
-use octarium_ui_plugin::api::runtime::{FeatureRuntime, RuntimeEnv};
+use octarium_ui_plugin::{
+    api::{
+        runtime::{FeatureRuntime, RuntimeEnv},
+        workspace_window::WorkspaceWindowPlugin,
+    },
+    plugin::Plugin,
+};
 use tokio::sync::mpsc;
 
 use crate::runtime::Runtime;
@@ -32,4 +38,24 @@ pub fn install(env: &RuntimeEnv) -> std::io::Result<(GitHandle, Box<dyn FeatureR
     };
     let feature = Box::new(runtime::GitFeature::new(runtime, intents, publisher));
     Ok((handle, feature))
+}
+
+pub fn plugin<C, S>(env: Option<&RuntimeEnv>) -> std::io::Result<Plugin<C, S, GitHandle>>
+where
+    GitPlugin: WorkspaceWindowPlugin<C, S>,
+{
+    let (handle, feature) = match env {
+        Some(env) => {
+            let (handle, feature) = install(env)?;
+            (Some(handle), Some(feature))
+        }
+        None => (None, None),
+    };
+    Ok(Plugin {
+        feature,
+        gate: None,
+        window: Some(Box::new(GitPlugin)),
+        kinds: &[crate::view::git::tab::KIND_ID],
+        handle,
+    })
 }

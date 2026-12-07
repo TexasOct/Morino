@@ -6,8 +6,12 @@ use std::{
 };
 
 use octarium_ui_plugin::{
-    api::runtime::RuntimeEnv,
+    api::{
+        runtime::{FeatureRuntime, RequestGate, RuntimeEnv},
+        workspace_window::WorkspaceWindowPlugin,
+    },
     host::runtime::{FeatureHandles, FeatureRegistry},
+    plugin::Plugin,
 };
 
 use crate::{
@@ -34,14 +38,15 @@ pub use self::{
     workspace_window::{FilesPlugin, FilesPluginHost},
 };
 
-/// Install the Files runtime plugin, request gate, and UI handle into the
-/// shared `octarium-ui-runtime` containers.
-pub fn install<O, H>(
+fn build<O, H>(
     env: &RuntimeEnv,
-    handles: &mut FeatureHandles,
-    registry: &mut FeatureRegistry,
     host: H,
-) where
+) -> (
+    FilesHandle<O>,
+    Box<dyn RequestGate>,
+    Box<dyn FeatureRuntime>,
+)
+where
     O: FilesWorkspaceOwner,
     H: DraftPersistenceHost<O>,
 {
@@ -77,7 +82,48 @@ pub fn install<O, H>(
         preferences,
         publisher,
     ));
+    (
+        handle,
+        Box::new(request_gate::FileCreateGate(file_create_ingress)),
+        feature,
+    )
+}
+
+/// Install the Files runtime plugin, request gate, and UI handle into the
+/// shared `octarium-ui-runtime` containers.
+pub fn install<O, H>(
+    env: &RuntimeEnv,
+    handles: &mut FeatureHandles,
+    registry: &mut FeatureRegistry,
+    host: H,
+) where
+    O: FilesWorkspaceOwner,
+    H: DraftPersistenceHost<O>,
+{
+    let (handle, gate, feature) = build(env, host);
     handles.insert(handle);
-    handles.register_gate(Box::new(request_gate::FileCreateGate(file_create_ingress)));
+    handles.register_gate(gate);
     registry.register(feature);
+}
+
+pub fn plugin<C, S, O, H>(env: Option<&RuntimeEnv>, host: H) -> Plugin<C, S, FilesHandle<O>>
+where
+    O: FilesWorkspaceOwner,
+    H: DraftPersistenceHost<O>,
+    FilesPlugin: WorkspaceWindowPlugin<C, S>,
+{
+    let (handle, gate, feature) = match env {
+        Some(env) => {
+            let (handle, gate, feature) = build(env, host);
+            (Some(handle), Some(gate), Some(feature))
+        }
+        None => (None, None, None),
+    };
+    Plugin {
+        feature,
+        gate,
+        window: Some(Box::new(FilesPlugin)),
+        kinds: &[crate::view::files::KIND_ID],
+        handle,
+    }
 }

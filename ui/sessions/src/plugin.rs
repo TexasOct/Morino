@@ -6,8 +6,12 @@ use std::sync::{Mutex, atomic::AtomicUsize};
 
 use octarium_logging::Logger;
 use octarium_ui_plugin::{
-    api::runtime::RuntimeEnv,
+    api::{
+        runtime::{FeatureRuntime, RequestGate, RuntimeEnv},
+        workspace_window::WorkspaceWindowPlugin,
+    },
     host::runtime::{FeatureHandles, FeatureRegistry},
+    plugin::Plugin,
 };
 
 use crate::{
@@ -38,13 +42,14 @@ pub use self::{
     workspace_window::{SessionsPlugin, SessionsWindowHost},
 };
 
-/// Install the Sessions runtime plugin, its non-blocking UI handle, and its shutdown gate.
-pub fn install<O: SessionsWorkspaceOwner>(
+fn build<O: SessionsWorkspaceOwner>(
     env: &RuntimeEnv,
-    handles: &mut FeatureHandles,
-    registry: &mut FeatureRegistry,
     runtime: tokio::runtime::Handle,
     logger: Option<Logger>,
+) -> (
+    SessionsHandle,
+    Box<dyn RequestGate>,
+    Box<dyn FeatureRuntime>,
 ) {
     let (mailbox, mut init) = mailbox::channel_init();
     if let Some(logger) = logger {
@@ -91,15 +96,13 @@ pub fn install<O: SessionsWorkspaceOwner>(
         #[cfg(feature = "test-support")]
         pending_closes: pending_closes.clone(),
     };
-    handles.insert(handle);
-    handles.register_gate(Box::new(request_gate::SessionsStopGate(mailbox)));
 
     viewport_cache::remove_legacy_excerpt_cache(&env.client_directory);
     let viewport_cache = viewport_cache::Cache::memory();
     let bookmarks = viewport_cache::Cache::open_bookmarks(env.client_directory.clone());
 
     let _ = env.request.load(Ordering::Acquire);
-    registry.register(Box::new(SessionsFeature::<O>::new(
+    let feature = Box::new(SessionsFeature::<O>::new(
         env.clone(),
         runtime,
         inbox,
@@ -115,5 +118,49 @@ pub fn install<O: SessionsWorkspaceOwner>(
         test_sessions_seed,
         #[cfg(feature = "test-support")]
         pending_closes,
-    )));
+    ));
+    (
+        handle,
+        Box::new(request_gate::SessionsStopGate(mailbox)),
+        feature,
+    )
+}
+
+/// Install the Sessions runtime plugin, its non-blocking UI handle, and its shutdown gate.
+pub fn install<O: SessionsWorkspaceOwner>(
+    env: &RuntimeEnv,
+    handles: &mut FeatureHandles,
+    registry: &mut FeatureRegistry,
+    runtime: tokio::runtime::Handle,
+    logger: Option<Logger>,
+) {
+    let (handle, gate, feature) = build::<O>(env, runtime, logger);
+    handles.insert(handle);
+    handles.register_gate(gate);
+    registry.register(feature);
+}
+
+pub fn plugin<C, S, O: SessionsWorkspaceOwner>(
+    env: Option<&RuntimeEnv>,
+    runtime: Option<tokio::runtime::Handle>,
+    logger: Option<Logger>,
+) -> Plugin<C, S, SessionsHandle>
+where
+    SessionsPlugin: WorkspaceWindowPlugin<C, S>,
+{
+    let (handle, gate, feature) = match env {
+        Some(env) => {
+            let runtime = runtime.expect("tokio runtime handle required when RuntimeEnv is present");
+            let (handle, gate, feature) = build::<O>(env, runtime, logger);
+            (Some(handle), Some(gate), Some(feature))
+        }
+        None => (None, None, None),
+    };
+    Plugin {
+        feature,
+        gate,
+        window: Some(Box::new(SessionsPlugin)),
+        kinds: &[crate::tab::KIND_ID],
+        handle,
+    }
 }

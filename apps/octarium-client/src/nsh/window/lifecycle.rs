@@ -5,28 +5,40 @@ mod plugins;
 #[cfg(test)]
 mod tests;
 
+pub(super) fn client_plugins(
+    env: Option<&octarium_ui_runtime::feature::RuntimeEnv>,
+) -> std::io::Result<Vec<octarium_ui_workspace::window::Registration<ViewState, Model>>> {
+    use octarium_ui_workspace::window::registration;
+    Ok(vec![
+        registration(octarium_ui_git::plugin::plugin(env)?),
+        registration(octarium_ui_terminal::plugin::plugin::<
+            _,
+            _,
+            crate::RemoteWorkspace,
+        >(env)),
+        registration(octarium_ui_files::plugin::plugin::<
+            _,
+            _,
+            crate::RemoteWorkspace,
+            _,
+        >(env, crate::preferences::ClientDraftPersistenceHost)),
+        registration(octarium_ui_sessions::plugin::plugin::<
+            _,
+            _,
+            crate::RemoteWorkspace,
+        >(
+            env,
+            env.is_some().then(|| crate::async_runtime::runtime().clone()),
+            env.is_some().then(crate::logging::logger).flatten(),
+        )),
+    ])
+}
+
 pub(crate) fn install_client_features() -> octarium_ui_runtime::feature::FeatureInstaller {
     Box::new(|env, handles, registry| {
-        let (git_handle, git_feature) = octarium_ui_git::plugin::install(env)?;
-        handles.insert(git_handle);
-        registry.register(git_feature);
-        let (terminal_handle, terminal_feature) =
-            octarium_ui_terminal::plugin::install::<crate::RemoteWorkspace>(env);
-        handles.insert(terminal_handle);
-        registry.register(terminal_feature);
-        octarium_ui_files::plugin::install::<crate::RemoteWorkspace, _>(
-            env,
-            handles,
-            registry,
-            crate::preferences::ClientDraftPersistenceHost,
-        );
-        octarium_ui_sessions::plugin::install::<crate::RemoteWorkspace>(
-            env,
-            handles,
-            registry,
-            crate::async_runtime::runtime().clone(),
-            crate::logging::logger(),
-        );
+        for plugin in client_plugins(Some(env))? {
+            plugin.install_runtime(handles, registry);
+        }
         Ok(())
     })
 }
@@ -163,7 +175,7 @@ impl ViewState {
         // create_root is detached from parent disposal in NSH 0.5.0.
         cleanup(move || leaf_owner.dispose());
         let owner = Owner::current();
-        super::kinds::install(super::tabs::registry);
+        let tab_registry = Rc::new(super::tabs::registry());
         let mut window_features = octarium_ui_window::feature::WindowFeatureHandles::default();
         let browser_window = BrowserWindow::default();
         window_features.insert(browser_window);
@@ -212,6 +224,7 @@ impl ViewState {
             window_close: Default::default(),
             leaf_focus: signal(std::collections::HashMap::new()),
             content_focus: Default::default(),
+            tab_registry,
             window_features: Rc::new(window_features),
             workspace_mount: Rc::new(plugins::install_workspace_window_plugins()),
             focused_content: signal(None),

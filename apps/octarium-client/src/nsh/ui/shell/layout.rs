@@ -366,11 +366,12 @@ impl Layout {
         let terminal = state.terminal_window().mounts.composing();
         let placements = state.placements;
         let id = state.leaf_id();
+        let kind_state = state.clone();
         let editor_here = computed(move || {
             selected.get().as_ref().is_some_and(|item| {
-                crate::nsh::window::kinds::native_body(item.kind()).is_some_and(|body| {
-                    placements.with(|placements| placements.bodies.get(body) == Some(&id))
-                })
+                crate::nsh::window::kinds::native_body(&kind_state, item.kind()).is_some_and(
+                    |body| placements.with(|placements| placements.bodies.get(body) == Some(&id)),
+                )
             })
         });
         let terminal_here = computed(move || {

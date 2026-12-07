@@ -127,4 +127,100 @@ impl FilesWindowState {
             refresh: &|intent| host.refresh_files(intent),
         });
     }
+
+    /// Mount inline create forms inside the tree row or root header.
+    pub fn inline_create<H: FilesWindowHost + Clone + 'static>(
+        &self,
+        host: &H,
+        copy: crate::view::files::FileCopy,
+    ) -> crate::view::files::InlineCreate {
+        let state = self.clone();
+        let host = host.clone();
+        crate::view::files::InlineCreate(Rc::new(move |anchor| {
+            let files = state.creation.active();
+            let create_state = state.clone();
+            let create_host = host.clone();
+            let check_host = host.clone();
+            let depth = anchor.as_ref().map_or(0, |(_, _, depth)| *depth);
+            each(
+                move || {
+                    files.with(|f| {
+                        f.as_ref()
+                            .filter(|f| {
+                                if !f.visible.get() {
+                                    return false;
+                                }
+                                let (scope, key) = f.anchor();
+                                if let Some((row_scope, row_key, _)) = &anchor {
+                                    return scope == row_scope && key == row_key;
+                                }
+                                // Root and forms with no visible parent have a
+                                // home above the tree rather than disappearing.
+                                check_host.with_create_observation(|observation| {
+                                    fn contains(
+                                        item: &crate::TreeProjectionItem,
+                                        key: &crate::TreeProjectionKey,
+                                    ) -> bool {
+                                        &item.key == key
+                                            || (item.expanded
+                                                && item.children.iter().any(|c| contains(c, key)))
+                                    }
+                                    *key == crate::TreeProjectionKey::Node(crate::FilesTreePath::Root)
+                                        || observation.files.scope.as_ref() != Some(scope)
+                                        || observation.files.tree.as_ref().is_none_or(|root| {
+                                            !root.children.iter().any(|item| contains(item, key))
+                                        })
+                                })
+                            })
+                            .map(|f| f.token.clone())
+                            .into_iter()
+                            .collect::<Vec<_>>()
+                    })
+                },
+                Rc::as_ptr,
+                move |_, _| {
+                    let Some(file) = files.get_untracked() else {
+                        return view().into_element();
+                    };
+                    create_form_view(&create_state, &create_host, file, depth, copy).into_element()
+                },
+            )
+            .into_element()
+        }))
+    }
+}
+
+fn create_form_view<H: FilesWindowHost + Clone + 'static>(
+    files_window: &FilesWindowState,
+    host: &H,
+    file: crate::create::Naming,
+    depth: usize,
+    copy: crate::view::files::FileCopy,
+) -> impl IntoElement {
+    use crate::view::files::form::{CreateForm, FormActions, NameFields, create_form};
+    file.mount();
+    let token = file.token.clone();
+    let current_state = files_window.clone();
+    let confirm_state = files_window.clone();
+    let confirm_host = host.clone();
+    let dismiss_state = files_window.clone();
+    let dismiss_host = host.clone();
+    create_form(
+        CreateForm {
+            name: NameFields {
+                value: file.value,
+                composing: file.composing,
+            },
+            kind: file.kind(),
+            editable: file.editable(),
+            status: Rc::new(move || file.status(copy)),
+            actions: FormActions {
+                current: Rc::new(move || current_state.create_name_is_current(&token)),
+                confirm: Rc::new(move || confirm_state.submit_create_name(&confirm_host)),
+                dismiss: Rc::new(move || dismiss_state.dismiss_create_name(&dismiss_host)),
+            },
+        },
+        depth,
+        copy,
+    )
 }

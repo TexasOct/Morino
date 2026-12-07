@@ -53,8 +53,8 @@ fn MutateFixture() -> impl IntoElement {
     let delete_state = state.clone();
     let drive = state.clone();
     provide_context(state.files_mutate_callbacks());
-    provide_context(inline_file_create(state.clone(), copy.read_only()));
-    provide_context(inline_file_rename(state.clone(), copy.read_only()));
+    provide_context(state.files_window().inline_create(&state, copy.read_only()));
+    provide_context(state.files_window().inline_rename(&state, copy.read_only()));
     view()
         .flex_col()
         .w_full()
@@ -90,7 +90,7 @@ fn MutateFixture() -> impl IntoElement {
             computed(|| true),
             copy.read_only(),
         ))
-        .child(file_mutation_dialogs(state, copy.read_only()))
+        .child(state.files_window().mutation_dialogs(&state, copy.read_only()))
 }
 
 fn mutate_ui(mut h: FilesHarness) -> (MenuHarness, MountedHarness) {
@@ -296,9 +296,9 @@ fn tree_mutation_confirmation_refuses_a_replaced_files_scope() {
                 .model
                 .update(|model| model.files.scope.as_mut().unwrap().incarnation += 1);
             if rename {
-                state.confirm_file_rename(&token);
+                state.files_window().confirm_rename(&state, &token);
             } else {
-                state.confirm_file_delete(&token);
+                state.files_window().confirm_delete(&state, &token);
             }
             let (pending, error) = match state.files_window().mutation.get_untracked().unwrap() {
                 FileMutation::Rename { pending, error, .. }
@@ -306,7 +306,7 @@ fn tree_mutation_confirmation_refuses_a_replaced_files_scope() {
             };
             assert!(!pending.get_untracked(), "stale form started a mutation");
             assert!(error.get_untracked().is_some());
-            state.dismiss_file_mutation();
+            state.files_window().dismiss_mutation();
             state.model.update(|model| model.files.scope = Some(scope));
         }
     });
@@ -379,11 +379,11 @@ fn tab_rename_dialog_rejects_stale_callbacks_and_submits_once() {
             .files_window()
             .mutation
             .with_untracked(|form| form.as_ref().map(|form| form.token().clone()));
-        state.dismiss_file_mutation();
+        state.files_window().dismiss_mutation();
     });
     open(&mut ui, Rc::new(Cell::new(true)));
     let token = prior.borrow_mut().take().unwrap();
-    run(&mut ui, move |state| state.confirm_file_rename(&token));
+    run(&mut ui, move |state| state.files_window().confirm_rename(&state, &token));
     assert!(ui.has_test_id("shared-naming-dialog"));
     assert_eq!(renames.load(Ordering::SeqCst), 0);
     run(&mut ui, |state| {
@@ -395,7 +395,7 @@ fn tab_rename_dialog_rejects_stale_callbacks_and_submits_once() {
             .token()
             .clone();
         let (listener, ()) = nsh_core::element::reactive::create_root(|| {
-            state.confirm_file_rename(&token);
+            state.files_window().confirm_rename(&state, &token);
         });
         // Drop the origin before the window pumps the asynchronous RPC.
         listener.dispose();

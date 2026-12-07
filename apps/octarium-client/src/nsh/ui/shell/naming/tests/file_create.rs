@@ -46,7 +46,7 @@ fn FileFixture() -> impl IntoElement {
         Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,
     );
-    provide_context(inline_file_create(state.clone(), copy.read_only()));
+    provide_context(state.files_window().inline_create(&state, copy.read_only()));
     view()
         .flex_col()
         .w_full()
@@ -405,7 +405,7 @@ fn dismissed_unsent_form_releases_its_slot_and_never_revokes_a_sibling() {
                 .get_untracked(),
             ""
         );
-        state.dismiss_file_name();
+        state.files_window().dismiss_create_name(&state);
     });
     assert_eq!(captures.load(Ordering::SeqCst), 3);
 }

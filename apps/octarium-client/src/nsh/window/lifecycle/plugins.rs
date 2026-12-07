@@ -475,18 +475,6 @@ impl ViewState {
         self.files_window().create_callback(self)
     }
 
-    pub(crate) fn file_name_is_current(&self, token: &Rc<()>) -> bool {
-        self.files_window().create_name_is_current(token)
-    }
-
-    pub(crate) fn submit_inline_file_name(&self) {
-        self.files_window().submit_create_name(self);
-    }
-
-    pub(crate) fn dismiss_file_name(&self) {
-        self.files_window().dismiss_create_name(self);
-    }
-
     pub(in crate::nsh::window) fn poll_file_name(&self) {
         self.files_window().poll_create_name(self);
     }
@@ -501,10 +489,6 @@ impl ViewState {
         self.files_window().mutate_callbacks(self)
     }
 
-    pub(crate) fn file_mutation_is_current(&self, token: &Rc<()>) -> bool {
-        self.files_window().mutation_is_current(token)
-    }
-
     pub(crate) fn begin_tab_file_rename(
         &self,
         scope: octarium_ui_files::browser::FilesScope,
@@ -514,18 +498,6 @@ impl ViewState {
     ) -> Result<(), octarium_i18n::message::UiText> {
         self.files_window()
             .begin_tab_rename(self, scope, file, trigger, guard)
-    }
-
-    pub(crate) fn dismiss_file_mutation(&self) {
-        self.files_window().dismiss_mutation();
-    }
-
-    pub(crate) fn confirm_file_rename(&self, original: &Rc<()>) {
-        self.files_window().confirm_rename(self, original);
-    }
-
-    pub(crate) fn confirm_file_delete(&self, original: &Rc<()>) {
-        self.files_window().confirm_delete(self, original);
     }
 }
 

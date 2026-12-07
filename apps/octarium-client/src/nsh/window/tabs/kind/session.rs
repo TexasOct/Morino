@@ -8,15 +8,17 @@ use octarium_ui_window::{
     placement::{ResourceIdentity, ResourcePlacementId},
     window::{
         close::{CloseHandle, CloseKind, ClosePromptItem},
-        tab::{PollResult, Preparation, Tab, TabCloseBehavior, TabDragBehavior, TabHost, TabKind},
+        tab::{
+            PollResult, Preparation, SettlePhase, Tab, TabCloseBehavior, TabDragBehavior, TabHost,
+            TabKind,
+        },
     },
 };
 
 use crate::nsh::window::tabs::{
     client,
     close::registered::{
-        admit_session, confirms_session, session_host, session_requirement, session_selection,
-        session_summary,
+        admit_session, confirms_session, session_requirement, session_summary, settle_session,
     },
     session, unsupported_close,
 };
@@ -148,15 +150,9 @@ impl TabCloseBehavior for SessionClose {
             .with_untracked(|model| confirms_session(state, model, identity))
     }
 
-    fn settle_selection(&self, host: &dyn TabHost, resource: &ResourcePlacementId) {
+    fn settle(&self, host: &dyn TabHost, resource: &ResourcePlacementId, phase: SettlePhase) {
         if let Some(state) = client(host) {
-            session_selection(state, resource);
-        }
-    }
-
-    fn settle_host(&self, host: &dyn TabHost, resource: &ResourcePlacementId) {
-        if let Some(state) = client(host) {
-            session_host(state, resource);
+            settle_session(state, resource, phase);
         }
     }
 }

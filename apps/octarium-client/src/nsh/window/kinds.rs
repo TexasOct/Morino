@@ -14,7 +14,7 @@ use octarium_ui_window::{
     window::{
         close::{CloseHandle, CloseKind, CloseOrder, ClosePromptItem},
         kinds::TabRegistry,
-        tab::{PollResult, Preparation, Tab, TabKind},
+        tab::{PollResult, Preparation, SettlePhase, Tab, TabKind},
     },
 };
 
@@ -234,18 +234,14 @@ pub(crate) fn confirms(state: &ViewState, identity: &ResourceIdentity) -> bool {
     .unwrap_or(false)
 }
 
-pub(crate) fn settle_close_selection(state: &ViewState, resource: &ResourcePlacementId) {
+pub(crate) fn settle_close(
+    state: &ViewState,
+    resource: &ResourcePlacementId,
+    phase: SettlePhase,
+) {
     let _ = with_kind(resource.identity.kind(), |kind| {
         if let Some(close) = kind.close() {
-            close.settle_selection(state, resource);
-        }
-    });
-}
-
-pub(crate) fn settle_close_host(state: &ViewState, resource: &ResourcePlacementId) {
-    let _ = with_kind(resource.identity.kind(), |kind| {
-        if let Some(close) = kind.close() {
-            close.settle_host(state, resource);
+            close.settle(state, resource, phase);
         }
     });
 }

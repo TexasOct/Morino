@@ -789,7 +789,11 @@ impl Pane {
                     });
                 }
             });
-            kinds::settle_close_selection(&self.state.for_leaf(capture.leaf.0), resource);
+            kinds::settle_close(
+                &self.state.for_leaf(capture.leaf.0),
+                resource,
+                octarium_ui_window::window::tab::SettlePhase::Selection,
+            );
         });
         true
     }

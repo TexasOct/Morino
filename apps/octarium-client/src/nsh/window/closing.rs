@@ -170,7 +170,11 @@ impl CloseHost<ResourcePlacementId> for CapturedCloseHost<'_> {
     }
 
     fn settle_host(&self, resource: &ResourcePlacementId) {
-        tab_kinds::settle_close_host(self.view, resource);
+        tab_kinds::settle_close(
+            self.view,
+            resource,
+            octarium_ui_window::window::tab::SettlePhase::Host,
+        );
     }
 
     fn cancel(&self) -> bool {

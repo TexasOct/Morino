@@ -91,6 +91,13 @@ pub trait TabDragBehavior {
     }
 }
 
+/// Phase for [`TabCloseBehavior::settle`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettlePhase {
+    Selection,
+    Host,
+}
+
 /// A kind's close policy: what a close asks, how it is admitted and settled.
 ///
 /// A kind whose tab owns no backend resource supplies no behavior at all; the
@@ -119,9 +126,13 @@ pub trait TabCloseBehavior {
     /// Re-checks that the captured resource is still the one to close.
     fn confirms(&self, host: &dyn TabHost, identity: &ResourceIdentity) -> bool;
 
-    fn settle_selection(&self, _host: &dyn TabHost, _resource: &ResourcePlacementId) {}
-
-    fn settle_host(&self, _host: &dyn TabHost, _resource: &ResourcePlacementId) {}
+    fn settle(
+        &self,
+        _host: &dyn TabHost,
+        _resource: &ResourcePlacementId,
+        _phase: SettlePhase,
+    ) {
+    }
 
     /// Files are asked about before processes are stopped.
     fn order(&self) -> CloseOrder {

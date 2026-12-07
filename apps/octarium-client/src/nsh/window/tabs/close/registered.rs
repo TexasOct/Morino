@@ -1,6 +1,9 @@
 //! Close callbacks the built-in kinds' close behaviors delegate to.
 use octarium_api::WorkspaceKey;
-use octarium_ui_window::window::close::{CloseHandle, CloseKind, ClosePromptItem};
+use octarium_ui_window::window::{
+    close::{CloseHandle, CloseKind, ClosePromptItem},
+    tab::SettlePhase,
+};
 
 use crate::{
     nsh::window::{
@@ -45,32 +48,40 @@ pub(crate) fn confirms_terminal(state: &ViewState, _: &Model, identity: &Resourc
         })
 }
 
-pub(crate) fn session_selection(leaf: &ViewState, resource: &ResourcePlacementId) {
-    let Some(session) = octarium_ui_sessions::window::closed_session(&resource.identity) else {
-        return;
-    };
-    let clear = leaf.model.with_untracked(|model| {
-        session.clears_selection(
-            model.selected.as_ref(),
-            model.request,
-            model.service.as_ref(),
-            &model.sessions,
-            leaf.selected.get_untracked().as_ref(),
-        )
-    });
-    if clear {
-        leaf.selected.set(None);
-        leaf.primary_surface.set(true);
-    }
-}
-
-pub(crate) fn session_host(view: &ViewState, resource: &ResourcePlacementId) {
-    let retire = view.placements.with_untracked(|placements| {
-        octarium_ui_sessions::window::should_retire_session_host(resource, placements)
-            .map(|closed| (closed.key.clone(), closed.incarnation))
-    });
-    if let Some((key, incarnation)) = retire {
-        view.close_session_host(&key, incarnation);
+pub(crate) fn settle_session(
+    state: &ViewState,
+    resource: &ResourcePlacementId,
+    phase: SettlePhase,
+) {
+    match phase {
+        SettlePhase::Selection => {
+            let Some(session) = octarium_ui_sessions::window::closed_session(&resource.identity)
+            else {
+                return;
+            };
+            let clear = state.model.with_untracked(|model| {
+                session.clears_selection(
+                    model.selected.as_ref(),
+                    model.request,
+                    model.service.as_ref(),
+                    &model.sessions,
+                    state.selected.get_untracked().as_ref(),
+                )
+            });
+            if clear {
+                state.selected.set(None);
+                state.primary_surface.set(true);
+            }
+        }
+        SettlePhase::Host => {
+            let retire = state.placements.with_untracked(|placements| {
+                octarium_ui_sessions::window::should_retire_session_host(resource, placements)
+                    .map(|closed| (closed.key.clone(), closed.incarnation))
+            });
+            if let Some((key, incarnation)) = retire {
+                state.close_session_host(&key, incarnation);
+            }
+        }
     }
 }
 

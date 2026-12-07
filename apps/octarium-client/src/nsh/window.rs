@@ -172,8 +172,6 @@ pub(crate) struct ViewState {
     pub(crate) leaf_focus: Signal<std::collections::HashMap<LeafId, ElementRef>>,
     pub(crate) content_focus: focus::Registry,
     window_features: Rc<octarium_ui_window::feature::WindowFeatureHandles>,
-    window_feature_registry:
-        Rc<std::cell::RefCell<octarium_ui_window::feature::WindowFeatureRegistry>>,
     workspace_mount: Rc<octarium_ui_workspace::window::WorkspaceWindowMount<ViewState, Model>>,
     pub(crate) focused_content: Signal<
         Option<(

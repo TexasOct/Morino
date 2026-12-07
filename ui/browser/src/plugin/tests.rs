@@ -1,18 +1,15 @@
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::{BrowserTabId, BrowserUrl, WorkspaceId};
-use octarium_ui_plugin::api::window::WindowFeature;
 use octarium_ui_window::window::tab::TabKind;
 
 use crate::{tab, window::BrowserWindowState};
 
 #[test]
-fn browser_window_feature_tracks_and_clears_urls() {
+fn browser_window_state_tracks_and_clears_urls() {
     let runtime = nsh_core::element::reactive::Runtime::default();
     let _guard = runtime.enter();
     let dispose = nsh_core::element::reactive::create_root(|| {
         let state = BrowserWindowState::default();
-        assert_eq!(state.id(), "browser");
-        assert!(!state.blocks_navigation());
 
         let workspace = WorkspaceKey {
             backend: BackendId::parse("00000000-0000-0000-0000-000000000001").unwrap(),

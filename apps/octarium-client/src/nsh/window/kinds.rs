@@ -61,10 +61,6 @@ pub(crate) fn tab<'a>(
     with_kind(kind, |kind| kind.tab(identity, host))?
 }
 
-pub(crate) fn persisted(kind: &str) -> bool {
-    with_kind(kind, |kind| kind.persisted()).unwrap_or(true)
-}
-
 pub(crate) fn requires_backend(kind: &str) -> bool {
     with_kind(kind, |kind| kind.requires_backend()).unwrap_or(true)
 }
@@ -120,6 +116,12 @@ pub(crate) fn after_drop(state: &ViewState, item: &PaneItem) {
 /// Runs the kind's cleanup after a tab with no backend job left its placement.
 pub(crate) fn settle_local_close(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
     let _ = with_kind(item.kind(), |kind| kind.local_close(state, item, workspace));
+}
+
+pub(crate) fn any_blocks_navigation(state: &ViewState) -> bool {
+    registry()
+        .iter()
+        .any(|kind| kind.blocks_navigation(state))
 }
 
 /// The exact resource `item` moves, from its kind or from the window's own

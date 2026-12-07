@@ -10,10 +10,7 @@ use std::{
 use octarium_api::{BackendHandle, BackendId, ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_ui_plugin::{
-    api::{
-        runtime::{PollContext, RuntimeEnv},
-        window::WindowFeature,
-    },
+    api::runtime::{PollContext, RuntimeEnv},
     host::runtime::{FeatureHandles, FeatureRegistry},
 };
 use octarium_ui_runtime::{scope::ScopeStamp, tasks::TaskRunner};
@@ -139,13 +136,11 @@ fn replacement_scope_discards_keys_from_the_previous_scope() {
 }
 
 #[test]
-fn sessions_window_state_registers_plugin_id_and_unblocked_default() {
+fn sessions_window_state_starts_without_port() {
     let runtime = nsh_core::element::reactive::Runtime::default();
     let _entered = runtime.enter();
     let (owner, ()) = nsh_core::element::reactive::create_root(|| {
         let state = SessionsWindowState::new(None);
-        assert_eq!(state.id(), "sessions");
-        assert!(!state.blocks_navigation());
         assert!(state.port().is_none());
     });
     owner.dispose();

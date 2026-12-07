@@ -196,22 +196,20 @@ fn install_attaches_parks_on_navigate_and_clears_on_link_lost() {
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[test]
-fn terminal_window_state_reports_navigation_blocks() {
+fn terminal_window_state_tracks_composing_mounts() {
     use nsh_core::element::reactive::{Runtime, create_root};
-    use octarium_ui_plugin::api::window::WindowFeature;
 
     use crate::window::TerminalWindowState;
 
     let runtime = Runtime::default();
     let _entered = runtime.enter();
     let (owner, state) = create_root(TerminalWindowState::<()>::default);
-    assert_eq!(state.id(), "terminal");
-    assert!(!state.blocks_navigation());
+    assert!(!state.mounts.composing().get());
     let (mount_owner, mount) = create_root(|| state.mounts.mount(1));
     mount.composing().set(true);
-    assert!(state.blocks_navigation());
+    assert!(state.mounts.composing().get());
     mount.composing().set(false);
-    assert!(!state.blocks_navigation());
+    assert!(!state.mounts.composing().get());
     mount_owner.dispose();
     owner.dispose();
 }

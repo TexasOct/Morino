@@ -27,13 +27,12 @@ Git has its own feature crate, [`octarium-ui-git`](../git/README.md).
 | `mutate.rs` | captured rename and delete targets, typed execution and success follow-ups |
 | `plugin.rs` | `install` entry point, handle/feature exports, and plugin submodule wiring |
 | `plugin/runtime.rs` | `FilesFeature` (`FeatureRuntime`: attach, reveal, prewarm, archive, poll, shutdown) |
-| `plugin/window.rs` | `WindowFeature` implementation for `FilesWindowState` |
 | `plugin/workspace_window.rs` | `FilesPlugin` (`WorkspaceWindowPlugin`) and `FilesPluginHost` |
 | `plugin/request_gate.rs` | `FileCreateGate` (`RequestGate` for request switching and stop) |
 | `plugin/archive.rs` | `EditorArchiveCommit` (`ArchiveCommit` for retained editor archive fences) |
 | `plugin/handle.rs` | `FilesHandle` UI command ingress, mutation launch, and creation preparation |
 | `plugin/publication.rs` | `FilesPublication` payload and latest-wins snapshot publisher |
-| `plugin/tests.rs` | plugin installation, request gate, archive commit, and window navigation-block tests |
+| `plugin/tests.rs` | plugin installation, request gate, archive commit, and window state tests |
 | `runtime.rs` | host traits (`FilesWorkspaceOwner`, `FileTreePreferencesStore`, `DraftPersistenceHost`), `FileCreateCapture`, and compatible re-exports |
 | `window.rs`, `window/` | Files window state (`FilesWindowState`), `FilesWindowHost` seam, close helpers, and navigation/create/mutate window orchestration |
 | `ports.rs` | the seams the client implements (source files, drafts, Git) |

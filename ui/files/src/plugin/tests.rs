@@ -29,7 +29,6 @@ use octarium_ui_ipc::{control_lane::ControlLane, outbound::Outbound, request::Re
 use octarium_ui_plugin::api::{
     runtime::{PollContext, RuntimeEnv},
     scope::{DetachReason, PrewarmTarget, ScopeAttachment},
-    window::WindowFeature,
 };
 use octarium_ui_plugin::host::runtime::{FeatureHandles, FeatureRegistry};
 use octarium_ui_runtime::tasks::TaskRunner;
@@ -472,20 +471,13 @@ fn archive_prepare_commit_and_archived_clears_foreground_and_fences_editor() {
 }
 
 #[test]
-fn files_window_state_reports_navigation_blocks() {
+fn files_window_state_defaults_to_unblocked() {
     let runtime = Runtime::default();
     let _entered = runtime.enter();
     let (owner, ()) = create_root(|| {
         let state = FilesWindowState::new(Owner::current());
-        assert_eq!(state.id(), "files");
-        assert!(!state.blocks_navigation());
-        state.composing.set(true);
-        assert!(state.blocks_navigation());
-        state.composing.set(false);
-        state.activating.set(true);
-        assert!(state.blocks_navigation());
-        state.activating.set(false);
-        assert!(!state.blocks_navigation());
+        assert!(!state.composing.get());
+        assert!(!state.activating.get());
     });
     owner.dispose();
 }

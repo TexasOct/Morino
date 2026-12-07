@@ -16,12 +16,11 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 | `publication.rs` | coalesced row invalidations and scope resets across window publications |
 | `plugin.rs` | `install` entry point, handle/plugin exports, and plugin submodule wiring |
 | `plugin/runtime.rs` | `SessionsFeature` (`FeatureRuntime`: scope lifecycle, prewarm, catalog, poll, shutdown) |
-| `plugin/window.rs` | `WindowFeature` implementation for `SessionsWindowState` |
 | `plugin/workspace_window.rs` | `SessionsPlugin` (`WorkspaceWindowPlugin`) and `SessionsWindowHost` |
 | `plugin/request_gate.rs` | `SessionsStopGate` (`RequestGate` closing the session mailbox on stop) |
 | `plugin/handle.rs` | `SessionsHandle` non-blocking UI command and demand ingress |
 | `plugin/publication.rs` | `SessionsPublication` slice and coalescing `SessionsSlot` |
-| `plugin/tests.rs` | plugin installation, stop gate, coalescing slot, and window navigation-block tests |
+| `plugin/tests.rs` | plugin installation, stop gate, coalescing slot, and window state tests |
 | `runtime.rs` | `SessionsWorkspaceOwner` host trait, `runtime/projection.rs` merge helpers, and compatible re-exports |
 | `window.rs`, `window/` | `SessionsWindowState`, composer hosts, placement, and close helpers |
 | `tab.rs`, `tab/saved.rs` | session tab presentation, activity facts, close checks, and saved layout. `saved` decides restoration and retirement using the observed scope, durable draft state, and pending native edits. |

@@ -35,11 +35,6 @@ pub trait Tab {
 ///
 /// A kind reads only these facts; the window keeps its own state private.
 pub trait TabHost {
-    /// The workspace this window is showing, when one is selected.
-    fn workspace(&self) -> Option<WorkspaceKey>;
-    /// Whether the leaf shows its primary reading instead of its last
-    /// selected native-body tab.
-    fn primary_surface(&self) -> bool;
     /// A window-owned extension registered under `kind`. A kind treats an
     /// unknown extension as absent rather than as an error.
     fn extension(&self, kind: &'static str) -> Option<&dyn Any>;
@@ -153,11 +148,6 @@ pub trait TabKind {
         host: Option<Box<dyn Any>>,
     ) -> Option<Box<dyn Tab + 'a>>;
 
-    /// Whether the dock stores this tab in the saved layout.
-    fn persisted(&self) -> bool {
-        true
-    }
-
     /// Whether closing needs a backend job. A local tab owns no resource and
     /// settles immediately.
     fn requires_backend(&self) -> bool {
@@ -218,6 +208,11 @@ pub trait TabKind {
     /// Cleanup after a tab with no backend job leaves its placement.
     fn local_close(&self, _host: &dyn TabHost, _item: &PaneItem, _workspace: &WorkspaceKey) {}
 
+    /// Whether active input in this kind's window state blocks navigation.
+    fn blocks_navigation(&self, _host: &dyn TabHost) -> bool {
+        false
+    }
+
     /// The kind's own drop preparation and identity. `Some` selects the
     /// kind-owned identity path: `identity` returning `None` then means "no
     /// capture" and never falls back to the host's placement identity. `None`
@@ -267,12 +262,6 @@ mod tests {
     }
 
     impl TabHost for Host {
-        fn workspace(&self) -> Option<WorkspaceKey> {
-            None
-        }
-        fn primary_surface(&self) -> bool {
-            self.0 == "primary"
-        }
         fn extension(&self, kind: &'static str) -> Option<&dyn Any> {
             (kind == "demo").then_some(&DEMO_EXTENSION as &dyn Any)
         }
@@ -315,6 +304,7 @@ mod tests {
         assert!(Kind.primary(&host, None).is_none());
         assert!(!Kind.restore_selection(&host, &item));
         assert!(!Kind.pre_close(&host, &item));
+        assert!(!Kind.blocks_navigation(&host));
         assert!(Kind.drag().is_none());
         assert!(Kind.close().is_none());
         Kind.select(&host, &item);
@@ -333,7 +323,6 @@ mod tests {
     #[test]
     fn host_extensions_are_named_and_absent_by_default() {
         let host = Host("primary");
-        assert!(host.primary_surface());
         assert!(host.extension("demo").is_some());
         assert!(host.extension("other").is_none());
     }

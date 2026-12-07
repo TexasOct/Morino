@@ -73,6 +73,10 @@ impl TabKind for Terminal {
         }
     }
 
+    fn blocks_navigation(&self, host: &dyn TabHost) -> bool {
+        client(host).is_some_and(|state| state.terminal_window().mounts.composing().get())
+    }
+
     fn close(&self) -> Option<&dyn TabCloseBehavior> {
         Some(&TERMINAL_CLOSE)
     }

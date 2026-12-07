@@ -21,7 +21,6 @@ mod publication;
 mod request_gate;
 mod runtime;
 mod tab;
-mod window;
 mod workspace_window;
 
 #[cfg(test)]

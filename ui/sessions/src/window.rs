@@ -61,7 +61,7 @@ use crate::{
 pub const HOST_SOFT_LIMIT: usize = 8;
 pub const FIRST_SEND_DOCK_TIME: Duration = Duration::from_millis(240);
 
-/// Window-scoped Sessions state registered as a `WindowFeature` plugin.
+/// Window-scoped Sessions state registered in `WindowFeatureHandles`.
 #[derive(Clone)]
 pub struct SessionsWindowState {
     pub port: Rc<RefCell<Option<Rc<dyn SessionPort>>>>,

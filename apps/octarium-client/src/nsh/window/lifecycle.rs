@@ -81,11 +81,7 @@ impl ViewState {
     }
 
     pub(crate) fn navigation_blocked(&self) -> bool {
-        self.draft_composing.get()
-            || self
-                .window_feature_registry
-                .borrow()
-                .any_blocks_navigation()
+        self.draft_composing.get() || super::kinds::any_blocks_navigation(self)
     }
 
     pub(crate) fn composition_blocked(&self) -> Memo<bool> {
@@ -169,20 +165,14 @@ impl ViewState {
         let owner = Owner::current();
         super::kinds::install(super::tabs::registry);
         let mut window_features = octarium_ui_window::feature::WindowFeatureHandles::default();
-        let mut window_feature_registry =
-            octarium_ui_window::feature::WindowFeatureRegistry::default();
         let browser_window = BrowserWindow::default();
-        window_features.insert(browser_window.clone());
-        window_feature_registry.register(Box::new(browser_window));
+        window_features.insert(browser_window);
         let files_window = FilesWindow::new(owner);
-        window_features.insert(files_window.clone());
-        window_feature_registry.register(Box::new(files_window));
+        window_features.insert(files_window);
         let sessions_window = SessionsWindow::new(port);
-        window_features.insert(sessions_window.clone());
-        window_feature_registry.register(Box::new(sessions_window));
+        window_features.insert(sessions_window);
         let terminal_window = TerminalWindow::default();
-        window_features.insert(terminal_window.clone());
-        window_feature_registry.register(Box::new(terminal_window));
+        window_features.insert(terminal_window);
         let state = Self {
             owner,
             model,
@@ -223,7 +213,6 @@ impl ViewState {
             leaf_focus: signal(std::collections::HashMap::new()),
             content_focus: Default::default(),
             window_features: Rc::new(window_features),
-            window_feature_registry: Rc::new(std::cell::RefCell::new(window_feature_registry)),
             workspace_mount: Rc::new(plugins::install_workspace_window_plugins()),
             focused_content: signal(None),
             presentation: Default::default(),

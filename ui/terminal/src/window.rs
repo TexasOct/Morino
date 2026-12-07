@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-/// Window-scoped terminal state registered as a `WindowFeature` plugin.
+/// Window-scoped terminal state registered in `WindowFeatureHandles`.
 pub struct TerminalWindowState<C: Clone + PartialEq + 'static> {
     pub mounts: WindowMounts,
     pub focus: WindowFocus<C, PopupExit>,

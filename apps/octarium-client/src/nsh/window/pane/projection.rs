@@ -129,10 +129,7 @@ impl Pane {
                 .unwrap_or_default()
         });
         let primary = kinds::primary(state, workspace.as_ref());
-        let mut items = Self::tab_items(items, primary.clone());
-        // Transient kinds are never stored and never restored against an
-        // older controller incarnation. The remaining tabs keep the layout.
-        items.retain(|item| kinds::persisted(item.kind()));
+        let items = Self::tab_items(items, primary.clone());
         let mut selected = if state.primary_surface.get_untracked() {
             primary
                 .clone()

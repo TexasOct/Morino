@@ -13,7 +13,6 @@ mod session;
 use std::{any::Any, cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::ReadSignal;
-use octarium_api::WorkspaceKey;
 use octarium_ui_window::window::{kinds::TabRegistry, tab::TabHost};
 
 use super::ViewState;
@@ -46,14 +45,6 @@ pub(super) fn unsupported_close() -> String {
 /// The window the built-in kinds act on: window state is the only extension a
 /// built-in kind needs while each kind still lives in this app.
 impl TabHost for ViewState {
-    fn workspace(&self) -> Option<WorkspaceKey> {
-        self.model.with_untracked(|model| model.selected.clone())
-    }
-
-    fn primary_surface(&self) -> bool {
-        self.primary_surface.get_untracked()
-    }
-
     fn extension(&self, kind: &'static str) -> Option<&dyn Any> {
         (kind == CLIENT).then_some(self as &dyn Any)
     }

@@ -1,22 +1,21 @@
 # octarium-ui-browser
 
 Client-owned web browser built-in plugin: tab kind metadata, window URL state,
-`WindowFeature` lifecycle registration, embedded webview toolbar view, and workspace
+embedded webview toolbar view, and workspace
 links modal.
 
 ## Entry points
 
 | Path | Owns |
 | --- | --- |
-| `plugin.rs` | plugin exports and `window` / `tests` submodules |
-| `plugin/window.rs` | `WindowFeature` lifecycle implementation for `BrowserWindowState` |
+| `plugin.rs` | plugin exports and `tests` submodule |
 | `ipc.rs` | typed `workspace.browser_links.v1` wire exchange over `octarium-ui-ipc` |
 | `window.rs` | `BrowserWindowState` (`urls` map), `BrowserScope`, and the narrow `BrowserHost` trait |
 | `tab.rs` | `TabKind` (`KIND` / `BrowserKind`) and `Tab` (`BrowserTab`) metadata for dock tabs |
 | `view.rs` | `BrowserFeedback` toast callback context and view module exports |
 | `view/browser.rs` | dock browser toolbar and embedded webview mount (`mount`) |
 | `view/links.rs` | `Links` workspace shared-links dialog modal |
-| `plugin/tests.rs` | unit tests for `BrowserWindowState`, `WindowFeature`, and `tab::KIND` |
+| `plugin/tests.rs` | unit tests for `BrowserWindowState` and `tab::KIND` |
 
 ## Boundaries
 

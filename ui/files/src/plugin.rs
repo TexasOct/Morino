@@ -20,7 +20,6 @@ mod handle;
 mod publication;
 mod request_gate;
 mod runtime;
-mod window;
 mod workspace_window;
 
 #[cfg(test)]

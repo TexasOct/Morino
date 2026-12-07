@@ -65,6 +65,15 @@ impl TabKind for Session {
         }
     }
 
+    fn blocks_navigation(&self, host: &dyn TabHost) -> bool {
+        client(host).is_some_and(|state| {
+            state
+                .sessions_window()
+                .hosts
+                .with(|hosts| hosts.iter().any(|host| host.composer.composing().get()))
+        })
+    }
+
     fn drag(&self) -> Option<&dyn TabDragBehavior> {
         Some(&SESSION_DRAG)
     }

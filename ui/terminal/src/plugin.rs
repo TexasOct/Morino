@@ -6,8 +6,6 @@ use crate::binding::{BindingOwner, Retained};
 
 mod handle;
 mod runtime;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-mod window;
 
 #[cfg(test)]
 mod tests;

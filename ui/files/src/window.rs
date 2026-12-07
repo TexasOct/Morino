@@ -103,7 +103,7 @@ pub trait FilesWindowHost {
     ) -> Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError>;
 }
 
-/// Window-scoped Files state registered as a `WindowFeature` plugin.
+/// Window-scoped Files state registered in `WindowFeatureHandles`.
 #[derive(Clone)]
 pub struct FilesWindowState {
     pub composing: Signal<bool>,

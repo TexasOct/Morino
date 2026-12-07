@@ -1,11 +1,10 @@
 //! Accepted-publication regressions: never reselect/ensure after publication.
+
+use super::*;
 use nsh_core::element::reactive::{Runtime, create_root};
 use octarium_ui_surface::dock::tiling::Axis;
 
-use crate::nsh::window::{
-    pane::item::PaneItem,
-    session::hosts::{tests::*, *},
-};
+use crate::nsh::window::pane::item::PaneItem;
 
 #[test]
 fn same_host_publication_refreshes_exact_close_identity_without_reopening() {

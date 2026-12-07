@@ -3,12 +3,25 @@
 mod custody;
 mod publication;
 
-use std::{cell::RefCell, collections::HashMap};
-
-use nsh_core::{
-    ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size, element::Root,
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
 };
-use octarium_api::{BackendId, ServiceId, WorkspaceKey};
+
+use crate::nsh::window::{
+    ViewState,
+    pane::{
+        item::PaneItem,
+        placement::{ResourceIdentity, ResourcePlacementId},
+    },
+};
+use nsh_core::prelude::*;
+use nsh_core::{
+    ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size,
+    element::{Root, reactive::create_root},
+};
+use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::{SessionId, session::DraftMode, workspace::WorkspaceId};
 use octarium_ui_sessions::{
     composer::{
@@ -19,8 +32,11 @@ use octarium_ui_sessions::{
     controller::*,
     row::{RowRecord, SessionRow},
 };
+use octarium_ui_surface::dock::tiling::LeafId;
 
-use crate::nsh::{ui::hosts::session::retained, window::session::hosts::*};
+use octarium_ui_sessions::window::retained_composers;
+
+use octarium_ui_sessions::window::{HOST_SOFT_LIMIT, HostId, SessionComposerHost as SessionHost};
 
 #[derive(Default)]
 pub(crate) struct Mailbox {
@@ -375,57 +391,62 @@ fn Fixture() -> impl IntoElement {
         .relative()
         .w_full()
         .h_full()
-        .child(retained(state, move |host| {
-            let presentation_state = placement.clone();
-            let presentation_host = host.clone();
-            transitions.borrow_mut().insert(
-                host.id.clone(),
-                computed(move || {
-                    crate::nsh::ui::conversation::conversation_transition(
-                        &presentation_state,
-                        Some(&presentation_host),
+        .child(retained_composers(
+            move || state.session_hosts(),
+            true,
+            move |host| {
+                let presentation_state = placement.clone();
+                let presentation_host = host.clone();
+                transitions.borrow_mut().insert(
+                    host.id.clone(),
+                    computed(move || {
+                        crate::nsh::ui::conversation::conversation_transition(
+                            &presentation_state,
+                            Some(&presentation_host),
+                        )
+                    }),
+                );
+                *mounts.borrow_mut().entry(host.id.clone()).or_default() += 1;
+                let id = host.id.clone();
+                let cleanups = cleanups.clone();
+                cleanup(move || *cleanups.borrow_mut().entry(id).or_default() += 1);
+                let reference = element_ref();
+                nodes.borrow_mut().insert(host.id.clone(), reference);
+                let proposal = host.composer.clone();
+                let events = host.clone();
+                let focus_host = host.clone();
+                let focus_state = placement.clone();
+                reference.on_focus_in(move || focus_state.focus_host(&focus_host));
+                let visible_state = placement.clone();
+                let id = host.id.clone();
+                view()
+                    .absolute()
+                    .style_when(
+                        move || {
+                            visible_state.host_leaf(&id).is_none_or(|leaf| {
+                                !projection.with(|p| p.leaves.iter().any(|(l, _)| *l == leaf))
+                            })
+                        },
+                        |s| s.hidden(),
                     )
-                }),
-            );
-            *mounts.borrow_mut().entry(host.id.clone()).or_default() += 1;
-            let id = host.id.clone();
-            let cleanups = cleanups.clone();
-            cleanup(move || *cleanups.borrow_mut().entry(id).or_default() += 1);
-            let reference = element_ref();
-            nodes.borrow_mut().insert(host.id.clone(), reference);
-            let proposal = host.composer.clone();
-            let events = host.clone();
-            let focus_host = host.clone();
-            let focus_state = placement.clone();
-            reference.on_focus_in(move || focus_state.focus_host(&focus_host));
-            let visible_state = placement.clone();
-            let id = host.id.clone();
-            view()
-                .absolute()
-                .style_when(
-                    move || {
-                        visible_state.host_leaf(&id).is_none_or(|leaf| {
-                            !projection.with(|p| p.leaves.iter().any(|(l, _)| *l == leaf))
-                        })
-                    },
-                    |s| s.hidden(),
-                )
-                .child(
-                    native(octarium_ui_sessions::composer::macos::NAME)
-                        .element_ref(&reference)
-                        .prop("proposal", move || {
-                            serde_json::to_value(proposal.editor_proposal()).unwrap()
-                        })
-                        .on_native_event(move |e: &NativeEvent| {
-                            if events.live() {
-                                events.composer.editor_event(
-                                    &serde_json::from_value::<EditorEvent>(e.data.clone()).unwrap(),
-                                );
-                            }
-                        }),
-                )
-                .into_element()
-        }))
+                    .child(
+                        native(octarium_ui_sessions::composer::macos::NAME)
+                            .element_ref(&reference)
+                            .prop("proposal", move || {
+                                serde_json::to_value(proposal.editor_proposal()).unwrap()
+                            })
+                            .on_native_event(move |e: &NativeEvent| {
+                                if events.live() {
+                                    events.composer.editor_event(
+                                        &serde_json::from_value::<EditorEvent>(e.data.clone())
+                                            .unwrap(),
+                                    );
+                                }
+                            }),
+                    )
+                    .into_element()
+            },
+        ))
 }
 fn probe() -> Probe {
     PROBE.with(|s| s.borrow().clone().unwrap())

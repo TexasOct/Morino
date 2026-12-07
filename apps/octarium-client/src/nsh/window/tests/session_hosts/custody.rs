@@ -4,12 +4,13 @@
 //! merely constructed `ensure_session_host` body has not adopted its editor
 //! binding yet, so retention pins it until the frame runs; the mounted fixture
 //! is the honest way to exercise ordinary inactive bodies.
+
+use super::*;
 use octarium_ui_surface::dock::tiling::Axis;
 
 use crate::nsh::window::{
     closing::ClosePhase,
     pane::{item::PaneItem, projection::Pane},
-    session::hosts::{tests::*, *},
 };
 
 fn split_leaf(core: &mut nsh_core::Core<nsh_core::ApproxTextEngine>) -> LeafId {
@@ -438,11 +439,11 @@ fn inactive_revision_advances_placement_without_resurrecting_its_body() {
 fn selected_body_is_recreated_even_when_the_placement_resource_is_unchanged() {
     let mut core = core();
     let selected = mounted_fixture_session(&mut core, LeafId(0));
-    let removed = selected.clone();
     run(&mut core, move || {
-        probe().state.remove_session_hosts(vec![removed]);
-        assert!(probe().state.session_hosts().is_empty());
-        probe().state.reconcile_session_hosts();
+        let state = probe().state;
+        state.sessions_window().reclaim_composers(0, |_| false);
+        assert!(state.session_hosts().is_empty());
+        state.reconcile_session_hosts();
     });
     core.commit();
     run(&mut core, move || {

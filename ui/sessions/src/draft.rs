@@ -323,6 +323,30 @@ mod tests {
     }
 }
 
+pub struct FirstSendReadiness {
+    pub draft_active: bool,
+    pub controls_available: bool,
+    pub sending: bool,
+    pub importing_attachments: bool,
+    pub worktree_ready: bool,
+    pub adding_project: bool,
+    pub creation_blocked: bool,
+    pub save_error: bool,
+}
+
+impl FirstSendReadiness {
+    pub fn admits(self) -> bool {
+        self.draft_active
+            && self.controls_available
+            && !self.sending
+            && !self.importing_attachments
+            && self.worktree_ready
+            && !self.adding_project
+            && !self.creation_blocked
+            && !self.save_error
+    }
+}
+
 pub type PendingDraft = Option<(crate::controller::creation::FirstPromptReceipt, u64)>;
 
 #[derive(Debug, PartialEq, Eq)]

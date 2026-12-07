@@ -190,7 +190,7 @@ fn mounted_queue_presents_one_native_dialog_and_pending_unknown_cannot_cancel() 
 fn SilentCloseFixture() -> impl IntoElement {
     use crate::nsh::window::{
         pane::{item::PaneItem, projection::Pane},
-        session::hosts::tests::{add_fixture_row, fixture_key},
+        tests::session_hosts::{add_fixture_row, fixture_key},
     };
 
     let state = ViewState::fixture_unavailable();

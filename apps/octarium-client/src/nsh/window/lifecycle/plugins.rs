@@ -127,92 +127,7 @@ impl WorkspaceWindowPlugin<ViewState, Model> for GitPlugin {
     }
 }
 
-struct SessionsPlugin;
-
-impl WorkspaceWindowPlugin<ViewState, Model> for SessionsPlugin {
-    fn id(&self) -> &'static str {
-        "sessions"
-    }
-
-    fn on_pre_frame(&self, state: &ViewState) {
-        state.reconcile_session_hosts();
-    }
-
-    fn on_before_snapshot(&self, state: &ViewState) {
-        state.submit_session_hosts();
-    }
-
-    fn on_snapshot(&self, state: &ViewState, next: &mut Model) {
-        let Some(poller) = state.connection.as_ref() else {
-            return;
-        };
-        if let Some(sessions) = poller.feature::<SessionsHandle>() {
-            let pub_sessions = sessions.take_for_snapshot();
-            if pub_sessions.scope.request == 0 || pub_sessions.scope.request == next.request {
-                next.apply_sessions(pub_sessions.value, true);
-            }
-        }
-    }
-
-    fn after_model_published(&self, state: &ViewState) {
-        // Borrow the accepted publication for follow-up instead of cloning the
-        // whole model. Signal reads retain this snapshot across nested writes.
-        state.model.with_untracked(|next| {
-            state.reconcile_session_hosts();
-            state.observe_session_hosts(next.watermarks);
-            let open = state.topology.with_untracked(Tiling::leaves);
-            for (index, leaf) in state.leaves.get_untracked().iter().enumerate() {
-                if leaf
-                    .agent_awaiting
-                    .get()
-                    .is_some_and(|submission| next.watermarks.agent >= submission)
-                {
-                    leaf.agent_awaiting.set(None);
-                }
-                if !state.navigation_blocked() {
-                    reconcile_selection(next, leaf.selected, leaf.selection_revision);
-                }
-                if open.contains(&LeafId(index)) {
-                    state.for_leaf(index).follow_created_session(next);
-                }
-            }
-        });
-    }
-
-    fn on_frame(&self, state: &ViewState, accepted_snapshot: bool) {
-        let Some(poller) = state.connection.as_ref() else {
-            return;
-        };
-        let model = state.model;
-        if !accepted_snapshot
-            && let Some(sessions) = poller.feature::<SessionsHandle>()
-            && let Some(scoped) = sessions.try_take()
-        {
-            let current_request = model.with_untracked(|m| m.request);
-            if scoped.scope.request == 0 || scoped.scope.request == current_request {
-                model.update(|m| m.apply_sessions(scoped.value, false));
-                state.after_model_published();
-            }
-        }
-        // Model rejection must not skip independently retained original outcomes.
-        // Neither this channel nor EditAck below is a workspace publication.
-        let created = poller
-            .feature::<SessionsHandle>()
-            .map(|sessions| sessions.mailbox().take_created())
-            .unwrap_or_default();
-        state.dispatch_created_sessions(created);
-        state.poll_workspace_creation();
-        state.poll_first_send();
-        state.drain_session_acknowledgements();
-        // Recheck deferred capacity/composition/close transitions even when
-        // this frame carries no new worker publication.
-        state.reconcile_session_hosts();
-    }
-
-    fn on_cleanup(&self, state: &ViewState) {
-        state.cleanup_session_hosts();
-    }
-}
+mod sessions;
 
 impl octarium_ui_files::window::FilesWindowHost for ViewState {
     fn active_content(&self) -> Self {
@@ -608,6 +523,6 @@ pub(super) fn install_workspace_window_plugins() -> WorkspaceWindowMount<ViewSta
     let mut mount = WorkspaceWindowMount::default();
     mount.register(Box::new(FilesPlugin));
     mount.register(Box::new(GitPlugin));
-    mount.register(Box::new(SessionsPlugin));
+    mount.register(Box::new(octarium_ui_sessions::window::SessionsPlugin));
     mount
 }

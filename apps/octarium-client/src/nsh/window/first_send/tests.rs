@@ -18,7 +18,7 @@ use octarium_ui_message::{
 use super::*;
 use crate::nsh::{
     ui::pages::workspace::workspace_visible,
-    window::session::hosts::tests::{fixture_key, row},
+    window::tests::session_hosts::{fixture_key, row},
 };
 use octarium_ui_sessions::history::projection::HistoryView;
 

@@ -184,7 +184,7 @@ fn compact_navigation_can_close_and_reopen_and_respects_both_input_hosts() {
         assert!(!layout.navigation_visible.get());
         layout.toggle_navigation(&state);
         assert!(layout.navigation_visible.get());
-        let composer = crate::nsh::window::session::hosts::tests::fixture_session(
+        let composer = crate::nsh::window::tests::session_hosts::fixture_session(
             &state,
             octarium_ui_surface::dock::tiling::LeafId(1),
         )
@@ -211,7 +211,7 @@ fn third_leaf_and_all_native_pins_block_drawers_and_settings_guard() {
             .split_leaf(octarium_ui_surface::dock::tiling::Axis::Vertical)
             .unwrap();
         for pin in [
-            crate::nsh::window::session::hosts::tests::fixture_session(&state, third)
+            crate::nsh::window::tests::session_hosts::fixture_session(&state, third)
                 .composer
                 .composing(),
             state.files_window().composing,
@@ -386,7 +386,7 @@ fn entering_compact_projects_the_current_session_without_closing_it() {
 fn composition_blocks_workspace_and_session_navigation() {
     run_checked(|| {
         let (state, layout) = fixture(500.0);
-        let composer = crate::nsh::window::session::hosts::tests::fixture_session(
+        let composer = crate::nsh::window::tests::session_hosts::fixture_session(
             &state,
             octarium_ui_surface::dock::tiling::LeafId(1),
         )

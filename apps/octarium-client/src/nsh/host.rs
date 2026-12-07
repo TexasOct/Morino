@@ -44,7 +44,7 @@ impl NativeClips {
         }
     }
 
-    pub(crate) fn enter(&self) -> impl Sized {
+    pub(crate) fn enter(&self) -> impl Sized + use<> {
         #[cfg(all(target_os = "macos", feature = "gpui"))]
         self.captured.as_ref().map(|clips| clips.enter())
     }

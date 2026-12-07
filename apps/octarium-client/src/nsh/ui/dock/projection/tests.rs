@@ -248,7 +248,7 @@ fn flat_native_inputs_keep_ids_drafts_and_window_owned_signals_through_topology_
             .update(|tree| tree.resize(boundary, 0.6));
         let admitted = probe.projection.get();
         let composer =
-            crate::nsh::window::session::hosts::tests::fixture_session(&probe.state, second)
+            crate::nsh::window::tests::session_hosts::fixture_session(&probe.state, second)
                 .composer;
         composer.composing().set(true);
         probe.size.set((400.0, 400.0));

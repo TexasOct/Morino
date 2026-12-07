@@ -62,7 +62,7 @@ pub(in crate::nsh) use octarium_ui_sessions::draft::initial_title;
 #[cfg(test)]
 mod tests;
 
-use octarium_ui_sessions::draft::{DraftSettlement, PendingDraft};
+use octarium_ui_sessions::draft::{DraftSettlement, FirstSendReadiness, PendingDraft};
 
 fn settle_draft(
     pending: &mut PendingDraft,
@@ -137,14 +137,17 @@ pub(super) fn actions(
             .is_some_and(|progress| progress >= 1.0 || reduce_motion())
     });
     let can_send = computed(move || {
-        page.get() == Page::LocalDraft
-            && !occlusion.is_some_and(Occlusion::blocked)
-            && !input.sending.get()
-            && !input.importing_attachments.get()
-            && (!input.isolated.get() || input.worktree_base.with(Option::is_some))
-            && input.project_add.get() != crate::nsh::window::DraftProjectAdd::Pending
-            && !blocked.get()
-            && !input.save.error.with(Option::is_some)
+        FirstSendReadiness {
+            draft_active: page.get() == Page::LocalDraft,
+            controls_available: !occlusion.is_some_and(Occlusion::blocked),
+            sending: input.sending.get(),
+            importing_attachments: input.importing_attachments.get(),
+            worktree_ready: !input.isolated.get() || input.worktree_base.with(Option::is_some),
+            adding_project: input.project_add.get() == crate::nsh::window::DraftProjectAdd::Pending,
+            creation_blocked: blocked.get(),
+            save_error: input.save.error.with(Option::is_some),
+        }
+        .admits()
             && !(input
                 .body
                 .with(|body| !input.editor.has_sendable_text(body))

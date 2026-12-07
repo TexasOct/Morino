@@ -14,6 +14,7 @@ use crate::nsh::window::*;
 
 mod files;
 mod ownership;
+pub(in crate::nsh) mod session_hosts;
 mod terminal;
 
 type Action = Box<dyn FnOnce()>;

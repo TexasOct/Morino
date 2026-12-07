@@ -12,6 +12,24 @@ use nsh_core::{
     prelude::{Memo, Signal, SignalEquals, batch, cleanup, signal, signal_with},
 };
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
+
+mod actions;
+mod dock;
+mod first_send;
+mod first_workspace;
+mod hosts;
+mod placement;
+mod plugin;
+mod reclaim;
+
+pub use actions::{
+    CreationStatus, create_session, dispatch_created_sessions, navigate_messages,
+    reconcile_selection, request_history,
+};
+pub use dock::{SessionDock, retained_composers};
+pub use first_send::{FollowCreation, ReleasedCreation};
+pub use first_workspace::{FirstWorkspaceHost, WorkspaceOpening};
+pub use hosts::ComposerHostContext;
 use octarium_domain::workspace::SessionTabLabels;
 use octarium_ui_message::view::SendFlightHost;
 use octarium_ui_surface::window::close::{CloseHandle, ClosePromptItem};
@@ -20,6 +38,11 @@ use octarium_ui_window::{
     pane::PaneItem,
     placement::{Placements, ResourceIdentity, ResourcePlacementId},
 };
+pub use placement::{
+    ComposerPlacement, SessionPlacementHost, SessionPublication, SessionTransition, place_session,
+};
+pub use plugin::{SessionsPlugin, SessionsWindowHost};
+pub use reclaim::ComposerReclaim;
 
 use crate::{
     composer::{

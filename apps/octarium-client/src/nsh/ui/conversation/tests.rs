@@ -83,7 +83,7 @@ fn ColdReading() -> impl IntoElement {
         window::{
             ViewState,
             pane::projection::Pane,
-            session::hosts::tests::{Mailbox, fixture_session},
+            tests::session_hosts::{Mailbox, fixture_session},
         },
     };
     let state = ViewState::fixture_unavailable();
@@ -233,7 +233,7 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
         nsh::window::{
             model::Status,
             pane::projection::Pane,
-            session::hosts::tests::{Mailbox, fixture_session},
+            tests::session_hosts::{Mailbox, fixture_session},
         },
         runtime::tests::files_create::Harness,
     };

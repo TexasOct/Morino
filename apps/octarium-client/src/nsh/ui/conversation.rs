@@ -22,10 +22,9 @@ use octarium_ui_sessions::{
     },
 };
 
-use crate::nsh::{
-    ui::shell::layout::Layout,
-    window::{ViewState, session::hosts::SessionHost},
-};
+use octarium_ui_sessions::window::SessionComposerHost as SessionHost;
+
+use crate::nsh::{ui::shell::layout::Layout, window::ViewState};
 
 /// Presentation shared by the real retained panel and its lifecycle probes.
 /// All reads must remain reactive: retained hosts can change placement owners.
@@ -48,7 +47,7 @@ pub(crate) fn conversation(
     state: ViewState,
     layout: Layout,
     reading_visible: Memo<bool>,
-    host: Option<crate::nsh::window::session::hosts::SessionHost>,
+    host: Option<octarium_ui_sessions::window::SessionComposerHost>,
     ui_font_family: Memo<Option<String>>,
     copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
@@ -600,14 +599,10 @@ pub(crate) fn conversation_reading(
                     ))
             },
         ));
-    root.child(each(
+    root.child(octarium_ui_sessions::window::retained_composers(
         move || hosts.get(),
-        |host| host.id.clone(),
-        move |host, _| {
-            let host = host.get_untracked();
-            if mount_hosts {
-                host.mount();
-            }
+        mount_hosts,
+        move |host| {
             let submission = host.composer.submission_sequence();
             let last_submission = std::cell::Cell::new(submission.get_untracked());
             let sending_host = host.id.clone();

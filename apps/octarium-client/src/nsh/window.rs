@@ -24,13 +24,12 @@ pub(in crate::nsh) mod model;
 pub(crate) mod pane;
 mod persistence;
 pub(crate) mod rename;
-pub(crate) mod session;
 pub(super) mod tab_activity;
 mod workspace;
-use session::{agent, reconcile_selection};
+use octarium_ui_sessions::agent_selection as agent;
 
 #[cfg(test)]
-mod tests;
+pub(in crate::nsh) mod tests;
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 

@@ -11,7 +11,7 @@ use nsh_core::prelude::*;
 use octarium_ui_theme::style::{ModernStyled, dimension, space, typography};
 
 use crate::nsh::{
-    ui::{dock::pane_card, hosts::terminal as terminal_hosts, shell::layout::Layout},
+    ui::{dock::pane_card, shell::layout::Layout},
     window::{ViewState, model::Status, pane::projection::Pane},
 };
 
@@ -260,112 +260,21 @@ pub(in crate::nsh) fn workspace_tiles(
         )
         .into_element()
     }));
-    let compact_editor = layout.compact_editor();
-    let opening_state = state.clone();
-    dock = dock.child(crate::nsh::ui::hosts::file::retained(
+    dock = super::super::dock::content::mount(
+        dock,
         state.clone(),
         projection,
         workspace_visible,
-        computed(move || !compact_editor.get()),
-        file_family,
-        copy,
-        syntax,
-    ));
-    dock = dock.child(terminal_hosts::retained(
-        state.clone(),
-        projection,
-        workspace_visible,
-        layout.compact,
-        terminal_font,
-        copy,
-    ));
-    let host_state = state.clone();
-    let host_layout = layout.clone();
-    let retained = state.clone();
-    dock = dock.child(crate::nsh::ui::hosts::session::readings(
-        retained,
-        move |key, hosts| {
-            let placement_state = host_state.clone();
-            let leaf = computed(move || {
-                hosts.with(|hosts| {
-                    hosts
-                        .iter()
-                        .find_map(|host| placement_state.host_leaf(&host.id))
-                })
-            });
-            let rect = computed(move || {
-                let leaf = leaf.get()?;
-                projection.with(|p| {
-                    p.leaves
-                        .iter()
-                        .find(|(known, _)| *known == leaf)
-                        .map(|(_, rect)| *rect)
-                })
-            });
-            let reading_state = host_state.clone();
-            let reading_visible = computed(move || {
-                let Some(leaf) = leaf.get() else {
-                    return false;
-                };
-                let owner = reading_state.for_leaf(leaf.0);
-                workspace_visible.get()
-                    && rect.get().is_some()
-                    && owner.primary_surface.get()
-                    && owner.selected_host().is_some_and(|selected| {
-                        hosts.with(|hosts| hosts.iter().any(|host| host.id == selected.id))
-                    })
-            });
-            let visible = computed(move || {
-                rect.get().is_some()
-                    && (reading_visible.get()
-                        || hosts
-                            .with(|hosts| hosts.iter().any(|host| host.composer.composing().get())))
-            });
-            let mut layout = host_layout.clone();
-            layout.conversation_visible = visible;
-            let focus = element_ref();
-            let focus_state = host_state.clone();
-            focus.on_focus_in(move || {
-                if let Some(host) = hosts.with_untracked(|hosts| {
-                    hosts
-                        .iter()
-                        .find(|host| focus_state.can_focus_host(host))
-                        .cloned()
-                }) {
-                    focus_state.focus_host(&host);
-                }
-            });
-            let clip_state = host_state.clone();
-            octarium_ui_surface::dock::retained_tile_body(
-                &focus,
-                move || {
-                    let rect = rect.get().unwrap_or_default();
-                    [rect.x, rect.y, rect.width, rect.height]
-                },
-                move || visible.get(),
-            )
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .child(octarium_ui_theme::native::clip_scope(
-                focus,
-                || 0.0,
-                move || {
-                    provide_context(octarium_ui_theme::style::AnimationActive(reading_visible));
-                    crate::nsh::ui::conversation::conversation_reading(
-                        clip_state.clone(),
-                        layout.clone(),
-                        reading_visible,
-                        hosts,
-                        Some(key.clone()),
-                        ui_family,
-                        copy,
-                    )
-                    .into_element()
-                },
-            ))
-            .into_element()
+        layout.clone(),
+        super::super::dock::content::ContentStyle {
+            file_family,
+            ui_family,
+            terminal_font,
+            copy,
+            syntax,
         },
-    ));
+    );
+    let opening_state = state.clone();
     // NSH orders siblings, so these layers must be peers of the retained body
     // slots, not children of an unlayered wrapper.
     dock = dock

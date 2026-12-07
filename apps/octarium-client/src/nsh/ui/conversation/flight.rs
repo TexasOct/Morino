@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 use octarium_api::{SessionKey, commands::PromptMode};
 use octarium_ui_message::view::SendFlightHost;
 
-use crate::nsh::window::session::hosts::SessionHost;
+use octarium_ui_sessions::window::SessionComposerHost as SessionHost;
 
 /// Frames a prompted rise is kept armed for, after which the next user row is
 /// no longer treated as its subject. A send whose row never lands (a refused

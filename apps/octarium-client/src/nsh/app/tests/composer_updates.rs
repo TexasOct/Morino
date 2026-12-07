@@ -8,10 +8,8 @@ use octarium_ui_sessions::composer::{
 };
 
 use super::*;
-use crate::nsh::window::session::hosts::{
-    SessionHost,
-    tests::{Mailbox, fixture_session, publish_fixture_model},
-};
+use crate::nsh::window::tests::session_hosts::{Mailbox, fixture_session, publish_fixture_model};
+use octarium_ui_sessions::window::SessionComposerHost as SessionHost;
 
 thread_local! {
     static STATE: RefCell<Option<(ViewState, SessionHost)>> = const { RefCell::new(None) };
@@ -253,7 +251,7 @@ fn send_replaces_native_composer_without_replacing_the_reading_scroll() {
                 next.sessions[0].composer.binding = incarnation;
                 next.sessions[0].composer.restoration = incarnation;
                 batch(|| {
-                    crate::nsh::window::session::hosts::tests::publish_fixture_model(state, next)
+                    crate::nsh::window::tests::session_hosts::publish_fixture_model(state, next)
                 });
                 assert_eq!(
                     state.selected_host().unwrap().id.incarnation,

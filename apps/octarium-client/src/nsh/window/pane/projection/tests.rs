@@ -1129,13 +1129,13 @@ fn all_leaf_and_native_composition_pins_block_split_close_focus_and_destinations
         let second = state.split_leaf(Axis::Horizontal).unwrap();
         let third = state.for_leaf(second.0).split_leaf(Axis::Vertical).unwrap();
         for pin in [
-            crate::nsh::window::session::hosts::tests::fixture_session(&state, LeafId(0))
+            crate::nsh::window::tests::session_hosts::fixture_session(&state, LeafId(0))
                 .composer
                 .composing(),
-            crate::nsh::window::session::hosts::tests::fixture_session(&state, second)
+            crate::nsh::window::tests::session_hosts::fixture_session(&state, second)
                 .composer
                 .composing(),
-            crate::nsh::window::session::hosts::tests::fixture_session(&state, third)
+            crate::nsh::window::tests::session_hosts::fixture_session(&state, third)
                 .composer
                 .composing(),
             state.files_window().composing,

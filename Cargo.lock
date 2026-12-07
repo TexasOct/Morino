@@ -5709,6 +5709,7 @@ dependencies = [
  "octarium-ui-component",
  "octarium-ui-ipc",
  "octarium-ui-message",
+ "octarium-ui-plugin",
  "octarium-ui-runtime",
  "octarium-ui-store",
  "octarium-ui-subagents",

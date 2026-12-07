@@ -14,7 +14,7 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 | `ui/pages/` | 设置、文件、Git、终端等页面宿主 |
 | `ui/conversation/` | 会话页与输入区宿主 |
 | `ui/dock/` | Dock 与抽屉视图 |
-| `ui/hosts/` | 特性视图的宿主装配 |
+| `ui/dock/content.rs` | 为驻留内容提供窗口放置、焦点与跨功能动作 |
 | `ui/notifications/` | 通知 |
 | `gpui.rs` | GPUI Fast host 适配（`gpui` feature 入口，仅 macOS） |
 | `host.rs` | 宿主渲染剖面的统一判定点：AppKit/GPUI Fast 的几何与尺寸代价只在这里按 feature 区分 |

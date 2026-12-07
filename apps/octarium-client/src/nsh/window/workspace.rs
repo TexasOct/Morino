@@ -1,10 +1,7 @@
 //! Window workspace selection and reconnect admission.
-use octarium_api::{ServiceId, snapshots::RegistryVersion};
+use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
-use octarium_sync::PoisonExt;
-use octarium_ui_sessions::first_prompt::workspace::{
-    self as first_workspace, Creation, WorkspaceOpen,
-};
+use octarium_ui_sessions::window::{FirstWorkspaceHost, WorkspaceOpening};
 
 use super::FirstSession;
 
@@ -41,6 +38,63 @@ impl DraftProjectAdd {
 }
 
 use super::*;
+
+impl FirstWorkspaceHost for ViewState {
+    fn registration_current(&self, request: u64, service: &ServiceId) -> bool {
+        self.model.with_untracked(|model| {
+            model.request == request && model.draft_projects(service).is_some()
+        })
+    }
+
+    fn draft_page_active(&self) -> bool {
+        self.page.get_untracked() == Page::LocalDraft
+    }
+
+    fn navigation_blocked(&self) -> bool {
+        ViewState::navigation_blocked(self)
+    }
+
+    fn open_registered_workspace(
+        &self,
+        request: u64,
+        service: ServiceId,
+        key: &WorkspaceKey,
+        project: ProjectId,
+    ) -> Result<u64, String> {
+        let connection = self.connection.as_ref().ok_or("Connection unavailable")?;
+        self.checkpoint_layout();
+        let mut selection = self.workspace_selection.get_untracked();
+        let request = connection.select_provisioned(key.clone(), request, service, project)?;
+        selection.record_admitted(request, key.clone());
+        batch(|| {
+            self.sessions_window()
+                .first_send_opening(request, key.clone());
+            self.present_workspace_selection(selection);
+        });
+        Ok(request)
+    }
+
+    fn workspace_opening(&self, request: u64, key: &WorkspaceKey) -> WorkspaceOpening {
+        self.model.with_untracked(|model| {
+            if model.request != request || model.selected.as_ref() != Some(key) {
+                return WorkspaceOpening::Superseded;
+            }
+            match model.status {
+                Status::OpeningWorkspace => WorkspaceOpening::Opening,
+                Status::Observing if model.service.is_some() => WorkspaceOpening::Observing,
+                _ => WorkspaceOpening::Superseded,
+            }
+        })
+    }
+
+    fn submit_first_session(&self, first: FirstSession) -> bool {
+        self.create_session_with(Some(first))
+    }
+
+    fn report_creation_error(&self, error: String) {
+        self.model.update(|model| model.error = Some(error));
+    }
+}
 
 impl ViewState {
     pub(in crate::nsh) fn remove_project(
@@ -341,8 +395,7 @@ impl ViewState {
         let state = self.clone();
         computed(move || {
             state.connection.is_none()
-                || state.sessions_window().workspace_creation.get().is_some()
-                || state.sessions_window().first_send.with(Option::is_some)
+                || state.sessions_window().first_workspace_in_progress()
                 || state.navigation_blocked()
                 || state.model.with(|model| !model.connected)
         })
@@ -406,15 +459,14 @@ impl ViewState {
         };
         match workspace.create_workspace(request, service.clone(), project, title, worktree_base) {
             Ok(receipt) => {
-                self.start_first_send(first.receipt.clone(), animate_dock);
-                self.sessions_window()
-                    .workspace_creation
-                    .set(Some(Creation::Registering {
-                        request,
-                        service,
-                        receipt,
-                        first,
-                    }));
+                self.sessions_window().start_workspace_creation(
+                    request,
+                    service,
+                    receipt,
+                    first,
+                    animate_dock,
+                    nsh_core::time::now(),
+                );
                 true
             }
             Err(error) => {
@@ -425,85 +477,7 @@ impl ViewState {
     }
 
     pub(super) fn poll_workspace_creation(&self) {
-        let workspace_creation = self.sessions_window().workspace_creation;
-        match workspace_creation.get_untracked() {
-            Some(Creation::Registering {
-                request,
-                service,
-                receipt,
-                first,
-            }) => {
-                if !self.model.with_untracked(|model| {
-                    model.request == request && model.draft_projects(&service).is_some()
-                }) {
-                    // A newer workspace selection/reconnect wins. A registered row
-                    // remains in the daemon even if we no longer open it here.
-                    workspace_creation.set(None);
-                    *first.receipt.lock_or_recover() = Some(false);
-                    return;
-                }
-                let Some(result) = receipt.lock_or_recover().take() else {
-                    return;
-                };
-                workspace_creation.set(None);
-                let result = result.and_then(|(key, project)| {
-                    first_workspace::admit_registered_workspace(
-                        self.page.get_untracked() == Page::LocalDraft,
-                        || self.first_send_owns_navigation(&first.receipt),
-                        || self.navigation_blocked(),
-                    )?;
-                    let connection = self.connection.as_ref().ok_or("Connection unavailable")?;
-                    self.checkpoint_layout();
-                    let mut selection = self.workspace_selection.get_untracked();
-                    let request =
-                        connection.select_provisioned(key.clone(), request, service, project)?;
-                    selection.record_admitted(request, key.clone());
-                    batch(|| {
-                        self.first_send_opening(request, key.clone());
-                        self.present_workspace_selection(selection);
-                    });
-                    workspace_creation.set(Some(Creation::Opening {
-                        request,
-                        key,
-                        first: first.clone(),
-                    }));
-                    Ok(())
-                });
-                if let Err(error) = result {
-                    *first.receipt.lock_or_recover() = Some(false);
-                    self.model.update(|model| model.error = Some(error));
-                }
-            }
-            Some(Creation::Opening {
-                request,
-                key,
-                first,
-            }) => {
-                let (current, observing, opening) = self.model.with_untracked(|model| {
-                    (
-                        model.request == request && model.selected.as_ref() == Some(&key),
-                        model.status == Status::Observing && model.service.is_some(),
-                        model.status == Status::OpeningWorkspace,
-                    )
-                });
-                match first_workspace::after_selection(current, opening, observing, || {
-                    self.first_send_owns_navigation(&first.receipt)
-                }) {
-                    WorkspaceOpen::Abandon => {
-                        workspace_creation.set(None);
-                        *first.receipt.lock_or_recover() = Some(false);
-                    }
-                    WorkspaceOpen::Wait => {}
-                    WorkspaceOpen::CreateSession => {
-                        workspace_creation.set(None);
-                        if !self.create_session_with(Some(first.clone())) {
-                            *first.receipt.lock_or_recover() = Some(false);
-                        }
-                    }
-                }
-            }
-            None => {}
-        }
+        self.sessions_window().poll_workspace_creation(self);
     }
 
     /// Open the configurable composer without registering a workspace.

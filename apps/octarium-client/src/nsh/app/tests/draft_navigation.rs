@@ -482,7 +482,7 @@ fn FirstSendShellFixture() -> impl IntoElement {
     use crate::nsh::window::{
         Page,
         model::Status,
-        session::hosts::tests::{add_fixture_row, fixture_key},
+        tests::session_hosts::{add_fixture_row, fixture_key},
     };
     use octarium_ui_settings::view::panel::SettingsPanel;
 

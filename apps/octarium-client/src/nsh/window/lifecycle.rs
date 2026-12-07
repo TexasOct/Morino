@@ -167,6 +167,7 @@ impl ViewState {
         // create_root is detached from parent disposal in NSH 0.5.0.
         cleanup(move || leaf_owner.dispose());
         let owner = Owner::current();
+        super::kinds::install(super::tabs::builtins());
         let mut window_features = octarium_ui_window::feature::WindowFeatureHandles::default();
         let mut window_feature_registry =
             octarium_ui_window::feature::WindowFeatureRegistry::default();

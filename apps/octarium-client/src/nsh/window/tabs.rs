@@ -55,7 +55,7 @@ struct DragBehavior {
     poll: Poll,
 }
 
-struct TabBehavior {
+pub(crate) struct TabBehavior {
     tab: &'static dyn TabKind,
     codec: persistence::Codec,
     select: Option<Select>,
@@ -126,8 +126,13 @@ const BUILT_INS: &[TabBehavior] = &[
     TabBehavior::new(&octarium_ui_git::view::git::tab::KIND, persistence::GIT),
 ];
 
+pub(crate) fn builtins() -> &'static [TabBehavior] {
+    BUILT_INS
+}
+
 fn behavior(kind: &str) -> Option<&'static TabBehavior> {
-    BUILT_INS.iter().find(|entry| entry.tab.id() == kind)
+    let table = crate::nsh::window::kinds::installed().unwrap_or(BUILT_INS);
+    table.iter().find(|entry| entry.tab.id() == kind)
 }
 
 pub(crate) fn tab<'a>(

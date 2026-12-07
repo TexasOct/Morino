@@ -646,10 +646,6 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
 }
 
 impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
-    fn id(&self) -> &'static str {
-        "sessions"
-    }
-
     fn on_select_started(
         &mut self,
         request: u64,

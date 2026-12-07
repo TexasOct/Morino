@@ -13,10 +13,6 @@ pub(super) struct TerminalFeature<O> {
 }
 
 impl<O: BindingOwner + Send + Sync + 'static> FeatureRuntime for TerminalFeature<O> {
-    fn id(&self) -> &'static str {
-        "terminal"
-    }
-
     fn on_scope_attached(
         &mut self,
         scope: &ScopeAttachment<'_>,

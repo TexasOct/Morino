@@ -28,10 +28,6 @@ pub trait SessionsWindowHost<M: 'static> {
 pub struct SessionsPlugin;
 
 impl<H: SessionsWindowHost<M>, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for SessionsPlugin {
-    fn id(&self) -> &'static str {
-        "sessions"
-    }
-
     fn on_pre_frame(&self, host: &H) {
         host.reconcile_composers();
     }

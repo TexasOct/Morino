@@ -1,7 +1,9 @@
 //! Workspace window frame, snapshot, and cleanup callbacks.
 
 pub trait WorkspaceWindowPlugin<C, S> {
-    fn id(&self) -> &'static str;
+    fn id(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
 
     fn on_pre_frame(&self, _cx: &C) {}
 

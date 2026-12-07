@@ -124,10 +124,6 @@ impl GitFeature {
 }
 
 impl FeatureRuntime for GitFeature {
-    fn id(&self) -> &'static str {
-        "git"
-    }
-
     fn on_scope_attached(
         &mut self,
         scope: &ScopeAttachment<'_>,

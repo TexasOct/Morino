@@ -336,10 +336,6 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
 }
 
 impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FeatureRuntime for FilesFeature<O, H> {
-    fn id(&self) -> &'static str {
-        "files"
-    }
-
     fn on_primary_connected(&mut self) {
         if let Some(prefs) = self.preferences.lock_or_recover().as_ref() {
             prefs.retry_open();

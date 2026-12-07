@@ -48,10 +48,6 @@ fn compute_active_file<H: FilesPluginHost<M>, M: 'static>(
 }
 
 impl<H: FilesPluginHost<M>, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for FilesPlugin {
-    fn id(&self) -> &'static str {
-        "files"
-    }
-
     fn on_snapshot(&self, host: &H, model: &mut M) {
         if !host.files_connection_present() {
             return;

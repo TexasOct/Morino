@@ -17,10 +17,6 @@ pub trait GitWindowHost<M: 'static> {
 pub struct GitPlugin;
 
 impl<H: GitWindowHost<M>, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for GitPlugin {
-    fn id(&self) -> &'static str {
-        "git"
-    }
-
     fn on_snapshot(&self, host: &H, model: &mut M) {
         if !host.git_connection_present() {
             return;

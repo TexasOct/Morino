@@ -69,7 +69,9 @@ pub trait ArchiveCommit: Send {
 }
 
 pub trait FeatureRuntime: Send {
-    fn id(&self) -> &'static str;
+    fn id(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
 
     fn on_primary_connected(&mut self) {}
 

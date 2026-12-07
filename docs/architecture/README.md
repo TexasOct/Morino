@@ -131,8 +131,9 @@ daemon 工作线程完成。UI 帧内不存在服务锁。
 | `octarium-ui-ipc` | 客户端认证通道、请求关联与订阅生命周期（无 NSH/业务） |
 | `octarium-ui-store` | 客户端展示存档、CAS 与 Dock 布局序列化（无 NSH/业务） |
 | `octarium-ui-workspace` | 客户端工作区基础框架（无 NSH/业务）：租约、选择、预热、Registry、`controller`、`observation`、`snapshot`、`WorkspaceRuntime`（挂载 `FeatureRegistry`）与 `WorkspaceWindowMount` |
-| `octarium-ui-runtime` | 无业务/无 NSH 的客户端运行时内核（`tasks`、`scope`、`FeatureRuntime`/`FeatureRegistry`、`profile`、`reconnect`、`mailbox`） |
-| `octarium-ui-window` | 无业务的客户端窗口、分栏与关闭内核（`WindowFeature`/`WindowFeatureRegistry`、`PaneItem`、`Placements`、`CloseGuard`、`Drag`、`Kinds`、`Activity`） |
+| [`octarium-ui-plugin`](../../ui/plugin/README.md) | 内置插件的扩展接口、工作区上下文，以及宿主的注册、句柄存储和回调分发 |
+| `octarium-ui-runtime` | 无业务/无 NSH 的客户端运行时内核（`tasks`、`scope`、`profile`、`reconnect`、`mailbox`） |
+| `octarium-ui-window` | 无业务的客户端窗口、分栏与关闭内核（`PaneItem`、`Placements`、`CloseGuard`、`Drag`、`Kinds`、`Activity`） |
 | `octarium-ui-theme` | 主题、token、唯一 NSH 样式适配器 |
 | `octarium-ui-component` | 跨 crate 共享的通用 NSH UI 组件原语（按钮、输入、开关、菜单、徽章、弹窗、表面与行） |
 | `octarium-ui-surface` | 页面注册、Dock、tab 外观/关闭能力、菜单、通知 |

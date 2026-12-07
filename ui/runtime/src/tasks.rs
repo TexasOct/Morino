@@ -2,12 +2,16 @@
 
 use std::{
     future::Future,
+    pin::Pin,
     sync::Arc,
     task::{Wake, Waker},
     time::Duration,
 };
 
+use octarium_ui_plugin::api::runtime::FeatureTasks;
 use tokio::{sync::Notify, task::JoinHandle};
+
+pub use octarium_ui_plugin::api::runtime::TaskKey;
 
 pub async fn sleep(duration: Duration) {
     if !duration.is_zero() {
@@ -39,18 +43,6 @@ impl TaskGroup {
             Self::Prewarm => TaskKey::new("workspace:prewarm", 0),
             Self::Select(request) => TaskKey::new("workspace:select", request),
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TaskKey {
-    pub owner: &'static str,
-    pub id: u64,
-}
-
-impl TaskKey {
-    pub const fn new(owner: &'static str, id: u64) -> Self {
-        Self { owner, id }
     }
 }
 
@@ -137,6 +129,24 @@ impl TaskRunner {
     }
 }
 
+impl FeatureTasks for TaskRunner {
+    fn spawn_boxed(
+        &mut self,
+        key: TaskKey,
+        future: Pin<Box<dyn Future<Output = ()> + Send + 'static>>,
+    ) {
+        self.spawn(key, future);
+    }
+
+    fn cancel_owner(&mut self, owner: &'static str) {
+        self.cancel_owner(owner);
+    }
+
+    fn waker(&self) -> &Waker {
+        self.waker()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -207,21 +217,22 @@ mod tests {
             .unwrap();
         rt.block_on(async {
             let mut runner = TaskRunner::default();
+            let tasks: &mut dyn FeatureTasks = &mut runner;
             let owned_ran = Arc::new(AtomicBool::new(false));
             let other_done = Arc::new(AtomicBool::new(false));
 
             let owned_flag = owned_ran.clone();
-            runner.spawn(TaskKey::new("git:summary", 1), async move {
+            tasks.spawn(TaskKey::new("git:summary", 1), async move {
                 sleep(Duration::from_millis(50)).await;
                 owned_flag.store(true, Ordering::Relaxed);
             });
             let other_flag = other_done.clone();
-            runner.spawn(TaskKey::new("files:tree", 2), async move {
+            tasks.spawn(TaskKey::new("files:tree", 2), async move {
                 sleep(Duration::from_millis(5)).await;
                 other_flag.store(true, Ordering::Relaxed);
             });
 
-            runner.cancel_owner("git:summary");
+            tasks.cancel_owner("git:summary");
             let deadline = Instant::now() + Duration::from_secs(1);
             while !other_done.load(Ordering::Relaxed) {
                 runner.wait_tick(Duration::from_millis(20)).await;

@@ -5612,6 +5612,7 @@ dependencies = [
  "octarium-transport",
  "octarium-ui-component",
  "octarium-ui-ipc",
+ "octarium-ui-plugin",
  "octarium-ui-runtime",
  "octarium-ui-surface",
  "octarium-ui-theme",
@@ -5658,14 +5659,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "octarium-ui-plugin"
+version = "0.1.0"
+dependencies = [
+ "octarium-api",
+ "octarium-domain",
+ "octarium-ui-ipc",
+ "octarium-ui-store",
+ "tokio",
+]
+
+[[package]]
 name = "octarium-ui-runtime"
 version = "0.1.0"
 dependencies = [
  "octarium-api",
  "octarium-domain",
  "octarium-sync",
- "octarium-ui-ipc",
- "octarium-ui-store",
+ "octarium-ui-plugin",
  "serde",
  "tokio",
 ]
@@ -5856,6 +5867,7 @@ dependencies = [
  "octarium-domain",
  "octarium-i18n",
  "octarium-sync",
+ "octarium-ui-plugin",
  "octarium-ui-surface",
  "octarium-ui-theme",
  "serde_json",
@@ -5870,6 +5882,7 @@ dependencies = [
  "octarium-protocol",
  "octarium-sync",
  "octarium-ui-ipc",
+ "octarium-ui-plugin",
  "octarium-ui-runtime",
  "octarium-ui-store",
  "octarium-wire",

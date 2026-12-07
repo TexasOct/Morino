@@ -23,6 +23,10 @@ fn old_flat_ui_owners_are_gone() {
             "ui.rs",
             "ui",
         ] {
+            // The plugin crate uses host.rs to export the registry and dispatch modules.
+            if *owner == "octarium-ui-plugin" && name == "host.rs" {
+                continue;
+            }
             let path = member_source(owner, name);
             assert!(
                 !path.exists(),

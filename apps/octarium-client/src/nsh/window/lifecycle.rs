@@ -7,7 +7,7 @@ mod tests;
 
 pub(crate) fn install_client_features() -> octarium_ui_runtime::feature::FeatureInstaller {
     Box::new(|env, handles, registry| {
-        let (git_handle, git_feature) = octarium_ui_git::runtime::install(env)?;
+        let (git_handle, git_feature) = octarium_ui_git::plugin::install(env)?;
         handles.insert(git_handle);
         registry.register(git_feature);
         let (terminal_handle, terminal_feature) =

@@ -8,10 +8,10 @@ observation retention, and promotion to the foreground. `runtime` provides
 `WorkspaceHandle` / `WorkspaceRuntime` (which also owns and ticks
 `octarium_ui_runtime::feature::FeatureRegistry` on behalf of mounted plugins)
 covering workspace archive, project/workspace rename, workspace creation, host
-settings, local TLS, and draft worktrees. `window` provides
-`WorkspaceWindowMount` / `WorkspaceWindowPlugin` as the window lifecycle mount
-point for feature plugins, while `controller`, `observation`, and `snapshot` own
-workspace ordering, registry projection, and observation state. The app supplies
+settings, local TLS, and draft worktrees. `window` re-exports the workspace
+window lifecycle types from [octarium-ui-plugin](../plugin/README.md).
+`controller`, `observation`, and `snapshot` own workspace ordering, registry
+projection, and observation state. The app supplies
 daemon routing, task scheduling, and narrow host adapters.
 
 `WorkspaceOwner` shares a weak index keyed by the full workspace identity.

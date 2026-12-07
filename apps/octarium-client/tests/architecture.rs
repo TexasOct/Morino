@@ -13,6 +13,7 @@ const UI_CRATES: &[&str] = &[
     "octarium-ui-files",
     "octarium-ui-git",
     "octarium-ui-ipc",
+    "octarium-ui-plugin",
     "octarium-ui-runtime",
     "octarium-ui-store",
     "octarium-ui-window",

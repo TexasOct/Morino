@@ -4,7 +4,7 @@ Business-free window, pane, and close-coordination kernel for the Octarium clien
 
 Provides:
 
-- `feature`: `WindowFeature`, `WindowFeatureHandles`, and `WindowFeatureRegistry` (typed plugin registration and unified navigation-blocking aggregation)
+- `feature`: re-exports `WindowFeature`, `WindowFeatureHandles`, and `WindowFeatureRegistry` from [octarium-ui-plugin](../plugin/README.md)
 - `pane`: `PaneItem`, `PanePayload`, `ResourceKey`, and custom feature pane handles (such as Git tabs)
 - `placement`: `Placements`, `ResourceIdentity`, and resource placement IDs/records
 - `closing`: `CloseOutcome`, `CloseTargetSummary`, `CloseAdmission`, `CloseGuard`, and multi-target close summary helpers
@@ -16,7 +16,8 @@ Provides:
 ## Boundaries
 
 - Depends only on L0/L1 contracts (`octarium-api`, `octarium-domain`),
-  client UI foundation crates (`octarium-ui-surface`, `octarium-ui-theme`),
+  client UI foundation crates (`octarium-ui-plugin`, `octarium-ui-surface`,
+  `octarium-ui-theme`),
   `octarium-i18n`, `serde`, and `nsh-core`.
 - Never imports vertical UI feature crates (`octarium-ui-sessions`,
   `octarium-ui-files`, `octarium-ui-terminal`, `octarium-ui-git`, etc.).

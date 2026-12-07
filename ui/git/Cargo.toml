@@ -12,6 +12,7 @@ octarium-domain.workspace       = true
 octarium-i18n.workspace         = true
 octarium-sync.workspace         = true
 octarium-ui-component.workspace = true
+octarium-ui-plugin.workspace    = true
 octarium-ui-runtime.workspace   = true
 octarium-ui-surface.workspace   = true
 octarium-ui-theme.workspace     = true

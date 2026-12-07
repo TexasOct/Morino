@@ -351,6 +351,7 @@ fn ui_workspace_depends_only_on_workspace_contracts_and_io() {
         "octarium-protocol",
         "octarium-sync",
         "octarium-ui-ipc",
+        "octarium-ui-plugin",
         "octarium-ui-runtime",
         "octarium-ui-store",
         "octarium-wire",
@@ -367,14 +368,31 @@ fn ui_workspace_depends_only_on_workspace_contracts_and_io() {
 }
 
 #[test]
+fn ui_plugin_depends_only_on_foundation_contracts_and_io() {
+    let manifest = workspace_root().join("ui/plugin/Cargo.toml");
+    let allowed = [
+        "octarium-api",
+        "octarium-domain",
+        "octarium-ui-ipc",
+        "octarium-ui-store",
+        "tokio",
+    ];
+    for dependency in production_dependencies(&source(&manifest)) {
+        assert!(
+            allowed.contains(&dependency.as_str()),
+            "UI Plugin must not depend on {dependency}"
+        );
+    }
+}
+
+#[test]
 fn ui_runtime_depends_only_on_foundation_contracts_and_io() {
     let manifest = workspace_root().join("ui/runtime/Cargo.toml");
     let allowed = [
         "octarium-api",
         "octarium-domain",
         "octarium-sync",
-        "octarium-ui-ipc",
-        "octarium-ui-store",
+        "octarium-ui-plugin",
         "serde",
         "tokio",
     ];
@@ -396,6 +414,7 @@ fn ui_window_depends_only_on_foundation_ui_contracts() {
         "octarium-domain",
         "octarium-i18n",
         "octarium-sync",
+        "octarium-ui-plugin",
         "octarium-ui-runtime",
         "octarium-ui-store",
         "octarium-ui-surface",
@@ -774,6 +793,7 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-sync",
                 "octarium-ui-component",
                 "octarium-ui-ipc",
+                "octarium-ui-plugin",
                 "octarium-ui-runtime",
                 "octarium-ui-surface",
                 "octarium-ui-theme",
@@ -823,6 +843,8 @@ fn shared_production_paths_cannot_point_back_to_features() {
                 "octarium-ui-component",
                 "octarium-ui-ipc",
                 "octarium-ui-message",
+                // Workspace window lifecycle contract, shared by feature plugins.
+                "octarium-ui-plugin",
                 "octarium-ui-runtime",
                 "octarium-ui-store",
                 "octarium-ui-subagents",

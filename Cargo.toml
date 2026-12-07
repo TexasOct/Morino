@@ -39,6 +39,7 @@ octarium-ui-files     = { path = "ui/files" }
 octarium-ui-git       = { path = "ui/git" }
 octarium-ui-ipc       = { path = "ui/ipc" }
 octarium-ui-message   = { path = "ui/message" }
+octarium-ui-plugin    = { path = "ui/plugin" }
 octarium-ui-runtime   = { path = "ui/runtime" }
 octarium-ui-sessions  = { path = "ui/sessions" }
 octarium-ui-settings  = { path = "ui/settings" }

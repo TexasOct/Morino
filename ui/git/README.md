@@ -26,8 +26,8 @@ window and branch topology).
 | `graph.rs` / `patch.rs` | lane assignment for the commit graph and unified-patch parsing |
 | `view/` | NSH panes; `view::GitModel` is what they read from the App |
 | `view/git/labels.rs` | branch identity colours and the chips that carry them |
-| `view/git/tab.rs` | `KIND_ID`, `REQUIRES_BACKEND`, `build_tab`, `merge_key`, and `GitTab` dock tab metadata |
-| `view/git/dock.rs` | the `DockPage` (`octarium.git/window`) mounted by the dock card |
+| `view/git/tab.rs` | `KIND_ID`, `REQUIRES_BACKEND`, `build_tab`, `merge_key`, persistence helpers, and `GitTab` dock tab metadata |
+| `view/git/dock.rs` | `GitDockHost`, `tile_opener`, `mount`, and the `DockPage` (`octarium.git/window`) mounted by the dock card |
 
 ## Boundaries
 

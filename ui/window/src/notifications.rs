@@ -120,7 +120,8 @@ impl WindowNotifications {
     }
 
     pub fn bump_revision(self) {
-        self.revision.update(|revision| *revision = revision.wrapping_add(1));
+        self.revision
+            .update(|revision| *revision = revision.wrapping_add(1));
     }
 
     pub fn flush_pending(self) -> bool {

@@ -8,10 +8,7 @@ use octarium_domain::{
 };
 
 use super::*;
-use crate::nsh::ui::shell::sidebar::{
-    binding::Target,
-    summary::Summary,
-};
+use crate::nsh::ui::shell::sidebar::{binding::Target, summary::Summary};
 
 const TITLE: &str = "继续优化包含很长中文和 English words 的工作区标题";
 const BRANCH: &str = "release/2026/very-long-feature-name";

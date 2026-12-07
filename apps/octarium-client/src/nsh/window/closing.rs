@@ -84,7 +84,7 @@ impl ViewState {
             self.poll_close_jobs();
         }
     }
-    
+
     /// Record a user's save/discard/keep-open decision on an awaiting close job.
     pub(crate) fn decide_close(&self, id: u64, decision: CloseDecision) {
         if self.close_jobs.decide(id, decision, |capture, error| {
@@ -97,12 +97,16 @@ impl ViewState {
     }
 
     #[cfg(test)]
-    pub(crate) fn decide_file_close(&self, id: u64, action: octarium_ui_files::editor::EditorAction) {
+    pub(crate) fn decide_file_close(
+        &self,
+        id: u64,
+        action: octarium_ui_files::editor::EditorAction,
+    ) {
         if let Some(decision) = octarium_ui_files::window::editor_close_decision(action) {
             self.decide_close(id, decision);
         }
     }
-    
+
     pub(super) fn poll_close_jobs(&self) {
         if self.connection.is_none() {
             return;

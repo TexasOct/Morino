@@ -154,9 +154,9 @@ impl<C: Clone + PartialEq + 'static> TerminalWindowState<C> {
         terminal: Option<&TerminalHandle<O>>,
         identity: &ResourceIdentity,
     ) -> bool {
-        self.mounts.projections().with_untracked(|projections| {
-            confirms_terminal_close(terminal, projections, identity)
-        })
+        self.mounts
+            .projections()
+            .with_untracked(|projections| confirms_terminal_close(terminal, projections, identity))
     }
 
     pub fn close_requirement<O: BindingOwner>(

@@ -4,7 +4,9 @@ use std::{future::Future, pin::Pin};
 
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey, workspace::BrowserLinksAction};
-use octarium_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink, WorkspacePanelPayload};
+use octarium_domain::workspace::{
+    BrowserTabId, BrowserUrl, SharedBrowserLink, WorkspacePanelPayload,
+};
 use octarium_ui_window::dock::tiling::LeafId;
 use octarium_ui_window::{pane::PaneItem, placement::BrowserUrls};
 

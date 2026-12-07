@@ -9,15 +9,15 @@ Business-free: no vertical feature crate is imported.
 | Module | Owns |
 |---|---|
 | `dock` | Dock tiling, splitters, drag geometry, status marks, and the `RetainedContent` seam |
-| `window` | tab presentation (`Tab`/`TabKind`), close queue/prompt contracts, layout persistence, rename and resize primitives |
+| `window` | tab presentation (`Tab`/`TabKind`), close queue/prompt contracts, generic close confirmation dialog (`close_dialog`), layout persistence, rename and resize primitives |
 | `pane` | `PaneItem`, `PanePayload`, `ResourceKey`, and custom feature pane handles |
 | `placement` | `Placements`, `ResourceIdentity`, the shared presentation rule, and resource placement records |
-| `closing` | window close captures, queue aliases, and close-prompt copy |
+| `closing` | window close captures, queue aliases, and close-prompt copy/dialog exports |
 | `drag` | pane drag capture, activation contracts, and drop previews |
 | `window::kinds` | the window's registered tab kinds, in registration order |
 | `activity` | window foreground and tab activity helpers |
 | `feature` | re-exports the window plugin contract from [octarium-ui-plugin](../plugin/README.md) |
-| `menu`, `drawer`, `dialog`, `notifications`, `naming` | shell chrome and shared presentation widgets |
+| `menu`, `drawer`, `dialog`, `notifications`, `naming` | shell chrome, window toast queue (`WindowNotifications`), and shared presentation widgets |
 | `registry` | in-process page contributions (`Registry`, `Page`, `Surface`, `PageId`) |
 
 ## Boundaries

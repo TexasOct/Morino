@@ -165,8 +165,9 @@ impl FilesWindowState {
                                             || (item.expanded
                                                 && item.children.iter().any(|c| contains(c, key)))
                                     }
-                                    *key == crate::TreeProjectionKey::Node(crate::FilesTreePath::Root)
-                                        || observation.files.scope.as_ref() != Some(scope)
+                                    *key == crate::TreeProjectionKey::Node(
+                                        crate::FilesTreePath::Root,
+                                    ) || observation.files.scope.as_ref() != Some(scope)
                                         || observation.files.tree.as_ref().is_none_or(|root| {
                                             !root.children.iter().any(|item| contains(item, key))
                                         })

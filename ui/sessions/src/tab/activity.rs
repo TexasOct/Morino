@@ -110,10 +110,9 @@ impl SessionActivityTracker {
             self.publications.clear();
             self.scope = Some(current_scope);
         }
-        let (Some(connected), Some(service)) = (connected.then_some(()), service) else {
+        let (true, Some(service)) = (connected, service) else {
             return;
         };
-        let _ = connected;
         // Native rows are published by dirty key: re-observing an
         // unchanged row cannot learn a new fact, while the focused
         // or closed tab still has to clear its read receipt.
@@ -125,8 +124,8 @@ impl SessionActivityTracker {
                 row.key.workspace.clone(),
                 PaneItem::session(row.key.clone()).resource_key(),
             );
-            let publication_changed =
-                self.publications.insert(row.key.clone(), row.publication()) != Some(row.publication());
+            let publication_changed = self.publications.insert(row.key.clone(), row.publication())
+                != Some(row.publication());
             if !(reset || dirty.contains(&row.key) || is_reading(&key) || publication_changed) {
                 continue;
             }

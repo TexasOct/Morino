@@ -192,6 +192,7 @@ impl Pane {
     pub(crate) fn open_terminal_binding(&self, request: u64) {
         self.open(PaneItem::terminal(request));
     }
+
     pub(crate) fn open_browser(&self) {
         self.open_browser_at(None);
     }
@@ -221,6 +222,7 @@ impl Pane {
     pub(crate) fn open_terminal(&self) {
         self.open_terminal_kind(None);
     }
+
     pub(crate) fn open_agent(&self, kind: octarium_api::terminal_agents::TerminalAgentKind) {
         self.open_terminal_kind(Some(kind));
     }
@@ -259,6 +261,7 @@ impl Pane {
             self.state.model.update(|m| m.error = Some(error));
         }
     }
+
     pub(in crate::nsh::window) fn launch_idle_terminal(&self, request: u64) {
         use octarium_ui_terminal::view::TerminalTabState;
         if let Some(binding) = self
@@ -283,10 +286,12 @@ impl Pane {
             (projection.actions.launch)();
         }
     }
+
     #[cfg(test)]
     pub(crate) fn open(&self, item: PaneItem) {
         self.state.restore_pane_item(item);
     }
+
     pub(crate) fn publish_navigation(&self, next: Placements) {
         self.state.publish_pane_navigation(next);
     }

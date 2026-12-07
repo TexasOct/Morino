@@ -142,11 +142,7 @@ pub(super) const TERMINAL: Codec = Codec {
                 .filter(|(_, selected, _)| *selected == workspace)
                 .ok_or("Terminal workspace observation unavailable")?;
             octarium_ui_terminal::window::restore_terminal_tab(
-                terminal,
-                request,
-                workspace,
-                service,
-                payload,
+                terminal, request, workspace, service, payload,
             )?
             .ok_or_else(unsupported)
         })
@@ -160,7 +156,9 @@ pub(crate) fn remember_labels(
     workspace: &WorkspaceKey,
     labels: &SessionTabLabels,
 ) {
-    state.sessions_window().remember_tab_labels(workspace, labels);
+    state
+        .sessions_window()
+        .remember_tab_labels(workspace, labels);
 }
 
 /// The saved labels for `workspace`, when the window still holds them.
@@ -176,9 +174,9 @@ pub(crate) fn closed_session_tab_ids(
     state: &ViewState,
     workspace: &WorkspaceKey,
 ) -> Vec<SessionId> {
-    state
-        .closed_tabs
-        .with_untracked(|closed| octarium_ui_sessions::tab::saved::closed_session_tab_ids(closed, workspace))
+    state.closed_tabs.with_untracked(|closed| {
+        octarium_ui_sessions::tab::saved::closed_session_tab_ids(closed, workspace)
+    })
 }
 
 /// Restore the explicit-close memory of a saved layout.

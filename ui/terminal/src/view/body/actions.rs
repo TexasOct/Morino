@@ -22,7 +22,9 @@ impl TerminalClosePhase {
         match self {
             Self::Confirming => octarium_ui_window::closing::ClosePhase::Confirming,
             Self::Pending => octarium_ui_window::closing::ClosePhase::Pending,
-            Self::Unknown(reason) => octarium_ui_window::closing::ClosePhase::Unknown(reason.clone()),
+            Self::Unknown(reason) => {
+                octarium_ui_window::closing::ClosePhase::Unknown(reason.clone())
+            }
             Self::Failed(reason) => octarium_ui_window::closing::ClosePhase::Failed(reason.clone()),
         }
     }

@@ -140,7 +140,9 @@ impl Binding {
             self.git.insert(key.clone(), git);
         }
         for (key, summary) in &model.workspace_git {
-            self.git.entry(key.clone()).or_insert_with(|| summary.clone());
+            self.git
+                .entry(key.clone())
+                .or_insert_with(|| summary.clone());
         }
         let has_workspace = |key: &WorkspaceKey| {
             model.workspaces.iter().any(|row| &row.key == key)

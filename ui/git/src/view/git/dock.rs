@@ -65,7 +65,7 @@ pub fn mount<H: GitDockHost>(
     // without rebuilding this body: the window identity must stay reactive.
     let selected = host.git_selected_tab();
     let model = host.git_model();
-    let scope_model = model.clone();
+    let scope_model = model;
     let tile = tab::register_tile_projection(
         move || selected.get()?.as_git().cloned(),
         move || scope_model.with(|view| view.scope.clone()),

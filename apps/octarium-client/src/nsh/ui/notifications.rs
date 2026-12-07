@@ -25,9 +25,11 @@ impl Deref for Notifications {
 
 impl Notifications {
     pub(crate) fn new() -> Self {
-        Self(WindowNotifications::with_observer(Rc::new(|level, queued| {
-            crate::logging::ui_feedback(level, queued);
-        })))
+        Self(WindowNotifications::with_observer(Rc::new(
+            |level, queued| {
+                crate::logging::ui_feedback(level, queued);
+            },
+        )))
     }
 
     pub(crate) fn observe_error(self, error: impl Fn() -> Option<String> + 'static) {

@@ -139,9 +139,7 @@ pub fn close_dialog<K: Copy + Eq + Hash + 'static>(
                     }
                     match phase.get() {
                         Some(ClosePhase::Confirming) => prompt.with(|p| i18n.render(&p.detail)),
-                        Some(ClosePhase::Pending) => {
-                            i18n.tr(MessageId::WorkspaceClosePending, &[])
-                        }
+                        Some(ClosePhase::Pending) => i18n.tr(MessageId::WorkspaceClosePending, &[]),
                         Some(ClosePhase::Unknown(reason)) => i18n.tr(
                             MessageId::WorkspaceCloseUnknown,
                             &[("reason", UiValue::Text(reason))],
@@ -268,10 +266,9 @@ pub fn close_dialog<K: Copy + Eq + Hash + 'static>(
                                                 .w(px(17.0))
                                                 .h(px(17.0))
                                                 .text_color(style::color(ColorRole::Accent))
-                                                .style_when(
-                                                    style::animations_active,
-                                                    |s| s.animate_spin(),
-                                                )
+                                                .style_when(style::animations_active, |s| {
+                                                    s.animate_spin()
+                                                })
                                                 .into_element(),
                                             DialogTone::Error => style::icon("triangle-alert")
                                                 .w(px(17.0))
@@ -308,9 +305,7 @@ pub fn close_dialog<K: Copy + Eq + Hash + 'static>(
                                 )
                                 .child(
                                     dialog::close_button()
-                                        .accessibility_label(move || {
-                                            Some(cancel_label().into())
-                                        })
+                                        .accessibility_label(move || Some(cancel_label().into()))
                                         .style_when(move || !can_cancel.get(), |s| s.hidden())
                                         .disabled(move || !can_cancel.get())
                                         .on_press(move || header_cancel()),
@@ -358,9 +353,8 @@ pub fn close_dialog<K: Copy + Eq + Hash + 'static>(
                                             },
                                         )
                                         .child(
-                                            text(detail)
-                                                .modern_type(typography::UI)
-                                                .text_color(move || match tone.get() {
+                                            text(detail).modern_type(typography::UI).text_color(
+                                                move || match tone.get() {
                                                     DialogTone::Error => {
                                                         style::color(ColorRole::Danger)
                                                     }
@@ -368,7 +362,8 @@ pub fn close_dialog<K: Copy + Eq + Hash + 'static>(
                                                         style::color(ColorRole::Body)
                                                     }
                                                     _ => style::color(ColorRole::Muted),
-                                                }),
+                                                },
+                                            ),
                                         ),
                                 )
                                 .child(when(
@@ -501,10 +496,7 @@ pub fn close_dialog<K: Copy + Eq + Hash + 'static>(
                                                 primary_button(is_danger, move || {
                                                     !can_confirm.get()
                                                 })
-                                                .style_when(
-                                                    move || unavailable,
-                                                    |s| s.hidden(),
-                                                )
+                                                .style_when(move || unavailable, |s| s.hidden())
                                                 .on_press(confirm)
                                                 .child(text(confirm_label)),
                                             )

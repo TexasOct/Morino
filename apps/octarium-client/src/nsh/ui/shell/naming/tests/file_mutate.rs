@@ -90,7 +90,11 @@ fn MutateFixture() -> impl IntoElement {
             computed(|| true),
             copy.read_only(),
         ))
-        .child(state.files_window().mutation_dialogs(&state, copy.read_only()))
+        .child(
+            state
+                .files_window()
+                .mutation_dialogs(&state, copy.read_only()),
+        )
 }
 
 fn mutate_ui(mut h: FilesHarness) -> (MenuHarness, MountedHarness) {
@@ -383,7 +387,9 @@ fn tab_rename_dialog_rejects_stale_callbacks_and_submits_once() {
     });
     open(&mut ui, Rc::new(Cell::new(true)));
     let token = prior.borrow_mut().take().unwrap();
-    run(&mut ui, move |state| state.files_window().confirm_rename(&state, &token));
+    run(&mut ui, move |state| {
+        state.files_window().confirm_rename(&state, &token)
+    });
     assert!(ui.has_test_id("shared-naming-dialog"));
     assert_eq!(renames.load(Ordering::SeqCst), 0);
     run(&mut ui, |state| {

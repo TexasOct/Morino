@@ -103,5 +103,10 @@ pub(super) fn file_identity(
     item: &PaneItem,
     workspace: &WorkspaceKey,
 ) -> Option<ResourceIdentity> {
-    octarium_ui_files::window::file_drag_identity(state, item, workspace, model.files.scope.as_ref())
+    octarium_ui_files::window::file_drag_identity(
+        state,
+        item,
+        workspace,
+        model.files.scope.as_ref(),
+    )
 }

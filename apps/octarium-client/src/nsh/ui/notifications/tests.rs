@@ -167,10 +167,7 @@ fn terminal_recovery_is_keyed_persistent_actionable_and_withdrawn_on_settlement(
     let runtime = Runtime::default();
     let _entered = runtime.enter();
     let (owner, (notifications, failure, enabled)) = create_root(input_recovery_fixture);
-    let first_id = ToastId::Persistent {
-        group: 7,
-        item: 41,
-    };
+    let first_id = ToastId::Persistent { group: 7, item: 41 };
     let action = notifications.manager.with(|m| {
         assert_eq!(
             m.len(),
@@ -221,10 +218,7 @@ fn terminal_recovery_is_keyed_persistent_actionable_and_withdrawn_on_settlement(
         id: 42,
         message: "PTY write failed".into(),
     }));
-    let second_id = ToastId::Persistent {
-        group: 7,
-        item: 42,
-    };
+    let second_id = ToastId::Persistent { group: 7, item: 42 };
     notifications.manager.with(|m| {
         assert!(
             m.iter()

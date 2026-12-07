@@ -69,8 +69,7 @@ pub fn restore_file_host<H: FilesWindowHost>(
             _ => None,
         }
     });
-    if let Some(navigation) =
-        restore::selected_navigation(editor, file, placed, navigation_pending)
+    if let Some(navigation) = restore::selected_navigation(editor, file, placed, navigation_pending)
     {
         window.restore_selected_file(host, navigation, file.clone());
     }

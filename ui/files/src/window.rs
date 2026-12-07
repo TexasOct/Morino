@@ -27,7 +27,8 @@ pub use self::drag::{
 pub use self::navigation::{image_source_host, image_source_host_dynamic};
 pub use self::tab::{
     close_unopened_file, confirms_workspace_file_close, editor_close_decision, restore_file_host,
-    restore_file_tab, save_file_tab, workspace_file_close_requirement, workspace_file_close_summary,
+    restore_file_tab, save_file_tab, workspace_file_close_requirement,
+    workspace_file_close_summary,
 };
 use crate::{
     browser::{FilesIntent, FilesScope},

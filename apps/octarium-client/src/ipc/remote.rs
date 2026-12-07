@@ -175,7 +175,7 @@ impl RemoteClient {
         Self::connect_with_output(transport, hello, None)
     }
 
-    pub(super) fn connect_with_output(
+    pub(crate) fn connect_with_output(
         transport: impl DuplexTransport,
         hello: &Hello,
         output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,

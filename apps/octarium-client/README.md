@@ -17,7 +17,7 @@ crate; its graph excludes the backend execution crates.
 | `ios/` | the iOS executable (`nsh-app-octarium-client-rust-ios`): NSH's release runner around the app's `App` root |
 | `management.rs` | the one seam onto local daemon management: `octarium-daemon-manager` on desktop, attach-only value types on mobile |
 | `ipc/` | daemon connection policy, endpoint dialing, and adapters that bind captured lanes to feature operations. Git exchanges live in [Git](../../ui/git/README.md), PTY custody in [Terminal](../../ui/terminal/README.md), and framing and inbound dispatch in [Client IPC](../../ui/ipc/README.md) |
-| `daemon/` | offline daemon registrations; worker-only connect flow |
+| `daemon/` | connection targets, desktop-managed / attach-only dial policy (`target.rs`, `dial.rs`), link state & dead-link policy (`link.rs`), and offline daemon registrations (`daemon.rs`, `storage.rs`) |
 | `runtime/` | daemon pool/connection management, `WorkspaceRuntimeHost` implementation, and worker framing over [`octarium-ui-runtime`](../../ui/runtime/README.md) and [`octarium-ui-workspace`](../../ui/workspace/README.md); feature runtimes live in `ui/{git,terminal,files,sessions}/src/runtime.rs` and mount into `WorkspaceRuntime` |
 | `preferences.rs` | client-owned preference bootstrap and document decoding |
 | `updates/` | signed application release checks, verified download, and macOS client-only update coordination; does not own daemon lifecycle |

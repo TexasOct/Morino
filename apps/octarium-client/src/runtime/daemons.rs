@@ -167,9 +167,9 @@ use crate::{
     runtime::{snapshot::MemberFeedState, workspace::backend::MemberUpdate, *},
 };
 
-/// Three consecutive unanswered `Ping` probes with zero inbound frames and no
-/// writer congestion means the physical link is dead and must be recovered.
-pub(super) const DEAD_LINK_MISSES: u32 = 3;
+#[cfg(test)]
+pub(super) use crate::daemon::DEAD_LINK_MISSES;
+pub(super) use crate::daemon::is_dead_link;
 const MAX_OPEN_DAEMONS: usize = 8;
 
 #[allow(dead_code)]
@@ -297,29 +297,9 @@ pub(super) struct SecondaryDaemon {
 
 impl SecondaryDaemon {
     fn from_record(record: ProfileRecord, client_directory: &std::path::Path) -> Self {
-        let expected = record
-            .expected_backend
-            .as_ref()
-            .map(|backend| backend.as_str().to_owned());
-        let owner = match &record.configuration.endpoint {
-            ProfileEndpoint::Unix { socket } => {
-                let mut profile = crate::management::LocalProfile::attach(socket);
-                if let Some(backend) = &expected {
-                    profile = profile.with_expected_backend(backend.as_str());
-                }
-                Some(BackendOwner::new(profile, client_directory.to_path_buf()))
-            }
-            endpoint if endpoint.remote_tcp().is_some() => {
-                let (_, host, port) = endpoint.remote_tcp().expect("checked above");
-                Some(BackendOwner::new_remote(
-                    host,
-                    port,
-                    expected,
-                    client_directory.to_path_buf(),
-                ))
-            }
-            _ => None,
-        };
+        let owner = crate::daemon::DaemonTarget::from_profile_record(&record)
+            .ok()
+            .map(|target| BackendOwner::new_target(target, client_directory.to_path_buf()));
         let error = if record.configuration.endpoint.is_unsupported() {
             Some(ProfileError::Unsupported.to_string())
         } else if record.expected_backend.is_none() {
@@ -946,44 +926,24 @@ impl DaemonPool {
                     .into(),
             );
         }
-        let endpoint = &attempted.configuration.endpoint;
-        let expected_backend = attempted
-            .expected_backend
-            .as_ref()
-            .map(|b| b.as_str().to_owned());
-        let mut owner = match endpoint {
-            ProfileEndpoint::Unix { socket } => {
-                if primary
-                    .local_socket()
-                    .is_some_and(|p| p == socket.as_path())
-                {
-                    let message = ProfileError::DuplicateBackend.to_string();
-                    self.secondary[index].error = Some(message.clone());
-                    self.dirty = true;
-                    return Err(message);
-                }
-                let mut profile = crate::management::LocalProfile::attach(socket);
-                if let Some(backend) = &expected_backend {
-                    profile = profile.with_expected_backend(backend.as_str());
-                }
-                BackendOwner::new(profile, primary.client_directory().to_path_buf())
-            }
-            _ if endpoint.remote_tcp().is_some() => {
-                let (_, host, port) = endpoint.remote_tcp().expect("checked above");
-                BackendOwner::new_remote(
-                    host,
-                    port,
-                    expected_backend,
-                    primary.client_directory().to_path_buf(),
-                )
-            }
-            _ => {
-                let message = ProfileError::Unsupported.to_string();
+        let target = match crate::daemon::DaemonTarget::from_profile_record(&attempted) {
+            Ok(target) => target,
+            Err(error) => {
+                let message = error.to_string();
                 self.secondary[index].error = Some(message.clone());
                 self.dirty = true;
                 return Err(message);
             }
         };
+        if let Some(socket) = target.local_socket()
+            && primary.local_socket().is_some_and(|p| p == socket)
+        {
+            let message = ProfileError::DuplicateBackend.to_string();
+            self.secondary[index].error = Some(message.clone());
+            self.dirty = true;
+            return Err(message);
+        }
+        let mut owner = BackendOwner::new_target(target, primary.client_directory().to_path_buf());
         let sec = &mut self.secondary[index];
         let reconnect = reconnect || sec.reconnect.next_at.take().is_some();
         sec.explicitly_disconnected = false;
@@ -995,7 +955,14 @@ impl DaemonPool {
                 replies: reply.cloned().into_iter().collect(),
             }),
             task: crate::async_runtime::spawn_blocking(move || {
-                let (registry, service) = owner.connect().map_err(|error| error.detail)?;
+                let service = owner.connect_link().map_err(|error| error.detail)?;
+                let registry = match owner.read_initial_registry(&service) {
+                    Ok(registry) => registry,
+                    Err(error) => {
+                        owner.disconnect();
+                        return Err(error.detail);
+                    }
+                };
                 Ok((owner, registry, service))
             }),
         });
@@ -1253,7 +1220,7 @@ impl DaemonPool {
     }
 
     fn primary_is_local(&self, primary: &BackendOwner) -> bool {
-        primary.local_socket() == Some(crate::default_socket_path().as_path())
+        primary.is_default_local_socket()
     }
 
     fn build_rows(
@@ -1496,12 +1463,6 @@ impl DaemonPool {
             sec.disconnect(true);
         }
     }
-}
-
-pub(super) fn is_dead_link(health: Option<LinkHealthSnapshot>) -> bool {
-    health.is_some_and(|snapshot| {
-        snapshot.health == LinkHealth::Suspect && snapshot.consecutive_misses >= DEAD_LINK_MISSES
-    })
 }
 
 #[cfg(test)]

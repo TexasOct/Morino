@@ -1135,6 +1135,34 @@ fn workspace_mounts_runtime_feature_registry() {
         "apps/octarium-client/src/runtime.rs must mount FeatureRegistry inside WorkspaceRuntime rather than owning it directly"
     );
 
+    let daemon_dir = root.join("apps/octarium-client/src/daemon");
+    let mut daemon_files = rust_files(&daemon_dir);
+    daemon_files.push(root.join("apps/octarium-client/src/daemon.rs"));
+    for path in daemon_files
+        .into_iter()
+        .filter(|path| !is_test_module_file(path))
+    {
+        let words = tokens(&source(&path));
+        for forbidden in [
+            "nsh",
+            "nsh_core",
+            "runtime",
+            "ClientPreferenceStore",
+            "octarium_ui_files",
+            "octarium_ui_git",
+            "octarium_ui_sessions",
+            "octarium_ui_terminal",
+            "octarium_ui_settings",
+            "octarium_ui_subagents",
+        ] {
+            assert!(
+                !words.iter().any(|word| word == forbidden),
+                "{} must keep host, runtime, and feature plugins out of daemon access ({forbidden})",
+                path.display()
+            );
+        }
+    }
+
     let ws_runtime = source(&root.join("ui/workspace/src/runtime.rs"));
     let ws_prod = ws_runtime.split("#[cfg(test)]").next().unwrap_or_default();
     assert!(

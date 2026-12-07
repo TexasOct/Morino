@@ -88,3 +88,40 @@ fn backend_owner_replacement_and_failure_leave_another_backend_usable() {
     b.control().unwrap().registry_snapshot().unwrap();
     assert_eq!(b.control().unwrap().daemon_service_id().unwrap(), service_b);
 }
+
+#[test]
+fn connect_link_validates_bootstrap_without_reading_workspace_registry() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let registry_calls = Arc::new(AtomicUsize::new(0));
+    let seen_calls = registry_calls.clone();
+    let expected_service = octarium_wire::ids::WireServiceId {
+        backend: octarium_wire::ids::WireBackendId {
+            value: "split-connect".into(),
+        },
+        epoch: 9,
+    };
+    let (socket_dir, socket, server) =
+        crate::ipc::fixtures::scripted_registry_daemon(expected_service.clone(), move || {
+            seen_calls.fetch_add(1, Ordering::SeqCst);
+        });
+    let mut owner = BackendOwner::new(
+        crate::management::LocalProfile::attach(socket),
+        socket_dir.path().join("client"),
+    );
+    let service = owner
+        .connect_link()
+        .unwrap_or_else(|error| panic!("{}", error.detail));
+    assert_eq!(service, expected_service.to_api().unwrap());
+    assert_eq!(
+        registry_calls.load(Ordering::SeqCst),
+        0,
+        "connect_link validates handshake and bootstrap without reading workspace registry"
+    );
+    owner
+        .read_initial_registry(&service)
+        .unwrap_or_else(|error| panic!("{}", error.detail));
+    assert_eq!(registry_calls.load(Ordering::SeqCst), 1);
+    owner.disconnect();
+    server.join().unwrap();
+}

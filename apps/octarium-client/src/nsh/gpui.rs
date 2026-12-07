@@ -121,7 +121,7 @@ pub(super) fn run() -> ExitCode {
     );
     let profile = registered.unwrap_or_else(|| match socket {
         Some(path) => crate::management::LocalProfile::attach(path),
-        None => crate::managed_profile_from_environment(),
+        None => crate::daemon::managed_profile_from_environment(),
     });
     assert!(
         super::PROFILE.set(profile).is_ok(),

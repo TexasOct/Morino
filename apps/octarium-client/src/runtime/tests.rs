@@ -435,6 +435,78 @@ fn link_loss_reconnects_and_reacquires_the_same_workspace() {
 }
 
 #[test]
+fn switching_workspace_during_link_recovery_acquires_latest_selection() {
+    let (connection, mut daemon, key_a, directory) = observed_workspace_fixture();
+    let root = directory.path().join("project").canonicalize().unwrap();
+    let key_b = daemon
+        .0
+        .as_ref()
+        .unwrap()
+        .control()
+        .register_workspace(WireWorkspaceDefinition {
+            id: "worker-switch-target".into(),
+            project: WirePath::from_path(&root).unwrap(),
+            checkout: None,
+            name: "Switch Target".into(),
+            sessions: vec![],
+        })
+        .unwrap()
+        .workspace
+        .to_api()
+        .unwrap();
+    wait_model(&connection, |model| {
+        model.service.is_some() && model.selected.as_ref() == Some(&key_a)
+    });
+    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+        .expect("run through scripts/test_client_daemon.py -- <test command>");
+    let socket = directory.path().join("d.sock");
+    let data = directory.path().join("data");
+    daemon.0.take().unwrap().shutdown();
+    let failed = wait_model(&connection, |model| {
+        model.status == Status::ObservationUnavailable && model.reconnect.active
+    });
+    assert_eq!(failed.selected.as_ref(), Some(&key_a));
+
+    // Switch target while recovery is active and the link is still down.
+    let switched_request = connection.select(key_b.clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let switched_pending = loop {
+        if let Some(model) = connection.take()
+            && model.request == switched_request
+            && model.selected.as_ref() == Some(&key_b)
+            && model.status == Status::ObservationUnavailable
+        {
+            break model;
+        }
+        assert!(Instant::now() < deadline, "switched pending deadline");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(switched_pending.selected.as_ref(), Some(&key_b));
+    assert!(switched_pending.reconnect.active);
+
+    let _restarted = DaemonGuard(Some(
+        LocalDaemon::start(program, &socket, &data, None, "worker-test", "test").unwrap(),
+    ));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let recovered = loop {
+        if let Some(model) = connection.take()
+            && model.connected
+            && model.service.is_some()
+            && model.status == Status::Observing
+        {
+            break model;
+        }
+        assert!(Instant::now() < deadline, "recovery deadline");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(recovered.request, switched_request);
+    assert_eq!(recovered.selected.as_ref(), Some(&key_b));
+    assert!(recovered.error.is_none());
+    assert!(!recovered.reconnect.active);
+    connection.stop();
+}
+
+#[test]
 fn link_loss_keeps_open_session_messages_until_recovery_begins() {
     use octarium_api::commands::SessionOpenSource;
 

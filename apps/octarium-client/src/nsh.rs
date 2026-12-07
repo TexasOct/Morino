@@ -42,14 +42,16 @@ static STARTUP_PROFILE: std::sync::OnceLock<crate::daemon::ProfileId> = std::syn
 #[cfg(target_os = "macos")]
 pub(crate) fn profile() -> crate::management::LocalProfile {
     PROFILE
-        .get_or_init(crate::managed_profile_from_environment)
+        .get_or_init(crate::daemon::managed_profile_from_environment)
         .clone()
 }
 
 #[cfg(target_os = "ios")]
 pub(crate) fn profile() -> crate::management::LocalProfile {
     PROFILE
-        .get_or_init(|| crate::management::LocalProfile::attach(crate::default_socket_path()))
+        .get_or_init(|| {
+            crate::management::LocalProfile::attach(crate::daemon::default_socket_path())
+        })
         .clone()
 }
 
@@ -58,7 +60,7 @@ pub(crate) fn profile() -> crate::management::LocalProfile {
 /// `OCTARIUM_IOS_OFFLINE_PREVIEW=0` dials the attach-only profile instead.
 #[cfg(target_os = "ios")]
 pub(crate) fn offline_preview() -> bool {
-    std::env::var_os("OCTARIUM_IOS_OFFLINE_PREVIEW").is_none_or(|value| value != "0")
+    crate::daemon::ios_offline_preview()
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -208,7 +210,7 @@ pub fn run() -> std::process::ExitCode {
     );
     let profile = registered.unwrap_or_else(|| match socket {
         Some(path) => crate::management::LocalProfile::attach(path),
-        None => crate::managed_profile_from_environment(),
+        None => crate::daemon::managed_profile_from_environment(),
     });
     assert!(
         PROFILE.set(profile).is_ok(),

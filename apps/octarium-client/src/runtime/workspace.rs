@@ -254,7 +254,9 @@ impl Worker {
                 && self.model.status == Status::ObservationUnavailable
             {
                 let request = self.model.request;
-                if let Err(error) = self.begin_select(request, key, None, Vec::new()) {
+                if self.request.load(Ordering::Acquire) == request
+                    && let Err(error) = self.begin_select(request, key, None, Vec::new())
+                {
                     self.report_failure("reconnect", error, Duration::ZERO);
                 }
                 changed = true;
@@ -330,15 +332,27 @@ impl Worker {
                 self.publish();
             }
         }
-        let (registry, registry_service) = self.backend.connect()?;
+        let registry_service = self.backend.connect_link()?;
         if previous_backend
             .as_ref()
             .is_some_and(|backend| backend != &registry_service.backend)
         {
+            self.backend.disconnect();
             return Err(Failure::new(
                 crate::logging::FailureCause::Api(octarium_api::ErrorCode::WrongBackend),
                 "The daemon endpoint now belongs to a different backend.",
             ));
+        }
+        let registry = match self.backend.read_initial_registry(&registry_service) {
+            Ok(registry) => registry,
+            Err(error) => {
+                self.backend.disconnect();
+                return Err(error);
+            }
+        };
+        if self.stop.load(Ordering::Acquire) {
+            self.backend.disconnect();
+            return Ok(());
         }
         let primary_hostname = self.backend.server_hostname().flatten();
         self.daemons
@@ -352,10 +366,16 @@ impl Worker {
         self.refresh_server_hostname();
         self.model.registry(&registry_service.backend, &registry);
         self.model.registry_service = Some(registry_service);
-        self.model.registry_request = Some(request);
         self.model.connected = true;
         self.model.link_health = self.backend.link_health();
         self.model.reconnect = self.reconnect.snapshot();
+        if self.request.load(Ordering::Acquire) != request {
+            // A newer selection or connect request superseded this attempt while
+            // dialing or reading the registry. Keep the validated link/catalog
+            // ready for the queued action without advancing stale state.
+            return Ok(());
+        }
+        self.model.registry_request = Some(request);
         if reconnecting {
             if let Some(key) = self
                 .model
@@ -373,6 +393,8 @@ impl Worker {
                 } else {
                     Status::SelectWorkspace
                 };
+                self.reconnect.clear();
+                self.model.reconnect = self.reconnect.snapshot();
             }
         } else {
             self.model.status = if self.model.workspaces.is_empty() {
@@ -451,7 +473,26 @@ impl Worker {
         }
         let control = self
             .daemons
-            .control_for_backend(&self.backend, &key.backend)?
+            .control_for_backend(&self.backend, &key.backend)
+            .map_err(|detail| {
+                if self.daemons.owns_backend(&key.backend)
+                    || self.model.registry_service.is_some()
+                    || self.retained_service.is_some()
+                    || self.reconnect.next_at.is_some()
+                    || self.reconnect.attempts > 0
+                    || self.daemons.primary_backend().is_some()
+                {
+                    Failure::new(
+                        crate::logging::FailureCause::Link(
+                            crate::InvalidationReason::EndOfStream,
+                            None,
+                        ),
+                        detail,
+                    )
+                } else {
+                    Failure::from(detail)
+                }
+            })?
             .clone();
         let expected_daemon = control.daemon_service_id()?;
         if expected

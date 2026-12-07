@@ -7,9 +7,7 @@ use std::{
 use crate::management::LocalProfile;
 use octarium_protocol::ClientIdentity;
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-use super::connector::LocalConnectionFactory;
-use super::connector::{LocalSocketConnector, RemoteSocketConnector};
+use super::connector::LocalSocketConnector;
 use crate::ipc::{ClientControl, RemoteError, RemoteWorkspace};
 
 impl ClientControl {
@@ -35,18 +33,7 @@ impl ClientControl {
         client_name: impl Into<String>,
         client_version: impl Into<String>,
     ) -> Result<Self, RemoteError> {
-        let identity = ClientIdentity {
-            name: client_name.into(),
-            version: client_version.into(),
-        };
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
-        let connector = Arc::new(LocalConnectionFactory::new(profile, identity));
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        let connector = Arc::new(LocalSocketConnector {
-            socket: profile.socket().to_path_buf(),
-            identity,
-        });
-        Self::connect_with_connector(connector)
+        crate::daemon::dial::connect_profile(profile, client_name, client_version)
     }
 
     /// Connect to a remote daemon endpoint (`tcp://` / `octarium://`) with an
@@ -58,15 +45,13 @@ impl ClientControl {
         client_name: impl Into<String>,
         client_version: impl Into<String>,
     ) -> Result<Self, RemoteError> {
-        Self::connect_with_connector(Arc::new(RemoteSocketConnector {
-            host: host.into(),
+        crate::daemon::dial::connect_remote_endpoint(
+            host,
             port,
             expected_backend,
-            identity: ClientIdentity {
-                name: client_name.into(),
-                version: client_version.into(),
-            },
-        }))
+            client_name,
+            client_version,
+        )
     }
 }
 

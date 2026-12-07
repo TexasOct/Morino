@@ -46,6 +46,15 @@ impl Transport for NativeHandle {
     }
 }
 
+type RegistryGate = Arc<
+    Mutex<
+        Option<(
+            std::sync::mpsc::SyncSender<()>,
+            std::sync::mpsc::Receiver<()>,
+        )>,
+    >,
+>;
+
 struct MemoryConnector {
     registry: WireRegistrySnapshot,
     shared_observation: bool,
@@ -54,6 +63,7 @@ struct MemoryConnector {
     bootstraps: Arc<AtomicUsize>,
     releases: Arc<AtomicUsize>,
     registry_busy: Arc<AtomicUsize>,
+    registry_gate: RegistryGate,
     acquisitions: Arc<AtomicUsize>,
     acquire_gate: Arc<Mutex<Option<std::sync::mpsc::Receiver<()>>>>,
     clients: Mutex<Vec<Weak<RemoteClient>>>,
@@ -89,6 +99,7 @@ impl BusinessConnector for MemoryConnector {
         let bootstraps = self.bootstraps.clone();
         let releases = self.releases.clone();
         let registry_busy = self.registry_busy.clone();
+        let registry_gate = self.registry_gate.clone();
         let acquisitions = self.acquisitions.clone();
         let acquire_gate = self.acquire_gate.clone();
         let server = thread::spawn(move || {
@@ -134,7 +145,13 @@ impl BusinessConnector for MemoryConnector {
                         })
                         .unwrap()
                     }
-                    "registry.snapshot" => serde_json::to_value(&registry).unwrap(),
+                    "registry.snapshot" => {
+                        if let Some((entered, wait)) = registry_gate.lock().unwrap().take() {
+                            let _ = entered.send(());
+                            let _ = wait.recv_timeout(Duration::from_secs(5));
+                        }
+                        serde_json::to_value(&registry).unwrap()
+                    }
                     "client.import" if shared_observation => {
                         use octarium_wire::registry::{CLIENT_IMPORT_FORMAT, WireClientImport};
                         serde_json::to_value(WireClientImport {
@@ -303,6 +320,7 @@ fn fixture_connector(root: &std::path::Path, shared_observation: bool) -> Memory
         bootstraps: Arc::default(),
         releases: Arc::default(),
         registry_busy: Arc::default(),
+        registry_gate: Arc::default(),
         acquisitions: Arc::default(),
         acquire_gate: Arc::default(),
         clients: Mutex::default(),
@@ -538,4 +556,51 @@ fn cancelled_selection_settles_an_acquire_before_reopening_the_same_key() {
         assert_eq!(connector.acquisitions.load(Ordering::SeqCst), 2);
         assert_eq!(connector.connections.load(Ordering::SeqCst), 1);
     });
+}
+
+#[test]
+fn bootstrap_succeeds_before_initial_registry_is_accepted() {
+    use crate::runtime::{Connection, snapshot::Status};
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let connector = Arc::new(fixture_connector(&root, true));
+    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
+    *connector.registry_gate.lock().unwrap() = Some((entered_tx, release_rx));
+    let connection =
+        Connection::start_with_connector(connector.clone(), root.join("client")).unwrap();
+    entered_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("registry read starts after handshake and bootstrap");
+    assert_eq!(connector.bootstraps.load(Ordering::SeqCst), 1);
+    // Allow a brief worker poll before asserting nothing about the directory is published yet.
+    thread::sleep(Duration::from_millis(25));
+    if let Some(model) = connection.take() {
+        assert!(!model.connected);
+        assert_eq!(model.status, Status::Connecting);
+        assert!(model.registry_service.is_none());
+        assert!(model.registry_request.is_none());
+        assert!(model.workspaces.is_empty());
+        assert!(model.error.is_none());
+    }
+    release_tx.send(()).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    loop {
+        if let Some(model) = connection.take()
+            && model.connected
+        {
+            assert_eq!(model.registry_request, Some(1));
+            assert!(model.registry_service.is_some());
+            assert_eq!(model.status, Status::SelectWorkspace);
+            assert_eq!(model.workspaces.len(), 1);
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "worker did not accept initial registry after release"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    connection.stop();
 }

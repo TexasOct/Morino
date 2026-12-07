@@ -1,8 +1,9 @@
-//! Captured connection policy and control authority for exactly one backend.
+//! Workspace-facing owner around one daemon link and its member-activity stream.
 //!
-//! This owner never stores workspace leases, request receipts, drafts or PTY
-//! observers. Withdrawing/replacing its control cannot migrate those originals.
-//! The runtime still owns foreground selection and publication sequencing.
+//! Connection dialing, handshake, and bootstrap verification live in
+//! `crate::daemon`; `BackendOwner` exposes the verified link separately from
+//! reading the initial workspace registry so callers control when directory
+//! state becomes ready.
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -10,7 +11,10 @@ use std::{
 
 use octarium_api::observe::summary::WorkspaceActivity;
 
-use crate::runtime::*;
+use crate::{
+    daemon::{DaemonLink, DaemonTarget},
+    runtime::*,
+};
 
 pub(in crate::runtime) enum MemberUpdate {
     Unchanged,
@@ -18,21 +22,9 @@ pub(in crate::runtime) enum MemberUpdate {
     Inventory(HashMap<WorkspaceKey, WorkspaceActivity>),
 }
 
-enum BackendTarget {
-    Local(crate::management::LocalProfile),
-    #[cfg(test)]
-    Connector(Arc<dyn crate::ipc::BusinessConnector>),
-    Remote {
-        host: String,
-        port: u16,
-        expected_backend: Option<String>,
-    },
-}
-
 pub(in crate::runtime) struct BackendOwner {
-    target: BackendTarget,
+    link: DaemonLink,
     client_directory: PathBuf,
-    control: Option<ClientControl>,
     members: Option<octarium_ui_workspace::workspace::Members>,
     next_members: Option<std::time::Instant>,
 }
@@ -42,7 +34,7 @@ impl BackendOwner {
         profile: crate::management::LocalProfile,
         client_directory: PathBuf,
     ) -> Self {
-        Self::with_target(BackendTarget::Local(profile), client_directory)
+        Self::new_target(DaemonTarget::from_local_profile(profile), client_directory)
     }
 
     #[cfg(test)]
@@ -50,78 +42,58 @@ impl BackendOwner {
         connector: Arc<dyn crate::ipc::BusinessConnector>,
         client_directory: PathBuf,
     ) -> Self {
-        Self::with_target(BackendTarget::Connector(connector), client_directory)
+        Self::new_target(DaemonTarget::connector(connector), client_directory)
     }
 
-    fn with_target(target: BackendTarget, client_directory: PathBuf) -> Self {
+    pub(in crate::runtime) fn new_target(target: DaemonTarget, client_directory: PathBuf) -> Self {
         Self {
-            target,
+            link: DaemonLink::new(target),
             client_directory,
-            control: None,
             members: None,
             next_members: None,
         }
     }
 
-    pub(in crate::runtime) fn new_remote(
-        host: String,
-        port: u16,
-        expected_backend: Option<String>,
-        client_directory: PathBuf,
-    ) -> Self {
-        Self::with_target(
-            BackendTarget::Remote {
-                host,
-                port,
-                expected_backend,
-            },
-            client_directory,
-        )
-    }
-
     #[cfg(test)]
     pub(in crate::runtime) fn install_test_control(&mut self, control: ClientControl) {
-        self.control = Some(control);
+        self.link.install_test_control(control);
     }
 
     pub(in crate::runtime) fn disconnect(&mut self) {
         self.members = None;
         self.next_members = None;
-        self.control = None;
+        self.link.disconnect();
     }
 
+    /// Establish only the authenticated, bootstrap-verified daemon link.
+    /// Does not read or accept the workspace registry.
+    pub(in crate::runtime) fn connect_link(&mut self) -> Result<ServiceId, Failure> {
+        self.disconnect();
+        self.link.connect().map_err(Failure::from)
+    }
+
+    /// Read the initial workspace registry over the already-verified daemon link.
+    pub(in crate::runtime) fn read_initial_registry(
+        &mut self,
+        service: &ServiceId,
+    ) -> Result<octarium_api::snapshots::RegistrySnapshot, Failure> {
+        let registry = self
+            .link
+            .control()?
+            .registry_snapshot_at(service)
+            .map_err(Failure::from)?;
+        self.next_members = Some(std::time::Instant::now());
+        Ok(registry)
+    }
+
+    #[cfg(test)]
     pub(in crate::runtime) fn connect(
         &mut self,
     ) -> Result<(octarium_api::snapshots::RegistrySnapshot, ServiceId), Failure> {
-        self.disconnect();
-        let control = match &self.target {
-            #[cfg(test)]
-            BackendTarget::Connector(connector) => {
-                ClientControl::connect_with_connector(connector.clone())?
-            }
-            BackendTarget::Local(profile) => ClientControl::connect_profile(
-                profile.clone(),
-                "octarium-ui",
-                env!("CARGO_PKG_VERSION"),
-            )?,
-            BackendTarget::Remote {
-                host,
-                port,
-                expected_backend,
-            } => ClientControl::connect_remote(
-                host.clone(),
-                *port,
-                expected_backend.clone(),
-                "octarium-ui",
-                env!("CARGO_PKG_VERSION"),
-            )?,
-        };
-        let service = control.daemon_service_id()?;
-        let registry = control.registry_snapshot_at(&service)?;
-        // Install only after validating both catalog and daemon identity. No
-        // half-initialized connection becomes a registry/mutation authority.
-        self.control = Some(control);
-        self.next_members = Some(std::time::Instant::now());
+        let service = self.connect_link()?;
+        let registry = self
+            .read_initial_registry(&service)
+            .inspect_err(|_| self.disconnect())?;
         Ok((registry, service))
     }
 
@@ -131,7 +103,7 @@ impl BackendOwner {
         service: Option<&ServiceId>,
     ) -> MemberUpdate {
         let Some(lane) = service
-            .and(self.control.as_ref())
+            .and(self.link.control().ok())
             .map(ClientControl::client)
             .filter(|lane| lane.closed_reason().is_none())
         else {
@@ -162,28 +134,23 @@ impl BackendOwner {
     }
 
     pub(in crate::runtime) fn control(&self) -> Result<&ClientControl, &'static str> {
-        self.control.as_ref().ok_or("Connect to the daemon first")
+        self.link.control()
     }
 
     pub(in crate::runtime) fn local_socket(&self) -> Option<&Path> {
-        match &self.target {
-            BackendTarget::Local(profile) => Some(profile.socket()),
-            #[cfg(test)]
-            BackendTarget::Connector(_) => None,
-            BackendTarget::Remote { .. } => None,
-        }
+        self.link.local_socket()
+    }
+
+    pub(in crate::runtime) fn is_default_local_socket(&self) -> bool {
+        self.link.is_default_local_socket()
     }
 
     pub(in crate::runtime) fn link_health(&self) -> Option<crate::LinkHealthSnapshot> {
-        self.control
-            .as_ref()
-            .map(|control| control.client().link_health())
+        self.link.link_health()
     }
 
     pub(in crate::runtime) fn server_hostname(&self) -> Option<Option<String>> {
-        self.control
-            .as_ref()
-            .and_then(|control| control.server_hostname_snapshot())
+        self.link.server_hostname()
     }
 
     pub(in crate::runtime) fn client_directory(&self) -> &Path {

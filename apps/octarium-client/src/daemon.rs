@@ -10,9 +10,24 @@ use serde::{Deserialize, Serialize};
 
 use crate::ClientControl;
 
+pub(crate) mod dial;
+pub(crate) mod link;
 mod storage;
+pub(crate) mod target;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use link::DEAD_LINK_MISSES;
+pub(crate) use link::{DaemonLink, is_dead_link};
+pub(crate) use target::DaemonTarget;
+#[cfg(test)]
+pub(crate) use target::DialPolicy;
+pub use target::default_socket_path;
+#[cfg(target_os = "ios")]
+pub(crate) use target::ios_offline_preview;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub use target::managed_profile_from_environment;
 
 const MAX_PROFILES: usize = 64;
 
@@ -561,36 +576,12 @@ impl ProfileConnections {
                 "at most 8 daemon connections may be open",
             ));
         }
-        let control = match &record.configuration.endpoint {
-            ProfileEndpoint::Unix { socket } => {
-                let mut profile = crate::management::LocalProfile::attach(socket);
-                if let Some(backend) = &record.expected_backend {
-                    profile = profile.with_expected_backend(backend.as_str());
-                }
-                ClientControl::connect_profile(profile, "octarium-ui", env!("CARGO_PKG_VERSION"))
-                    .map_err(ProfileError::Connection)?
-            }
-            endpoint if endpoint.remote_tcp().is_some() => {
-                let (_, host, port) = endpoint.remote_tcp().expect("checked above");
-                ClientControl::connect_remote(
-                    host,
-                    port,
-                    record
-                        .expected_backend
-                        .as_ref()
-                        .map(|id| id.as_str().to_owned()),
-                    "octarium-ui",
-                    env!("CARGO_PKG_VERSION"),
-                )
-                .map_err(ProfileError::Connection)?
-            }
-            _ => return Err(ProfileError::Unsupported),
-        };
-        let service = control
-            .daemon_service_id()
-            .map_err(ProfileError::Connection)?;
+        let target = DaemonTarget::from_profile_record(record)?;
+        let dial::AdmittedConnection { control, service } =
+            dial::connect_target(&target, "octarium-ui", env!("CARGO_PKG_VERSION"))
+                .map_err(ProfileError::Connection)?;
         let registry = control
-            .registry_snapshot()
+            .registry_snapshot_at(&service)
             .map_err(ProfileError::Connection)?;
         let installed = self.store.validate_dial(record, &service.backend)?;
         self.connected.insert(

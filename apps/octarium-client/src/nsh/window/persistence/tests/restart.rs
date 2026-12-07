@@ -140,7 +140,7 @@ fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
         let browser = PaneItem::browser(id.clone());
         let address = BrowserUrl::parse("https://example.com/docs").unwrap();
         assert!(warm.open_tab(browser.clone()));
-        warm.browser_urls.update(|urls| {
+        warm.browser_window().urls.update(|urls| {
             urls.insert((workspace.clone(), id.clone()), address.clone());
         });
         let saved = warm.dock_snapshot(&workspace);
@@ -176,7 +176,8 @@ fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
             Some(browser.clone())
         );
         assert_eq!(
-            cold.browser_urls
+            cold.browser_window()
+                .urls
                 .with_untracked(|urls| urls.get(&(workspace.clone(), id.clone())).cloned()),
             Some(address)
         );
@@ -184,7 +185,8 @@ fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
         assert!(cold.capture_tab_drag(browser).is_none());
         assert!(
             !cold
-                .browser_urls
+                .browser_window()
+                .urls
                 .with_untracked(|urls| urls.contains_key(&(workspace, id)))
         );
     });

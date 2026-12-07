@@ -24,11 +24,11 @@ use super::{
     pane::{item::PaneItem, projection::Pane},
 };
 pub(crate) use drag::{PollResult, Preparation};
-pub(in crate::nsh) use octarium_ui_window::browser::KIND as BROWSER_KIND;
+pub(in crate::nsh) use octarium_ui_browser::tab::KIND as BROWSER_KIND;
 
 fn close_browser(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
     if let Some(id) = item.as_browser() {
-        state.browser_urls.update(|urls| {
+        state.browser_window().urls.update(|urls| {
             urls.remove(&(workspace.clone(), id.clone()));
         });
     }

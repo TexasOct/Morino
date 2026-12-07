@@ -211,7 +211,7 @@ impl Pane {
         if let Some(next) = self.plan_navigation(PaneItem::browser(id.clone())) {
             batch(|| {
                 if let Some(url) = url {
-                    self.state.browser_urls.update(|urls| {
+                    self.state.browser_window().urls.update(|urls| {
                         urls.insert((workspace, id), url);
                     });
                 }

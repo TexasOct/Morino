@@ -127,6 +127,7 @@ impl WorkspaceWindowPlugin<ViewState, Model> for GitPlugin {
     }
 }
 
+mod browser;
 mod sessions;
 
 impl octarium_ui_files::window::FilesWindowHost for ViewState {

@@ -1,5 +1,4 @@
 //! Dock body factories selected by the tab kind.
-pub(in crate::nsh) mod browser;
 
 use std::rc::Rc;
 
@@ -17,7 +16,10 @@ type Body = fn(ViewState, PaneItem, TabCopy, Memo<bool>) -> AnyElement;
 
 pub(super) fn mount_for(kind: &str) -> Option<Body> {
     let mounts = [
-        (&BROWSER_KIND as &dyn TabKind, browser::mount as Body),
+        (
+            &BROWSER_KIND as &dyn TabKind,
+            octarium_ui_browser::view::browser::mount::<ViewState> as Body,
+        ),
         (&tab::KIND, git),
     ];
     mounts

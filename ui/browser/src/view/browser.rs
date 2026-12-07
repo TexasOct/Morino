@@ -1,5 +1,4 @@
 //! A client-owned browser tab. Only its logical ID and last loaded address are saved.
-pub(in crate::nsh) mod links;
 
 use nsh_core::{
     element::{Composition, WebNavigation},
@@ -17,19 +16,11 @@ use octarium_ui_theme::{
     occlusion::Occlusion,
     style::{self, ColorRole, dimension, space},
 };
+use octarium_ui_window::pane::PaneItem;
 
-use crate::nsh::{
-    ui::notifications::Notifications,
-    window::{
-        ViewState,
-        kinds::TabCopy,
-        pane::{item::PaneItem, projection::Pane},
-    },
-};
+use crate::{tab::TabCopy, window::BrowserHost};
 
-fn tr(copy: TabCopy, id: MessageId) -> String {
-    copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
-}
+use super::{BrowserFeedback, links, tr};
 
 const ADDRESS_PREFERRED_WIDTH: f32 = 176.0;
 
@@ -51,24 +42,22 @@ fn tool_icon(icon: &str) -> impl IntoElement {
         .accessibility_elements_hidden(true)
 }
 
-pub(in crate::nsh) fn mount(
-    state: ViewState,
+pub fn mount<H: BrowserHost>(
+    host: H,
     item: PaneItem,
     copy: TabCopy,
     interactive: Memo<bool>,
 ) -> AnyElement {
-    let (Some(workspace), Some(id)) = (
-        state.selected_workspace.get_untracked(),
-        item.as_browser().cloned(),
-    ) else {
+    let (Some(workspace), Some(id)) = (host.selected_workspace(), item.as_browser().cloned())
+    else {
         return view().into_element();
     };
     let links = use_context::<links::Links>();
-    let open_links = state.clone();
+    let open_links = host.clone();
     let links_tab = id.clone();
     let links_trigger = element_ref();
     let key = (workspace.clone(), id);
-    let urls = state.browser_urls;
+    let urls = host.browser_window().urls;
     let initial = urls.with_untracked(|urls| {
         urls.get(&key)
             .map(|url| url.as_str().to_owned())
@@ -93,23 +82,23 @@ pub(in crate::nsh) fn mount(
     let covered = move || !interactive.get() || occlusion.is_some_and(Occlusion::modal);
     let blocked = move || available.get() != Some(true) || covered();
     let web = element_ref();
-    let notifications = use_context::<Notifications>();
+    let feedback = stored(use_context::<BrowserFeedback>());
     let notify = move |id| {
-        if let Some(notifications) = notifications {
-            notifications.publish_at(UiText::message(id), FeedbackLevel::Error);
-        }
+        feedback.with(|feedback| {
+            if let Some(feedback) = feedback {
+                (feedback.0)(UiText::message(id), FeedbackLevel::Error);
+            }
+        });
     };
-    let selection = Pane::new(&state).selected();
-    let leaf = state.leaf_id();
-    let selected_workspace = state.selected_workspace;
-    let placements = state.placements;
-    let current = move || {
-        selected_workspace.with_untracked(|current| current.as_ref() == Some(&workspace))
-            && selection.with_untracked(|selected| selected.as_ref() == Some(&item))
-    };
+    let leaf = host.leaf_id();
+    let host_current = host.clone();
+    let workspace_current = workspace.clone();
+    let item_current = item.clone();
+    let current = move || host_current.is_browser_selected(&workspace_current, &item_current);
     let current_for_event = current.clone();
     let current_for_error = current.clone();
     let current_for_unavailable = current.clone();
+    let host_save = host.clone();
     let toolbar_width = signal(f32::INFINITY);
     let stacked = move || {
         let count = if links.is_some() { 4.0 } else { 3.0 };
@@ -196,7 +185,7 @@ pub(in crate::nsh) fn mount(
                         .child(when(
                             move || links.is_some(),
                             move || {
-                                let state = open_links.clone();
+                                let host = open_links.clone();
                                 let id = links_tab.clone();
                                 tool_button("link")
                                     .element_ref(&links_trigger)
@@ -204,7 +193,7 @@ pub(in crate::nsh) fn mount(
                                     .disabled(covered)
                                     .on_press(move || {
                                         if let Some(links) = links {
-                                            links.open(&state, id.clone(), links_trigger);
+                                            links.open(&host, id.clone(), links_trigger);
                                         }
                                     })
                             },
@@ -264,6 +253,7 @@ pub(in crate::nsh) fn mount(
                 let current_for_unavailable = current_for_unavailable.clone();
                 let current_for_error = current_for_error.clone();
                 let current_for_event = current_for_event.clone();
+                let host_save = host_save.clone();
                 let key = key.clone();
                 web_view(source.clone())
                     .flex_1()
@@ -303,13 +293,7 @@ pub(in crate::nsh) fn mount(
                             if !edited.get_untracked() {
                                 address.set(url.as_str().to_owned());
                             }
-                            let needs_save = placements.with_untracked(|p| {
-                                p.destinations.get(&(key.0.clone(), leaf)).is_some_and(|d| {
-                                    d.selected.as_ref().and_then(PaneItem::as_browser)
-                                        == Some(&key.1)
-                                })
-                            });
-                            if needs_save
+                            if host_save.should_save_url(&key.0, leaf, &key.1)
                                 && urls.with_untracked(|urls| urls.get(&key) != Some(&url))
                             {
                                 urls.update(|urls| {

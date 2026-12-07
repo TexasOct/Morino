@@ -49,6 +49,7 @@ octarium-protocol.workspace     = true
 octarium-store.workspace        = true
 octarium-sync.workspace         = true
 octarium-transport.workspace    = true
+octarium-ui-browser.workspace   = true
 octarium-ui-component.workspace = true
 octarium-ui-files.workspace     = true
 octarium-ui-git.workspace       = true

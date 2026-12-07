@@ -1,9 +1,9 @@
 //! Window-owned workspace links dialog; it never navigates a WebView on refresh.
+
 use std::time::Duration;
 
 use nsh_core::{keymap::When, prelude::*};
 use octarium_api::workspace::BrowserLinksAction as Action;
-use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink};
 use octarium_i18n::message::{MessageId as M, UiText};
 use octarium_ui_component::dialog::{self, DialogAction};
@@ -12,24 +12,21 @@ use octarium_ui_theme::{
     style::{self, ColorRole, dimension, space},
 };
 
-use crate::nsh::{
-    ui::notifications::Notifications,
-    window::{ViewState, kinds::TabCopy, pane::projection::Pane},
+use crate::{
+    tab::TabCopy,
+    window::{BrowserHost, BrowserScope},
 };
 
-use super::tr;
+use super::{BrowserFeedback, tr};
 
 #[derive(Clone, PartialEq)]
 struct Scope {
-    workspace: WorkspaceKey,
-    request: u64,
-    service: ServiceId,
-    leaf: usize,
+    inner: BrowserScope,
     tab: BrowserTabId,
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::nsh) struct Links {
+pub struct Links {
     scope: Signal<Option<Scope>>,
     records: Signal<Vec<SharedBrowserLink>>,
     loaded: Signal<bool>,
@@ -42,7 +39,7 @@ pub(in crate::nsh) struct Links {
 }
 
 impl Links {
-    pub(in crate::nsh) fn install() -> Self {
+    pub fn install() -> Self {
         let links = Self {
             scope: signal(None),
             records: signal(vec![]),
@@ -70,29 +67,18 @@ impl Links {
         });
     }
 
-    fn valid(scope: &Scope, state: &ViewState) -> bool {
-        state.is_current_workspace(&scope.workspace)
-            && state.model.with_untracked(|m| {
-                m.connected
-                    && m.selected.as_ref() == Some(&scope.workspace)
-                    && m.request == scope.request
-                    && m.service.as_ref() == Some(&scope.service)
-            })
+    fn valid<H: BrowserHost>(scope: &Scope, host: &H) -> bool {
+        host.is_scope_valid(&scope.inner)
     }
 
-    pub(super) fn open(self, state: &ViewState, tab: BrowserTabId, trigger: ElementRef) {
-        let scope = state.model.with_untracked(|m| {
-            Some(Scope {
-                workspace: m.selected.clone()?,
-                request: m.request,
-                service: m.service.clone()?,
-                leaf: state.leaf_id().0,
-                tab,
-            })
-        });
-        let Some(scope) = scope.filter(|scope| Self::valid(scope, state)) else {
+    pub(super) fn open<H: BrowserHost>(self, host: &H, tab: BrowserTabId, trigger: ElementRef) {
+        let Some(inner) = host.current_scope() else {
             return;
         };
+        let scope = Scope { inner, tab };
+        if !Self::valid(&scope, host) {
+            return;
+        }
         batch(|| {
             self.close();
             trigger.focus_back_origin();
@@ -103,51 +89,53 @@ impl Links {
             self.error.set(false);
             self.scope.set(Some(scope));
         });
-        self.request(state, Action::List, None);
+        self.request(host, Action::List, None);
     }
 
-    fn request(self, state: &ViewState, action: Action, notifications: Option<Notifications>) {
+    fn request<H: BrowserHost>(
+        self,
+        host: &H,
+        action: Action,
+        feedback: Option<Stored<Option<BrowserFeedback>>>,
+    ) {
         if self.pending.get_untracked() {
             return;
         }
-        let Some(scope) = self.scope.get_untracked().filter(|s| Self::valid(s, state)) else {
+        let Some(scope) = self.scope.get_untracked().filter(|s| Self::valid(s, host)) else {
             return;
         };
-        let Some(lane) = state
-            .connection
-            .as_ref()
-            .and_then(|c| c.workspace_lane(&scope.workspace))
-        else {
+        let is_write = !matches!(action, Action::List);
+        let Some(reply_fut) = host.request_links(&scope.inner.workspace, action) else {
             self.error.set(true);
             return;
         };
         let generation = self.generation.get_untracked();
-        let is_write = !matches!(action, Action::List);
         self.pending.set(true);
-        let state = state.clone();
+        let host = host.clone();
         spawn(async move {
-            let reply = crate::async_runtime::spawn(async move {
-                tokio::time::timeout(Duration::from_secs(8), lane.browser_links(action)).await
-            })
-            .await;
-            if self.generation.get_untracked() != generation || !Self::valid(&scope, &state) {
+            let reply = reply_fut.await;
+            if self.generation.get_untracked() != generation || !Self::valid(&scope, &host) {
                 return;
             }
             batch(|| {
                 self.pending.set(false);
                 match reply {
-                    Ok(Ok(Ok(records))) => {
+                    Ok(records) => {
                         self.records.set(records);
                         self.loaded.set(true);
                         self.error.set(false);
                     }
-                    _ => {
+                    Err(_) => {
                         self.error.set(true);
-                        if is_write && let Some(notifications) = notifications {
-                            notifications.publish_at(
-                                UiText::message(M::BrowserLinksWriteFailed),
-                                FeedbackLevel::Error,
-                            );
+                        if is_write && let Some(feedback) = feedback {
+                            feedback.with(|feedback| {
+                                if let Some(feedback) = feedback {
+                                    (feedback.0)(
+                                        UiText::message(M::BrowserLinksWriteFailed),
+                                        FeedbackLevel::Error,
+                                    );
+                                }
+                            });
                         }
                     }
                 }
@@ -155,9 +143,9 @@ impl Links {
         });
     }
 
-    pub(in crate::nsh) fn modal(self, state: ViewState, copy: TabCopy) -> impl IntoElement {
-        let notifications = use_context::<Notifications>();
-        let poll = state.clone();
+    pub fn modal<H: BrowserHost>(self, host: H, copy: TabCopy) -> impl IntoElement {
+        let feedback = Some(stored(use_context::<BrowserFeedback>()));
+        let poll = host.clone();
         set_interval(Duration::from_secs(2), move || {
             if let Some(scope) = self.scope.get_untracked() {
                 if Self::valid(&scope, &poll) {
@@ -168,7 +156,7 @@ impl Links {
             }
         });
         let tr = move |id| tr(copy, id);
-        let confirm_state = state.clone();
+        let confirm_host = host.clone();
         view()
             .element_ref(&self.overlay)
             .absolute()
@@ -178,14 +166,14 @@ impl Links {
             .child(when(
                 move || self.scope.with(Option::is_some) && self.remove.with(Option::is_none),
                 move || {
-                    let submit = state.clone();
-                    let open = state.clone();
-                    let urls = state.browser_urls;
+                    let submit = host.clone();
+                    let open = host.clone();
+                    let urls = host.browser_window().urls;
                     let share_url = move || {
                         self.scope.with(|scope| {
                             scope.as_ref().and_then(|scope| {
                                 urls.with(|urls| {
-                                    urls.get(&(scope.workspace.clone(), scope.tab.clone()))
+                                    urls.get(&(scope.inner.workspace.clone(), scope.tab.clone()))
                                         .map(BrowserUrl::for_sharing)
                                 })
                             })
@@ -271,7 +259,7 @@ impl Links {
                                         move || self.records.get(),
                                         |link| link.id.clone(),
                                         move |link, _| {
-                                            let state = open.clone();
+                                            let host = open.clone();
                                             view()
                                                 .flex_row()
                                                 .items_center()
@@ -295,13 +283,15 @@ impl Links {
                                                     .on_press(move || {
                                                         if let Some(scope) =
                                                             self.scope.get_untracked().filter(
-                                                                |scope| Self::valid(scope, &state),
+                                                                |scope| Self::valid(scope, &host),
                                                             )
                                                         {
                                                             let url = link.get_untracked().url;
                                                             self.close();
-                                                            Pane::new(&state.for_leaf(scope.leaf))
-                                                                .open_browser_at(Some(url));
+                                                            host.open_browser_at(
+                                                                scope.inner.leaf,
+                                                                Some(url),
+                                                            );
                                                         }
                                                     })
                                                     .child(
@@ -376,7 +366,7 @@ impl Links {
                                                             url,
                                                             expected_revision,
                                                         },
-                                                        notifications,
+                                                        feedback,
                                                     );
                                                 }
                                             })
@@ -389,7 +379,7 @@ impl Links {
             .child(when(
                 move || self.remove.with(Option::is_some),
                 move || {
-                    let confirm = confirm_state.clone();
+                    let confirm = confirm_host.clone();
                     on_key_with(
                         "escape",
                         KeyOptions {
@@ -424,7 +414,7 @@ impl Links {
                                         id: link.id,
                                         expected_revision: link.revision,
                                     },
-                                    notifications,
+                                    feedback,
                                 );
                             }
                         },

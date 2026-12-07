@@ -161,7 +161,7 @@ fn mount_window(
     ));
     bindings::install(&state, &layout, &settings, occlusion);
     let overlays = state.clone();
-    let browser_links = crate::nsh::ui::dock::body::browser::links::Links::install();
+    let browser_links = octarium_ui_browser::view::links::Links::install();
     surfaces::mount(state, layout, settings, copy, syntax, material_host)
         .child(crate::nsh::ui::dock::confirmation::close(
             overlays.clone(),

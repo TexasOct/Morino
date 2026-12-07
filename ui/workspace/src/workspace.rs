@@ -4,6 +4,6 @@ mod exchange;
 mod members;
 mod subscription;
 
-pub use exchange::{AcquireError, acquire, browser_links, release, release_async, resolve, retire};
+pub use exchange::{AcquireError, acquire, release, release_async, resolve, retire};
 pub use members::Members;
 pub use subscription::{SubscribeError, subscribe_workspace};

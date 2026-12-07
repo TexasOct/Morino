@@ -175,15 +175,6 @@ impl octarium_ui_sessions::runtime::SessionsWorkspaceOwner for RemoteWorkspace {
 }
 
 impl RemoteWorkspace {
-    pub(crate) async fn browser_links(
-        &self,
-        action: octarium_api::workspace::BrowserLinksAction,
-    ) -> Result<Vec<octarium_domain::workspace::SharedBrowserLink>, RemoteError> {
-        octarium_ui_workspace::workspace::browser_links(&self.client.requests, &self.key, action)
-            .await
-            .map_err(RemoteError::from)
-    }
-
     pub(crate) fn client(&self) -> &RemoteClient {
         &self.client
     }

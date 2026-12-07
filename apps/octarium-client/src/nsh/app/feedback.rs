@@ -7,6 +7,9 @@ use crate::nsh::{ui::notifications::Notifications, window::ViewState};
 pub(super) fn install(state: &ViewState) -> Notifications {
     let notifications = Notifications::new();
     provide_context(notifications);
+    provide_context(octarium_ui_browser::view::BrowserFeedback(Rc::new(
+        move |message, level| notifications.publish_at(message, level),
+    )));
     provide_context(octarium_ui_sessions::composer::view::ComposerFeedback(
         Rc::new(move |message, level| notifications.publish_at(message, level)),
     ));

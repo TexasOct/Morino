@@ -66,7 +66,7 @@ fn unix_daemon_browser_links_sync_and_survive_restart() {
         crate::async_runtime::block_on(async move {
             tokio::time::timeout(
                 std::time::Duration::from_secs(8),
-                lane.browser_links(action),
+                octarium_ui_browser::ipc::browser_links(lane.requests(), lane.key(), action),
             )
             .await
             .unwrap()

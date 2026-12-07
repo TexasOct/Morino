@@ -60,6 +60,11 @@ impl ViewState {
         self.window_features.get::<H>()
     }
 
+    pub(crate) fn browser_window(&self) -> &BrowserWindow {
+        self.window_feature::<BrowserWindow>()
+            .expect("browser window feature installed")
+    }
+
     pub(crate) fn files_window(&self) -> &FilesWindow {
         self.window_feature::<FilesWindow>()
             .expect("files window feature installed")
@@ -165,6 +170,9 @@ impl ViewState {
         let mut window_features = octarium_ui_window::feature::WindowFeatureHandles::default();
         let mut window_feature_registry =
             octarium_ui_window::feature::WindowFeatureRegistry::default();
+        let browser_window = BrowserWindow::default();
+        window_features.insert(browser_window.clone());
+        window_feature_registry.register(Box::new(browser_window));
         let files_window = FilesWindow::new(owner);
         window_features.insert(files_window.clone());
         window_feature_registry.register(Box::new(files_window));
@@ -204,7 +212,6 @@ impl ViewState {
             topology: signal(Tiling::default()),
             maximized_leaf: signal(None),
             placements: signal(Placements::default()),
-            browser_urls: signal(Default::default()),
             closed_tabs: signal(Vec::new()),
             naming: signal_with(None, SignalEquals::Never),
             naming_fields: rename::Fields::default(),

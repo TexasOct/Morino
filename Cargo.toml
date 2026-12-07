@@ -34,6 +34,7 @@ octarium-terminal-agents = { path = "crates/terminal-agents" }
 
 # Client UI crates
 octarium-i18n         = { path = "ui/i18n" }
+octarium-ui-browser   = { path = "ui/browser" }
 octarium-ui-component = { path = "ui/component" }
 octarium-ui-files     = { path = "ui/files" }
 octarium-ui-git       = { path = "ui/git" }

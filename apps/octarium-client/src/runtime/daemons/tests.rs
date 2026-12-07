@@ -982,10 +982,15 @@ fn remote_url_daemon_connects_over_tcp_and_serves_workspace_without_auth() {
     let links = crate::async_runtime::block_on(async {
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            lane.browser_links(octarium_api::workspace::BrowserLinksAction::List),
+            octarium_ui_browser::ipc::browser_links(
+                lane.requests(),
+                lane.key(),
+                octarium_api::workspace::BrowserLinksAction::List,
+            ),
         )
         .await
         .expect("workspace links reply")
+        .map_err(crate::ipc::remote::RemoteError::from)
     });
     assert!(matches!(
         links,

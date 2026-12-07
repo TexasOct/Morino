@@ -61,6 +61,7 @@ pub(in crate::nsh) type TerminalHandle =
     octarium_ui_terminal::binding::TerminalHandle<crate::RemoteWorkspace>;
 pub(crate) type TerminalBinding =
     octarium_ui_terminal::binding::Binding<std::sync::Arc<crate::RemoteWorkspace>>;
+pub(crate) type BrowserWindow = octarium_ui_browser::window::BrowserWindowState;
 pub(crate) type FilesWindow = octarium_ui_files::window::FilesWindowState;
 pub(crate) type SessionsWindow = octarium_ui_sessions::window::SessionsWindowState;
 pub(crate) type TerminalWindow = octarium_ui_terminal::window::TerminalWindowState<focus::Capture>;
@@ -153,7 +154,6 @@ pub(crate) struct ViewState {
     /// no kind is named here.
     pub(crate) maximized_leaf: Signal<Option<LeafId>>,
     pub(crate) placements: Signal<Placements>,
-    pub(crate) browser_urls: Signal<self::pane::placement::BrowserUrls>,
     /// Default tab hydration never resurrects an explicitly closed logical tab.
     pub(in crate::nsh) closed_tabs: Signal<
         Vec<(

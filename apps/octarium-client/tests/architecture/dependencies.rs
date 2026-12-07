@@ -768,6 +768,23 @@ fn shared_production_paths_cannot_point_back_to_features() {
             ],
         ),
         (
+            "octarium-ui-browser",
+            &[
+                "nsh-base",
+                "nsh-core",
+                "octarium-api",
+                "octarium-domain",
+                "octarium-i18n",
+                "octarium-ui-component",
+                "octarium-ui-ipc",
+                "octarium-ui-plugin",
+                "octarium-ui-theme",
+                "octarium-ui-window",
+                "octarium-wire",
+                "serde_json",
+            ],
+        ),
+        (
             "octarium-ui-git",
             &[
                 "nsh-base",
@@ -1080,6 +1097,7 @@ fn runtime_does_not_import_migrated_features() {
     let mut runtime = rust_files(&root.join("runtime"));
     runtime.push(root.join("runtime.rs"));
     let migrated = [
+        "octarium_ui_browser",
         "octarium_ui_git",
         "octarium_ui_terminal",
         "octarium_ui_files",
@@ -1135,6 +1153,7 @@ fn workspace_mounts_runtime_feature_registry() {
             "nsh_core",
             "runtime",
             "ClientPreferenceStore",
+            "octarium_ui_browser",
             "octarium_ui_files",
             "octarium_ui_git",
             "octarium_ui_sessions",

@@ -27,7 +27,7 @@ pub(super) struct Terminal;
 
 impl TabKind for Terminal {
     fn id(&self) -> &'static str {
-        octarium_ui_terminal::view::KIND.id()
+        octarium_ui_terminal::view::KIND_ID
     }
 
     fn tab<'a>(
@@ -35,11 +35,11 @@ impl TabKind for Terminal {
         identity: &'a dyn Any,
         host: Option<Box<dyn Any>>,
     ) -> Option<Box<dyn Tab + 'a>> {
-        octarium_ui_terminal::view::KIND.tab(identity, host)
+        octarium_ui_terminal::view::build_tab(identity, host)
     }
 
     fn native_body(&self) -> Option<&'static str> {
-        octarium_ui_terminal::view::KIND.native_body()
+        octarium_ui_terminal::view::NATIVE_BODY
     }
 
     fn select(&self, host: &dyn TabHost, item: &PaneItem) {

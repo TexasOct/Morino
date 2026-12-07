@@ -28,7 +28,7 @@ pub(super) struct Session;
 
 impl TabKind for Session {
     fn id(&self) -> &'static str {
-        octarium_ui_sessions::tab::KIND.id()
+        octarium_ui_sessions::tab::KIND_ID
     }
 
     fn tab<'a>(
@@ -36,7 +36,7 @@ impl TabKind for Session {
         identity: &'a dyn Any,
         host: Option<Box<dyn Any>>,
     ) -> Option<Box<dyn Tab + 'a>> {
-        octarium_ui_sessions::tab::KIND.tab(identity, host)
+        octarium_ui_sessions::tab::build_tab(identity, host)
     }
 
     fn select(&self, host: &dyn TabHost, item: &PaneItem) {

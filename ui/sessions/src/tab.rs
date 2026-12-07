@@ -265,29 +265,22 @@ pub struct TabHost {
     pub copy: Option<Copy>,
 }
 
-/// This kind's tab construction.
-pub struct Kind;
-impl octarium_ui_window::window::tab::TabKind for Kind {
-    fn id(&self) -> &'static str {
-        "session"
-    }
+pub const KIND_ID: &'static str = "session";
 
-    fn tab<'a>(
-        &self,
-        identity: &'a dyn std::any::Any,
-        host: Option<Box<dyn std::any::Any>>,
-    ) -> Option<Box<dyn Tab + 'a>> {
-        identity.downcast_ref::<octarium_api::SessionKey>()?;
-        let host = *host?.downcast::<TabHost>().ok()?;
-        Some(Box::new(SessionTab {
-            facts: host.facts,
-            state: host.state,
-            status: host.status,
-            copy: host.copy,
-        }))
-    }
+/// Builds a session tab from its identity and published host facts.
+pub fn build_tab<'a>(
+    identity: &'a dyn std::any::Any,
+    host: Option<Box<dyn std::any::Any>>,
+) -> Option<Box<dyn Tab + 'a>> {
+    identity.downcast_ref::<octarium_api::SessionKey>()?;
+    let host = *host?.downcast::<TabHost>().ok()?;
+    Some(Box::new(SessionTab {
+        facts: host.facts,
+        state: host.state,
+        status: host.status,
+        copy: host.copy,
+    }))
 }
-pub const KIND: Kind = Kind;
 
 /// A captured session rename: the admission facts the window must still see.
 #[derive(Clone)]

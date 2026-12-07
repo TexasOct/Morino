@@ -3,9 +3,7 @@
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
-use octarium_ui_browser::tab::KIND as BROWSER_KIND;
 use octarium_ui_git::view::git::tab::{self, GitPaneItem};
-use octarium_ui_window::window::tab::TabKind;
 
 use crate::nsh::window::{
     ViewState,
@@ -18,14 +16,14 @@ type Body = fn(ViewState, PaneItem, TabCopy, Memo<bool>) -> AnyElement;
 pub(super) fn mount_for(kind: &str) -> Option<Body> {
     let mounts = [
         (
-            &BROWSER_KIND as &dyn TabKind,
+            octarium_ui_browser::tab::KIND_ID,
             octarium_ui_browser::view::browser::mount::<ViewState> as Body,
         ),
-        (&tab::KIND, git),
+        (tab::KIND_ID, git),
     ];
     mounts
         .into_iter()
-        .find_map(|(tab, mount)| (tab.id() == kind).then_some(mount))
+        .find_map(|(id, mount)| (id == kind).then_some(mount))
 }
 
 /// Build the Git window body for `item`, mounting its registered Dock page.
@@ -44,7 +42,7 @@ fn git(state: ViewState, item: PaneItem, copy: TabCopy, _interactive: Memo<bool>
     // without rebuilding this body: the window identity must stay reactive.
     let selected = Pane::new(&state).selected();
     let model = state.model;
-    let tile = tab::KIND.register_tile_projection(
+    let tile = tab::register_tile_projection(
         move || selected.get()?.as_git().cloned(),
         move || model.with(|model| model.git.scope.clone()),
     );

@@ -8,7 +8,7 @@ pub(super) struct Git;
 
 impl TabKind for Git {
     fn id(&self) -> &'static str {
-        octarium_ui_git::view::git::tab::KIND.id()
+        octarium_ui_git::view::git::tab::KIND_ID
     }
 
     fn tab<'a>(
@@ -16,14 +16,14 @@ impl TabKind for Git {
         identity: &'a dyn Any,
         host: Option<Box<dyn Any>>,
     ) -> Option<Box<dyn Tab + 'a>> {
-        octarium_ui_git::view::git::tab::KIND.tab(identity, host)
+        octarium_ui_git::view::git::tab::build_tab(identity, host)
     }
 
     fn requires_backend(&self) -> bool {
-        octarium_ui_git::view::git::tab::KIND.requires_backend()
+        octarium_ui_git::view::git::tab::REQUIRES_BACKEND
     }
 
     fn merge_key(&self, identity: &dyn Any) -> Option<String> {
-        octarium_ui_git::view::git::tab::KIND.merge_key(identity)
+        octarium_ui_git::view::git::tab::merge_key(identity)
     }
 }

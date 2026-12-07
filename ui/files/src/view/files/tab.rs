@@ -232,33 +232,23 @@ pub struct TabHost {
     pub copy: Option<Copy>,
 }
 
-/// This kind's tab construction.
-pub struct Kind;
-impl octarium_ui_window::window::tab::TabKind for Kind {
-    fn id(&self) -> &'static str {
-        "file"
-    }
+pub const KIND_ID: &'static str = "file";
+pub const NATIVE_BODY: Option<&'static str> = Some("editor");
 
-    fn native_body(&self) -> Option<&'static str> {
-        Some("editor")
-    }
-
-    fn tab<'a>(
-        &self,
-        identity: &'a dyn std::any::Any,
-        host: Option<Box<dyn std::any::Any>>,
-    ) -> Option<Box<dyn Tab + 'a>> {
-        let file = identity.downcast_ref::<WorkspaceFileId>()?;
-        let host = *host?.downcast::<TabHost>().ok()?;
-        Some(Box::new(FileTab {
-            file,
-            label: host.label,
-            connected: host.connected,
-            copy: host.copy,
-        }))
-    }
+/// Builds a file tab from its identity and published host facts.
+pub fn build_tab<'a>(
+    identity: &'a dyn std::any::Any,
+    host: Option<Box<dyn std::any::Any>>,
+) -> Option<Box<dyn Tab + 'a>> {
+    let file = identity.downcast_ref::<WorkspaceFileId>()?;
+    let host = *host?.downcast::<TabHost>().ok()?;
+    Some(Box::new(FileTab {
+        file,
+        label: host.label,
+        connected: host.connected,
+        copy: host.copy,
+    }))
 }
-pub const KIND: Kind = Kind;
 
 /// The confirmation copy for closing one file. A connected editor asks for a
 /// decision; an unsaved buffer of a disconnected lane asks to confirm.

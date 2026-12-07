@@ -218,32 +218,26 @@ pub struct TabHost {
     pub copy: Option<ReadSignal<Rc<RefCell<I18n>>>>,
 }
 
-/// This kind's tab construction.
-pub struct Kind;
-impl octarium_ui_window::window::tab::TabKind for Kind {
-    fn id(&self) -> &'static str {
-        "terminal"
-    }
+pub const KIND_ID: &'static str = "terminal";
+pub const NATIVE_BODY: Option<&'static str> = Some("terminal");
 
-    fn native_body(&self) -> Option<&'static str> {
-        Some("terminal")
-    }
-
-    fn tab<'a>(
-        &self,
-        identity: &'a dyn std::any::Any,
-        host: Option<Box<dyn std::any::Any>>,
-    ) -> Option<Box<dyn Tab + 'a>> {
-        identity.downcast_ref::<u64>()?;
-        let host = *host?.downcast::<TabHost>().ok()?;
-        Some(Box::new(TerminalTab {
-            projection: host.projection,
-            agent_kind: host.agent_kind,
-            status: host.status,
-            copy: host.copy,
-        }))
-    }
+/// Builds a terminal tab from its identity and published host facts.
+pub fn build_tab<'a>(
+    identity: &'a dyn std::any::Any,
+    host: Option<Box<dyn std::any::Any>>,
+) -> Option<Box<dyn Tab + 'a>> {
+    identity.downcast_ref::<u64>()?;
+    let host = *host?.downcast::<TabHost>().ok()?;
+    Some(Box::new(TerminalTab {
+        projection: host.projection,
+        agent_kind: host.agent_kind,
+        status: host.status,
+        copy: host.copy,
+    }))
 }
+
+/// Retained terminal mounting helpers.
+pub struct Kind;
 pub const KIND: Kind = Kind;
 
 /// The confirmation copy for a terminal that may still be running.

@@ -14,7 +14,7 @@ pub(super) struct Browser;
 
 impl TabKind for Browser {
     fn id(&self) -> &'static str {
-        octarium_ui_browser::tab::KIND.id()
+        octarium_ui_browser::tab::KIND_ID
     }
 
     fn tab<'a>(
@@ -22,15 +22,15 @@ impl TabKind for Browser {
         identity: &'a dyn Any,
         host: Option<Box<dyn Any>>,
     ) -> Option<Box<dyn Tab + 'a>> {
-        octarium_ui_browser::tab::KIND.tab(identity, host)
+        octarium_ui_browser::tab::build_tab(identity, host)
     }
 
     fn requires_backend(&self) -> bool {
-        octarium_ui_browser::tab::KIND.requires_backend()
+        octarium_ui_browser::tab::REQUIRES_BACKEND
     }
 
     fn merge_key(&self, identity: &dyn Any) -> Option<String> {
-        octarium_ui_browser::tab::KIND.merge_key(identity)
+        octarium_ui_browser::tab::merge_key(identity)
     }
 
     /// A closed Browser tab drops the URL saved for it.

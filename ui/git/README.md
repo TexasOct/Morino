@@ -26,7 +26,7 @@ window and branch topology).
 | `graph.rs` / `patch.rs` | lane assignment for the commit graph and unified-patch parsing |
 | `view/` | NSH panes; `view::GitModel` is what they read from the App |
 | `view/git/labels.rs` | branch identity colours and the chips that carry them |
-| `view/git/tab.rs` | the `TabKind` that gives a Git window its dock tab |
+| `view/git/tab.rs` | `KIND_ID`, `REQUIRES_BACKEND`, `build_tab`, `merge_key`, and `GitTab` dock tab metadata |
 | `view/git/dock.rs` | the `DockPage` (`octarium.git/window`) mounted by the dock card |
 
 ## Boundaries
@@ -38,7 +38,7 @@ window and branch topology).
   it was asked for; an expired selection stays an error instead of a relabel.
 - Panes share `octarium-ui-theme` tokens and `octarium-ui-component` primitives;
   they own no colour literals and no window custody.
-- A Git window is a registered dock tab (`tab::KIND`) whose body is a registered
+- A Git window is a registered dock tab (`tab::KIND_ID`) whose body is a registered
   Dock page (`GIT_DOCK`). The window layer knows only the registered
   capabilities: it saves the tab as a workspace Git graph and closes it
   immediately. A workspace has one Git tab. Opening another commit retargets

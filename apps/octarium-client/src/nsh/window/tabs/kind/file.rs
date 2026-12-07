@@ -27,7 +27,7 @@ pub(super) struct File;
 
 impl TabKind for File {
     fn id(&self) -> &'static str {
-        octarium_ui_files::view::files::KIND.id()
+        octarium_ui_files::view::files::KIND_ID
     }
 
     fn tab<'a>(
@@ -35,11 +35,11 @@ impl TabKind for File {
         identity: &'a dyn Any,
         host: Option<Box<dyn Any>>,
     ) -> Option<Box<dyn Tab + 'a>> {
-        octarium_ui_files::view::files::KIND.tab(identity, host)
+        octarium_ui_files::view::files::build_tab(identity, host)
     }
 
     fn native_body(&self) -> Option<&'static str> {
-        octarium_ui_files::view::files::KIND.native_body()
+        octarium_ui_files::view::files::NATIVE_BODY
     }
 
     fn select(&self, host: &dyn TabHost, item: &PaneItem) {

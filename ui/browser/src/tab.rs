@@ -4,42 +4,31 @@ use std::{any::Any, cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_domain::workspace::BrowserTabId;
-use octarium_i18n::{I18n, message::MessageId};
+use octarium_i18n::message::MessageId;
 use octarium_ui_theme::style::{self, dimension};
-use octarium_ui_window::window::tab::{Tab, TabKind};
+use octarium_ui_window::window::tab::Tab;
 
-pub type TabCopy = ReadSignal<Rc<RefCell<I18n>>>;
+pub type TabCopy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 
-pub const KIND: BrowserKind = BrowserKind;
+pub const KIND_ID: &'static str = "browser";
+pub const REQUIRES_BACKEND: bool = false;
 
-pub struct BrowserKind;
 struct BrowserTab(TabCopy);
 
 fn tr(copy: TabCopy, id: MessageId) -> String {
     copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
 }
 
-impl TabKind for BrowserKind {
-    fn id(&self) -> &'static str {
-        "browser"
-    }
+pub fn build_tab<'a>(
+    identity: &'a dyn Any,
+    host: Option<Box<dyn Any>>,
+) -> Option<Box<dyn Tab + 'a>> {
+    identity.downcast_ref::<BrowserTabId>()?;
+    Some(Box::new(BrowserTab(*host?.downcast::<TabCopy>().ok()?)))
+}
 
-    fn tab<'a>(
-        &self,
-        identity: &'a dyn Any,
-        host: Option<Box<dyn Any>>,
-    ) -> Option<Box<dyn Tab + 'a>> {
-        identity.downcast_ref::<BrowserTabId>()?;
-        Some(Box::new(BrowserTab(*host?.downcast::<TabCopy>().ok()?)))
-    }
-
-    fn requires_backend(&self) -> bool {
-        false
-    }
-
-    fn merge_key(&self, identity: &dyn Any) -> Option<String> {
-        Some(identity.downcast_ref::<BrowserTabId>()?.as_str().to_owned())
-    }
+pub fn merge_key(identity: &dyn Any) -> Option<String> {
+    Some(identity.downcast_ref::<BrowserTabId>()?.as_str().to_owned())
 }
 
 impl Tab for BrowserTab {

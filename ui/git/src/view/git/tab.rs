@@ -7,15 +7,13 @@ use octarium_api::{WorkspaceKey, git::GitCommitTarget};
 use octarium_domain::workspace::WorkspacePanelPayload;
 use octarium_ui_theme::style::{self, ColorRole, dimension};
 use octarium_ui_window::pane::{PaneItem, PanePayload, hash_payload};
-use octarium_ui_window::window::{
-    resource::ResourceKey,
-    tab::{Tab, TabKind},
-};
+use octarium_ui_window::window::{resource::ResourceKey, tab::Tab};
 
 use super::tiled::{GitTile, Open};
 use crate::reader::{GitScope, GitView};
 
-pub const KIND: GitKind = GitKind;
+pub const KIND_ID: &'static str = "git";
+pub const REQUIRES_BACKEND: bool = false;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum GitTab {
@@ -132,59 +130,41 @@ impl GitPaneItem for PaneItem {
     }
 }
 
-pub struct GitKind;
-
-impl GitKind {
-    pub fn register_tile_opener<M: 'static>(
-        &self,
-        model: ReadSignal<M>,
-        view: fn(&M) -> &GitView,
-        connected: impl Fn() -> bool + 'static,
-        place: impl Fn(GitTab) + 'static,
-    ) -> Open {
-        Rc::new(move |scope, target| {
-            if connected()
-                && let Some(tab) =
-                    model.with_untracked(|model| GitTab::admit(view(model), scope, target))
-            {
-                place(tab);
-            }
-        })
-    }
-
-    pub fn register_tile_projection(
-        &self,
-        selected: impl Fn() -> Option<GitTab> + 'static,
-        scope: impl Fn() -> Option<GitScope> + 'static,
-    ) -> Memo<Option<GitTile>> {
-        computed(move || selected()?.tile(&scope()?))
-    }
+pub fn register_tile_opener<M: 'static>(
+    model: ReadSignal<M>,
+    view: fn(&M) -> &GitView,
+    connected: impl Fn() -> bool + 'static,
+    place: impl Fn(GitTab) + 'static,
+) -> Open {
+    Rc::new(move |scope, target| {
+        if connected()
+            && let Some(tab) =
+                model.with_untracked(|model| GitTab::admit(view(model), scope, target))
+        {
+            place(tab);
+        }
+    })
 }
 
-impl TabKind for GitKind {
-    fn id(&self) -> &'static str {
-        "git"
-    }
+pub fn register_tile_projection(
+    selected: impl Fn() -> Option<GitTab> + 'static,
+    scope: impl Fn() -> Option<GitScope> + 'static,
+) -> Memo<Option<GitTile>> {
+    computed(move || selected()?.tile(&scope()?))
+}
 
-    fn tab<'a>(
-        &self,
-        identity: &'a dyn Any,
-        host: Option<Box<dyn Any>>,
-    ) -> Option<Box<dyn Tab + 'a>> {
-        let tab = identity.downcast_ref::<GitTab>()?;
-        let live = host.and_then(|host| host.downcast::<GitScope>().ok());
-        Some(Box::new(GitTabLabel { tab, live }))
-    }
+pub fn build_tab<'a>(
+    identity: &'a dyn Any,
+    host: Option<Box<dyn Any>>,
+) -> Option<Box<dyn Tab + 'a>> {
+    let tab = identity.downcast_ref::<GitTab>()?;
+    let live = host.and_then(|host| host.downcast::<GitScope>().ok());
+    Some(Box::new(GitTabLabel { tab, live }))
+}
 
-    /// A Git tab owns no backend job; closing settles immediately.
-    fn requires_backend(&self) -> bool {
-        false
-    }
-
-    fn merge_key(&self, identity: &dyn Any) -> Option<String> {
-        let tab = identity.downcast_ref::<GitTab>()?;
-        Some(serde_json::to_string(tab.workspace()).expect("workspace identity is serializable"))
-    }
+pub fn merge_key(identity: &dyn Any) -> Option<String> {
+    let tab = identity.downcast_ref::<GitTab>()?;
+    Some(serde_json::to_string(tab.workspace()).expect("workspace identity is serializable"))
 }
 
 struct GitTabLabel<'a> {

@@ -15,7 +15,7 @@ pub(super) fn register_git_tile_opener(
 
     let place = state.clone();
     let connected = state.connection.is_some();
-    octarium_ui_git::view::git::tab::KIND.register_tile_opener(
+    octarium_ui_git::view::git::tab::register_tile_opener(
         state.model.read_only(),
         |model| &model.git,
         move || connected,

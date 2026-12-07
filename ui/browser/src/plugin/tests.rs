@@ -1,6 +1,5 @@
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::{BrowserTabId, BrowserUrl, WorkspaceId};
-use octarium_ui_window::window::tab::TabKind;
 
 use crate::{tab, window::BrowserWindowState};
 
@@ -29,7 +28,7 @@ fn browser_window_state_tracks_and_clears_urls() {
 #[test]
 fn browser_tab_kind_does_not_require_backend() {
     let id = BrowserTabId::new();
-    assert_eq!(tab::KIND.id(), "browser");
-    assert!(!tab::KIND.requires_backend());
-    assert_eq!(tab::KIND.merge_key(&id).as_deref(), Some(id.as_str()));
+    assert_eq!(tab::KIND_ID, "browser");
+    assert!(!tab::REQUIRES_BACKEND);
+    assert_eq!(tab::merge_key(&id).as_deref(), Some(id.as_str()));
 }

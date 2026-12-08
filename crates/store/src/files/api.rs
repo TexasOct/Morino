@@ -10,12 +10,10 @@ use std::{collections::HashMap, sync::Mutex};
 
 use octarium_api::{
     error::{BackendError, ErrorCode},
-    files::{
-        DirectoryEntry, EditableText as ApiEditableText, FileFingerprint as ApiFingerprint,
-        Preview, SaveTarget,
-    },
+    files::{DirectoryEntry, EditableText as ApiEditableText, Preview, SaveTarget},
     identity::{FileKey, WorkspaceKey},
 };
+use octarium_domain::files::FileFingerprint as ApiFingerprint;
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_sync::PoisonExt;
 

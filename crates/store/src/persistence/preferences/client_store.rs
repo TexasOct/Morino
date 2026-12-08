@@ -378,7 +378,7 @@ impl ClientPreferenceStore {
     /// or store activation occurs while constructing this adapter.
     pub fn file_drafts(
         &self,
-        scope: crate::persistence::DraftScope,
+        scope: octarium_api::DraftScope,
     ) -> crate::persistence::GenerationDraftStore {
         crate::persistence::GenerationDraftStore::new(
             self.paths.clone(),

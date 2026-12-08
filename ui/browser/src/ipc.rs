@@ -1,9 +1,7 @@
 //! Typed daemon wire exchange for workspace shared browser links.
 
-use octarium_api::{
-    WorkspaceKey,
-    workspace::{BrowserLinksAction, SharedBrowserLink},
-};
+use octarium_api::{WorkspaceKey, workspace::BrowserLinksAction};
+use octarium_domain::workspace::SharedBrowserLink;
 use octarium_ui_ipc::request::{RequestError, Requests};
 
 pub async fn browser_links(

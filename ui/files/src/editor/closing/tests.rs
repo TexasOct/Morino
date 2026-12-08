@@ -109,7 +109,7 @@ fn failed_save_keeps_buffer_and_new_close_can_discard() {
         Arc::new(move |operation| match operation {
             Operation::Save(request) => Ok(Reply::Saved(
                 request.generation,
-                Err(octarium_store::files::FileOperationError::WriteFailed(
+                Err(octarium_domain::files::FileOperationError::WriteFailed(
                     "disk full".into(),
                 )),
             )),

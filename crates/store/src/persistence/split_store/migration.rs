@@ -12,12 +12,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use octarium_api::BackendId;
+use octarium_api::{BackendId, DraftScope};
 
 use crate::persistence::{
     ActivationV1, BackendStateError, BackendStateV2, ClientBackendState, ClientStateError,
-    ClientStateV4, DraftScope, DraftStore, GenerationDraftStore, MAX_METADATA_BYTES,
-    SplitStorePaths, UiMetadataStore, UiStateV3, copy_workspace_drafts, prepare_client_draft_dir,
+    ClientStateV4, DraftStore, GenerationDraftStore, MAX_METADATA_BYTES, SplitStorePaths,
+    UiMetadataStore, UiStateV3, copy_workspace_drafts, prepare_client_draft_dir,
     prepare_client_draft_session_dir, valid_generation_name,
 };
 

@@ -26,16 +26,17 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{Backend as _, BackendId};
+use octarium_api::files::FilesClientPersistence;
+use octarium_api::{Backend as _, BackendId, DraftScope};
 use octarium_sync::PoisonExt;
 
 use crate::{
     backend::{LocalBackend, LocalBackendConfig, try_allocate_service_id},
     files::{FileServiceAdapter, WorkspaceService},
     persistence::{
-        DraftScope, DraftStore, FilesClientPersistence, GenerationDraftStore, MigrationError,
-        MigrationOutcome, MigrationRequest, PublishedGeneration, SplitStorePaths, UiMetadataStore,
-        load_activation, migrate, paths_for_metadata_store, read_generation,
+        DraftStore, GenerationDraftStore, MigrationError, MigrationOutcome, MigrationRequest,
+        PublishedGeneration, SplitStorePaths, UiMetadataStore, load_activation, migrate,
+        paths_for_metadata_store, read_generation,
     },
     sessions::service::RuntimeService,
     workspaces::WorkspaceRegistryAdapter,
@@ -450,7 +451,7 @@ impl LocalBackendHost {
     }
 
     #[cfg(test)]
-    fn compose_with<A: crate::sessions::service::RuntimeAdapter + 'static>(
+    fn compose_with<A: octarium_agent_protocol::AgentRuntimeHost + 'static>(
         paths: SplitStorePaths,
         adopted: AdoptedSplit,
         workspace: Option<octarium_api::WorkspaceKey>,
@@ -468,7 +469,7 @@ impl LocalBackendHost {
         )
     }
 
-    fn compose_with_registry<A: crate::sessions::service::RuntimeAdapter + 'static>(
+    fn compose_with_registry<A: octarium_agent_protocol::AgentRuntimeHost + 'static>(
         paths: SplitStorePaths,
         adopted: AdoptedSplit,
         workspace: Option<octarium_api::WorkspaceKey>,

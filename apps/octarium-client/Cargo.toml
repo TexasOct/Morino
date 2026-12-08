@@ -9,9 +9,9 @@ version.workspace = true
 # workspace `--all-features` gate still builds; select a single host with
 # `--no-default-features --features gpui`.
 [features]
-appkit  = ["dep:nsh-platform-macos"]
-default = ["appkit"]
-gpui    = ["dep:nsh-platform-gpui"]
+appkit      = ["dep:nsh-platform-macos"]
+default     = ["appkit"]
+gpui        = ["dep:nsh-platform-gpui"]
 gpui-probes = ["gpui", "dep:gpui_platform"]
 ota-preview = []
 
@@ -20,26 +20,22 @@ name = "octarium"
 path = "src/main.rs"
 
 [dependencies]
-base64 = "0.22"
-chrono = { version = "0.4", default-features = false, features = ["std"] }
-ring = "0.17"
-semver = "1"
-url = "2"
+base64.workspace     = true
+chrono               = { version = "0.4", default-features = false, features = ["std"] }
 getrandom.workspace  = true
 libc.workspace       = true
 nsh-base.workspace   = true
 nsh-core.workspace   = true
+ring                 = "0.17"
+semver               = "1"
 serde.workspace      = true
 serde_json.workspace = true
 tempfile.workspace   = true
 tokio.workspace      = true
+url.workspace        = true
 # sys-locale                        = { workspace = true, optional = true }
 
 octarium-api.workspace          = true
-octarium-ui-ipc.workspace          = true
-octarium-ui-runtime.workspace      = true
-octarium-ui-store.workspace        = true
-octarium-ui-workspace.workspace    = true
 octarium-bootstrap.workspace    = true
 octarium-domain.workspace       = true
 octarium-i18n.workspace         = true
@@ -53,14 +49,18 @@ octarium-ui-browser.workspace   = true
 octarium-ui-component.workspace = true
 octarium-ui-files.workspace     = true
 octarium-ui-git.workspace       = true
+octarium-ui-ipc.workspace       = true
 octarium-ui-message.workspace   = true
+octarium-ui-runtime.workspace   = true
 octarium-ui-sessions.workspace  = true
 octarium-ui-settings.workspace  = true
+octarium-ui-store.workspace     = true
 octarium-ui-syntax.workspace    = true
-octarium-ui-window.workspace    = true
 octarium-ui-terminal.workspace  = true
 octarium-ui-text.workspace      = true
 octarium-ui-theme               = { workspace = true, default-features = false }
+octarium-ui-window.workspace    = true
+octarium-ui-workspace.workspace = true
 octarium-wire.workspace         = true
 
 
@@ -72,17 +72,19 @@ octarium-daemon-manager.workspace = true
 
 [target.'cfg(target_os = "ios")'.dependencies]
 # The UIKit runner and the backend its root, components and views run on.
-nsh-ios-app.workspace   = true
-nsh-platform-ios = { workspace = true, features = ["editor", "term", "highlight", "svg"] }
+nsh-ios-app.workspace = true
+nsh-platform-ios      = { workspace = true, features = ["editor", "term", "highlight", "svg"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-alacritty_terminal           = { workspace = true }
-block2                       = "0.6.2"
+alacritty_terminal = { workspace = true }
+block2             = "0.6.2"
 nsh-platform-macos = { workspace = true, optional = true }
 # Runtime Metal compilation avoids requiring the separate Xcode Metal Toolchain.
 nsh-platform-gpui = { workspace = true, optional = true, features = ["runtime-shaders"] }
 # Direct platform factory for the composition probes.
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", default-features = false, optional = true, features = ["runtime_shaders"] }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", default-features = false, optional = true, features = [
+    "runtime_shaders",
+] }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
     "std",
@@ -151,7 +153,10 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = [
     "NSURL",
     "objc2-core-foundation",
 ] }
-objc2-quartz-core = { version = "=0.3.2", default-features = false, features = ["CALayer", "CAMetalLayer"] }
+objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
+    "CALayer",
+    "CAMetalLayer",
+] }
 
 
 [[test]]
@@ -165,9 +170,9 @@ name    = "composer_metrics"
 path    = "tests/composer_metrics.rs"
 
 [[test]]
-harness = false
-name    = "gpui_native_edit"
-path    = "tests/gpui_native_edit/main.rs"
+harness           = false
+name              = "gpui_native_edit"
+path              = "tests/gpui_native_edit/main.rs"
 required-features = ["gpui"]
 
 [[test]]
@@ -176,16 +181,16 @@ name    = "gpui_native_navigation"
 path    = "tests/gpui_native_navigation/main.rs"
 
 [[test]]
-harness = false
-name    = "gpui_composition_input"
-path    = "tests/gpui_composition_input/main.rs"
+harness           = false
+name              = "gpui_composition_input"
+path              = "tests/gpui_composition_input/main.rs"
 required-features = ["gpui-probes"]
 
 [dev-dependencies]
-octarium-ui-terminal = { workspace = true, features = ["test-support"] }
-octarium-ui-files = { workspace = true, features = ["test-support"] }
-octarium-ui-message = { workspace = true, features = ["test-support"] }
+octarium-ui-files    = { workspace = true, features = ["test-support"] }
+octarium-ui-message  = { workspace = true, features = ["test-support"] }
 octarium-ui-sessions = { workspace = true, features = ["test-support"] }
+octarium-ui-terminal = { workspace = true, features = ["test-support"] }
 # Provider-free interaction probe: real engine queue/commit, no native runner.
 nsh-engine.workspace = true
 octarium-store       = { workspace = true, features = ["test-support"] }

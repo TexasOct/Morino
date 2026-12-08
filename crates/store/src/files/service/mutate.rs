@@ -14,7 +14,7 @@ use super::{FileOperationError, WorkspaceError, WorkspaceService, map_io_error};
 #[cfg(test)]
 mod tests;
 
-pub use octarium_domain::files::valid_entry_name;
+pub(crate) use octarium_domain::files::valid_entry_name;
 
 impl WorkspaceService {
     /// Renames an existing workspace-relative file, symlink, or directory within its verified parent directory.

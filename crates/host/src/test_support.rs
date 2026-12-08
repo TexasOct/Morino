@@ -14,20 +14,25 @@ use std::{
 use octarium_api::WorkspaceKey;
 use octarium_sync::PoisonExt;
 
-use crate::{
-    RuntimeDependencies,
-    domain::{
-        SessionId,
-        workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
-    },
-    persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store},
-    pi::{
-        process::{RuntimeEvent, RuntimeEventKind},
-        protocol::{DecodedRecord, PiEvent, RpcResponse},
-    },
-    runtime::{RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
-    sessions::RuntimeAdapter,
-};
+use crate::RuntimeDependencies;
+use crate::domain::SessionId;
+use crate::domain::workspace::ProjectId;
+use crate::domain::workspace::ProjectMetadata;
+use crate::domain::workspace::WorkspaceDefinition;
+use crate::domain::workspace::WorkspaceId;
+use crate::persistence::DraftStore;
+use crate::persistence::UiMetadataStore;
+use crate::persistence::UiStateV3;
+use crate::persistence::paths_for_metadata_store;
+use crate::pi::process::RuntimeEvent;
+use crate::pi::process::RuntimeEventKind;
+use crate::pi::protocol::DecodedRecord;
+use crate::pi::protocol::PiEvent;
+use crate::pi::protocol::RpcResponse;
+use crate::runtime::RuntimeCommandError;
+use crate::runtime::RuntimeStatus;
+use crate::runtime::RuntimeStopOutcome;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 pub(crate) fn native_identity(
     request: &octarium_agent_protocol::AgentLaunchRequest,
@@ -307,7 +312,7 @@ impl Default for RuntimeDependencies {
 impl RuntimeDependencies {
     pub(crate) fn new<F>(factory: F, reader: octarium_agent_protocol::ModelCatalogReader) -> Self
     where
-        F: Fn() -> Box<dyn crate::sessions::RuntimeAdapter> + Send + Sync + 'static,
+        F: Fn() -> Box<dyn octarium_agent_protocol::AgentRuntimeHost> + Send + Sync + 'static,
     {
         Self::from_catalog(
             factory,

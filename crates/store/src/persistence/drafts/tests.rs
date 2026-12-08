@@ -1,6 +1,7 @@
+use octarium_domain::files::{DraftSourceState, FileDraft};
 use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
-use super::{DraftSourceState, DraftStore, FileDraft};
+use super::DraftStore;
 use crate::files::service::LineEnding;
 
 #[test]

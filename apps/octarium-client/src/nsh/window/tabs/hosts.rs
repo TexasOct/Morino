@@ -12,10 +12,10 @@ use octarium_ui_browser::kind::BrowserKindHost;
 use octarium_ui_browser::window::BrowserWindowState;
 use octarium_ui_files::kind::FileKindHost;
 use octarium_ui_git::view::git::tab::GitKindHost;
-use octarium_ui_sessions::window::kind::SessionKindHost;
-use octarium_ui_sessions::window::tab::{SessionRowFacts, SessionTabHost};
 use octarium_ui_sessions::reading::row::SessionRow;
+use octarium_ui_sessions::window::kind::SessionKindHost;
 use octarium_ui_sessions::window::tab::SessionTabFacts;
+use octarium_ui_sessions::window::tab::{SessionRowFacts, SessionTabHost};
 use octarium_ui_terminal::kind::TerminalKindHost;
 use octarium_ui_theme::style::StatusLight;
 use octarium_ui_window::dock::tabs::DockCopy;
@@ -431,7 +431,7 @@ impl TerminalKindHost for ViewState {
         Pane::new(self).open_terminal();
     }
 
-    fn open_agent(&self, kind: octarium_api::terminal_agents::TerminalAgentKind) {
+    fn open_agent(&self, kind: octarium_domain::workspace::TerminalAgentKind) {
         Pane::new(self).open_agent(kind);
     }
 

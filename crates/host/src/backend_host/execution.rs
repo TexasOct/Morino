@@ -11,13 +11,13 @@ use std::{
 use anyhow::{Context as _, Result, bail};
 use octarium_api::ServiceId;
 
-use crate::{
-    domain::SessionId,
-    runtime::{
-        EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
-    },
-    sessions::RuntimeAdapter,
-};
+use crate::domain::SessionId;
+use crate::runtime::EventReadyWake;
+use crate::runtime::RuntimeCommandError;
+use crate::runtime::RuntimeEvent;
+use crate::runtime::RuntimeStatus;
+use crate::runtime::RuntimeStopOutcome;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 const MAX_HEADER_BYTES: u64 = 8192;
 const MAX_RESERVATIONS: usize = 256;

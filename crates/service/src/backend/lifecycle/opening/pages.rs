@@ -4,13 +4,14 @@ use std::sync::Arc;
 use octarium_api::{BackendError, ErrorCode, QueryResult, SessionKey, requests::RequestPhase};
 
 use super::{OpeningResult, Outcome, PreviewPending};
-use crate::{
-    backend::{
-        LocalBackendWorker, QueryCompletion, RetainedOutcome,
-        history::pages::{Fence, PageAnchor, history_authority_cause, history_authority_error},
-    },
-    sessions::service::RuntimeAdapter,
-};
+use crate::backend::LocalBackendWorker;
+use crate::backend::QueryCompletion;
+use crate::backend::RetainedOutcome;
+use crate::backend::history::pages::Fence;
+use crate::backend::history::pages::PageAnchor;
+use crate::backend::history::pages::history_authority_cause;
+use crate::backend::history::pages::history_authority_error;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn page_fence(&self, key: &SessionKey) -> Result<Fence, BackendError> {

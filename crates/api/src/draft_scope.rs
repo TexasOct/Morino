@@ -71,4 +71,4 @@ impl DraftScope {
     }
 }
 
-pub use octarium_domain::files::DraftAdapterError;
+use octarium_domain::files::DraftAdapterError;

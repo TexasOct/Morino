@@ -689,7 +689,7 @@ fn default_history_preview_budget_accepts_more_than_the_text_preview_limit() {
         entry
     )
     .into_bytes();
-    assert!(bytes.len() as u64 > crate::files::MAX_PREVIEW_BYTES);
+    assert!(bytes.len() as u64 > octarium_domain::files::MAX_PREVIEW_BYTES);
     fs::write(&source, &bytes).unwrap();
     let tree = file_tree(h._dir.path());
     let query = h

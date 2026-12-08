@@ -31,7 +31,7 @@ fn retry_during_loading_is_not_duplicated_and_late_draft_cannot_replace_edited_t
             baseline_text: Some("base".into()),
             baseline_fingerprint: Some(fingerprint(1)),
             line_ending: LineEnding::CrLf,
-            source_state: octarium_store::persistence::DraftSourceState::Dirty,
+            source_state: octarium_domain::files::DraftSourceState::Dirty,
         },
     )));
     assert_eq!(document.view().text, "newer user text");

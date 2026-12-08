@@ -9,11 +9,11 @@ use octarium_api::{
 };
 use octarium_domain::session::message::ExtensionMethod;
 
-use crate::{
-    backend::LocalBackendWorker,
-    domain::{ConversationPhase, RuntimeState, SessionId},
-    sessions::service::RuntimeAdapter,
-};
+use crate::backend::LocalBackendWorker;
+use crate::domain::ConversationPhase;
+use crate::domain::RuntimeState;
+use crate::domain::SessionId;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 #[derive(Default)]
 pub(in crate::backend) struct ExtensionState {

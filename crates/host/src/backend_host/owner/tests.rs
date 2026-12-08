@@ -6,15 +6,16 @@ use std::sync::{
 use octarium_api::{Command, CommandResult, Query, QueryResult, RequestPoll};
 
 use super::*;
-use crate::{
-    domain::{
-        SessionId,
-        workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
-    },
-    persistence::UiStateV3,
-    runtime::{RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
-    sessions::RuntimeAdapter,
-};
+use crate::domain::SessionId;
+use crate::domain::workspace::ProjectId;
+use crate::domain::workspace::ProjectMetadata;
+use crate::domain::workspace::WorkspaceDefinition;
+use crate::domain::workspace::WorkspaceId;
+use crate::persistence::UiStateV3;
+use crate::runtime::RuntimeCommandError;
+use crate::runtime::RuntimeStatus;
+use crate::runtime::RuntimeStopOutcome;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 #[test]
 fn reservation_without_a_directory_refuses_without_acquiring_or_reading_settings() {

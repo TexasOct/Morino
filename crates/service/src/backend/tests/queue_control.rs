@@ -845,7 +845,7 @@ fn queue_control_refuses_preexisting_close_settings_and_unsent_prompt_ownership(
                     &key.session,
                     "held".into(),
                     false,
-                    crate::sessions::resource::ComposerMode::Steer,
+                    octarium_domain::session::presentation::ComposerMode::Steer,
                 );
             }
         }

@@ -1017,7 +1017,7 @@ fn prepare_launch(
         *terminal.agent.lock_or_recover() = Some(reporter);
         let prepared = match locator {
             Some(locator) => octarium_terminal_agents::PreparedAgent::restore_cancellable(
-                &octarium_api::terminal_agents::TerminalAgentRestore::new(kind)
+                &octarium_domain::workspace::TerminalAgentRestore::new(kind)
                     .with_locator(Some(locator)),
                 &helper,
                 &root,

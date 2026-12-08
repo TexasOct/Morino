@@ -10,7 +10,9 @@ use octarium_domain::{
     workspace::{WorkspaceDefinition, WorkspaceId},
 };
 use octarium_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker, allocate_service_id};
-use octarium_sessions::service::{RuntimeAdapter, RuntimeService, WorkerSpawner};
+use octarium_sessions::service::RuntimeService;
+use octarium_sessions::service::WorkerSpawner;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 use octarium_store::{
     files::{FileServiceAdapter, WorkspaceService},
     persistence::{DraftStore, UiMetadataStore},

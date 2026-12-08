@@ -238,7 +238,7 @@ mod tests {
 
     #[test]
     fn cursor_and_droid_prepare_only_launch_scoped_hook_configuration() {
-        use octarium_api::terminal_agents::TerminalAgentKind as Kind;
+        use octarium_domain::workspace::TerminalAgentKind as Kind;
         use std::os::unix::fs::PermissionsExt as _;
 
         for (kind, version) in [

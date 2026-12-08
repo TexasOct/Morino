@@ -4,13 +4,13 @@ name              = "octarium-ui-window"
 version.workspace = true
 
 [dependencies]
-nsh-base.workspace            = true
-nsh-core.workspace            = true
-octarium-api.workspace        = true
-octarium-domain.workspace     = true
-octarium-i18n.workspace       = true
-octarium-sync.workspace       = true
+nsh-base.workspace              = true
+nsh-core.workspace              = true
+octarium-api.workspace          = true
+octarium-domain.workspace       = true
+octarium-i18n.workspace         = true
+octarium-sync.workspace         = true
 octarium-ui-component.workspace = true
-octarium-ui-plugin.workspace  = true
-octarium-ui-theme.workspace   = true
-serde_json.workspace          = true
+octarium-ui-plugin.workspace    = true
+octarium-ui-theme.workspace     = true
+serde_json.workspace            = true

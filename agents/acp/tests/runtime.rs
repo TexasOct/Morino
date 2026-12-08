@@ -10,7 +10,7 @@ use std::{
 
 #[path = "support/registration.rs"]
 mod agent;
-use octarium_acp::protocol::AcpAgentConfig;
+use agent_client_protocol::AcpAgentConfig;
 use octarium_agent_protocol::*;
 use octarium_domain::{
     ConversationState, SessionId,

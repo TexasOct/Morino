@@ -75,7 +75,7 @@ pub trait TerminalFactory: Send + 'static {
     type Runtime: TerminalRuntime;
     fn with_agent(
         self,
-        _kind: octarium_api::terminal_agents::TerminalAgentKind,
+        _kind: octarium_domain::workspace::TerminalAgentKind,
     ) -> Result<Self, String>
     where
         Self: Sized,
@@ -85,7 +85,7 @@ pub trait TerminalFactory: Send + 'static {
     /// Exact cold restart; the implementation must not substitute Last or a fresh session.
     fn with_restore(
         self,
-        _restore: octarium_api::terminal_agents::TerminalAgentRestore,
+        _restore: octarium_domain::workspace::TerminalAgentRestore,
     ) -> Result<Self, String>
     where
         Self: Sized,

@@ -224,11 +224,11 @@ impl Pane {
         self.open_terminal_kind(None);
     }
 
-    pub(crate) fn open_agent(&self, kind: octarium_api::terminal_agents::TerminalAgentKind) {
+    pub(crate) fn open_agent(&self, kind: octarium_domain::workspace::TerminalAgentKind) {
         self.open_terminal_kind(Some(kind));
     }
 
-    fn open_terminal_kind(&self, agent: Option<octarium_api::terminal_agents::TerminalAgentKind>) {
+    fn open_terminal_kind(&self, agent: Option<octarium_domain::workspace::TerminalAgentKind>) {
         if self.state.navigation_blocked() || self.state.leaf_close_locked() {
             return;
         }

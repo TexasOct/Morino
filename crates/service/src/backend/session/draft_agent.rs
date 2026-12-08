@@ -6,10 +6,9 @@ use octarium_api::{
 };
 use octarium_domain::SessionId;
 
-use crate::{
-    backend::LocalBackendWorker,
-    sessions::{SettingsFailureKind, service::RuntimeAdapter},
-};
+use crate::backend::LocalBackendWorker;
+use crate::sessions::SettingsFailureKind;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn lock_draft_agent(&mut self, key: &SessionKey) {

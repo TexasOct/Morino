@@ -1,9 +1,10 @@
 //! Physical PTY → foreground observer → backend reducer → replay metadata.
-use octarium_api::terminal_agents::{
-    TerminalAgentCoverage as Coverage, TerminalAgentKind as Kind,
-    TerminalAgentLifecycle as Lifecycle, TerminalAgentSnapshot, TerminalAgentTurn as Turn,
-    TerminalAgentWork as Work,
-};
+use octarium_api::terminal_agents::TerminalAgentCoverage as Coverage;
+use octarium_api::terminal_agents::TerminalAgentLifecycle as Lifecycle;
+use octarium_api::terminal_agents::TerminalAgentSnapshot;
+use octarium_api::terminal_agents::TerminalAgentTurn as Turn;
+use octarium_api::terminal_agents::TerminalAgentWork as Work;
+use octarium_domain::workspace::TerminalAgentKind as Kind;
 use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
 use octarium_store::persistence::{DraftStore, UiMetadataStore, UiStateV3};
 use octarium_sync::PoisonExt;

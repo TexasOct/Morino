@@ -97,9 +97,9 @@ pub enum WirePtyAgentKind {
     Copilot,
     Droid,
 }
-impl From<octarium_api::terminal_agents::TerminalAgentKind> for WirePtyAgentKind {
-    fn from(value: octarium_api::terminal_agents::TerminalAgentKind) -> Self {
-        use octarium_api::terminal_agents::TerminalAgentKind as K;
+impl From<octarium_domain::workspace::TerminalAgentKind> for WirePtyAgentKind {
+    fn from(value: octarium_domain::workspace::TerminalAgentKind) -> Self {
+        use octarium_domain::workspace::TerminalAgentKind as K;
         match value {
             K::ClaudeCode => Self::ClaudeCode,
             K::OpenCode => Self::OpenCode,
@@ -113,7 +113,7 @@ impl From<octarium_api::terminal_agents::TerminalAgentKind> for WirePtyAgentKind
         }
     }
 }
-impl From<WirePtyAgentKind> for octarium_api::terminal_agents::TerminalAgentKind {
+impl From<WirePtyAgentKind> for octarium_domain::workspace::TerminalAgentKind {
     fn from(value: WirePtyAgentKind) -> Self {
         match value {
             WirePtyAgentKind::ClaudeCode => Self::ClaudeCode,
@@ -193,7 +193,8 @@ mod tests {
 
     #[test]
     fn terminal_profiles_roundtrip_with_the_same_keys_across_wire_and_restore() {
-        use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentRestore};
+        use octarium_domain::workspace::TerminalAgentKind;
+        use octarium_domain::workspace::TerminalAgentRestore;
 
         use crate::{ids, workspace::provisioning::WireTerminalAgentKind};
 

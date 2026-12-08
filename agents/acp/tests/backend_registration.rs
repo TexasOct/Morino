@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 #[path = "support/registration.rs"]
 mod agent;
-use octarium_acp::protocol::AcpAgentConfig;
+use agent_client_protocol::AcpAgentConfig;
 use octarium_agent_protocol::{AgentKey, AgentRegistry};
 use octarium_api::{
     Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey, commands::PromptMode,

@@ -8,11 +8,10 @@ use octarium_api::{
 };
 
 use super::{Pending, session_error};
-use crate::{
-    backend::LocalBackendWorker,
-    domain::SessionId,
-    sessions::{SettingsFailureKind, service::RuntimeAdapter},
-};
+use crate::backend::LocalBackendWorker;
+use crate::domain::SessionId;
+use crate::sessions::SettingsFailureKind;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     #[cfg(test)]

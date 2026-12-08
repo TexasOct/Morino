@@ -1,13 +1,13 @@
 //! Saved-history read results for clients that retain presentation state.
 use std::path::PathBuf;
 
-use octarium_domain::session::{
-    history::HistoryBatch, subagents::observation::RetainedObservation,
+use octarium_domain::{
+    files::FileFingerprint,
+    session::{history::HistoryBatch, subagents::observation::RetainedObservation},
 };
 
 use crate::{
     commands::{ModelChoice, ThinkingChoice},
-    files::FileFingerprint,
     identity::SessionKey,
 };
 

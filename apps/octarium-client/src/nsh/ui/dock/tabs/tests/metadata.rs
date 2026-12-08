@@ -2,10 +2,12 @@
 use std::sync::Arc;
 
 use nsh_core::element::Root;
-use octarium_api::terminal_agents::{
-    TerminalAgentCoverage, TerminalAgentKind, TerminalAgentLifecycle, TerminalAgentRunId,
-    TerminalAgentSnapshot, TerminalAgentWork,
-};
+use octarium_api::terminal_agents::TerminalAgentCoverage;
+use octarium_api::terminal_agents::TerminalAgentLifecycle;
+use octarium_api::terminal_agents::TerminalAgentRunId;
+use octarium_api::terminal_agents::TerminalAgentSnapshot;
+use octarium_api::terminal_agents::TerminalAgentWork;
+use octarium_domain::workspace::TerminalAgentKind;
 use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_ui_terminal::view::{TerminalActions, TerminalTabState};
 use octarium_ui_theme::style::dimension;

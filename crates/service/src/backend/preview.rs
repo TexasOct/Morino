@@ -5,13 +5,13 @@
 //! only owner of the original envelope and its suffix.
 
 use octarium_agent_protocol::AgentObservation;
+use octarium_domain::session::presentation::ClosePhase;
 use octarium_logging::{EventSpec, FieldKind, FieldSpec, Level, Logger};
 use octarium_sessions::resource::{HistorySource, RetainedOwner, SessionResource};
 
 use crate::{
     domain::session::projection::{PreviewBudget, PreviewUsage},
     runtime::RuntimeEvent,
-    sessions::resource::ClosePhase,
 };
 
 const PRESSURE_FIELDS: &[FieldSpec] = &[

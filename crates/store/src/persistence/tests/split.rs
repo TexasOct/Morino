@@ -2,7 +2,8 @@
 
 use std::{fs, path::Path};
 
-use octarium_api::BackendId;
+use octarium_api::{BackendId, DraftScope};
+use octarium_domain::files::{DraftAdapterError, DraftSourceState, FileDraft};
 use octarium_domain::{
     SessionId,
     settings::appearance::{AppearancePreference, ThemePreset},
@@ -13,11 +14,9 @@ use tempfile::tempdir;
 use super::*;
 use crate::{
     persistence::{
-        BackendStateV2, DraftScope, GenerationDraftStore, MigrationError, MigrationOutcome,
-        MigrationRequest, SplitStorePaths,
-        drafts::{DraftSourceState, FileDraft},
-        load_activation, migrate, paths_for_metadata_store, plan_generation, read_generation,
-        valid_generation_name, valid_workspace_reference,
+        BackendStateV2, GenerationDraftStore, MigrationError, MigrationOutcome, MigrationRequest,
+        SplitStorePaths, load_activation, migrate, paths_for_metadata_store, plan_generation,
+        read_generation, valid_generation_name, valid_workspace_reference,
     },
     workspaces::dock::WorkspaceSnapshot,
 };
@@ -569,7 +568,7 @@ fn file_draft_adapter_enforces_scoped_keys() {
     };
     assert!(matches!(
         crate::persistence::FilesClientPersistence::load_file(&adapter, &foreign),
-        Err(crate::persistence::DraftAdapterError::WrongBackend)
+        Err(DraftAdapterError::WrongBackend)
     ));
 
     // A different workspace in the same backend is refused as well.
@@ -582,7 +581,7 @@ fn file_draft_adapter_enforces_scoped_keys() {
     };
     assert!(matches!(
         crate::persistence::FilesClientPersistence::load_file(&adapter, &wrong_workspace),
-        Err(crate::persistence::DraftAdapterError::WrongWorkspace)
+        Err(DraftAdapterError::WrongWorkspace)
     ));
 
     // The scoped key round-trips a real draft.

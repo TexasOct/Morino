@@ -6,13 +6,12 @@ use std::sync::{
 };
 
 use nsh_core::element::reactive::Runtime;
-use octarium_api::{
-    BackendId, WorkspaceKey,
-    files::{DraftAdapterError, FileDraft, FilesClientPersistence},
-    identity::FileKey,
-};
+use octarium_api::{BackendId, WorkspaceKey, files::FilesClientPersistence, identity::FileKey};
 use octarium_domain::{
-    files::{EditableText, FileFingerprint, FileOperationError, FileSaveRequest, LineEnding},
+    files::{
+        DraftAdapterError, EditableText, FileDraft, FileFingerprint, FileOperationError,
+        FileSaveRequest, LineEnding,
+    },
     workspace::{WorkspaceFileId, WorkspaceId},
 };
 use octarium_ui_files::{

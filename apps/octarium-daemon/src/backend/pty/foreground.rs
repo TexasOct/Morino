@@ -5,7 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentObservation as Observation};
+use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
+use octarium_domain::workspace::TerminalAgentKind;
 use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_service::TerminalAgentAdmission;
 use octarium_sync::PoisonExt;

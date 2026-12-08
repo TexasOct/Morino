@@ -12,7 +12,7 @@ anyhow.workspace                   = true
 base64.workspace                   = true
 getrandom.workspace                = true
 libc.workspace                     = true
-notify                             = "=9.0.0"
+notify.workspace                   = true
 octarium-acp.workspace             = true
 octarium-agent-protocol.workspace  = true
 octarium-api.workspace             = true

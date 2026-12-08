@@ -616,7 +616,7 @@ fn saving_a_file_writes_through_the_contained_service_and_advances_generation() 
             file: key.clone(),
             generation: 0,
             text: Arc::new("edited".to_owned()),
-            line_ending: octarium_api::files::LineEnding::Lf,
+            line_ending: octarium_domain::files::LineEnding::Lf,
             target: octarium_api::files::SaveTarget::Existing {
                 expected: fingerprint,
             },
@@ -643,7 +643,7 @@ fn saving_a_file_writes_through_the_contained_service_and_advances_generation() 
             file: key,
             generation: 0,
             text: Arc::new("stale".to_owned()),
-            line_ending: octarium_api::files::LineEnding::Lf,
+            line_ending: octarium_domain::files::LineEnding::Lf,
             target: octarium_api::files::SaveTarget::RecreateConfirmed,
         })
         .unwrap();

@@ -22,14 +22,15 @@ pub(crate) use octarium_telemetry as instrumentation;
 pub mod resource;
 pub mod runtime;
 pub mod service;
+
 #[cfg_attr(not(test), allow(dead_code))]
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
 
 pub use resource::{
-    BlockIdentity, ClosePhase, CloseRequest, CloseStateError, ComposerMode, EventRejection,
-    RoutedEvent, RuntimeAttachError, RuntimeLease, SessionResource, StopDirective,
-    TranscriptRevision, WorkspaceSwitchCommit, WorkspaceSwitchError, WorkspaceSwitchPrepare,
+    BlockIdentity, CloseStateError, EventRejection, RoutedEvent, RuntimeAttachError, RuntimeLease,
+    SessionResource, TranscriptRevision, WorkspaceSwitchCommit, WorkspaceSwitchError,
+    WorkspaceSwitchPrepare,
     settings::{
         SessionSettings, SettingsFailure, SettingsFailureKind, SettingsIntent, SettingsOperation,
         SettingsStage,
@@ -41,7 +42,6 @@ pub use runtime::host::{
 };
 pub use service::{
     BoundedPollFailure, DispatchRevocation, DispatchRevoked, DrainResult, ExecutionFeedback,
-    ExecutionReady, IdleRelease, RetiringStart, RoutedExecutionEvent, RuntimeAdapter,
-    RuntimeDispatchOwner, RuntimeDispatchPermit, RuntimeService, StartOutcome, WorkerJob,
-    WorkerSpawner,
+    ExecutionReady, IdleRelease, RetiringStart, RoutedExecutionEvent, RuntimeDispatchOwner,
+    RuntimeDispatchPermit, RuntimeService, StartOutcome, WorkerJob, WorkerSpawner,
 };

@@ -1,3 +1,4 @@
+use octarium_domain::files::FileFingerprint;
 use octarium_domain::workspace::WorkspaceFileId;
 
 use crate::{commands::ReleasePreparation, files::*, identity::*, snapshots::*};

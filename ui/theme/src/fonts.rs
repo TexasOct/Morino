@@ -8,8 +8,6 @@
 //! a concrete installed family. A renderer adapter applies preferences itself;
 //! this module only answers which family text must be laid out in.
 
-pub use octarium_domain::settings::fonts::{FontPreferences, FontTarget};
-
 /// The virtual system-UI family name, not an installed font.
 pub const SYSTEM_UI_DEFAULT: &str = ".SystemUIFont";
 
@@ -29,6 +27,8 @@ pub fn reading_family_for(family: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use octarium_domain::settings::fonts::{FontPreferences, FontTarget};
+
     use super::*;
 
     #[test]

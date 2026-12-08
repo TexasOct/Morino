@@ -1,7 +1,7 @@
 use std::sync::atomic::AtomicUsize;
 
 use octarium_api::identity::FileKey;
-use octarium_store::persistence::{DraftAdapterError, DraftSourceState, FileDraft};
+use octarium_domain::files::{DraftAdapterError, DraftSourceState, FileDraft};
 
 use super::*;
 
@@ -14,7 +14,7 @@ fn restored(scope: &FilesScope) -> FileDraft {
         text: "recover me 中文".into(),
         baseline_text: Some("base".into()),
         baseline_fingerprint: Some(fingerprint(1)),
-        line_ending: octarium_store::files::LineEnding::CrLf,
+        line_ending: octarium_domain::files::LineEnding::CrLf,
         source_state: DraftSourceState::Deleted,
     }
 }

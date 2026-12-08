@@ -7,8 +7,9 @@ use crate::port::{GitService, PreparedGit};
 use octarium_api::{BackendError, WorkspaceKey};
 use octarium_ui_ipc::request::{RequestError, Requests};
 
+pub use exchange::GitCancellation;
 use exchange::GitError;
-pub use exchange::{GitCancellation, RemoteGitOperation, RemoteGitResult};
+pub(crate) use exchange::{RemoteGitOperation, RemoteGitResult};
 
 #[derive(Clone)]
 pub struct RemoteGit {

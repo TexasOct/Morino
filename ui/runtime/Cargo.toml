@@ -4,9 +4,9 @@ name              = "octarium-ui-runtime"
 version.workspace = true
 
 [dependencies]
-octarium-api.workspace          = true
-octarium-domain.workspace       = true
-octarium-sync.workspace         = true
-octarium-ui-plugin.workspace    = true
-serde.workspace                 = true
-tokio.workspace                 = true
+octarium-api.workspace       = true
+octarium-domain.workspace    = true
+octarium-sync.workspace      = true
+octarium-ui-plugin.workspace = true
+serde.workspace              = true
+tokio.workspace              = true

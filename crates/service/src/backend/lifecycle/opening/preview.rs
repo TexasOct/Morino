@@ -10,13 +10,11 @@ use octarium_api::{
 };
 
 use super::{OpeningResult, Outcome, PreviewPending, session_error};
-use crate::{
-    backend::{
-        LocalBackendWorker, QueryCompletion, RetainedOutcome,
-        history::pages::history_authority_cause,
-    },
-    sessions::service::RuntimeAdapter,
-};
+use crate::backend::LocalBackendWorker;
+use crate::backend::QueryCompletion;
+use crate::backend::RetainedOutcome;
+use crate::backend::history::pages::history_authority_cause;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 pub(in crate::backend) fn retain_query_outcome(
     result: &Result<QueryResult, BackendError>,

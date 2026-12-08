@@ -469,7 +469,7 @@ fn stale_foreign_and_closed_heads_pass_preflight_and_keep_normal_rejections() {
     let mut closed = SessionResource::new(resource_summary(&closed_id));
     assert!(matches!(
         closed.request_close(Instant::now()),
-        crate::CloseRequest::ReleaseImmediately
+        crate::resource::CloseRequest::ReleaseImmediately
     ));
     assert!(closed.is_disposed());
     let closed_head = start(&closed_id, "closed", &"x".repeat(8 * MIB + 1));

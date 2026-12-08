@@ -1,4 +1,5 @@
-use octarium_agent_protocol::{AgentProfile, Capability, ToolCategory};
+use octarium_agent_protocol::{AgentProfile, Capability};
+use octarium_domain::session::tool::ToolCategory;
 
 use super::PiProfile as PiAgent;
 

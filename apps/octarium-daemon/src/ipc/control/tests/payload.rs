@@ -252,12 +252,12 @@ fn results_roundtrip_through_a_bounded_writer_queue_including_chunked_results() 
 
 #[test]
 fn history_page_stream_exceeds_the_generic_object_limit() {
+    use octarium_domain::session::history::CanonicalEntryKind as WireCanonicalEntryKind;
     use octarium_protocol::{HistoryData, decode_payload};
     use octarium_wire::{
         catalog::WireQueryResult,
         conversation::{
-            WireCanonicalEntryKind, WireEntryMetadata, WireSessionEntry, WireSessionEntryKind,
-            WireSessionHistoryPage,
+            WireEntryMetadata, WireSessionEntry, WireSessionEntryKind, WireSessionHistoryPage,
         },
         ids::{WireBackendId, WireServiceId, WireSessionKey, WireWorkspaceKey},
     };

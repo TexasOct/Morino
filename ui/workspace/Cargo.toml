@@ -4,15 +4,15 @@ name              = "octarium-ui-workspace"
 version.workspace = true
 
 [dependencies]
-octarium-api.workspace  = true
-octarium-ui-ipc.workspace = true
-octarium-ui-plugin.workspace = true
-octarium-ui-runtime.workspace = true
-octarium-ui-store.workspace = true
+octarium-api.workspace        = true
 octarium-domain.workspace     = true
 octarium-protocol.workspace   = true
-octarium-sync.workspace = true
+octarium-sync.workspace       = true
+octarium-ui-ipc.workspace     = true
+octarium-ui-plugin.workspace  = true
+octarium-ui-runtime.workspace = true
+octarium-ui-store.workspace   = true
 octarium-wire.workspace       = true
 serde.workspace               = true
 serde_json.workspace          = true
-tokio.workspace = true
+tokio.workspace               = true

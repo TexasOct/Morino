@@ -10,7 +10,8 @@ use octarium_api::{
     snapshots::SessionRecord,
 };
 
-use crate::{backend::LocalBackendWorker, sessions::service::RuntimeAdapter};
+use crate::backend::LocalBackendWorker;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     // ---- Queries ----------------------------------------------------------

@@ -7,7 +7,7 @@ use super::{
     *,
 };
 
-pub use octarium_domain::files::{FileImage, MAX_IMAGE_BYTES, is_image_path};
+pub(crate) use octarium_domain::files::{FileImage, MAX_IMAGE_BYTES, is_image_path};
 
 pub trait FileImageSnapshotExt: Sized {
     /// Reconstructs a daemon-provided immutable snapshot without touching the

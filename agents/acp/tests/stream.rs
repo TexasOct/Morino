@@ -1,9 +1,7 @@
 use std::time::{Duration, Instant};
 
-use octarium_acp::{
-    AcpStream, SessionOptions, StreamError, StreamEvent, StreamProjection,
-    protocol::{AcpAgentConfig, v1::schema as acp},
-};
+use agent_client_protocol::{AcpAgentConfig, v1::schema as acp};
+use octarium_acp::{AcpStream, SessionOptions, StreamError, StreamEvent, StreamProjection};
 use octarium_domain::{
     ConversationState,
     session::{

@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -624,6 +624,94 @@ fn declares_flat_ui_package(line: &str) -> bool {
 
 // Inspect declarations and allow continued feature lists. Reject aliases and
 // other multiline syntax until the scanner can account for their edges.
+// Shared external crates must be declared once in the workspace table. An
+// inline version or feature list in a single member silently forks the build
+// graph: base64 0.22 once shipped beside 0.23 this way.
+#[test]
+fn external_dependencies_shared_by_multiple_crates_use_the_workspace_table() {
+    let root = workspace_root();
+    let mut manifests = Vec::new();
+    for group in ["apps", "crates", "ui", "agents"] {
+        collect_manifests(&root.join(group), &mut manifests);
+    }
+    assert!(!manifests.is_empty(), "no member manifests found");
+
+    let mut declared: BTreeMap<String, BTreeSet<PathBuf>> = BTreeMap::new();
+    let mut inline = Vec::new();
+    for path in manifests {
+        let manifest = source(&path);
+        let mut section = "";
+        for line in manifest.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if line.starts_with('[') {
+                section = line.trim_start_matches('[').trim_end_matches(']');
+                continue;
+            }
+            let dependencies = section == "dependencies"
+                || section == "dev-dependencies"
+                || section == "build-dependencies"
+                || section.ends_with(".dependencies")
+                || section.ends_with(".dev-dependencies")
+                || section.ends_with(".build-dependencies");
+            if !dependencies {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let key = key.trim().trim_matches('"');
+            let name = key.split('.').next().unwrap_or_default();
+            if name.is_empty() || name.starts_with("octarium-") {
+                continue;
+            }
+            declared
+                .entry(name.to_owned())
+                .or_default()
+                .insert(path.clone());
+            let workspace = key.contains(".workspace") || value.contains("workspace = true");
+            if !workspace {
+                inline.push((name.to_owned(), path.clone(), line.to_owned()));
+            }
+        }
+    }
+
+    let mut offenders = Vec::new();
+    for (name, manifests) in &declared {
+        if manifests.len() < 2 {
+            continue;
+        }
+        for (inline_name, path, line) in &inline {
+            if inline_name == name {
+                offenders.push(format!("{}: {line}", path.display()));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "external crates declared by multiple members must use the workspace table:\n{}",
+        offenders.join("\n")
+    );
+}
+
+fn collect_manifests(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.file_name().is_some_and(|name| name == "target") {
+                continue;
+            }
+            collect_manifests(&path, out);
+        } else if path.file_name().is_some_and(|name| name == "Cargo.toml") {
+            out.push(path);
+        }
+    }
+}
+
 fn production_dependencies(manifest: &str) -> BTreeSet<String> {
     let mut section = "";
     let mut dependencies = BTreeSet::new();

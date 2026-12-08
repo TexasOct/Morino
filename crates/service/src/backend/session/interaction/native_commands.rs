@@ -4,10 +4,9 @@ use std::time::{Duration, Instant};
 
 use octarium_api::identity::RuntimeLease;
 
-use crate::{
-    backend::*,
-    sessions::service::{InspectionAttemptError, RuntimeAdapter},
-};
+use crate::backend::*;
+use crate::sessions::service::InspectionAttemptError;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 pub(in crate::backend) struct PendingCompact {
     lease: RuntimeLease,

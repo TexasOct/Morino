@@ -4,10 +4,8 @@
 //! through the injected [`SourceFiles`].
 use std::sync::Arc;
 
-use octarium_api::{
-    files::{FileDraft, FilesClientPersistence},
-    identity::FileKey,
-};
+use octarium_api::{files::FilesClientPersistence, identity::FileKey};
+use octarium_domain::files::FileDraft;
 use octarium_domain::{
     files::{
         EditableText, FileFingerprint, FileImage, FileLoadRequest, FileOperationError,

@@ -6,11 +6,8 @@ use std::sync::{
     mpsc,
 };
 
-use octarium_api::{
-    WorkspaceKey,
-    files::{DraftSourceState, FileDraft, FilesClientPersistence},
-    identity::FileKey,
-};
+use octarium_api::{WorkspaceKey, files::FilesClientPersistence, identity::FileKey};
+use octarium_domain::files::{DraftSourceState, FileDraft};
 use octarium_domain::{
     files::{
         CloseDecision, ConflictDecision, FileImage, FileOperationError, FileResource,

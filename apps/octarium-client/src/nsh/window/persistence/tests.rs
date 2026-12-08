@@ -308,9 +308,9 @@ fn daemon_multiple_terminal_layout_round_trip_preserves_exact_owners() {
         .unwrap();
     hook.stdin.take().unwrap().write_all(br#"{"hook_event_name":"SessionStart","source":"startup","session_id":"fixture-session","session_title":"Fixture Claude"}"#).unwrap();
     assert!(hook.wait().unwrap().success());
-    use octarium_api::terminal_agents::{
-        TerminalAgentCoverage, TerminalAgentKind, TerminalAgentLifecycle,
-    };
+    use octarium_api::terminal_agents::TerminalAgentCoverage;
+    use octarium_api::terminal_agents::TerminalAgentLifecycle;
+    use octarium_domain::workspace::TerminalAgentKind;
     wait(&|| {
         launched.controller.latest().is_some_and(|view| {
             view.agent.as_ref().is_some_and(|agent| {

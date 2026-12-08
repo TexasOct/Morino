@@ -244,7 +244,7 @@ fn modern_header_is_compact_with_left_metadata_and_right_actions() {
 
 #[test]
 fn unavailable_source_mounts_only_a_centered_retry_until_the_read_succeeds() {
-    use octarium_store::files::FileOperationError;
+    use octarium_domain::files::FileOperationError;
 
     use crate::editor::tests::{editor_with_scripted_loads, wait};
 
@@ -473,10 +473,9 @@ fn localized_status_prioritizes_in_flight_and_decision_states() {
 fn image_document_mounts_image_tab_surface_instead_of_text_editor() {
     use std::sync::{Arc, atomic::AtomicU64};
 
+    use octarium_domain::files::{EditableText, FileFingerprint, FileImage, FileOperationError};
     use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
-    use octarium_store::files::{
-        EditableText, FileFingerprint, FileImage, FileOperationError, WorkspaceService,
-    };
+    use octarium_store::files::WorkspaceService;
 
     struct PngSource {
         dir: std::path::PathBuf,
@@ -502,7 +501,7 @@ fn image_document_mounts_image_tab_surface_instead_of_text_editor() {
         }
         fn save(
             &self,
-            _request: octarium_store::files::FileSaveRequest,
+            _request: octarium_domain::files::FileSaveRequest,
         ) -> Result<FileFingerprint, FileOperationError> {
             Err(FileOperationError::Denied)
         }

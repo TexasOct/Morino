@@ -29,10 +29,9 @@ mod registry;
 pub use permission::PermissionLease;
 pub use provisioning::{
     PreparedWorkspaceExecution, PreparedWorkspaceReservation, WorkspaceExecutionOriginal,
-    WorkspaceExecutionOutcome, WorkspaceNativeAcceptance, WorkspaceProvisioningOutcome,
-    WorkspaceReservation, WorkspaceReservationOriginal,
+    WorkspaceReservationOriginal,
 };
-pub use registry::{PreparedRegistryCommand, RegistryCommandObservation, RegistryCommandOutcome};
+pub use registry::{PreparedRegistryCommand, RegistryCommandObservation};
 
 #[cfg(test)]
 mod tests;

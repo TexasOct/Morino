@@ -1633,10 +1633,9 @@ fn prewarmed_detail_can_seed_reading_before_window_demand() {
 #[test]
 fn editor_recovers_file_draft_from_a_preexisting_session() {
     use octarium_api::commands::SessionOpenSource;
+    use octarium_api::{DraftScope, files::FilesClientPersistence};
+    use octarium_domain::files::{DraftSourceState, FileDraft};
     use octarium_domain::{SessionId, workspace::WorkspaceFileId};
-    use octarium_store::persistence::{
-        DraftScope, DraftSourceState, FileDraft, FilesClientPersistence,
-    };
 
     let (connection, daemon, workspace, directory) = registered_workspace_fixture(|_| {});
     let control = daemon.0.as_ref().unwrap().control();
@@ -1726,8 +1725,8 @@ fn editor_recovers_file_draft_from_a_preexisting_session() {
 
 #[test]
 fn editor_recovers_file_draft_without_an_owning_session() {
+    use octarium_api::{DraftScope, files::FilesClientPersistence};
     use octarium_domain::workspace::WorkspaceFileId;
-    use octarium_store::persistence::{DraftScope, FilesClientPersistence};
     use octarium_ui_files::editor::{EditorAction, EditorIntent};
 
     let (connection, daemon, key, directory) = registered_workspace_fixture(|root| {
@@ -1988,7 +1987,10 @@ fn draft_worktree_real_daemon_uses_isolated_root_and_preserves_source_checkout()
     // the daemon, before allocating a managed directory or mutating Git.
     {
         use octarium_api::git::{GitMutation, GitWorktreeCheckout};
-        use octarium_ui_git::ipc::{GitCancellation, RemoteGitOperation, RemoteGitResult};
+        use octarium_api::git::{
+            GitOperation as RemoteGitOperation, GitOperationResult as RemoteGitResult,
+        };
+        use octarium_ui_git::ipc::GitCancellation;
 
         let lane = control.registry_client_at(&service).unwrap();
         octarium_ui_workspace::registry::set_project_archived(

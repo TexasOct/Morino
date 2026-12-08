@@ -561,7 +561,7 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
     resource.attach_runtime(1).unwrap();
     if matches!(
         resource.request_close(Instant::now()),
-        octarium_sessions::resource::CloseRequest::AwaitDecision
+        octarium_domain::session::presentation::CloseRequest::AwaitDecision
     ) {
         resource.confirm_stop_and_close(Instant::now()).unwrap();
     }

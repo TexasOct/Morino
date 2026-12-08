@@ -2,11 +2,9 @@
 //! Native acceptance is historical evidence, not a lease or draft settlement.
 use octarium_api::{BackendError, ServiceId, workspace::drafts::WorkspaceDraftExecution};
 use octarium_protocol::RequestId;
+use octarium_ui_workspace::provisioning::WorkspaceExecutionOutcome;
 use octarium_ui_workspace::provisioning::{
     Execute, ExecutionOriginal, Prepared, draft_execution, inspect_execution,
-};
-pub use octarium_ui_workspace::provisioning::{
-    WorkspaceExecutionOutcome, WorkspaceNativeAcceptance,
 };
 use octarium_wire::workspace::provisioning::{
     FEATURE_WORKSPACE_EXECUTION, FEATURE_WORKSPACE_IMAGE_EXECUTION, WireWorkspaceExecutionReply,

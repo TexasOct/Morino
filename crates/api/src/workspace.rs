@@ -4,7 +4,6 @@
 pub mod drafts;
 pub mod provisioning;
 
-pub use octarium_domain::workspace::SharedBrowserLink;
 use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
 
 /// List or edit explicitly shared links in the currently acquired workspace.

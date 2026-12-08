@@ -7,7 +7,7 @@ version.workspace = true
 test-support = ["octarium-sessions/test-support", "octarium-store/test-support"]
 
 [dependencies]
-notify                            = "=7.0.0"
+notify.workspace                  = true
 octarium-agent-protocol.workspace = true
 octarium-api.workspace            = true
 octarium-domain.workspace         = true

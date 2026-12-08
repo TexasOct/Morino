@@ -1,13 +1,12 @@
 //! Typed command catalog and domain payloads.
 use std::{path::PathBuf, sync::Arc};
 
-use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition};
-
-use crate::{
-    files::{FileFingerprint, LineEnding, SaveTarget},
-    identity::*,
-    session::MessageKey,
+use octarium_domain::{
+    files::{FileFingerprint, LineEnding},
+    workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition},
 };
+
+use crate::{files::SaveTarget, identity::*, session::MessageKey};
 
 mod queue;
 mod session;

@@ -10,7 +10,8 @@ use std::{
 };
 
 use adapter::{LaunchContext, ProgramSpec, adapter};
-use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentObservation};
+use octarium_api::terminal_agents::TerminalAgentObservation;
+use octarium_domain::workspace::TerminalAgentKind;
 use tempfile::TempDir;
 
 mod adapter;
@@ -40,7 +41,7 @@ const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Check a Pi resume report against the exact session the current adapter observed.
 pub fn verify_pi_resume_selection(locator: &str, root: &Path, reported_session: &str) -> bool {
-    let restore = octarium_api::terminal_agents::TerminalAgentRestore::new(TerminalAgentKind::Pi)
+    let restore = octarium_domain::workspace::TerminalAgentRestore::new(TerminalAgentKind::Pi)
         .with_locator(Some(locator.to_owned()));
     restore::decode(&restore, root).is_ok_and(|(context, session)| {
         context.validate_environment().is_ok()
@@ -110,7 +111,7 @@ impl PreparedAgent {
 
     /// Restore exactly the persisted session, or fail without launching a fresh CLI.
     pub fn restore(
-        saved: &octarium_api::terminal_agents::TerminalAgentRestore,
+        saved: &octarium_domain::workspace::TerminalAgentRestore,
         helper: &Path,
         root: &Path,
     ) -> Result<Self, String> {
@@ -119,7 +120,7 @@ impl PreparedAgent {
     /// Exact restoration with the same cancellation and subprocess custody as a
     /// fresh workspace launch; cancellation never falls back to a fresh session.
     pub fn restore_cancellable(
-        saved: &octarium_api::terminal_agents::TerminalAgentRestore,
+        saved: &octarium_domain::workspace::TerminalAgentRestore,
         helper: &Path,
         root: &Path,
         cancelled: &dyn Fn() -> bool,
@@ -558,7 +559,7 @@ mod tests {
             assert!(!prepared.supported());
             assert!(prepared.drain().is_empty());
 
-            let saved = octarium_api::terminal_agents::TerminalAgentRestore::new(kind)
+            let saved = octarium_domain::workspace::TerminalAgentRestore::new(kind)
                 .with_locator(Some("invalid locator".into()));
             assert_eq!(
                 PreparedAgent::restore(&saved, &helper, directory.path())

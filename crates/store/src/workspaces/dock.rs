@@ -7,7 +7,7 @@ use std::{
 };
 
 use octarium_agent_protocol::ThinkingLevel;
-pub use octarium_domain::workspace::DOCK_STATE_VERSION;
+pub(crate) use octarium_domain::workspace::DOCK_STATE_VERSION;
 use octarium_domain::{
     SessionId,
     workspace::{
@@ -28,7 +28,11 @@ pub const MAX_SESSION_NAME_BYTES: usize = 256;
 pub const MAX_SESSION_DRAFT_BYTES: usize = 64 * 1024;
 pub const MAX_SESSION_MODEL_FIELD_BYTES: usize = 256;
 
-pub use octarium_domain::workspace::{
+#[allow(
+    unused_imports,
+    reason = "dock facade shared by store domains and tests"
+)]
+pub(crate) use octarium_domain::workspace::{
     DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo, SideDockSnapshot,
     encode_open_panel, encode_panel_snapshot,
 };

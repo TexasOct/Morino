@@ -1,6 +1,7 @@
+use octarium_domain::files::FileFingerprint;
 use serde::{Deserialize, Serialize};
 
-use crate::{files::FileFingerprint, identity::ResourceKey};
+use crate::identity::ResourceKey;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ErrorCode {

@@ -11,12 +11,12 @@ use octarium_agent_protocol::RecordedSelection;
 use octarium_api::BackendId;
 
 use super::super::*;
-use crate::{
-    RuntimeDependencies,
-    domain::workspace::WorkspaceId,
-    runtime::{RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
-    sessions::RuntimeAdapter,
-};
+use crate::RuntimeDependencies;
+use crate::domain::workspace::WorkspaceId;
+use crate::runtime::RuntimeCommandError;
+use crate::runtime::RuntimeStatus;
+use crate::runtime::RuntimeStopOutcome;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 struct Fixture {
     _dir: tempfile::TempDir,

@@ -25,7 +25,7 @@ use super::{ClientControl, RemoteClient, RemoteError};
 #[cfg(test)]
 mod tests;
 
-pub use octarium_ui_workspace::registry::rename::Outcome as RegistryCommandOutcome;
+use octarium_ui_workspace::registry::rename::Outcome as RegistryCommandOutcome;
 
 /// Observation authority, including the exact lane/origin and request ID.
 #[derive(Clone)]

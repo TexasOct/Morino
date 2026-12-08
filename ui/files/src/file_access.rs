@@ -1,10 +1,8 @@
 //! Editor and image requests bound to an acquired workspace on one control lane.
 use std::path::{Path, PathBuf};
 
-use octarium_api::{
-    WorkspaceKey,
-    files::{FileFingerprint, LineEnding, SaveTarget},
-};
+use octarium_api::{WorkspaceKey, files::SaveTarget};
+use octarium_domain::files::{FileFingerprint, LineEnding};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     files::{
@@ -14,7 +12,7 @@ use octarium_wire::{
     ids::WirePath,
 };
 
-use octarium_api::files::FileOperationError;
+use octarium_domain::files::FileOperationError;
 use octarium_ui_ipc::request::{RequestError, Requests};
 
 impl AccessError {

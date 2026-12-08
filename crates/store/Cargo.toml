@@ -11,7 +11,7 @@ anyhow.workspace                  = true
 arc-swap                          = "=1.9.5"
 errno.workspace                   = true
 libc.workspace                    = true
-notify                            = "=7.0.0"
+notify.workspace                  = true
 octarium-agent-protocol.workspace = true
 octarium-api.workspace            = true
 octarium-domain.workspace         = true

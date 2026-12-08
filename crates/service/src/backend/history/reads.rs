@@ -5,11 +5,11 @@ use octarium_agent_protocol::SessionIntent;
 use octarium_api::{BackendError, ErrorCode};
 
 use super::source::HistoryReadSource;
-use crate::{
-    LocalBackendWorker,
-    domain::SessionId,
-    sessions::service::{CommandAttemptError, ExecutionFeedback, RuntimeAdapter},
-};
+use crate::LocalBackendWorker;
+use crate::domain::SessionId;
+use crate::sessions::service::CommandAttemptError;
+use crate::sessions::service::ExecutionFeedback;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 pub(in crate::backend) struct DeferredHistoryRead {
     source: HistoryReadSource,

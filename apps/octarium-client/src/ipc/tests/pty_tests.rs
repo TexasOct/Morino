@@ -10,7 +10,8 @@ use octarium_ui_terminal::{
 };
 use octarium_wire::pty::{WirePtyOutputAttach, WirePtyStatus};
 
-use octarium_ui_terminal::daemon::{PtyOpener, PtySize, RemotePty};
+use octarium_ui_terminal::daemon::{PtyOpener, RemotePty};
+use octarium_wire::pty::WirePtySize as PtySize;
 
 use crate::RemoteClient;
 
@@ -204,7 +205,7 @@ fn fresh_profile_runs_once_and_returns_to_the_same_terminal() {
                 pixel_height: 480,
             },
             &WorkspaceTerminalId::new(),
-            octarium_api::terminal_agents::TerminalAgentKind::Pi,
+            octarium_domain::workspace::TerminalAgentKind::Pi,
             None,
         )
         .unwrap();
@@ -350,7 +351,8 @@ fn osc_7577_restores_authenticated_pi_selection_after_restart() {
 }
 
 fn assert_pi_resume_after_restart(osc_resume: bool) {
-    use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentRestore};
+    use octarium_domain::workspace::TerminalAgentKind;
+    use octarium_domain::workspace::TerminalAgentRestore;
     let Fixture {
         workspace,
         mut _daemon,
@@ -513,7 +515,8 @@ for line in sys.stdin:
 
 #[test]
 fn unix_managed_restore_without_locator_only_attaches_and_never_spawns_on_miss() {
-    use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentRestore};
+    use octarium_domain::workspace::TerminalAgentKind;
+    use octarium_domain::workspace::TerminalAgentRestore;
     let fixture = Fixture::new();
     let logical = WorkspaceTerminalId::new();
     let kind = TerminalAgentKind::Pi;
@@ -822,7 +825,8 @@ time.sleep(30)
 
 #[test]
 fn osc_7577_restores_a_policy_validated_command_for_any_profile() {
-    use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentRestore};
+    use octarium_domain::workspace::TerminalAgentKind;
+    use octarium_domain::workspace::TerminalAgentRestore;
     let Fixture {
         workspace,
         mut _daemon,

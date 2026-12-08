@@ -21,7 +21,9 @@ pub use drag::source_selection_after_drag;
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
-use octarium_api::{SessionKey, WorkspaceKey, terminal_agents::TerminalAgentKind};
+use octarium_api::SessionKey;
+use octarium_api::WorkspaceKey;
+use octarium_domain::workspace::TerminalAgentKind;
 use octarium_domain::{
     RuntimeState,
     workspace::{SessionTabLabel, SessionTabLabels, WorkspacePanelPayload},

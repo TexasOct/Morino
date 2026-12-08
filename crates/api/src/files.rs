@@ -1,7 +1,5 @@
 //! Contained file results. Live identity resolution remains a backend operation.
-pub use octarium_domain::files::{
-    DraftAdapterError, DraftSourceState, FileDraft, FileFingerprint, FileOperationError, LineEnding,
-};
+use octarium_domain::files::{DraftAdapterError, FileDraft, FileFingerprint, LineEnding};
 use serde::{Deserialize, Serialize};
 
 use crate::{WorkspaceKey, identity::FileKey};

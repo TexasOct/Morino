@@ -1,11 +1,9 @@
 //! Test-only assembly of an ACP adapter under a captured catalog authority.
 use std::sync::Arc;
 
+use agent_client_protocol::AcpAgentConfig;
 pub use octarium_acp::agent::KEY;
-use octarium_acp::{
-    agent::{AcpHost, AutoApproveSpec, Catalog, Product},
-    protocol::AcpAgentConfig,
-};
+use octarium_acp::agent::{AcpHost, AutoApproveSpec, Catalog, Product};
 use octarium_agent_protocol::*;
 pub const DISPLAY_NAME: &str = "ACP adapter fixture";
 pub const PRODUCT: Product = Product::new(

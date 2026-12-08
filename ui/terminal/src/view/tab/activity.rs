@@ -1,8 +1,10 @@
 //! Activity facts from the admitted Terminal agent run or a program report.
-use octarium_api::terminal_agents::{
-    TerminalAgentKind, TerminalAgentLifecycle as L, TerminalAgentRunId, TerminalAgentSnapshot,
-    TerminalAgentTurn as T, TerminalAgentWork as W,
-};
+use octarium_api::terminal_agents::TerminalAgentLifecycle as L;
+use octarium_api::terminal_agents::TerminalAgentRunId;
+use octarium_api::terminal_agents::TerminalAgentSnapshot;
+use octarium_api::terminal_agents::TerminalAgentTurn as T;
+use octarium_api::terminal_agents::TerminalAgentWork as W;
+use octarium_domain::workspace::TerminalAgentKind;
 use octarium_ui_window::window::tab::activity::{Observation, Outcome};
 
 use crate::pty::{ProgramState as P, ProgramStatus};

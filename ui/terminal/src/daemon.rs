@@ -8,7 +8,7 @@ use octarium_ui_ipc::{
     outbound::WriteError,
     request::{RequestError, Requests},
 };
-pub use octarium_wire::pty::{
+pub(crate) use octarium_wire::pty::{
     WirePtyOutput as PtyOutput, WirePtySize as PtySize, WirePtyStatus as PtyStatus,
 };
 use octarium_wire::{
@@ -25,7 +25,8 @@ use exchange::{self as pty, output::attach::Attachments};
 mod output;
 #[cfg(feature = "test-support")]
 pub mod test_support;
-pub use output::{OutputScope, OutputScopes};
+#[allow(unused_imports, reason = "output lease aliases used by terminal tests")]
+pub(crate) use output::{OutputScope, OutputScopes};
 
 /// The request and output capabilities of one authenticated control lane.
 /// Each opener retains these handles and the workspace grant it was given.
@@ -109,8 +110,8 @@ impl PtyOpener {
         &self,
         size: PtySize,
         terminal: &octarium_domain::workspace::WorkspaceTerminalId,
-        kind: octarium_api::terminal_agents::TerminalAgentKind,
-        restore: Option<&octarium_api::terminal_agents::TerminalAgentRestore>,
+        kind: octarium_domain::workspace::TerminalAgentKind,
+        restore: Option<&octarium_domain::workspace::TerminalAgentRestore>,
     ) -> Result<RemotePty, BackendError> {
         if restore.is_some_and(|saved| saved.kind() != Some(kind)) {
             return Err(BackendError::new(
@@ -510,9 +511,9 @@ mod tests {
 
     #[test]
     fn agent_metadata_is_fenced_by_acquired_workspace_service_not_daemon_epoch() {
-        use octarium_api::terminal_agents::{
-            TerminalAgentKind, TerminalAgentRunId, TerminalAgentSnapshot,
-        };
+        use octarium_api::terminal_agents::TerminalAgentRunId;
+        use octarium_api::terminal_agents::TerminalAgentSnapshot;
+        use octarium_domain::workspace::TerminalAgentKind;
         let workspace = workspace();
         let service = ServiceId {
             backend: workspace.backend.clone(),

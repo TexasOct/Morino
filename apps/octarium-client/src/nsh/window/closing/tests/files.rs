@@ -13,13 +13,12 @@ use octarium_ui_files::editor::EditorAction;
 
 use octarium_ui_files::editor::Editor;
 
-use octarium_api::{
-    WorkspaceKey,
-    files::{DraftAdapterError, FileDraft, FilesClientPersistence},
-    identity::FileKey,
-};
+use octarium_api::{WorkspaceKey, files::FilesClientPersistence, identity::FileKey};
 use octarium_domain::{
-    files::{EditableText, FileFingerprint, FileOperationError, FileSaveRequest, LineEnding},
+    files::{
+        DraftAdapterError, EditableText, FileDraft, FileFingerprint, FileOperationError,
+        FileSaveRequest, LineEnding,
+    },
     workspace::WorkspaceFileId,
 };
 use octarium_ui_files::{browser::FilesScope, editor::source::SourceFiles};

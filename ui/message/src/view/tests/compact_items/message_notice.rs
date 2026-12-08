@@ -14,7 +14,7 @@ use crate::{
 fn project(message: NormalizedMessage) -> Vec<TranscriptRow> {
     // `WireNormalizedMessage` re-exports the domain message, so the wire shape is
     // exercised by a serde round trip rather than a type conversion.
-    let message = serde_json::from_value::<octarium_wire::conversation::WireNormalizedMessage>(
+    let message = serde_json::from_value::<octarium_domain::session::message::NormalizedMessage>(
         serde_json::to_value(&message).unwrap(),
     )
     .unwrap();

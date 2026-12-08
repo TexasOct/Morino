@@ -249,11 +249,11 @@ fn read_schema_version_ok(read_txn: &redb::ReadTransaction) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    use octarium_domain::files::{DraftSourceState, LineEnding};
     use redb::Database;
     use tempfile::tempdir;
 
     use super::*;
-    use crate::{files::service::LineEnding, persistence::drafts::DraftSourceState};
 
     fn make_draft(workspace: &WorkspaceId, path: &str, revision: u64, text: &str) -> FileDraft {
         FileDraft {

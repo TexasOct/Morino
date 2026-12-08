@@ -34,7 +34,7 @@ use std::{
 
 use octarium_agent_protocol::AgentResponse as RpcResponse;
 use octarium_domain::session::event::SessionEvent;
-pub use octarium_domain::session::presentation::{
+pub(crate) use octarium_domain::session::presentation::{
     ClosePhase, CloseRequest, ComposerMode, StopDirective,
 };
 

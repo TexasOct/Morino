@@ -1,6 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use octarium_domain::SessionId;
+use octarium_domain::session::tool::ToolCategory;
 
 use crate::*;
 

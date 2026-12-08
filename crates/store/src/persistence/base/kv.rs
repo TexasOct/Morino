@@ -14,7 +14,6 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
-pub use redb;
 use redb::Database;
 
 static DATABASES: std::sync::LazyLock<Mutex<HashMap<PathBuf, Weak<PooledDatabase>>>> =

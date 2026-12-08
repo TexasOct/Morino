@@ -14,22 +14,27 @@ use std::{
 use octarium_api::WorkspaceKey;
 use octarium_sync::PoisonExt;
 
-use crate::{
-    domain::{
-        SessionId,
-        workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
-    },
-    persistence::{
-        DraftStore, MigrationOutcome, MigrationRequest, UiMetadataStore, UiStateV3, migrate,
-        paths_for_metadata_store,
-    },
-    pi::{
-        process::{RuntimeEvent, RuntimeEventKind},
-        protocol::{DecodedRecord, PiEvent, RpcResponse},
-    },
-    runtime::{RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
-    sessions::RuntimeAdapter,
-};
+use crate::domain::SessionId;
+use crate::domain::workspace::ProjectId;
+use crate::domain::workspace::ProjectMetadata;
+use crate::domain::workspace::WorkspaceDefinition;
+use crate::domain::workspace::WorkspaceId;
+use crate::persistence::DraftStore;
+use crate::persistence::MigrationOutcome;
+use crate::persistence::MigrationRequest;
+use crate::persistence::UiMetadataStore;
+use crate::persistence::UiStateV3;
+use crate::persistence::migrate;
+use crate::persistence::paths_for_metadata_store;
+use crate::pi::process::RuntimeEvent;
+use crate::pi::process::RuntimeEventKind;
+use crate::pi::protocol::DecodedRecord;
+use crate::pi::protocol::PiEvent;
+use crate::pi::protocol::RpcResponse;
+use crate::runtime::RuntimeCommandError;
+use crate::runtime::RuntimeStatus;
+use crate::runtime::RuntimeStopOutcome;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 pub(crate) fn native_identity(
     request: &octarium_agent_protocol::AgentLaunchRequest,

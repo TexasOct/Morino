@@ -7,11 +7,10 @@ use std::time::Instant;
 
 use access::{Operation, Reply};
 use octarium_api::{BackendId, identity::FileKey};
-use octarium_domain::workspace::WorkspaceId;
-use octarium_store::{
-    files::{EditableText, FileFingerprint, FileOperationError, LineEnding},
-    persistence::{DraftAdapterError, FileDraft},
+use octarium_domain::files::{
+    DraftAdapterError, EditableText, FileDraft, FileFingerprint, FileOperationError, LineEnding,
 };
+use octarium_domain::workspace::WorkspaceId;
 
 #[derive(Default)]
 pub(crate) struct Drafts(Mutex<HashMap<FileKey, FileDraft>>);
@@ -411,7 +410,7 @@ fn save_completion_never_replaces_a_newer_buffer_and_conflict_is_explicit() {
         panic!()
     };
     assert!(
-        matches!(overwrite.target, octarium_store::files::FileSaveTarget::Existing { expected } if expected == fingerprint(3))
+        matches!(overwrite.target, octarium_domain::files::FileSaveTarget::Existing { expected } if expected == fingerprint(3))
     );
 }
 #[test]
@@ -447,7 +446,8 @@ fn a_reopened_tab_rejects_actions_captured_for_its_retired_incarnation() {
 
 #[test]
 fn opening_an_image_file_loads_readonly_image_document_and_reloads_on_stat_change() {
-    use octarium_store::files::{EditableText, FileImage, WorkspaceService};
+    use octarium_domain::files::FileImage;
+    use octarium_store::files::WorkspaceService;
 
     struct ImageSource {
         dir: std::path::PathBuf,
@@ -487,7 +487,7 @@ fn opening_an_image_file_loads_readonly_image_document_and_reloads_on_stat_chang
         }
         fn save(
             &self,
-            _request: octarium_store::files::FileSaveRequest,
+            _request: octarium_domain::files::FileSaveRequest,
         ) -> Result<FileFingerprint, FileOperationError> {
             Err(FileOperationError::Denied)
         }

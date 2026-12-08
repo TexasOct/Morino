@@ -7,11 +7,12 @@ use octarium_agent_protocol::ModelCatalog as OfflineSettings;
 use octarium_api::{BackendError, CommandResult, ErrorCode, identity::SessionKey};
 
 use super::{ColdHistory, LoadedHistory, Outcome, Pending, session_error};
-use crate::{
-    backend::LocalBackendWorker,
-    domain::{HistoryApplyMode, HistoryEffect, SessionId},
-    sessions::{SettingsFailureKind, service::RuntimeAdapter},
-};
+use crate::backend::LocalBackendWorker;
+use crate::domain::HistoryApplyMode;
+use crate::domain::HistoryEffect;
+use crate::domain::SessionId;
+use crate::sessions::SettingsFailureKind;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn invalidate_opening_transitions(
@@ -49,7 +50,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .is_some_and(|resource| {
                     !matches!(
                         resource.close_phase(),
-                        crate::sessions::resource::ClosePhase::Open
+                        octarium_domain::session::presentation::ClosePhase::Open
                     ) || resource.workspace_switch_prepared()
                 });
         if !transitioning || opening.transitioned {
@@ -605,7 +606,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .is_some_and(|resource| {
                     matches!(
                         resource.close_phase(),
-                        crate::sessions::resource::ClosePhase::Open
+                        octarium_domain::session::presentation::ClosePhase::Open
                     ) && !resource.workspace_switch_prepared()
                 })
     }

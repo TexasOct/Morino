@@ -83,7 +83,7 @@ impl BoundedRuntime {
     }
 }
 
-impl crate::sessions::RuntimeAdapter for BoundedRuntime {
+impl octarium_agent_protocol::AgentRuntimeHost for BoundedRuntime {
     fn status(&self, _: &SessionId) -> RuntimeStatus {
         RuntimeStatus::NotRunning
     }

@@ -1,6 +1,8 @@
 //! Event-driven history catchup after an observed terminal stream event.
 
-use crate::{backend::LocalBackendWorker, domain::SessionId, sessions::service::RuntimeAdapter};
+use crate::backend::LocalBackendWorker;
+use crate::domain::SessionId;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// Requests one fenced history observation for an ended live message.

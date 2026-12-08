@@ -15,10 +15,8 @@ use std::{
     time::Duration,
 };
 
-use octarium_api::{
-    DraftScope, SessionKey, WorkspaceKey,
-    files::{FileDraft, FilesClientPersistence},
-};
+use octarium_api::{DraftScope, SessionKey, WorkspaceKey, files::FilesClientPersistence};
+use octarium_domain::files::FileDraft;
 use octarium_domain::workspace::WorkspaceFileId;
 
 use crate::browser::FilesScope;

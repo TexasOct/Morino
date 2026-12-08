@@ -12,13 +12,12 @@ use octarium_api::{
 };
 
 use super::feedback_error;
-use crate::{
-    backend::LocalBackendWorker,
-    sessions::{
-        SettingsFailureKind, SettingsStage,
-        service::{ExecutionFeedback, ExecutionReady, RuntimeAdapter},
-    },
-};
+use crate::backend::LocalBackendWorker;
+use crate::sessions::SettingsFailureKind;
+use crate::sessions::SettingsStage;
+use crate::sessions::service::ExecutionFeedback;
+use crate::sessions::service::ExecutionReady;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn settings(
@@ -132,7 +131,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 && !resource.settings.catalog_loading
                 && matches!(
                     resource.close_phase(),
-                    crate::sessions::resource::ClosePhase::Open
+                    octarium_domain::session::presentation::ClosePhase::Open
                 )
                 && !resource.workspace_switch_prepared()
                 && resource.settings.operation.as_ref().is_some_and(|op| {
@@ -203,7 +202,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             if !matches!(
                 resource.close_phase(),
-                crate::sessions::resource::ClosePhase::Open
+                octarium_domain::session::presentation::ClosePhase::Open
             ) || resource.workspace_switch_prepared()
             {
                 resource.settings.fail(
@@ -310,7 +309,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .expect("validated open");
         if !matches!(
             resource.close_phase(),
-            crate::sessions::resource::ClosePhase::Open
+            octarium_domain::session::presentation::ClosePhase::Open
         ) || resource.workspace_switch_prepared()
             || resource.has_active_work()
             || resource.settings.catalog_loading

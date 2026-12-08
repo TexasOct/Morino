@@ -41,7 +41,7 @@ pub use body::{
     terminal_clean_exit, terminal_input_recovery, terminal_tab_state,
 };
 pub use mounts::WindowMounts;
-pub use octarium_ui_theme::brand::agent_icon;
+pub(crate) use octarium_ui_theme::brand::agent_icon;
 pub use page::{TerminalPageCopy, TerminalPageText, localize_terminal_page_text};
 pub use retained::RetainedTerminalHost;
 pub use tab::{

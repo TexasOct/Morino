@@ -772,7 +772,7 @@ impl octarium_agent_protocol::QueueCustody for ControlledRuntime {
     fn release(&mut self, _: &crate::domain::SessionId, _: u64) {}
 }
 
-impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
+impl octarium_agent_protocol::AgentRuntimeHost for ControlledRuntime {
     fn queue_custody(&mut self) -> Option<&mut dyn octarium_agent_protocol::QueueCustody> {
         Some(self)
     }

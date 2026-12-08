@@ -1,9 +1,9 @@
 //! Offline contract replay: native hook payloads → socket receiver → observations.
 use std::{io::Write as _, os::unix::net::UnixStream};
 
-use octarium_api::terminal_agents::{
-    TerminalAgentKind as Kind, TerminalAgentObservation as O, TerminalAgentTurn as Turn,
-};
+use octarium_api::terminal_agents::TerminalAgentObservation as O;
+use octarium_api::terminal_agents::TerminalAgentTurn as Turn;
+use octarium_domain::workspace::TerminalAgentKind as Kind;
 use serde_json::{Value, json};
 
 use super::{Receiver, native_frame};

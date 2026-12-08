@@ -1,9 +1,7 @@
 use std::time::{Duration, Instant};
 
-use octarium_acp::{
-    AcpConnection, ConfigurationError, ConnectionError, Event, SessionOptions,
-    protocol::{AcpAgentConfig, v1::schema::*},
-};
+use agent_client_protocol::{AcpAgentConfig, v1::schema::*};
+use octarium_acp::{AcpConnection, ConfigurationError, ConnectionError, Event, SessionOptions};
 use octarium_domain::session::activity::ActivityState;
 
 fn config(mode: &str) -> AcpAgentConfig {

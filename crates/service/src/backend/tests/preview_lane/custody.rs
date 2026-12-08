@@ -797,18 +797,18 @@ fn source_change_or_close_never_reinterprets_the_blocked_original() {
     let _ = request;
     if matches!(
         resource.close_phase(),
-        crate::sessions::resource::ClosePhase::Decision { .. }
+        octarium_domain::session::presentation::ClosePhase::Decision { .. }
     ) {
         let _ = resource.confirm_stop_and_close(std::time::Instant::now());
     }
-    if let crate::sessions::resource::ClosePhase::Stopping { generation, .. } =
+    if let octarium_domain::session::presentation::ClosePhase::Stopping { generation, .. } =
         resource.close_phase()
     {
         let _ = resource.note_stopped(generation);
     }
     assert!(matches!(
         resource.close_phase(),
-        crate::sessions::resource::ClosePhase::Closed
+        octarium_domain::session::presentation::ClosePhase::Closed
     ));
 
     h.drain_runtime();

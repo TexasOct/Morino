@@ -11,14 +11,14 @@ use super::{
     ColdHistory, LoadedHistory, OpeningResult, Outcome, PreviewPending,
     history::read_catalog_history,
 };
-use crate::{
-    backend::{
-        LocalBackendWorker, QueryCompletion, RetainedOutcome,
-        history::pages::{Fence, PageAnchor, ReadJob},
-    },
-    domain::SessionId,
-    sessions::service::RuntimeAdapter,
-};
+use crate::backend::LocalBackendWorker;
+use crate::backend::QueryCompletion;
+use crate::backend::RetainedOutcome;
+use crate::backend::history::pages::Fence;
+use crate::backend::history::pages::PageAnchor;
+use crate::backend::history::pages::ReadJob;
+use crate::domain::SessionId;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 type ColdOpen = (Fence, ReadJob);
 

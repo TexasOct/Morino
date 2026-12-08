@@ -28,15 +28,21 @@ use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceFileId, Workspace
 use tempfile::tempdir;
 
 use super::{LocalBackend, LocalBackendConfig, LocalBackendWorker, REQUEST_CAPACITY};
-use crate::{
-    domain::SessionId,
-    files::{FileServiceAdapter, WorkspaceService},
-    persistence::{DraftStore, UiMetadataStore},
-    pi::process::RuntimeEvent,
-    runtime::{EventReadyWake, RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
-    sessions::service::{RuntimeAdapter, RuntimeService, WorkerJob, WorkerSpawner},
-    workspaces::WorkspaceRegistryAdapter,
-};
+use crate::domain::SessionId;
+use crate::files::FileServiceAdapter;
+use crate::files::WorkspaceService;
+use crate::persistence::DraftStore;
+use crate::persistence::UiMetadataStore;
+use crate::pi::process::RuntimeEvent;
+use crate::runtime::EventReadyWake;
+use crate::runtime::RuntimeCommandError;
+use crate::runtime::RuntimeStatus;
+use crate::runtime::RuntimeStopOutcome;
+use crate::sessions::service::RuntimeService;
+use crate::sessions::service::WorkerJob;
+use crate::sessions::service::WorkerSpawner;
+use crate::workspaces::WorkspaceRegistryAdapter;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
 

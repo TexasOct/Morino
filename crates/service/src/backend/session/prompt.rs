@@ -9,15 +9,15 @@ use octarium_api::{
 };
 
 use super::{composer_for, feedback_error};
-use crate::{
-    backend::{CommandCompletion, LocalBackendWorker, lifecycle::session_error},
-    domain::SessionId,
-    sessions::{
-        SettingsFailureKind,
-        resource::ClosePhase,
-        service::{ExecutionFeedback, PromptFailure, RuntimeAdapter},
-    },
-};
+use crate::backend::CommandCompletion;
+use crate::backend::LocalBackendWorker;
+use crate::backend::lifecycle::session_error;
+use crate::domain::SessionId;
+use crate::sessions::SettingsFailureKind;
+use crate::sessions::service::ExecutionFeedback;
+use crate::sessions::service::PromptFailure;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_domain::session::presentation::ClosePhase;
 
 mod naming;
 pub(in crate::backend) use naming::{NativePromptNaming, PromptNamingCandidate};

@@ -10,11 +10,10 @@ use octarium_api::{
     identity::{PreparationToken, RuntimeLease, SessionKey},
 };
 
-use crate::{
-    backend::{LocalBackendWorker, SessionClosePreparation},
-    domain::SessionId,
-    sessions::service::RuntimeAdapter,
-};
+use crate::backend::LocalBackendWorker;
+use crate::backend::SessionClosePreparation;
+use crate::domain::SessionId;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn prepare_session_close_at(

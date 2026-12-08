@@ -10,13 +10,14 @@ use octarium_api::{
 };
 
 use super::{OpeningResult, Outcome, Pending, PreviewPending, RetainedOpening, session_error};
-use crate::{
-    backend::{
-        CommandCompletion, LocalBackendWorker, QueryCompletion, RetainedOutcome,
-        history::pages::PageAnchor,
-    },
-    sessions::{SettingsFailureKind, SettingsStage, service::RuntimeAdapter},
-};
+use crate::backend::CommandCompletion;
+use crate::backend::LocalBackendWorker;
+use crate::backend::QueryCompletion;
+use crate::backend::RetainedOutcome;
+use crate::backend::history::pages::PageAnchor;
+use crate::sessions::SettingsFailureKind;
+use crate::sessions::SettingsStage;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn complete_opening_command(

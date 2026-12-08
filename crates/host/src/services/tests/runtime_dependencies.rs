@@ -4,11 +4,11 @@ use std::sync::{
 };
 
 use super::super::*;
-use crate::{
-    domain::SessionId,
-    runtime::{RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
-    sessions::RuntimeAdapter,
-};
+use crate::domain::SessionId;
+use crate::runtime::RuntimeCommandError;
+use crate::runtime::RuntimeStatus;
+use crate::runtime::RuntimeStopOutcome;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 struct ObservedRuntime;
 

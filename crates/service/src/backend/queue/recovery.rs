@@ -4,10 +4,10 @@ use octarium_api::{
     RequestId, WorkspaceKey,
 };
 
-use crate::{
-    backend::{CommandRequest, LocalBackend, LocalBackendWorker},
-    sessions::service::RuntimeAdapter,
-};
+use crate::backend::CommandRequest;
+use crate::backend::LocalBackend;
+use crate::backend::LocalBackendWorker;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 pub(in crate::backend) fn withdrawn() -> BackendError {
     BackendError::new(

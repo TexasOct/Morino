@@ -12,7 +12,7 @@ use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
 use octarium_ui_ipc::outbound::LinkHealthSnapshot;
 
 use octarium_ui_runtime::profile::ProfileId;
-pub use octarium_ui_runtime::reconnect::ReconnectSnapshot;
+pub(crate) use octarium_ui_runtime::reconnect::ReconnectSnapshot;
 
 #[derive(Clone, Default, PartialEq)]
 pub struct ArchiveView {

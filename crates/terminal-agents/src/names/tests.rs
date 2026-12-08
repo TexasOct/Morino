@@ -1,6 +1,6 @@
 use std::io::Write as _;
 
-use octarium_api::terminal_agents::TerminalAgentKind;
+use octarium_domain::workspace::TerminalAgentKind;
 use serde_json::json;
 
 use super::*;

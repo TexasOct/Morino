@@ -6,7 +6,7 @@ use std::{
 
 use nsh_core::prelude::*;
 use octarium_domain::settings::locale::SupportedLocale;
-pub use octarium_i18n::message::MessageId;
+pub(crate) use octarium_i18n::message::MessageId;
 use octarium_i18n::{I18n, message::UiValue};
 
 /// The callback reads the window's resolved locale reactively. Arguments are

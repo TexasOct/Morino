@@ -5,7 +5,7 @@ use octarium_protocol::RequestId;
 use octarium_ui_workspace::provisioning::{
     Prepared, ReceiptError, ReservationOriginal, Reserve, inspect_reservation,
 };
-pub use octarium_ui_workspace::provisioning::{WorkspaceProvisioningOutcome, WorkspaceReservation};
+use octarium_ui_workspace::provisioning::{WorkspaceProvisioningOutcome, WorkspaceReservation};
 use octarium_wire::workspace::provisioning::{
     FEATURE_WORKSPACE_PROVISIONING_RESERVE, WireWorkspaceProvisioningReply,
     WireWorkspaceReservationOriginal,
@@ -15,10 +15,7 @@ use super::RemoteError;
 use crate::ClientControl;
 
 mod execution;
-pub use execution::{
-    PreparedWorkspaceExecution, WorkspaceExecutionOriginal, WorkspaceExecutionOutcome,
-    WorkspaceNativeAcceptance,
-};
+pub use execution::{PreparedWorkspaceExecution, WorkspaceExecutionOriginal};
 
 #[cfg(test)]
 mod tests;

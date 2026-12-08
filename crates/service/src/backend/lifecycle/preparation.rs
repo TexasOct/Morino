@@ -11,11 +11,13 @@ use octarium_api::{
 use octarium_domain::workspace::{ProjectMetadata, WorkspaceDefinition};
 
 use super::release::{CloseReleaseDraft, SessionCapture, SessionWitness};
-use crate::{
-    backend::{CommandCompletion, LocalBackendWorker, REQUEST_CAPACITY, RetainedOutcome},
-    domain::SessionId,
-    sessions::service::{CaptureAttemptError, RuntimeAdapter},
-};
+use crate::backend::CommandCompletion;
+use crate::backend::LocalBackendWorker;
+use crate::backend::REQUEST_CAPACITY;
+use crate::backend::RetainedOutcome;
+use crate::domain::SessionId;
+use crate::sessions::service::CaptureAttemptError;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 const PROBE_INTERVAL: Duration = Duration::from_millis(5);
 

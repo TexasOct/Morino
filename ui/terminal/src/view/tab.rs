@@ -2,7 +2,8 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 use nsh_core::prelude::*;
-use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentSnapshot};
+use octarium_api::terminal_agents::TerminalAgentSnapshot;
+use octarium_domain::workspace::TerminalAgentKind;
 use octarium_i18n::{I18n, message::MessageId, message::UiText, message::UiValue};
 use octarium_ui_theme::{
     brand,
@@ -38,7 +39,7 @@ pub struct TerminalTab {
     /// Owned so the Dock can project a tab without borrowing the observation map.
     pub projection: Option<TabProjection>,
     /// The intent the host already knows, for tabs without an observation.
-    pub agent_kind: Option<octarium_api::terminal_agents::TerminalAgentKind>,
+    pub agent_kind: Option<octarium_domain::workspace::TerminalAgentKind>,
     /// The activity light, absent when the host only projects labels.
     pub status: Option<Memo<StatusLight>>,
     /// Localized copy, absent when the host only asks for close policy.

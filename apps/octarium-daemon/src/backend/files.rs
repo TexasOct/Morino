@@ -13,12 +13,10 @@ use std::{
 #[cfg(unix)]
 pub(crate) use create::wire::answer as answer_create;
 use octarium_api::WorkspaceKey;
+use octarium_domain::files::{FileOperationError, MAX_IMAGE_BYTES};
 use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceFileId};
 use octarium_store::{
-    files::{
-        FileOperationError, MAX_IMAGE_BYTES, StructureWatch, StructureWatchPool, WorkspaceError,
-        WorkspaceService,
-    },
+    files::{StructureWatch, StructureWatchPool, WorkspaceError, WorkspaceService},
     workspaces::registry::ProjectIdExt as _,
 };
 use octarium_sync::PoisonExt;
@@ -341,7 +339,8 @@ impl FileService {
                 let service = service()?;
                 // Encoding and expected-fingerprint verification both happen here,
                 // immediately before the daemon's atomic filesystem write.
-                let encoded = octarium_store::files::encode_line_endings(&text, line_ending.into());
+                let encoded =
+                    octarium_domain::files::text::encode_line_endings(&text, line_ending.into());
                 let fingerprint =
                     match target {
                         WireSaveTarget::Existing { expected } => service.save_existing_file(

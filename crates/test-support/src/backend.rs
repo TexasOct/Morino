@@ -6,8 +6,10 @@
 
 use std::path::PathBuf;
 
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 use octarium_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
-use octarium_sessions::service::{RuntimeAdapter, RuntimeService, WorkerSpawner};
+use octarium_sessions::service::RuntimeService;
+use octarium_sessions::service::WorkerSpawner;
 use octarium_store::{
     files::{FileServiceAdapter, WorkspaceService},
     workspaces::WorkspaceRegistryAdapter,

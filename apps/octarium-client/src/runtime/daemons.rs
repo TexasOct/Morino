@@ -445,7 +445,7 @@ pub(super) struct DaemonPool {
     primary_hostname: Option<String>,
     primary_link_health: Option<LinkHealthSnapshot>,
     primary_error: Option<String>,
-    primary_reconnect: snapshot::ReconnectSnapshot,
+    primary_reconnect: octarium_ui_runtime::reconnect::ReconnectSnapshot,
     secondary: Vec<SecondaryDaemon>,
     dials: Vec<SecondaryDial>,
     member_activity: std::sync::Arc<HashMap<WorkspaceKey, WorkspaceActivity>>,

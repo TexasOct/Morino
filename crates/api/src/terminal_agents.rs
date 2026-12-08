@@ -1,8 +1,7 @@
 //! Semantic observations for managed terminal processes. ANSI output is never evidence here.
 use std::sync::Arc;
 
-use octarium_domain::workspace::WorkspaceTerminalId;
-pub use octarium_domain::workspace::{TerminalAgentKind, TerminalAgentRestore};
+use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
 
 use crate::{ServiceId, WorkspaceKey};
 

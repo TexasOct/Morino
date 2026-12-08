@@ -22,9 +22,8 @@ pub use backend::{RemoteBackend, RemoteWorkspace};
 pub use connect::{BusinessConnection, BusinessConnector};
 pub use control::{
     ClientControl, PermissionLease, PreparedRegistryCommand, PreparedWorkspaceExecution,
-    PreparedWorkspaceReservation, RegistryCommandObservation, RegistryCommandOutcome,
-    WorkspaceExecutionOriginal, WorkspaceExecutionOutcome, WorkspaceNativeAcceptance,
-    WorkspaceProvisioningOutcome, WorkspaceReservation, WorkspaceReservationOriginal,
+    PreparedWorkspaceReservation, RegistryCommandObservation, WorkspaceExecutionOriginal,
+    WorkspaceReservationOriginal,
 };
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use dial::connector::managed_profile_from_environment;

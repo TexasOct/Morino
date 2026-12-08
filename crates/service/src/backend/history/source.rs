@@ -6,14 +6,11 @@
 
 use octarium_api::{BackendError, ErrorCode, identity::RuntimeLease};
 
-use crate::{
-    LocalBackendWorker,
-    domain::SessionId,
-    sessions::{
-        resource::{HistorySource, RetainedOwner},
-        service::RuntimeAdapter,
-    },
-};
+use crate::LocalBackendWorker;
+use crate::domain::SessionId;
+use crate::sessions::resource::HistorySource;
+use crate::sessions::resource::RetainedOwner;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 /// Exact admission identity captured before a history command is sent.
 pub(in crate::backend) struct HistoryReadSource {

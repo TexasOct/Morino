@@ -11,10 +11,9 @@ use octarium_api::{
     snapshots::ReleaseProgress,
 };
 
-use crate::{
-    backend::{LocalBackendWorker, WorkspaceReleasePreparation},
-    sessions::service::RuntimeAdapter,
-};
+use crate::backend::LocalBackendWorker;
+use crate::backend::WorkspaceReleasePreparation;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn prepare_workspace_release(

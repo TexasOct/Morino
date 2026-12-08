@@ -7,5 +7,4 @@ pub mod native;
 pub mod prose;
 mod retained_text;
 pub use document::TextDocument;
-pub use nsh_core::element::SharedString;
 pub use retained_text::render as render_plain;

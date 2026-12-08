@@ -1,4 +1,5 @@
-use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentObservation as O};
+use octarium_api::terminal_agents::TerminalAgentObservation as O;
+use octarium_domain::workspace::TerminalAgentKind;
 
 use crate::{
     adapter::{TerminalAgentAdapter, adapter},

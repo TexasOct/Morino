@@ -26,7 +26,7 @@ mod tests;
 use super::{DraftAdapterError, DraftScope, DraftStore, FileDraft, redb_drafts::RedbDraftStore};
 use crate::persistence::{SplitStorePaths, base::atomic::write_atomic};
 
-pub use octarium_api::files::FilesClientPersistence;
+pub(crate) use octarium_api::files::FilesClientPersistence;
 
 const LEGACY_MIGRATION_MARKER: &str = "migrated-to-session.json";
 const LEGACY_MIGRATION_VERSION: u32 = 1;

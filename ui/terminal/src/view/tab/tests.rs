@@ -1,10 +1,12 @@
-use octarium_api::{
-    BackendId, ServiceId, WorkspaceKey,
-    terminal_agents::{
-        TerminalAgentCoverage, TerminalAgentKind as Kind, TerminalAgentLifecycle,
-        TerminalAgentRunId, TerminalAgentTurn, TerminalAgentWork,
-    },
-};
+use octarium_api::BackendId;
+use octarium_api::ServiceId;
+use octarium_api::WorkspaceKey;
+use octarium_api::terminal_agents::TerminalAgentCoverage;
+use octarium_api::terminal_agents::TerminalAgentLifecycle;
+use octarium_api::terminal_agents::TerminalAgentRunId;
+use octarium_api::terminal_agents::TerminalAgentTurn;
+use octarium_api::terminal_agents::TerminalAgentWork;
+use octarium_domain::workspace::TerminalAgentKind as Kind;
 use octarium_domain::{
     settings::locale::SupportedLocale,
     workspace::{WorkspaceId, WorkspaceTerminalId},

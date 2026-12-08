@@ -5,7 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentObservation};
+use octarium_api::terminal_agents::TerminalAgentObservation;
+use octarium_domain::workspace::TerminalAgentKind;
 use serde::{Deserialize, Serialize};
 
 use crate::codec::Codec;

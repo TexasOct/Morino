@@ -5,7 +5,7 @@ use std::sync::{
 };
 
 use super::*;
-use crate::RuntimeAdapter;
+use crate::service::RuntimeAdapter;
 
 #[test]
 fn claimed_empty_poll_waits_for_original_guard_then_leaves_a_maintenance_turn() {

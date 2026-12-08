@@ -64,7 +64,7 @@ pub use model::{
     ThinkingLevel,
 };
 pub use profile::{
-    AgentProfile, SettingsDiscovery, ToolCategory, ToolDisplayProfile, ToolMatcher, ToolRule,
+    AgentProfile, SettingsDiscovery, ToolDisplayProfile, ToolMatcher, ToolRule,
     WorkspaceReservationInputPolicy,
 };
 pub use registry::{AgentFactory, AgentRegistration, AgentRegistry, RegistryError};

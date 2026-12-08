@@ -6,7 +6,8 @@
 
 use std::{ffi::OsString, path::Path};
 
-use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentObservation as O};
+use octarium_api::terminal_agents::TerminalAgentObservation as O;
+use octarium_domain::workspace::TerminalAgentKind;
 use serde_json::{Value, json};
 
 mod claude_code;

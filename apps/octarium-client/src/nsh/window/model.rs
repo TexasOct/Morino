@@ -12,8 +12,9 @@ use octarium_ui_sessions::{
 use crate::runtime::snapshot::Status as ObservedStatus;
 pub(in crate::nsh) use crate::runtime::snapshot::{
     ATTACHED_DAEMON_ROW, DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState,
-    ProjectRow, ReconnectSnapshot, Snapshot, WorkspaceRow,
+    ProjectRow, Snapshot, WorkspaceRow,
 };
+use octarium_ui_runtime::reconnect::ReconnectSnapshot;
 use octarium_ui_sessions::reading::history::projection::HistoryView;
 pub(in crate::nsh) use octarium_ui_sessions::window::tab::SessionTabSnapshot;
 

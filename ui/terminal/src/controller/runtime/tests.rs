@@ -44,10 +44,11 @@ fn events() -> TerminalEvents {
 
 #[test]
 fn metadata_updates_rename_clear_and_replace_without_dirtying_the_emulator() {
-    use octarium_api::{
-        BackendId, ServiceId, WorkspaceKey,
-        terminal_agents::{TerminalAgentKind, TerminalAgentRunId},
-    };
+    use octarium_api::BackendId;
+    use octarium_api::ServiceId;
+    use octarium_api::WorkspaceKey;
+    use octarium_api::terminal_agents::TerminalAgentRunId;
+    use octarium_domain::workspace::TerminalAgentKind;
     use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
     let events = events();
     let terminal = WorkspaceTerminalId::new();

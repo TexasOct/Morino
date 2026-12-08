@@ -159,7 +159,7 @@ pub(super) fn execute(
     }
 }
 
-pub use octarium_api::git::{
+pub(crate) use octarium_api::git::{
     GitOperation as RemoteGitOperation, GitOperationResult as RemoteGitResult,
 };
 #[derive(Clone, Default)]

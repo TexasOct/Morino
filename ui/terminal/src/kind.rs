@@ -27,7 +27,7 @@ use crate::view::{KIND_ID, NATIVE_BODY, build_tab};
 pub trait TerminalKindHost {
     fn menu_terminal_blocked(&self) -> bool;
     fn open_terminal(&self);
-    fn open_agent(&self, kind: octarium_api::terminal_agents::TerminalAgentKind);
+    fn open_agent(&self, kind: octarium_domain::workspace::TerminalAgentKind);
     /// This tab's presentation facts, as the feature crate defines them.
     fn presentation(
         &self,
@@ -127,7 +127,7 @@ impl TabKind for TerminalKind {
     }
 
     fn add_menu(&self, host: &dyn TabHost) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
-        use octarium_api::terminal_agents::TerminalAgentKind;
+        use octarium_domain::workspace::TerminalAgentKind;
         use octarium_i18n::message::{MessageId, UiText};
         use octarium_ui_window::dock::menu::{DockMenuEntry, DockMenuIcon, DockMenuSection};
         let Some(host) = self.host(host) else {
@@ -164,7 +164,7 @@ impl TabKind for TerminalKind {
     }
 
     fn menu_action(&self, host: &dyn TabHost, id: &str) {
-        use octarium_api::terminal_agents::TerminalAgentKind;
+        use octarium_domain::workspace::TerminalAgentKind;
         let Some(host) = self.host(host) else {
             return;
         };

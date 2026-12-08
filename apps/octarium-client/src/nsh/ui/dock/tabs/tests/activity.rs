@@ -306,7 +306,7 @@ fn background_completion_is_unread_until_the_window_regains_focus() {
 
 #[component]
 fn MarksFixture() -> impl IntoElement {
-    use octarium_api::terminal_agents::TerminalAgentKind;
+    use octarium_domain::workspace::TerminalAgentKind;
     use octarium_ui_window::window::tab::Tab;
     let copy = signal_with(
         Rc::new(RefCell::new(I18n::new(

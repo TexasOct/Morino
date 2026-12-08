@@ -13,11 +13,10 @@ use std::{
 
 use nsh_core::element::reactive::{Owner, Runtime, create_root};
 use octarium_api::{
-    BackendError, BackendId, DraftAdapterError, DraftScope, ErrorCode, ServiceId, SessionKey,
-    WorkspaceKey,
-    files::{FileDraft, FilesClientPersistence},
-    identity::FileKey,
+    BackendError, BackendId, DraftScope, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
+    files::FilesClientPersistence, identity::FileKey,
 };
+use octarium_domain::files::{DraftAdapterError, FileDraft};
 use octarium_domain::{
     settings::file_tree::{FileTreePreferenceChange, FileTreePreferences},
     workspace::WorkspaceId,

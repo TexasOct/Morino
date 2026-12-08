@@ -13,20 +13,25 @@ use octarium_api::{
 };
 
 use super::{super::*, prepare_approved_until};
-use crate::{
-    RuntimeDependencies,
-    domain::{
-        SessionId,
-        workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
-    },
-    persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store},
-    pi::{
-        process::{RuntimeEvent, RuntimeEventKind},
-        protocol::{ExtensionUiResponse, ExtensionUiResponsePayload},
-    },
-    runtime::{EventReadyWake, RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
-    sessions::RuntimeAdapter,
-};
+use crate::RuntimeDependencies;
+use crate::domain::SessionId;
+use crate::domain::workspace::ProjectId;
+use crate::domain::workspace::ProjectMetadata;
+use crate::domain::workspace::WorkspaceDefinition;
+use crate::domain::workspace::WorkspaceId;
+use crate::persistence::DraftStore;
+use crate::persistence::UiMetadataStore;
+use crate::persistence::UiStateV3;
+use crate::persistence::paths_for_metadata_store;
+use crate::pi::process::RuntimeEvent;
+use crate::pi::process::RuntimeEventKind;
+use crate::pi::protocol::ExtensionUiResponse;
+use crate::pi::protocol::ExtensionUiResponsePayload;
+use crate::runtime::EventReadyWake;
+use crate::runtime::RuntimeCommandError;
+use crate::runtime::RuntimeStatus;
+use crate::runtime::RuntimeStopOutcome;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 #[derive(Default)]
 struct Trace {

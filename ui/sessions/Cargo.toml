@@ -9,20 +9,20 @@ test-support = []
 
 [dependencies]
 base64.workspace                = true
-image                           = { version = "=0.25.10", default-features = false, features = ["png"] }
+image.workspace                 = true
 nsh-base.workspace              = true
 nsh-core.workspace              = true
 octarium-api.workspace          = true
-octarium-ui-ipc.workspace        = true
-octarium-ui-runtime.workspace    = true
-octarium-ui-store.workspace      = true
 octarium-domain.workspace       = true
 octarium-i18n.workspace         = true
 octarium-logging.workspace      = true
 octarium-sync.workspace         = true
 octarium-ui-component.workspace = true
+octarium-ui-ipc.workspace       = true
 octarium-ui-message.workspace   = true
 octarium-ui-plugin.workspace    = true
+octarium-ui-runtime.workspace   = true
+octarium-ui-store.workspace     = true
 octarium-ui-text.workspace      = true
 octarium-ui-theme.workspace     = true
 octarium-ui-window.workspace    = true

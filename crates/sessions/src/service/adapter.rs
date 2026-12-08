@@ -6,7 +6,7 @@ use std::{
     thread,
 };
 
-pub use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+pub(crate) use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 #[cfg(any(test, feature = "test-support"))]
 use octarium_sync::PoisonExt;
 

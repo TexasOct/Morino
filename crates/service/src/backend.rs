@@ -43,16 +43,13 @@ use octarium_api::{
 };
 use octarium_domain::session::catalog::SessionCatalog;
 
+use crate::domain::SessionId;
+use crate::files::FileServiceAdapter;
+use crate::sessions::resource::SessionResource;
+use crate::sessions::service::RuntimeService;
+use crate::workspaces::WorkspaceRegistryAdapter;
 pub(crate) use crate::{OUTCOME_CAPACITY, REQUEST_CAPACITY, SUBSCRIPTION_CAPACITY};
-use crate::{
-    domain::SessionId,
-    files::FileServiceAdapter,
-    sessions::{
-        resource::SessionResource,
-        service::{RuntimeAdapter, RuntimeService},
-    },
-    workspaces::WorkspaceRegistryAdapter,
-};
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 type CommandRequest = RequestHandle<CommandResult>;
 pub(crate) use queue::completion::CommandCompletion;

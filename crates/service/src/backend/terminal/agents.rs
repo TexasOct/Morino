@@ -9,12 +9,12 @@ use std::{
 };
 
 use octarium_api::{BackendError, ErrorCode, events::BackendEvent, terminal_agents::*};
-use octarium_domain::workspace::WorkspaceTerminalId;
+use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
 
-use crate::{
-    backend::{Inner, LocalBackend, LocalBackendWorker},
-    sessions::service::RuntimeAdapter,
-};
+use crate::backend::Inner;
+use crate::backend::LocalBackend;
+use crate::backend::LocalBackendWorker;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 pub(in crate::backend) type Inbox = Receiver<Message>;
 pub(in crate::backend) type Sender = SyncSender<Message>;
@@ -499,7 +499,7 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     use octarium_api::{BackendId, WorkspaceKey};
-    use octarium_domain::workspace::WorkspaceId;
+    use octarium_domain::workspace::{TerminalAgentKind, WorkspaceId};
 
     use super::*;
 

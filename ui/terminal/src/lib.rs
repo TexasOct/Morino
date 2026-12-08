@@ -19,9 +19,6 @@
 mod capture;
 mod clear;
 mod executor;
-pub mod images;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-pub mod termini;
 pub use executor::install_background_runtime;
 
 pub mod binding;
@@ -29,6 +26,7 @@ pub mod controller;
 pub mod daemon;
 pub mod focus;
 pub mod frame;
+pub mod images;
 pub mod input_protocol;
 pub mod kind;
 pub mod memory;
@@ -38,11 +36,13 @@ pub mod plugin;
 pub mod pty;
 pub mod runtime;
 pub mod settlement;
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod termini;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod view;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod window;
-
 // The PTY fixture stays available to the crate's tests.
 #[cfg(test)]
 pub mod test_support;

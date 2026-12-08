@@ -1,11 +1,9 @@
 use octarium_api::{BackendId, WorkspaceKey, identity::FileKey};
 use octarium_domain::SessionId;
+use octarium_domain::files::DraftSourceState;
 
 use super::*;
-use crate::{
-    files::LineEnding,
-    persistence::{ClientPreferenceStore, DraftSourceState},
-};
+use crate::{files::LineEnding, persistence::ClientPreferenceStore};
 
 #[test]
 fn detached_client_drafts_restore_in_the_same_scoped_namespace_and_reject_foreign_workspace() {

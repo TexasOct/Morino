@@ -16,15 +16,15 @@ use super::{PtyOpener, PtySize, PtyStatus, RemotePty, exchange::Control};
 /// never silently change a shell into an agent or restore another native run.
 struct Managed {
     opener: PtyOpener,
-    kind: octarium_api::terminal_agents::TerminalAgentKind,
-    restore: Option<octarium_api::terminal_agents::TerminalAgentRestore>,
+    kind: octarium_domain::workspace::TerminalAgentKind,
+    restore: Option<octarium_domain::workspace::TerminalAgentRestore>,
 }
 
 impl PtyOpener {
     pub fn managed(
         self,
-        kind: octarium_api::terminal_agents::TerminalAgentKind,
-        restore: Option<octarium_api::terminal_agents::TerminalAgentRestore>,
+        kind: octarium_domain::workspace::TerminalAgentKind,
+        restore: Option<octarium_domain::workspace::TerminalAgentRestore>,
     ) -> std::sync::Arc<dyn PtyOpen> {
         std::sync::Arc::new(Managed {
             opener: self,

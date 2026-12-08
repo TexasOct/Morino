@@ -140,7 +140,7 @@ fn exercise_failure(close_link: bool, oversized: bool) {
     });
     let key = workspace().to_api().unwrap();
     // Isolate bridge-owned output withdrawal from reader-owned lane scopes.
-    let output_scope = Arc::new(octarium_ui_terminal::daemon::OutputScope::default());
+    let output_scope = Arc::new(octarium_ui_ipc::lease::LeaseScope::default());
     let output = OutputFixture::new(&output_scope);
     let (initial, remote) = client
         .subscribe(&workspace(), all_subscription_resources(&workspace()))

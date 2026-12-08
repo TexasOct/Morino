@@ -140,7 +140,8 @@ fn persisted_file_identity_preserves_failures_and_rejects_foreign_replies() {
 fn load_image_async_reassembles_chunks_verifies_digest_and_closes_handle() {
     use std::sync::{Arc, Mutex};
 
-    use octarium_store::files::{FileOperationError, WorkspaceService};
+    use octarium_domain::files::FileOperationError;
+    use octarium_store::files::WorkspaceService;
     use octarium_wire::files::WireFileFingerprint;
 
     let workspace = workspace();
@@ -224,7 +225,7 @@ fn load_image_async_reassembles_chunks_verifies_digest_and_closes_handle() {
 fn load_image_async_rejects_digest_mismatch_and_closes_handle() {
     use std::sync::{Arc, Mutex};
 
-    use octarium_store::files::{FileFingerprint, FileOperationError};
+    use octarium_domain::files::{FileFingerprint, FileOperationError};
     use octarium_wire::files::WireFileFingerprint;
 
     let workspace = workspace();

@@ -330,6 +330,7 @@ pub trait TabKind {
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 mod tests {
     use std::any::Any;
 

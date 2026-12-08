@@ -14,11 +14,12 @@ use octarium_api::{
 };
 
 use super::AgentAdmission;
-use crate::{
-    backend::LocalBackendWorker,
-    domain::{RuntimeState, SessionId, SessionSummary},
-    sessions::{resource::SessionResource, service::RuntimeAdapter},
-};
+use crate::backend::LocalBackendWorker;
+use crate::domain::RuntimeState;
+use crate::domain::SessionId;
+use crate::domain::SessionSummary;
+use crate::sessions::resource::SessionResource;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 // Preserve the proof across read-index refreshes and unrelated control
 // publications, but never across a replay or a change to canonical evidence.

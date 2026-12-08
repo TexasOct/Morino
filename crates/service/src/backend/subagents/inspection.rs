@@ -14,14 +14,12 @@ use octarium_domain::session::subagents::{
     },
 };
 
-use crate::{
-    backend::{CommandCompletion, LocalBackendWorker},
-    domain::SessionId,
-    sessions::{
-        resource::ClosePhase,
-        service::{InspectionAttemptError, RuntimeAdapter},
-    },
-};
+use crate::backend::CommandCompletion;
+use crate::backend::LocalBackendWorker;
+use crate::domain::SessionId;
+use crate::sessions::service::InspectionAttemptError;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_domain::session::presentation::ClosePhase;
 
 pub(in crate::backend) struct PendingInspection {
     lease: RuntimeLease,

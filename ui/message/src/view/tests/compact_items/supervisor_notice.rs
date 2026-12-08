@@ -40,7 +40,7 @@ pub(super) fn project_locale(
     // `WireTimelineItem` re-exports the domain item, so the wire shape is
     // exercised by a serde round trip rather than a type conversion.
     let timeline: Vec<crate::domain::TimelineItem> =
-        serde_json::from_value::<Vec<octarium_wire::conversation::WireTimelineItem>>(
+        serde_json::from_value::<Vec<octarium_domain::session::conversation::TimelineItem>>(
             serde_json::to_value(&state.timeline).unwrap(),
         )
         .unwrap();
@@ -357,7 +357,7 @@ fn supervisor_notice_mounted_compact_disclosure_focus_exact_and_stale_copy() {
 pub(super) fn wire_stream(
     stream: &crate::domain::session::projection::StreamingMessage,
 ) -> crate::domain::session::projection::StreamingMessage {
-    serde_json::from_value::<octarium_wire::conversation::WireStreamingMessage>(
+    serde_json::from_value::<octarium_domain::session::projection::StreamingMessage>(
         serde_json::to_value(stream).unwrap(),
     )
     .unwrap()

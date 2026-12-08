@@ -13,7 +13,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
-pub use octarium_domain::files::{DraftSourceState, FileDraft};
+use octarium_domain::files::{DraftAdapterError, FileDraft};
 use octarium_domain::{
     SessionId,
     workspace::{WorkspaceFileId, WorkspaceId},
@@ -21,14 +21,14 @@ use octarium_domain::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub(crate) use self::file_drafts::FilesClientPersistence;
 pub use self::file_drafts::{
-    FilesClientPersistence, GenerationDraftStore, copy_workspace_drafts,
-    migrate_workspace_file_drafts_to_session, prepare_client_draft_dir,
-    prepare_client_draft_session_dir,
+    GenerationDraftStore, copy_workspace_drafts, migrate_workspace_file_drafts_to_session,
+    prepare_client_draft_dir, prepare_client_draft_session_dir,
 };
 use super::base::atomic::write_atomic_with_names;
 use crate::{files::service::MAX_EDITABLE_BYTES, persistence::UiMetadataStore};
-pub use octarium_api::{DraftAdapterError, DraftScope};
+use octarium_api::DraftScope;
 
 const VERSION: u32 = 1;
 // JSON can escape each byte in both the editor and baseline text as six bytes.

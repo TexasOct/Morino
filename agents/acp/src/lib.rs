@@ -9,12 +9,13 @@ mod process;
 mod storage;
 mod stream;
 
-pub use agent_client_protocol as protocol;
+pub(crate) use agent_client_protocol as protocol;
+pub use agent_client_protocol::AcpAgentConfig;
+use agent_client_protocol::v1::schema::ToolCallStatus;
 pub use connection::{
     AcpConnection, ConfigurationError, ConnectionError, Event, EventWake, SessionOptions,
 };
 use octarium_domain::session::activity::ActivityState;
-use protocol::v1::schema::ToolCallStatus;
 pub use stream::{AcpStream, StreamError, StreamEvent, StreamProjection};
 
 /// ACP output content does not imply completion. Only the explicit status does.

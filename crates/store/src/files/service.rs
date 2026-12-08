@@ -23,11 +23,12 @@ mod read;
 mod snapshot;
 mod text;
 
-pub use image::{FileImage, FileImageSnapshotExt, MAX_IMAGE_BYTES, is_image_path};
-pub use mutate::valid_entry_name;
+pub use image::FileImageSnapshotExt;
+pub(crate) use image::{FileImage, MAX_IMAGE_BYTES, is_image_path};
+pub(crate) use mutate::valid_entry_name;
 #[cfg(unix)]
 use snapshot::same_file;
-pub use text::encode_line_endings;
+pub(crate) use text::encode_line_endings;
 #[cfg(unix)]
 mod live_create;
 #[cfg(unix)]
@@ -42,7 +43,7 @@ pub enum WorkspaceError {
 
 #[cfg(test)]
 pub use octarium_domain::files::MAX_EDITABLE_LOGICAL_LINES;
-pub use octarium_domain::files::{
+pub(crate) use octarium_domain::files::{
     DEFAULT_HISTORY_PREVIEW_BYTES, EditableText, FileConflict, FileFingerprint, FileOperationError,
     LineEnding, MAX_EDITABLE_BYTES, MAX_PREVIEW_BYTES,
 };

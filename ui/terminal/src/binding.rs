@@ -8,10 +8,10 @@ use std::{
     },
 };
 
-use octarium_api::{
-    ServiceId, WorkspaceKey,
-    terminal_agents::{TerminalAgentKind, TerminalAgentRestore},
-};
+use octarium_api::ServiceId;
+use octarium_api::WorkspaceKey;
+use octarium_domain::workspace::TerminalAgentKind;
+use octarium_domain::workspace::TerminalAgentRestore;
 use octarium_domain::workspace::WorkspaceTerminalId;
 
 use crate::{

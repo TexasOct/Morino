@@ -27,13 +27,10 @@ use octarium_api::{
     identity::{RuntimeLease, SessionKey, WorkspaceKey},
 };
 
-use crate::{
-    backend::LocalBackendWorker,
-    sessions::{
-        resource::ComposerMode,
-        service::{ExecutionFeedback, RuntimeAdapter},
-    },
-};
+use crate::backend::LocalBackendWorker;
+use crate::sessions::service::ExecutionFeedback;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_domain::session::presentation::ComposerMode;
 
 mod admission;
 mod close;

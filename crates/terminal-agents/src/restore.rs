@@ -11,9 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_api::terminal_agents::{
-    TerminalAgentKind, TerminalAgentObservation as O, TerminalAgentRestore,
-};
+use octarium_api::terminal_agents::TerminalAgentObservation as O;
+use octarium_domain::workspace::TerminalAgentKind;
+use octarium_domain::workspace::TerminalAgentRestore;
 use serde::{Deserialize, Serialize};
 
 const STORAGE_ENV: &[&str] = &[

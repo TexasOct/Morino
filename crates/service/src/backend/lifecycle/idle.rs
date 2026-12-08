@@ -3,11 +3,11 @@ use std::time::Instant;
 
 use octarium_api::requests::RequestPhase;
 
-use crate::{
-    backend::LocalBackendWorker,
-    domain::{RuntimeState, SessionId},
-    sessions::{resource::ClosePhase, service::RuntimeAdapter},
-};
+use crate::backend::LocalBackendWorker;
+use crate::domain::RuntimeState;
+use crate::domain::SessionId;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_domain::session::presentation::ClosePhase;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(in crate::backend) fn settled_now(&self) -> Instant {

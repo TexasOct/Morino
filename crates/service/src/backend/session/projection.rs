@@ -6,15 +6,17 @@ use octarium_agent_protocol::{
 };
 use octarium_api::{BackendError, CommandResult, ErrorCode, identity::SessionKey};
 
-use crate::{
-    backend::LocalBackendWorker,
-    domain::{HistoryApplyMode, HistoryEffect, RuntimeState, SessionId},
-    sessions::{
-        SettingsFailureKind, SettingsStage,
-        resource::settings::DeferredSettingsRead,
-        service::{CommandAttemptError, ExecutionFeedback, RuntimeAdapter},
-    },
-};
+use crate::backend::LocalBackendWorker;
+use crate::domain::HistoryApplyMode;
+use crate::domain::HistoryEffect;
+use crate::domain::RuntimeState;
+use crate::domain::SessionId;
+use crate::sessions::SettingsFailureKind;
+use crate::sessions::SettingsStage;
+use crate::sessions::resource::settings::DeferredSettingsRead;
+use crate::sessions::service::CommandAttemptError;
+use crate::sessions::service::ExecutionFeedback;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// Receipt-less observations share identity and revision fences, but never
@@ -295,7 +297,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             .is_some_and(|op| op.deadline == read.deadline)
                         && matches!(
                             resource.close_phase(),
-                            crate::sessions::resource::ClosePhase::Open
+                            octarium_domain::session::presentation::ClosePhase::Open
                         )
                         && !matches!(resource.runtime_state(), RuntimeState::Crashed { .. })
                         && !resource.workspace_switch_prepared()

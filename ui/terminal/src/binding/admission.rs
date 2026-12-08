@@ -6,7 +6,9 @@ use std::{
     },
 };
 
-use octarium_api::{ServiceId, WorkspaceKey, terminal_agents::TerminalAgentKind};
+use octarium_api::ServiceId;
+use octarium_api::WorkspaceKey;
+use octarium_domain::workspace::TerminalAgentKind;
 use octarium_domain::workspace::WorkspaceTerminalId;
 
 use super::{Binding, Registry, SavedTerminal};

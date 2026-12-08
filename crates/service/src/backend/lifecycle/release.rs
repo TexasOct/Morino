@@ -7,14 +7,16 @@ use octarium_api::{
     requests::RequestPhase,
 };
 
-use crate::{
-    backend::{CommandCompletion, LocalBackendWorker, RetainedOutcome},
-    domain::{SessionId, SessionSummary},
-    sessions::{
-        resource::ClosePhase,
-        service::{CaptureAttemptError, ReleaseCapture, ReleaseOwnership, RuntimeAdapter},
-    },
-};
+use crate::backend::CommandCompletion;
+use crate::backend::LocalBackendWorker;
+use crate::backend::RetainedOutcome;
+use crate::domain::SessionId;
+use crate::domain::SessionSummary;
+use crate::sessions::service::CaptureAttemptError;
+use crate::sessions::service::ReleaseCapture;
+use crate::sessions::service::ReleaseOwnership;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_domain::session::presentation::ClosePhase;
 
 pub(in crate::backend) enum CloseReleaseDraft {
     Committed(RuntimeLease),

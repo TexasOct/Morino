@@ -14,15 +14,15 @@ use octarium_api::{
 };
 use octarium_domain::session::DraftMode;
 
-use crate::{
-    backend::{CommandCompletion, LocalBackendWorker, RetainedOutcome},
-    domain::SessionId,
-    sessions::{
-        resource::ClosePhase,
-        runtime::host::{AcceptedPrompt, PendingCommand},
-        service::{CaptureAttemptError, RuntimeAdapter},
-    },
-};
+use crate::backend::CommandCompletion;
+use crate::backend::LocalBackendWorker;
+use crate::backend::RetainedOutcome;
+use crate::domain::SessionId;
+use crate::sessions::runtime::host::AcceptedPrompt;
+use crate::sessions::runtime::host::PendingCommand;
+use crate::sessions::service::CaptureAttemptError;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+use octarium_domain::session::presentation::ClosePhase;
 
 pub(in crate::backend) const QUEUE_TIMEOUT: Duration = Duration::from_secs(30);
 

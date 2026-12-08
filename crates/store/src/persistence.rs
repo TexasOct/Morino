@@ -9,10 +9,12 @@ mod split_store;
 mod state;
 
 pub use base::PrivateBlobStore;
+#[allow(unused_imports, reason = "store draft facade used by store tests")]
+pub(crate) use drafts::FilesClientPersistence;
 pub use drafts::{
-    DraftAdapterError, DraftScope, DraftSourceState, DraftStore, FileDraft, FilesClientPersistence,
-    GenerationDraftStore, copy_workspace_drafts, migrate_workspace_file_drafts_to_session,
-    prepare_client_draft_dir, prepare_client_draft_session_dir,
+    DraftStore, GenerationDraftStore, copy_workspace_drafts,
+    migrate_workspace_file_drafts_to_session, prepare_client_draft_dir,
+    prepare_client_draft_session_dir,
 };
 pub use file_operations::{FileOperationJournal, FileOperationLease};
 pub use metadata::{

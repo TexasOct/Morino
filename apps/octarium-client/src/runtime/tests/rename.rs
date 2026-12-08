@@ -36,9 +36,10 @@ use octarium_ui_workspace::{
 
 use super::*;
 use crate::{
-    ipc::{RegistryCommandObservation, RegistryCommandOutcome, fixtures::ScriptedControl},
+    ipc::{RegistryCommandObservation, fixtures::ScriptedControl},
     runtime::{Connection, Snapshot, Worker, WorkspaceHandle, WorkspaceRuntime},
 };
+use octarium_ui_workspace::registry::rename::Outcome as RegistryCommandOutcome;
 use std::{
     sync::{Arc, Mutex, atomic::Ordering, mpsc},
     thread,

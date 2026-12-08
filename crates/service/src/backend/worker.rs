@@ -540,7 +540,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ready
                     && matches!(
                         resource.close_phase(),
-                        crate::sessions::resource::ClosePhase::Open
+                        octarium_domain::session::presentation::ClosePhase::Open
                     )
                     && !resource.workspace_switch_prepared(),
             );
@@ -922,7 +922,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         generation: u64,
         text: &str,
         target: &SaveTarget,
-        _line_ending: octarium_api::files::LineEnding,
+        _line_ending: octarium_domain::files::LineEnding,
     ) -> Result<CommandResult, BackendError> {
         self.validate_workspace(&file.workspace)?;
         let fingerprint = self

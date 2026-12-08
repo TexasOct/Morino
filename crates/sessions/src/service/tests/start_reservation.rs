@@ -458,13 +458,19 @@ fn deferred_prompt_keeps_version_until_changed() {
     let mut harness = Harness::new();
     let id = SessionId::new("a");
     harness.open("a");
-    harness
-        .service
-        .defer_prompt(&id, " hello ".to_owned(), false, crate::ComposerMode::Steer);
+    harness.service.defer_prompt(
+        &id,
+        " hello ".to_owned(),
+        false,
+        crate::resource::ComposerMode::Steer,
+    );
     let first = harness.service.deferred_prompt(&id).expect("deferred");
-    harness
-        .service
-        .defer_prompt(&id, " hello ".to_owned(), false, crate::ComposerMode::Steer);
+    harness.service.defer_prompt(
+        &id,
+        " hello ".to_owned(),
+        false,
+        crate::resource::ComposerMode::Steer,
+    );
     assert_eq!(
         harness
             .service
@@ -473,9 +479,12 @@ fn deferred_prompt_keeps_version_until_changed() {
             .version,
         first.version
     );
-    harness
-        .service
-        .defer_prompt(&id, "hello".to_owned(), false, crate::ComposerMode::Steer);
+    harness.service.defer_prompt(
+        &id,
+        "hello".to_owned(),
+        false,
+        crate::resource::ComposerMode::Steer,
+    );
     assert_ne!(
         harness
             .service

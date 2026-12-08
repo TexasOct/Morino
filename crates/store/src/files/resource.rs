@@ -1,7 +1,7 @@
 //! Instrumented `FileResource` adapter around `octarium_domain::files::FileResource`.
 use std::ops::{Deref, DerefMut};
 
-pub use octarium_domain::files::resource::{
+pub(crate) use octarium_domain::files::resource::{
     BatchApproval, CloseDecision, CloseRequest, ConflictDecision, FileLoadRequest,
     FileResourceActionError, FileResourceCommand, FileResourceOperation, FileResourceState,
     FileSaveRequest, FileSaveTarget, FileStatRequest, RecreateDecision, SavedBaseline,

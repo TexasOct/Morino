@@ -160,7 +160,7 @@ impl TerminalAgentAdapter for OpenCode {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::terminal_agents::TerminalAgentKind;
+    use octarium_domain::workspace::TerminalAgentKind;
 
     use super::*;
     use crate::adapter::{adapter, resume};

@@ -7,8 +7,8 @@
 use std::sync::Arc;
 
 use octarium_acp::{
+    AcpAgentConfig,
     agent::{AcpHost, AutoApproveSpec, Catalog, Product},
-    protocol::AcpAgentConfig,
 };
 use octarium_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,

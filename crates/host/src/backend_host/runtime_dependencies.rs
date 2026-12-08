@@ -6,14 +6,16 @@ use octarium_agent_protocol::{ModelCatalogReader as OfflineReader, RecordedSelec
 use octarium_api::{BackendError, ErrorCode};
 
 use super::execution::{ExecutionReservations as ScopedExecutionReservations, ReservedRuntime};
-use crate::{
-    domain::SessionId,
-    execution_reservations::{ExecutionClaim, ExecutionReservations, ReservationOwner},
-    runtime::{
-        EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
-    },
-    sessions::RuntimeAdapter,
-};
+use crate::domain::SessionId;
+use crate::execution_reservations::ExecutionClaim;
+use crate::execution_reservations::ExecutionReservations;
+use crate::execution_reservations::ReservationOwner;
+use crate::runtime::EventReadyWake;
+use crate::runtime::RuntimeCommandError;
+use crate::runtime::RuntimeEvent;
+use crate::runtime::RuntimeStatus;
+use crate::runtime::RuntimeStopOutcome;
+use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 /// Lazy runtime construction policy retained across Host lifetimes.
 #[derive(Clone)]

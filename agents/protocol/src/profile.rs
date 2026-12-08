@@ -84,7 +84,7 @@ pub trait AgentProfile: Send + Sync {
     }
 }
 
-pub use octarium_domain::session::tool::ToolCategory;
+pub(crate) use octarium_domain::session::tool::ToolCategory;
 
 /// One matching rule.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -32,7 +32,7 @@ pub(in crate::backend) struct ResidentReadSource {
     pub(in crate::backend) membership_epoch: Option<u64>,
 }
 
-impl<A: crate::sessions::service::RuntimeAdapter + 'static> LocalBackendWorker<A> {
+impl<A: octarium_agent_protocol::AgentRuntimeHost + 'static> LocalBackendWorker<A> {
     /// Choose an exclusive boundary a few canonical messages *after* the
     /// bookmark. Native adapters already support exclusive reads; strict
     /// callers also require the target in the returned page (never EOF fallback).

@@ -67,7 +67,8 @@ mod stop;
 mod tests;
 mod validation;
 
-pub use adapter::{RuntimeAdapter, WorkerJob, WorkerSpawner};
+pub(crate) use adapter::RuntimeAdapter;
+pub use adapter::{WorkerJob, WorkerSpawner};
 pub use bounded::BoundedPollFailure;
 pub use dispatch::{
     DispatchRevocation, DispatchRevoked, RuntimeDispatchOwner, RuntimeDispatchPermit,
@@ -98,7 +99,7 @@ pub struct HistoryPreviewPolicy {
 impl Default for HistoryPreviewPolicy {
     fn default() -> Self {
         Self {
-            max_bytes: octarium_store::files::DEFAULT_HISTORY_PREVIEW_BYTES,
+            max_bytes: octarium_domain::files::DEFAULT_HISTORY_PREVIEW_BYTES,
             reader: None,
         }
     }

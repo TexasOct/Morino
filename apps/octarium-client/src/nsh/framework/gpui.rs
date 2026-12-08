@@ -1,0 +1,102 @@
+//! GPUI Fast host: the same NSH app root on GPUI's window, with the retained
+//! AppKit composer and terminal composed as native surfaces.
+use std::{process::ExitCode, rc::Rc};
+
+use nsh_platform_gpui::{AppOptions, AppSource, Components, Root};
+use objc2::MainThreadMarker;
+
+mod native;
+pub(super) mod quit;
+use self::native::FocusGate;
+pub(crate) mod presentation;
+
+use super::native::terminal;
+use super::{Host, startup};
+
+const DECODED_IMAGE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+
+#[cfg(test)]
+mod placement_tests;
+#[cfg(test)]
+mod tests;
+
+struct PresentedApp;
+
+impl nsh_core::element::Component for PresentedApp {
+    type Props = FocusGate;
+    type Event = nsh_core::element::NoEvent;
+
+    fn view(
+        focus_gate: Self::Props,
+        _: nsh_core::element::Scope<Self::Event>,
+    ) -> impl nsh_core::element::IntoElement {
+        presentation::install(focus_gate);
+        crate::nsh::app::app_view()
+    }
+}
+
+fn components(focus_gate: native::FocusGate) -> Components {
+    let components = Components::default();
+    let composer_gate = focus_gate.clone();
+    components.register(
+        super::native::composer::NAME,
+        Rc::new(move |context| {
+            let events = context.clone();
+            let host = super::native::composer::native_host(move |name, value| {
+                events.emit(name, value);
+            });
+            Box::new(
+                native::Host::new(host)
+                    .with_context(context)
+                    .with_focus_gate(composer_gate.clone()),
+            )
+        }),
+    );
+    components.register(
+        octarium_ui_terminal::view::COMPONENT,
+        Rc::new(move |context| {
+            let events = context.clone();
+            let host = terminal::native_host_over_workspace(move |name, value| {
+                events.emit(name, value);
+            });
+            Box::new(
+                native::Host::new(host)
+                    .with_context(context)
+                    .with_focus_gate(focus_gate.clone()),
+            )
+        }),
+    );
+    components
+}
+
+/// Runs the app on the GPUI Fast host until its event loop returns.
+pub(crate) fn run() -> ExitCode {
+    let session = match startup::prepare(Host::Gpui) {
+        Ok(session) => session,
+        Err(code) => return code,
+    };
+    let focus_gate = native::FocusGate::default();
+    let components = components(focus_gate.clone());
+    let root = Root::new::<PresentedApp>(move || focus_gate.clone());
+    let mtm = MainThreadMarker::new().expect("GPUI runner must start on the main thread");
+    assert!(
+        quit::install(mtm),
+        "could not install the GPUI native quit bridge"
+    );
+    let image_budget = nsh_core::image::budget();
+    image_budget.set_limit(image_budget.limit().min(DECODED_IMAGE_BUDGET_BYTES));
+    let code = nsh_platform_gpui::run_app(
+        AppSource::Rust(root.tokens(octarium_ui_theme::style::tokens())),
+        AppOptions {
+            title: "Octarium".into(),
+            // NSH uses these bounds for its invisible runner window. The
+            // visible window gets its initial size from the <Window> element.
+            size: (1, 1),
+            components,
+            ..Default::default()
+        },
+    );
+    quit::clear();
+    native::lifecycle::report();
+    startup::finish(session, code)
+}

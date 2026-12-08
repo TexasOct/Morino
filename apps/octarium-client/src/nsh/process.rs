@@ -1,0 +1,147 @@
+//! Process-wide client state behind the app root.
+//!
+//! The endpoint this process renders, the registration it was reopened with and
+//! the presentation store its layout lives in are published once by the runner
+//! and read by the app, window and settings layers.
+
+type PresentationStore = octarium_ui_store::ClientStore;
+type PreparedPresentationStore = octarium_ui_store::PreparedClientStore;
+
+static PROFILE: std::sync::OnceLock<crate::management::LocalProfile> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+static STARTUP_PROFILE: std::sync::OnceLock<crate::daemon::ProfileId> = std::sync::OnceLock::new();
+
+/// The endpoint this client renders. A desktop client manages the bundled
+/// daemon; a mobile client has none and only ever attaches.
+#[cfg(target_os = "macos")]
+pub(crate) fn profile() -> crate::management::LocalProfile {
+    PROFILE
+        .get_or_init(crate::daemon::managed_profile_from_environment)
+        .clone()
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn profile() -> crate::management::LocalProfile {
+    PROFILE
+        .get_or_init(|| {
+            crate::management::LocalProfile::attach(crate::daemon::default_socket_path())
+        })
+        .clone()
+}
+
+/// Whether the iOS shell renders without dialing: the style preview is the
+/// default until an endpoint is configured on the device, and
+/// `OCTARIUM_IOS_OFFLINE_PREVIEW=0` dials the attach-only profile instead.
+#[cfg(target_os = "ios")]
+pub(crate) fn offline_preview() -> bool {
+    crate::daemon::ios_offline_preview()
+}
+
+/// The registration this process was reopened with, if the runner resolved
+/// one: the window attaches to that daemon instead of the startup default.
+#[cfg(target_os = "macos")]
+pub(crate) fn startup_profile() -> Option<crate::daemon::ProfileId> {
+    STARTUP_PROFILE.get().cloned()
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn publish_profile(profile: crate::management::LocalProfile) {
+    assert!(
+        PROFILE.set(profile).is_ok(),
+        "startup profile initialized once"
+    );
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn publish_startup_profile(id: crate::daemon::ProfileId) {
+    assert!(
+        STARTUP_PROFILE.set(id).is_ok(),
+        "startup registration initialized once"
+    );
+}
+
+static PREFERENCE_SHUTDOWN: std::sync::Mutex<
+    Vec<octarium_ui_settings::preferences::PreferenceShutdown>,
+> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn retain_preference_shutdown(
+    shutdown: octarium_ui_settings::preferences::PreferenceShutdown,
+) {
+    PREFERENCE_SHUTDOWN
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push(shutdown);
+}
+
+static PREPARED_PRESENTATION: std::sync::Mutex<Option<Result<PreparedPresentationStore, String>>> =
+    std::sync::Mutex::new(None);
+static PRESENTATION: std::sync::OnceLock<Result<PresentationStore, String>> =
+    std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+pub(crate) fn prepare_presentation_store() {
+    let mut slot = PREPARED_PRESENTATION
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if slot.is_none() && PRESENTATION.get().is_none() {
+        *slot = Some(
+            PresentationStore::prepare(&crate::preferences::client_directory())
+                .map_err(|e| e.to_string()),
+        );
+    }
+}
+
+pub(crate) fn presentation_store() -> Result<PresentationStore, String> {
+    PRESENTATION
+        .get_or_init(|| {
+            let prepared = PREPARED_PRESENTATION
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take();
+            let runtime = crate::async_runtime::runtime();
+            match prepared {
+                Some(Ok(prepared)) => prepared.start_on(runtime).map_err(|e| e.to_string()),
+                Some(Err(error)) => Err(error),
+                None => {
+                    PresentationStore::open_on(&crate::preferences::client_directory(), runtime)
+                        .map_err(|e| e.to_string())
+                }
+            }
+        })
+        .clone()
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn finish_preferences(for_install: bool) -> bool {
+    let mut saved = !for_install;
+    *PREPARED_PRESENTATION
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) = None;
+    if let Some(Ok(store)) = PRESENTATION.get() {
+        use octarium_ui_store::FlushOutcome;
+        let timeout = std::time::Duration::from_secs(2);
+        let result = if for_install {
+            store.freeze_and_flush(timeout)
+        } else {
+            store.flush(timeout)
+        };
+        saved = matches!(result, FlushOutcome::Durable { .. });
+        if !saved {
+            eprintln!("Workspace layout flush: {result:?}");
+        }
+    }
+    let pending = std::mem::take(
+        &mut *PREFERENCE_SHUTDOWN
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()),
+    );
+    saved &= !for_install || !pending.is_empty();
+    for shutdown in pending {
+        if let Err(error) = shutdown.wait() {
+            eprintln!("{error}");
+            saved = false;
+        }
+    }
+    saved
+}

@@ -15,7 +15,7 @@ use nsh_platform_gpui::{
 use objc2::rc::Retained;
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use octarium_ui_window::native_view::NativeView as AppKitComponent;
+use octarium_client::nsh::native::NativeView as AppKitComponent;
 
 mod coverage;
 mod edit;

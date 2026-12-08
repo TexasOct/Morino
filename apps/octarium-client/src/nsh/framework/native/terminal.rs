@@ -24,13 +24,13 @@ use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSData, NSDictionary, NSNotFound, NSObject,
     NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect, NSSize, NSString, NSURL,
 };
-use octarium_ui_window::native_view::NativeView;
-
-use self::text::{composition_selection, named_key, native_string};
-use super::{
+use octarium_ui_terminal::view::{
     EVENT, FRAME_PROP, copy, paint,
     protocol::{self, Button, Command, Event, Frame, MouseKind, Shape},
 };
+
+use self::text::{composition_selection, named_key, native_string};
+use super::NativeView;
 
 mod draw;
 mod image_paste;
@@ -107,8 +107,8 @@ struct State {
     facts: RefCell<Option<FrameFacts>>,
     display_active: Value<bool>,
     focus_blocked: Value<bool>,
-    notice: Value<Option<super::mailbox::Notice>>,
-    memory: Option<Arc<std::sync::Mutex<crate::memory::DisplayMemory>>>,
+    notice: Value<Option<octarium_ui_terminal::view::mailbox::Notice>>,
+    memory: Option<Arc<std::sync::Mutex<octarium_ui_terminal::memory::DisplayMemory>>>,
     sequence: Value<u64>,
     generation: Value<u64>,
     retired: Value<bool>,
@@ -124,14 +124,14 @@ struct State {
     anchor: Value<Option<(i64, u16)>>,
     /// The button whose press this view reported; its motion/release belong to it.
     pressed: Value<Option<Button>>,
-    file_press: RefCell<Option<super::links::Click>>,
+    file_press: RefCell<Option<octarium_ui_terminal::view::links::Click>>,
     file_stroke: Value<bool>,
     file_navigation: Value<bool>,
     link_cursor: Value<bool>,
     tracking: RefCell<Option<Retained<NSTrackingArea>>>,
     /// Resolved terminal font injected by the leaf; `None` keeps measured default.
     font: RefCell<Option<protocol::Font>>,
-    theme: Value<super::presentation::Theme>,
+    theme: Value<octarium_ui_terminal::view::presentation::Theme>,
     over_workspace: bool,
     reveal_workspace: Value<bool>,
     /// Focus already reported to NSH. `becomeFirstResponder` reports it where it
@@ -144,7 +144,7 @@ struct State {
 impl State {
     fn publish_composition(&self) {
         self.context.emit(
-            super::COMPOSITION_EVENT,
+            octarium_ui_terminal::view::COMPOSITION_EVENT,
             serde_json::Value::Bool(!self.marked.borrow().is_empty()),
         );
     }
@@ -416,7 +416,7 @@ define_class!(
                     && pressed.original == click.original
                     && pressed.row == click.row && pressed.column == click.column
                 {
-                    self.ivars().context.emit(super::FILE_OPEN_EVENT, serde_json::to_value(click).expect("file click"));
+                    self.ivars().context.emit(octarium_ui_terminal::view::FILE_OPEN_EVENT, serde_json::to_value(click).expect("file click"));
                 }
                 return;
             }
@@ -534,7 +534,7 @@ define_class!(
         fn draw(&self, dirty: NSRect) {
             let started = std::time::Instant::now();
             self.paint(dirty);
-            crate::perf::timing(crate::perf::Counter::Draw, started.elapsed());
+            octarium_ui_terminal::perf::timing(octarium_ui_terminal::perf::Counter::Draw, started.elapsed());
         }
     }
 );
@@ -578,24 +578,30 @@ impl Grid {
 
     /// Invalidate only what a replaced frame changed, in view coordinates.
     fn invalidate(&self, damage: paint::Damage) {
-        let damage = if crate::perf::legacy() {
+        let damage = if octarium_ui_terminal::perf::legacy() {
             paint::Damage::All
         } else {
             damage
         };
         match damage {
             paint::Damage::All => {
-                crate::perf::count(crate::perf::Counter::FullInvalidation);
+                octarium_ui_terminal::perf::count(
+                    octarium_ui_terminal::perf::Counter::FullInvalidation,
+                );
                 self.setNeedsDisplay(true);
             }
-            paint::Damage::None => crate::perf::count(crate::perf::Counter::FrameUnchanged),
+            paint::Damage::None => octarium_ui_terminal::perf::count(
+                octarium_ui_terminal::perf::Counter::FrameUnchanged,
+            ),
             paint::Damage::Rows([first, last]) => {
                 let Some(rect) = self.row_rect(first, last) else {
-                    crate::perf::count(crate::perf::Counter::FullInvalidation);
+                    octarium_ui_terminal::perf::count(
+                        octarium_ui_terminal::perf::Counter::FullInvalidation,
+                    );
                     self.setNeedsDisplay(true);
                     return;
                 };
-                crate::perf::count(crate::perf::Counter::DirtyRows);
+                octarium_ui_terminal::perf::count(octarium_ui_terminal::perf::Counter::DirtyRows);
                 self.setNeedsDisplayInRect(rect);
             }
         }
@@ -663,7 +669,7 @@ impl Grid {
             .as_ref()
             .and_then(|font| font.family.as_deref())
             .into_iter()
-            .flat_map(super::presentation::families)
+            .flat_map(octarium_ui_terminal::view::presentation::families)
             .find_map(|family| {
                 if matches!(
                     family.to_ascii_lowercase().as_str(),
@@ -700,9 +706,9 @@ impl Grid {
         (font, width.max(1.0), height.max(1.0))
     }
 
-    fn content(&self) -> super::presentation::Geometry {
+    fn content(&self) -> octarium_ui_terminal::view::presentation::Geometry {
         let bounds = self.bounds();
-        super::presentation::Geometry::new(
+        octarium_ui_terminal::view::presentation::Geometry::new(
             bounds.origin.x,
             bounds.origin.y,
             bounds.size.width,
@@ -830,7 +836,7 @@ impl Grid {
     }
 }
 
-pub(super) struct Terminal {
+pub struct Terminal {
     projection: termini::Projection,
     grid: Retained<Grid>,
 }
@@ -844,7 +850,7 @@ impl Terminal {
             display_active: Value::new(true),
             focus_blocked: Value::new(false),
             notice: Value::new(None),
-            memory: crate::memory::register_display(true),
+            memory: octarium_ui_terminal::memory::register_display(true),
             sequence: Value::new(0),
             generation: Value::new(0),
             retired: Value::new(false),
@@ -864,7 +870,7 @@ impl Terminal {
             link_cursor: Value::new(false),
             tracking: RefCell::new(None),
             font: RefCell::new(None),
-            theme: Value::new(super::presentation::Theme::new(false)),
+            theme: Value::new(octarium_ui_terminal::view::presentation::Theme::new(false)),
             over_workspace,
             reveal_workspace: Value::new(false),
             reported_focus: std::cell::Cell::new(false),
@@ -888,7 +894,7 @@ impl NativeView for Terminal {
         if !matches!(name, "restoreFocus" | "observeFocus") {
             return;
         }
-        crate::perf::count(crate::perf::Counter::ObserveFocus);
+        octarium_ui_terminal::perf::count(octarium_ui_terminal::perf::Counter::ObserveFocus);
         if name == "restoreFocus" {
             if self.grid.ivars().focus_blocked.get() {
                 return;
@@ -931,7 +937,7 @@ impl NativeView for Terminal {
             }
             return;
         }
-        if name == super::CLIPBOARD_PROP {
+        if name == octarium_ui_terminal::view::CLIPBOARD_PROP {
             let Some(write) = value
                 .and_then(|value| serde_json::from_value::<ClipboardWrite>(value.clone()).ok())
             else {
@@ -1076,13 +1082,13 @@ impl NativeView for Terminal {
             .cloned()
             .ok_or("Missing terminal frame notification".to_string())
             .and_then(|value| {
-                serde_json::from_value::<super::mailbox::Notice>(value)
+                serde_json::from_value::<octarium_ui_terminal::view::mailbox::Notice>(value)
                     .map_err(|error| error.to_string())
             })
             .map(|notice| {
                 self.grid.ivars().notice.set(Some(notice));
                 if self.grid.ivars().display_active.get() {
-                    super::mailbox::resolve(notice)
+                    octarium_ui_terminal::view::mailbox::resolve(notice)
                 } else {
                     None
                 }
@@ -1152,7 +1158,7 @@ impl NativeView for Terminal {
                     self.grid
                         .refresh_link_cursor(NSEvent::modifierFlags_class());
                 }
-                crate::perf::count(crate::perf::Counter::FrameApply);
+                octarium_ui_terminal::perf::count(octarium_ui_terminal::perf::Counter::FrameApply);
                 self.grid.invalidate(damage);
             }
             Err(error) => self.grid.fail(&error),
@@ -1172,10 +1178,25 @@ impl Drop for Terminal {
     }
 }
 
-pub(super) fn native_host(
+/// Build the retained grid for a desktop host. The caller mounts its NSView.
+pub fn native_host(emit: impl Fn(&str, serde_json::Value) + 'static) -> Box<dyn NativeView> {
+    retained(emit, false)
+}
+
+/// Mount above the already-painted workspace: the grid can reveal that tint
+/// instead of applying a second translucent fill.
+pub fn native_host_over_workspace(
+    emit: impl Fn(&str, serde_json::Value) + 'static,
+) -> Box<dyn NativeView> {
+    retained(emit, true)
+}
+
+fn retained(
     emit: impl Fn(&str, serde_json::Value) + 'static,
     over_workspace: bool,
 ) -> Box<dyn NativeView> {
+    // The feature crate drives its Termini prop only once this bridge resolves.
+    octarium_ui_terminal::view::publish_termini(termini::enabled());
     Box::new(Terminal::new(
         Events(Box::new(emit)),
         MainThreadMarker::new().expect("native component on the main thread"),

@@ -390,7 +390,7 @@ fn TerminalFixture() -> impl IntoElement {
 #[cfg(all(target_os = "macos", feature = "gpui"))]
 #[component]
 fn GpuiTerminalFixture() -> impl IntoElement {
-    crate::nsh::gpui::presentation::install(Default::default());
+    crate::nsh::framework::gpui::presentation::install(Default::default());
     terminal_fixture_content()
 }
 fn terminal_fixture_content() -> impl IntoElement {

@@ -106,16 +106,16 @@ impl ViewState {
 
     pub(crate) fn new(local_ready: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
         #[cfg(target_os = "ios")]
-        if crate::nsh::offline_preview() {
+        if crate::nsh::process::offline_preview() {
             return Self::without_worker(local_ready);
         }
         #[cfg(target_os = "macos")]
-        let startup_profile = crate::nsh::STARTUP_PROFILE.get().cloned();
+        let startup_profile = crate::nsh::process::startup_profile();
         #[cfg(not(target_os = "macos"))]
         let startup_profile = None;
         Self::with_connection(|| {
             Connection::start(
-                crate::nsh::profile(),
+                crate::nsh::process::profile(),
                 startup_profile,
                 local_ready,
                 install_client_features(),

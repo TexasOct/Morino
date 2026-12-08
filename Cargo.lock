@@ -5191,6 +5191,7 @@ dependencies = [
 name = "octarium-client"
 version = "0.1.0"
 dependencies = [
+ "alacritty_terminal",
  "base64 0.22.1",
  "block2 0.6.2",
  "chrono",
@@ -5707,9 +5708,6 @@ dependencies = [
  "libc",
  "nsh-base",
  "nsh-core",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
  "octarium-agent-protocol",
  "octarium-api",
  "octarium-domain",
@@ -5791,9 +5789,6 @@ dependencies = [
  "image",
  "nsh-base",
  "nsh-core",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
  "octarium-api",
  "octarium-domain",
  "octarium-i18n",
@@ -5846,8 +5841,6 @@ version = "0.1.0"
 dependencies = [
  "nsh-base",
  "nsh-core",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
  "octarium-api",
  "octarium-domain",
  "octarium-i18n",

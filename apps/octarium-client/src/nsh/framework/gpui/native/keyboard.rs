@@ -90,7 +90,7 @@ pub(super) fn route(host: &NSView, event: &NSEvent) -> bool {
     if !navigation {
         // GPUI normally uses Tab for focus traversal. Only consume it when the
         // focused Composer owns a current slash completion.
-        return octarium_ui_sessions::composer::macos::accept_completion_tab(&responder, event);
+        return octarium_client::nsh::native::composer::accept_completion_tab(&responder, event);
     }
     // NSApplication normally offers function keys to performKeyEquivalent:
     // first. GPUIView can consume them via its own NSTextInputContext, even

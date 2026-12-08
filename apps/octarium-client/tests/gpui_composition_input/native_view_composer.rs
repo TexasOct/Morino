@@ -11,13 +11,13 @@ use objc2_app_kit::{
     NSEventModifierFlags, NSResponder, NSScrollView, NSTextInputClient, NSTextView,
 };
 use objc2_foundation::{NSPoint, NSRange, NSString};
+use octarium_client::nsh::native::NativeView as AppKitComponent;
+use octarium_client::nsh::native::composer as macos;
 use octarium_domain::session::DraftMode;
 use octarium_ui_sessions::composer::{
     binding::{Binding, Proposal, Source},
-    macos,
     protocol::{EditorEvent, EditorRequest, Selection},
 };
-use octarium_ui_window::native_view::NativeView as AppKitComponent;
 use serde_json::Value;
 
 use super::nsh_probe::{

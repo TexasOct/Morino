@@ -22,7 +22,7 @@ crate; its graph excludes the backend execution crates.
 | `preferences.rs` | client-owned preference bootstrap and document decoding |
 | `updates/` | signed application release checks, verified download, and macOS client-only update coordination; does not own daemon lifecycle |
 | `logging.rs` | client logging instance |
-| `nsh/` | NSH implementation: app, windows, pages, launch, and thin host/persistence wiring over [`octarium-ui-window`](../../ui/window/README.md) and [`octarium-ui-workspace`](../../ui/workspace/README.md) (`WorkspaceWindowMount`) |
+| `nsh/` | NSH implementation: app, windows, pages, launch, the platform boundary (`nsh/framework`: host selection, AppKit/GPUI runners, tray, quit, startup and the retained native composer/terminal views), and thin host/persistence wiring over [`octarium-ui-window`](../../ui/window/README.md) and [`octarium-ui-workspace`](../../ui/workspace/README.md) (`WorkspaceWindowMount`) |
 | `async_runtime.rs` | the client's async executor seam |
 
 ## Boundaries

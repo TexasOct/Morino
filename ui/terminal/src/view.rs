@@ -1,5 +1,9 @@
 //! Retained terminal body and shell projections over one observation.
 //! Mounting never launches a process; Connection supplies explicit custody.
+//!
+//! `protocol`, `paint`, `copy`, `presentation`, `links` and `mailbox` are public
+//! because the client's retained AppKit grid renders and hit-tests from them.
+//! They carry no platform API: the in-tree grid reads the same modules.
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -13,24 +17,22 @@ use crate::{
 };
 #[cfg(test)]
 mod agent;
-#[cfg(target_os = "macos")]
-mod appkit;
 mod body;
 #[cfg(target_os = "macos")]
-mod copy;
+pub mod copy;
 mod dock;
 pub use dock::{Observation, TerminalDock, TerminalDockActions};
 mod emulator;
-mod links;
-mod mailbox;
+pub mod links;
+pub mod mailbox;
 mod mounts;
 mod nsh;
 mod observation;
 mod page;
 #[cfg(target_os = "macos")]
-mod paint;
-mod presentation;
-mod protocol;
+pub mod paint;
+pub mod presentation;
+pub mod protocol;
 mod retained;
 mod tab;
 pub use body::{
@@ -56,8 +58,10 @@ pub struct TerminalFeedback(pub Rc<dyn Fn(String, octarium_ui_theme::design::Fee
 #[derive(Clone, Copy)]
 pub struct TerminalBackgroundOpacity(pub nsh_core::prelude::Memo<f32>);
 
-const FILE_OPEN_EVENT: &str = "terminal-file-open";
-const COMPOSITION_EVENT: &str = "terminal-composition";
+/// A program's OSC 8 link opened a local file target.
+pub const FILE_OPEN_EVENT: &str = "terminal-file-open";
+/// A component-owned composition update forwarded by the retained native grid.
+pub const COMPOSITION_EVENT: &str = "terminal-composition";
 pub const COMPONENT: &str = "octarium/terminal-grid";
 pub const FRAME_PROP: &str = "frame";
 /// OSC 52 clipboard write from a program, applied once per serial.
@@ -71,27 +75,21 @@ pub(crate) fn in_tree_grid() -> bool {
     std::env::var_os("OCTARIUM_TERMINAL_GRID").is_none_or(|value| value != "native")
 }
 
-/// Whether Termini keeps the native grid's scrollback.
+/// Whether the local opt-in Termini bridge is active.
+///
+/// The native grid publishes the answer once its bridge resolves, so the in-tree
+/// grid never claims a scrollback surface it cannot drive.
+static TERMINI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
 #[cfg(target_os = "macos")]
 pub(crate) fn termini_enabled() -> bool {
-    appkit::termini::enabled()
-}
-/// Build the retained grid for an alternate desktop host without changing the
-/// frame mailbox, input generations or PTY owner. The caller mounts its NSView.
-#[cfg(target_os = "macos")]
-pub fn native_host(
-    emit: impl Fn(&str, serde_json::Value) + 'static,
-) -> Box<dyn octarium_ui_window::native_view::NativeView> {
-    appkit::native_host(emit, false)
+    TERMINI.get().copied().unwrap_or(false)
 }
 
-/// Mount above the already-painted workspace. The grid can reveal that tint
-/// rather than applying a second translucent fill.
+/// Reports whether the native grid's Termini bridge loaded. First answer wins.
 #[cfg(target_os = "macos")]
-pub fn native_host_over_workspace(
-    emit: impl Fn(&str, serde_json::Value) + 'static,
-) -> Box<dyn octarium_ui_window::native_view::NativeView> {
-    appkit::native_host(emit, true)
+pub fn publish_termini(enabled: bool) {
+    let _ = TERMINI.set(enabled);
 }
 /// The already resolved font; this leaf never edits preferences.
 #[derive(Clone, Debug, Default, PartialEq)]

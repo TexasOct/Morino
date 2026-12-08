@@ -7,7 +7,7 @@ pub(super) const NAVIGATION_LIMITS: ResizeLimits =
 pub(super) const INSPECTOR_LIMITS: ResizeLimits =
     ResizeLimits::new(dimension::INSPECTOR_MIN, dimension::INSPECTOR_MAX);
 
-use crate::nsh::host;
+use crate::nsh::framework::host;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ShellLayout {

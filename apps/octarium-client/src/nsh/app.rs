@@ -72,15 +72,14 @@ fn main_window<E: IntoElements>(
 
 #[component]
 pub fn App() -> impl IntoElement {
-    app_view(
-        #[cfg(target_os = "macos")]
-        desktop::QuitHost::Nsh,
-    )
+    app_view()
 }
 
-pub(super) fn app_view(
-    #[cfg(target_os = "macos")] quit_host: desktop::QuitHost,
-) -> impl IntoElement {
+/// Builds the one app root both desktop hosts mount.
+///
+/// Host differences arrive through `nsh::framework`: the runner publishes the
+/// running host and this composition reads it, so no feature arm appears here.
+pub(in crate::nsh) fn app_view() -> impl IntoElement {
     adopt_nsh_runtime();
     octarium_ui_terminal::install_background_runtime(crate::async_runtime::runtime().clone());
     // The development host also mounts this root, without executable Root tokens.
@@ -92,12 +91,8 @@ pub(super) fn app_view(
         let local_ready = Arc::new(AtomicBool::new(false));
         let state = ViewState::new(local_ready.clone());
         let (settings, copy, syntax) = preferences::install(&state, local_ready, &updates);
-        let desktop = desktop::Desktop::install(&state, copy, quit_host);
-        let material_host = match quit_host {
-            desktop::QuitHost::Nsh => material::Host::AppKit,
-            #[cfg(feature = "gpui")]
-            desktop::QuitHost::Gpui => material::Host::GpuiFast,
-        };
+        let desktop = desktop::Desktop::install(&state, copy);
+        let material_host = material::Host::from(crate::nsh::framework::host());
         main_window(desktop.open, move || {
             desktop.bind_window();
             #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]

@@ -26,12 +26,14 @@ fn Fixture() -> impl IntoElement {
 }
 
 #[derive(Default)]
+#[allow(unused)] // reached only from the `#[test]` fns below
 struct TriggerProbe {
     trigger: Option<NodeId>,
     styles: HashMap<NodeId, ViewStyle>,
     expanded: Option<bool>,
 }
 
+#[allow(unused)]
 impl TriggerProbe {
     fn settle(&mut self, core: &mut Core<ApproxTextEngine>) {
         for _ in 0..16 {
@@ -150,6 +152,7 @@ fn ContextMenuFixture() -> impl IntoElement {
 
 /// What the fixture's context menu mounted: every frame, its scroll content
 /// sizes, and its scroll hosts.
+#[allow(unused)]
 struct OpenMenu {
     frames: HashMap<NodeId, nsh_core::Bounds<Points>>,
     contents: HashMap<NodeId, Size<Points>>,
@@ -158,6 +161,7 @@ struct OpenMenu {
 
 impl OpenMenu {
     /// The menu's scroll host, its frame, and the content size in it.
+    #[allow(unused)]
     fn menu(&self) -> (nsh_core::Bounds<Points>, Size<Points>) {
         let scroll = *self.scrolls.last().expect("menu scroll host");
         (self.frames[&scroll], self.contents[&scroll])
@@ -166,6 +170,7 @@ impl OpenMenu {
 
 /// Opens the fixture's context menu with `window` as the platform's report of
 /// the window the app is drawn in.
+#[allow(unused)]
 fn open_context_menu(window: Size<Points>) -> OpenMenu {
     let size = Size::new(px(800.0), px(600.0));
     let mut core = Core::new(ApproxTextEngine, size);

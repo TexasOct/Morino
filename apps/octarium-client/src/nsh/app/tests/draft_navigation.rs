@@ -413,9 +413,7 @@ fn draft_editor_id(ui: &MenuHarness) -> nsh_core::NodeId {
     let ids: Vec<_> = ui
         .components
         .iter()
-        .filter_map(|(&id, name)| {
-            (name == octarium_ui_sessions::composer::macos::NAME).then_some(id)
-        })
+        .filter_map(|(&id, name)| (name == crate::nsh::native::composer::NAME).then_some(id))
         .collect();
     let [id] = ids[..] else {
         panic!("expected one retained draft editor")
@@ -718,10 +716,10 @@ fn compact_keyboard_inset_replaces_the_safe_bottom_without_remounting_the_editor
 
 #[test]
 fn actual_draft_editor_pins_navigation_until_ime_commit_and_stays_mounted() {
+    use crate::nsh::native::composer as macos;
     use nsh_core::{EventKind, EventPayload};
     use octarium_ui_sessions::composer::{
         binding::Proposal,
-        macos,
         protocol::{EditorEvent, EditorSnapshot, EventKind as EditorKind, Selection},
     };
 

@@ -1,4 +1,10 @@
-//! Octarium's native macOS menu bar item, shared by both window hosts.
+//! The macOS menu-bar item both desktop hosts share.
+//!
+//! The app decides which rows exist and what each command means; this module
+//! owns the native `NSStatusItem`, its template icon and menu, and the
+//! activation policy that comes with living in the menu bar rather than the
+//! Dock.
+
 use std::cell::RefCell;
 
 use objc2::{
@@ -10,9 +16,18 @@ use objc2_app_kit::{
     NSApplicationActivationPolicy, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
 };
 use objc2_foundation::{NSData, NSObject, NSString};
-use tokio::sync::mpsc::UnboundedSender;
 
-use super::{TRAY_TITLE, TrayAction, TrayEntry};
+pub(crate) const TITLE: &str = "Octarium";
+
+/// One menu row the app asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Row {
+    /// A selectable command. `select` receives its ordinal among command rows.
+    Command(String),
+    /// A status line with no action.
+    Status(String),
+    Separator,
+}
 
 thread_local! {
     // AppKit objects for the lifetime of the standalone app, not its window.
@@ -26,22 +41,15 @@ struct State {
     _target: Retained<Target>,
 }
 
-pub(super) fn show(entries: Vec<TrayEntry>, send: UnboundedSender<TrayAction>) {
+/// Shows the menu-bar item and replaces its menu.
+pub(crate) fn show(rows: Vec<Row>, select: impl Fn(usize) -> bool + Send + 'static) {
     let mtm = MainThreadMarker::new().expect("tray updates run on the main thread");
-    if send.is_closed() {
-        return;
-    }
-    let actions = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            TrayEntry::Item(_, action) => *action,
-            TrayEntry::Separator => None,
-        })
-        .collect();
-    // SAFETY: initialize our own class with these ivars on the main thread.
+    // SAFETY: initialize our own class with this ivar on the main thread.
     let target: Retained<Target> = unsafe {
         msg_send![
-            super(Target::alloc(mtm).set_ivars(Selection { send, actions })),
+            super(Target::alloc(mtm).set_ivars(Selection {
+                select: Box::new(select),
+            })),
             init
         ]
     };
@@ -50,7 +58,7 @@ pub(super) fn show(entries: Vec<TrayEntry>, send: UnboundedSender<TrayAction>) {
         let state = shown.get_or_insert_with(|| {
             let item = NSStatusBar::systemStatusBar().statusItemWithLength(-1.0);
             if let Some(button) = item.button(mtm) {
-                let title = NSString::from_str(TRAY_TITLE);
+                let title = NSString::from_str(TITLE);
                 let image = icon();
                 image.setAccessibilityDescription(Some(&title));
                 button.setImage(Some(&image));
@@ -67,7 +75,7 @@ pub(super) fn show(entries: Vec<TrayEntry>, send: UnboundedSender<TrayAction>) {
             }
         });
         state.item.setVisible(true);
-        populate_menu(mtm, &state.menu, &target, entries);
+        populate_menu(mtm, &state.menu, &target, rows);
         state._target = target;
     });
 }
@@ -84,13 +92,13 @@ fn icon() -> Retained<NSImage> {
     image
 }
 
-pub(super) fn enter_tray_mode() {
+pub(crate) fn enter_tray_mode() {
     let mtm = MainThreadMarker::new().expect("activation policy runs on the main thread");
     NSApplication::sharedApplication(mtm)
         .setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 }
 
-pub(super) fn activate_app() {
+pub(crate) fn activate_app() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
@@ -101,19 +109,26 @@ pub(super) fn activate_app() {
     app.activateIgnoringOtherApps(true);
 }
 
-pub(super) fn shutdown_failure([message, retry, keep, quit]: [String; 4]) -> TrayAction {
+/// Shows the stop-failure alert and returns the chosen action.
+///
+/// The default button keeps the app running: quitting without stopping the
+/// service or retrying both require an explicit choice.
+pub(crate) fn shutdown_failure<A: Copy>(
+    message: String,
+    keep: (String, A),
+    quit: (String, A),
+    retry: (String, A),
+) -> A {
     let mtm = MainThreadMarker::new().expect("shutdown alert runs on the main thread");
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(&message));
-    // Default to keeping the app alive. Retrying or quitting without stopping
-    // the service requires an explicit choice.
-    alert.addButtonWithTitle(&NSString::from_str(&keep));
-    alert.addButtonWithTitle(&NSString::from_str(&quit));
-    alert.addButtonWithTitle(&NSString::from_str(&retry));
+    alert.addButtonWithTitle(&NSString::from_str(&keep.0));
+    alert.addButtonWithTitle(&NSString::from_str(&quit.0));
+    alert.addButtonWithTitle(&NSString::from_str(&retry.0));
     match alert.runModal() {
-        response if response == NSAlertThirdButtonReturn => TrayAction::RetryShutdown,
-        response if response == NSAlertSecondButtonReturn => TrayAction::QuitWithoutStopping,
-        _ => TrayAction::KeepRunning,
+        response if response == NSAlertThirdButtonReturn => retry.1,
+        response if response == NSAlertSecondButtonReturn => quit.1,
+        _ => keep.1,
     }
 }
 
@@ -124,40 +139,48 @@ pub(crate) fn clear() {
     }
 }
 
-fn populate_menu(mtm: MainThreadMarker, menu: &NSMenu, target: &Target, entries: Vec<TrayEntry>) {
+fn populate_menu(mtm: MainThreadMarker, menu: &NSMenu, target: &Target, rows: Vec<Row>) {
     menu.removeAllItems();
     let mut next_tag = 0;
-    for entry in entries {
-        match entry {
-            TrayEntry::Item(label, action) => {
-                let selector = action.map(|_| sel!(octariumTraySelect:));
-                // SAFETY: the selector is implemented by the retained target, and an
-                // NSMenuItem action's sender is the item itself.
+    for row in rows {
+        match row {
+            Row::Command(label) => {
+                // SAFETY: the selector is implemented by the retained target,
+                // and an NSMenuItem action's sender is the item itself.
                 let item = unsafe {
                     let item = NSMenuItem::initWithTitle_action_keyEquivalent(
                         NSMenuItem::alloc(mtm),
                         &NSString::from_str(&label),
-                        selector,
+                        Some(sel!(octariumTraySelect:)),
                         &NSString::from_str(""),
                     );
                     item.setTarget(Some(target));
                     item
                 };
-                if action.is_some() {
-                    item.setTag(next_tag);
-                    next_tag += 1;
-                }
-                item.setEnabled(action.is_some());
+                item.setTag(next_tag);
+                next_tag += 1;
                 menu.addItem(&item);
             }
-            TrayEntry::Separator => menu.addItem(&NSMenuItem::separatorItem(mtm)),
+            Row::Status(label) => {
+                // SAFETY: an item without an action has no selector to invoke.
+                let item = unsafe {
+                    NSMenuItem::initWithTitle_action_keyEquivalent(
+                        NSMenuItem::alloc(mtm),
+                        &NSString::from_str(&label),
+                        None,
+                        &NSString::from_str(""),
+                    )
+                };
+                item.setEnabled(false);
+                menu.addItem(&item);
+            }
+            Row::Separator => menu.addItem(&NSMenuItem::separatorItem(mtm)),
         }
     }
 }
 
 struct Selection {
-    send: UnboundedSender<TrayAction>,
-    actions: Vec<TrayAction>,
+    select: Box<dyn Fn(usize) -> bool>,
 }
 
 define_class!(
@@ -169,12 +192,8 @@ define_class!(
     impl Target {
         #[unsafe(method(octariumTraySelect:))]
         fn select(&self, sender: &NSMenuItem) {
-            let selection = self.ivars();
-            if let Ok(index) = usize::try_from(sender.tag())
-                && let Some(&action) = selection.actions.get(index)
-            {
-                // The engine receiver ends with its reactive owner.
-                let _ = selection.send.send(action);
+            if let Ok(index) = usize::try_from(sender.tag()) {
+                let _ = (self.ivars().select)(index);
             }
         }
     }

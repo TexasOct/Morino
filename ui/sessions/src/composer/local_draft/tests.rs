@@ -6,8 +6,8 @@ use serde::Serialize;
 
 use super::*;
 use crate::composer::{
+    NATIVE_COMPONENT,
     binding::tests::event,
-    macos,
     protocol::EventKind as EditorKind,
     view::{ComposerOptions, source_editor},
 };
@@ -99,7 +99,7 @@ impl Harness {
             };
             for item in batch.items {
                 match item {
-                    MountItem::Component { id, name } if name.as_ref() == macos::NAME => {
+                    MountItem::Component { id, name } if name.as_ref() == NATIVE_COMPONENT => {
                         assert!(
                             self.native.replace(id).is_none(),
                             "one retained native editor"

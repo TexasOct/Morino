@@ -34,16 +34,6 @@ impl Connection {
         self.workspace_lanes.try_live(workspace)
     }
 
-    #[cfg(test)]
-    pub(crate) fn files_lease(
-        &self,
-        workspace: &WorkspaceKey,
-    ) -> Option<std::sync::Weak<RemoteWorkspace>> {
-        self.workspace_lanes
-            .try_live(workspace)
-            .map(|lease| Arc::downgrade(&lease))
-    }
-
     /// Register only the project. Return its authoritative ID separately from
     /// the coalesced registry publication.
     pub(crate) fn add_project(
@@ -69,11 +59,6 @@ impl Connection {
 
     pub(crate) fn reconnect(&self) -> Result<u64, String> {
         self.submit(None, Action::Connect)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn select(&self, key: WorkspaceKey) -> Result<u64, String> {
-        self.select_with_hints(key, Vec::new())
     }
 
     pub(crate) fn select_with_hints(
@@ -127,6 +112,11 @@ impl Connection {
         drop(pending);
         self.wake_worker();
         Ok(next)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn select(&self, key: WorkspaceKey) -> Result<u64, String> {
+        self.select_with_hints(key, Vec::new())
     }
 }
 

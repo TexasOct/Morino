@@ -1,9 +1,9 @@
 //! Isolated native routing regressions. By default only detached coverage runs.
 #[cfg(target_os = "macos")]
-#[path = "../../src/nsh/gpui/native/edit.rs"]
+#[path = "../../src/nsh/framework/gpui/native/edit.rs"]
 mod edit;
 #[cfg(target_os = "macos")]
-#[path = "../../src/nsh/gpui/native/keyboard.rs"]
+#[path = "../../src/nsh/framework/gpui/native/keyboard.rs"]
 mod keyboard;
 
 #[cfg(target_os = "macos")]
@@ -13,10 +13,10 @@ mod fixture;
 #[cfg(target_os = "macos")]
 mod coverage;
 #[cfg(target_os = "macos")]
-#[path = "../../src/nsh/gpui/native/coverage.rs"]
+#[path = "../../src/nsh/framework/gpui/native/coverage.rs"]
 mod native_coverage;
 #[cfg(target_os = "macos")]
-#[path = "../../src/nsh/gpui/native/overlay.rs"]
+#[path = "../../src/nsh/framework/gpui/native/overlay.rs"]
 #[allow(dead_code)]
 mod native_overlay;
 #[cfg(target_os = "macos")]

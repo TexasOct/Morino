@@ -9,8 +9,6 @@ use nsh_core::prelude::*;
 use octarium_ui_theme::style::{ColorRole, dimension};
 
 use super::ComposerOptions;
-#[cfg(target_os = "macos")]
-use crate::composer::macos;
 use crate::composer::{
     binding::Proposal,
     protocol::{AttachmentPaste, CompletionEvent, CompletionPolicy, EditorEvent, EditorMeasure},
@@ -64,7 +62,8 @@ pub(super) fn source_editor_with_ref(
     )
 }
 
-/// The AppKit editor (`composer::macos`): the one native input that owns the
+/// The AppKit editor (`octarium_client::nsh::native::composer`): the one
+/// native input that owns the
 /// text, selection, IME composition and attachment paste of a session.
 #[cfg(target_os = "macos")]
 fn source_editor_inner(
@@ -103,7 +102,7 @@ fn source_editor_inner(
         .h(move || px(height.get()))
         .pt(px(dimension::COMPOSER_NATIVE_TOP))
         .child(octarium_ui_theme::native::present(
-            native(macos::NAME)
+            native(crate::composer::NATIVE_COMPONENT)
                 .prop("occluded", move || {
                     serde_json::json!(occlusion.is_some_and(|o| o.blocked()))
                 })

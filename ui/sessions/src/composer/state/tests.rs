@@ -502,7 +502,7 @@ fn mounted_measurements_resize_one_native_identity_and_center_jump() {
                             }
                         }
                         MountItem::Component { id, name }
-                            if name.as_ref() == super::super::macos::NAME =>
+                            if name.as_ref() == super::super::NATIVE_COMPONENT =>
                         {
                             assert!(native.is_none(), "must never replace the retained editor");
                             native = Some(id);

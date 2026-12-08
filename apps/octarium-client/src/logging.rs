@@ -39,20 +39,19 @@ impl LaunchMode {
     }
 }
 
+/// Host label of the current process's log schema. Both labels stay defined in
+/// every build so one host's binaries report the same vocabulary as the other.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Host {
-    #[cfg(any(feature = "appkit", test))]
     AppKit,
-    #[cfg(feature = "gpui")]
     Gpui,
 }
 
 impl Host {
     const fn as_str(self) -> &'static str {
         match self {
-            #[cfg(any(feature = "appkit", test))]
             Self::AppKit => "appkit",
-            #[cfg(feature = "gpui")]
             Self::Gpui => "gpui",
         }
     }

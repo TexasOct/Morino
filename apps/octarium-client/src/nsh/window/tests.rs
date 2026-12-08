@@ -71,7 +71,7 @@ fn SessionRoundTrip() -> impl IntoElement {
                 host.mount();
                 let proposal = host.composer.clone();
                 let events = host.composer;
-                native(octarium_ui_sessions::composer::macos::NAME)
+                native(crate::nsh::native::composer::NAME)
                     .prop("proposal", move || {
                         serde_json::to_value(proposal.editor_proposal()).unwrap()
                     })

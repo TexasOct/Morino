@@ -326,3 +326,44 @@ fn ui_uses_modules_without_implementation_includes() {
         );
     }
 }
+
+// The app root and every feature view stay host-neutral. Only `nsh::framework`
+// may name a desktop host or one of its platform crates, so a feature arm
+// cannot reappear in shared code unnoticed.
+#[test]
+fn app_and_feature_views_stay_host_neutral() {
+    const HOSTS: [&str; 7] = [
+        "appkit",
+        "gpui",
+        "gpui_platform",
+        "nsh_platform_macos",
+        "nsh_platform_gpui",
+        "nsh_platform_ios",
+        "objc2_app_kit",
+    ];
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/nsh");
+    let framework = root.join("framework");
+    let framework_root = root.join("framework.rs");
+    // The shell material policy maps a host to its window backdrop; matching
+    // one host variant needs the feature that defines that variant.
+    let material = root.join("ui/shell/material.rs");
+    let mut violations = Vec::new();
+    for path in rust_files(&root)
+        .into_iter()
+        .filter(|path| !path.starts_with(&framework) && path != &framework_root)
+        .filter(|path| !is_test_module_file(path))
+        .filter(|path| path != &material)
+    {
+        let words = tokens(&source(&path));
+        for host in HOSTS {
+            if words.iter().any(|word| word == host) {
+                violations.push(format!("{}: {host}", path.display()));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "host implementations belong behind nsh::framework:\n{}",
+        violations.join("\n")
+    );
+}

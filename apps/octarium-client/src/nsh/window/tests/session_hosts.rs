@@ -434,7 +434,7 @@ fn Fixture() -> impl IntoElement {
                         |s| s.hidden(),
                     )
                     .child(
-                        native(octarium_ui_sessions::composer::macos::NAME)
+                        native(crate::nsh::native::composer::NAME)
                             .element_ref(&reference)
                             .prop("proposal", move || {
                                 serde_json::to_value(proposal.editor_proposal()).unwrap()

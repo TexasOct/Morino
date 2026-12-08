@@ -12,6 +12,11 @@
 //!   peer cannot widen its own bound after the handshake.
 //! - Protocol values stay wire values: `octarium-api` types are mapped before they reach this crate
 //!   and after they leave it.
+// Some host modules (GPUI native keyboard routing) are compiled twice: into
+// this library and, through `#[path]`, into an integration harness. Only the
+// crate's own name resolves in both, so it needs an in-crate alias.
+extern crate self as octarium_client;
+
 use octarium_ui_ipc::async_runtime;
 mod adapters;
 pub mod daemon;
@@ -35,14 +40,14 @@ pub use nsh::App;
 #[cfg(all(target_os = "macos", feature = "appkit"))]
 #[nsh_core::prelude::native_components(macos)]
 pub fn app_components(components: &nsh_platform_macos::Components) {
-    nsh::register_components(components);
+    nsh::framework::appkit::register_components(components);
 }
 
 /// App-local components of the iOS hosts and runners (`#[native_components(ios)]`).
 #[cfg(target_os = "ios")]
 #[nsh_core::prelude::native_components(ios)]
 pub fn app_components(components: &nsh_platform_ios::Components) {
-    nsh::register_components(components);
+    nsh::framework::ios::register_components(components);
 }
 
 /// The UI set an NSH host imports as `octarium-client/native`.

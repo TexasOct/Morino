@@ -52,7 +52,7 @@ pub(crate) struct ControllerMemory {
 }
 
 #[derive(Default)]
-pub(crate) struct DisplayMemory {
+pub struct DisplayMemory {
     pub native: bool,
     pub active: bool,
     pub frame: bool,
@@ -88,7 +88,7 @@ pub(crate) fn register() -> Option<Arc<Mutex<ControllerMemory>>> {
     Some(stats)
 }
 
-pub(crate) fn register_display(native: bool) -> Option<Arc<Mutex<DisplayMemory>>> {
+pub fn register_display(native: bool) -> Option<Arc<Mutex<DisplayMemory>>> {
     if !enabled() {
         return None;
     }

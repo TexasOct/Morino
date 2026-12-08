@@ -11,23 +11,23 @@ const MAX_OSC_LINKS: usize = 512;
 const MAX_LINK_BYTES: usize = 12_288;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) struct OscLink {
+pub struct OscLink {
     start: usize,
     end: usize,
-    pub(super) uri: String,
+    pub uri: String,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Click {
-    pub(super) notice: Notice,
-    pub(super) row: i64,
-    pub(super) column: u16,
-    pub(super) allow_plain_path: bool,
-    pub(super) original: String,
+pub struct Click {
+    pub notice: Notice,
+    pub row: i64,
+    pub column: u16,
+    pub allow_plain_path: bool,
+    pub original: String,
 }
 
-pub(super) fn capture(frame: &TerminalFrame) -> Vec<OscLink> {
+pub fn capture(frame: &TerminalFrame) -> Vec<OscLink> {
     let mut links: Vec<OscLink> = Vec::new();
     let mut bytes = 0;
     for (index, cell) in frame.cells().iter().enumerate() {
@@ -55,7 +55,7 @@ pub(super) fn capture(frame: &TerminalFrame) -> Vec<OscLink> {
     links
 }
 
-pub(super) fn validate(links: &[OscLink], cells: usize) -> Result<(), String> {
+pub fn validate(links: &[OscLink], cells: usize) -> Result<(), String> {
     let mut end = 0;
     let mut bytes = 0usize;
     if links.len() > MAX_OSC_LINKS
@@ -76,7 +76,7 @@ pub(super) fn validate(links: &[OscLink], cells: usize) -> Result<(), String> {
 }
 
 /// Paint only the same OSC span that was pressed, not a stale or moved link.
-pub(super) fn pressed_osc_range(frame: &Frame, click: &Click) -> Option<std::ops::Range<usize>> {
+pub fn pressed_osc_range(frame: &Frame, click: &Click) -> Option<std::ops::Range<usize>> {
     if !click.notice.same_generation(Notice::of(frame)) {
         return None;
     }
@@ -95,12 +95,7 @@ fn osc_link(frame: &Frame, index: usize) -> Option<&OscLink> {
     frame.links.get(span).filter(|link| link.start <= index)
 }
 
-pub(super) fn target(
-    frame: &Frame,
-    row: i64,
-    column: u16,
-    allow_plain_path: bool,
-) -> Option<FileTarget> {
+pub fn target(frame: &Frame, row: i64, column: u16, allow_plain_path: bool) -> Option<FileTarget> {
     let columns = usize::from(frame.columns);
     let index = cell_index(frame, row, column)?;
     if let Some(link) = osc_link(frame, index) {

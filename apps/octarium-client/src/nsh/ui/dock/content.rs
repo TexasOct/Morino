@@ -10,7 +10,7 @@ use octarium_ui_syntax::service::SyntaxService;
 use octarium_ui_terminal::view::{TerminalDock, TerminalDockActions, TerminalFocus, TerminalFont};
 
 use crate::nsh::{
-    host::NativeClips,
+    framework::host::NativeClips,
     ui::{conversation::conversation_reading, notifications::Notifications, shell::layout::Layout},
     window::{
         FilesHandle, FocusTarget, TerminalHandle, ViewState,

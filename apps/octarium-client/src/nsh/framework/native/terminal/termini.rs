@@ -7,7 +7,7 @@ use std::{
 use objc2::rc::Retained;
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
 
-use crate::termini::Stream;
+use octarium_ui_terminal::termini::Stream;
 
 unsafe extern "C" {
     fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
@@ -81,7 +81,7 @@ fn api() -> Option<&'static Api> {
     .as_ref()
 }
 
-pub(in crate::view) fn enabled() -> bool {
+pub(super) fn enabled() -> bool {
     api().is_some()
 }
 
@@ -106,7 +106,7 @@ impl Projection {
         if self.mount != mount {
             self.clear();
             self.mount = mount;
-            self.stream = super::super::mailbox::termini(mount);
+            self.stream = octarium_ui_terminal::view::mailbox::termini(mount);
             self.failed = false;
         }
         let Some(stream) = &self.stream else { return };

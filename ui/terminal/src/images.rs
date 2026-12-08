@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// offset for a viewport row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Placement {
+pub struct Placement {
     pub(crate) id: u64,
     pub(crate) line: i32,
     pub(crate) column: u16,
@@ -28,7 +28,7 @@ struct Entry {
 
 /// Bounded decoded-image store; the oldest images go first.
 #[derive(Default)]
-pub(crate) struct Store {
+pub struct Store {
     entries: Mutex<Vec<Entry>>,
     next: Mutex<u64>,
     bytes: Mutex<usize>,

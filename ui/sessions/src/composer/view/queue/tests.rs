@@ -1162,7 +1162,9 @@ fn mounted_native_paste_enters_existing_import_once_and_attachment_failures_only
     let mut text = vec![];
     for item in core.commit().unwrap().items {
         match item {
-            MountItem::Component { id, name } if name.as_ref() == crate::composer::macos::NAME => {
+            MountItem::Component { id, name }
+                if name.as_ref() == crate::composer::NATIVE_COMPONENT =>
+            {
                 native = Some(id)
             }
             MountItem::ViewProps { id, props } => {
@@ -1295,7 +1297,7 @@ fn mounted_native_paste_enters_existing_import_once_and_attachment_failures_only
                         tiles.push(id)
                     }
                     MountItem::Component { name, .. }
-                        if name.as_ref() == crate::composer::macos::NAME =>
+                        if name.as_ref() == crate::composer::NATIVE_COMPONENT =>
                     {
                         new_native = true
                     }

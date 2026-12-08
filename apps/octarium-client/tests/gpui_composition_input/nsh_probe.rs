@@ -16,7 +16,7 @@ use objc2_app_kit::{
     NSWindow,
 };
 use objc2_foundation::{NSNotFound, NSPoint, NSRange, NSRect, NSSize, NSString};
-use octarium_ui_window::native_view::NativeView;
+use octarium_client::nsh::native::NativeView;
 
 use super::native::FocusGate;
 

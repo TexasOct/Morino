@@ -13,6 +13,8 @@ use octarium_ui_sessions::transcript::{
     HistoryTrigger, ReadingSource, transcript, transcript_with_handoff_autofill,
 };
 
+use octarium_ui_window::menu::tests::MenuHarness;
+
 use super::*;
 
 fn source(name: &str) -> ReadingSource {
@@ -130,7 +132,6 @@ fn ColdReading() -> impl IntoElement {
 fn cold_mount_skips_transcript_and_parking_preserves_scroll_and_composer_nodes() {
     use nsh_core::element::Root;
 
-    use octarium_ui_window::menu::tests::MenuHarness;
     let mut app = MenuHarness::new(&Root::new::<ColdReading>(|| ()), 1180., 780.);
     let cold_scrolls = app.vertical_scrolls.clone();
     let composers = app.components.clone();
@@ -322,8 +323,6 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
 fn empty_detail_first_frame_keeps_the_composer_in_place() {
     use nsh_core::element::Root;
 
-    use octarium_ui_window::menu::tests::MenuHarness;
-
     let mut app = MenuHarness::new(&Root::new::<WaitingForDetail>(|| ()), 1180., 780.);
     let editors = app.components.clone();
     assert_eq!(editors.len(), 1, "expected the retained composer");
@@ -357,8 +356,6 @@ fn empty_detail_first_frame_keeps_the_composer_in_place() {
 #[test]
 fn verified_preview_occupies_the_body_until_live_detail_without_moving_composer() {
     use nsh_core::element::Root;
-
-    use octarium_ui_window::menu::tests::MenuHarness;
 
     let mut app = MenuHarness::new(&Root::new::<WaitingWithCachedDetail>(|| ()), 1180., 780.);
     let editors = app.components.clone();
@@ -453,8 +450,6 @@ fn LiveAfterPreview() -> impl IntoElement {
 #[test]
 fn mounted_live_handoff_restores_a_middle_row_instead_of_following_the_tail() {
     use nsh_core::element::Root;
-
-    use octarium_ui_window::menu::tests::MenuHarness;
 
     let app = MenuHarness::new(&Root::new::<LiveAfterPreview>(|| ()), 900., 500.);
     let scroll = *app.vertical_scrolls.iter().next().expect("live scroll");
@@ -631,7 +626,6 @@ fn paging_fixture(
 fn mounted_paging_survives_tail_append_while_measuring() {
     use nsh_core::element::Root;
 
-    use octarium_ui_window::menu::tests::MenuHarness;
     let [original, appended, prepended] = paging_rows(rows::next_namespace());
     assert_eq!(original.len(), INITIAL_ROWS);
     assert_eq!(appended.len(), INITIAL_ROWS + 1);
@@ -724,7 +718,6 @@ fn mounted_paging_survives_tail_append_while_measuring() {
 fn prefetch_arriving_after_reader_reaches_hard_top_keeps_first_row() {
     use nsh_core::{EventKind, EventPayload, element::Root};
 
-    use octarium_ui_window::menu::tests::MenuHarness;
     PAGING_REQUESTS.with(|v| v.set(0));
     let mut app = MenuHarness::new(&Root::new::<PagingReading>(|| ()), 900., 500.);
     let scroll = *app.vertical_scrolls.iter().next().unwrap();
@@ -786,7 +779,6 @@ fn prefetch_arriving_after_reader_reaches_hard_top_keeps_first_row() {
 fn top_inset_dead_zone_prepend_keeps_first_row_in_place() {
     use nsh_core::{EventKind, EventPayload, element::Root};
 
-    use octarium_ui_window::menu::tests::MenuHarness;
     PAGING_REQUESTS.with(|v| v.set(0));
     let mut app = MenuHarness::new(&Root::new::<PagingReading>(|| ()), 900., 500.);
     let scroll = *app.vertical_scrolls.iter().next().unwrap();
@@ -849,7 +841,6 @@ fn top_inset_dead_zone_prepend_keeps_first_row_in_place() {
 fn negative_overscroll_rebound_at_top_still_keeps_first_row() {
     use nsh_core::{EventKind, EventPayload, element::Root};
 
-    use octarium_ui_window::menu::tests::MenuHarness;
     PAGING_REQUESTS.with(|v| v.set(0));
     let mut app = MenuHarness::new(&Root::new::<PagingReading>(|| ()), 900., 500.);
     let scroll = *app.vertical_scrolls.iter().next().unwrap();
@@ -914,11 +905,7 @@ fn negative_overscroll_rebound_at_top_still_keeps_first_row() {
 
 /// An offset-only `Scroll` payload reads as "at the tail" (zero content), so
 /// reader-realistic gestures report the sizes the platform would.
-fn report_scroll(
-    app: &mut octarium_ui_window::menu::tests::MenuHarness,
-    scroll: nsh_core::NodeId,
-    y: f32,
-) {
+fn report_scroll(app: &mut MenuHarness, scroll: nsh_core::NodeId, y: f32) {
     use nsh_core::{EventKind, EventPayload, PayloadValue};
     let point = point(px(0.), px(y));
     app.scroll_offsets.insert(scroll, point);
@@ -940,7 +927,6 @@ fn report_scroll(
 fn top_arrival_keeps_position_whatever_the_reader_does_while_loading() {
     use nsh_core::{EventKind, EventPayload, element::Root};
 
-    use octarium_ui_window::menu::tests::MenuHarness;
     // (offset the reader parks at when the request fires, offsets visited
     // while the page is in flight)
     let cases: [(f32, &[f32]); 7] = [
@@ -1005,8 +991,6 @@ fn top_arrival_keeps_position_whatever_the_reader_does_while_loading() {
 fn short_following_transcript_fills_without_repeating_on_publication() {
     use nsh_core::element::Root;
 
-    use octarium_ui_window::menu::tests::MenuHarness;
-
     PAGING_REQUESTS.with(|requests| requests.set(0));
     let mut app = MenuHarness::new(&Root::new::<AutofillReading>(|| ()), 900., 700.);
     app.settle();
@@ -1027,7 +1011,6 @@ fn short_following_transcript_fills_without_repeating_on_publication() {
 fn short_transcript_loads_once_per_upward_wheel_burst() {
     use nsh_core::element::Root;
 
-    use octarium_ui_window::menu::tests::MenuHarness;
     PAGING_REQUESTS.with(|requests| requests.set(0));
     let mut app = MenuHarness::new(&Root::new::<ShortPagingReading>(|| ()), 900., 700.);
     let scroll = *app.vertical_scrolls.iter().next().unwrap();
@@ -1078,8 +1061,6 @@ fn short_transcript_loads_once_per_upward_wheel_burst() {
 fn scrolling_to_bottom_resumes_follow_once_without_requesting_history() {
     use nsh_core::element::Root;
 
-    use octarium_ui_window::menu::tests::MenuHarness;
-
     RESUME_COUNT.with(|count| count.set(0));
     PAGING_REQUESTS.with(|count| count.set(0));
     let mut app = MenuHarness::new(&Root::new::<ScrollToTailReading>(|| ()), 900., 500.);
@@ -1099,8 +1080,6 @@ fn scrolling_to_bottom_resumes_follow_once_without_requesting_history() {
 #[test]
 fn bottom_gesture_keeps_the_measured_transcript_extent() {
     use nsh_core::element::Root;
-
-    use octarium_ui_window::menu::tests::MenuHarness;
 
     RESUME_COUNT.with(|count| count.set(0));
     PAGING_REQUESTS.with(|count| count.set(0));
@@ -1137,7 +1116,6 @@ fn bottom_gesture_keeps_the_measured_transcript_extent() {
 fn tail_follow_survives_resize_and_append_but_not_reading_upward() {
     use nsh_core::{EventKind, EventPayload, element::Root};
 
-    use octarium_ui_window::menu::tests::MenuHarness;
     let mut app = MenuHarness::new(&Root::new::<FollowingReading>(|| ()), 900., 500.);
     let scroll = *app.vertical_scrolls.iter().next().unwrap();
     let offset = |app: &MenuHarness| app.scroll_offsets.get(&scroll).map_or(0., |p| p.y.0);
@@ -1230,8 +1208,6 @@ fn dragging_during_tail_landing_can_pause_follow() {
 
 fn assert_follow_after_first_reply(reply_growth: f32, drag: bool) {
     use nsh_core::{EventKind, EventPayload, PayloadValue, element::Root};
-
-    use octarium_ui_window::menu::tests::MenuHarness;
 
     PAUSE_COUNT.with(|count| count.set(0));
     let mut app = MenuHarness::new(&Root::new::<ObservedFollowingReading>(|| ()), 900., 500.);
@@ -1371,8 +1347,6 @@ fn SlidingNewerReading() -> impl IntoElement {
 fn tab_switch_at_top_keeps_pre_fetch_row_across_large_prepend() {
     use nsh_core::{EventKind, EventPayload, element::Root};
     use octarium_ui_message::navigation::{Navigation, NavigationView, ViewportAnchor};
-
-    use octarium_ui_window::menu::tests::MenuHarness;
 
     #[component]
     fn TabSwitchAtTopFixture() -> impl IntoElement {
@@ -1544,8 +1518,6 @@ fn tab_switch_without_a_resolvable_anchor_follows_the_latest_rows() {
     use nsh_core::{EventKind, EventPayload, element::Root};
     use octarium_ui_message::navigation::{Navigation, NavigationView};
 
-    use octarium_ui_window::menu::tests::MenuHarness;
-
     #[component]
     fn TopWithoutAnchorTab() -> impl IntoElement {
         tab_with_unrestorable_anchor(false)
@@ -1676,7 +1648,6 @@ fn tab_switch_without_a_resolvable_anchor_follows_the_latest_rows() {
 fn downward_scroll_near_detached_edge_requests_newer_page_and_keeps_position() {
     use nsh_core::{EventKind, EventPayload, element::Root};
 
-    use octarium_ui_window::menu::tests::MenuHarness;
     PAGING_REQUESTS.with(|v| v.set(0));
     NEWER_REQUESTS.with(|v| v.set(0));
     let mut app = MenuHarness::new(&Root::new::<SlidingNewerReading>(|| ()), 900., 500.);
@@ -1796,7 +1767,6 @@ fn downward_scroll_near_detached_edge_requests_newer_page_and_keeps_position() {
 fn fast_upward_flick_arriving_mid_rubber_band_keeps_first_row_at_top() {
     use nsh_core::{EventKind, EventPayload, element::Root};
 
-    use octarium_ui_window::menu::tests::MenuHarness;
     PAGING_REQUESTS.with(|v| v.set(0));
     let mut app = MenuHarness::new(&Root::new::<PagingReading>(|| ()), 900., 500.);
     let scroll = *app.vertical_scrolls.iter().next().unwrap();
@@ -1845,7 +1815,6 @@ fn fast_upward_flick_arriving_mid_rubber_band_keeps_first_row_at_top() {
 fn following_tab_keeps_latest_message_when_older_history_prepends() {
     use nsh_core::{EventKind, EventPayload, element::Root};
 
-    use octarium_ui_window::menu::tests::MenuHarness;
     let mut app = MenuHarness::new(&Root::new::<FollowingReading>(|| ()), 900., 500.);
     let scroll = *app.vertical_scrolls.iter().next().unwrap();
     let offset = |app: &MenuHarness| app.scroll_offsets.get(&scroll).map_or(0., |p| p.y.0);
@@ -1875,7 +1844,6 @@ fn following_tab_keeps_latest_message_when_older_history_prepends() {
 fn untracked_prepend_after_hitting_top_and_overscroll_keeps_global_position() {
     use nsh_core::{EventKind, EventPayload, element::Root};
 
-    use octarium_ui_window::menu::tests::MenuHarness;
     // Test both hard-top (0.0) and negative rubber-band (-24.0) arrivals when
     // no tracked `prepend` was initiated (e.g. prefetch didn't fire before
     // hitting top, or older rows arrived from a background reload/retry).
@@ -1919,7 +1887,6 @@ fn untracked_prepend_after_hitting_top_and_overscroll_keeps_global_position() {
 fn continuous_upward_scroll_across_pages_rearms_prefetch_and_keeps_top_position() {
     use nsh_core::{EventKind, EventPayload, element::Root};
 
-    use octarium_ui_window::menu::tests::MenuHarness;
     #[component]
     fn TwoPageReading() -> impl IntoElement {
         let captured = source("two-page");
@@ -2067,8 +2034,6 @@ fn continuous_upward_scroll_across_pages_rearms_prefetch_and_keeps_top_position(
 #[test]
 fn earlier_pages_stop_old_glide_without_interrupting_an_active_drag() {
     use nsh_core::{EventKind, EventPayload, element::Root};
-
-    use octarium_ui_window::menu::tests::MenuHarness;
 
     #[component]
     fn FastScrollReading() -> impl IntoElement {

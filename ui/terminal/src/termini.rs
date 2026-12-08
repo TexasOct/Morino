@@ -7,7 +7,7 @@ const LIMIT: usize = 8 * 1024 * 1024;
 const TURN: usize = 32 * 1024;
 
 #[derive(Default)]
-pub(crate) struct Stream(Mutex<Journal>);
+pub struct Stream(Mutex<Journal>);
 
 #[derive(Default)]
 struct Journal {
@@ -20,13 +20,13 @@ struct Journal {
     has_clear: bool,
 }
 
-pub(crate) struct Read {
-    pub(crate) epoch: u64,
-    pub(crate) offset: usize,
-    pub(crate) missed: bool,
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) clear_after: bool,
-    pub(crate) has_clear: bool,
+pub struct Read {
+    pub epoch: u64,
+    pub offset: usize,
+    pub missed: bool,
+    pub bytes: Vec<u8>,
+    pub clear_after: bool,
+    pub has_clear: bool,
 }
 
 impl Stream {
@@ -55,7 +55,7 @@ impl Stream {
         journal.has_clear = true;
     }
 
-    pub(crate) fn read(&self, epoch: u64, offset: usize, consumed_clear: bool) -> Read {
+    pub fn read(&self, epoch: u64, offset: usize, consumed_clear: bool) -> Read {
         let journal = self.0.lock_or_recover();
         let same_epoch = epoch == journal.epoch;
         let offset = if same_epoch { offset } else { 0 };

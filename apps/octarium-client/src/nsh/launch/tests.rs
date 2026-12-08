@@ -95,32 +95,43 @@ fn help_is_safe_for_both_flag_spellings() {
 
 #[test]
 fn argument_validation_precedes_profile_and_native_startup() {
-    // Source wiring guard, without touching the environment or the global PROFILE.
+    // Source wiring guard, without touching the environment or the global profile.
+    let source = include_str!("../framework/startup.rs");
+    let prepare = source
+        .split("pub(crate) fn prepare(")
+        .nth(1)
+        .unwrap_or_else(|| panic!("startup exposes one prepare entry"));
+    let parse = prepare
+        .find("launch::parse(")
+        .unwrap_or_else(|| panic!("startup parses arguments"));
+    let help = prepare
+        .find("Launch::Help")
+        .unwrap_or_else(|| panic!("startup answers help"));
+    let profile = prepare
+        .find("managed_profile_from_environment()")
+        .unwrap_or_else(|| panic!("startup resolves a profile after parsing"));
+    let publish = prepare
+        .find("process::publish_profile(")
+        .unwrap_or_else(|| panic!("startup publishes the profile once"));
+    assert!(parse < profile, "parsing must precede the profile");
+    assert!(help < profile, "help must exit before the profile");
+    assert!(
+        profile < publish,
+        "the profile must be published after resolution"
+    );
     for (name, source) in [
-        ("nsh.rs", include_str!("../../nsh.rs")),
-        ("gpui.rs", include_str!("../gpui.rs")),
+        ("appkit.rs", include_str!("../framework/appkit.rs")),
+        ("gpui.rs", include_str!("../framework/gpui.rs")),
     ] {
+        let prepare = source
+            .find("startup::prepare(")
+            .unwrap_or_else(|| panic!("{name} shares the launch sequence"));
         let run = source
-            .split("fn run() ->")
-            .nth(1)
-            .unwrap_or_else(|| panic!("{name} exposes one run entry"));
-        let parse = run
-            .find("launch::parse(")
-            .unwrap_or_else(|| panic!("{name} parses arguments"));
-        let help = run
-            .find("Launch::Help")
-            .unwrap_or_else(|| panic!("{name} answers help"));
-        let profile = run
-            .find("managed_profile_from_environment()")
-            .unwrap_or_else(|| panic!("{name} resolves a profile after parsing"));
-        let publish = run
-            .find("PROFILE.set(profile)")
-            .unwrap_or_else(|| panic!("{name} publishes the profile once"));
-        assert!(parse < profile, "{name}: parsing must precede the profile");
-        assert!(help < profile, "{name}: help must exit before the profile");
+            .find("run_app(")
+            .unwrap_or_else(|| panic!("{name} starts its native loop"));
         assert!(
-            profile < publish,
-            "{name}: the profile must be published after resolution"
+            prepare < run,
+            "{name}: startup must precede the native loop"
         );
     }
 }

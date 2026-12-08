@@ -336,8 +336,6 @@ mod tests {
     use nsh_core::prelude::{AnyElement, IntoElement};
 
     use super::*;
-
-    struct Identity(&'static str);
     struct Host(&'static str);
     struct Extension;
     struct Kind;

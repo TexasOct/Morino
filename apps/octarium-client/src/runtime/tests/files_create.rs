@@ -356,16 +356,6 @@ impl MountedHarness {
             },
         );
     }
-
-    pub(crate) fn pump(&mut self) {
-        self.worker.poll_features();
-        self.worker.pane_commands();
-    }
-
-    /// Observe the production mailbox boundary before the fixture dispatches it.
-    pub(crate) fn take_files_intents(&mut self) -> Vec<octarium_ui_files::browser::FilesIntent> {
-        self.files.take_submitted_intents()
-    }
 }
 fn finish(ticket: &Ticket) -> create_coordinator::Progress {
     let deadline = Instant::now() + Duration::from_secs(5);

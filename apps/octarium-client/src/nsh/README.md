@@ -7,8 +7,19 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 
 | 路径 | 负责 |
 | --- | --- |
-| `app.rs` | `App`：启动、首帧、退出 |
-| `launch.rs` | 启动时的工作区/标签恢复决策 |
+| `app.rs` | `App` 与 `app_view`：组合根，只依赖宿主中性接口 |
+| `framework.rs` | 平台框架边界：宿主选择、`Host` 与统一运行入口；AppKit/GPUI 只在 `framework/` 内出现 |
+| `framework/startup.rs` | 两个桌面宿主共用的启动/收尾：参数、单实例锁、日志、profile 与偏好存储 |
+| `framework/appkit.rs` | NSH AppKit 宿主：原生组件注册与事件循环 |
+| `framework/gpui.rs`、`framework/gpui/` | GPUI Fast 宿主：原生 surface、输入交接与退出桥 |
+| `framework/host.rs` | 宿主渲染剖面：几何与尺寸代价只在这里按 feature 区分 |
+| `framework/tray.rs` | 两个 macOS 宿主共用的原生菜单栏项、菜单与激活策略 |
+| `framework/quit.rs` | 退出桥：应用请求、取消、原生交接与安装退出时的主循环停止 |
+| `framework/platform.rs` | 应用需要的少量 AppKit 服务：字体目录与「降低透明度」设置 |
+| `framework/native/` | 两个 macOS 宿主共用的保留式原生视图：Composer 编辑器与终端网格，只持有平台协议，不持有会话或运行时 |
+| `framework/ios.rs` | iOS 原生组件注册（当前为空集） |
+| `process.rs` | 进程级状态：渲染的 profile、启动注册与偏好存储 |
+| `launch.rs` | daemon 注册/参数解析与启动时的工作区/标签恢复决策 |
 | `window/` | 窗口生命周期、标签、面板、焦点、关闭、重命名、拖拽、首发送、持久化；标签类型行为由 `window/kinds.rs` 的注册表统一分发，各类型适配器在 `window/tabs/kind/` |
 | `ui/shell/` | 侧栏、标题栏、工作区外壳 |
 | `ui/pages/` | 设置、文件、Git、终端等页面宿主 |
@@ -16,8 +27,6 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 | `ui/dock/` | Dock 与抽屉视图 |
 | `ui/dock/content.rs` | 为驻留内容提供窗口放置、焦点与跨功能动作 |
 | `ui/notifications/` | 通知 |
-| `gpui.rs` | GPUI Fast host 适配（`gpui` feature 入口，仅 macOS） |
-| `host.rs` | 宿主渲染剖面的统一判定点：AppKit/GPUI Fast 的几何与尺寸代价只在这里按 feature 区分 |
 
 ## 边界
 
@@ -25,13 +34,14 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 - 特性 crate 通过 `ui-window` 注册页面；NSH 不实现业务逻辑。
 - 原生输入、终端与组合框走平台 surface；其余绘制走 NSH。
 - `window/` 负责首发送的动画、面板归属与关闭准备；首发送的导航权与阅读就绪由 `octarium-ui-sessions::first_prompt` 判定。
+- `app.rs`、`window/` 与 `ui/` 不直接引用 `appkit`/`gpui`，也不按宿主 feature 分支：宿主事实经 `framework::host()` 读取，差异实现留在 `framework/`。
 - 无头测试不构成原生交互或视觉验收；视觉以 [DESIGN.md](../../../../DESIGN.md) 的人工验收为准。
 - NSH 官方 agent 技能随仓库分发在 `.agents/skills/nsh` 与 `.agents/skills/nsh-design-guides`，版本与工作区锁定的 NSH 同步；没有明确说明时按技能里的 NSH 规则写作，不按 GPUI API 推断 NSH。
 - iOS 只跑客户端：`target_os = "ios"` 下不链接 `octarium-daemon-manager`，托盘、`Accessory`
   激活、本地停服与 `appkit`/`gpui` 宿主都在 macOS 分支里。iOS 使用 `desktop_window`
   的窄屏回退、`material::Host::Unsupported` 与 `nsh-platform-ios::Components`；原生
   组件注册在 iOS 为空集，终端用 NSH 树内网格，Composer 用 NSH 原生 `Input`。
-- iOS 默认进入离线样式预览（`crate::nsh::offline_preview()`）：没有配置端点时不发起连接，
+- iOS 默认进入离线样式预览（`crate::nsh::process::offline_preview()`）：没有配置端点时不发起连接，
   外壳、侧栏、页面、设置与 Composer 都用本地状态渲染。
 
 ## 新建 Workspace 首发
@@ -40,7 +50,7 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 
 ## 运行
 
-AppKit 和 GPUI 都使用 crates.io 上的 NSH `0.8.0`；工作区 `Cargo.toml` 里 7 个 `nsh-*` 依赖共用这一个版本号，`Cargo.lock` 固定实际构建的版本。升级时一起改这 7 个版本号并更新锁文件；只改其中一处会让两个宿主取到不同版本的 NSH。宿主只使用 NSH 公开导出的 API，不再依赖 fork 分支：分支上的托盘、退出、Dock 重开与 `own_window` 改动都已进入 0.8.0。两个 macOS 宿主共用 Octarium 在主线程管理的原生 `NSStatusItem`、单色模板图标和菜单。托盘不会随窗口或菜单 effect 一起销毁。
+AppKit 和 GPUI 都使用 crates.io 上的 NSH `0.8.0`；工作区 `Cargo.toml` 里 7 个 `nsh-*` 依赖共用这一个版本号，`Cargo.lock` 固定实际构建的版本。升级时一起改这 7 个版本号并更新锁文件；只改其中一处会让两个宿主取到不同版本的 NSH。宿主只使用 NSH 公开导出的 API，不再依赖 fork 分支：分支上的托盘、退出、Dock 重开与 `own_window` 改动都已进入 0.8.0。两个 macOS 宿主共用 Octarium 在主线程管理的原生 `NSStatusItem`、单色模板图标和菜单，实现在 `framework/tray.rs`；应用只提供菜单行与动作策略。托盘不会随窗口或菜单 effect 一起销毁。
 
 GPUI 的后台宿主窗以 1 × 1 点启动。可见主窗口由 NSH 的 `<Window>` 声明大小。GPUI 启动时还将 NSH 解码图片缓存的预算限制在 64 MiB 以内。正在显示的图片仍由视图持有，直到视图释放它们。
 

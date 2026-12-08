@@ -8,7 +8,8 @@ use octarium_ui_theme::style::{self, ColorRole, dimension, space};
 
 pub use shared::{fit_menu_body, fit_menu_popup_style, menu_separator as separator};
 
-// #[cfg(test)]
+// `tests` is a public seam: octarium-client's lib tests drive this menu
+// through MenuHarness, so the module must exist in normal builds too.
 pub mod tests;
 
 pub fn panel_menu(

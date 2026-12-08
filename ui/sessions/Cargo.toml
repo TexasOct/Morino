@@ -4,11 +4,6 @@ edition.workspace = true
 name              = "octarium-ui-sessions"
 version.workspace = true
 
-[[test]]
-harness = false
-name    = "composer_metrics"
-path    = "tests/composer_metrics.rs"
-
 [features]
 test-support = []
 
@@ -39,52 +34,6 @@ tokio.workspace                 = true
 # Race-safe regular-file attachment opens use these flags only on Unix.
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
-
-# The macOS composer host (`composer::macos`) only.
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6.5"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
-    "std",
-    "NSApplication",
-    "NSAttributedString",
-    "NSColor",
-    "NSEvent",
-    "NSFont",
-    "NSGraphics",
-    "NSLayoutManager",
-    "NSParagraphStyle",
-    "NSPasteboard",
-    "NSPasteboardItem",
-    "NSResponder",
-    "NSScrollView",
-    "NSText",
-    "NSTextContainer",
-    "NSTextInputClient",
-    "NSTextStorage",
-    "NSTextView",
-    "NSUserInterfaceValidation",
-    "NSView",
-    "NSWindow",
-    "objc2-core-foundation",
-] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = [
-    "std",
-    "NSArray",
-    "NSAttributedString",
-    "NSData",
-    "NSEnumerator",
-    "NSDictionary",
-    "NSGeometry",
-    "NSNotification",
-    "NSObject",
-    "NSRange",
-    "NSString",
-    "objc2-core-foundation",
-] }
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-# Composer metrics captures the native view into a bitmap.
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSBitmapImageRep", "NSImageRep"] }
 
 [dev-dependencies]
 anyhow.workspace                  = true

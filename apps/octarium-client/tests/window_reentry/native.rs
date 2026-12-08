@@ -23,6 +23,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSNotificationCenter, NSPoint, NSRange, NSRect, NSSize, NSString};
 use octarium_api::{BackendId, WorkspaceKey};
+use octarium_client::nsh::native::NativeView;
 use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
 use octarium_ui_terminal::{
     controller::{PointerClaimError, TerminalController, TerminalScope, TerminalState},
@@ -30,7 +31,6 @@ use octarium_ui_terminal::{
     runtime::TerminalSize,
     view::{self, TerminalLeaf},
 };
-use octarium_ui_window::native_view::NativeView;
 use serde_json::Value;
 
 type Events = Rc<RefCell<Vec<(String, Value)>>>;
@@ -263,8 +263,9 @@ impl Fixture {
         }));
         let events: Events = Rc::default();
         let sink = events.clone();
-        let host =
-            view::native_host(move |name, value| sink.borrow_mut().push((name.into(), value)));
+        let host = octarium_client::nsh::native::terminal::native_host(move |name, value| {
+            sink.borrow_mut().push((name.into(), value))
+        });
         let grid = host.view();
         grid.setFrameSize(NSSize::new(640., 400.));
         Self {

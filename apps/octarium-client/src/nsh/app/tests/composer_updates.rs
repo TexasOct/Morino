@@ -131,7 +131,7 @@ fn emit(app: &mut MenuHarness, kind: EditorKind, text: &str, marked: bool, head:
     let (id, proposal) = app
         .components
         .iter()
-        .find(|(_, name)| name.as_str() == octarium_ui_sessions::composer::macos::NAME)
+        .find(|(_, name)| name.as_str() == crate::nsh::native::composer::NAME)
         .map(|(id, _)| {
             (
                 *id,
@@ -235,7 +235,7 @@ fn send_replaces_native_composer_without_replacing_the_reading_scroll() {
     let composers = |app: &MenuHarness| {
         app.components
             .iter()
-            .filter(|(_, name)| name.as_str() == octarium_ui_sessions::composer::macos::NAME)
+            .filter(|(_, name)| name.as_str() == crate::nsh::native::composer::NAME)
             .map(|(id, _)| *id)
             .collect::<HashSet<_>>()
     };

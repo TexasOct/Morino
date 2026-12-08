@@ -24,6 +24,21 @@ pub(crate) enum Host {
     Unsupported,
 }
 
+/// The material policy the running host's window needs.
+///
+/// The app root passes the framework's host, so this mapping stays with the
+/// shell instead of putting a platform arm in the composition root.
+#[cfg(target_os = "macos")]
+impl From<crate::nsh::framework::Host> for Host {
+    fn from(host: crate::nsh::framework::Host) -> Self {
+        match host {
+            crate::nsh::framework::Host::AppKit => Self::AppKit,
+            #[cfg(feature = "gpui")]
+            crate::nsh::framework::Host::Gpui => Self::GpuiFast,
+        }
+    }
+}
+
 fn material_enabled(mode: Option<WindowMode>, reduce_transparency: bool, requested: bool) -> bool {
     requested
         && !reduce_transparency
@@ -68,16 +83,9 @@ fn install(
 fn observe_reduce_transparency(reduce_transparency: Signal<bool>) {
     spawn(async move {
         loop {
-            let reduce = run_on_main_thread(|| {
-                use objc2::MainThreadMarker;
-                use objc2_app_kit::NSWorkspace;
-                if MainThreadMarker::new().is_none() {
-                    return true;
-                }
-                NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
-            })
-            .await
-            .unwrap_or(true);
+            let reduce = run_on_main_thread(crate::nsh::framework::platform::reduce_transparency)
+                .await
+                .unwrap_or(true);
             if reduce_transparency.get() != reduce {
                 reduce_transparency.set(reduce);
             }

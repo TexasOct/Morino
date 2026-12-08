@@ -30,7 +30,7 @@ pub mod window;
 pub(crate) const COMPACT_COMMAND: &str = "compact";
 
 /// Distinguish a bare /compact from /compact with custom instructions.
-fn compact_instructions(text: &str) -> Option<Option<&str>> {
+pub fn compact_instructions(text: &str) -> Option<Option<&str>> {
     let input = text.trim_start().strip_prefix('/')?;
     let end = input.find(char::is_whitespace).unwrap_or(input.len());
     if &input[..end] != COMPACT_COMMAND {

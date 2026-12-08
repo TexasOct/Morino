@@ -31,7 +31,7 @@ impl Panel {
             for item in batch.items {
                 match item {
                     MountItem::Component { id, name }
-                        if name.as_ref() == crate::composer::macos::NAME =>
+                        if name.as_ref() == crate::composer::NATIVE_COMPONENT =>
                     {
                         self.native = id
                     }

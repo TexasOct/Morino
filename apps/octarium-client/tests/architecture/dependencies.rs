@@ -1245,3 +1245,58 @@ fn window_lifecycle_mounts_plugins_through_workspace() {
         );
     }
 }
+
+/// AppKit is the client's platform adaptation, not a feature-crate concern.
+///
+/// The composition root owns the retained `NSView`s, their input and IME
+/// handling, the pasteboard and focus. Feature crates contribute the
+/// platform-neutral protocol those views speak, so a feature crate naming an
+/// `objc2` binding again would leak a platform type back into its surface and
+/// split native input custody across two owners.
+#[test]
+fn platform_bindings_stay_in_the_client_root() {
+    let workspace = workspace_root();
+    let root = workspace.join("apps").join("octarium-client");
+
+    let mut manifests = vec![workspace.join("Cargo.toml")];
+    for group in MEMBER_GROUPS {
+        for entry in fs::read_dir(workspace.join(group)).unwrap().flatten() {
+            let path = entry.path();
+            if path.starts_with(&root) {
+                continue;
+            }
+            let manifest = path.join("Cargo.toml");
+            if manifest.is_file() {
+                manifests.push(manifest);
+            }
+        }
+    }
+    for manifest in manifests {
+        let text = fs::read_to_string(&manifest).unwrap();
+        assert!(
+            !tokens(&text)
+                .iter()
+                .any(|word| word == "objc2" || word.starts_with("objc2-")),
+            "{} must not depend on AppKit bindings; the client root owns native views",
+            manifest.display()
+        );
+    }
+
+    for group in MEMBER_GROUPS {
+        for entry in fs::read_dir(workspace.join(group)).unwrap().flatten() {
+            let dir = entry.path();
+            if dir.starts_with(&root) || !dir.join("src").is_dir() {
+                continue;
+            }
+            for path in rust_files(&dir.join("src")) {
+                assert!(
+                    !tokens(&source(&path))
+                        .iter()
+                        .any(|word| word.starts_with("objc2")),
+                    "{} names AppKit bindings; keep platform views in the client",
+                    path.display()
+                );
+            }
+        }
+    }
+}

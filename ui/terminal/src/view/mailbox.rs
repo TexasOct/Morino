@@ -12,21 +12,21 @@ use super::protocol::Frame;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Notice {
+pub struct Notice {
     mount: u64,
     sequence: u64,
     generation: u64,
 }
 
 impl Notice {
-    pub(super) fn of(frame: &Frame) -> Self {
+    pub fn of(frame: &Frame) -> Self {
         Self {
             mount: frame.mount,
             sequence: frame.sequence,
             generation: frame.generation,
         }
     }
-    pub(super) fn same_generation(self, other: Self) -> bool {
+    pub fn same_generation(self, other: Self) -> bool {
         self.mount == other.mount && self.generation == other.generation
     }
 }
@@ -38,7 +38,7 @@ struct Slot {
     frame: Option<Arc<Frame>>,
 }
 
-pub(super) struct Mailbox {
+pub struct Mailbox {
     images: std::sync::OnceLock<Arc<crate::images::Store>>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     termini: std::sync::OnceLock<Arc<crate::termini::Stream>>,
@@ -53,7 +53,7 @@ fn registry() -> &'static Mutex<HashMap<u64, Weak<Mailbox>>> {
 }
 
 impl Mailbox {
-    pub(super) fn new(mount: u64) -> Arc<Self> {
+    pub fn new(mount: u64) -> Arc<Self> {
         let mailbox = Arc::new(Self {
             images: std::sync::OnceLock::new(),
             #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -68,18 +68,18 @@ impl Mailbox {
         mailbox
     }
 
-    pub(super) fn set_images(&self, images: Arc<crate::images::Store>) {
+    pub fn set_images(&self, images: Arc<crate::images::Store>) {
         let _ = self.images.set(images);
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    pub(super) fn set_termini(&self, stream: Arc<crate::termini::Stream>) {
+    pub fn set_termini(&self, stream: Arc<crate::termini::Stream>) {
         let _ = self.termini.set(stream);
     }
 
     /// Only the latest complete frame survives. Construction and validation are
     /// done before locking; no renderer or input operation runs under this lock.
-    pub(super) fn publish(&self, frame: Frame) -> Option<Notice> {
+    pub fn publish(&self, frame: Frame) -> Option<Notice> {
         debug_assert_eq!(frame.mount, self.mount);
         let notice = Notice::of(&frame);
         let frame = Arc::new(frame);
@@ -97,7 +97,7 @@ impl Mailbox {
         Some(notice)
     }
 
-    pub(super) fn set_display_active(&self, active: bool) {
+    pub fn set_display_active(&self, active: bool) {
         let old = {
             let mut slot = self.slot.lock_or_recover();
             slot.hidden = !active;
@@ -116,7 +116,7 @@ impl Mailbox {
         drop(old);
     }
 
-    pub(super) fn revoke(&self) {
+    pub fn revoke(&self) {
         registry().lock_or_recover().remove(&self.mount);
         let old = {
             let mut slot = self.slot.lock_or_recover();
@@ -137,14 +137,14 @@ impl Drop for Mailbox {
 }
 
 impl Mailbox {
-    pub(super) fn images(&self) -> Option<Arc<crate::images::Store>> {
+    pub fn images(&self) -> Option<Arc<crate::images::Store>> {
         self.images.get().cloned()
     }
 }
 
 /// The decoded images of a mounted terminal (empty when it has none).
 #[allow(dead_code)]
-pub(super) fn images(mount: u64) -> Option<Arc<crate::images::Store>> {
+pub fn images(mount: u64) -> Option<Arc<crate::images::Store>> {
     let mailbox = registry().lock().ok()?.get(&mount)?.upgrade()?;
     (!mailbox.slot.lock().ok()?.revoked)
         .then(|| mailbox.images.get().cloned())
@@ -152,7 +152,7 @@ pub(super) fn images(mount: u64) -> Option<Arc<crate::images::Store>> {
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub(super) fn termini(mount: u64) -> Option<Arc<crate::termini::Stream>> {
+pub fn termini(mount: u64) -> Option<Arc<crate::termini::Stream>> {
     let mailbox = registry().lock().ok()?.get(&mount)?.upgrade()?;
     (!mailbox.slot.lock().ok()?.revoked)
         .then(|| mailbox.termini.get().cloned())
@@ -161,7 +161,7 @@ pub(super) fn termini(mount: u64) -> Option<Arc<crate::termini::Stream>> {
 
 /// A notification may have been overtaken by another complete frame. Reading
 /// the newer frame is safe; deltas could not use this latest-only protocol.
-pub(super) fn resolve(notice: Notice) -> Option<Arc<Frame>> {
+pub fn resolve(notice: Notice) -> Option<Arc<Frame>> {
     let mailbox = registry().lock().ok()?.get(&notice.mount)?.upgrade()?;
     let slot = mailbox.slot.lock().ok()?;
     let frame = slot.frame.as_ref()?;

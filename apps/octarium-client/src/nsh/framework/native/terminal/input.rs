@@ -8,7 +8,10 @@ use super::*;
 impl Grid {
     /// Explicit file links are app navigation; bare paths require Command.
     /// Modified selection and a captured PTY stroke keep their own route.
-    pub(super) fn file_click(&self, event: &NSEvent) -> Option<super::super::links::Click> {
+    pub(super) fn file_click(
+        &self,
+        event: &NSEvent,
+    ) -> Option<octarium_ui_terminal::view::links::Click> {
         self.file_hit(event.locationInWindow(), event.modifierFlags())
     }
 
@@ -16,8 +19,8 @@ impl Grid {
         &self,
         location: NSPoint,
         flags: NSEventModifierFlags,
-    ) -> Option<super::super::links::Click> {
-        use super::super::{links, mailbox::Notice};
+    ) -> Option<octarium_ui_terminal::view::links::Click> {
+        use octarium_ui_terminal::view::{links, mailbox::Notice};
         let state = self.ivars();
         if state.retired.get()
             || !state.display_active.get()
@@ -51,7 +54,7 @@ impl Grid {
         })
     }
 
-    pub(super) fn take_file_press(&self) -> Option<super::super::links::Click> {
+    pub(super) fn take_file_press(&self) -> Option<octarium_ui_terminal::view::links::Click> {
         let press = self.ivars().file_press.borrow_mut().take();
         if press.is_some() {
             self.setNeedsDisplay(true);

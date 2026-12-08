@@ -125,7 +125,7 @@ fn NativeRace() -> impl IntoElement {
             FIXTURE.with(|slot| action(slot.borrow().as_ref().unwrap()));
         }))
         .child(
-            native(octarium_ui_sessions::composer::macos::NAME)
+            native(crate::nsh::native::composer::NAME)
                 .prop("proposal", move || {
                     serde_json::to_value(proposals.editor_proposal()).unwrap()
                 })
@@ -157,7 +157,7 @@ impl Driver {
                     action = Some(id)
                 }
                 MountItem::Component { id, name }
-                    if name.as_ref() == octarium_ui_sessions::composer::macos::NAME =>
+                    if name.as_ref() == crate::nsh::native::composer::NAME =>
                 {
                     native = Some(id)
                 }
@@ -186,7 +186,7 @@ impl Driver {
             for item in batch.items {
                 match item {
                     MountItem::Component { id, name }
-                        if name.as_ref() == octarium_ui_sessions::composer::macos::NAME =>
+                        if name.as_ref() == crate::nsh::native::composer::NAME =>
                     {
                         assert_eq!(id, self.native, "never remount the retained native editor");
                     }

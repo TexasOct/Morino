@@ -14,6 +14,7 @@ use nsh_core::{
 use octarium_i18n::message::MessageId;
 
 use super::Locale;
+use crate::nsh::framework::{self, Host};
 use crate::nsh::window::{
     ViewState,
     closing::WindowCloseKind,
@@ -21,9 +22,7 @@ use crate::nsh::window::{
 };
 
 mod choice;
-pub(crate) mod tray;
 
-const TRAY_TITLE: &str = "Octarium";
 /// How long a full quit waits for the supervisor and its worker to leave.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -35,10 +34,9 @@ enum TrayAction {
     QuitService,
     /// Ends the window only: the tray, the supervisor and its worker stay.
     CloseClient,
-    #[cfg(feature = "gpui")]
-    NativeQuit,
+    /// The host itself asked to quit (Cmd+Q, the Dock menu).
+    HostQuit,
     RetryShutdown,
-    #[cfg(feature = "gpui")]
     RetryQuit,
     KeepRunning,
     QuitWithoutStopping,
@@ -51,16 +49,7 @@ enum Quit {
     Stopping,
     Failed,
     Finishing,
-    #[cfg(feature = "gpui")]
     FinishFailed,
-}
-
-/// Chosen by the root that is actually running, not the binary's features.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::nsh) enum QuitHost {
-    Nsh,
-    #[cfg(feature = "gpui")]
-    Gpui,
 }
 
 #[derive(Clone, Copy)]
@@ -85,7 +74,7 @@ pub(super) struct Desktop {
     /// A full quit is under way: its menu accepts no second request.
     quit: Signal<Quit>,
     app_owner: Owner,
-    quit_host: QuitHost,
+    host: Host,
     quit_origin: Rc<Cell<Presentation>>,
     window: Rc<RefCell<Option<WindowRef>>>,
     choice: Signal<bool>,
@@ -95,14 +84,15 @@ pub(super) struct Desktop {
 }
 
 impl Desktop {
-    pub(super) fn install(state: &ViewState, copy: Locale, quit_host: QuitHost) -> Self {
+    pub(super) fn install(state: &ViewState, copy: Locale) -> Self {
         desktop::set_quit_mode(QuitMode::Explicit);
+        let host = framework::host();
         let this = Self {
             open: signal(false),
             opened: Rc::default(),
             quit: signal(Quit::Idle),
             app_owner: Owner::current(),
-            quit_host,
+            host,
             quit_origin: Rc::new(Cell::new(Presentation::Closed)),
             window: Rc::default(),
             choice: signal(false),
@@ -116,15 +106,8 @@ impl Desktop {
         // The app's own quit (Cmd+Q, the Dock) ends everything the app started.
         desktop::on_quit_request(move || quit.request_quit_service());
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
-        #[cfg(feature = "gpui")]
-        if quit_host == QuitHost::Gpui {
-            let native_quit = send.clone();
-            drop(run_on_main_thread(move || {
-                super::super::gpui::quit::bind(move || {
-                    native_quit.send(TrayAction::NativeQuit).is_ok()
-                });
-            }));
-        }
+        let host_quit = send.clone();
+        framework::quit::bind(host, move || host_quit.send(TrayAction::HostQuit).is_ok());
         let desktop = this.clone();
         spawn(async move {
             while let Some(action) = receive.recv().await {
@@ -134,8 +117,15 @@ impl Desktop {
         let desktop = this.clone();
         effect(move || {
             if let Some(entries) = desktop.update_tray() {
+                let (rows, actions) = tray_rows(entries);
                 let send = send.clone();
-                drop(run_on_main_thread(move || tray::show(entries, send)));
+                drop(run_on_main_thread(move || {
+                    framework::tray::show(rows, move |index| {
+                        actions
+                            .get(index)
+                            .is_some_and(|action| send.send(*action).is_ok())
+                    })
+                }));
             }
         });
         this
@@ -180,16 +170,13 @@ impl Desktop {
 
     fn activate_tray(&self, action: TrayAction) {
         match (self.quit.get_untracked(), action) {
-            #[cfg(feature = "gpui")]
-            (_, TrayAction::NativeQuit) => self.request_quit_service(),
+            (_, TrayAction::HostQuit) => self.request_quit_service(),
             (Quit::Idle, TrayAction::QuitService) => self.request_quit_service(),
             (Quit::Idle, TrayAction::Open) => self.show_window(),
             (Quit::Idle, TrayAction::Retry) => self.state.reconnect(),
             (Quit::Idle, TrayAction::CloseClient) => self.request_close_client(),
             (Quit::Failed, TrayAction::RetryShutdown) => self.stop_service_and_quit(),
-            #[cfg(feature = "gpui")]
             (Quit::FinishFailed, TrayAction::RetryQuit) => self.finish_quit(),
-            #[cfg(feature = "gpui")]
             (Quit::FinishFailed, TrayAction::KeepRunning) => self.cancel_quit(),
             (Quit::Failed, TrayAction::KeepRunning) => self.cancel_quit(),
             (Quit::Failed, TrayAction::QuitWithoutStopping) => self.finish_quit(),
@@ -205,7 +192,7 @@ impl Desktop {
 
     fn reveal_window(&self) {
         self.opened.set(true);
-        drop(run_on_main_thread(tray::activate_app));
+        drop(run_on_main_thread(framework::tray::activate_app));
         self.open.set(true);
         if let Some(window) = self.window.borrow().clone()
             && window.state().is_some()
@@ -260,7 +247,7 @@ impl Desktop {
             self.choice.set(false);
             self.open.set(false);
         });
-        drop(run_on_main_thread(tray::enter_tray_mode));
+        drop(run_on_main_thread(framework::tray::enter_tray_mode));
     }
 
     pub(super) fn request_close_client(&self) {
@@ -307,7 +294,7 @@ impl Desktop {
         if self.quit.get_untracked() != Quit::Idle {
             return;
         }
-        let socket = crate::nsh::profile().socket().to_owned();
+        let socket = crate::nsh::process::profile().socket().to_owned();
         let desktop = self.clone();
         spawn_quit_task(&self.app_owner, async move {
             match blocking(move || updates.prepare_install(id, socket)).await {
@@ -391,7 +378,7 @@ impl Desktop {
             .pending()
             .with_untracked(Option::is_some)
         {
-            self.cancel_native_quit();
+            framework::quit::cancel(self.host);
             return;
         }
         self.quit_origin.set(self.presentation());
@@ -425,7 +412,7 @@ impl Desktop {
     }
 
     fn cancel_quit(&self) {
-        self.cancel_native_quit();
+        framework::quit::cancel(self.host);
         batch(|| {
             self.restore_presentation(self.quit_origin.get());
             self.quit.set(Quit::Idle);
@@ -438,7 +425,7 @@ impl Desktop {
         }
         self.quit.set(Quit::Stopping);
         let desktop = self.clone();
-        let profile = crate::nsh::profile();
+        let profile = crate::nsh::process::profile();
         spawn_quit_task(&self.app_owner, async move {
             let result =
                 blocking(move || crate::management::shutdown_local(&profile, SHUTDOWN_TIMEOUT))
@@ -446,7 +433,7 @@ impl Desktop {
             if matches!(result, Ok(Ok(()))) {
                 desktop.finish_quit();
             } else {
-                desktop.cancel_native_quit();
+                framework::quit::cancel(desktop.host);
                 desktop.quit.set(Quit::Failed);
                 let copy = desktop.copy.get_untracked();
                 let labels = [
@@ -456,7 +443,16 @@ impl Desktop {
                     MessageId::WindowTrayQuitWithoutStopping,
                 ]
                 .map(|id| copy.borrow_mut().tr(id, &[]));
-                if let Ok(action) = run_on_main_thread(move || tray::shutdown_failure(labels)).await
+                let [message, retry, keep, quit] = labels;
+                if let Ok(action) = run_on_main_thread(move || {
+                    framework::tray::shutdown_failure(
+                        message,
+                        (keep, TrayAction::KeepRunning),
+                        (quit, TrayAction::QuitWithoutStopping),
+                        (retry, TrayAction::RetryShutdown),
+                    )
+                })
+                .await
                 {
                     desktop.activate_tray(action);
                 }
@@ -466,27 +462,13 @@ impl Desktop {
 
     fn finish_quit(&self) {
         self.quit.set(Quit::Finishing);
-        match self.quit_host {
-            QuitHost::Nsh => desktop::quit(),
-            #[cfg(feature = "gpui")]
-            QuitHost::Gpui => {
-                let desktop = self.clone();
-                spawn_quit_task(&self.app_owner, async move {
-                    // Returns only if the native request did not exit the process.
-                    super::super::gpui::quit::terminate().await;
-                    desktop.cancel_native_quit();
-                    desktop.quit.set(Quit::FinishFailed);
-                });
-            }
-        }
-    }
-
-    fn cancel_native_quit(&self) {
-        match self.quit_host {
-            QuitHost::Nsh => desktop::cancel_quit_request(),
-            #[cfg(feature = "gpui")]
-            QuitHost::Gpui => drop(run_on_main_thread(super::super::gpui::quit::cancel)),
-        }
+        let desktop = self.clone();
+        spawn_quit_task(&self.app_owner, async move {
+            // Returns only when the host kept running instead of exiting.
+            framework::quit::end(desktop.host).await;
+            framework::quit::cancel(desktop.host);
+            desktop.quit.set(Quit::FinishFailed);
+        });
     }
 }
 
@@ -513,7 +495,6 @@ fn tray_entries(
         Quit::Stopping | Quit::Finishing => {
             return vec![Item(tr(MessageId::WindowTrayStopping), None)];
         }
-        #[cfg(feature = "gpui")]
         Quit::FinishFailed => {
             return vec![
                 Item(tr(MessageId::WindowTrayFinishFailed), None),
@@ -567,6 +548,24 @@ fn tray_update(cache: &RefCell<Vec<TrayEntry>>, entries: Vec<TrayEntry>) -> Opti
     }
     cache.clone_from(&entries);
     Some(entries)
+}
+
+/// Splits the app's tray policy into native rows and the actions their
+/// command ordinals select. Built in one pass so both lists keep their order.
+fn tray_rows(entries: Vec<TrayEntry>) -> (Vec<framework::tray::Row>, Vec<TrayAction>) {
+    let mut actions = Vec::new();
+    let rows = entries
+        .into_iter()
+        .map(|entry| match entry {
+            TrayEntry::Item(label, Some(action)) => {
+                actions.push(action);
+                framework::tray::Row::Command(label)
+            }
+            TrayEntry::Item(label, None) => framework::tray::Row::Status(label),
+            TrayEntry::Separator => framework::tray::Row::Separator,
+        })
+        .collect();
+    (rows, actions)
 }
 
 fn ready(model: &Model) -> bool {
@@ -704,7 +703,6 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "gpui")]
     #[test]
     fn native_quit_failure_offers_handoff_retry_not_another_service_stop() {
         let entries = tray_entries(
@@ -723,6 +721,35 @@ mod tests {
                 TrayEntry::Item(_, Some(TrayAction::KeepRunning)),
             ]
         ));
+    }
+
+    #[test]
+    fn tray_rows_keep_actions_in_command_order() {
+        let entries = vec![
+            TrayEntry::Item("Starting".into(), None),
+            TrayEntry::Separator,
+            TrayEntry::Item("Open".into(), Some(TrayAction::Open)),
+            TrayEntry::Item("Quit".into(), Some(TrayAction::QuitService)),
+        ];
+        let (rows, actions) = tray_rows(entries);
+        use framework::tray::Row;
+        assert_eq!(
+            rows,
+            [
+                Row::Status("Starting".into()),
+                Row::Separator,
+                Row::Command("Open".into()),
+                Row::Command("Quit".into()),
+            ]
+        );
+        assert_eq!(actions, [TrayAction::Open, TrayAction::QuitService]);
+        assert_eq!(
+            rows.iter()
+                .filter(|row| matches!(row, Row::Command(_)))
+                .count(),
+            actions.len(),
+            "the native menu assigns one ordinal per command row"
+        );
     }
 
     #[test]

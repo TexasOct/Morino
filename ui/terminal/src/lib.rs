@@ -19,9 +19,9 @@
 mod capture;
 mod clear;
 mod executor;
-mod images;
+pub mod images;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-mod termini;
+pub mod termini;
 pub use executor::install_background_runtime;
 
 pub mod binding;

@@ -13,6 +13,7 @@ use nsh_core::{
 use objc2::rc::Retained;
 use objc2_app_kit::NSView;
 use octarium_api::{BackendId, WorkspaceKey};
+use octarium_client::nsh::native::NativeView;
 use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
 use octarium_ui_terminal::{
     controller::{TerminalController, TerminalScope, TerminalState},
@@ -20,7 +21,6 @@ use octarium_ui_terminal::{
     runtime::TerminalSize,
     view::{self, TerminalLeaf},
 };
-use octarium_ui_window::native_view::NativeView;
 use serde_json::Value;
 
 #[derive(Default)]
@@ -160,8 +160,9 @@ impl TerminalFixture {
         }));
         let events: Rc<RefCell<Vec<(String, Value)>>> = Rc::default();
         let sink = events.clone();
-        let host =
-            view::native_host(move |name, value| sink.borrow_mut().push((name.into(), value)));
+        let host = octarium_client::nsh::native::terminal::native_host(move |name, value| {
+            sink.borrow_mut().push((name.into(), value))
+        });
         let grid = host.view();
         Self {
             core,

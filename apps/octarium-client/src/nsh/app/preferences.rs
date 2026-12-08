@@ -28,7 +28,7 @@ fn preferred_languages() -> Vec<String> {
         .collect()
 }
 
-#[cfg(target_os = "ios")]
+#[cfg(not(target_os = "macos"))]
 fn preferred_languages() -> Vec<String> {
     nsh_core::element::locale_settings()
         .languages
@@ -50,12 +50,12 @@ pub(super) fn install(
     let preferences = Preferences::start_with_local_retry_on(
         crate::async_runtime::runtime(),
         move || crate::preferences::load_local_preferences(&local_directory),
-        crate::preferences::open_profile_preferences(crate::nsh::profile(), directory),
+        crate::preferences::open_profile_preferences(crate::nsh::process::profile(), directory),
     );
     if let Ok(preferences) = &preferences {
-        crate::nsh::retain_preference_shutdown(preferences.shutdown_handle());
+        crate::nsh::process::retain_preference_shutdown(preferences.shutdown_handle());
     }
-    let store = crate::nsh::presentation_store();
+    let store = crate::nsh::process::presentation_store();
     if let Ok(store) = &store {
         state.install_local_topology(
             preferences.as_ref().ok().map(|p| p.local_state()),
@@ -81,7 +81,7 @@ pub(super) fn install(
     // iOS style preview: `OCTARIUM_IOS_PREVIEW_SETTINGS=1` opens Settings on
     // launch, so a screenshot shows the preference pages without a gesture.
     #[cfg(target_os = "ios")]
-    if crate::nsh::offline_preview()
+    if crate::nsh::process::offline_preview()
         && std::env::var_os("OCTARIUM_IOS_PREVIEW_SETTINGS").is_some_and(|value| value == "1")
     {
         // The shell subscribes after its first commit: open it as a press would.
@@ -145,7 +145,7 @@ pub(super) fn install(
     // has no endpoint yet, so the client-global local document is the whole
     // store: there is nothing to connect and no failure to show.
     #[cfg(target_os = "ios")]
-    let online = !crate::nsh::offline_preview();
+    let online = !crate::nsh::process::offline_preview();
     #[cfg(target_os = "macos")]
     let online = true;
     effect(move || {

@@ -1,5 +1,5 @@
-//! The macOS composer host: one retained AppKit editor behind NSH 0.5's public
-//! native component seam, speaking [`super::protocol`].
+//! The macOS composer host: one retained AppKit editor behind NSH's public
+//! native component seam, speaking [`octarium_ui_sessions::composer::protocol`].
 //! A single serialized Proposal prop is atomic; callbacks carry that same owner.
 use std::{
     cell::{Cell, RefCell},
@@ -22,9 +22,7 @@ use objc2_foundation::{
     NSDictionary, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize,
     NSString,
 };
-use octarium_ui_window::native_view::NativeView;
-
-use super::{
+use octarium_ui_sessions::composer::{
     binding::Proposal,
     protocol::{
         AttachmentPaste, CompletionEvent, CompletionKey, CompletionPolicy, EditorEvent,
@@ -32,8 +30,11 @@ use super::{
     },
 };
 
-/// The native component name views mount the composer host under.
-pub const NAME: &str = "octarium/session-composer";
+use super::NativeView;
+
+/// The NSH component name views mount the composer host under. The feature
+/// crate declares the name it mounts; this module serves it.
+pub use octarium_ui_sessions::composer::NATIVE_COMPONENT as NAME;
 
 mod placeholder;
 #[cfg(test)]
@@ -227,9 +228,9 @@ pub(super) fn capture_paste(
 #[cfg(test)]
 mod paste_tests {
     use super::*;
-    use crate::composer::{binding::Source, protocol::EditorRequest};
     use objc2_foundation::NSData;
     use octarium_domain::session::DraftMode;
+    use octarium_ui_sessions::composer::{binding::Source, protocol::EditorRequest};
 
     fn capture(board: &NSPasteboard) -> Option<AttachmentPaste> {
         capture_paste(
@@ -416,7 +417,8 @@ impl State {
                 .borrow()
                 .as_ref()
                 .is_some_and(|proposal| proposal.source.key.is_some())
-            && crate::compact_instructions(&self.view.string().to_string()) == Some(None);
+            && octarium_ui_sessions::compact_instructions(&self.view.string().to_string())
+                == Some(None);
         if !shortcut && !compact_return {
             return false;
         }

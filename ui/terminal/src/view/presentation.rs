@@ -5,17 +5,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::palette;
 
-pub(super) const GRID_INSET: f32 = design::space::SM;
+pub const GRID_INSET: f32 = design::space::SM;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Theme {
-    pub(super) foreground: [u8; 3],
-    pub(super) background: [u8; 3],
-    pub(super) selection: [u8; 3],
+pub struct Theme {
+    pub foreground: [u8; 3],
+    pub background: [u8; 3],
+    pub selection: [u8; 3],
 }
 impl Theme {
-    pub(super) fn new(dark: bool) -> Self {
+    pub fn new(dark: bool) -> Self {
         let resolve = |role| {
             let pair = design::color(role);
             let rgb = if dark { pair.dark } else { pair.light };
@@ -28,7 +28,7 @@ impl Theme {
         }
     }
 
-    pub(super) fn color(&self, index: usize, overrides: &[Option<[u8; 3]>]) -> [u8; 3] {
+    pub fn color(&self, index: usize, overrides: &[Option<[u8; 3]>]) -> [u8; 3] {
         let rgb = |[r, g, b]: [u8; 3]| Rgb { r, g, b };
         let value = overrides
             .get(index)
@@ -45,14 +45,14 @@ impl Theme {
 /// View-local content rectangle. Any fractional-cell remainder is background,
 /// never an extra hit target or another row/column sent to the PTY.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Geometry {
-    pub(super) x: f64,
-    pub(super) y: f64,
-    pub(super) width: f64,
-    pub(super) height: f64,
+pub struct Geometry {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 impl Geometry {
-    pub(super) fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
+    pub fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
         let inset = f64::from(GRID_INSET);
         Self {
             x: x + inset,
@@ -61,13 +61,13 @@ impl Geometry {
             height: (height - inset * 2.0).max(0.0),
         }
     }
-    pub(super) fn size(self, cell_width: f64, cell_height: f64) -> (u16, u16) {
+    pub fn size(self, cell_width: f64, cell_height: f64) -> (u16, u16) {
         (
             (self.height / cell_height).floor() as u16,
             (self.width / cell_width).floor() as u16,
         )
     }
-    pub(super) fn cell(
+    pub fn cell(
         self,
         (x, y): (f64, f64),
         (width, height): (f64, f64),
@@ -98,7 +98,7 @@ impl Geometry {
 
 /// Settings carry an ordered family list, not one AppKit font name. Commas
 /// inside quotes belong to the name; generic families are handled by AppKit.
-pub(super) fn families(list: &str) -> Vec<String> {
+pub fn families(list: &str) -> Vec<String> {
     let mut quote = None;
     let mut name = String::new();
     let mut result = Vec::new();

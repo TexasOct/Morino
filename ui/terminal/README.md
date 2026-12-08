@@ -30,7 +30,7 @@ authenticated lane and the acquired workspace grant.
 | `settlement.rs` | resize/settlement ordering |
 | `palette.rs` | 256-color palette values |
 | `perf.rs` | latency and throughput probes |
-| `view/` | the NSH terminal surface and its component registration |
+| `view/` | the NSH terminal surface, paint/copy protocol and component registration; the retained AppKit grid is client platform code in `apps/octarium-client/src/nsh/framework/native/terminal.rs` |
 
 ## Boundaries
 
@@ -128,7 +128,8 @@ The replay journal is capped at 4 MiB per terminal; if it overflows, the panel
 falls back to the existing renderer rather than replaying incomplete VT data.
 
 Adjust the Swift surface in `termini/OctariumBridge.swift` (rerun `build.sh` after
-changes), or its AppKit mounting in `src/view/appkit/termini.rs`.
+changes), or its AppKit mounting in
+`apps/octarium-client/src/nsh/framework/native/terminal/termini.rs`.
 
 ## Verify
 

@@ -8,13 +8,13 @@ use super::{
 };
 
 #[cfg(any(target_os = "macos", test))]
-mod reuse;
+pub mod reuse;
 #[cfg(any(target_os = "macos", test))]
-pub(super) use reuse::Reuse;
+pub use reuse::Reuse;
 #[cfg(test)]
 mod tests;
 
-pub(super) fn resolve(ink: Ink, theme: Theme, frame: &Frame) -> [u8; 3] {
+pub fn resolve(ink: Ink, theme: Theme, frame: &Frame) -> [u8; 3] {
     match ink {
         Ink::Rgb(rgb) => rgb,
         Ink::Named(index) => theme.color(usize::from(index), &frame.overrides),
@@ -23,7 +23,7 @@ pub(super) fn resolve(ink: Ink, theme: Theme, frame: &Frame) -> [u8; 3] {
 }
 
 /// Block and linear selections hit different cells for the same endpoints.
-pub(super) fn selected(selection: Option<&Selection>, line: i32, column: u16) -> bool {
+pub fn selected(selection: Option<&Selection>, line: i32, column: u16) -> bool {
     let Some(selection) = selection else {
         return false;
     };
@@ -39,12 +39,12 @@ pub(super) fn selected(selection: Option<&Selection>, line: i32, column: u16) ->
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct BackgroundRun {
-    pub(super) line: i32,
-    pub(super) column: u16,
-    pub(super) end: u32,
-    pub(super) rgb: [u8; 3],
-    pub(super) default_background: bool,
+pub struct BackgroundRun {
+    pub line: i32,
+    pub column: u16,
+    pub end: u32,
+    pub rgb: [u8; 3],
+    pub default_background: bool,
 }
 
 /// Merge only consecutive, same-color, exactly adjacent rectangles on one
@@ -52,7 +52,7 @@ pub(super) struct BackgroundRun {
 /// order/count: even opaque fills accumulate coverage at antialiased clip edges.
 /// The native caller also requires backing-pixel-aligned origins/cell metrics;
 /// otherwise the original rectangles are emitted. One pending run, no plan Vec.
-pub(super) fn backgrounds(
+pub fn backgrounds(
     frame: &Frame,
     theme: Theme,
     coalesce: bool,
@@ -118,7 +118,7 @@ pub(super) fn backgrounds(
 }
 
 /// Exact integer checks deliberately favor a conservative fallback over seams.
-pub(super) fn aligned(x: f64, y: f64, width: f64, height: f64) -> bool {
+pub fn aligned(x: f64, y: f64, width: f64, height: f64) -> bool {
     width > 0.0
         && height > 0.0
         && [x, y, width, height]
@@ -126,7 +126,7 @@ pub(super) fn aligned(x: f64, y: f64, width: f64, height: f64) -> bool {
             .all(|value| value.is_finite() && value.fract() == 0.0)
 }
 
-pub(super) fn foreground(cell: &Cell) -> Ink {
+pub fn foreground(cell: &Cell) -> Ink {
     if Flags::from_bits_retain(cell.flags).contains(Flags::INVERSE) {
         cell.background
     } else {
@@ -134,33 +134,33 @@ pub(super) fn foreground(cell: &Cell) -> Ink {
     }
 }
 
-pub(super) fn decorated(flags: Flags) -> bool {
+pub fn decorated(flags: Flags) -> bool {
     flags.intersects(Flags::ALL_UNDERLINES | Flags::STRIKEOUT)
 }
 
 /// Only an empty string is font-independently inkless. Even an ASCII space
 /// must retain NSString shaping: an arbitrary installed font can give it ink.
-pub(super) fn glyph(text: &str) -> bool {
+pub fn glyph(text: &str) -> bool {
     !text.is_empty()
 }
 
 /// Stateless draw-region culling, not frame damage. A draw culls to the dirty
 /// rectangle the view was given; [`damage`] decides what that rectangle is.
 #[derive(Clone, Copy)]
-pub(super) struct Rows {
+pub struct Rows {
     first: f64,
     last: f64,
 }
 
 impl Rows {
-    pub(super) fn all() -> Self {
+    pub fn all() -> Self {
         Self {
             first: f64::NEG_INFINITY,
             last: f64::INFINITY,
         }
     }
 
-    pub(super) fn new(y: f64, height: f64, origin: f64, cell_height: f64) -> Self {
+    pub fn new(y: f64, height: f64, origin: f64, cell_height: f64) -> Self {
         if ![y, height, origin, cell_height]
             .into_iter()
             .all(f64::is_finite)
@@ -180,7 +180,7 @@ impl Rows {
         Self { first, last }
     }
 
-    pub(super) fn contains(self, line: i32, offset: usize) -> bool {
+    pub fn contains(self, line: i32, offset: usize) -> bool {
         let row = f64::from(line) + offset as f64;
         row >= self.first && row <= self.last
     }
@@ -193,13 +193,13 @@ impl Rows {
 /// inclusive viewport rows (`cell.line + frame.offset`), which is the space
 /// [`Rows`] culls in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Damage {
+pub enum Damage {
     All,
     None,
     Rows([i32; 2]),
 }
 
-pub(super) fn damage(old: &Frame, new: &Frame) -> Damage {
+pub fn damage(old: &Frame, new: &Frame) -> Damage {
     // A different viewport, palette projection or selection is not a row diff:
     // selection is painted from this field, not from cell background ink.
     if old.rows != new.rows

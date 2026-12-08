@@ -16,7 +16,7 @@ use super::{
 ///
 /// Rows join with `\n` and trailing blanks are trimmed per row. A zero-width
 /// spacer or hidden cell never contributes text: its leading cell owns the glyph.
-pub(super) fn selected(frame: &Frame) -> Option<String> {
+pub fn selected(frame: &Frame) -> Option<String> {
     let selection = frame.selection.as_ref()?;
     let lines = selection.start.0.min(selection.end.0)..=selection.start.0.max(selection.end.0);
     let mut rows: Vec<(i32, Vec<(u16, &Cell)>)> = Vec::new();
@@ -54,7 +54,7 @@ pub(super) fn selected(frame: &Frame) -> Option<String> {
 
 /// Every visible cell, as one selection in grid coordinates. `offset` maps a
 /// viewport row back to the emulator line the frame reports.
-pub(super) fn viewport(frame: &Frame) -> Option<((i32, u16), (i32, u16))> {
+pub fn viewport(frame: &Frame) -> Option<((i32, u16), (i32, u16))> {
     if frame.rows == 0 || frame.columns == 0 {
         return None;
     }

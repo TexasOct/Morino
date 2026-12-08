@@ -8,7 +8,7 @@ use nsh_core::{
 };
 
 use super::*;
-use crate::composer::{local_draft::LocalDraftEditor, macos};
+use crate::composer::{NATIVE_COMPONENT, local_draft::LocalDraftEditor};
 
 thread_local! {
     static REMOVED: Cell<Option<u64>> = const { Cell::new(None) };
@@ -75,7 +75,7 @@ impl Mounted {
             let Some(batch) = core.commit() else { continue };
             for item in batch.items {
                 match item {
-                    MountItem::Component { id, name } if name.as_ref() == macos::NAME => {
+                    MountItem::Component { id, name } if name.as_ref() == NATIVE_COMPONENT => {
                         self.editors.push(id)
                     }
                     MountItem::ViewProps { id, props } => {

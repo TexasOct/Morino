@@ -2,7 +2,7 @@
 mod tests {
     use nsh_platform_gpui::gpui::{Bounds, point, px, size};
 
-    use crate::nsh::gpui::native::placement::Placement;
+    use crate::nsh::framework::gpui::native::placement::Placement;
 
     #[test]
     fn repeated_placement_is_noop_but_scale_and_size_changes_apply() {
@@ -47,7 +47,7 @@ mod tests {
 
     #[test]
     fn lifecycle_ledger_distinguishes_wrapper_drop_from_deferred_removal() {
-        use crate::nsh::gpui::native::lifecycle::{Event, Ledger};
+        use crate::nsh::framework::gpui::native::lifecycle::{Event, Ledger};
         let ledger = Ledger::default();
         for event in [
             Event::HostCreated,

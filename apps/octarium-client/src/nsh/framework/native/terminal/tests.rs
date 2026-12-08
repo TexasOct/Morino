@@ -106,7 +106,7 @@ fn terminal_background_reveals_workspace_without_fading_explicit_fills() {
 fn coalesced_backgrounds_match_original_bitmap_at_scales_and_dirty_clips() {
     use objc2_app_kit::{NSBitmapImageRep, NSDeviceRGBColorSpace};
 
-    use super::super::{
+    use octarium_ui_terminal::view::{
         paint,
         presentation::Theme,
         protocol::{Cell, Cursor, Ink, Selection},

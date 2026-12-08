@@ -7,7 +7,7 @@ use octarium_ui_window::drawer::resize::{DrawerSide, ResizeState, resize_grip_wi
 
 use octarium_ui_git::view::git::tab::GitPaneItem;
 
-use crate::nsh::host;
+use crate::nsh::framework::host;
 
 mod projection;
 use projection::{INSPECTOR_LIMITS, NAVIGATION_LIMITS, drawer_widths, project_layout};

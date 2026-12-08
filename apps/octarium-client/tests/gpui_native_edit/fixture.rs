@@ -19,13 +19,13 @@ use objc2_app_kit::{
     NSTextView, NSView, NSWindow,
 };
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString};
+use octarium_client::nsh::native::NativeView;
+use octarium_client::nsh::native::composer as macos;
 use octarium_domain::session::DraftMode;
 use octarium_ui_sessions::composer::{
     binding::{Proposal, Source},
-    macos,
     protocol::{AttachmentPaste, EditorRequest, Selection},
 };
-use octarium_ui_window::native_view::NativeView;
 
 static REBUILD: AtomicU8 = AtomicU8::new(0);
 static CUSTOM_CALLS: AtomicUsize = AtomicUsize::new(0);

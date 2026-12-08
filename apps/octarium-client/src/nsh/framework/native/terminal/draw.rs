@@ -102,12 +102,9 @@ impl Grid {
                 resources.color(cursor_color).setFill();
                 NSBezierPath::fillRect(rect);
             }
-            let pressed_link = self
-                .ivars()
-                .file_press
-                .borrow()
-                .as_ref()
-                .and_then(|click| super::super::links::pressed_osc_range(frame, click));
+            let pressed_link = self.ivars().file_press.borrow().as_ref().and_then(|click| {
+                octarium_ui_terminal::view::links::pressed_osc_range(frame, click)
+            });
             // Pass 2: glyphs and their decorations in exact cell positions.
             for (index, cell) in frame.cells.iter().enumerate() {
                 if !rows.contains(cell.line, frame.offset) {

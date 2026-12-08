@@ -7,13 +7,13 @@ use objc2_app_kit::{
     NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
+use octarium_client::nsh::native::NativeView;
+use octarium_client::nsh::native::composer as macos;
 use octarium_domain::session::DraftMode;
 use octarium_ui_sessions::composer::{
     binding::{Proposal, Source},
-    macos,
     protocol::{EditorEvent, EditorMeasure, EditorRequest, EventKind, Selection},
 };
-use octarium_ui_window::native_view::NativeView;
 
 #[path = "keyboard.rs"]
 mod keyboard;

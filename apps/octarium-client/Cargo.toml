@@ -75,6 +75,7 @@ octarium-daemon-manager.workspace = true
 nsh-platform-ios = { workspace = true, features = ["editor", "term", "highlight", "svg"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+alacritty_terminal           = { workspace = true }
 block2                       = "0.6.2"
 nsh-platform-macos = { workspace = true, optional = true }
 # Runtime Metal compilation avoids requiring the separate Xcode Metal Toolchain.
@@ -88,17 +89,27 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
     "NSAccessibilityProtocols",
     "NSAlert",
     "NSApplication",
+    "NSAttributedString",
+    "NSBezierPath",
+    "NSBitmapImageRep",
     "NSButton",
     "NSColor",
+    "NSCursor",
     "NSControl",
     "NSEvent",
+    "NSFont",
+    "NSFontDescriptor",
     "NSFontManager",
     "NSGraphics",
     "NSGraphicsContext",
     "NSImage",
+    "NSImageRep",
+    "NSLayoutManager",
     "NSMenu",
     "NSMenuItem",
+    "NSParagraphStyle",
     "NSPasteboard",
+    "NSPasteboardItem",
     "NSResponder",
     "NSTextField",
     "NSRunningApplication",
@@ -107,8 +118,12 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
     "NSStatusBarButton",
     "NSStatusItem",
     "NSText",
+    "NSTextContainer",
     "NSTextInputClient",
+    "NSTextStorage",
     "NSTextView",
+    "NSTrackingArea",
+    "NSUserInterfaceValidation",
     "NSView",
     "NSWindow",
     "NSWorkspace",
@@ -120,19 +135,33 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
 objc2-foundation = { version = "=0.3.2", default-features = false, features = [
     "std",
     "NSArray",
+    "NSAttributedString",
     "NSData",
+    "NSDictionary",
     "NSEnumerator",
     "NSGeometry",
     "NSLocale",
     "NSObjCRuntime",
+    "NSNotification",
     "NSObject",
     "NSProcessInfo",
     "NSRange",
     "NSString",
+    "NSURL",
     "objc2-core-foundation",
 ] }
 objc2-quartz-core = { version = "=0.3.2", default-features = false, features = ["CALayer", "CAMetalLayer"] }
 
+
+[[test]]
+harness = false
+name    = "window_reentry"
+path    = "tests/window_reentry.rs"
+
+[[test]]
+harness = false
+name    = "composer_metrics"
+path    = "tests/composer_metrics.rs"
 
 [[test]]
 harness = false

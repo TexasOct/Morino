@@ -16,59 +16,59 @@ use crate::frame::TerminalFrame;
 #[cfg(test)]
 mod tests;
 
-pub(super) const MAX_CELLS: usize = 32_768;
+pub const MAX_CELLS: usize = 32_768;
 /// Per-edit UTF-8 byte bounds; host writes are still split into 16 KiB requests.
-pub(super) const MAX_TEXT: usize = 1 << 20;
-pub(super) const MAX_PASTE: usize = 1 << 20;
-pub(super) const MAX_ERROR: usize = 4096;
-pub(super) const MAX_FRAME_TEXT: usize = 1024 * 1024;
+pub const MAX_TEXT: usize = 1 << 20;
+pub const MAX_PASTE: usize = 1 << 20;
+pub const MAX_ERROR: usize = 4096;
+pub const MAX_FRAME_TEXT: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Frame {
-    pub(super) mount: u64,
-    pub(super) sequence: u64,
-    pub(super) generation: u64,
-    pub(super) rows: u16,
-    pub(super) columns: u16,
-    pub(super) offset: usize,
-    pub(super) mode: u32,
-    pub(super) cells: Vec<Cell>,
-    pub(super) links: Vec<super::links::OscLink>,
+pub struct Frame {
+    pub mount: u64,
+    pub sequence: u64,
+    pub generation: u64,
+    pub rows: u16,
+    pub columns: u16,
+    pub offset: usize,
+    pub mode: u32,
+    pub cells: Vec<Cell>,
+    pub links: Vec<super::links::OscLink>,
     /// Decoded images the viewport shows; their pixels stay in the store.
     #[serde(default)]
-    pub(super) images: Vec<crate::images::Placement>,
-    pub(super) cursor: Cursor,
-    pub(super) selection: Option<Selection>,
+    pub images: Vec<crate::images::Placement>,
+    pub cursor: Cursor,
+    pub selection: Option<Selection>,
     /// Preserve dynamic-override provenance across idle theme changes.
-    pub(super) overrides: Vec<Option<[u8; 3]>>,
+    pub overrides: Vec<Option<[u8; 3]>>,
 }
 
 /// The resolved terminal font the leaf injects; `None` keeps the measured default.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Font {
-    pub(super) family: Option<String>,
-    pub(super) size: Option<f64>,
+pub struct Font {
+    pub family: Option<String>,
+    pub size: Option<f64>,
     #[serde(default)]
-    pub(super) line_height_scale: octarium_domain::settings::fonts::TerminalLineHeight,
+    pub line_height_scale: octarium_domain::settings::fonts::TerminalLineHeight,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Cell {
-    pub(super) line: i32,
-    pub(super) column: u16,
-    pub(super) text: String,
-    pub(super) flags: u16,
-    pub(super) foreground: Ink,
-    pub(super) background: Ink,
-    pub(super) underline: Option<Ink>,
+pub struct Cell {
+    pub line: i32,
+    pub column: u16,
+    pub text: String,
+    pub flags: u16,
+    pub foreground: Ink,
+    pub background: Ink,
+    pub underline: Option<Ink>,
 }
 
 /// Emulator ink before theme resolution: named/indexed entries use the palette.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) enum Ink {
+pub enum Ink {
     Named(u16),
     Indexed(u8),
     Rgb([u8; 3]),
@@ -95,14 +95,14 @@ impl From<Color> for Ink {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Cursor {
-    pub(super) line: i32,
-    pub(super) column: u16,
-    pub(super) shape: Shape,
+pub struct Cursor {
+    pub line: i32,
+    pub column: u16,
+    pub shape: Shape,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) enum Shape {
+pub enum Shape {
     Block,
     Underline,
     Beam,
@@ -112,16 +112,16 @@ pub(super) enum Shape {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Selection {
-    pub(super) start: (i32, usize),
-    pub(super) end: (i32, usize),
-    pub(super) block: bool,
+pub struct Selection {
+    pub start: (i32, usize),
+    pub end: (i32, usize),
+    pub block: bool,
 }
 
 impl Frame {
     /// Convert one captured frame. Bounds are checked before any native prop is set.
     /// Theme defaults are resolved at paint time; dynamic overrides stay explicit.
-    pub(super) fn capture(
+    pub fn capture(
         frame: &TerminalFrame,
         mount: u64,
         sequence: u64,
@@ -206,7 +206,7 @@ impl Frame {
         Ok(frame)
     }
 
-    pub(super) fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         if self.mount == 0
             || self.sequence == 0
             || self.generation == 0
@@ -271,7 +271,7 @@ impl Frame {
         Ok(())
     }
 
-    pub(super) fn measure(&self, stats: &mut crate::memory::DisplayMemory) {
+    pub fn measure(&self, stats: &mut crate::memory::DisplayMemory) {
         stats.frame = true;
         if stats
             .sampled_at
@@ -296,7 +296,7 @@ impl Frame {
     }
 }
 
-pub(super) fn valid_size(rows: u16, columns: u16, width: u16, height: u16) -> bool {
+pub fn valid_size(rows: u16, columns: u16, width: u16, height: u16) -> bool {
     rows > 0
         && columns > 0
         && usize::from(rows) * usize::from(columns) <= MAX_CELLS
@@ -309,18 +309,18 @@ pub(super) fn valid_size(rows: u16, columns: u16, width: u16, height: u16) -> bo
 /// Per-source geometry ACK. Unknown is never permission to retry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Geometry {
-    pub(super) mount: u64,
-    pub(super) generation: u64,
-    pub(super) sequence: u64,
-    pub(super) revision: u64,
-    pub(super) size: (u16, u16, u16, u16),
-    pub(super) state: GeometryState,
-    pub(super) retry: bool,
+pub struct Geometry {
+    pub mount: u64,
+    pub generation: u64,
+    pub sequence: u64,
+    pub revision: u64,
+    pub size: (u16, u16, u16, u16),
+    pub state: GeometryState,
+    pub retry: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) enum GeometryState {
+pub enum GeometryState {
     InFlight,
     Confirmed,
     NotAdmitted,
@@ -330,19 +330,19 @@ pub(super) enum GeometryState {
 /// Local stroke reconciliation only: never asserts a synthetic remote release.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct StrokeReset {
-    pub(super) mount: u64,
-    pub(super) generation: u64,
-    pub(super) revision: u64,
-    pub(super) worker_ready: bool,
-    pub(super) input_ready: bool,
-    pub(super) remote: RemoteStroke,
+pub struct StrokeReset {
+    pub mount: u64,
+    pub generation: u64,
+    pub revision: u64,
+    pub worker_ready: bool,
+    pub input_ready: bool,
+    pub remote: RemoteStroke,
     /// Original pointer operation (epoch, sequence), scoped by mount/generation.
-    pub(super) operation: Option<(u64, u64)>,
+    pub operation: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub(super) enum RemoteStroke {
+pub enum RemoteStroke {
     #[default]
     Released,
     Pressed,
@@ -352,17 +352,17 @@ pub(super) enum RemoteStroke {
 /// One engine-side command from the retained native grid.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Event {
-    pub(super) mount: u64,
-    pub(super) sequence: u64,
-    pub(super) generation: u64,
-    pub(super) stroke_revision: u64,
-    pub(super) command: Command,
+pub struct Event {
+    pub mount: u64,
+    pub sequence: u64,
+    pub generation: u64,
+    pub stroke_revision: u64,
+    pub command: Command,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) enum Command {
+pub enum Command {
     Clear,
     StrokeAck {
         revision: u64,
@@ -416,21 +416,21 @@ pub(super) enum Command {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) enum MouseKind {
+pub enum MouseKind {
     Press,
     Motion,
     Release,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) enum Button {
+pub enum Button {
     Left,
     Middle,
     Right,
 }
 
 impl Event {
-    pub(super) fn validate(&self) -> bool {
+    pub fn validate(&self) -> bool {
         self.mount != 0
             && self.sequence != 0
             && self.generation != 0

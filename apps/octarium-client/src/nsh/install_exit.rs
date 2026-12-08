@@ -35,7 +35,7 @@ pub(super) fn record_checkpoint_failure() {
 /// still held. Only a requested install exit uses the terminal save barrier.
 pub(super) fn finish(code: ExitCode) -> ExitCode {
     let for_install = STOP_REQUESTED.load(Ordering::Acquire);
-    let saved = super::finish_preferences(for_install);
+    let saved = super::process::finish_preferences(for_install);
     if !for_install {
         return code;
     }
@@ -105,32 +105,9 @@ pub(super) fn take_preview_request() -> bool {
 /// can exit the process inside AppKit before the persistence barrier runs.
 #[cfg(any(feature = "ota-preview", target_arch = "aarch64"))]
 pub(super) fn stop_native_loop() -> bool {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
-    use objc2_foundation::NSPoint;
-
-    let Some(main) = MainThreadMarker::new() else {
-        return false;
-    };
-    let app = NSApplication::sharedApplication(main);
-    if !app.isRunning() || app.modalWindow().is_some() {
+    if !crate::nsh::framework::quit::stop_event_loop() {
         return false;
     }
-    let Some(wake) = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
-        NSEventType::ApplicationDefined,
-        NSPoint::new(0.0, 0.0),
-        NSEventModifierFlags::empty(),
-        0.0,
-        0,
-        None,
-        0,
-        0,
-        0,
-    ) else {
-        return false;
-    };
     STOP_REQUESTED.store(true, Ordering::Release);
-    app.stop(None);
-    app.postEvent_atStart(&wake, true);
     true
 }

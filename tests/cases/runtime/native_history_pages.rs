@@ -13,7 +13,7 @@ const MIB: usize = 1024 * 1024;
 fn pi_history_pages_bound_source_bytes_and_never_skip_an_oversized_record() {
     let (connection, daemon, workspace, directory) = observed_workspace_fixture();
     wait_model(&connection, |model| model.service.is_some());
-    let control = daemon.0.as_ref().unwrap().control();
+    let control = daemon.control();
     let root = directory.path().join("project").canonicalize().unwrap();
     let key = SessionKey {
         workspace: workspace.clone(),
@@ -127,13 +127,7 @@ fn pi_deep_bookmark_opens_independent_views_over_unix_until_the_source_changes()
     }
     writer.flush().unwrap();
     drop(writer);
-    let remote = daemon
-        .0
-        .as_ref()
-        .unwrap()
-        .control()
-        .open_workspace_key(workspace)
-        .unwrap();
+    let remote = daemon.control().open_workspace_key(workspace).unwrap();
     let backend = remote.backend();
     let open = backend
         .command(Command::OpenSessionAt {
@@ -262,7 +256,7 @@ fn two_unix_clients_page_pi_history_in_a_linked_checkout() {
         ]);
     });
     let project = directory.path().join("project").canonicalize().unwrap();
-    let control = daemon.0.as_ref().unwrap().control();
+    let control = daemon.control();
     let service = control.daemon_service_id().unwrap();
     let model = wait_model(&connection, |model| {
         model.workspaces.iter().any(|row| row.key == primary)

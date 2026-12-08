@@ -119,7 +119,7 @@ impl ClientControl {
 
     /// Select a live control lane before admitting a NEW operation. This is a
     /// background-only handshake, shared across clones. No failed call is replayed.
-    pub(crate) fn control_client(&self) -> Result<Arc<RemoteClient>, RemoteError> {
+    pub fn control_client(&self) -> Result<Arc<RemoteClient>, RemoteError> {
         let mut lane = self
             .control_lane
             .lock()
@@ -152,7 +152,7 @@ impl ClientControl {
     }
 
     /// Pin a captured registry action to its original lane. No reconnect or replay.
-    pub(crate) fn registry_client_at(
+    pub fn registry_client_at(
         &self,
         expected: &octarium_api::ServiceId,
     ) -> Result<&RemoteClient, RemoteError> {

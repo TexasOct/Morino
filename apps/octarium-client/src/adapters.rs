@@ -74,7 +74,7 @@ impl octarium_ui_sessions::runtime::SessionsWorkspaceOwner for RemoteWorkspace {
 }
 
 impl RemoteWorkspace {
-    pub(crate) fn session_detail_workspace(&self) -> DetailWorkspace<'_> {
+    pub fn session_detail_workspace(&self) -> DetailWorkspace<'_> {
         DetailWorkspace {
             requests: self.requests(),
             key: self.key(),
@@ -107,15 +107,15 @@ impl RemoteWorkspace {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn git(&self) -> octarium_ui_git::ipc::RemoteGit {
+    #[cfg(any(test, feature = "service-tests"))]
+    pub fn git(&self) -> octarium_ui_git::ipc::RemoteGit {
         octarium_ui_git::ipc::RemoteGit::new(self.requests().clone(), self.key().clone(), |error| {
             crate::ipc::backend::remote_failed(error.into())
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn verify_viewport_source(
+    #[cfg(any(test, feature = "service-tests"))]
+    pub fn verify_viewport_source(
         &self,
         key: &octarium_api::SessionKey,
         source: &octarium_api::snapshots::ViewportSource,
@@ -129,8 +129,8 @@ impl RemoteWorkspace {
         receipt.wait(self.requests()).map_err(RemoteError::from)
     }
 
-    #[cfg(test)]
-    pub(crate) fn observe_session_detail(
+    #[cfg(any(test, feature = "service-tests"))]
+    pub fn observe_session_detail(
         &self,
         key: octarium_api::SessionKey,
         timeline_limit: std::num::NonZeroU64,
@@ -162,28 +162,28 @@ impl RemoteWorkspace {
     }
 }
 
-#[cfg(test)]
-pub(crate) struct SessionDetail(octarium_ui_sessions::controller::transport::detail::SessionDetail);
+#[cfg(any(test, feature = "service-tests"))]
+pub struct SessionDetail(octarium_ui_sessions::controller::transport::detail::SessionDetail);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "service-tests"))]
 impl SessionDetail {
-    pub(crate) fn id(&self) -> &octarium_api::observe::StreamId {
+    pub fn id(&self) -> &octarium_api::observe::StreamId {
         self.0.id()
     }
 
-    pub(crate) fn status(&self) -> octarium_api::observe::Status {
+    pub fn status(&self) -> octarium_api::observe::Status {
         self.0.status()
     }
 
-    pub(crate) fn viewport_source(&self) -> Option<octarium_api::snapshots::ViewportSource> {
+    pub fn viewport_source(&self) -> Option<octarium_api::snapshots::ViewportSource> {
         self.0.viewport_source()
     }
 
-    pub(crate) fn received_revision(&self) -> u64 {
+    pub fn received_revision(&self) -> u64 {
         self.0.received_revision()
     }
 
-    pub(crate) fn poll(
+    pub fn poll(
         &mut self,
     ) -> Result<Option<&octarium_api::snapshots::SessionSnapshot>, RemoteError> {
         self.0.poll().map_err(RemoteError::from)
@@ -199,9 +199,9 @@ impl RemoteClient {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "service-tests"))]
 impl RemoteClient {
-    pub(crate) fn observe_session_detail(
+    pub fn observe_session_detail(
         self: &Arc<Self>,
         service: &ServiceId,
         key: octarium_api::SessionKey,

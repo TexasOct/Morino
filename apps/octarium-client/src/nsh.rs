@@ -29,7 +29,7 @@ pub mod native {
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use app::App;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(any(test, feature = "service-tests"), target_os = "macos"))]
 pub(crate) use ui::shell::sidebar::assert_background_activity_row;
 
 /// Runs the desktop client on the host selected by the crate features.

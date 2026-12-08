@@ -19,6 +19,14 @@ name = "daemon_endpoint"
 path = "cases/daemon_endpoint.rs"
 
 [[test]]
+name = "daemon_profiles"
+path = "cases/daemon_profiles.rs"
+
+[[test]]
+name = "discovery"
+path = "cases/discovery.rs"
+
+[[test]]
 name = "files"
 path = "cases/files.rs"
 
@@ -31,6 +39,10 @@ name = "pty"
 path = "cases/pty.rs"
 
 [[test]]
+name = "runtime"
+path = "cases/runtime.rs"
+
+[[test]]
 name = "secure_listener"
 path = "cases/secure_listener.rs"
 
@@ -38,17 +50,25 @@ path = "cases/secure_listener.rs"
 octarium-client = { path = "../apps/octarium-client", features = ["service-tests"] }
 
 [dev-dependencies]
-libc.workspace               = true
-octarium-api.workspace       = true
-octarium-bootstrap.workspace = true
-octarium-domain.workspace    = true
-octarium-protocol.workspace  = true
-octarium-transport.workspace = true
-octarium-ui-files.workspace  = true
-octarium-ui-git.workspace    = true
-octarium-ui-ipc.workspace    = true
-octarium-ui-terminal         = { workspace = true, features = ["test-support"] }
-octarium-ui-theme.workspace  = true
-octarium-wire.workspace      = true
-serde_json.workspace         = true
-tempfile.workspace           = true
+libc.workspace                  = true
+octarium-api.workspace          = true
+octarium-bootstrap.workspace    = true
+octarium-domain.workspace       = true
+octarium-protocol.workspace     = true
+octarium-store                  = { workspace = true, features = ["test-support"] }
+octarium-transport.workspace    = true
+octarium-ui-browser.workspace   = true
+octarium-ui-files.workspace     = true
+octarium-ui-git.workspace       = true
+octarium-ui-ipc.workspace       = true
+octarium-ui-message.workspace   = true
+octarium-ui-runtime.workspace   = true
+octarium-ui-sessions.workspace  = true
+octarium-ui-settings.workspace  = true
+octarium-ui-terminal           = { workspace = true, features = ["test-support"] }
+octarium-ui-theme.workspace     = true
+octarium-ui-workspace.workspace = true
+octarium-wire.workspace         = true
+serde_json.workspace            = true
+tempfile.workspace              = true
+tokio.workspace                 = true

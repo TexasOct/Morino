@@ -14,7 +14,7 @@ pub(crate) fn client_directory() -> std::path::PathBuf {
 
 /// Read-only local settings bootstrap. No daemon identity, registry or live
 /// workspace authority is needed for these client-global fields.
-pub(crate) fn load_local_preferences(
+pub fn load_local_preferences(
     directory: &Path,
 ) -> Result<octarium_ui_settings::SettingsPreferences, String> {
     let document =
@@ -36,7 +36,7 @@ pub(crate) fn load_local_preferences(
 /// The opener Settings runs on the shared blocking executor: connect
 /// this profile, resolve its Backend and open the one remote preference store.
 /// Settings never connects by itself; it only receives this.
-pub(crate) fn open_profile_preferences(
+pub fn open_profile_preferences(
     profile: crate::management::LocalProfile,
     directory: std::path::PathBuf,
 ) -> impl FnMut() -> Result<ClientPreferenceStore, String> + Send + 'static {
@@ -55,7 +55,7 @@ pub(crate) fn open_profile_preferences(
     }
 }
 
-pub(crate) fn open_remote_preferences(
+pub fn open_remote_preferences(
     control: &ClientControl,
     directory: &Path,
     backend_id: BackendId,
@@ -106,7 +106,7 @@ pub(crate) fn open_remote_preferences_with_seed(
 }
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct ClientDraftPersistenceHost;
+pub struct ClientDraftPersistenceHost;
 
 impl octarium_ui_files::runtime::DraftPersistenceHost<crate::RemoteWorkspace>
     for ClientDraftPersistenceHost
@@ -140,9 +140,7 @@ impl octarium_ui_files::runtime::DraftPersistenceHost<crate::RemoteWorkspace>
     }
 }
 
-pub(crate) struct LocalFileTreePreferences(
-    pub(crate) octarium_ui_settings::preferences::LocalStateHandle,
-);
+pub struct LocalFileTreePreferences(pub octarium_ui_settings::preferences::LocalStateHandle);
 
 impl octarium_ui_files::runtime::FileTreePreferencesStore for LocalFileTreePreferences {
     fn file_tree(&self) -> Option<octarium_domain::settings::file_tree::FileTreePreferences> {

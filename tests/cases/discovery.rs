@@ -2,10 +2,18 @@
 use octarium_protocol::ClientIdentity;
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
-use super::*;
-use crate::{LocalDaemon, RemoteWorkspace};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
-struct Daemon(Option<LocalDaemon>);
+use octarium_api::{Command, CommandResult, ErrorCode, Query, QueryResult, RequestHandle};
+use octarium_client::service_tests::{
+    ClientDraftPersistenceHost, Connection, SessionDetail, assert_background_activity_row,
+};
+use octarium_client::{LocalDaemon, MAX_SUBSCRIPTION_EVENTS, RemoteError, RemoteWorkspace};
+use octarium_service_tests::process::SpawnedDaemon;
+use octarium_ui_ipc::async_runtime;
 
 #[test]
 fn unix_daemon_browser_links_sync_and_survive_restart() {
@@ -21,7 +29,7 @@ fn unix_daemon_browser_links_sync_and_survive_restart() {
     std::fs::create_dir(&project).unwrap();
     let socket = root.join("d.sock");
     let start = || {
-        Daemon(Some(
+        SpawnedDaemon::from_local(
             LocalDaemon::start_with_environment(
                 std::env::var_os("OCTARIUM_TEST_DAEMON")
                     .expect("use scripts/test_client_daemon.py"),
@@ -33,10 +41,10 @@ fn unix_daemon_browser_links_sync_and_survive_restart() {
                 &[("HOME", root.to_str().unwrap())],
             )
             .unwrap(),
-        ))
+        )
     };
     let daemon = start();
-    let control = daemon.0.as_ref().unwrap().control();
+    let control = daemon.control();
     control.register_project(&project, "Browser", None).unwrap();
     let key = control
         .register_workspace(WireWorkspaceDefinition {
@@ -63,7 +71,7 @@ fn unix_daemon_browser_links_sync_and_survive_restart() {
     };
     let (a, b) = (open("browser-a"), open("browser-b"));
     let call = |lane: &RemoteWorkspace, action| {
-        crate::async_runtime::block_on(async move {
+        async_runtime::block_on(async move {
             tokio::time::timeout(
                 std::time::Duration::from_secs(8),
                 octarium_ui_browser::ipc::browser_links(lane.requests(), lane.key(), action),
@@ -122,13 +130,6 @@ fn unix_daemon_browser_links_sync_and_survive_restart() {
     );
     assert!(call(&a, Action::List).unwrap().is_empty());
 }
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        if let Some(daemon) = self.0.take() {
-            daemon.shutdown();
-        }
-    }
-}
 
 #[track_caller]
 fn complete<T: Clone>(request: RequestHandle<T>) -> T {
@@ -177,7 +178,7 @@ fn background_activity(streaming: bool) {
     std::fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let socket = directory.path().join("d.sock");
-    let daemon = Daemon(Some(
+    let daemon = SpawnedDaemon::from_local(
         LocalDaemon::start_with_environment(
             std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
             &socket,
@@ -195,8 +196,8 @@ fn background_activity(streaming: bool) {
             ],
         )
         .unwrap(),
-    ));
-    let control = daemon.0.as_ref().unwrap().control();
+    );
+    let control = daemon.control();
     control.register_project(&root, "Summary", None).unwrap();
     control.select_project_agent(&root, "fixture").unwrap();
     let definition = control
@@ -283,31 +284,31 @@ fn background_activity(streaming: bool) {
 
     // Exercise the production runtime too: switch away from A while it has a
     // live session, then raise the permission request from the separate client.
-    let window = crate::runtime::Connection::start_isolated_with(
+    let window = Connection::start_isolated_with(
         socket,
         directory.path().join("client"),
         Box::new(|env, handles, registry| {
             let (handle, feature) = octarium_ui_git::runtime::install(env)?;
             handles.insert(handle);
             registry.register(feature);
-            octarium_ui_files::runtime::install::<crate::RemoteWorkspace, _>(
+            octarium_ui_files::runtime::install::<RemoteWorkspace, _>(
                 env,
                 handles,
                 registry,
-                crate::preferences::ClientDraftPersistenceHost,
+                ClientDraftPersistenceHost,
             );
-            octarium_ui_sessions::runtime::install::<crate::RemoteWorkspace>(
+            octarium_ui_sessions::runtime::install::<RemoteWorkspace>(
                 env,
                 handles,
                 registry,
-                crate::async_runtime::runtime().clone(),
+                async_runtime::runtime().clone(),
                 None,
             );
             Ok(())
         }),
     )
     .unwrap();
-    let wait_model = |predicate: &dyn Fn(&crate::runtime::snapshot::Snapshot) -> bool| {
+    let wait_model = |predicate: &dyn Fn(&octarium_ui_workspace::snapshot::Snapshot) -> bool| {
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         loop {
             if let Some(model) = window.take() {
@@ -373,7 +374,7 @@ fn background_activity(streaming: bool) {
     assert!(sessions.snapshot().value.sessions.is_empty());
     assert!(
         window
-            .feature::<octarium_ui_files::runtime::FilesHandle<crate::RemoteWorkspace>>()
+            .feature::<octarium_ui_files::runtime::FilesHandle<RemoteWorkspace>>()
             .unwrap()
             .snapshot()
             .value
@@ -392,7 +393,7 @@ fn background_activity(streaming: bool) {
             .as_ref()
             .is_none_or(|scope| scope.workspace == foreground)
     );
-    crate::nsh::assert_background_activity_row(after, &key);
+    assert_background_activity_row(after, &key);
     window.stop();
     drop(members);
     let mut reopened = control
@@ -409,7 +410,7 @@ fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
 
     use octarium_api::observe::{CloseReason, ResyncReason, Status};
 
-    fn wait_for(detail: &mut crate::adapters::SessionDetail, wanted: Option<&str>) {
+    fn wait_for(detail: &mut SessionDetail, wanted: Option<&str>) {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if let Some(view) = detail.poll().expect("live session detail") {
@@ -436,7 +437,7 @@ fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
     std::fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let socket = directory.path().join("d.sock");
-    let daemon = Daemon(Some(
+    let daemon = SpawnedDaemon::from_local(
         LocalDaemon::start_with_environment(
             std::env::var_os("OCTARIUM_TEST_DAEMON").expect("use scripts/test_client_daemon.py"),
             &socket,
@@ -450,8 +451,8 @@ fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
             ],
         )
         .unwrap(),
-    ));
-    let control = daemon.0.as_ref().unwrap().control();
+    );
+    let control = daemon.control();
     control.register_project(&root, "Detail", None).unwrap();
     control.select_project_agent(&root, "fixture").unwrap();
     let definition = control
@@ -544,7 +545,7 @@ fn unix_daemon_reopens_only_the_detail_stream_that_lost_updates() {
 
     // Wait for each A frame to reach its client queue, but do not drain it.
     // This overflows only A on the client, not the daemon source or B.
-    let updates = crate::ipc::remote::MAX_SUBSCRIPTION_EVENTS + 1;
+    let updates = MAX_SUBSCRIPTION_EVENTS + 1;
     let mut b_title = "b-start".to_owned();
     for i in 0..updates {
         let previous = a.received_revision();
@@ -689,7 +690,7 @@ fn unix_daemon_sends_streaming_body_only_to_the_detail_observer() {
     let root = root.canonicalize().unwrap();
     let socket = directory.path().join("d.sock");
     let release = directory.path().join("append");
-    let daemon = Daemon(Some(
+    let daemon = SpawnedDaemon::from_local(
         LocalDaemon::start_with_environment(
             std::env::var_os("OCTARIUM_TEST_DAEMON")
                 .expect("use scripts/test_client_daemon.py -- <test command>"),
@@ -708,8 +709,8 @@ fn unix_daemon_sends_streaming_body_only_to_the_detail_observer() {
             ],
         )
         .unwrap(),
-    ));
-    let control = daemon.0.as_ref().unwrap().control();
+    );
+    let control = daemon.control();
     control.register_project(&root, "Delta", None).unwrap();
     control.select_project_agent(&root, "fixture").unwrap();
     let definition = control
@@ -785,7 +786,7 @@ fn unix_daemon_sends_streaming_body_only_to_the_detail_observer() {
                 // Bootstrap a new control stream while the daemon holds live
                 // text, not just before the session has produced any output.
                 let (reply, _fresh) = workspace
-                    .client
+                    .client()
                     .subscribe_workspace_control(
                         &definition.workspace,
                         all_subscription_resources(&definition.workspace),
@@ -818,7 +819,7 @@ fn unix_dormant_slash_discovery_keeps_workspace_observation_and_rpc_alive() {
     std::fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let socket = directory.path().join("d.sock");
-    let daemon = Daemon(Some(
+    let daemon = SpawnedDaemon::from_local(
         LocalDaemon::start_with_environment(
             std::env::var_os("OCTARIUM_TEST_DAEMON")
                 .expect("use scripts/test_client_daemon.py -- <test command>"),
@@ -833,8 +834,8 @@ fn unix_dormant_slash_discovery_keeps_workspace_observation_and_rpc_alive() {
             ],
         )
         .unwrap(),
-    ));
-    let control = daemon.0.as_ref().unwrap().control();
+    );
+    let control = daemon.control();
     control.register_project(&root, "Slash", None).unwrap();
     control.select_project_agent(&root, "fixture").unwrap();
     let definition = control
@@ -928,4 +929,15 @@ fn unix_dormant_slash_discovery_keeps_workspace_observation_and_rpc_alive() {
             .any(|snapshot| snapshot.key == session && snapshot.commands.is_some())
     );
     assert!(workspace.invalidation().is_none());
+}
+
+fn all_subscription_resources(
+    workspace: &octarium_wire::ids::WireWorkspaceKey,
+) -> Vec<octarium_wire::lifecycle::WireSubscriptionResource> {
+    vec![
+        octarium_wire::lifecycle::WireSubscriptionResource::Registry,
+        octarium_wire::lifecycle::WireSubscriptionResource::TerminalAgents,
+        octarium_wire::lifecycle::WireSubscriptionResource::QueueRecoveries,
+        octarium_wire::lifecycle::WireSubscriptionResource::Workspace(workspace.clone()),
+    ]
 }

@@ -13,7 +13,7 @@ mod updates;
 mod tests;
 
 /// Drive the same row binding as the mounted sidebar with a real daemon snapshot.
-#[cfg(test)]
+#[cfg(any(test, feature = "service-tests"))]
 pub(crate) fn assert_background_activity_row(
     snapshot: crate::nsh::window::model::Snapshot,
     key: &octarium_api::WorkspaceKey,

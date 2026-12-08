@@ -14,10 +14,23 @@ use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistrySnapshot};
 
 use crate::ClientControl;
 
+pub use crate::adapters::SessionDetail;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use crate::ipc::fixtures::scripted_registry_daemon;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use crate::management::{LocalLaunch, LocalProfile, ensure_private_directory};
+pub use crate::preferences::{
+    ClientDraftPersistenceHost, LocalFileTreePreferences, load_local_preferences,
+    open_profile_preferences, open_remote_preferences,
+};
+
+/// Run the mounted-sidebar row binding against a published runtime snapshot.
+pub fn assert_background_activity_row(
+    snapshot: octarium_ui_workspace::snapshot::Snapshot,
+    key: &WorkspaceKey,
+) {
+    crate::nsh::assert_background_activity_row(snapshot, key);
+}
 
 /// A backend-owner failure, kept public without widening the runtime's `Failure`.
 #[derive(Debug)]
@@ -135,6 +148,15 @@ impl Connection {
         .map(Self)
     }
 
+    /// Start an isolated connection against a profile.
+    pub fn start_in(
+        profile: crate::management::LocalProfile,
+        client_directory: PathBuf,
+        local_ready: Arc<AtomicBool>,
+    ) -> std::io::Result<Self> {
+        crate::runtime::Connection::start_in(profile, client_directory, local_ready).map(Self)
+    }
+
     /// Start with an explicit management profile and feature installer.
     pub fn start_in_with(
         profile: crate::management::LocalProfile,
@@ -149,6 +171,15 @@ impl Connection {
     /// Select a workspace and return the request revision.
     pub fn select(&self, key: WorkspaceKey) -> Result<u64, String> {
         self.0.select(key)
+    }
+
+    /// Select a workspace with session hints.
+    pub fn select_with_hints(
+        &self,
+        key: WorkspaceKey,
+        hints: Vec<octarium_api::SessionKey>,
+    ) -> Result<u64, String> {
+        self.0.select_with_hints(key, hints)
     }
 
     /// Reconnect the retained workspace.

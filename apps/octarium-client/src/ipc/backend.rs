@@ -1425,7 +1425,6 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     mod command_order;
-    mod discovery;
     mod observation;
     mod receipts;
     #[cfg(unix)]

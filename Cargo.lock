@@ -5390,15 +5390,23 @@ dependencies = [
  "octarium-client",
  "octarium-domain",
  "octarium-protocol",
+ "octarium-store",
  "octarium-transport",
+ "octarium-ui-browser",
  "octarium-ui-files",
  "octarium-ui-git",
  "octarium-ui-ipc",
+ "octarium-ui-message",
+ "octarium-ui-runtime",
+ "octarium-ui-sessions",
+ "octarium-ui-settings",
  "octarium-ui-terminal",
  "octarium-ui-theme",
+ "octarium-ui-workspace",
  "octarium-wire",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

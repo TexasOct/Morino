@@ -290,7 +290,7 @@ impl RemoteClient {
         self.call_at(id.sequence, operation, arguments)
     }
 
-    pub(crate) fn reserve_request(&self) -> Result<RequestId, RemoteError> {
+    pub fn reserve_request(&self) -> Result<RequestId, RemoteError> {
         self.requests.reserve_request().map_err(RemoteError::from)
     }
 
@@ -517,7 +517,7 @@ impl RemoteClient {
             .map_err(RemoteError::from)
     }
 
-    pub(crate) fn register_members(
+    pub fn register_members(
         self: &Arc<Self>,
         service: &octarium_api::ServiceId,
     ) -> Result<octarium_ui_workspace::workspace::Members, RequestError> {

@@ -8,7 +8,6 @@ use std::any::Any;
 use nsh_core::prelude::Memo;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{SessionTabLabel, SessionTabLabels, WorkspaceFileId};
-use octarium_ui_browser::kind::BrowserKindHost;
 use octarium_ui_browser::window::BrowserWindowState;
 use octarium_ui_files::kind::FileKindHost;
 use octarium_ui_git::view::git::tab::GitKindHost;
@@ -36,24 +35,6 @@ use crate::nsh::window::{
     model::Model,
     pane::projection::Pane,
 };
-
-impl BrowserKindHost for ViewState {
-    fn menu_browser_blocked(&self) -> bool {
-        self.model.with_untracked(|model| model.selected.is_none())
-    }
-
-    fn open_browser(&self) {
-        Pane::new(self).open_browser();
-    }
-
-    fn presentation(&self, copy: Option<DockCopy>) -> Option<Box<dyn Any>> {
-        Some(Box::new(copy?))
-    }
-
-    fn browser_window(&self) -> &BrowserWindowState {
-        ViewState::browser_window(self)
-    }
-}
 
 impl GitKindHost for ViewState {
     fn git_scope(&self) -> Option<octarium_ui_git::reader::GitScope> {

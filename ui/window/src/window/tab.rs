@@ -10,6 +10,7 @@ use nsh_core::prelude::{AnyElement, Memo};
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
 
+use crate::dock::tabs::DockCopy;
 use crate::{
     dock::tiling::{Edge, LeafId},
     pane::PaneItem,
@@ -47,6 +48,34 @@ pub trait TabHost {
     /// A window-owned extension registered under `kind`. A kind treats an
     /// unknown extension as absent rather than as an error.
     fn extension(&self, kind: &'static str) -> Option<&dyn Any>;
+
+    /// The window's presentation facts for a kind. Object-safe on purpose:
+    /// kinds only ever hold `&dyn TabHost`.
+    fn presentation_host(&self) -> Option<&dyn TabPresentationHost> {
+        None
+    }
+
+    /// The window's create command for a kind.
+    fn menu_host(&self) -> Option<&dyn TabMenuHost> {
+        None
+    }
+
+    /// The kind's own window state, opaque here so no feature type enters
+    /// this crate.
+    fn state(&self, _kind: &'static str) -> Option<&dyn Any> {
+        None
+    }
+}
+
+/// Facts a kind renders, produced by the window and left opaque to it.
+pub trait TabPresentationHost {
+    fn presentation(&self, kind: &'static str, copy: Option<DockCopy>) -> Option<Box<dyn Any>>;
+}
+
+/// The window's create command and its availability, per registered kind.
+pub trait TabMenuHost {
+    fn menu_blocked(&self, kind: &'static str) -> bool;
+    fn create(&self, kind: &'static str);
 }
 
 /// How far a drop got before the host commits it.

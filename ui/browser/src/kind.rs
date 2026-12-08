@@ -17,36 +17,15 @@ use crate::{
     window::{BrowserWindowState, restore_browser_tab},
 };
 
-/// Window facts the Browser kind needs.
-pub trait BrowserKindHost {
-    fn menu_browser_blocked(&self) -> bool;
-    fn open_browser(&self);
-    /// This tab's presentation facts, as the feature crate defines them.
-    fn presentation(&self, copy: Option<DockCopy>) -> Option<Box<dyn Any>>;
-    fn browser_window(&self) -> &BrowserWindowState;
-}
-
-type Resolver = Rc<dyn Fn(&dyn TabHost) -> Option<Rc<dyn BrowserKindHost>>>;
-
 /// The Browser kind: a Dock-local tab with no backend close job.
 ///
-/// The window hands it a typed host on demand, so this crate never names the
-/// window type and the window never stores a kind that owns it.
-pub struct BrowserKind {
-    host: Resolver,
-}
+/// It reads only window traits, so this crate names no client type.
+#[derive(Default)]
+pub struct BrowserKind;
 
 impl BrowserKind {
-    pub fn new(
-        resolve: impl Fn(&dyn TabHost) -> Option<Rc<dyn BrowserKindHost>> + 'static,
-    ) -> Self {
-        Self {
-            host: Rc::new(resolve),
-        }
-    }
-
-    fn host(&self, host: &dyn TabHost) -> Option<Rc<dyn BrowserKindHost>> {
-        (self.host)(host)
+    pub fn new() -> Self {
+        Self
     }
 }
 
@@ -62,7 +41,7 @@ impl TabKind for BrowserKind {
         _status: Option<Memo<StatusLight>>,
         copy: Option<DockCopy>,
     ) -> Option<Box<dyn Tab + 'a>> {
-        let facts = self.host(host)?.presentation(copy)?;
+        let facts = host.presentation_host()?.presentation(tab::KIND_ID, copy)?;
         tab::build_tab(item.identity(), Some(facts))
     }
 
@@ -77,7 +56,7 @@ impl TabKind for BrowserKind {
     fn add_menu(&self, host: &dyn TabHost) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
         use octarium_i18n::message::{MessageId, UiText};
         use octarium_ui_window::dock::menu::{DockMenuEntry, DockMenuIcon, DockMenuSection};
-        let Some(host) = self.host(host) else {
+        let Some(menu) = host.menu_host() else {
             return Vec::new();
         };
         vec![DockMenuEntry {
@@ -86,24 +65,29 @@ impl TabKind for BrowserKind {
             section: DockMenuSection::Primary,
             icon: DockMenuIcon::Named("globe"),
             label: UiText::message(MessageId::ShellOpenBrowser),
-            disabled: host.menu_browser_blocked(),
+            disabled: menu.menu_blocked(tab::KIND_ID),
         }]
     }
 
     fn menu_action(&self, host: &dyn TabHost, id: &str) {
         if id == "open-browser"
-            && let Some(host) = self.host(host)
+            && let Some(menu) = host.menu_host()
         {
-            host.open_browser();
+            menu.create(tab::KIND_ID);
         }
     }
 
     /// A closed Browser tab drops the URL saved for it.
     fn local_close(&self, host: &dyn TabHost, item: &PaneItem, workspace: &WorkspaceKey) {
-        let (Some(host), Some(id)) = (self.host(host), item.as_browser()) else {
+        let Some(id) = item.as_browser() else {
             return;
         };
-        host.browser_window().remove_url(workspace, id);
+        if let Some(state) = host
+            .state(tab::KIND_ID)
+            .and_then(|state| state.downcast_ref::<BrowserWindowState>())
+        {
+            state.remove_url(workspace, id);
+        }
     }
 
     fn save(
@@ -113,7 +97,9 @@ impl TabKind for BrowserKind {
         item: &PaneItem,
         _labels: &mut SessionTabLabels,
     ) -> Option<WorkspacePanelPayload> {
-        self.host(host)?.browser_window().save_tab(workspace, item)
+        host.state(tab::KIND_ID)
+            .and_then(|state| state.downcast_ref::<BrowserWindowState>())?
+            .save_tab(workspace, item)
     }
 
     fn accepts(&self, payload: &WorkspacePanelPayload) -> bool {
@@ -139,7 +125,7 @@ mod tests {
     use super::*;
 
     fn kind() -> BrowserKind {
-        BrowserKind::new(|_| None)
+        BrowserKind::new()
     }
 
     #[test]

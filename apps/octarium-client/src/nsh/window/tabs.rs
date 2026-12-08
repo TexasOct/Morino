@@ -9,7 +9,13 @@ pub(crate) mod persistence;
 use std::{any::Any, cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::ReadSignal;
-use octarium_ui_window::window::{kinds::TabRegistry, tab::TabHost};
+use octarium_ui_window::dock::tabs::DockCopy;
+
+use super::pane::projection::Pane;
+use octarium_ui_window::window::{
+    kinds::TabRegistry,
+    tab::{TabHost, TabMenuHost, TabPresentationHost},
+};
 
 use super::ViewState;
 
@@ -46,9 +52,7 @@ pub(crate) fn registry() -> TabRegistry {
     registry.register(Box::new(octarium_ui_files::kind::FileKind::new(
         kind_host!(octarium_ui_files::kind::FileKindHost),
     )));
-    registry.register(Box::new(octarium_ui_browser::kind::BrowserKind::new(
-        kind_host!(octarium_ui_browser::kind::BrowserKindHost),
-    )));
+    registry.register(Box::new(octarium_ui_browser::kind::BrowserKind::new()));
     registry.register(Box::new(octarium_ui_git::view::git::tab::GitKind::new(
         kind_host!(octarium_ui_git::view::git::tab::GitKindHost),
     )));
@@ -70,5 +74,40 @@ pub(super) fn unsupported_close() -> String {
 impl TabHost for ViewState {
     fn extension(&self, kind: &'static str) -> Option<&dyn Any> {
         (kind == CLIENT).then_some(self as &dyn Any)
+    }
+
+    fn presentation_host(&self) -> Option<&dyn TabPresentationHost> {
+        Some(self)
+    }
+
+    fn menu_host(&self) -> Option<&dyn TabMenuHost> {
+        Some(self)
+    }
+
+    fn state(&self, kind: &'static str) -> Option<&dyn Any> {
+        (kind == octarium_ui_browser::tab::KIND_ID)
+            .then(|| ViewState::browser_window(self) as &dyn Any)
+    }
+}
+
+impl TabPresentationHost for ViewState {
+    fn presentation(&self, kind: &'static str, copy: Option<DockCopy>) -> Option<Box<dyn Any>> {
+        match kind {
+            octarium_ui_browser::tab::KIND_ID => Some(Box::new(copy?)),
+            _ => None,
+        }
+    }
+}
+
+impl TabMenuHost for ViewState {
+    fn menu_blocked(&self, kind: &'static str) -> bool {
+        kind == octarium_ui_browser::tab::KIND_ID
+            && self.model.with_untracked(|model| model.selected.is_none())
+    }
+
+    fn create(&self, kind: &'static str) {
+        if kind == octarium_ui_browser::tab::KIND_ID {
+            Pane::new(self).open_browser();
+        }
     }
 }

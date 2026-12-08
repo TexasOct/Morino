@@ -1,6 +1,6 @@
 //! Drag geometry, capture, and activation contracts independent of feature authorities.
 
-use std::any::Any;
+use std::{any::Any, sync::Arc};
 
 use crate::{
     dock::tiling::{Edge, LeafId, Projection, Rect, Tiling},
@@ -49,9 +49,9 @@ impl Geometry {
                 .all(|(_, rect)| rect.width >= minimum && rect.height >= minimum)
     }
 
-    pub fn preview<A>(
+    pub fn preview(
         &self,
-        capture: &DragCapture<A>,
+        capture: &DragCapture,
         target: LeafId,
         edge: Edge,
     ) -> Option<DragPreview> {
@@ -84,8 +84,8 @@ pub struct DragPreview {
     pub rect: Rect,
 }
 
-#[derive(Clone, PartialEq)]
-pub struct DragCapture<A> {
+#[derive(Clone)]
+pub struct DragCapture {
     pub source: LeafId,
     pub item: Option<PaneItem>,
     pub resource: Option<ResourcePlacementId>,
@@ -97,11 +97,34 @@ pub struct DragCapture<A> {
     pub closes: CloseQueue,
     pub selections: Vec<(Option<SessionKey>, bool, u64)>,
     pub observed: Vec<(PaneItem, ResourcePlacementId)>,
-    pub authority: Option<A>,
+    pub authority: Option<Arc<dyn Any>>,
     pub geometry: Option<Geometry>,
 }
 
-impl<A> DragCapture<A> {
+impl PartialEq for DragCapture {
+    /// The authority is an opaque handle: equal only when it is the same one.
+    fn eq(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.item == other.item
+            && self.resource == other.resource
+            && self.workspace == other.workspace
+            && self.request == other.request
+            && self.service == other.service
+            && self.topology == other.topology
+            && self.placements == other.placements
+            && self.closes == other.closes
+            && self.selections == other.selections
+            && self.observed == other.observed
+            && match (&self.authority, &other.authority) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+            && self.geometry == other.geometry
+    }
+}
+
+impl DragCapture {
     /// The preview and commit use the same off-side topology proposal.
     pub fn proposal(&self, target: LeafId, edge: Edge) -> Option<(Tiling, LeafId)> {
         let source_tabs = self
@@ -127,8 +150,9 @@ impl<A> DragCapture<A> {
         &self.workspace
     }
 
-    pub fn authority(&self) -> Option<&A> {
-        self.authority.as_ref()
+    /// The kind's own payload, downcast at the site that stored it.
+    pub fn authority_as<T: 'static>(&self) -> Option<&T> {
+        self.authority.as_deref()?.downcast_ref::<T>()
     }
 
     pub fn resource(&self) -> Option<&ResourcePlacementId> {
@@ -142,8 +166,8 @@ impl<A> DragCapture<A> {
 
 /// A drop waiting for its kind's asynchronous preparation. The pending state
 /// is opaque: only the registered kind knows what it is.
-pub struct DragActivation<A> {
-    pub capture: DragCapture<A>,
+pub struct DragActivation {
+    pub capture: DragCapture,
     pub target: LeafId,
     pub edge: Option<Edge>,
     pub index: Option<usize>,
@@ -191,7 +215,7 @@ mod tests {
             (300.0, 800.0),
             8.0,
         );
-        let mut capture = DragCapture::<()> {
+        let mut capture = DragCapture {
             source: LeafId(0),
             item: Some(tab_a),
             resource: None,

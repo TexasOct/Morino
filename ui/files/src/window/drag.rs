@@ -37,11 +37,11 @@ impl FilesView {
     pub fn drag_authority_is_current<O: FilesWorkspaceOwner>(
         &self,
         handle: Option<&FilesHandle<O>>,
-        capture: &DragCapture<DragAuthority>,
+        capture: &DragCapture,
     ) -> bool {
         let editor = handle.and_then(|handle| handle.editor(capture.workspace()));
         capture
-            .authority()
+            .authority_as::<DragAuthority>()
             .is_none_or(|authority| authority.remains_current(editor.as_ref(), self.scope.as_ref()))
     }
 }
@@ -71,12 +71,12 @@ pub fn file_drag_identity<H: FilesWindowHost>(
 /// Prepare a file drag drop by activating the dropped file in its editor when needed.
 pub fn prepare_file_drag(
     window: &FilesWindowState,
-    capture: &DragCapture<DragAuthority>,
+    capture: &DragCapture,
     target: LeafId,
     edge: Option<Edge>,
     index: Option<usize>,
     kind: &'static str,
-    record: impl FnOnce(DragActivation<DragAuthority>),
+    record: impl FnOnce(DragActivation),
 ) -> Preparation {
     let Some(file) = capture.item.as_ref().and_then(PaneItem::as_file) else {
         return Preparation::Ready;
@@ -86,7 +86,7 @@ pub fn prepare_file_drag(
     else {
         return Preparation::Refused;
     };
-    let Some(authority) = capture.authority() else {
+    let Some(authority) = capture.authority_as::<DragAuthority>() else {
         return Preparation::Refused;
     };
     let ticket = match authority.prepare(file, *incarnation) {
@@ -107,7 +107,7 @@ pub fn prepare_file_drag(
 }
 
 /// Poll a pending file activation ticket before committing the tab drop.
-pub fn poll_file_drag(pending: &dyn Any, capture: &DragCapture<DragAuthority>) -> PollResult {
+pub fn poll_file_drag(pending: &dyn Any, capture: &DragCapture) -> PollResult {
     let Some(ticket) = pending.downcast_ref::<ActivationTicket>() else {
         return PollResult::Failed("File activation state mismatch".into());
     };
@@ -121,7 +121,7 @@ pub fn poll_file_drag(pending: &dyn Any, capture: &DragCapture<DragAuthority>) -
         return PollResult::Cancelled;
     };
     if capture
-        .authority()
+        .authority_as::<DragAuthority>()
         .is_some_and(|authority| authority.is_active(file))
     {
         PollResult::Ready

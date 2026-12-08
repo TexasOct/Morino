@@ -2,7 +2,6 @@
 mod gesture;
 pub(crate) use gesture::{Coordinator, overlay, tab};
 use nsh_core::prelude::*;
-use octarium_ui_files::editor::DragAuthority;
 use octarium_ui_window::{
     dock::tiling::{Edge, LeafId},
     window::tab::{PollResult, Preparation},
@@ -13,8 +12,8 @@ use super::{
     pane::{item::PaneItem, placement::ResourcePlacementId, projection::Pane},
 };
 
-pub(crate) type Capture = octarium_ui_window::drag::DragCapture<DragAuthority>;
-pub(crate) type Activation = octarium_ui_window::drag::DragActivation<DragAuthority>;
+pub(crate) type Capture = octarium_ui_window::drag::DragCapture;
+pub(crate) type Activation = octarium_ui_window::drag::DragActivation;
 
 impl ViewState {
     pub(crate) fn capture_tab_drag(&self, item: PaneItem) -> Option<Capture> {
@@ -68,11 +67,12 @@ impl ViewState {
                     .then_some((item, resource))
             })
             .collect::<Vec<_>>();
-        let authority = if observed.iter().any(|(item, _)| item.kind() == "file") {
-            Some(file_authority(self, &workspace)?)
-        } else {
-            None
-        };
+        let authority: Option<std::sync::Arc<dyn std::any::Any>> =
+            if observed.iter().any(|(item, _)| item.kind() == "file") {
+                Some(file_authority(self, &workspace)?)
+            } else {
+                None
+            };
         Some(Capture {
             source: self.leaf_id(),
             item,
@@ -296,8 +296,9 @@ pub(in crate::nsh) mod tests;
 pub(crate) fn file_authority(
     state: &ViewState,
     workspace: &octarium_api::WorkspaceKey,
-) -> Option<octarium_ui_files::editor::DragAuthority> {
-    octarium_ui_files::window::file_drag_authority(files_handle(state), workspace)
+) -> Option<std::sync::Arc<dyn std::any::Any>> {
+    let authority = octarium_ui_files::window::file_drag_authority(files_handle(state), workspace)?;
+    Some(std::sync::Arc::new(authority))
 }
 
 pub(crate) fn file_authority_is_current(state: &ViewState, capture: &Capture) -> bool {

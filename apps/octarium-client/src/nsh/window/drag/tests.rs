@@ -10,7 +10,7 @@ use octarium_ui_git::{
     reader::GitScope,
     view::git::{tab::GitPaneItem, tiled::GitTile},
 };
-use octarium_ui_sessions::row::{RowRecord, SessionRow};
+use octarium_ui_sessions::reading::row::{RowRecord, SessionRow};
 use octarium_ui_window::dock::tiling::Axis;
 
 use crate::nsh::window::{closing::ClosePhase, drag::*};

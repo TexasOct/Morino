@@ -7,10 +7,10 @@ use octarium_ui_message::navigation::{Navigation, NavigationIntent};
 
 use crate::{
     controller::{CreatedSession, creation::FirstSession, mailbox::HistoryRequest},
-    history::HistoryDemand,
-    row::SessionRow,
+    reading::history::HistoryDemand,
+    reading::row::SessionRow,
+    reading::transcript::{HistoryTrigger, ReadingSource},
     runtime::SessionsHandle,
-    transcript::{HistoryTrigger, ReadingSource},
 };
 
 use super::{FollowCreation, SessionsWindowState};
@@ -111,7 +111,7 @@ impl SessionsWindowState {
         followed: impl FnOnce(u64, &SessionRow),
         abandon: impl FnOnce(),
     ) {
-        use crate::first_prompt::CreationFollow;
+        use crate::window::first_prompt::CreationFollow;
         let submission = observation.submission;
         match self.follow_creation(observation) {
             CreationFollow::Ready(row) => {
@@ -142,11 +142,11 @@ pub fn reconcile_selection(
 }
 
 pub fn dispatch_created_sessions(
-    selection: Signal<crate::agent_selection::Selection>,
+    selection: Signal<crate::window::agent_selection::Selection>,
     created: &[CreatedSession],
     primary_surface: bool,
     can_navigate_leaf: impl FnOnce() -> bool,
-    destination: impl FnOnce(&mut crate::agent_selection::Selection) -> Option<SessionKey>,
+    destination: impl FnOnce(&mut crate::window::agent_selection::Selection) -> Option<SessionKey>,
     admit: impl FnOnce(&SessionKey),
 ) {
     selection.update(|selection| {
@@ -157,7 +157,7 @@ pub fn dispatch_created_sessions(
         }
     });
     if !can_navigate_leaf() {
-        selection.set(crate::agent_selection::Selection::default());
+        selection.set(crate::window::agent_selection::Selection::default());
         return;
     }
     let mut next = selection.get_untracked();

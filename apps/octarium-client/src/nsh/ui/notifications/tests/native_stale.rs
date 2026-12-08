@@ -18,7 +18,7 @@ use octarium_ui_sessions::{
         state::Composer,
     },
     controller::mailbox::{SessionMailbox, channel},
-    row::{RowRecord, SessionRow},
+    reading::row::{RowRecord, SessionRow},
 };
 
 use super::{Notifications, ToastId};

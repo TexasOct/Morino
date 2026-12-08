@@ -24,13 +24,13 @@ use octarium_ui_window::{
 };
 
 use crate::{
-    plugin::{
-        SessionTabHost, session_drag_identity, session_primary, session_restore_host,
-        session_restore_selection, session_select,
+    reading::row::SessionRow,
+    window::tab::{
+        KIND_ID, SessionTabFacts, SessionTabHost, build_tab,
+        saved::{SavedTabRestore, restore_saved_tab},
+        session_drag_identity, session_primary, session_restore_host, session_restore_selection,
+        session_select,
     },
-    row::SessionRow,
-    tab::saved::{SavedTabRestore, restore_saved_tab},
-    tab::{KIND_ID, SessionTabFacts, build_tab},
 };
 
 /// Window facts and actions the Sessions tab kind needs.

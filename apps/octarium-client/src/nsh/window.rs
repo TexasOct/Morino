@@ -27,7 +27,7 @@ mod persistence;
 pub(crate) mod rename;
 pub(super) mod tab_activity;
 mod workspace;
-use octarium_ui_sessions::agent_selection as agent;
+use octarium_ui_sessions::window::agent_selection as agent;
 
 #[cfg(test)]
 pub(in crate::nsh) mod tests;

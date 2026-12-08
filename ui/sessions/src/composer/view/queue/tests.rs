@@ -22,7 +22,7 @@ use crate::{
         AgentIntent, DecisionIntent, DiscoveryIntent, QueueIntent, QueueView, RemoveAttachment,
         SendIntent, SettingsSubmission, StopIntent,
     },
-    row::{RowRecord, SessionRow},
+    reading::row::{RowRecord, SessionRow},
 };
 
 #[derive(Clone)]

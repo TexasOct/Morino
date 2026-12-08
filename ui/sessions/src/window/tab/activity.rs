@@ -11,7 +11,7 @@ use octarium_ui_window::{
     },
 };
 
-use crate::row::SessionRow;
+use crate::reading::row::SessionRow;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionTabSnapshot {

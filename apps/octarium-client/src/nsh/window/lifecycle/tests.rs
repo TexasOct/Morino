@@ -1,7 +1,7 @@
 use nsh_core::element::reactive::Runtime;
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
-use octarium_ui_sessions::row::{RowRecord, SessionRow};
+use octarium_ui_sessions::reading::row::{RowRecord, SessionRow};
 
 use super::*;
 

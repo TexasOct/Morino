@@ -158,7 +158,7 @@ fn extracted_implementation_stays_under_its_owner_module() {
         ("ui/workspace/src/transport", &["exchange"]),
         ("ui/workspace/src/transport/permissions", &["exchange"]),
         ("ui/workspace/src/transport/recovery", &["exchange"]),
-        ("ui/sessions/src/tab", &["activity", "drag"]),
+        ("ui/sessions/src/window/tab", &["activity", "drag"]),
         ("ui/terminal/src/daemon", &["exchange"]),
         ("ui/terminal/src/view/tab", &["activity"]),
         ("ui/window/src/window/rename", &["form"]),

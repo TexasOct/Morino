@@ -46,13 +46,15 @@ pub(crate) fn closed_session_tab_ids(
     workspace: &WorkspaceKey,
 ) -> Vec<SessionId> {
     state.closed_tabs.with_untracked(|closed| {
-        octarium_ui_sessions::tab::saved::closed_session_tab_ids(closed, workspace)
+        octarium_ui_sessions::window::tab::saved::closed_session_tab_ids(closed, workspace)
     })
 }
 
 /// Restore the explicit-close memory of a saved layout.
 pub(crate) fn restore_closed_tabs(state: &ViewState, workspace: &WorkspaceKey, ids: &[SessionId]) {
     state.closed_tabs.update(|closed| {
-        octarium_ui_sessions::tab::saved::restore_closed_session_tabs(closed, workspace, ids);
+        octarium_ui_sessions::window::tab::saved::restore_closed_session_tabs(
+            closed, workspace, ids,
+        );
     });
 }

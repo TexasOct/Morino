@@ -6,11 +6,11 @@ use octarium_ui_window::dock::tiling::LeafId;
 
 use crate::{
     controller::creation::FirstPromptReceipt,
-    first_prompt::{
+    reading::row::SessionRow,
+    window::first_prompt::{
         CreationFollow, CreationFollowContext, LeafSelection, Observation, Poll, PollContext,
         creation_follow,
     },
-    row::SessionRow,
 };
 
 use super::{FirstSend, SessionsWindowState};

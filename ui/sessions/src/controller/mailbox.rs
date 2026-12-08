@@ -46,8 +46,8 @@ use crate::{
         edits::EditAck,
         port::{CompositionPin, SessionPort},
     },
-    row::SessionRow,
-    viewport_cache,
+    reading::row::SessionRow,
+    reading::viewport_cache,
 };
 
 /// Commands dispatched per frame, and the channel's capacity.
@@ -1461,7 +1461,7 @@ impl SessionInbox {
             }
             let mut composer = session.composer_view(snapshot, service);
             composer.context_usage = service.and_then(|_| {
-                crate::context_usage::ContextUsage::project(
+                crate::reading::context_usage::ContextUsage::project(
                     snapshot,
                     self.reading_details.get(&row.key)?,
                 )

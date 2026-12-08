@@ -35,9 +35,11 @@ macro_rules! kind_host {
 /// lives in the crate that owns the resource.
 pub(crate) fn registry() -> TabRegistry {
     let mut registry = TabRegistry::new();
-    registry.register(Box::new(octarium_ui_sessions::kind::SessionKind::new(
-        kind_host!(octarium_ui_sessions::kind::SessionKindHost),
-    )));
+    registry.register(Box::new(
+        octarium_ui_sessions::window::kind::SessionKind::new(kind_host!(
+            octarium_ui_sessions::window::kind::SessionKindHost
+        )),
+    ));
     registry.register(Box::new(octarium_ui_terminal::kind::TerminalKind::new(
         kind_host!(octarium_ui_terminal::kind::TerminalKindHost),
     )));

@@ -7,8 +7,8 @@ use octarium_ui_theme::style::{
 
 use super::{Translations, tr};
 use crate::{
-    context_usage::{ContextUsage, TokenBreakdown},
-    row::SessionRow,
+    reading::context_usage::{ContextUsage, TokenBreakdown},
+    reading::row::SessionRow,
 };
 
 const WARNING_THRESHOLD: f64 = 0.80;

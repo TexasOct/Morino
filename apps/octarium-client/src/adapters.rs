@@ -163,7 +163,7 @@ impl RemoteWorkspace {
 }
 
 #[cfg(test)]
-pub(crate) struct SessionDetail(octarium_ui_sessions::transport::detail::SessionDetail);
+pub(crate) struct SessionDetail(octarium_ui_sessions::controller::transport::detail::SessionDetail);
 
 #[cfg(test)]
 impl SessionDetail {
@@ -204,7 +204,7 @@ impl RemoteClient {
         key: octarium_api::SessionKey,
         timeline_limit: std::num::NonZeroU64,
     ) -> Result<SessionDetail, RemoteError> {
-        octarium_ui_sessions::transport::detail::SessionDetail::open(
+        octarium_ui_sessions::controller::transport::detail::SessionDetail::open(
             self.requests().clone(),
             service,
             key,

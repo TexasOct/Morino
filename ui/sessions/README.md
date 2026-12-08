@@ -10,25 +10,26 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 | Module | Owns |
 | --- | --- |
 | `controller/` | workspace and detail demand, creation and first-prompt receipts, close authority, draft/queue/action custody, `SessionHandle` |
-| `first_prompt.rs` | first-prompt handoff authority, creation follow, and reading readiness |
-| `transport/detail.rs` | session detail stream and viewport verification exchange on the acquired lane |
-| `history.rs`, `viewport_cache.rs` | publication of saved-history paging status and persistence of reading positions |
-| `publication.rs` | coalesced row invalidations and scope resets across window publications |
-| `plugin.rs` | `install` entry point, handle/plugin exports, and plugin submodule wiring |
-| `plugin/runtime.rs` | `SessionsFeature` (`FeatureRuntime`: scope lifecycle, prewarm, catalog, poll, shutdown) |
+| `controller/transport/` | session detail stream and viewport verification exchange on the acquired lane |
+| `plugin/` | `install` entry point, handle/plugin exports, and plugin submodule wiring |
+| `plugin/runtime.rs` | `SessionsFeature` (`FeatureRuntime`: scope lifecycle, catalog, poll, shutdown) |
+| `plugin/prewarm.rs` | prewarmed session observations and cached reading details |
 | `plugin/workspace_window.rs` | `SessionsPlugin` (`WorkspaceWindowPlugin`) and `SessionsWindowHost` |
 | `plugin/request_gate.rs` | `SessionsStopGate` (`RequestGate` closing the session mailbox on stop) |
 | `plugin/handle.rs` | `SessionsHandle` non-blocking UI command and demand ingress |
 | `plugin/publication.rs` | `SessionsPublication` slice and coalescing `SessionsSlot` |
+| `plugin/invalidations.rs` | coalesced row invalidations and scope resets across window publications |
 | `plugin/tests.rs` | plugin installation, stop gate, coalescing slot, and window state tests |
-| `runtime.rs` | `SessionsWorkspaceOwner` host trait, `runtime/projection.rs` merge helpers, and compatible re-exports |
-| `window.rs`, `window/` | `SessionsWindowState`, composer hosts, placement, and close helpers |
-| `tab.rs`, `tab/saved.rs` | session tab presentation, activity facts, close checks, and saved layout. `saved` decides restoration and retirement using the observed scope, durable draft state, and pending native edits. |
-| `transcript/` | retained transcript view: window, scroll, paging, follow |
+| `reading/` | session reading: `row` read model, `history` paging and projection, `transcript` window/scroll/follow, `viewport_cache`, `history_feedback`, and `context_usage` |
+| `window/` | `SessionsWindowState`, composer hosts, placement, close helpers, `agent_selection`, `draft`, and `first_prompt` |
+| `window/tab/` | session tab presentation, host selection/restore/drag identity, activity facts, close checks, and saved layout. `saved` decides restoration and retirement using the observed scope, durable draft state, and pending native edits. |
+| `window/kind.rs` | the Sessions Dock kind and its typed host |
+| `window/first_prompt/` | first-prompt handoff authority, creation follow, and reading readiness |
+| `window/draft.rs` | pre-workspace draft target, model and thinking rules |
+| `window/agent_selection.rs` | agent-change receipt correlation with the selected session |
 | `composer/` | composer protocol between UI thread and controller; the retained AppKit editor is client platform code in `apps/octarium-client/src/nsh/framework/native/composer.rs` |
-| `subagents.rs`, `subagents/` | observed child inventory (`model`), child ancestry replay (`stream`, `reading`), bounded `evidence`, `view_model`, and drawer views |
-| `row.rs` | session list rows |
-| `history_feedback.rs` | honest feedback for history reads |
+| `subagents/` | observed child inventory (`model`), child ancestry replay (`stream`, `reading`), bounded `evidence`, `view_model`, and drawer views |
+| `runtime.rs` | `SessionsWorkspaceOwner` host trait, `runtime/projection.rs` merge helpers, and compatible re-exports |
 
 ## Boundaries
 

@@ -33,7 +33,7 @@ fn viewport_height(available: f32) -> f32 {
 }
 type Notice = (UiText, FeedbackLevel);
 
-fn diagnostics(row: &crate::row::SessionRow) -> Vec<Notice> {
+fn diagnostics(row: &crate::reading::row::SessionRow) -> Vec<Notice> {
     let mut result = Vec::new();
     // Pending/applied receipts are ordinary delivery progress, not feedback.
     let queue_level = match &row.queue.status {

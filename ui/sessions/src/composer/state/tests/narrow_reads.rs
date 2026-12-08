@@ -16,7 +16,7 @@ use crate::{
         AgentTarget, AttachmentContent, AttachmentView, QueueCard, SettingsInput, SettingsSlot,
         StopTarget,
     },
-    row::RowRecord,
+    reading::row::RowRecord,
 };
 
 const TITLE_BYTES: usize = 16_381;

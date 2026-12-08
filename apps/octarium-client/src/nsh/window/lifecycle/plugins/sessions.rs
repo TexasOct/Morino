@@ -10,7 +10,7 @@ use octarium_ui_message::navigation::Navigation;
 use octarium_ui_sessions::{
     controller::CreatedSession,
     plugin::SessionsWindowHost,
-    transcript::{HistoryTrigger, ReadingSource},
+    reading::transcript::{HistoryTrigger, ReadingSource},
     window::{
         self as sessions, ComposerHostContext, ComposerPlacement, CreationStatus, HOST_SOFT_LIMIT,
         HostId, HostModel, SessionComposerHost, SessionPlacementHost, SessionPublication,
@@ -115,7 +115,7 @@ impl ViewState {
     pub(crate) fn request_history(
         &self,
         source: &ReadingSource,
-        demand: octarium_ui_sessions::history::HistoryDemand,
+        demand: octarium_ui_sessions::reading::history::HistoryDemand,
         request: u64,
         trigger: HistoryTrigger,
     ) -> Result<(), octarium_api::ErrorCode> {
@@ -455,7 +455,7 @@ impl ViewState {
         })
     }
 
-    pub(crate) fn current(&self) -> Option<octarium_ui_sessions::row::SessionRow> {
+    pub(crate) fn current(&self) -> Option<octarium_ui_sessions::reading::row::SessionRow> {
         self.selected_host()?.composer.current().get()
     }
 

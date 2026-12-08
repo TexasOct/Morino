@@ -31,7 +31,7 @@ use crate::{
         AttachmentSource, ImportAttachments, QueueIntent, RemoveAttachment, SendIntent,
         SettingsSubmission, StopIntent, mailbox::Watermarks,
     },
-    row::SessionRow,
+    reading::row::SessionRow,
 };
 
 /// The facts the composer reads from the app's published model, and the one

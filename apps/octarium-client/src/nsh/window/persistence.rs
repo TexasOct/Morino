@@ -14,7 +14,7 @@ use octarium_domain::workspace::{
     DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels, WorkspacePanelPayload,
     encode_panel_snapshot,
 };
-use octarium_ui_sessions::tab::saved::{RestoreAction, SavedTabRestore};
+use octarium_ui_sessions::window::tab::saved::{RestoreAction, SavedTabRestore};
 
 use octarium_ui_settings::preferences::LocalStateHandle;
 use octarium_ui_store::ClientStore;

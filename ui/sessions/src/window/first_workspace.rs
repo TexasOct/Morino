@@ -7,7 +7,7 @@ use octarium_sync::PoisonExt;
 
 use crate::{
     controller::creation::FirstSession,
-    first_prompt::workspace::{self, Creation, RegistrationReceipt, WorkspaceOpen},
+    window::first_prompt::workspace::{self, Creation, RegistrationReceipt, WorkspaceOpen},
 };
 
 use super::SessionsWindowState;

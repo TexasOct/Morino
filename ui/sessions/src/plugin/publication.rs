@@ -12,11 +12,11 @@ use tokio::sync::Notify;
 
 use crate::{
     controller::mailbox::Watermarks,
-    history::projection::HistoryView,
-    publication::{self, Invalidations},
-    row::SessionRow,
-    tab::SessionTabSnapshot,
-    viewport_cache,
+    plugin::invalidations::{self, Invalidations},
+    reading::history::projection::HistoryView,
+    reading::row::SessionRow,
+    reading::viewport_cache,
+    window::tab::SessionTabSnapshot,
 };
 
 /// Session publication slice consumed by the window model.
@@ -63,7 +63,7 @@ impl SessionsSlot {
         let reset = std::mem::take(&mut value.sessions_reset);
         let mut inner = self.inner.lock_or_recover();
         inner.invalidations.record(
-            publication::Scope {
+            invalidations::Scope {
                 request: scope.request,
                 service: scope.service.clone(),
                 workspace: scope.workspace.clone(),

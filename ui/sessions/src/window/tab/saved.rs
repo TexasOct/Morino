@@ -7,7 +7,7 @@ use octarium_domain::{
 use octarium_ui_store::{LayoutRecord, PaneTree, TabContent};
 use octarium_ui_window::pane::PaneItem;
 
-use crate::{controller::mailbox::SessionMailbox, row::SessionRow};
+use crate::{controller::mailbox::SessionMailbox, reading::row::SessionRow};
 
 #[cfg(test)]
 mod tests;

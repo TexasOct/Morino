@@ -320,7 +320,7 @@ pub(crate) fn publish_selection(
 ) {
     let moved_session = item.as_session();
     let fallback = source_fallback.and_then(PaneItem::as_session);
-    if let Some(selection) = octarium_ui_sessions::tab::source_selection_after_drag(
+    if let Some(selection) = octarium_ui_sessions::window::tab::source_selection_after_drag(
         origin.selected.get_untracked().as_ref(),
         moved_session,
         moved_selection,

@@ -20,13 +20,13 @@ use crate::nsh::{
     ui::pages::workspace::workspace_visible,
     window::tests::session_hosts::{fixture_key, row},
 };
-use octarium_ui_sessions::history::projection::HistoryView;
+use octarium_ui_sessions::reading::history::projection::HistoryView;
 
 pub(super) fn baseline() -> HistoryView {
     HistoryView {
         initial_loading: false,
-        status: octarium_ui_sessions::history::HistoryStatus {
-            load: octarium_ui_sessions::history::HistoryLoad::NotLoaded,
+        status: octarium_ui_sessions::reading::history::HistoryStatus {
+            load: octarium_ui_sessions::reading::history::HistoryLoad::NotLoaded,
             stale: false,
             pages: 0,
             has_older: false,

@@ -2,7 +2,7 @@
 //! RequestQueue completion path, without starting a connection/daemon or PTY.
 use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root, prelude::*};
 use octarium_api::{Backend, BackendError, Command, CommandResult, ErrorCode};
-use octarium_ui_sessions::row::{RowRecord, SessionRow};
+use octarium_ui_sessions::reading::row::{RowRecord, SessionRow};
 use octarium_ui_window::dock::tiling::LeafId;
 
 use crate::{

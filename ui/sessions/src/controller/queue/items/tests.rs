@@ -48,7 +48,7 @@ fn authoritative_cards_preserve_equal_occurrences_and_withdraw_all_authority() {
     let mut duplicate = snapshot.queue[0].clone();
     duplicate.item = QueueItemId::new(item.lease().clone(), NonZeroU64::new(2).unwrap());
     snapshot.queue.push(duplicate);
-    let mut row = crate::row::SessionRow::from_snapshot(&snapshot, Arc::new(vec![]), 0);
+    let mut row = crate::reading::row::SessionRow::from_snapshot(&snapshot, Arc::new(vec![]), 0);
     assert_eq!(row.queue.cards.len(), 2);
     assert_ne!(row.queue.cards[0].item, row.queue.cards[1].item);
     assert_eq!(row.queue.cards[1].text, "  exact 中文\n");

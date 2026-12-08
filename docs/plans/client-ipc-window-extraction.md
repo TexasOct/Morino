@@ -110,7 +110,7 @@
 
 ### 逐包验收记录
 
-以 `df1ac2e0`（`main`、`origin/main`）对比 `c0cc18f3`，按 Cargo 包归集得到 17 个有差异的 crate。`a9e805ce` 合入上游共享 shell 发现与代理启动，`2f94ffa5` 调整挂载标签测试以验证观测状态。`c0cc18f3` 将已保存会话标签的恢复和清理准入归到 `ui/sessions/src/tab/saved.rs`。窗口仍负责实际布局更新、选中状态与原生宿主移除。
+以 `df1ac2e0`（`main`、`origin/main`）对比 `c0cc18f3`，按 Cargo 包归集得到 17 个有差异的 crate。`a9e805ce` 合入上游共享 shell 发现与代理启动，`2f94ffa5` 调整挂载标签测试以验证观测状态。`c0cc18f3` 将已保存会话标签的恢复和清理准入归到 `ui/sessions/src/window/tab/saved.rs`。窗口仍负责实际布局更新、选中状态与原生宿主移除。
 
 | Crate 路径 | 本分支核对的职责 | 验证 |
 | --- | --- | --- |

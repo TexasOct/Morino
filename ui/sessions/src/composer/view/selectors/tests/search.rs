@@ -19,7 +19,7 @@ use crate::{
     controller::{
         AgentIntent, DecisionIntent, DiscoveryIntent, RemoveAttachment, SendIntent, StopIntent,
     },
-    row::{RowRecord, SessionRow},
+    reading::row::{RowRecord, SessionRow},
 };
 
 #[derive(Clone)]

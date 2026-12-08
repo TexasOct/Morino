@@ -21,14 +21,14 @@ use octarium_ui_ipc::request::{RequestError, Requests};
 use octarium_ui_store::LayoutRecord;
 
 use crate::{
+    controller::transport::detail::{SessionDetail, ViewportVerification},
     controller::{
         SessionHandle,
         mailbox::{Admission, SessionInbox},
     },
-    row::SessionRow,
-    tab::saved,
-    transport::detail::{SessionDetail, ViewportVerification},
-    viewport_cache::{self, Excerpt, Preview},
+    reading::row::SessionRow,
+    reading::viewport_cache::{self, Excerpt, Preview},
+    window::tab::saved,
 };
 
 /// The application's already acquired workspace lane and its current authority.

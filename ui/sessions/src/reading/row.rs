@@ -111,7 +111,7 @@ impl SessionRow {
             session_settings: Default::default(),
             subagents: SubagentsView::default(),
             stop: StopView::default(),
-            queue: super::controller::queue_view_from_snapshot(snapshot),
+            queue: crate::controller::queue_view_from_snapshot(snapshot),
             recovery_status: String::new(),
             permissions: Vec::new(),
             permission_timeout: snapshot.permission_timeout.as_ref().map(

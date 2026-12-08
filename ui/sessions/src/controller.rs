@@ -57,6 +57,7 @@ mod permissions;
 pub use permissions::{DecisionIntent, PermissionTarget, PermissionView};
 mod queue;
 pub use queue::{QueueCard, QueueIntent, QueueView, StopIntent, StopTarget, StopView};
+pub mod transport;
 mod workspace;
 pub use workspace::WorkspaceObservation;
 

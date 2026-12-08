@@ -23,16 +23,14 @@ use octarium_ui_plugin::api::{
     runtime::{FeatureRuntime, PollContext, PrewarmEvent, RuntimeEnv},
     scope::{DetachReason, ScopeAttachment, WorkspaceCatalog},
 };
-use octarium_ui_runtime::{
-    prewarm::{PrewarmEntry, Prewarms},
-    scope::ScopeStamp,
-};
+use octarium_ui_runtime::scope::ScopeStamp;
 use octarium_ui_store::{LayoutRecord, Selector};
 
 #[cfg(feature = "test-support")]
 use super::handle::TestSessionsSeedSlot;
 use super::{
     handle::SessionCommand,
+    prewarm::SessionsPrewarms,
     publication::{SessionsPublication, SessionsSlot},
 };
 #[cfg(feature = "test-support")]
@@ -42,18 +40,18 @@ use crate::{
         DraftFactory, SessionController, SessionHandle,
         closing::{self},
         creation::{CreationUpdate, Creations},
-        details::{DetailProjection, DetailRestore, Details, PrewarmDetails, WarmReadings},
+        details::{DetailProjection, DetailRestore, Details},
         mailbox::{self, Admission, Outcome, Projection, SessionInbox},
         naming::{self, SessionCapture, SessionTicket},
     },
-    history::projection::HistoryProjection,
-    row::SessionRow,
+    reading::history::projection::HistoryProjection,
+    reading::row::SessionRow,
+    reading::viewport_cache,
     runtime::{
         SessionsWorkspaceOwner,
         projection::{merge_sessions_with, removed_session_keys},
     },
-    tab::{SessionTabSnapshot, saved},
-    viewport_cache,
+    window::tab::{SessionTabSnapshot, saved},
 };
 
 struct ActiveScope<O> {
@@ -67,28 +65,6 @@ struct ActiveScope<O> {
     deferred_reveal: Option<(Vec<SessionKey>, Option<LayoutRecord>)>,
 }
 
-struct PrewarmedScope<O> {
-    owner: Arc<O>,
-    service: ServiceId,
-    sessions: SessionController,
-    details: Details,
-    readers: PrewarmDetails,
-}
-
-impl<O: SessionsWorkspaceOwner> PrewarmEntry for PrewarmedScope<O> {
-    fn is_settled(&self) -> bool {
-        if self.owner.is_invalidated() {
-            return true;
-        }
-        let state = self.sessions.workspace_observation();
-        state.closed || state.released
-    }
-
-    fn cancel(&mut self) {
-        self.sessions.withdraw_workspace_observation();
-    }
-}
-
 /// Worker-thread runtime plugin for all session state, observations, details, and history.
 pub struct SessionsFeature<O> {
     pub(super) env: RuntimeEnv,
@@ -98,8 +74,7 @@ pub struct SessionsFeature<O> {
     pub(super) commands: Receiver<SessionCommand>,
     pub(super) publication: Arc<SessionsSlot>,
     active: Option<ActiveScope<O>>,
-    prewarms: Prewarms<PrewarmedScope<O>>,
-    warm_readings: WarmReadings,
+    prewarms: SessionsPrewarms<O>,
     pub(super) viewport_cache: viewport_cache::Cache,
     pub(super) bookmarks: viewport_cache::Cache,
     viewport_handoffs: viewport_cache::Previews,
@@ -154,8 +129,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             commands,
             publication,
             active: None,
-            prewarms: Prewarms::default(),
-            warm_readings: Default::default(),
+            prewarms: SessionsPrewarms::default(),
             viewport_cache,
             bookmarks,
             viewport_handoffs: Default::default(),
@@ -456,7 +430,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                 published_handoffs: &mut self.state.viewport_handoffs,
                 published_previews: &mut self.state.viewport_previews,
                 pending_handoffs: &mut self.viewport_handoffs,
-                warm_readings: &mut self.warm_readings,
+                warm_readings: self.prewarms.warm_readings_mut(),
                 viewport_cache: &self.viewport_cache,
                 bookmarks: &self.bookmarks,
             },
@@ -656,7 +630,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             &active.service,
             &hints,
             &mut self.inbox,
-            &mut self.warm_readings,
+            self.prewarms.warm_readings_mut(),
         );
         self.prepare_workspace_details(ctx.active_request, ctx.current_request, hints);
     }
@@ -692,10 +666,9 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
         let backend = owner.backend();
         let (mut sessions, details) = match self
             .prewarms
-            .take(scope.workspace, scope.service)
-            .filter(|entry| !entry.is_settled())
+            .take_for_attach(scope.workspace, scope.service)
         {
-            Some(entry) => (entry.sessions, entry.details),
+            Some((sessions, details)) => (sessions, details),
             None => (
                 SessionController::observe_workspace(
                     backend.clone(),
@@ -845,7 +818,7 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
                 if self.retained_service.is_none() {
                     self.retained_service = self.published_service.clone();
                 }
-                self.warm_readings.clear();
+                self.prewarms.clear_warm_readings();
                 self.retain_content = false;
                 self.session_closes.revoke_authorities();
                 self.retire_active();
@@ -887,7 +860,7 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
             DetachReason::Reset => {
                 let publish_request = ctx.current_request.load(Ordering::Acquire);
                 self.active_request = publish_request;
-                self.warm_readings.clear();
+                self.prewarms.clear_warm_readings();
                 self.retained_service = None;
                 self.retain_content = false;
                 self.session_closes.revoke_authorities();
@@ -907,7 +880,7 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
                 self.publish(publish_request);
             }
             DetachReason::Released => {
-                self.warm_readings.clear();
+                self.prewarms.clear_warm_readings();
                 self.retained_service = None;
                 self.retain_content = false;
                 self.session_closes.revoke_authorities();
@@ -927,79 +900,7 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
     }
 
     fn on_prewarm(&mut self, event: PrewarmEvent<'_>, ctx: &mut PollContext<'_>) -> bool {
-        match event {
-            PrewarmEvent::Start(target) => {
-                let Some(owner) = target.owner.clone().downcast::<O>().ok() else {
-                    return true;
-                };
-                let Some(store) = target.store else {
-                    return true;
-                };
-                let Ok(sessions) = SessionController::observe_workspace(
-                    owner.backend(),
-                    target.workspace.clone(),
-                    None,
-                ) else {
-                    return true;
-                };
-                let layout = store.read(&Selector::layout(target.workspace.clone()));
-                let mut details = Details::default();
-                let readers = PrewarmDetails::register(
-                    layout.value,
-                    sessions.workspace_observation().snapshot,
-                    &owner.detail_workspace(),
-                    &mut details,
-                    ctx.tasks.waker(),
-                );
-                self.prewarms.insert(
-                    target.workspace.clone(),
-                    target.service.clone(),
-                    PrewarmedScope {
-                        owner,
-                        service: target.service.clone(),
-                        sessions,
-                        details,
-                        readers,
-                    },
-                );
-                true
-            }
-            PrewarmEvent::Poll { workspace, service } => {
-                let Some(mut entry) = self.prewarms.take(workspace, service) else {
-                    return true;
-                };
-                if entry.owner.is_invalidated() {
-                    entry.cancel();
-                    return true;
-                }
-                entry.sessions.poll();
-                let state = entry.sessions.workspace_observation();
-                if state.closed || state.released {
-                    entry.cancel();
-                    return true;
-                }
-                let settled = entry.readers.poll(
-                    state.snapshot,
-                    &entry.owner.detail_workspace(),
-                    &mut entry.details,
-                    ctx.tasks.waker(),
-                );
-                self.prewarms
-                    .insert(workspace.clone(), service.clone(), entry);
-                settled
-            }
-            PrewarmEvent::Cancel { workspace, service } => {
-                if let Some(mut entry) = self.prewarms.take(workspace, service) {
-                    entry.details.cache_prewarmed_details(
-                        entry.sessions.workspace_observation().snapshot,
-                        &entry.service,
-                        &mut self.warm_readings,
-                    );
-                    entry.cancel();
-                }
-                true
-            }
-        }
+        self.prewarms.handle(event, ctx)
     }
 
     fn on_catalog_updated(&mut self, catalog: &WorkspaceCatalog, _ctx: &mut PollContext<'_>) {

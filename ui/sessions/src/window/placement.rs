@@ -8,7 +8,7 @@ use octarium_ui_window::{
     placement::{Placements, ResourceIdentity, ResourcePlacementId},
 };
 
-use crate::row::SessionRow;
+use crate::reading::row::SessionRow;
 
 use super::{HostId, SessionsWindowState};
 

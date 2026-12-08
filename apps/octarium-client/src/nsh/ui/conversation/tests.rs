@@ -9,7 +9,7 @@ use octarium_ui_message::{
     presentation::Presentation,
     rows::{self, TranscriptRow},
 };
-use octarium_ui_sessions::transcript::{
+use octarium_ui_sessions::reading::transcript::{
     HistoryTrigger, ReadingSource, transcript, transcript_with_handoff_autofill,
 };
 
@@ -191,12 +191,12 @@ fn fixture_preview(
     key: SessionKey,
     service: octarium_api::ServiceId,
     since: std::time::Instant,
-) -> octarium_ui_sessions::viewport_cache::Preview {
+) -> octarium_ui_sessions::reading::viewport_cache::Preview {
     use octarium_api::snapshots::ViewportSource;
     use octarium_ui_message::transcripts::{
         CapturedProse, CapturedRow, CapturedViewport, ProseLocation, ProseSpeaker,
     };
-    use octarium_ui_sessions::viewport_cache::{Cache, Preview};
+    use octarium_ui_sessions::reading::viewport_cache::{Cache, Preview};
 
     let anchor = ProseLocation {
         entry_id: "cached-entry".into(),
@@ -238,7 +238,7 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
         },
         runtime::tests::files_create::Harness,
     };
-    use octarium_ui_sessions::history::projection::HistoryView;
+    use octarium_ui_sessions::reading::history::projection::HistoryView;
     let mut state = ViewState::fixture_unavailable();
     state
         .sessions_window()
@@ -272,8 +272,8 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
     let layout = Layout::new(&state, &Pane::new(&state));
     let baseline = |initial_loading| HistoryView {
         initial_loading,
-        status: octarium_ui_sessions::history::HistoryStatus {
-            load: octarium_ui_sessions::history::HistoryLoad::NotLoaded,
+        status: octarium_ui_sessions::reading::history::HistoryStatus {
+            load: octarium_ui_sessions::reading::history::HistoryLoad::NotLoaded,
             stale: false,
             pages: 0,
             has_older: false,

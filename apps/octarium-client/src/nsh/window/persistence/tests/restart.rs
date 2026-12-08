@@ -515,7 +515,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
     use octarium_ui_theme::brand::agent_mark;
 
     use crate::nsh::ui::dock::tabs::session_tab_presentation;
-    use octarium_ui_sessions::tab::SessionTabSnapshot;
+    use octarium_ui_sessions::window::tab::SessionTabSnapshot;
 
     tests::run(|warm, background, foreground| {
         let dir = tempfile::tempdir().unwrap();

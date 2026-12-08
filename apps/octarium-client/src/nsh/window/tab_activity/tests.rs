@@ -21,7 +21,7 @@ use octarium_domain::{
 
 use super::*;
 use activity::Outcome;
-use octarium_ui_sessions::tab::SessionTabSnapshot;
+use octarium_ui_sessions::window::tab::SessionTabSnapshot;
 
 type Observation = activity::Observation<Scope>;
 

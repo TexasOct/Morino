@@ -10,8 +10,8 @@ use octarium_ui_message::{navigation::NavigationView, transcripts::HistoryJoin};
 
 use crate::{
     controller::{SessionController, details::DemandSlot, mailbox::SessionInbox},
-    row::SessionRow,
-    viewport_cache,
+    reading::row::SessionRow,
+    reading::viewport_cache,
 };
 
 use super::HistoryStatus;

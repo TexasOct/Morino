@@ -11,7 +11,7 @@ pub mod workspace;
 use octarium_ui_message::rows::RowPresentation;
 use octarium_ui_window::dock::tiling::LeafId;
 
-use crate::{controller::creation::FirstPromptReceipt, row::SessionRow};
+use crate::{controller::creation::FirstPromptReceipt, reading::row::SessionRow};
 
 #[cfg(test)]
 mod tests;

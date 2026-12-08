@@ -7,8 +7,8 @@ use octarium_domain::workspace::{
 };
 use octarium_protocol::{OperationRequest, Outcome};
 use octarium_ui_sessions::{
-    controller::naming::SessionCapture, row::SessionRow, runtime::SessionsHandle,
-    tab::SessionTabSnapshot,
+    controller::naming::SessionCapture, reading::row::SessionRow, runtime::SessionsHandle,
+    window::tab::SessionTabSnapshot,
 };
 use octarium_wire::{
     catalog::{
@@ -924,7 +924,7 @@ pub(crate) fn session_model() -> SessionModelFixture {
         session: octarium_domain::SessionId::new("session-a"),
     };
     let sessions = vec![SessionRow::from_record(
-        octarium_ui_sessions::row::RowRecord {
+        octarium_ui_sessions::reading::row::RowRecord {
             reading_namespace: 0,
             key: key.clone(),
             title: "Session A".into(),

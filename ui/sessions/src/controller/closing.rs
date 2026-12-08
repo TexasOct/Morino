@@ -13,7 +13,7 @@ use octarium_api::{
 use octarium_sync::PoisonExt;
 use octarium_ui_window::window::close::{CloseDecision, CloseHandle, CloseJob, CloseProgress};
 
-use crate::row::SessionRow;
+use crate::reading::row::SessionRow;
 
 pub struct ClosedSession<'a> {
     pub key: &'a SessionKey,

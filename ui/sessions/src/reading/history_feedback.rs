@@ -1,6 +1,6 @@
 //! History feedback is outside the transcript extent to keep prepend geometry stable.
 
-use crate::transcript::{HistoryLoad, PagingFeedback};
+use crate::reading::transcript::{HistoryLoad, PagingFeedback};
 use nsh_core::{element::timer, prelude::*};
 use octarium_i18n::message::MessageId;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space, typography};

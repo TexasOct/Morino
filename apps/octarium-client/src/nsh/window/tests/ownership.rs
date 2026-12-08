@@ -9,7 +9,7 @@ use octarium_domain::{
 };
 use octarium_ui_sessions::{
     controller::{AgentTarget, CreatedSession},
-    row::{RowRecord, SessionRow},
+    reading::row::{RowRecord, SessionRow},
 };
 use octarium_ui_window::dock::tiling::Axis;
 

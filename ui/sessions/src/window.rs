@@ -14,12 +14,17 @@ use nsh_core::{
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 
 mod actions;
+pub mod agent_selection;
 mod dock;
+pub mod draft;
+pub mod first_prompt;
 mod first_send;
 mod first_workspace;
 mod hosts;
+pub mod kind;
 mod placement;
 mod reclaim;
+pub mod tab;
 
 pub use crate::plugin::{SessionsPlugin, SessionsWindowHost};
 pub use actions::{
@@ -52,10 +57,10 @@ use crate::{
         closing::{CloseIntent, ClosedSession},
         creation::FirstPromptReceipt,
     },
-    first_prompt::{Handoff, workspace::Creation as WorkspaceCreation},
-    row::SessionRow,
+    reading::row::SessionRow,
     runtime::SessionsHandle,
-    tab::{CloseSnapshot, close_summary},
+    window::first_prompt::{Handoff, workspace::Creation as WorkspaceCreation},
+    window::tab::{CloseSnapshot, close_summary},
 };
 
 pub const HOST_SOFT_LIMIT: usize = 8;
@@ -469,7 +474,7 @@ mod tests {
     use super::*;
     use crate::{
         controller::{AgentView, CompletionView, ComposerView, QueueView, SettingsView, StopView},
-        row::RowRecord,
+        reading::row::RowRecord,
     };
 
     fn key(name: &str) -> SessionKey {

@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use octarium_api::{ServiceId, SessionKey, snapshots::SessionSnapshot};
 
-use crate::{row::SessionRow, tab::SessionTabSnapshot};
+use crate::{reading::row::SessionRow, window::tab::SessionTabSnapshot};
 
 /// Lightweight source facts that can change a row or native tab without a
 /// revision bump. The full snapshot is compared only through these fields; its

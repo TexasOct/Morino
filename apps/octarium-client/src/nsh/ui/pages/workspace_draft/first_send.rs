@@ -48,7 +48,7 @@ pub(super) fn confirmed_target(
     let Discovery::Ready(settings) = discovery else {
         return None;
     };
-    octarium_ui_sessions::draft::confirmed_session_initial_state(
+    octarium_ui_sessions::window::draft::confirmed_session_initial_state(
         target,
         (scope.0, &scope.1),
         confirmed,
@@ -57,19 +57,19 @@ pub(super) fn confirmed_target(
     )
 }
 
-pub(in crate::nsh) use octarium_ui_sessions::draft::initial_title;
+pub(in crate::nsh) use octarium_ui_sessions::window::draft::initial_title;
 
 #[cfg(test)]
 mod tests;
 
-use octarium_ui_sessions::draft::{DraftSettlement, FirstSendReadiness, PendingDraft};
+use octarium_ui_sessions::window::draft::{DraftSettlement, FirstSendReadiness, PendingDraft};
 
 fn settle_draft(
     pending: &mut PendingDraft,
     state: &ViewState,
     draft_revision: u64,
 ) -> Option<DraftSettlement> {
-    octarium_ui_sessions::draft::settle_submission(
+    octarium_ui_sessions::window::draft::settle_submission(
         pending,
         draft_revision,
         |receipt| state.first_send_owns_navigation(receipt),

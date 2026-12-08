@@ -1,5 +1,5 @@
 //! Rename is captured from the actual inactive-tab menu, never from selection.
-use octarium_ui_sessions::tab::SessionTabSnapshot;
+use octarium_ui_sessions::window::tab::SessionTabSnapshot;
 
 use super::*;
 use crate::{

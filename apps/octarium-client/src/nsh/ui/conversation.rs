@@ -14,12 +14,14 @@ use octarium_i18n::message::MessageId;
 use octarium_ui_message::navigation::PublishedProjection;
 use octarium_ui_sessions::{
     composer::view::{ComposerCardRef, panel},
-    history::{HistoryDemand as SessionHistoryDemand, HistoryLoad as SessionHistoryLoad},
-    history_feedback::history_feedback,
-    transcript::{
-        HistoryDirection, HistoryLoad, HistoryPaging, HistoryReadStatus, MessageNavigation,
-        ReadingState, TranscriptContext, admitted_source, captured_reading, jump_latest,
-        scroll_to_latest, transcript_with_handoff_autofill,
+    reading::{
+        history::{HistoryDemand as SessionHistoryDemand, HistoryLoad as SessionHistoryLoad},
+        history_feedback::history_feedback,
+        transcript::{
+            HistoryDirection, HistoryLoad, HistoryPaging, HistoryReadStatus, MessageNavigation,
+            ReadingState, TranscriptContext, admitted_source, captured_reading, jump_latest,
+            scroll_to_latest, transcript_with_handoff_autofill,
+        },
     },
 };
 
@@ -533,9 +535,11 @@ pub(crate) fn conversation_reading(
                 let link_feedback = link_feedback.clone();
                 let window = link_window.clone();
                 provide_context(window.image_source_host(&link_source.0.workspace));
-                provide_context(octarium_ui_sessions::transcript::ReadingViewportReady(
-                    std::rc::Rc::new(move || report_ready("live")),
-                ));
+                provide_context(
+                    octarium_ui_sessions::reading::transcript::ReadingViewportReady(
+                        std::rc::Rc::new(move || report_ready("live")),
+                    ),
+                );
                 provide_context(octarium_ui_text::markdown::FileOpenHost {
                     label: "session".into(),
                     anchor: None,

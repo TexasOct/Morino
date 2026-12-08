@@ -33,7 +33,7 @@ pub struct ConfirmedSend {
 
 #[derive(Clone, PartialEq)]
 pub struct ComposerView {
-    pub context_usage: Option<crate::context_usage::ContextUsage>,
+    pub context_usage: Option<crate::reading::context_usage::ContextUsage>,
     pub slot: DraftMode,
     pub mode: Option<PromptMode>,
     pub edit_version: u64,

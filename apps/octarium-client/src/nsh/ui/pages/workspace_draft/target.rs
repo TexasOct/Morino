@@ -30,4 +30,4 @@ pub(super) fn choose_project(
     true
 }
 
-pub(super) use octarium_ui_sessions::draft::{agent_label, default_target, retarget};
+pub(super) use octarium_ui_sessions::window::draft::{agent_label, default_target, retarget};

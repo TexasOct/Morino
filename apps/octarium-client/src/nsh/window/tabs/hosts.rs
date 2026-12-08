@@ -12,10 +12,10 @@ use octarium_ui_browser::kind::BrowserKindHost;
 use octarium_ui_browser::window::BrowserWindowState;
 use octarium_ui_files::kind::FileKindHost;
 use octarium_ui_git::view::git::tab::GitKindHost;
-use octarium_ui_sessions::kind::SessionKindHost;
-use octarium_ui_sessions::plugin::{SessionRowFacts, SessionTabHost};
-use octarium_ui_sessions::row::SessionRow;
-use octarium_ui_sessions::tab::SessionTabFacts;
+use octarium_ui_sessions::window::kind::SessionKindHost;
+use octarium_ui_sessions::window::tab::{SessionRowFacts, SessionTabHost};
+use octarium_ui_sessions::reading::row::SessionRow;
+use octarium_ui_sessions::window::tab::SessionTabFacts;
 use octarium_ui_terminal::kind::TerminalKindHost;
 use octarium_ui_theme::style::StatusLight;
 use octarium_ui_window::dock::tabs::DockCopy;
@@ -147,7 +147,7 @@ impl SessionKindHost for ViewState {
                     .map(|row| row.state.clone()),
             )
         });
-        Some(Box::new(octarium_ui_sessions::tab::TabHost {
+        Some(Box::new(octarium_ui_sessions::window::tab::TabHost {
             facts,
             state,
             status,
@@ -580,7 +580,7 @@ fn session_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
             .iter()
             .find(|row| &row.key == key)
             .map(|row| &row.state);
-        octarium_ui_sessions::tab::SessionTab::close_kind_for(runtime, &title)
+        octarium_ui_sessions::window::tab::SessionTab::close_kind_for(runtime, &title)
     })
 }
 

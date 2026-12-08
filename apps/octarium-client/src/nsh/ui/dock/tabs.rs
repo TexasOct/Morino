@@ -146,7 +146,7 @@ pub(in crate::nsh) fn session_tab_presentation(
             .filter(|(workspace, _)| workspace == &key.workspace)
             .and_then(|(_, labels)| labels.get(&key.session.0));
         let row = model.sessions.iter().find(|row| &row.key == key);
-        let tab = octarium_ui_sessions::tab::SessionTab {
+        let tab = octarium_ui_sessions::window::tab::SessionTab {
             facts: model.session_tab_facts(key, cached),
             state: row.map(|row| row.state.clone()),
             status: None,

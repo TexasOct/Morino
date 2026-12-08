@@ -2,10 +2,10 @@
 use nsh_core::{Color, element::Root};
 use octarium_api::ServiceId;
 use octarium_domain::RuntimeState;
-use octarium_ui_sessions::row::{RowRecord, SessionRow};
+use octarium_ui_sessions::reading::row::{RowRecord, SessionRow};
 
 use super::*;
-use octarium_ui_sessions::tab::SessionTabSnapshot;
+use octarium_ui_sessions::window::tab::SessionTabSnapshot;
 use octarium_ui_window::menu::tests::MenuHarness;
 
 thread_local! {
@@ -326,9 +326,9 @@ fn MarksFixture() -> impl IntoElement {
             }
             .decoration()
         } else {
-            octarium_ui_sessions::tab::SessionTab {
-                facts: octarium_ui_sessions::tab::SessionTabFacts {
-                    saved: Some(octarium_ui_sessions::tab::SavedLabel {
+            octarium_ui_sessions::window::tab::SessionTab {
+                facts: octarium_ui_sessions::window::tab::SessionTabFacts {
+                    saved: Some(octarium_ui_sessions::window::tab::SavedLabel {
                         title: "marks".to_owned(),
                         agent: Some(TerminalAgentKind::Pi),
                     }),

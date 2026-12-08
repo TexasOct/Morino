@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use crate::row::SessionRow;
+use crate::reading::row::SessionRow;
 use octarium_api::{
     BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll, ServiceId,
     SessionKey, WorkspaceKey,
@@ -44,7 +44,7 @@ impl SessionCapture {
 
 impl SessionCapture {
     pub fn validate_title(name: &str) -> bool {
-        crate::tab::validate_session_title(name).is_ok()
+        crate::window::tab::validate_session_title(name).is_ok()
             && name.len() <= 256
             && !name.chars().any(char::is_control)
     }

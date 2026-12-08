@@ -21,7 +21,7 @@ use crate::{
         view::selectors,
     },
     controller::AgentTarget,
-    row::{RowRecord, SessionRow},
+    reading::row::{RowRecord, SessionRow},
 };
 
 #[derive(Clone, PartialEq)]

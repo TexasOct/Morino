@@ -23,7 +23,7 @@ use tokio::sync::Notify;
 
 use super::publication::{SessionsPublication, SessionsSlot};
 #[cfg(feature = "test-support")]
-use crate::{controller::closing::CloseAuthority, row::SessionRow};
+use crate::{controller::closing::CloseAuthority, reading::row::SessionRow};
 use crate::{
     controller::{
         closing::CloseIntent,
@@ -31,7 +31,7 @@ use crate::{
         mailbox::SessionMailbox,
         naming::{SessionCapture, SessionTicket},
     },
-    viewport_cache,
+    reading::viewport_cache,
 };
 
 pub(super) struct SessionRenameQueued(pub(super) Option<(SessionCapture, String, SessionTicket)>);

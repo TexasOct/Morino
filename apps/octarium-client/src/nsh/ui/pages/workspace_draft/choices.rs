@@ -90,7 +90,7 @@ pub(super) fn agent_choices(
         .collect()
 }
 
-pub(super) use octarium_ui_sessions::draft::{selected_model, thinking_levels};
+pub(super) use octarium_ui_sessions::window::draft::{selected_model, thinking_levels};
 
 pub(super) fn model_value(
     discovery: &Discovery,
@@ -160,7 +160,7 @@ pub(super) fn thinking_choices(
                 level.display_label(),
                 SettingAction::Settings(SettingsIntent::Thinking(level.clone())),
             );
-            choice.enabled = octarium_ui_sessions::draft::thinking_enabled(
+            choice.enabled = octarium_ui_sessions::window::draft::thinking_enabled(
                 &settings.settings,
                 target.as_ref(),
                 level,

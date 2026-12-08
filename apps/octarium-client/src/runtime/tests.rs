@@ -751,8 +751,10 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
                 )
                 .unwrap();
             if let Some(entry) =
-                octarium_ui_sessions::viewport_cache::Cache::open_bookmarks(client_dir.clone())
-                    .get(&key)
+                octarium_ui_sessions::reading::viewport_cache::Cache::open_bookmarks(
+                    client_dir.clone(),
+                )
+                .get(&key)
                 && (following || entry.capture.bookmark.is_some())
                 && verify(&entry.source)
             {
@@ -880,14 +882,15 @@ fn excerpt_on_return_and_restart(following: bool, deep_restart: bool) {
         return;
     }
     if !following {
-        let target =
-            octarium_ui_sessions::viewport_cache::Cache::open_bookmarks(client_dir.clone())
-                .get(&key)
-                .unwrap()
-                .capture
-                .bookmark
-                .clone()
-                .expect("durable capture");
+        let target = octarium_ui_sessions::reading::viewport_cache::Cache::open_bookmarks(
+            client_dir.clone(),
+        )
+        .get(&key)
+        .unwrap()
+        .capture
+        .bookmark
+        .clone()
+        .expect("durable capture");
         // This probe bypasses the production pager to check strict hit/miss
         // semantics. Transient registry contention is neither a hit nor a miss.
         let lookup = |target: octarium_api::MessageKey| {
@@ -1696,7 +1699,7 @@ fn editor_recovers_file_draft_from_a_preexisting_session() {
                 text: "retained from existing session".into(),
                 baseline_text: None,
                 baseline_fingerprint: None,
-                line_ending: octarium_store::files::LineEnding::Lf,
+                line_ending: octarium_domain::files::LineEnding::Lf,
                 source_state: DraftSourceState::Deleted,
             },
         )

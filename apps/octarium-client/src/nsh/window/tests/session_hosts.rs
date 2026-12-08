@@ -30,7 +30,7 @@ use octarium_ui_sessions::{
         protocol::{EditorEvent, EditorSnapshot, EventKind as EditorKind, Selection},
     },
     controller::*,
-    row::{RowRecord, SessionRow},
+    reading::row::{RowRecord, SessionRow},
 };
 use octarium_ui_window::dock::tiling::LeafId;
 

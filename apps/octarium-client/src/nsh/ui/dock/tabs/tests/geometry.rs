@@ -1,7 +1,7 @@
 //! Mounted production tab text; AppKit scroll/paint behavior is a separate gate.
 use nsh_core::{ApproxTextEngine, Core, EllipsizeMode, MountItem, Points, Size, element::Root};
 use octarium_domain::settings::locale::SupportedLocale;
-use octarium_ui_sessions::row::{RowRecord, SessionRow};
+use octarium_ui_sessions::reading::row::{RowRecord, SessionRow};
 use octarium_ui_theme::style::dimension;
 use octarium_ui_window::menu::tests::MenuHarness;
 

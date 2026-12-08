@@ -4,7 +4,7 @@ use octarium_domain::workspace::ProjectId;
 
 use crate::{
     controller::{AgentIntent, CreatedSession},
-    row::SessionRow,
+    reading::row::SessionRow,
 };
 
 pub struct SelectionProjection<'a> {

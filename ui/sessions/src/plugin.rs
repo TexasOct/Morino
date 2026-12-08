@@ -16,15 +16,16 @@ use octarium_ui_plugin::{
 
 use crate::{
     controller::{DraftFactory, SessionDraftStore, mailbox},
+    reading::viewport_cache,
     runtime::SessionsWorkspaceOwner,
-    viewport_cache,
 };
 
 mod handle;
+mod invalidations;
+mod prewarm;
 mod publication;
 mod request_gate;
 mod runtime;
-mod tab;
 mod workspace_window;
 
 #[cfg(test)]
@@ -34,11 +35,6 @@ pub use self::{
     handle::SessionsHandle,
     publication::{SessionsPublication, SessionsSlot},
     runtime::SessionsFeature,
-    tab::{
-        SessionRowFacts, SessionTabHost, drag_identity as session_drag_identity,
-        primary as session_primary, restore_host as session_restore_host,
-        restore_selection as session_restore_selection, select as session_select,
-    },
     workspace_window::{SessionsPlugin, SessionsWindowHost},
 };
 
@@ -161,7 +157,7 @@ where
         feature,
         gate,
         window: Some(Box::new(SessionsPlugin)),
-        kinds: &[crate::tab::KIND_ID],
+        kinds: &[crate::window::tab::KIND_ID],
         handle,
     }
 }

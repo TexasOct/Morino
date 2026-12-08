@@ -5,7 +5,7 @@ use octarium_ui_files::{browser::FilesView, view::FilesModel};
 use octarium_ui_git::reader::GitView;
 pub(in crate::nsh) use octarium_ui_git::reader::WorkspaceGitSummary;
 use octarium_ui_sessions::{
-    composer::state::ComposerModel, controller::mailbox::Watermarks, row::SessionRow,
+    composer::state::ComposerModel, controller::mailbox::Watermarks, reading::row::SessionRow,
 };
 
 // Registry row contract for the existing draft and sidebar views.
@@ -14,8 +14,8 @@ pub(in crate::nsh) use crate::runtime::snapshot::{
     ATTACHED_DAEMON_ROW, DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState,
     ProjectRow, ReconnectSnapshot, Snapshot, WorkspaceRow,
 };
-use octarium_ui_sessions::history::projection::HistoryView;
-pub(in crate::nsh) use octarium_ui_sessions::tab::SessionTabSnapshot;
+use octarium_ui_sessions::reading::history::projection::HistoryView;
+pub(in crate::nsh) use octarium_ui_sessions::window::tab::SessionTabSnapshot;
 
 /// The connection fact the host pill states. The UI renders it in the current
 /// locale; the session count is read live from the model.
@@ -70,8 +70,8 @@ pub(crate) struct Model {
     /// retained row and tab is stale regardless of its revision.
     pub(crate) sessions_reset: bool,
     pub(crate) history: std::collections::HashMap<octarium_api::SessionKey, HistoryView>,
-    pub(crate) viewport_previews: octarium_ui_sessions::viewport_cache::Previews,
-    pub(crate) viewport_handoffs: octarium_ui_sessions::viewport_cache::Handoffs,
+    pub(crate) viewport_previews: octarium_ui_sessions::reading::viewport_cache::Previews,
+    pub(crate) viewport_handoffs: octarium_ui_sessions::reading::viewport_cache::Handoffs,
     pub(crate) session_tabs:
         std::collections::HashMap<octarium_api::SessionKey, SessionTabSnapshot>,
     /// The App submission whose CreateSession request is still open.
@@ -117,21 +117,20 @@ impl Model {
         &self,
         key: &octarium_api::SessionKey,
         cached: Option<&octarium_domain::workspace::SessionTabLabel>,
-    ) -> octarium_ui_sessions::tab::SessionTabFacts {
-        let settings =
-            self.session_tabs
-                .get(key)
-                .map(|facts| octarium_ui_sessions::tab::SettingsFacts {
-                    agent: facts.settings_agent.clone(),
-                    history_loading: facts.history_loading,
-                });
-        octarium_ui_sessions::tab::SessionTabFacts::from_host(
+    ) -> octarium_ui_sessions::window::tab::SessionTabFacts {
+        let settings = self.session_tabs.get(key).map(|facts| {
+            octarium_ui_sessions::window::tab::SettingsFacts {
+                agent: facts.settings_agent.clone(),
+                history_loading: facts.history_loading,
+            }
+        });
+        octarium_ui_sessions::window::tab::SessionTabFacts::from_host(
             self.sessions
                 .iter()
                 .find(|row| &row.key == key)
                 .map(|row| row.title.clone()),
             settings,
-            cached.map(|label| octarium_ui_sessions::tab::SavedLabel {
+            cached.map(|label| octarium_ui_sessions::window::tab::SavedLabel {
                 title: label.title.clone(),
                 agent: label.agent,
             }),

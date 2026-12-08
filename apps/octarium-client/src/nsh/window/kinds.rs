@@ -185,7 +185,7 @@ pub(crate) fn close_rows(state: &ViewState, pane: Option<&[PaneItem]>) -> Vec<Cl
 pub(super) fn window_close_rows(state: &ViewState) -> Vec<ClosePromptItem> {
     let mut rows = close_rows(state, None);
     rows.extend(
-        octarium_ui_sessions::first_prompt::workspace::close_summary(
+        octarium_ui_sessions::window::first_prompt::workspace::close_summary(
             state.first_send_pending(),
             || {
                 state

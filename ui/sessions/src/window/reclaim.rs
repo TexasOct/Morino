@@ -2,7 +2,7 @@
 use octarium_api::SessionKey;
 use octarium_ui_window::dock::retained::RetainedContent;
 
-use crate::row::SessionRow;
+use crate::reading::row::SessionRow;
 
 use super::{HostId, SessionComposerHost, SessionDock, SessionsWindowState};
 

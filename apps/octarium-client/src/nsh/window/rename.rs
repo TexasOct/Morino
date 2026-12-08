@@ -49,7 +49,7 @@ impl Target {
         match self {
             Self::Project(_) => validate_registry_name(value),
             Self::Workspace(capture) => validate_name(&model.workspaces, &capture.workspace, value),
-            Self::Session(_) => octarium_ui_sessions::tab::validate_session_title(value)
+            Self::Session(_) => octarium_ui_sessions::window::tab::validate_session_title(value)
                 .map_err(|_| NameError::Invalid),
         }
     }

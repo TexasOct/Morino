@@ -49,12 +49,44 @@ fn old_flat_ui_owners_are_gone() {
             path.display()
         );
     }
+    // Session modules live under their business owner: `reading`, `window`,
+    // `controller`, or `plugin`, never as flat feature modules.
+    for name in [
+        "agent_selection.rs",
+        "context_usage.rs",
+        "draft.rs",
+        "first_prompt.rs",
+        "history.rs",
+        "history_feedback.rs",
+        "kind.rs",
+        "publication.rs",
+        "plugin/tab.rs",
+        "row.rs",
+        "tab.rs",
+        "transcript.rs",
+        "transport.rs",
+        "viewport_cache.rs",
+    ] {
+        let path = member_source("octarium-ui-sessions", name);
+        assert!(
+            !path.exists(),
+            "{} belongs under its business owner module",
+            path.display()
+        );
+    }
 }
 
 #[test]
 fn reviewed_feature_hierarchy_exists() {
     let required = [
         ("octarium-ui-sessions", "controller.rs"),
+        ("octarium-ui-sessions", "controller/transport.rs"),
+        ("octarium-ui-sessions", "reading.rs"),
+        ("octarium-ui-sessions", "reading/history.rs"),
+        ("octarium-ui-sessions", "reading/transcript.rs"),
+        ("octarium-ui-sessions", "window/tab.rs"),
+        ("octarium-ui-sessions", "window/tab/host.rs"),
+        ("octarium-ui-sessions", "plugin/invalidations.rs"),
         ("octarium-ui-sessions", "controller/custody.rs"),
         ("octarium-ui-sessions", "controller/drafts.rs"),
         ("octarium-ui-sessions", "controller/queue.rs"),

@@ -6,7 +6,7 @@ use octarium_ui_window::window::{
 };
 
 use super::{pane::item::PaneItem, *};
-use octarium_ui_sessions::tab::SessionActivityTracker;
+use octarium_ui_sessions::window::tab::SessionActivityTracker;
 
 #[cfg(test)]
 mod tests;

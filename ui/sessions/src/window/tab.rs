@@ -6,8 +6,14 @@
 //! carries a cold or still-loading session.
 mod activity;
 mod drag;
+pub mod host;
 
 pub use activity::{SessionActivityTracker, SessionTabSnapshot};
+pub use host::{
+    SessionRowFacts, SessionTabHost, drag_identity as session_drag_identity,
+    primary as session_primary, restore_host as session_restore_host,
+    restore_selection as session_restore_selection, select as session_select,
+};
 pub mod saved;
 
 pub use drag::source_selection_after_drag;

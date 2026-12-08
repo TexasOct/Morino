@@ -7,14 +7,18 @@ use std::{
 };
 
 use nsh_base::input;
+use nsh_core::prelude::*;
 use nsh_core::{
     ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size,
     element::{Root, reactive::create_root},
 };
 use octarium_ui_theme::style::dimension;
-use octarium_ui_window::dock::tiling::LeafId;
+use octarium_ui_window::dock::{
+    projection::*,
+    tiling::{Axis, LeafId, Projection},
+};
 
-use crate::nsh::{ui::dock::projection::*, window::pane::projection::Pane};
+use crate::nsh::window::{ViewState, pane::projection::Pane};
 
 type NativeInputs = Rc<RefCell<HashMap<LeafId, (ElementRef, Signal<String>)>>>;
 #[derive(Clone)]
@@ -48,7 +52,7 @@ fn Driver() -> impl IntoElement {
 fn TilesFixture() -> impl IntoElement {
     let state = ViewState::fixture_unavailable();
     let size = signal((1600.0, 1000.0));
-    let projection = crate::nsh::ui::dock::projection::projection(
+    let projection = octarium_ui_window::dock::projection::projection(
         state.clone(),
         size,
         computed(|| dimension::BORDER),

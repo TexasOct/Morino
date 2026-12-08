@@ -7,7 +7,7 @@ use nsh_core::{
 use octarium_ui_theme::style::{self, ModernStyled, SurfaceRole};
 
 use super::*;
-use crate::nsh::ui::shell::menu::tests::MenuHarness;
+use octarium_ui_window::menu::tests::MenuHarness;
 
 #[test]
 fn only_known_windowed_modes_enable_material() {

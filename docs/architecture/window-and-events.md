@@ -62,7 +62,7 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 | 行为 | 契约 | 谁实现，谁调度 |
 | --- | --- | --- |
 | 页面挂载 | [`Page`](../../ui/window/src/lib.rs) 提供 `DESCRIPTOR` 与 `mount`；宿主用 `Registry::register(Surface, factory)` 指定位置 | 功能 crate 提供页面；[`Registry`](../../ui/window/src/registry.rs) 由 Shell 持有，按 `Surface` 和 `PageId` 调用工厂。 |
-| 标签外观与种类策略 | [`Tab`](../../ui/window/src/window/tab.rs) 提供标题、关闭标题、无障碍信息、脏状态和装饰；`TabKind` 按资源身份与宿主事实返回对应的 `Tab`，并声明持久化、后端依赖、原生内容和合并策略 | 会话、文件、终端和 Git 提供各自的 kind；[`window/kinds.rs`](../../apps/octarium-client/src/nsh/window/kinds.rs) 集中注册，[`tabs/dispatch.rs`](../../apps/octarium-client/src/nsh/ui/dock/tabs/dispatch.rs) 按 kind 查找。外观 trait 不负责选择、拖放或完成关闭。 |
+| 标签外观与种类策略 | [`Tab`](../../ui/window/src/window/tab.rs) 提供标题、关闭标题、无障碍信息、脏状态和装饰；`TabKind` 按资源身份与宿主事实返回对应的 `Tab`，并声明持久化、已观测行的落位、关闭后的活动记录、后端依赖、原生内容和合并策略 | 会话、文件、终端、浏览器和 Git 在各自 crate 的 `kind.rs` 实现 kind；[`tabs.rs`](../../apps/octarium-client/src/nsh/window/tabs.rs) 用一行一个 kind 的清单注册，标签展示由 kind 自己通过宿主 trait 提供的展示事实组装。标签栏本身、行样式、关闭目标和面板菜单由 [`dock/tabs.rs`](../../ui/window/src/dock/tabs.rs) 持有。外观 trait 不负责选择、拖放或完成关闭。 |
 | 关闭排队与执行 | [`CloseJob`](../../ui/window/src/window/close.rs) 通过 `poll`、`decide`、`needs_decision` 暴露关闭工作的进度和决策点 | [`Pane`](../../apps/octarium-client/src/nsh/window/pane/projection.rs) 受理标签或分栏关闭；Shell 的 [`closing.rs`](../../apps/octarium-client/src/nsh/window/closing.rs) 统一排队、确认、轮询和更新布局，按 `CloseBehavior` 描述符选择工作。用户同意不等于关闭作业已经完成。 |
 
 ### 由回调、数据或描述符承担的行为
@@ -76,11 +76,11 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 | 窗口生命周期与原生事件 | NSH `Window` / `WindowRef`（类型），`WindowEvent`（枚举）以及状态、关闭、焦点等回调 | NSH 和平台路由并回报；[`app.rs`](../../apps/octarium-client/src/nsh/app.rs) 声明窗口，[`Desktop`](../../apps/octarium-client/src/nsh/app/desktop.rs) 决定显示、隐藏、关闭与重开。 |
 | 快捷键、取消、焦点恢复 | `on_key_with` 及局部 handler；没有通用 `Input` 或 `Dismissable` trait 负责这些路由 | Shell 的 [`bindings.rs`](../../apps/octarium-client/src/nsh/app/bindings.rs) 与 [`Layout::dismiss_overlay`](../../apps/octarium-client/src/nsh/ui/shell/layout.rs) 决定快捷键和取消的归属；[`window/focus.rs`](../../apps/octarium-client/src/nsh/window/focus.rs) 恢复内容焦点，原生控件保留文本编辑与 IME。 |
 | 分栏激活、标签选中与默认入口 | `ViewState::activate` 与 `Pane::select`；同一条标签类型记录可提供选中钩子与主标签来源；没有钩子时正常更新分栏选择 | [`pane.rs`](../../apps/octarium-client/src/nsh/window/pane.rs)、[`pane/projection.rs`](../../apps/octarium-client/src/nsh/window/pane/projection.rs) 决定选中与激活，`kinds/select.rs` 与 `kinds/primary.rs` 接入特例。窗口前台状态仍由 [`tab_activity.rs`](../../apps/octarium-client/src/nsh/window/tab_activity.rs) 独立判断。 |
-| 标签内容 | Dock 按 `TabKind` 选择标签内容工厂，原生内容走 `TabKind::native_body` | [`dock/body.rs`](../../apps/octarium-client/src/nsh/ui/dock/body.rs) 装配工厂；若内容再挂载 Dock 页面，页注册仍是单独一步。 |
+| 标签内容 | Dock 按 `TabKind` 选择标签内容工厂，原生内容走 `TabKind::native_body` | [`dock/body.rs`](../../ui/window/src/dock/body.rs) 持有工厂注册表，client 的 [`body.rs`](../../apps/octarium-client/src/nsh/ui/dock/body.rs) 只列出已注册的 kind；若内容再挂载 Dock 页面，页注册仍是单独一步。 |
 | 标签拖放 | `TabDrag`、`DragSession` 和命中位置是共享数据与回调；标签类型记录可提供准备与轮询钩子；没有钩子时直接进入提交流程 | [`ui/window::dock::drag`](../../ui/window/src/dock/drag.rs) 管测量与拖动状态；Shell 的 [`drag/gesture.rs`](../../apps/octarium-client/src/nsh/window/drag/gesture.rs) 管手势与预览，[`drop_tab_to`](../../apps/octarium-client/src/nsh/window/drag.rs) 提交布局变更，`kinds/drag.rs` 接入资源准备。 |
 | 标签与布局保存、恢复 | 恢复选择与宿主的钩子按标签类型注册；布局编解码单独维护；保存的 Dock 数据不是原生窗口坐标 | Shell 的 [`restore_dock`](../../apps/octarium-client/src/nsh/window/persistence.rs) 重建分栏和标签，由 `kinds/persistence.rs` 与 `kinds/restore.rs` 解释各类记录并恢复选择或宿主状态。 |
 
-新增嵌入页面只需提供页面工厂。新增标签类型时，在 [`PaneItem`](../../ui/window/src/pane.rs)（以及需要自定义载荷的 `PanePayload`）接入标签身份，再到 [`window/kinds.rs`](../../apps/octarium-client/src/nsh/window/kinds.rs) 的 `BUILT_INS` 添加一条记录：先提供 `TabKind`，再按需指定选择、关闭、拖放与恢复钩子。需要 Dock 内容工厂的标签在 `dock/body.rs` 装配。不要为缺省行为另写空实现。[`ResourceIdentity`](../../ui/window/src/placement.rs) 与 [`Placements`](../../ui/window/src/placement.rs) 由 `ui/window` 持有通用结构。
+新增嵌入页面只需提供页面工厂。新增标签类型时，在 [`PaneItem`](../../ui/window/src/pane.rs)（以及需要自定义载荷的 `PanePayload`）接入标签身份，再到 [`window/kinds.rs`](../../apps/octarium-client/src/nsh/window/kinds.rs) 的 `builtins()` 添加一条记录：先提供 `TabKind`，再按需指定选择、关闭、拖放与恢复钩子。需要 Dock 内容工厂的标签在 `dock/body.rs` 装配。不要为缺省行为另写空实现。[`ResourceIdentity`](../../ui/window/src/placement.rs) 与 [`Placements`](../../ui/window/src/placement.rs) 由 `ui/window` 持有通用结构。
 
 ## 如何构建一个功能模块
 

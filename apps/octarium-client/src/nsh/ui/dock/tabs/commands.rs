@@ -1,5 +1,8 @@
 //! One captured command inventory for tab context menus and the pane header.
 //! Opening it never activates a tab. Splits reuse the existing move transaction.
+use octarium_ui_theme::style::dimension;
+use octarium_ui_window::menu;
+
 use super::*;
 use crate::nsh::window::pane::placement::ResourcePlacementId;
 
@@ -157,7 +160,7 @@ impl Target {
 pub(super) fn context(
     state: ViewState,
     pane: Pane,
-    row: ReadSignal<TabRow>,
+    row: Memo<TabRow>,
     compact: Memo<bool>,
     presentation: (ElementRef, Memo<bool>),
     button: impl IntoElement,

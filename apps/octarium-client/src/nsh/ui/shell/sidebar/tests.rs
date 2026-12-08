@@ -14,7 +14,7 @@ fn HostMenuFixture() -> impl IntoElement {
 
 #[test]
 fn host_selector_opens_on_primary_press_and_closes_on_escape() {
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    use octarium_ui_window::menu::tests::MenuHarness;
     let mut ui = MenuHarness::without_motion(&Root::new::<HostMenuFixture>(|| ()), 450.0, 500.0);
     assert!(!ui.has_menu());
     ui.press("Show hosts");
@@ -64,7 +64,7 @@ fn HostManagerFixture() -> impl IntoElement {
 
 #[test]
 fn host_menu_manage_keeps_local_and_allows_saved_host_removal() {
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    use octarium_ui_window::menu::tests::MenuHarness;
     let dir = tempfile::Builder::new()
         .prefix("hosts-ui-")
         .tempdir_in("/tmp")
@@ -236,7 +236,7 @@ fn FooterActionsFixture(props: FooterActionsFixtureProps) -> impl IntoElement {
 fn footer_actions_stay_aligned_and_settings_keeps_keyboard_feedback() {
     use nsh_core::{AccessibilityRole, platform::Appearance, tailwind::state};
 
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    use octarium_ui_window::menu::tests::MenuHarness;
 
     for (width, chinese, appearance, archives_label, settings_label) in [
         (240.0, true, Appearance::Dark, "归档", "设置"),
@@ -816,7 +816,7 @@ fn mounted_sidebar_drag(case: DragCase) {
 
 #[test]
 fn update_prompt_stays_on_one_line_above_the_divider_and_dismisses_from_its_corner() {
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    use octarium_ui_window::menu::tests::MenuHarness;
 
     let inset = dimension::SIDEBAR_FOOTER_INSET_X;
     let render = |width: f32| {

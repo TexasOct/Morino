@@ -8,9 +8,10 @@ use octarium_api::terminal_agents::{
 };
 use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_ui_terminal::view::{TerminalActions, TerminalTabState};
+use octarium_ui_theme::style::dimension;
 
 use super::*;
-use crate::nsh::ui::shell::menu::tests::MenuHarness;
+use octarium_ui_window::menu::tests::MenuHarness;
 
 fn observed(name: &str, kind: TerminalAgentKind) -> Arc<TerminalAgentSnapshot> {
     let workspace = key("metadata").workspace;

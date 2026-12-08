@@ -2,8 +2,6 @@
 pub(crate) mod inspector;
 pub(crate) mod layout;
 pub(crate) mod material;
-#[cfg(test)]
-pub(crate) mod menu;
 pub(crate) mod naming;
 pub(crate) mod sidebar;
 pub(crate) mod titlebar;

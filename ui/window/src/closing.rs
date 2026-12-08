@@ -2,7 +2,8 @@
 
 use crate::dock::tiling::LeafId;
 pub use crate::window::close::{
-    CloseDecision, CloseDialogEntry, CloseKind, ClosePhase, ClosePrompt, close_dialog,
+    CloseCopy, CloseDecision, CloseDialogEntry, CloseKind, ClosePhase, ClosePrompt, CloseSource,
+    close_dialog, close_presenter,
 };
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiText};

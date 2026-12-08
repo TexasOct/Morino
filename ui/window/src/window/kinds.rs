@@ -38,8 +38,6 @@ impl TabRegistry {
 
 #[cfg(test)]
 mod tests {
-    use std::any::Any;
-
     use super::*;
     use crate::{
         pane::PaneItem,
@@ -55,8 +53,10 @@ mod tests {
 
         fn tab<'a>(
             &self,
-            _identity: &'a dyn Any,
-            _host: Option<Box<dyn Any>>,
+            _host: &dyn TabHost,
+            _item: &'a PaneItem,
+            _status: Option<nsh_core::prelude::Memo<octarium_ui_theme::style::StatusLight>>,
+            _copy: Option<crate::dock::tabs::DockCopy>,
         ) -> Option<Box<dyn Tab + 'a>> {
             None
         }

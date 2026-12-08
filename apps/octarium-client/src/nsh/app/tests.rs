@@ -4,20 +4,21 @@ mod detail_visibility;
 mod draft_navigation;
 mod settings_navigation;
 mod terminal_grid;
-use nsh_core::{Points, element::Root};
-use octarium_domain::settings::locale::SupportedLocale;
-use octarium_ui_settings::view::panel::SettingsPanel;
-use octarium_ui_theme::style::{dimension, shape};
-use octarium_ui_window::dock::tiling::Axis;
-
 use super::{bindings::bind_settings_navigation, *};
 use crate::nsh::ui::{
     pages::{
         workspace::{workspace_area, workspace_inspector, workspace_tiles},
         workspace_draft::draft_area,
     },
-    shell::{inspector, menu::tests::MenuHarness, sidebar},
+    shell::{inspector, sidebar},
 };
+use nsh_core::{Points, element::Root};
+use octarium_domain::settings::locale::SupportedLocale;
+use octarium_ui_settings::view::panel::SettingsPanel;
+use octarium_ui_theme::style::{dimension, shape};
+use octarium_ui_window::dock::tiling::Axis;
+use octarium_ui_window::menu::tests::MenuHarness;
+use std::cell::RefCell;
 
 thread_local! {
     static TILE_NODES: RefCell<Vec<nsh_core::NodeId>> = const { RefCell::new(Vec::new()) };

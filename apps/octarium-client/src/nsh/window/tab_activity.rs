@@ -1,6 +1,9 @@
 //! One observer for the window, not one read receipt per mounted header.
 use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_ui_window::window::{resource::ResourceKey, tab::activity};
+use octarium_ui_window::window::{
+    resource::ResourceKey,
+    tab::activity::{self, ClosedActivity},
+};
 
 use super::{pane::item::PaneItem, *};
 use octarium_ui_sessions::tab::SessionActivityTracker;
@@ -110,10 +113,9 @@ impl ViewState {
                 next.close(&key);
             }
             for key in closed {
-                if key.1.kind() == "terminal" {
-                    next.close(&key);
-                } else {
-                    next.read(&key);
+                match super::kinds::closed_activity(&state, key.1.kind()) {
+                    ClosedActivity::Release => next.close(&key),
+                    ClosedActivity::Read => next.read(&key),
                 }
             }
             let changed = next != state.tab_activity.get_untracked();

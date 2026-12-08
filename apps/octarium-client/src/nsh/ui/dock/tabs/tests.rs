@@ -1,6 +1,8 @@
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
 use octarium_i18n::I18n;
+use octarium_i18n::message::UiValue;
+use octarium_ui_theme::style::dimension;
 
 use super::*;
 

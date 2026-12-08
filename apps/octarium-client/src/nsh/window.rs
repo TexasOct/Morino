@@ -43,13 +43,12 @@ use octarium_api::SessionKey;
 /// Focus target persisted with the window layout. UI emits this value; only
 /// window/persistence writes it into the layout document.
 pub(crate) use octarium_domain::workspace::FocusTarget;
-pub(in crate::nsh) use octarium_domain::workspace::SessionTabLabels;
 
 use octarium_ui_sessions::composer::port::SessionPort;
 #[cfg(test)]
 use octarium_ui_sessions::controller::AgentIntent;
 pub(in crate::nsh) use octarium_ui_store as presentation_contract;
-use octarium_ui_window::dock::tiling::{Axis, LeafId, Tiling};
+use octarium_ui_window::dock::tiling::{LeafId, Tiling};
 use octarium_ui_workspace::selection::{SelectionPublication, WorkspaceSelection};
 pub(crate) use workspace::DraftProjectAdd;
 

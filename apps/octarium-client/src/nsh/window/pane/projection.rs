@@ -182,6 +182,7 @@ impl Pane {
             self.publish_navigation(next);
         }
     }
+
     #[cfg(test)]
     pub(crate) fn open_file(&self, item: PaneItem) {
         if item.kind() == "file" {
@@ -340,14 +341,15 @@ impl ViewState {
                 candidate.kind() == item.kind()
                     && kinds::merge_key(self, candidate.kind(), candidate.identity()).as_ref()
                         == Some(key)
-            } else if super::tabs::pane::is_resource_tab(&item) {
+            } else if super::tabs::pane::is_resource_tab(self, &item) {
                 candidate == &item
             } else {
                 host.is_some_and(|host| kinds::native_body(self, candidate.kind()) == Some(host))
             }
         };
-        let moves_resource =
-            |identity: &ResourceIdentity| super::tabs::pane::item_owns_resource(&item, identity);
+        let moves_resource = |identity: &ResourceIdentity| {
+            super::tabs::pane::item_owns_resource(self, &item, identity)
+        };
         // Plan the complete workspace-local transfer before changing anything.
         let mut next = self.placements.get_untracked();
         let mut origins = Vec::new();
@@ -380,7 +382,7 @@ impl ViewState {
         }
         let resource = self
             .model
-            .with_untracked(|m| super::tabs::pane::identity(self, m, &item))
+            .with_untracked(|_| super::tabs::pane::identity(self, &item))
             .map(|identity| ResourcePlacementId {
                 workspace: workspace.clone(),
                 identity,
@@ -495,7 +497,7 @@ impl Pane {
                 if let Some(identity) = self
                     .state
                     .model
-                    .with_untracked(|model| super::tabs::pane::identity(&self.state, model, item))
+                    .with_untracked(|_| super::tabs::pane::identity(&self.state, item))
                 {
                     placements.resources.remove(&ResourcePlacementId {
                         workspace: workspace.clone(),
@@ -591,7 +593,7 @@ impl Pane {
                 if !kinds::requires_backend(&self.state, item.kind()) {
                     continue;
                 }
-                let identity = super::tabs::pane::identity(&self.state, m, &item)?;
+                let identity = super::tabs::pane::identity(&self.state, &item)?;
                 resources.push((item, identity));
             }
             // Leaf IDs are workspace-local topology addresses, not custody of

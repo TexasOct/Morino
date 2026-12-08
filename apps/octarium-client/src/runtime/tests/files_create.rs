@@ -305,17 +305,12 @@ impl Harness {
         self.worker.poll_features();
         weak
     }
-    pub(crate) fn model(&self) -> Snapshot {
-        self.worker.model.clone()
-    }
+
     pub(crate) fn pump(&mut self) {
         self.worker.poll_features();
         self.worker.pane_commands();
     }
-    pub(crate) fn seed_tree(&mut self, tree: octarium_ui_files::TreeProjectionItem) {
-        self.files.seed_tree_for_test(tree);
-        self.worker.poll_features();
-    }
+
     pub(crate) fn detach(self) -> (Connection, MountedHarness) {
         let Self {
             worker,
@@ -343,6 +338,7 @@ pub(crate) struct MountedHarness {
     files: FilesHandle<RemoteWorkspace>,
     _directory: tempfile::TempDir,
 }
+
 impl MountedHarness {
     pub(crate) fn publish_files_error(&mut self, error: &str) {
         self.files.publish_for_test(
@@ -365,6 +361,7 @@ impl MountedHarness {
         self.worker.poll_features();
         self.worker.pane_commands();
     }
+
     /// Observe the production mailbox boundary before the fixture dispatches it.
     pub(crate) fn take_files_intents(&mut self) -> Vec<octarium_ui_files::browser::FilesIntent> {
         self.files.take_submitted_intents()

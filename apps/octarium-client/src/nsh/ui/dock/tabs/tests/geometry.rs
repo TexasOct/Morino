@@ -2,6 +2,7 @@
 use nsh_core::{ApproxTextEngine, Core, EllipsizeMode, MountItem, Points, Size, element::Root};
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_sessions::row::{RowRecord, SessionRow};
+use octarium_ui_theme::style::dimension;
 
 use crate::nsh::ui::dock::tabs::tests::*;
 
@@ -152,7 +153,7 @@ fn BrowserDockFixture() -> impl IntoElement {
 
 #[test]
 fn browser_opened_from_the_dock_explains_when_no_webview_is_available() {
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    use octarium_ui_window::menu::tests::MenuHarness;
 
     let mut app =
         MenuHarness::without_motion(&Root::new::<BrowserDockFixture>(|| ()), 620.0, 400.0);
@@ -176,8 +177,8 @@ fn browser_opened_from_the_dock_explains_when_no_webview_is_available() {
 
 #[test]
 fn browser_toolbar_wraps_in_narrow_panes_and_uses_touch_targets() {
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
     use nsh_core::platform::{Idiom, Os};
+    use octarium_ui_window::menu::tests::MenuHarness;
 
     for (width, os, idiom, wraps, size) in [
         (620.0, Os::MacOs, Idiom::Desktop, false, 24.0),
@@ -227,8 +228,8 @@ fn browser_toolbar_wraps_in_narrow_panes_and_uses_touch_targets() {
 
 #[test]
 fn browser_invalid_address_uses_the_window_error_toast() {
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
     use nsh_core::{EventKind, EventPayload};
+    use octarium_ui_window::menu::tests::MenuHarness;
 
     let mut app =
         MenuHarness::without_motion(&Root::new::<BrowserDockFixture>(|| ()), 620.0, 400.0);
@@ -257,7 +258,7 @@ fn browser_invalid_address_uses_the_window_error_toast() {
 
 #[test]
 fn browser_workspace_links_use_the_window_dialog_when_no_lane_is_available() {
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    use octarium_ui_window::menu::tests::MenuHarness;
 
     let mut app =
         MenuHarness::without_motion(&Root::new::<BrowserDockFixture>(|| ()), 620.0, 400.0);
@@ -285,7 +286,7 @@ fn browser_workspace_links_use_the_window_dialog_when_no_lane_is_available() {
 
 #[test]
 fn creation_commands_are_in_custom_plus_not_the_options_menu() {
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    use octarium_ui_window::menu::tests::MenuHarness;
 
     let mut app = MenuHarness::without_motion(&Root::new::<LongTitleFixture>(|| ()), 620.0, 400.0);
     for (label, creation) in [("New tab", true), ("Panel options", false)] {
@@ -373,7 +374,7 @@ fn creation_commands_are_in_custom_plus_not_the_options_menu() {
 fn agent_commands_draw_the_existing_official_brand_marks() {
     use nsh_core::Color;
 
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    use octarium_ui_window::menu::tests::MenuHarness;
 
     let mut app = MenuHarness::new(&Root::new::<LongTitleFixture>(|| ()), 620.0, 400.0);
     app.press("New tab");
@@ -397,7 +398,7 @@ fn agent_commands_draw_the_existing_official_brand_marks() {
 
 #[test]
 fn fixed_panel_menus_expand_to_natural_height_without_scrolling() {
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    use octarium_ui_window::menu::tests::MenuHarness;
 
     for label in ["New tab", "Panel options"] {
         let mut natural_height = None::<f32>;

@@ -8,8 +8,8 @@ use octarium_ui_theme::style::{self, ColorRole, dimension, space};
 
 pub use shared::{fit_menu_body, fit_menu_popup_style, menu_separator as separator};
 
-#[cfg(test)]
-mod tests;
+// #[cfg(test)]
+pub mod tests;
 
 pub fn panel_menu(
     icon: &'static str,

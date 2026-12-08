@@ -30,6 +30,7 @@ pub mod daemon;
 pub mod focus;
 pub mod frame;
 pub mod input_protocol;
+pub mod kind;
 pub mod memory;
 pub mod palette;
 pub mod perf;

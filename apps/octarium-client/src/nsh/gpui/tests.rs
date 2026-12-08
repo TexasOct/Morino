@@ -3,7 +3,7 @@ use std::time::Duration;
 use nsh_core::{element::Root, prelude::*};
 
 use super::presentation::*;
-use crate::nsh::ui::shell::menu::tests::MenuHarness;
+use octarium_ui_window::menu::tests::MenuHarness;
 
 fn content(regional: bool) -> AnyElement {
     if regional {

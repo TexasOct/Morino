@@ -92,7 +92,7 @@ fn OverlayCustody() -> impl IntoElement {
 
 #[test]
 fn narrow_drawers_occlude_native_hosts_until_dismissed_or_docked() {
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    use octarium_ui_window::menu::tests::MenuHarness;
     let mut app = MenuHarness::new(&Root::new::<OverlayCustody>(|| ()), 500.0, 900.0);
     // A window that starts compact with no selection opens its directory: that
     // page is the whole shell, so it already holds the native-host lease.
@@ -499,7 +499,7 @@ fn CompactEditorFixture() -> impl IntoElement {
 
 #[test]
 fn compact_editor_tracks_file_navigation_and_returns_to_files_or_session() {
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    use octarium_ui_window::menu::tests::MenuHarness;
 
     let mut app =
         MenuHarness::without_motion(&Root::new::<CompactEditorFixture>(|| ()), 500.0, 900.0);

@@ -5,8 +5,8 @@ use octarium_domain::RuntimeState;
 use octarium_ui_sessions::row::{RowRecord, SessionRow};
 
 use super::*;
-use crate::nsh::ui::shell::menu::tests::MenuHarness;
 use octarium_ui_sessions::tab::SessionTabSnapshot;
+use octarium_ui_window::menu::tests::MenuHarness;
 
 thread_local! {
     static INDICATORS: RefCell<std::collections::HashMap<String, Indicator>> = RefCell::new(Default::default());

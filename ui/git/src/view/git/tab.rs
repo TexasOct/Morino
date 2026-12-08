@@ -224,3 +224,91 @@ impl Tab for GitTabLabel<'_> {
             .into_element()
     }
 }
+
+/// Window facts the Git kind needs: the live scope its tab renders against.
+pub trait GitKindHost {
+    fn git_scope(&self) -> Option<GitScope>;
+}
+
+type Resolver = std::rc::Rc<
+    dyn Fn(&dyn octarium_ui_window::window::tab::TabHost) -> Option<std::rc::Rc<dyn GitKindHost>>,
+>;
+
+/// The Git Dock kind. It renders entirely inside the Dock and owns no backend
+/// resource; the window still supplies the live scope its label reads.
+pub struct GitKind {
+    host: Resolver,
+}
+
+impl GitKind {
+    pub fn new(
+        resolve: impl Fn(
+            &dyn octarium_ui_window::window::tab::TabHost,
+        ) -> Option<std::rc::Rc<dyn GitKindHost>>
+        + 'static,
+    ) -> Self {
+        Self {
+            host: std::rc::Rc::new(resolve),
+        }
+    }
+
+    fn host(
+        &self,
+        host: &dyn octarium_ui_window::window::tab::TabHost,
+    ) -> Option<std::rc::Rc<dyn GitKindHost>> {
+        (self.host)(host)
+    }
+}
+
+impl octarium_ui_window::window::tab::TabKind for GitKind {
+    fn id(&self) -> &'static str {
+        KIND_ID
+    }
+
+    fn tab<'a>(
+        &self,
+        host: &dyn octarium_ui_window::window::tab::TabHost,
+        item: &'a octarium_ui_window::pane::PaneItem,
+        _status: Option<nsh_core::prelude::Memo<octarium_ui_theme::style::StatusLight>>,
+        _copy: Option<octarium_ui_window::dock::tabs::DockCopy>,
+    ) -> Option<Box<dyn Tab + 'a>> {
+        let scope = self.host(host)?.git_scope();
+        build_tab(
+            item.identity(),
+            scope.map(|scope| Box::new(scope) as Box<dyn Any>),
+        )
+    }
+
+    fn requires_backend(&self) -> bool {
+        REQUIRES_BACKEND
+    }
+
+    fn merge_key(&self, identity: &dyn Any) -> Option<String> {
+        merge_key(identity)
+    }
+
+    fn save(
+        &self,
+        _host: &dyn octarium_ui_window::window::tab::TabHost,
+        workspace: &WorkspaceKey,
+        item: &PaneItem,
+        _labels: &mut octarium_domain::workspace::SessionTabLabels,
+    ) -> Option<WorkspacePanelPayload> {
+        GitTab::save_item(item, workspace)
+    }
+
+    fn accepts(&self, payload: &WorkspacePanelPayload) -> bool {
+        matches!(payload, WorkspacePanelPayload::Git)
+    }
+
+    fn restore(
+        &self,
+        _host: &dyn octarium_ui_window::window::tab::TabHost,
+        workspace: &WorkspaceKey,
+        payload: WorkspacePanelPayload,
+        _unopened: &mut octarium_ui_window::window::tab::UnopenedFiles,
+    ) -> Result<PaneItem, String> {
+        GitTab::restore_item(workspace, payload)
+            .ok_or_else(|| octarium_ui_window::window::tab::UNSUPPORTED_TAB.to_owned())
+    }
+}

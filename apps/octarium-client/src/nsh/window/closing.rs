@@ -27,7 +27,7 @@ pub(crate) use octarium_ui_window::closing::{
 };
 use octarium_ui_window::window::{
     close::{CloseDecision, CloseHandle, CloseOrder},
-    close_execution::{CloseHost, CloseJobs},
+    close::{CloseHost, CloseJobs},
 };
 
 use super::{

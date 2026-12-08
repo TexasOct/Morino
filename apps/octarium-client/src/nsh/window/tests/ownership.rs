@@ -11,6 +11,7 @@ use octarium_ui_sessions::{
     controller::{AgentTarget, CreatedSession},
     row::{RowRecord, SessionRow},
 };
+use octarium_ui_window::dock::tiling::Axis;
 
 use crate::nsh::window::{
     closing::ClosePhase,

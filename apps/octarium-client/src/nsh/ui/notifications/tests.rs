@@ -393,7 +393,7 @@ fn ToastOcclusion() -> impl IntoElement {
 
 #[test]
 fn toast_keeps_its_bottom_and_right_insets_at_desktop_and_narrow_sizes() {
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    use octarium_ui_window::menu::tests::MenuHarness;
     let gap = octarium_ui_theme::style::space::LG;
     for (width, height) in [(1180.0, 780.0), (320.0, 480.0)] {
         let mut app = MenuHarness::new(&Root::new::<ToastOcclusion>(|| ()), width, height);
@@ -407,7 +407,7 @@ fn toast_keeps_its_bottom_and_right_insets_at_desktop_and_narrow_sizes() {
 
 #[test]
 fn toast_occlusion_covers_exit_but_not_the_empty_host_and_releases_on_unmount() {
-    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+    use octarium_ui_window::menu::tests::MenuHarness;
     let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
     let _entered = clock.enter();
     let mut app = MenuHarness::new(&Root::new::<ToastOcclusion>(|| ()), 800.0, 600.0);

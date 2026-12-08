@@ -11,7 +11,6 @@ use octarium_ui_window::{
 use super::{
     ViewState, kinds,
     pane::{item::PaneItem, placement::ResourcePlacementId, projection::Pane},
-    tabs,
 };
 
 pub(crate) type Capture = octarium_ui_window::drag::DragCapture<DragAuthority>;
@@ -70,7 +69,7 @@ impl ViewState {
             })
             .collect::<Vec<_>>();
         let authority = if observed.iter().any(|(item, _)| item.kind() == "file") {
-            Some(super::tabs::drag::file_authority(self, &workspace)?)
+            Some(file_authority(self, &workspace)?)
         } else {
             None
         };
@@ -115,7 +114,7 @@ impl ViewState {
                     && m.request == capture.request
                     && m.service == capture.service
             })
-            && tabs::drag::file_authority_is_current(self, capture)
+            && file_authority_is_current(self, capture)
             && self.topology.get() == capture.topology
             && self.placements.get() == capture.placements
             && self.closes.get() == capture.closes
@@ -271,7 +270,7 @@ impl ViewState {
         let origin = self.for_leaf(capture.source.0);
         let destination = self.for_leaf(next.0);
         batch(|| {
-            tabs::drag::publish_selection(
+            publish_selection(
                 &origin,
                 &destination,
                 item,
@@ -292,3 +291,53 @@ impl ViewState {
 
 #[cfg(test)]
 pub(in crate::nsh) mod tests;
+
+/// The editor that authorizes a file drop in `workspace`.
+pub(crate) fn file_authority(
+    state: &ViewState,
+    workspace: &octarium_api::WorkspaceKey,
+) -> Option<octarium_ui_files::editor::DragAuthority> {
+    octarium_ui_files::window::file_drag_authority(state, workspace)
+}
+
+pub(crate) fn file_authority_is_current(state: &ViewState, capture: &Capture) -> bool {
+    state.model.with(|model| {
+        octarium_ui_files::window::file_drag_authority_is_current(
+            state,
+            capture,
+            model.files.scope.as_ref(),
+        )
+    })
+}
+
+pub(crate) fn publish_selection(
+    origin: &ViewState,
+    destination: &ViewState,
+    item: &PaneItem,
+    moved_selection: bool,
+    source_fallback: Option<&PaneItem>,
+    source_items: &[PaneItem],
+) {
+    let moved_session = item.as_session();
+    let fallback = source_fallback.and_then(PaneItem::as_session);
+    if let Some(selection) = octarium_ui_sessions::tab::source_selection_after_drag(
+        origin.selected.get_untracked().as_ref(),
+        moved_session,
+        moved_selection,
+        fallback,
+        source_items.iter().filter_map(PaneItem::as_session),
+    ) {
+        origin.selected.set(selection);
+    }
+    if moved_selection {
+        origin.primary_surface.set(fallback.is_some());
+    }
+    origin.selection_revision.update(|revision| *revision += 1);
+    if let Some(key) = moved_session {
+        destination.selected.set(Some(key.clone()));
+    }
+    destination.primary_surface.set(moved_session.is_some());
+    destination
+        .selection_revision
+        .update(|revision| *revision += 1);
+}

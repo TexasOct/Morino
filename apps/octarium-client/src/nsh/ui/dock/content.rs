@@ -2,11 +2,12 @@
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
+use octarium_ui_window::dock::tiling::Projection;
+
 use octarium_ui_files::view::editor::FileDock;
 use octarium_ui_sessions::window::SessionDock;
 use octarium_ui_syntax::service::SyntaxService;
 use octarium_ui_terminal::view::{TerminalDock, TerminalDockActions, TerminalFocus, TerminalFont};
-use octarium_ui_window::dock::{retained::RetainedContent, tiling::Projection};
 
 use crate::nsh::{
     host::NativeClips,
@@ -278,7 +279,10 @@ pub(in crate::nsh::ui) fn mount(
             .into_element()
         }),
     };
-    dock.child(files.mount())
-        .child(terminals.mount())
-        .child(sessions.mount())
+    let mut layers = octarium_ui_window::dock::retained::DockLayers::new();
+    layers
+        .register(files)
+        .register(terminals)
+        .register(sessions);
+    layers.mount(dock)
 }

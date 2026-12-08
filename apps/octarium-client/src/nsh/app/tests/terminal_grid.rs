@@ -16,7 +16,7 @@ use octarium_ui_terminal::{
     view::{TerminalLeaf, terminal_body},
 };
 
-use crate::nsh::ui::shell::menu::tests::MenuHarness;
+use octarium_ui_window::menu::tests::MenuHarness;
 
 #[derive(Default)]
 struct Lane {

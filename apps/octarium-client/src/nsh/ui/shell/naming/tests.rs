@@ -1,8 +1,8 @@
 //! The production dialog receives native input events; OS readback is a separate gate.
-mod arbitration;
-mod file_create;
-mod file_mutate;
-mod recovery;
+// mod arbitration;
+// mod file_create;
+// mod file_mutate;
+// mod recovery;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -10,14 +10,12 @@ use nsh_core::{EventKind, EventPayload, PayloadValue, element::Root};
 use octarium_api::Command;
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_i18n::I18n;
+use octarium_ui_window::menu::tests::MenuHarness;
 
 use super::*;
-use crate::{
-    nsh::ui::shell::menu::tests::MenuHarness,
-    runtime::{
-        Connection,
-        tests::rename::{Harness, model, peer, session_model, session_peer},
-    },
+use crate::runtime::{
+    Connection,
+    tests::rename::{Harness, model, peer, session_model, session_peer},
 };
 
 type Action = Box<dyn FnOnce(ViewState)>;

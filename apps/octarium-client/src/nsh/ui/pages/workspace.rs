@@ -4,9 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 pub(in crate::nsh) use inspector::workspace_inspector_for_handoff;
 #[cfg(test)]
-pub(in crate::nsh) use inspector::{
-    opening_inspector_space, register_files_for_test, workspace_inspector,
-};
+pub(in crate::nsh) use inspector::{opening_inspector_space, workspace_inspector};
 use nsh_core::prelude::*;
 use octarium_ui_theme::style::{ModernStyled, dimension, space, typography};
 
@@ -157,7 +155,7 @@ pub(in crate::nsh) fn workspace_tiles(
     copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
     syntax: Option<octarium_ui_syntax::service::SyntaxService>,
 ) -> impl IntoElement {
-    use crate::nsh::ui::dock::projection as tiles;
+    use octarium_ui_window::dock::projection as tiles;
     let (file_family, terminal_font) = content_fonts;
     let (workspace_visible, early_header) = presentation;
     let model = state.model;

@@ -9,10 +9,12 @@ use nsh_core::{EventKind, EventPayload, element::Root, prelude::*};
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_i18n::I18n;
 
+use octarium_ui_window::menu::tests::MenuHarness;
+
 use super::super::*;
 use crate::{
     nsh::{
-        ui::shell::{menu::tests::MenuHarness, naming::naming},
+        ui::shell::naming::naming,
         window::{model::ProjectRow, pane::projection::Pane},
     },
     runtime::{

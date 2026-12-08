@@ -23,7 +23,9 @@ fn FilesWakeFixture() -> impl IntoElement {
 fn files_publication_reaches_the_window_without_advancing_timers() {
     use nsh_core::element::Root;
 
-    use crate::{nsh::ui::shell::menu::tests::MenuHarness, runtime::tests::files_create::Harness};
+    use octarium_ui_window::menu::tests::MenuHarness;
+
+    use crate::runtime::tests::files_create::Harness;
 
     let (connection, mut runtime) = Harness::new().detach();
     FILES_CONNECTION.with(|slot| *slot.borrow_mut() = Some(connection));

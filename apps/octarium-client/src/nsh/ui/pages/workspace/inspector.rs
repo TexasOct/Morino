@@ -332,15 +332,6 @@ fn register_subagents(
         .expect("the Subagents drawer is registered once");
 }
 
-#[cfg(test)]
-pub(in crate::nsh) fn register_files_for_test(
-    pages: &mut octarium_ui_window::Registry,
-    state: ViewState,
-    copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
-) {
-    register_files(pages, state, copy);
-}
-
 /// Mount the Files tree. Opening a file is App navigation: it refuses during
 /// composition, hands the file to the selected workspace's editor and shows
 /// the retained file destination.

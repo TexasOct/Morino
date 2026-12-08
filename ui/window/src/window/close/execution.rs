@@ -1,10 +1,7 @@
 //! Retain and poll captured window closes.
 use std::cell::RefCell;
 
-use super::close::{CloseDecision, CloseHandle, CloseOrder, CloseProgress};
-
-#[cfg(test)]
-mod tests;
+use super::{CloseDecision, CloseHandle, CloseOrder, CloseProgress};
 
 pub struct CloseJobs<C, R> {
     jobs: RefCell<Vec<Job<C, R>>>,

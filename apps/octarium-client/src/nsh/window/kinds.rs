@@ -6,6 +6,9 @@
 
 use std::any::Any;
 
+use nsh_core::prelude::Memo;
+use octarium_ui_theme::style::StatusLight;
+
 use octarium_api::WorkspaceKey;
 use octarium_ui_window::{
     dock::tiling::{Edge, LeafId},
@@ -34,11 +37,13 @@ fn with_kind<R>(
 
 pub(crate) fn tab<'a>(
     state: &ViewState,
-    kind: &str,
-    identity: &'a dyn Any,
-    host: Option<Box<dyn Any>>,
+    item: &'a PaneItem,
+    status: Option<Memo<StatusLight>>,
+    copy: Option<crate::nsh::window::tabs::TabCopy>,
 ) -> Option<Box<dyn Tab + 'a>> {
-    with_kind(state, kind, |kind| kind.tab(identity, host))?
+    with_kind(state, item.kind(), |kind| {
+        kind.tab(state, item, status, copy)
+    })?
 }
 
 pub(crate) fn requires_backend(state: &ViewState, kind: &str) -> bool {
@@ -105,10 +110,13 @@ pub(crate) fn settle_local_close(state: &ViewState, item: &PaneItem, workspace: 
 }
 
 pub(crate) fn any_blocks_navigation(state: &ViewState) -> bool {
-    state
-        .tab_registry
-        .iter()
-        .any(|kind| kind.blocks_navigation(state))
+    state.tab_registry.iter().any(|kind| {
+        let blocked = kind.blocks_navigation(state);
+        if blocked {
+            eprintln!("DEBUG blocks_navigation kind={}", kind.id());
+        }
+        blocked
+    })
 }
 
 /// The exact resource `item` moves, from its kind or from the window's own
@@ -123,11 +131,7 @@ pub(crate) fn drag_capture(state: &ViewState, item: &PaneItem) -> Option<Resourc
                 .and_then(|drag| drag.identity(state, item, &workspace))
         })
     } else {
-        Some(
-            state
-                .model
-                .with(|model| tabs::pane::identity(state, model, item)),
-        )
+        Some(state.model.with(|_| tabs::pane::identity(state, item)))
     };
     Some(ResourcePlacementId {
         workspace,
@@ -205,6 +209,96 @@ pub(crate) fn close_order(state: &ViewState, identity: &ResourceIdentity) -> Clo
 
 pub(crate) fn admits_close(state: &ViewState, identity: &ResourceIdentity) -> bool {
     with_kind(state, identity.kind(), |kind| kind.close().is_some()).unwrap_or(false)
+}
+
+/// The exact backend resource behind one item, from its registered kind.
+pub(crate) fn resource(state: &ViewState, item: &PaneItem) -> Option<ResourceIdentity> {
+    with_kind(state, item.kind(), |kind| kind.resource(state, item)).flatten()
+}
+
+/// Whether the kind's tabs move as backend resources.
+pub(crate) fn carries_resource(state: &ViewState, kind: &str) -> bool {
+    with_kind(state, kind, |known| known.carries_resource()).unwrap_or(false)
+}
+
+/// Whether `item` is the tab for its kind's exact resource identity.
+pub(crate) fn owns_resource(
+    state: &ViewState,
+    item: &PaneItem,
+    identity: &ResourceIdentity,
+) -> bool {
+    with_kind(state, item.kind(), |kind| {
+        kind.owns_resource(item, identity)
+    })
+    .unwrap_or(false)
+}
+
+/// Every registered kind's add-menu contributions, in kind order.
+pub(crate) fn add_menu(state: &ViewState) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
+    state
+        .tab_registry
+        .iter()
+        .flat_map(|kind| kind.add_menu(state))
+        .collect()
+}
+
+/// Act on one contribution, back through the kind that made it.
+pub(crate) fn menu_action(state: &ViewState, kind: &str, id: &str) {
+    let _ = with_kind(state, kind, |kind| kind.menu_action(state, id));
+}
+
+/// Whether `kind` closes only through a captured resource identity.
+pub(crate) fn closes_with_captured_identity(state: &ViewState, kind: &str) -> bool {
+    with_kind(state, kind, |known| known.closes_with_captured_identity()).unwrap_or(false)
+}
+
+/// What closing one tab of `kind` leaves in the activity ledger.
+pub(crate) fn closed_activity(
+    state: &ViewState,
+    kind: &str,
+) -> octarium_ui_window::window::tab::activity::ClosedActivity {
+    with_kind(state, kind, |known| known.closed_activity())
+        .unwrap_or(octarium_ui_window::window::tab::activity::ClosedActivity::Read)
+}
+
+/// Every registered kind's observed rows after a model refresh.
+pub(crate) fn observed(
+    state: &ViewState,
+    workspace: &WorkspaceKey,
+) -> Vec<octarium_ui_window::window::reconcile::Observed> {
+    state
+        .tab_registry
+        .iter()
+        .flat_map(|kind| kind.observed(state, workspace))
+        .collect()
+}
+
+/// The kind's own saved payload for an item, dispatched by registration.
+pub(crate) fn save(
+    state: &ViewState,
+    workspace: &WorkspaceKey,
+    item: &PaneItem,
+    labels: &mut octarium_domain::workspace::SessionTabLabels,
+) -> Option<octarium_domain::workspace::WorkspacePanelPayload> {
+    with_kind(state, item.kind(), |kind| {
+        kind.save(state, workspace, item, labels)
+    })
+    .flatten()
+}
+
+/// The first registered kind that owns this saved payload restores it.
+pub(crate) fn restore(
+    state: &ViewState,
+    workspace: &WorkspaceKey,
+    payload: octarium_domain::workspace::WorkspacePanelPayload,
+    unopened: &mut octarium_ui_window::window::tab::UnopenedFiles,
+) -> Result<PaneItem, String> {
+    let kind = state
+        .tab_registry
+        .iter()
+        .find(|kind| kind.accepts(&payload))
+        .ok_or_else(|| octarium_ui_window::window::tab::UNSUPPORTED_TAB.to_owned())?;
+    kind.restore(state, workspace, payload, unopened)
 }
 
 pub(crate) fn checkpoints(state: &ViewState, identity: &ResourceIdentity) -> bool {

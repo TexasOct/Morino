@@ -2,10 +2,15 @@
 use nsh_core::prelude::*;
 use octarium_ui_theme::style::{self, ModernStyled, dimension};
 
+pub mod body;
+pub mod card;
 pub mod drag;
 pub mod marks;
+pub mod menu;
+pub mod projection;
 pub mod retained;
 pub mod splitter;
+pub mod tabs;
 pub mod tiling;
 
 #[cfg(test)]

@@ -4,6 +4,28 @@ use super::*;
 pub(crate) use octarium_ui_window::{pane as item, placement};
 pub(crate) mod projection;
 
+impl octarium_ui_window::dock::projection::DockProjectionHost for ViewState {
+    fn dock_navigation_blocked(&self) -> bool {
+        self.navigation_blocked()
+    }
+
+    fn dock_topology(&self) -> Signal<Tiling> {
+        self.topology
+    }
+
+    fn dock_maximized_leaf(&self) -> Signal<Option<LeafId>> {
+        self.maximized_leaf
+    }
+
+    fn dock_retained_leaf_ids(&self) -> Vec<LeafId> {
+        self.retained_leaf_ids()
+    }
+
+    fn dock_leaf(&self, id: LeafId) -> Self {
+        self.for_leaf(id.0)
+    }
+}
+
 impl ViewState {
     pub(super) fn leaf(&self) -> LeafState {
         LeafState {
@@ -173,7 +195,10 @@ impl ViewState {
     }
 
     #[cfg(test)]
-    pub(crate) fn split_leaf(&self, axis: Axis) -> Option<LeafId> {
+    pub(crate) fn split_leaf(
+        &self,
+        axis: octarium_ui_window::dock::tiling::Axis,
+    ) -> Option<LeafId> {
         if self.navigation_blocked() || self.leaf_close_locked() {
             return None;
         }
@@ -188,21 +213,21 @@ impl ViewState {
         Some(id)
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn split_selected_tab(&self, axis: Axis) -> Option<LeafId> {
-        let item = crate::nsh::window::pane::projection::Pane::new(self)
-            .selected()
-            .get_untracked()?;
-        let capture = self.capture_tab_drag(item)?;
-        self.drop_tab_at(
-            &capture,
-            self.leaf_id(),
-            match axis {
-                Axis::Horizontal => octarium_ui_window::dock::tiling::Edge::Right,
-                Axis::Vertical => octarium_ui_window::dock::tiling::Edge::Bottom,
-            },
-        )
-    }
+    // #[allow(dead_code)]
+    // pub(crate) fn split_selected_tab(&self, axis: Axis) -> Option<LeafId> {
+    //     let item = crate::nsh::window::pane::projection::Pane::new(self)
+    //         .selected()
+    //         .get_untracked()?;
+    //     let capture = self.capture_tab_drag(item)?;
+    //     self.drop_tab_at(
+    //         &capture,
+    //         self.leaf_id(),
+    //         match axis {
+    //             Axis::Horizontal => octarium_ui_window::dock::tiling::Edge::Right,
+    //             Axis::Vertical => octarium_ui_window::dock::tiling::Edge::Bottom,
+    //         },
+    //     )
+    // }
 
     /// Structural retirement is private to successful resource-close resolution.
     pub(crate) fn retire_closed_leaf(&self, id: LeafId) {

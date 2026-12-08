@@ -1234,9 +1234,7 @@ fn kind_owned_drag_identity_never_falls_back_to_placement_identity() {
         assert!(
             state
                 .model
-                .with_untracked(|model| crate::nsh::window::tabs::pane::identity(
-                    &state, model, &item,
-                ))
+                .with_untracked(|_| crate::nsh::window::tabs::pane::identity(&state, &item))
                 .is_some(),
             "the window's placement identity resolves this tab"
         );

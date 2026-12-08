@@ -7,9 +7,10 @@ mod presentation;
 pub(crate) mod project_actions;
 mod reorder;
 mod summary;
+mod updates;
+
 #[cfg(test)]
 mod tests;
-mod updates;
 
 /// Drive the same row binding as the mounted sidebar with a real daemon snapshot.
 #[cfg(test)]

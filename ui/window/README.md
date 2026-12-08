@@ -8,8 +8,8 @@ Business-free: no vertical feature crate is imported.
 
 | Module | Owns |
 |---|---|
-| `dock` | Dock tiling, splitters, drag geometry, status marks, and the `RetainedContent` seam |
-| `window` | tab presentation (`Tab`/`TabKind`), close queue/prompt contracts, generic close confirmation dialog (`close_dialog`), layout persistence, rename and resize primitives |
+| `dock` | Dock tiling, splitters and projection (`projection`), the retained tile body registry (`body`), the pane card (`card`), the tab strip (`tabs`), the add-menu contract (`menu`), drag geometry, status marks, and the injected retained layers (`RetainedContent` + `DockLayers`) |
+| `window` | tab presentation (`Tab`/`TabKind`), observed-row staging (`reconcile`), close queue/prompt contracts, generic close confirmation dialog (`close_dialog`) and its injected presenter (`close_presenter`/`CloseSource`), layout persistence, rename and resize primitives |
 | `pane` | `PaneItem`, `PanePayload`, `ResourceKey`, and custom feature pane handles |
 | `placement` | `Placements`, `ResourceIdentity`, the shared presentation rule, and resource placement records |
 | `closing` | window close captures, queue aliases, and close-prompt copy/dialog exports |

@@ -5,9 +5,10 @@ use nsh_core::{AccessibilityRole, element::Root};
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_i18n::I18n;
 
+use octarium_ui_window::menu::tests::MenuHarness;
+
 use super::*;
 use crate::{
-    nsh::ui::shell::menu::tests::MenuHarness,
     nsh::window::rename::Phase,
     runtime::{
         Connection,

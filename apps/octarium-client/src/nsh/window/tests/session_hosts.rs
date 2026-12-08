@@ -369,8 +369,12 @@ fn Fixture() -> impl IntoElement {
     let mailbox = Rc::new(Mailbox::default());
     state.sessions_window().set_port(Some(mailbox.clone()));
     let size = signal((1600., 1000.));
-    let projection =
-        crate::nsh::ui::dock::projection::projection(state.clone(), size, computed(|| 8.), 240.);
+    let projection = octarium_ui_window::dock::projection::projection(
+        state.clone(),
+        size,
+        computed(|| 8.),
+        240.,
+    );
     let nodes = Rc::new(RefCell::new(HashMap::new()));
     let mounts = Rc::new(RefCell::new(HashMap::new()));
     let cleanups = Rc::new(RefCell::new(HashMap::new()));

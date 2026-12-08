@@ -6,8 +6,9 @@
 //! or a theme token.
 use std::any::Any;
 
-use nsh_core::prelude::AnyElement;
+use nsh_core::prelude::{AnyElement, Memo};
 use octarium_api::WorkspaceKey;
+use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
 
 use crate::{
     dock::tiling::{Edge, LeafId},
@@ -17,6 +18,14 @@ use crate::{
 };
 
 pub mod activity;
+
+/// Files a restored layout must leave unopened rather than preload.
+pub type UnopenedFiles =
+    std::collections::HashSet<(WorkspaceKey, octarium_domain::workspace::WorkspaceFileId)>;
+
+/// The one refusal a saved layout can report for an unknown tab payload.
+pub const UNSUPPORTED_TAB: &str =
+    "Saved desktop contains unsupported tabs; original layout retained";
 
 /// One tab's presentation, supplied by the crate that owns the resource.
 pub trait Tab {
@@ -145,12 +154,14 @@ pub trait TabCloseBehavior {
 /// to its own types, so the Dock never matches a resource enum.
 pub trait TabKind {
     fn id(&self) -> &'static str;
-    /// `identity` is the resource's exact id (e.g. a session key); `host` is
-    /// the kind's own published facts. Both are the kind's own types.
+    /// The kind resolves its typed host, asks it for the presentation facts it
+    /// defines, and returns only the `Tab` capability the Dock needs.
     fn tab<'a>(
         &self,
-        identity: &'a dyn Any,
-        host: Option<Box<dyn Any>>,
+        host: &dyn TabHost,
+        item: &'a PaneItem,
+        status: Option<Memo<octarium_ui_theme::style::StatusLight>>,
+        copy: Option<crate::dock::tabs::DockCopy>,
     ) -> Option<Box<dyn Tab + 'a>>;
 
     /// Whether closing needs a backend job. A local tab owns no resource and
@@ -226,9 +237,95 @@ pub trait TabKind {
         None
     }
 
+    /// This kind's contributions to the Dock add menu, as data. The window
+    /// renders them; activation returns to [`TabKind::menu_action`].
+    fn add_menu(&self, _host: &dyn TabHost) -> Vec<crate::dock::menu::DockMenuEntry> {
+        Vec::new()
+    }
+
+    /// Act on one of this kind's contributed menu entries.
+    fn menu_action(&self, _host: &dyn TabHost, _id: &str) {}
+
+    /// Whether closing one of this kind's tabs needs a captured resource
+    /// identity. A tab whose identity cannot be captured then cannot close.
+    fn closes_with_captured_identity(&self) -> bool {
+        false
+    }
+
     /// The kind's close policy, or `None` when the host closes the tab itself.
     fn close(&self) -> Option<&dyn TabCloseBehavior> {
         None
+    }
+
+    /// The exact backend resource behind one of this kind's items. A kind
+    /// that renders entirely inside the Dock answers `None` and the host falls
+    /// back to its registered merge key.
+    fn resource(
+        &self,
+        _host: &dyn TabHost,
+        _item: &PaneItem,
+    ) -> Option<crate::placement::ResourceIdentity> {
+        None
+    }
+
+    /// Whether this kind's tabs move as one backend resource placement rather
+    /// than as a logical window.
+    fn carries_resource(&self) -> bool {
+        false
+    }
+
+    /// Whether `item` is the tab for this kind's exact `identity`.
+    fn owns_resource(
+        &self,
+        _item: &PaneItem,
+        _identity: &crate::placement::ResourceIdentity,
+    ) -> bool {
+        false
+    }
+
+    /// What closing one of this kind's tabs leaves in the activity ledger.
+    fn closed_activity(&self) -> crate::window::tab::activity::ClosedActivity {
+        crate::window::tab::activity::ClosedActivity::Read
+    }
+
+    /// The observed rows of this kind after a model refresh. The host stages
+    /// each answer into the open dock; a kind with no observed rows returns
+    /// nothing and leaves the dock alone.
+    fn observed(
+        &self,
+        _host: &dyn TabHost,
+        _workspace: &WorkspaceKey,
+    ) -> Vec<crate::window::reconcile::Observed> {
+        Vec::new()
+    }
+
+    /// The saved payload this kind writes for one of its tabs, or `None` when
+    /// the item is not this kind's or cannot be saved.
+    fn save(
+        &self,
+        _host: &dyn TabHost,
+        _workspace: &WorkspaceKey,
+        _item: &PaneItem,
+        _labels: &mut SessionTabLabels,
+    ) -> Option<WorkspacePanelPayload> {
+        None
+    }
+
+    /// Whether this kind owns one saved payload. Restore walks the registry in
+    /// registration order and asks this before [`TabKind::restore`].
+    fn accepts(&self, _payload: &WorkspacePanelPayload) -> bool {
+        false
+    }
+
+    /// Restores one payload this kind accepted.
+    fn restore(
+        &self,
+        _host: &dyn TabHost,
+        _workspace: &WorkspaceKey,
+        _payload: WorkspacePanelPayload,
+        _unopened: &mut UnopenedFiles,
+    ) -> Result<PaneItem, String> {
+        Err(UNSUPPORTED_TAB.into())
     }
 }
 
@@ -279,25 +376,23 @@ mod tests {
 
         fn tab<'a>(
             &self,
-            identity: &'a dyn Any,
-            host: Option<Box<dyn Any>>,
+            host: &dyn TabHost,
+            _item: &'a PaneItem,
+            _status: Option<Memo<octarium_ui_theme::style::StatusLight>>,
+            _copy: Option<crate::dock::tabs::DockCopy>,
         ) -> Option<Box<dyn Tab + 'a>> {
-            let identity = identity.downcast_ref::<Identity>()?;
-            let host = *host?.downcast::<Host>().ok()?;
-            assert_eq!(identity.0, "id");
-            assert_eq!(host.0, "host");
+            let host = host.extension("demo")?.downcast_ref::<Extension>()?;
+            let _ = host;
             Some(Box::new(DemoTab("demo")))
         }
     }
 
     #[test]
-    fn kind_builds_from_its_own_identity_and_host() {
-        let identity = Identity("id");
-        let tab = Kind
-            .tab(&identity, Some(Box::new(Host("host"))))
-            .expect("typed input");
+    fn kind_builds_from_its_own_host() {
+        let host = Host("host");
+        let item = PaneItem::terminal(1);
+        let tab = Kind.tab(&host, &item, None, None).expect("typed host");
         assert_eq!(tab.title(), "demo");
-        assert!(Kind.tab(&0_u64, Some(Box::new(Host("host")))).is_none());
     }
 
     #[test]

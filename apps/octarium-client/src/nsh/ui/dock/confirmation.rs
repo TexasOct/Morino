@@ -1,5 +1,6 @@
-//! One window-level Dialog presenter over exact retained close captures and window closes.
-//! Backend owner consumes Pending requests and publishes exact typed results;
+//! The window's close decisions, handed to the shared presenter.
+//!
+//! Backend owners consume Pending requests and publish exact typed results;
 //! presentation never interprets disappearance or IPC admission as success.
 use std::{cell::RefCell, rc::Rc};
 
@@ -9,8 +10,8 @@ use octarium_i18n::{
     message::{MessageId, UiText},
 };
 use octarium_ui_window::{
-    closing::{CloseDialogEntry, close_dialog},
-    window::close::{CloseDecision, ClosePhase, ClosePrompt},
+    closing::{CloseDialogEntry, ClosePhase, ClosePrompt, CloseSource, close_presenter},
+    window::close::CloseDecision,
 };
 
 use crate::nsh::window::{ViewState, pane::projection::Pane};
@@ -26,6 +27,8 @@ enum Decision {
 #[cfg(test)]
 mod tests;
 
+type Copy = ReadSignal<Rc<RefCell<I18n>>>;
+
 fn terminal_prompt(
     projection: ReadSignal<
         std::collections::HashMap<u64, octarium_ui_terminal::view::TabProjection>,
@@ -35,27 +38,38 @@ fn terminal_prompt(
     projection.with(|entries| octarium_ui_terminal::view::terminal_close_prompt(entries.get(&id)))
 }
 
-/// One foreground decision per window. Silent closes stay offscreen unless
-/// the resource needs a choice or reports a failed/unknown result.
-pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> impl IntoElement {
-    let queue = state.closes;
-    let window_close = state.window_close.pending();
-    let projection = state.terminal_window().mounts.projections();
-    let decisions = state.close_decisions;
-    let naming = state.naming;
-    let files = state.files_window().creation.active();
-    let naming_visible = computed(move || {
-        naming.with(|n| n.as_ref().is_some_and(|n| n.visible.get()))
-            || files.with(|f| f.as_ref().is_some_and(|f| f.visible.get()))
-    });
-    let guard = state.clone();
-    let blocked = computed(move || naming_visible.get() || guard.navigation_blocked());
-    let top = computed(move || {
-        // A foreground form keeps focus until it is dismissed. Deferral does not
-        // cancel a close or discard its original receipt/decision custody.
-        if naming_visible.get() {
-            return None;
-        }
+/// The client's close custody: queue, window close and projected terminals.
+#[derive(Clone)]
+struct Decisions {
+    state: ViewState,
+}
+
+impl CloseSource for Decisions {
+    type Id = Decision;
+
+    /// A foreground form keeps focus until dismissed. Deferral does not cancel
+    /// a close or discard its original receipt/decision custody.
+    fn suspended(&self) -> Memo<bool> {
+        let naming = self.state.naming;
+        let files = self.state.files_window().creation.active();
+        computed(move || {
+            naming.with(|n| n.as_ref().is_some_and(|n| n.visible.get()))
+                || files.with(|f| f.as_ref().is_some_and(|f| f.visible.get()))
+        })
+    }
+
+    fn blocked(&self) -> Memo<bool> {
+        let suspended = self.suspended();
+        let state = self.state.clone();
+        computed(move || suspended.get() || state.navigation_blocked())
+    }
+
+    fn foreground(&self) -> Option<Decision> {
+        let state = &self.state;
+        let queue = state.closes;
+        let window_close = state.window_close.pending();
+        let projection = state.terminal_window().mounts.projections();
+        let decisions = state.close_decisions;
         window_close
             .with(|w| w.as_ref().map(|req| Decision::Window(req.id)))
             .or_else(|| {
@@ -72,9 +86,15 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
                         .map(|p| Decision::Terminal(p.request))
                 })
             })
-    });
+    }
 
-    close_dialog(top, blocked, copy, move |decision| {
+    fn entry(&self, decision: Decision) -> CloseDialogEntry {
+        let state = self.state.clone();
+        let queue = state.closes;
+        let window_close = state.window_close.pending();
+        let projection = state.terminal_window().mounts.projections();
+        let decisions = state.close_decisions;
+        let blocked = self.blocked();
         let request = computed(move || {
             queue.with(|q| match decision {
                 Decision::Close(id) => q.requests.iter().find(|r| r.id == id).cloned(),
@@ -87,11 +107,13 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
                 _ => None,
             })
         });
-        let terminal_actions = move || {
-            projection.with(|p| match decision {
-                Decision::Terminal(id) => p.get(&id).map(|p| p.actions.clone()),
+        let terminal_actions = {
+            move || match decision {
+                Decision::Terminal(id) => {
+                    projection.with(|p| p.get(&id).map(|p| p.actions.clone()))
+                }
                 _ => None,
-            })
+            }
         };
         let needs_decision = computed(move || match decision {
             Decision::Close(id) => decisions.with(|ids| ids.contains(&id)),
@@ -216,5 +238,11 @@ pub(crate) fn close(state: ViewState, copy: ReadSignal<Rc<RefCell<I18n>>>) -> im
                 }
             }),
         }
-    })
+    }
+}
+
+/// One foreground decision per window. Silent closes stay offscreen unless
+/// the resource needs a choice or reports a failed/unknown result.
+pub(crate) fn close(state: ViewState, copy: Copy) -> impl IntoElement {
+    close_presenter(Decisions { state }, copy)
 }

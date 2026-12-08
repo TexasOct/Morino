@@ -32,6 +32,16 @@ impl<S> Observation<S> {
     }
 }
 
+/// What a closed tab leaves behind in the read ledger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClosedActivity {
+    /// Keep the entry and acknowledge it, so reopening cannot replay an old
+    /// unread flag.
+    Read,
+    /// Drop the entry: the resource behind it is gone, not merely unread.
+    Release,
+}
+
 /// What a tab shows: the one status light plus the unread turn receipt that
 /// the tab's accessible name reports. Reading, not the light, acknowledges
 /// a result.

@@ -1,5 +1,7 @@
 //! Actual tab context/header menus over retained session resources and geometry.
 //! These headless interactions do not substitute for native pointer/IME testing.
+use octarium_ui_theme::style::dimension;
+
 mod boundaries;
 mod rename;
 mod terminal;
@@ -9,7 +11,9 @@ use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_window::dock::tiling::LeafId;
 
 use super::*;
-use crate::nsh::{ui::shell::menu::tests::MenuHarness, window::drag};
+use octarium_ui_window::menu::tests::MenuHarness;
+
+use crate::nsh::window::drag;
 
 type Action = Box<dyn FnOnce(ViewState, Signal<(f32, f32)>)>;
 thread_local! {

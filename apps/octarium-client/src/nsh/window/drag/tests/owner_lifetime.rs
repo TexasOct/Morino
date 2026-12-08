@@ -11,7 +11,7 @@ use octarium_ui_terminal::view::{TerminalActions, TerminalTabState};
 use octarium_ui_theme::design::dimension;
 
 use super::*;
-use crate::nsh::ui::shell::menu::tests::MenuHarness;
+use octarium_ui_window::menu::tests::MenuHarness;
 
 thread_local! {
     static ROW_OWNER: Cell<Option<Owner>> = const { Cell::new(None) };

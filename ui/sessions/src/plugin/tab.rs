@@ -29,13 +29,16 @@ pub trait SessionTabHost {
     fn admit_preserving_active(&self, key: &SessionKey);
 }
 
-pub fn select(host: &impl SessionTabHost, item: &PaneItem) {
+pub fn select<H: SessionTabHost + ?Sized>(host: &H, item: &PaneItem) {
     if let Some(key) = item.as_session() {
         host.select_session_tab(key);
     }
 }
 
-pub fn primary(host: &impl SessionTabHost, workspace: Option<&WorkspaceKey>) -> Option<PaneItem> {
+pub fn primary<H: SessionTabHost + ?Sized>(
+    host: &H,
+    workspace: Option<&WorkspaceKey>,
+) -> Option<PaneItem> {
     let key = host.primary_session()?;
     if workspace.is_some_and(|workspace| &key.workspace != workspace) {
         return None;
@@ -43,7 +46,7 @@ pub fn primary(host: &impl SessionTabHost, workspace: Option<&WorkspaceKey>) -> 
     Some(PaneItem::session(key))
 }
 
-pub fn restore_selection(host: &impl SessionTabHost, item: &PaneItem) -> bool {
+pub fn restore_selection<H: SessionTabHost + ?Sized>(host: &H, item: &PaneItem) -> bool {
     let Some(key) = item.as_session() else {
         return false;
     };
@@ -51,7 +54,7 @@ pub fn restore_selection(host: &impl SessionTabHost, item: &PaneItem) -> bool {
     true
 }
 
-pub fn restore_host(host: &impl SessionTabHost, item: &PaneItem, _: &WorkspaceKey) {
+pub fn restore_host<H: SessionTabHost + ?Sized>(host: &H, item: &PaneItem, _: &WorkspaceKey) {
     let Some(key) = item.as_session() else {
         return;
     };
@@ -61,8 +64,8 @@ pub fn restore_host(host: &impl SessionTabHost, item: &PaneItem, _: &WorkspaceKe
     host.admit_preserving_active(key);
 }
 
-pub fn drag_identity(
-    host: &impl SessionTabHost,
+pub fn drag_identity<H: SessionTabHost + ?Sized>(
+    host: &H,
     item: &PaneItem,
     workspace: &WorkspaceKey,
 ) -> Option<ResourceIdentity> {

@@ -4,7 +4,6 @@ mod tests;
 use std::{
     borrow::Cow,
     cell::RefCell,
-    collections::HashSet,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -42,35 +41,6 @@ fn startup_workspace_present(model: &Model, saved: &WorkspaceKey) -> Option<bool
                 .is_some_and(|service| service.backend == saved.backend)
     })?;
     Some(daemon.workspaces.iter().any(|row| &row.key == saved))
-}
-
-type DockReceipt<'a> = (&'a SessionKey, Option<u64>, Option<u64>, u64, LeafId);
-
-fn dock_receipts<'a>(
-    placements: &'a Placements,
-    workspace: &WorkspaceKey,
-    model: &Model,
-) -> HashSet<DockReceipt<'a>> {
-    placements
-        .resources
-        .iter()
-        .filter_map(|(resource, leaf)| match &resource.identity {
-            ResourceIdentity::Session {
-                authority_request,
-                key,
-                service,
-                incarnation,
-                generation,
-                revision,
-            } if &resource.workspace == workspace
-                && *authority_request == model.request
-                && service == &model.service =>
-            {
-                Some((key, *incarnation, *generation, *revision, *leaf))
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 #[derive(Default)]
@@ -393,15 +363,13 @@ impl ViewState {
         fn fill(
             state: &ViewState,
             node: &mut LayoutNode,
-            model: &Model,
             workspace: &WorkspaceKey,
-            saved: Option<&SessionTabLabels>,
             labels: &mut SessionTabLabels,
         ) -> Option<()> {
             match node {
                 LayoutNode::Split { first, second, .. } => {
-                    fill(state, first, model, workspace, saved, labels)?;
-                    fill(state, second, model, workspace, saved, labels)?;
+                    fill(state, first, workspace, labels)?;
+                    fill(state, second, workspace, labels)?;
                 }
                 LayoutNode::Leaf { id, tabs, selected } => {
                     let (items, active_tab) = Pane::snapshot_tabs(&state.for_leaf(*id as usize));
@@ -412,7 +380,7 @@ impl ViewState {
                         .iter()
                         .map(|item| {
                             Some(encode_panel_snapshot(&super::tabs::persistence::encode(
-                                state, model, workspace, item, saved, labels,
+                                state, workspace, item, labels,
                             )?))
                         })
                         .collect::<Option<Vec<_>>>()?;
@@ -420,17 +388,12 @@ impl ViewState {
             }
             Some(())
         }
-        let saved = super::tabs::persistence::saved_labels(self, workspace);
-        self.model.with_untracked(|model| {
-            fill(
-                self,
-                &mut layout.root,
-                model,
-                workspace,
-                saved.as_deref(),
-                &mut layout.session_tab_labels,
-            )
-        })?;
+        fill(
+            self,
+            &mut layout.root,
+            workspace,
+            &mut layout.session_tab_labels,
+        )?;
         layout.closed_session_tab_ids =
             super::tabs::persistence::closed_session_tab_ids(self, workspace);
         layout.focus = self
@@ -766,102 +729,22 @@ impl ViewState {
         leaves: &[LeafId],
         current: &Placements,
     ) -> Option<Placements> {
-        let mut next = Cow::Borrowed(current);
-        let mut changed = false;
-        // Use borrowed identity keys on the steady path. If this pass changes
-        // placement, use the staged map for subsequent exact lookups instead.
-        let mut current_receipts = None;
         // During the first send, the correlated creation receipt, not the
         // first observed row, chooses which session owns the handoff.
         let select_default = !self.first_send_waiting_for_session(model);
-        for row in &model.sessions {
-            let is_tab = |item: &PaneItem| item.as_session() == Some(&row.key);
-            if SavedTabRestore::should_retire(workspace, model.service.as_ref(), row, || {
-                self.session_hosts()
-                    .iter()
-                    .any(|host| host.id.key == row.key && host.composer.retention_pending())
-            }) {
-                let matches_resource = |resource: &ResourcePlacementId| matches!(&resource.identity, ResourceIdentity::Session { key, .. } if key == &row.key);
-                let has_tab = next.destinations.iter().any(|((key, _), tabs)| {
-                    key == workspace
-                        && (tabs.items.iter().any(is_tab)
-                            || tabs.selected.as_ref().is_some_and(is_tab))
-                });
-                if has_tab || next.resources.keys().any(matches_resource) {
-                    let next = next.to_mut();
-                    for ((key, _), tabs) in &mut next.destinations {
-                        if key != workspace {
-                            continue;
-                        }
-                        let before = tabs.items.len();
-                        tabs.items.retain(|known| !is_tab(known));
-                        changed |= before != tabs.items.len();
-                        if tabs.selected.as_ref().is_some_and(is_tab) {
-                            tabs.selected = tabs.items.first().cloned();
-                        }
-                    }
-                    next.resources
-                        .retain(|resource, _| !matches_resource(resource));
-                }
-                if !self.dock_session_closed(workspace, &row.key) {
-                    self.closed_tabs.update(|closed| {
-                        closed.push((workspace.clone(), PaneItem::session(row.key.clone())));
-                    });
-                }
-                self.close_session_host(&row.key, row.incarnation);
-                continue;
-            }
-            if self.dock_session_closed(workspace, &row.key) {
-                continue;
-            }
-            let located = next.destinations.iter().find_map(|((key, leaf), tabs)| {
-                (key == workspace && leaves.contains(leaf) && tabs.items.iter().any(is_tab))
-                    .then_some((*leaf, tabs.selected.is_none()))
-            });
-            let leaf = located.map_or(active, |(leaf, _)| leaf);
-            let exact_in_current = matches!(next, Cow::Borrowed(_))
-                && current_receipts
-                    .get_or_insert_with(|| dock_receipts(current, workspace, model))
-                    .contains(&(
-                        &row.key,
-                        row.incarnation,
-                        row.generation,
-                        row.revision,
-                        leaf,
-                    ));
-            if located.is_none() || (select_default && located.is_some_and(|(_, empty)| empty)) {
-                let tabs = next
-                    .to_mut()
-                    .destinations
-                    .entry((workspace.clone(), leaf))
-                    .or_default();
-                if !tabs.items.iter().any(is_tab) {
-                    tabs.items.push(PaneItem::session(row.key.clone()));
-                    changed = true;
-                }
-                if select_default && tabs.selected.is_none() {
-                    tabs.selected = Some(PaneItem::session(row.key.clone()));
-                    changed = true;
-                }
-            }
-            if !exact_in_current {
-                let resource = ResourcePlacementId {
-                    workspace: workspace.clone(),
-                    identity: ResourceIdentity::Session {
-                        authority_request: model.request,
-                        key: row.key.clone(),
-                        service: model.service.clone(),
-                        incarnation: row.incarnation,
-                        generation: row.generation,
-                        revision: row.revision,
-                    },
-                };
-                if next.resources.get(&resource) != Some(&leaf) {
-                    next.to_mut().place_resource(resource, leaf);
-                    changed = true;
-                }
-            }
-        }
+        let mut next = Cow::Borrowed(current);
+        let changed = octarium_ui_window::window::reconcile::stage(
+            &mut next,
+            workspace,
+            active,
+            leaves,
+            select_default,
+            crate::nsh::window::kinds::observed(self, workspace),
+            |item| {
+                self.closed_tabs
+                    .update(|closed| closed.push((workspace.clone(), item)))
+            },
+        );
         changed.then(|| next.into_owned())
     }
 

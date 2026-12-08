@@ -1,4 +1,8 @@
-//! Saved tab payloads dispatched through the registered tab kinds.
+//! Saved tab payloads, dispatched through the registered tab kinds.
+//!
+//! `encode` and `decode` ask the kind registry. The closed-tab codec below
+//! belongs here too: it reads and writes the window's own closed-tab memory,
+//! while Sessions owns the rule for which saved ids are still meaningful.
 use octarium_api::WorkspaceKey;
 use octarium_domain::SessionId;
 use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};

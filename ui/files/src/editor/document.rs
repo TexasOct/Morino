@@ -72,7 +72,7 @@ impl Drop for Document {
                 self.key.clone(),
                 self.write_lock.clone(),
                 self.in_flight.clone(),
-                self.finished.clone(),
+                self.complete.clone(),
                 self.wake.clone(),
                 operation_id,
                 operation,
@@ -80,7 +80,7 @@ impl Drop for Document {
         }
     }
 }
-struct DraftResult {
+pub(crate) struct DraftResult {
     operation: u64,
     revision: u64,
     removed: bool,
@@ -113,7 +113,7 @@ fn dispatch_draft_job(
     owner: FileKey,
     write_lock: Arc<Mutex<()>>,
     in_flight: Arc<AtomicBool>,
-    finished: mpsc::Sender<DraftResult>,
+    complete: Arc<dyn Fn(DraftResult) + Send + Sync>,
     wake: Option<Arc<tokio::sync::Notify>>,
     operation_id: u64,
     operation: DraftOperation,
@@ -138,7 +138,7 @@ fn dispatch_draft_job(
             ),
         };
         in_flight.store(false, Ordering::Release);
-        let _ = finished.send(DraftResult {
+        complete(DraftResult {
             operation: operation_id,
             revision,
             removed,
@@ -173,8 +173,7 @@ pub(super) struct Document {
     runtime: Option<tokio::runtime::Handle>,
     write_lock: Arc<Mutex<()>>,
     in_flight: Arc<AtomicBool>,
-    finished: mpsc::Sender<DraftResult>,
-    receipts: mpsc::Receiver<DraftResult>,
+    complete: Arc<dyn Fn(DraftResult) + Send + Sync>,
     wake: Option<Arc<tokio::sync::Notify>>,
     staged: Option<(u64, DraftOperation)>,
     draft_sequence: u64,
@@ -187,6 +186,7 @@ impl Document {
         file: WorkspaceFileId,
         incarnation: u64,
         drafts: Arc<dyn FilesClientPersistence>,
+        complete: Arc<dyn Fn(DraftResult) + Send + Sync>,
     ) -> Result<Self, String> {
         let key = FileKey {
             workspace,
@@ -196,7 +196,6 @@ impl Document {
         if runtime.is_none() {
             fallback_draft_sender()?;
         }
-        let (finished, receipts) = mpsc::channel();
         Ok(Self {
             resource: FileResource::new(key.workspace.workspace.clone(), file.clone()),
             key,
@@ -215,8 +214,7 @@ impl Document {
             runtime,
             write_lock: Arc::new(Mutex::new(())),
             in_flight: Arc::new(AtomicBool::new(false)),
-            finished,
-            receipts,
+            complete,
             wake: None,
             staged: None,
             draft_sequence: 0,
@@ -328,7 +326,7 @@ impl Document {
             self.key.clone(),
             self.write_lock.clone(),
             self.in_flight.clone(),
-            self.finished.clone(),
+            self.complete.clone(),
             self.wake.clone(),
             operation_id,
             operation,
@@ -337,25 +335,30 @@ impl Document {
     pub(super) fn close_retiring(&self) -> bool {
         self.close_after_retirement
     }
-    pub(super) fn tick(&mut self) {
-        while let Ok(receipt) = self.receipts.try_recv() {
-            match receipt.result {
-                Ok(())
-                    if receipt.removed
-                        && self.close_after_retirement
-                        && self.retirement == Some(receipt.operation)
-                        && receipt.revision == self.revision =>
-                {
-                    self.closed = true
-                }
-                Ok(()) => {}
-                Err(error) => {
-                    self.error = Some(format!("Draft persistence failed: {error}"));
-                    self.close_after_retirement = false;
-                }
+    pub(super) fn receive(&mut self, receipt: DraftResult) {
+        match receipt.result {
+            Ok(())
+                if receipt.removed
+                    && self.close_after_retirement
+                    && self.retirement == Some(receipt.operation)
+                    && receipt.revision == self.revision =>
+            {
+                self.closed = true
+            }
+            Ok(()) => {}
+            Err(error) => {
+                self.error = Some(format!("Draft persistence failed: {error}"));
+                self.close_after_retirement = false;
             }
         }
         self.flush_draft();
+    }
+
+    #[cfg(test)]
+    pub(super) fn pump(&mut self, sink: &Mutex<Vec<DraftResult>>) {
+        while let Some(receipt) = sink.lock().unwrap_or_else(|e| e.into_inner()).pop() {
+            self.receive(receipt);
+        }
     }
     pub(super) fn action(&mut self, action: EditorAction) -> Option<Operation> {
         if self.close_after_retirement && action != EditorAction::CancelClose {

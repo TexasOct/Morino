@@ -125,11 +125,13 @@ fn late_native_edit_returns_close_retirement_to_a_decision() {
         started,
         release: Mutex::new(released),
     });
+    let (_sink, complete) = draft_sink();
     let mut document = Document::new(
         scope.workspace.clone(),
         WorkspaceFileId::new("late.rs").unwrap(),
         1,
         drafts,
+        complete,
     )
     .unwrap();
     let Operation::Load { request, .. } = document.load().unwrap() else {
@@ -159,11 +161,13 @@ fn cancel_retirement_repersists_dirty_buffer_after_already_admitted_removal() {
         started,
         release: Mutex::new(released),
     });
+    let (sink, complete) = draft_sink();
     let mut document = Document::new(
         scope.workspace.clone(),
         WorkspaceFileId::new("file.rs").unwrap(),
         1,
         drafts.clone(),
+        complete,
     )
     .unwrap();
     let Operation::Load { request, .. } = document.load().unwrap() else {
@@ -181,7 +185,7 @@ fn cancel_retirement_repersists_dirty_buffer_after_already_admitted_removal() {
     release.send(()).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     loop {
-        document.tick();
+        document.pump(&sink);
         if drafts
             .base
             .0

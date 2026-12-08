@@ -240,7 +240,6 @@ impl Editor {
             sequence: AtomicU64::new(0),
             open_sequence: AtomicU64::new(0),
         });
-        let final_edits = shared.edits.clone();
         let load_drafts = drafts.clone();
         let load_workspace = scope.workspace.clone();
         type DraftRestoreResult = Result<(Vec<FileDraft>, Vec<String>), String>;
@@ -297,6 +296,11 @@ impl Editor {
                                 draft.file_id.clone(),
                                 actor.sequence,
                                 actor.drafts.clone(),
+                                draft_completion(
+                                    &actor.weak,
+                                    draft.file_id.clone(),
+                                    actor.sequence,
+                                ),
                             ) {
                                 Ok(mut document) => {
                                     document.set_wake(actor.wake.clone());
@@ -317,64 +321,9 @@ impl Editor {
             actor
         };
 
-        let step_actor =
-            |shared: &Arc<Shared>, final_edits: &Mutex<HashMap<WorkspaceFileId, Edit>>| {
-                if Arc::strong_count(shared) == 1 {
-                    // The frontend is gone, but its last admitted edit still
-                    // belongs to the retained buffer. Apply it before the
-                    // caller persists, then stop observing.
-                    let mut actor = shared.actor.lock_or_recover();
-                    if let Some(actor) = actor.as_mut() {
-                        let mut edits = final_edits.lock_or_recover();
-                        actor.apply_edits(&mut edits);
-                    }
-                    return false;
-                }
-                // Read the archive fence before the actor lock: admitted
-                // commands take the fence first and then the actor, so taking
-                // them in the other order here would deadlock.
-                let archived = *shared.archive.lock_or_recover() == ArchiveAdmission::Archived;
-                let reattached;
-                {
-                    let mut actor = shared.actor.lock_or_recover();
-                    let Some(actor) = actor.as_mut() else {
-                        return true;
-                    };
-                    let mut attaching = false;
-                    let mut edits = final_edits.lock_or_recover();
-                    actor.apply_edits(&mut edits);
-                    if archived {
-                        actor.scope = None;
-                        actor.execute = Arc::new(|_| Err("Workspace is archived".into()));
-                    }
-                    // Commands admitted before the actor existed are drained
-                    // here; afterwards they run directly under this lock.
-                    let mut pending = shared.pending.lock_or_recover();
-                    for command in pending.drain(..) {
-                        attaching |= matches!(&command, Command::Attach(..));
-                        actor.command(command);
-                    }
-                    drop(pending);
-                    for document in &mut actor.documents {
-                        document.tick();
-                    }
-                    actor.remove_closed();
-                    publish(shared, actor);
-                    drop(edits);
-                    reattached = attaching && actor.scope.is_some();
-                }
-                if reattached {
-                    let mut admission = shared.archive.lock_or_recover();
-                    if *admission == ArchiveAdmission::Archived {
-                        *admission = ArchiveAdmission::Open;
-                    }
-                }
-                true
-            };
-
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let task_handle = handle.clone();
-            let worker_shared = shared.clone();
+            let starting = shared.clone();
             handle.spawn(async move {
                 let restored = task_handle
                     .spawn_blocking(move || {
@@ -385,85 +334,18 @@ impl Editor {
                     .await
                     .unwrap_or_else(|e| Err(e.to_string()));
                 let actor = make_actor(
-                    Arc::downgrade(&worker_shared),
+                    Arc::downgrade(&starting),
                     Some(task_handle.clone()),
                     Some(wake.clone()),
                     Some(restored),
                 );
-                *worker_shared.actor.lock_or_recover() = Some(actor);
-                while step_actor(&worker_shared, &final_edits) {
-                    tokio::select! {
-                        _ = wake.notified() => {}
-                        _ = tokio::time::sleep(Duration::from_millis(250)) => {}
-                    }
-                }
-                let deadline = std::time::Instant::now() + Duration::from_secs(5);
-                while std::time::Instant::now() < deadline {
-                    let saving = {
-                        let mut slot = worker_shared.actor.lock_or_recover();
-                        slot.as_ref()
-                            .is_some_and(|actor| actor.documents.iter().any(Document::saving))
-                    };
-                    if !saving {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-                let mut actor = worker_shared
-                    .actor
-                    .lock_or_recover()
-                    .take()
-                    .expect("workspace editor actor missing during shutdown");
-                actor.fail_prepared("Editor stopped");
-                for (pending, value) in actor.preparation_results.drain(..) {
-                    pending.complete(value);
-                }
-                for (result, value) in actor.activation_results.drain(..) {
-                    *result.lock_or_recover() = Some(value);
-                }
-                for document in &mut actor.documents {
-                    document.persist();
-                }
+                install(&starting, actor);
             });
             return Ok(Self(shared));
         }
 
-        let worker_shared = shared.clone();
-        thread::Builder::new()
-            .name("octarium-workspace-editor".into())
-            .spawn(move || {
-                let actor = make_actor(Arc::downgrade(&worker_shared), None, None, None);
-                *worker_shared.actor.lock_or_recover() = Some(actor);
-                while step_actor(&worker_shared, &final_edits) {
-                    thread::sleep(Duration::from_millis(16));
-                }
-                // Losing the frontend never cancels an admitted source write or
-                // loses edits made during it. Finish observing the original write,
-                // then capture its latest buffer for the ordered draft writer.
-                while {
-                    let mut slot = worker_shared.actor.lock_or_recover();
-                    slot.as_ref()
-                        .is_some_and(|actor| actor.documents.iter().any(Document::saving))
-                } {
-                    thread::sleep(Duration::from_millis(50));
-                }
-                let mut actor = worker_shared
-                    .actor
-                    .lock_or_recover()
-                    .take()
-                    .expect("workspace editor actor missing during shutdown");
-                actor.fail_prepared("Editor stopped");
-                for (pending, value) in actor.preparation_results.drain(..) {
-                    pending.complete(value);
-                }
-                for (result, value) in actor.activation_results.drain(..) {
-                    *result.lock_or_recover() = Some(value);
-                }
-                for document in &mut actor.documents {
-                    document.persist();
-                }
-            })
-            .map_err(|e| e.to_string())?;
+        let actor = make_actor(Arc::downgrade(&shared), None, None, None);
+        install(&shared, actor);
         Ok(Self(shared))
     }
 
@@ -615,6 +497,7 @@ impl Editor {
                     actor.apply_edits(&mut edits);
                     drop(edits);
                     actor.command(command);
+                    actor.remove_closed();
                     // A receipt must never run ahead of the view that explains
                     // it, so publish before the caller can observe completion.
                     publish(&self.0, actor);
@@ -689,6 +572,16 @@ impl Editor {
             },
         );
         self.0.wake.notify_one();
+        drop(edits);
+        drop(view);
+        let mut slot = self.0.actor.lock_or_recover();
+        if let Some(actor) = slot.as_mut() {
+            let mut edits = self.0.edits.lock_or_recover();
+            actor.apply_edits(&mut edits);
+            drop(edits);
+            publish(&self.0, actor);
+        }
+        drop(slot);
         Ok(Some(revision))
     }
 
@@ -1128,6 +1021,7 @@ impl Actor {
                         canonical.clone(),
                         self.sequence,
                         self.drafts.clone(),
+                        draft_completion(&self.weak, canonical.clone(), self.sequence),
                     ) {
                         Ok(mut document) => {
                             document.set_wake(self.wake.clone());
@@ -1188,6 +1082,7 @@ impl Actor {
             file.clone(),
             self.sequence,
             self.drafts.clone(),
+            draft_completion(&self.weak, file.clone(), self.sequence),
         )?;
         document.set_wake(self.wake.clone());
         let load = document.load();
@@ -1263,9 +1158,95 @@ impl Actor {
     }
 }
 
+impl Drop for Editor {
+    fn drop(&mut self) {
+        if Arc::strong_count(&self.0) != 1 {
+            return;
+        }
+        let shared = self.0.clone();
+        let _ = thread::Builder::new()
+            .name("octarium-editor-finalize".into())
+            .spawn(move || {
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                loop {
+                    let saving = {
+                        let slot = shared.actor.lock_or_recover();
+                        slot.as_ref()
+                            .is_some_and(|actor| actor.documents.iter().any(Document::saving))
+                    };
+                    if !saving || std::time::Instant::now() >= deadline {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+                let mut slot = shared.actor.lock_or_recover();
+                let Some(mut actor) = slot.take() else { return };
+                drop(slot);
+                let mut edits = shared.edits.lock_or_recover();
+                actor.apply_edits(&mut edits);
+                drop(edits);
+                actor.fail_prepared("Editor stopped");
+                for (pending, value) in actor.preparation_results.drain(..) {
+                    pending.complete(value);
+                }
+                for (result, value) in actor.activation_results.drain(..) {
+                    *result.lock_or_recover() = Some(value);
+                }
+                for document in &mut actor.documents {
+                    document.persist();
+                }
+            });
+    }
+}
+
 /// Publish the observed view and settle receipts. A receipt must never run
 /// ahead of the view that explains it, so this is the only place either is
 /// released to a caller.
+/// Deliver a completed draft operation to the document that staged it.
+fn apply_draft_receipt(
+    weak: &std::sync::Weak<Shared>,
+    file: &WorkspaceFileId,
+    incarnation: u64,
+    receipt: document::DraftResult,
+) {
+    let Some(shared) = weak.upgrade() else { return };
+    let mut slot = shared.actor.lock_or_recover();
+    let Some(actor) = slot.as_mut() else { return };
+    let Some(document) = actor
+        .documents
+        .iter_mut()
+        .find(|document| document.file == *file && document.incarnation == incarnation)
+    else {
+        return;
+    };
+    document.receive(receipt);
+    actor.remove_closed();
+    publish(&shared, actor);
+}
+
+fn draft_completion(
+    weak: &std::sync::Weak<Shared>,
+    file: WorkspaceFileId,
+    incarnation: u64,
+) -> Arc<dyn Fn(document::DraftResult) + Send + Sync> {
+    let weak = weak.clone();
+    Arc::new(move |receipt| apply_draft_receipt(&weak, &file, incarnation, receipt))
+}
+
+/// Install a restored actor and drain commands admitted before it existed.
+fn install(shared: &Arc<Shared>, actor: Actor) {
+    let mut slot = shared.actor.lock_or_recover();
+    *slot = Some(actor);
+    let Some(actor) = slot.as_mut() else { return };
+    {
+        let mut pending = shared.pending.lock_or_recover();
+        for command in pending.drain(..) {
+            actor.command(command);
+        }
+    }
+    publish(shared, actor);
+}
+
 /// Apply a completed source operation. Callers must not hold the actor lock.
 fn complete_outcome(weak: &std::sync::Weak<Shared>, outcome: Outcome) {
     let Some(shared) = weak.upgrade() else { return };

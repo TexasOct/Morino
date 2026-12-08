@@ -1,5 +1,24 @@
 use super::*;
 
+pub(crate) type DraftSink = Arc<Mutex<Vec<crate::editor::document::DraftResult>>>;
+
+pub(crate) fn draft_sink() -> (
+    DraftSink,
+    Arc<dyn Fn(crate::editor::document::DraftResult) + Send + Sync>,
+) {
+    let sink: DraftSink = Arc::new(Mutex::new(Vec::new()));
+    let handle = sink.clone();
+    (
+        sink,
+        Arc::new(move |receipt| {
+            handle
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(receipt)
+        }),
+    )
+}
+
 mod navigation;
 mod regressions;
 mod stale_restore;
@@ -380,6 +399,7 @@ fn save_completion_never_replaces_a_newer_buffer_and_conflict_is_explicit() {
         WorkspaceFileId::new("file.rs").unwrap(),
         1,
         drafts,
+        Arc::new(|_| {}),
     )
     .unwrap();
     let Operation::Load { request, .. } = doc.load().unwrap() else {

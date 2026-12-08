@@ -9,6 +9,7 @@ fn retry_during_loading_is_not_duplicated_and_late_draft_cannot_replace_edited_t
         file.clone(),
         1,
         Arc::new(Drafts::default()),
+        Arc::new(|_| {}),
     )
     .unwrap();
     let Operation::Load { request, .. } = document.load().unwrap() else {

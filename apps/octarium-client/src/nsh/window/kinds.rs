@@ -132,6 +132,29 @@ pub(crate) fn any_blocks_navigation(state: &ViewState) -> bool {
 
 /// The exact resource `item` moves, from its kind or from the window's own
 /// placement identity.
+/// Ask the registered kind which authority its tab carries, if any.
+pub(crate) fn drag_authority(
+    state: &ViewState,
+    item: &PaneItem,
+    workspace: &WorkspaceKey,
+) -> Option<std::sync::Arc<dyn std::any::Any>> {
+    with_kind(state, item.kind(), |kind| {
+        kind.drag()?.authority(state, item, workspace)
+    })?
+}
+
+/// Ask the registered kind whether a captured authority is still current.
+pub(crate) fn drag_authority_is_current(state: &ViewState, capture: &Capture) -> bool {
+    let Some(item) = capture.item.as_ref() else {
+        return true;
+    };
+    with_kind(state, item.kind(), |kind| {
+        kind.drag()
+            .is_none_or(|drag| drag.authority_is_current(state, capture))
+    })
+    .unwrap_or(true)
+}
+
 pub(crate) fn drag_capture(state: &ViewState, item: &PaneItem) -> Option<ResourcePlacementId> {
     let workspace = state.model.with(|model| model.selected.clone())?;
     let captured = if with_kind(state, item.kind(), |kind| kind.drag().is_some()).unwrap_or(false) {

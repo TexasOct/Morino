@@ -87,6 +87,23 @@ pub trait TabDragBehavior {
     /// behind. `pending` is the kind's own token.
     fn poll(&self, host: &dyn TabHost, pending: &dyn Any, capture: &dyn Any) -> PollResult;
 
+    /// The kind's own payload that authorizes moving this item, if it needs
+    /// one. The window keeps it opaque and never inspects it.
+    fn authority(
+        &self,
+        _host: &dyn TabHost,
+        _item: &PaneItem,
+        _workspace: &WorkspaceKey,
+    ) -> Option<std::sync::Arc<dyn Any>> {
+        None
+    }
+
+    /// Whether a captured payload still matches the kind's live state, so a
+    /// drop cannot commit against an editor or document that has moved on.
+    fn authority_is_current(&self, _host: &dyn TabHost, _capture: &dyn Any) -> bool {
+        true
+    }
+
     /// The canonical resource this kind's tab moves, or `None` when the tab
     /// cannot be captured. Returning `None` never falls back to the host's own
     /// placement identity: a kind that supplies this behavior owns the answer.

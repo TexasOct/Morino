@@ -67,12 +67,9 @@ impl ViewState {
                     .then_some((item, resource))
             })
             .collect::<Vec<_>>();
-        let authority: Option<std::sync::Arc<dyn std::any::Any>> =
-            if observed.iter().any(|(item, _)| item.kind() == "file") {
-                Some(file_authority(self, &workspace)?)
-            } else {
-                None
-            };
+        let authority = item
+            .as_ref()
+            .and_then(|item| super::kinds::drag_authority(self, item, &workspace));
         Some(Capture {
             source: self.leaf_id(),
             item,
@@ -114,7 +111,7 @@ impl ViewState {
                     && m.request == capture.request
                     && m.service == capture.service
             })
-            && file_authority_is_current(self, capture)
+            && super::kinds::drag_authority_is_current(self, capture)
             && self.topology.get() == capture.topology
             && self.placements.get() == capture.placements
             && self.closes.get() == capture.closes
@@ -291,28 +288,6 @@ impl ViewState {
 
 #[cfg(test)]
 pub(in crate::nsh) mod tests;
-
-/// The editor that authorizes a file drop in `workspace`.
-pub(crate) fn file_authority(
-    state: &ViewState,
-    workspace: &octarium_api::WorkspaceKey,
-) -> Option<std::sync::Arc<dyn std::any::Any>> {
-    let authority = octarium_ui_files::window::file_drag_authority(files_handle(state), workspace)?;
-    Some(std::sync::Arc::new(authority))
-}
-
-pub(crate) fn file_authority_is_current(state: &ViewState, capture: &Capture) -> bool {
-    state.model.with(|model| {
-        model
-            .files
-            .drag_authority_is_current(files_handle(state), capture)
-    })
-}
-
-/// The Files runtime this window drives, when it has one.
-fn files_handle(state: &ViewState) -> Option<&FilesHandle> {
-    state.connection.as_ref()?.feature::<FilesHandle>()
-}
 
 pub(crate) fn publish_selection(
     origin: &ViewState,

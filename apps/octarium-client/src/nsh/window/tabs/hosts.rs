@@ -344,6 +344,27 @@ impl FileKindHost for ViewState {
         )
     }
 
+    fn file_drag_authority(&self, workspace: &WorkspaceKey) -> Option<std::sync::Arc<dyn Any>> {
+        let handle = self
+            .connection
+            .as_ref()?
+            .feature::<super::super::FilesHandle>()?;
+        let authority = octarium_ui_files::window::file_drag_authority(Some(handle), workspace)?;
+        Some(std::sync::Arc::new(authority))
+    }
+
+    fn file_drag_authority_is_current(&self, capture: &dyn Any) -> bool {
+        let Some(capture) = capture.downcast_ref::<Capture>() else {
+            return false;
+        };
+        let handle = self
+            .connection
+            .as_ref()
+            .and_then(|connection| connection.feature::<super::super::FilesHandle>());
+        self.model
+            .with(|model| model.files.drag_authority_is_current(handle, capture))
+    }
+
     fn poll_file_drop(&self, pending: &dyn Any, capture: &dyn Any) -> PollResult {
         let Some(capture) = capture.downcast_ref::<Capture>() else {
             return PollResult::Failed("File activation state mismatch".into());

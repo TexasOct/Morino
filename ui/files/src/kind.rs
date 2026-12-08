@@ -49,6 +49,10 @@ pub trait FileKindHost {
         index: Option<usize>,
     ) -> Preparation;
     fn poll_file_drop(&self, pending: &dyn Any, capture: &dyn Any) -> PollResult;
+    /// The editor instance that authorizes moving this tab, when one exists.
+    fn file_drag_authority(&self, workspace: &WorkspaceKey) -> Option<std::sync::Arc<dyn Any>>;
+    /// Whether a captured authority still matches the live editor and scope.
+    fn file_drag_authority_is_current(&self, capture: &dyn Any) -> bool;
     fn file_drop_identity(
         &self,
         item: &PaneItem,
@@ -218,6 +222,20 @@ impl TabDragBehavior for FileDrag {
         workspace: &WorkspaceKey,
     ) -> Option<ResourceIdentity> {
         self.host(host)?.file_drop_identity(item, workspace)
+    }
+
+    fn authority(
+        &self,
+        host: &dyn TabHost,
+        _item: &PaneItem,
+        workspace: &WorkspaceKey,
+    ) -> Option<std::sync::Arc<dyn Any>> {
+        self.host(host)?.file_drag_authority(workspace)
+    }
+
+    fn authority_is_current(&self, host: &dyn TabHost, capture: &dyn Any) -> bool {
+        self.host(host)
+            .is_some_and(|host| host.file_drag_authority_is_current(capture))
     }
 }
 

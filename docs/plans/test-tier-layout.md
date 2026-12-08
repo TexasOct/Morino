@@ -3,8 +3,9 @@
 目标：路径能回答「跑这个测试需要什么」。现在需要读文件内容才能判断一个测试是不是要拉起真实
 daemon。改完后分三层：
 
-> 进展（2026-12-03）：阶段 1 完成。阶段 2 已迁出 5 个目标、27 个用例：`secure_listener`、
-> `pty`、`files`、`backend_owner`、`handshake`。剩余见下方「阶段 2 剩余」。
+> 进展（2026-12-03）：阶段 1 完成。阶段 2 已迁出 10 个目标、59 个用例：`architecture`、
+> `daemon_endpoint`、`backend_owner`、`files`、`pty`、`secure_listener`、`handshake`、
+> `discovery`、`runtime`、`daemon_profiles`。剩余只有 NSH 窗口组，见下方。
 
 | 层 | 位置 | 依赖 | 谁跑 |
 | --- | --- | --- | --- |
@@ -148,31 +149,24 @@ tests/
 
 ### 阶段 2 剩余
 
-已迁出的用例只碰公开 API。剩余文件里，能直接搬的部分已搬完；剩下的都卡在深层私有状态机上。
+只剩 NSH 窗口组，共 4 个文件、约 7 个用例：
 
-**范围修正**：不再整文件搬移。`runtime/tests.rs`、`runtime/daemons/tests.rs`、
-`nsh/window/persistence/tests.rs` 等文件是「少量 daemon 用例 + 大量单元用例」的混合体。
-单元用例要用 `Worker`、`DaemonPool`、`BackendOwner` 等私有状态机，整文件搬移会把它们一起拖进
-服务层并逼着把状态机公开。正确规则是按用例拆：只有拉起进程的用例进 `tests/`，其余留在
-module 级。
-
-| 需要的面 | 使用者 |
+| 文件 | 用例 |
 | --- | --- |
-| `runtime::{Connection, snapshot, WorkspaceHandle}`、`management::{LocalProfile, LocalLaunch}`、`preferences::*` | `runtime/tests.rs`、`runtime/daemons/tests.rs`、`runtime/workspace/backend/tests*`、`daemon/tests.rs` |
-| `nsh::window::{install_client_features_for_test, persistence, lifecycle, closing, pane, TerminalHandle, TerminalBinding}`、`nsh::assert_background_activity_row` | `nsh/window/**`、`nsh/app/tests/detail_visibility.rs` |
-| `ipc::fixtures::scripted_registry_daemon`、`ipc::remote` 的测试辅助（`test_client_with_lane`、`CapturedFrames`、`LeaseScopes`） | `ipc/backend/tests/discovery.rs`、`ipc/remote/tests/control_turn.rs`、`runtime/workspace/backend/tests.rs` |
+| `nsh/window/tests/terminal.rs` | 1 |
+| `nsh/window/persistence/tests.rs` | 1 |
+| `nsh/window/persistence/tests/restart.rs` | 1 |
+| `nsh/window/tests.rs` | 1 |
+| `nsh/app/tests/detail_visibility.rs` | 4 |
 
-已经建立的接缝（`octarium-client` 的 `service-tests` feature 与
-`octarium_client::service_tests` facade）：
+阻断点是 `nsh::window::tests` 里的挂载夹具：`#[component] SessionRoundTrip`、`ViewState::fixture`、
+`CONFIG`/`STATE` thread-local 和 `install_client_features_for_test`。它不是无头 API，而是窗口
+测试自身的装配。搬移前要么把这套夹具收成 facade 下的 `mount` 入口，要么承认它属于 module 级。
 
-- `RemoteClient::{connect_with_output, requests, control_lane, disconnect, workspace_output_scope, subscribe_local, pty_lane}`
-- `RemoteSubscription::{try_next, received_revision, wake_current_thread}`
-- `RemoteWorkspace::{client, requests, supports_directory_patches, pty_opener, subscribe_files, observe_git_overview}`
-- `ClientControl::{registry_snapshot_at, local_tls_settings}`
-- `service_tests::BackendOwner`（包 `runtime::workspace::backend::BackendOwner`）
-- `service_tests::Connection`（包 `runtime::Connection` 的启动、选择、重连、快照与 daemon 池编辑）
-- `service_tests::{LocalLaunch, LocalProfile, ensure_private_directory, scripted_registry_daemon}`
-- `RemoteClient::outbound_weak`
+`Worker`、`DaemonPool` 直接驱动的 3 个用例（`dead_link_requires_suspect_and_three_misses`、
+`host_profile_crud_works_offline_and_refuses_stale_edits`、
+`dead_link_closes_zombie_primary_lane_and_schedules_reconnect`）留在 module 级，它们验证的是
+内部状态机。
 
 ### 阶段 3：按需补 crate 级入口
 

@@ -57,7 +57,7 @@ fn ready_failures_cancel_independent_noncloneable_output_handles() {
     let target = test_support::target(&remote);
     drop(remote);
     let socket = fixture._directory.path().join("d.sock");
-    let hello = crate::ipc::hello_for_socket(&socket, "output-ready-test", "test").unwrap();
+    let hello = octarium_client::hello_for_socket(&socket, "output-ready-test", "test").unwrap();
     let ready = |generation, window| {
         OutputMessage::Ready {
             stream: target.terminal,
@@ -121,7 +121,7 @@ fn clean_eof_after_end_preserves_queued_bytes_and_final_parser_credit() {
     let target = test_support::target(&remote);
     drop(remote);
     let socket = fixture._directory.path().join("d.sock");
-    let hello = crate::ipc::hello_for_socket(&socket, "output-eof-test", "test").unwrap();
+    let hello = octarium_client::hello_for_socket(&socket, "output-eof-test", "test").unwrap();
     let transport = octarium_transport::connect_unix(&socket).unwrap();
     let (receiver, sender) = UnixStream::pair().unwrap();
     let lane = UnixTransport::from_stream(receiver)

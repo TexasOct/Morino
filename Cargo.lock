@@ -5381,6 +5381,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "octarium-service-tests"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "octarium-api",
+ "octarium-bootstrap",
+ "octarium-client",
+ "octarium-domain",
+ "octarium-protocol",
+ "octarium-transport",
+ "octarium-ui-files",
+ "octarium-ui-git",
+ "octarium-ui-ipc",
+ "octarium-ui-terminal",
+ "octarium-ui-theme",
+ "octarium-wire",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "octarium-sessions"
 version = "0.1.0"
 dependencies = [

@@ -175,7 +175,7 @@ impl RemoteClient {
         Self::connect_with_output(transport, hello, None)
     }
 
-    pub(crate) fn connect_with_output(
+    pub fn connect_with_output(
         transport: impl DuplexTransport,
         hello: &Hello,
         output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
@@ -430,17 +430,23 @@ impl RemoteClient {
         )
     }
 
-    pub(crate) fn requests(&self) -> &Arc<Requests> {
+    pub fn requests(&self) -> &Arc<Requests> {
         &self.requests
     }
 
-    #[cfg(all(test, unix))]
-    pub(crate) fn control_lane(&self) -> &Arc<ControlLane> {
+    /// Weak handle to the one outbound lane, for ownership-leak checks.
+    #[cfg(feature = "service-tests")]
+    pub fn outbound_weak(&self) -> std::sync::Weak<dyn std::any::Any + Send + Sync> {
+        Arc::downgrade(&self.outbound) as _
+    }
+
+    #[cfg(all(any(test, feature = "service-tests"), unix))]
+    pub fn control_lane(&self) -> &Arc<ControlLane> {
         &self.control_lane
     }
 
-    #[cfg(all(test, unix))]
-    pub(crate) fn subscribe_local(self: &Arc<Self>) -> (u64, RemoteSubscription) {
+    #[cfg(all(any(test, feature = "service-tests"), unix))]
+    pub fn subscribe_local(self: &Arc<Self>) -> (u64, RemoteSubscription) {
         let id = self.control_lane.reserve_subscription_id();
         let stream = RemoteSubscription {
             client: self.clone(),
@@ -530,14 +536,11 @@ impl RemoteClient {
     /// Fail closed after an uncertain resource registration or withdrawal.
     /// The daemon reclaims connection-owned interests on EOF; accepted business
     /// work is not cancelled or replayed.
-    pub(crate) fn disconnect(&self, reason: &str) {
+    pub fn disconnect(&self, reason: &str) {
         self.requests.disconnect(reason);
     }
 
-    pub(crate) fn workspace_output_scope(
-        &self,
-        key: &octarium_api::WorkspaceKey,
-    ) -> Arc<LeaseScope> {
+    pub fn workspace_output_scope(&self, key: &octarium_api::WorkspaceKey) -> Arc<LeaseScope> {
         self.output_scopes.scope(key)
     }
 

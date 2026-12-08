@@ -14,10 +14,23 @@ pub(super) fn member_source(member: &str, relative: &str) -> PathBuf {
     member_path(member).join("src").join(relative)
 }
 
-pub(super) const MEMBER_GROUPS: [&str; 3] = ["apps", "crates", "ui"];
+pub(super) const MEMBER_GROUPS: [&str; 4] = ["apps", "crates", "ui", "agents"];
 
 pub(super) fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    // `CARGO_MANIFEST_DIR` is this package (`tests/`). Resolve the parent so no
+    // guard that inspects path components mistakes this package for a test
+    // module directory.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    fs::canonicalize(&root).unwrap_or(root)
+}
+
+pub(super) fn app_root(app: &str) -> PathBuf {
+    workspace_root().join("apps").join(app)
+}
+
+/// The desktop client package, whose `src/` most boundary guards inspect.
+pub(super) fn client_root() -> PathBuf {
+    app_root("octarium-client")
 }
 
 pub(super) fn member_path(member: &str) -> PathBuf {

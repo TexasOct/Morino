@@ -10,12 +10,8 @@ mod dial;
 #[cfg(test)]
 #[path = "ipc/tests/files.rs"]
 mod file_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "service-tests"))]
 pub(crate) mod fixtures;
-#[cfg(test)]
-#[cfg(unix)]
-#[path = "ipc/tests/pty_tests.rs"]
-mod pty_tests;
 pub(crate) mod remote;
 
 pub use backend::{RemoteBackend, RemoteWorkspace};

@@ -95,7 +95,7 @@ daemon 工作线程完成。UI 帧内不存在服务锁。
 
 ## 可执行约束
 
-模块归属、`#[path]`、实现分片和 client/UI 依赖边界由 `apps/octarium-client/tests/architecture/` 测试维护。协议与领域基础 crate 的依赖边界、NSH 版本一致性和文档链接由 `scripts/agent_text_audit.py check` 维护。
+模块归属、`#[path]`、实现分片和 client/UI 依赖边界由 `tests/cases/architecture/` 测试维护。协议与领域基础 crate 的依赖边界、NSH 版本一致性和文档链接由 `scripts/agent_text_audit.py check` 维护。
 
 ## 客户端窗口与 UI 模块
 

@@ -1,0 +1,36 @@
+# octarium-service-tests
+
+Service-level suites. Every case here spans our own processes: the desktop
+client, a real `octarium-daemon`, or a real `octarium-supervisor`. Cases that
+need only one package's public API belong in that package's `tests/` directory;
+cases that need only private internals belong in its `src/`.
+
+**Layer**: test-only workspace member. Nothing depends on it.
+
+| Case | Drives |
+| --- | --- |
+| `cases/architecture.rs` | source-level guards across `apps/`, `crates/`, `ui/`, `agents/` |
+| `cases/daemon_endpoint.rs` | protocol and transport against a real daemon binary |
+| `cases/files.rs` | files tree and Git overview streams over a real daemon |
+| `cases/pty.rs` | PTY lanes, output credit and agent resume over a real daemon |
+| `cases/secure_listener.rs` | the opt-in local TLS listener lifecycle |
+
+## Verify
+
+```sh
+python3 scripts/test_client_daemon.py -- cargo nextest run -p octarium-service-tests
+```
+
+The wrapper builds `octarium-daemon` and `octarium-supervisor`, then exports
+`OCTARIUM_TEST_DAEMON` and `OCTARIUM_TEST_SUPERVISOR`. Suites read them through
+`octarium_service_tests::{daemon_binary, supervisor_binary}`; a bare
+`cargo nextest run -p octarium-service-tests` fails on purpose.
+
+## Boundaries
+
+- No production package depends on this one, so a case here may compose any of
+  them.
+- A case may not reach into another package's `src/` except through `#[path]`
+  for a source-level guard.
+- Daemon processes are owned by a guard whose `Drop` kills the child. A case
+  that panics must not leave an orphan behind.

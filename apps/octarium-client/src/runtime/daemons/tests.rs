@@ -1,7 +1,5 @@
 use std::thread;
 
-mod local_tls;
-
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 use super::*;

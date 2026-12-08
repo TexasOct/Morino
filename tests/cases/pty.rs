@@ -1,4 +1,5 @@
 //! Real Unix listener, grant redemption, binary stream and consumer credit.
+#![cfg(unix)]
 use std::sync::Arc;
 
 use octarium_api::ErrorCode;
@@ -13,9 +14,9 @@ use octarium_wire::pty::{WirePtyOutputAttach, WirePtyStatus};
 use octarium_ui_terminal::daemon::{PtyOpener, RemotePty};
 use octarium_wire::pty::WirePtySize as PtySize;
 
-use crate::RemoteClient;
+use octarium_client::RemoteClient;
 
-#[path = "pty_tests/closed.rs"]
+#[path = "pty/closed.rs"]
 mod closed;
 use std::{
     os::unix::fs::PermissionsExt,
@@ -28,19 +29,12 @@ use octarium_domain::workspace::WorkspaceTerminalId;
 use octarium_protocol::ClientIdentity;
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
-use crate::{LocalDaemon, RemoteWorkspace};
+use octarium_client::{LocalDaemon, RemoteWorkspace};
+use octarium_service_tests::process::SpawnedDaemon;
 
-struct DaemonGuard(Option<LocalDaemon>);
-impl Drop for DaemonGuard {
-    fn drop(&mut self) {
-        if let Some(daemon) = self.0.take() {
-            daemon.shutdown();
-        }
-    }
-}
 struct Fixture {
     workspace: RemoteWorkspace,
-    _daemon: DaemonGuard,
+    _daemon: SpawnedDaemon,
     _directory: tempfile::TempDir,
 }
 impl Fixture {
@@ -67,8 +61,8 @@ impl Fixture {
         std::fs::write(&fake_pi, script).unwrap();
         std::fs::set_permissions(&fake_pi, std::fs::Permissions::from_mode(0o700)).unwrap();
         let daemon = Self::start_daemon(directory.path(), osc_resume);
-        let daemon = DaemonGuard(Some(daemon));
-        let control = daemon.0.as_ref().unwrap().control();
+        let daemon = SpawnedDaemon::from_local(daemon);
+        let control = daemon.control();
         control.register_project(&root, "Output", None).unwrap();
         let definition = control
             .register_workspace(WireWorkspaceDefinition {
@@ -243,10 +237,10 @@ fn ordinary_terminal_clears_an_agent_report_when_its_foreground_job_returns() {
 #[test]
 fn secure_listener_carries_binary_pty_io_without_owning_the_process() {
     let fixture = Fixture::new();
-    let unix = fixture._daemon.0.as_ref().unwrap().control();
+    let unix = fixture._daemon.control();
     let service = unix.daemon_service_id().unwrap();
     assert!(unix.local_tls_settings(&service, Some(true)).unwrap());
-    let tls = crate::ClientControl::connect_local_tls(
+    let tls = octarium_client::ClientControl::connect_local_tls(
         fixture._directory.path().join("d.sock"),
         "encrypted-pty-test",
         "test",
@@ -464,14 +458,14 @@ for line in sys.stdin:
     });
     drop(remote);
     drop(workspace);
-    _daemon.0.take().unwrap().shutdown();
+    _daemon.stop();
     if osc_resume {
         assert!(
             std::fs::read_dir(&resume_store).unwrap().next().is_some(),
             "resume record lost on shutdown"
         );
     }
-    _daemon.0 = Some(Fixture::start_daemon(_directory.path(), osc_resume));
+    _daemon.restart(|| Fixture::start_daemon(_directory.path(), osc_resume));
     let workspace = RemoteWorkspace::open_key(
         _directory.path().join("d.sock"),
         key,
@@ -596,14 +590,7 @@ fn unix_idle_observers_of_one_terminal_do_not_add_daemon_threads() {
         socket.clone(),
         octarium_bootstrap::read_token(&socket).unwrap(),
     );
-    let pid = fixture
-        ._daemon
-        .0
-        .as_ref()
-        .unwrap()
-        .pid()
-        .unwrap()
-        .to_string();
+    let pid = fixture._daemon.pid().unwrap().to_string();
     let thread_count = || {
         let output = std::process::Command::new("/bin/ps")
             .args(["-M", "-p", &pid])
@@ -856,8 +843,8 @@ fn osc_7577_restores_a_policy_validated_command_for_any_profile() {
     wait(|| std::fs::read_dir(&resume_store).is_ok_and(|mut files| files.next().is_some()));
     drop(remote);
     drop(workspace);
-    _daemon.0.take().unwrap().shutdown();
-    _daemon.0 = Some(Fixture::start_daemon(_directory.path(), true));
+    _daemon.stop();
+    _daemon.restart(|| Fixture::start_daemon(_directory.path(), true));
     let workspace = RemoteWorkspace::open_key(
         _directory.path().join("d.sock"),
         key,

@@ -7,8 +7,8 @@ use std::{
 use super::{
     RETIRED_UI_CRATES,
     scanner::{
-        MEMBER_GROUPS, has_sequence, is_test_module_file, member_dir, member_path, member_source,
-        rust_files, source, tokens, workspace_root,
+        MEMBER_GROUPS, app_root, client_root, has_sequence, is_test_module_file, member_dir,
+        member_path, member_source, rust_files, source, tokens, workspace_root,
     },
 };
 
@@ -68,7 +68,7 @@ fn app_wire_guard_rejects_raw_control_adaptation() {
 
 #[test]
 fn app_coordination_uses_typed_ipc_without_owning_wire_adapters() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = client_root().join("src");
     let mut paths = rust_files(&root.join("runtime"));
     paths.push(root.join("runtime.rs"));
     paths.push(root.join("preferences.rs"));
@@ -83,7 +83,7 @@ fn app_coordination_uses_typed_ipc_without_owning_wire_adapters() {
 
 #[test]
 fn client_has_no_files_transport_facade() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = client_root().join("src");
     for path in rust_files(&root)
         .into_iter()
         .filter(|path| !is_test_module_file(path))
@@ -100,7 +100,7 @@ fn client_has_no_files_transport_facade() {
 
 #[test]
 fn production_file_create_wire_adaptation_stays_in_files() {
-    let mut paths = rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+    let mut paths = rust_files(&client_root().join("src"));
     paths.extend(rust_files(&workspace_root().join("ui/ipc/src")));
     for path in paths.into_iter().filter(|path| !is_test_module_file(path)) {
         for word in tokens(&source(&path)) {
@@ -124,7 +124,7 @@ fn production_file_create_wire_adaptation_stays_in_files() {
 
 #[test]
 fn files_creation_uses_the_feature_coordinator() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = workspace_root();
     assert!(
         !root
             .join("apps/octarium-client/src/runtime/files.rs")
@@ -177,7 +177,7 @@ fn files_creation_uses_the_feature_coordinator() {
 
 #[test]
 fn production_file_access_wire_exchange_stays_in_files() {
-    let mut paths = rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+    let mut paths = rust_files(&client_root().join("src"));
     paths.extend(rust_files(&workspace_root().join("ui/ipc/src")));
     for path in paths.into_iter().filter(|path| {
         !is_test_module_file(path) && path.file_name().is_none_or(|name| name != "fixtures.rs")
@@ -204,7 +204,7 @@ fn production_file_access_wire_exchange_stays_in_files() {
 
 #[test]
 fn production_pty_control_wire_exchange_stays_in_client_ipc() {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let app = client_root().join("src");
     for path in rust_files(&app).into_iter().filter(|path| {
         !is_test_module_file(path) && path.file_name().is_none_or(|name| name != "fixtures.rs")
     }) {
@@ -220,7 +220,7 @@ fn production_pty_control_wire_exchange_stays_in_client_ipc() {
 
 #[test]
 fn production_backend_and_receipt_exchanges_stay_in_client_ipc() {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let app = client_root().join("src");
     for path in rust_files(&app).into_iter().filter(|path| {
         !is_test_module_file(path) && path.file_name().is_none_or(|name| name != "fixtures.rs")
     }) {
@@ -251,7 +251,7 @@ fn production_backend_and_receipt_exchanges_stay_in_client_ipc() {
 
 #[test]
 fn app_ipc_composes_typed_operations() {
-    let ipc = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ipc");
+    let ipc = client_root().join("src/ipc");
     let local_listener = ipc.join("dial/local_tls/exchange.rs");
     for path in rust_files(&ipc).into_iter().filter(|path| {
         !is_test_module_file(path) && path.file_name().is_none_or(|name| name != "fixtures.rs")
@@ -278,7 +278,7 @@ fn app_ipc_composes_typed_operations() {
 
 #[test]
 fn ipc_does_not_own_app_preference_documents_or_native_runtime() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = client_root().join("src");
     let mut paths = rust_files(&root.join("ipc"));
     paths.push(root.join("ipc.rs"));
     paths.extend(rust_files(&workspace_root().join("ui/ipc/src")));
@@ -453,14 +453,14 @@ fn client_presentation_store_stays_outside_the_app() {
             "client presentation store must not depend on {dependency}"
         );
     }
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let app = client_root().join("src");
     assert!(!app.join("persistence/client_store.rs").exists());
     assert!(rust_files(&app.join("persistence/client_store")).is_empty());
 }
 
 #[test]
 fn business_ipc_and_protocol_drivers_do_not_construct_native_carriers() {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let app = client_root();
     let ipc = app.join("src/ipc");
     let terminal = app.join("../../ui/terminal/src");
     for path in [
@@ -492,7 +492,7 @@ fn business_ipc_and_protocol_drivers_do_not_construct_native_carriers() {
             );
         }
     }
-    let daemon = Path::new(env!("CARGO_MANIFEST_DIR")).join("../octarium-daemon/src/ipc");
+    let daemon = app_root("octarium-daemon").join("src/ipc");
     for relative in ["control/serve.rs", "pty_lane/pump.rs"] {
         let path = daemon.join(relative);
         let words = tokens(&source(&path));
@@ -508,8 +508,7 @@ fn business_ipc_and_protocol_drivers_do_not_construct_native_carriers() {
 
 #[test]
 fn daemon_pty_driver_does_not_own_connection_admission() {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../octarium-daemon/src/ipc/pty_lane/pump.rs");
+    let path = app_root("octarium-daemon").join("src/ipc/pty_lane/pump.rs");
     let words = tokens(&source(&path));
     for forbidden in [
         "Bind",
@@ -1079,7 +1078,7 @@ fn references_crate_module(input: &str, module: &str) -> bool {
 
 #[test]
 fn client_owner_layers_import_one_way() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = client_root().join("src");
     let mut window = rust_files(&root.join("nsh/window"));
     window.push(root.join("nsh/window.rs"));
     let mut ui = rust_files(&root.join("nsh/ui"));
@@ -1177,7 +1176,7 @@ fn layer_guard_detects_grouped_and_inline_imports() {
 fn runtime_does_not_import_migrated_features() {
     // Every vertical feature crate migrated onto `octarium-ui-runtime::FeatureRuntime`
     // is permanently banned from `apps/octarium-client/src/runtime/`.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = client_root().join("src");
     assert!(
         !root.join("runtime/session.rs").exists(),
         "runtime/session.rs must stay retired inside octarium-ui-sessions"

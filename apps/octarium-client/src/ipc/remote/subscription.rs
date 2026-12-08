@@ -12,17 +12,17 @@ impl RemoteSubscription {
         self.local.id()
     }
 
-    #[cfg(all(test, unix))]
-    pub(in crate::ipc) fn received_revision(&self) -> u64 {
+    #[cfg(all(any(test, feature = "service-tests"), unix))]
+    pub fn received_revision(&self) -> u64 {
         self.local.queue().received_revision()
     }
 
-    pub(crate) fn try_next(&self) -> Option<SubscriptionFrame> {
+    pub fn try_next(&self) -> Option<SubscriptionFrame> {
         self.local.queue().pop()
     }
 
-    #[cfg(all(test, unix))]
-    pub(in crate::ipc) fn wake_current_thread(&self) {
+    #[cfg(all(any(test, feature = "service-tests"), unix))]
+    pub fn wake_current_thread(&self) {
         self.local.queue().wake_current_thread();
     }
 

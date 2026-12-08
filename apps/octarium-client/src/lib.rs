@@ -24,6 +24,9 @@ mod ipc;
 mod logging;
 mod management;
 mod preferences;
+/// Headless surface for the workspace service-level suites.
+#[cfg(feature = "service-tests")]
+pub mod service_tests;
 // Test-only daemon owner; keeps spawned daemons from outliving a failing test.
 #[cfg(test)]
 pub(crate) mod test_daemon;

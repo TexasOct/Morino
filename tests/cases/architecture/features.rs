@@ -1,8 +1,6 @@
-use std::path::Path;
-
 use super::{
     UI_CRATES,
-    scanner::{is_test_module_file, member_source, rust_files, source, tokens},
+    scanner::{client_root, is_test_module_file, member_source, rust_files, source, tokens},
 };
 
 #[test]
@@ -187,7 +185,7 @@ fn session_controller_observes_without_execution_authority() {
 
 #[test]
 fn moved_feature_owners_stay_in_their_crates() {
-    let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/runtime");
+    let runtime = client_root().join("src/runtime");
     for retired in [
         "session/lane.rs",
         "session/lane",
@@ -200,7 +198,7 @@ fn moved_feature_owners_stay_in_their_crates() {
     }
     // Files, Syntax, Settings and Terminal own worker, state and views in their
     // crates; the client keeps bootstrap, IPC adapters and App navigation only.
-    let nsh = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/nsh");
+    let nsh = client_root().join("src/nsh");
     for moved in [
         "controller/files.rs",
         "controller/files",

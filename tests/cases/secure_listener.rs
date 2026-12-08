@@ -12,15 +12,13 @@ use octarium_wire::{
     local_tls::{OPERATION_LOCAL_TLS_SETTINGS, WireLocalTlsSettings, WireLocalTlsStatus},
 };
 
-use super::DaemonGuard;
-use crate::{ClientControl, LocalDaemon, RemoteError};
+use octarium_client::{ClientControl, RemoteError};
+use octarium_service_tests::process::SpawnedDaemon;
 
-fn start(socket: &Path, data: &Path) -> DaemonGuard {
+fn start(socket: &Path, data: &Path) -> SpawnedDaemon {
     let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
-    DaemonGuard(Some(
-        LocalDaemon::start(program, socket, data, None, "secure-listener", "test").unwrap(),
-    ))
+    SpawnedDaemon::start(program, socket, data, None, "secure-listener", "test").unwrap()
 }
 
 fn tls(socket: &Path) -> Result<ClientControl, RemoteError> {
@@ -36,7 +34,7 @@ fn secure_listener_is_opt_in_live_and_persists_only_the_choice() {
     let socket = dir.path().join("d.sock");
     let data = dir.path().join("data");
     let daemon = start(&socket, &data);
-    let unix = daemon.0.as_ref().unwrap().control();
+    let unix = daemon.control();
     let service = unix.daemon_service_id().unwrap();
     assert!(!unix.local_tls_settings(&service, None).unwrap());
     assert!(
@@ -117,7 +115,7 @@ fn secure_listener_is_opt_in_live_and_persists_only_the_choice() {
     assert!(unix.local_tls_settings(&service, Some(true)).unwrap());
     drop(daemon);
     let restored = start(&socket, &data);
-    let unix = restored.0.as_ref().unwrap().control();
+    let unix = restored.control();
     let new_service = unix.daemon_service_id().unwrap();
     assert_eq!(new_service.backend, service.backend);
     assert_ne!(new_service.epoch, service.epoch);
@@ -129,7 +127,7 @@ fn secure_listener_is_opt_in_live_and_persists_only_the_choice() {
     assert!(!unix.local_tls_settings(&new_service, Some(false)).unwrap());
     drop(restored);
     let disabled = start(&socket, &data);
-    let unix = disabled.0.as_ref().unwrap().control();
+    let unix = disabled.control();
     assert!(
         !unix
             .local_tls_settings(&unix.daemon_service_id().unwrap(), None)

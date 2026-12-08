@@ -53,7 +53,7 @@ fn isolated_daemon() -> (tempfile::TempDir, std::path::PathBuf, Daemon) {
     let socket = dir.path().join("run/d.sock");
     let data = dir.path().join("data");
     let daemon = Daemon(
-        Command::new(env!("CARGO_BIN_EXE_octarium-daemon"))
+        Command::new(octarium_service_tests::daemon_binary())
             .arg("--unix-only")
             .arg("--listen")
             .arg(&socket)
@@ -94,7 +94,7 @@ fn health_requires_authenticated_ready_and_unix_only_refuses_tcp_flags() {
     let (_dir, socket, mut daemon) = isolated_daemon();
     drop(connect(&socket, &mut daemon));
     let probe = || {
-        Command::new(env!("CARGO_BIN_EXE_octarium-daemon"))
+        Command::new(octarium_service_tests::daemon_binary())
             .args(["health", "--socket"])
             .arg(&socket)
             .output()
@@ -115,7 +115,7 @@ fn health_requires_authenticated_ready_and_unix_only_refuses_tcp_flags() {
     assert!(!probe().status.success());
 
     for flag in ["--listen", "--listen-remote"] {
-        let result = Command::new(env!("CARGO_BIN_EXE_octarium-daemon"))
+        let result = Command::new(octarium_service_tests::daemon_binary())
             .args(["--unix-only", flag, "tcp://127.0.0.1:0"])
             .output()
             .unwrap();

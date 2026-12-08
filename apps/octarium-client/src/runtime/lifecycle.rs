@@ -20,8 +20,8 @@ impl Connection {
         )
     }
 
-    #[cfg(test)]
-    pub(super) fn start_in(
+    #[cfg(any(test, feature = "service-tests"))]
+    pub(crate) fn start_in(
         profile: crate::management::LocalProfile,
         client_directory: std::path::PathBuf,
         local_ready: Arc<AtomicBool>,
@@ -34,8 +34,8 @@ impl Connection {
         )
     }
 
-    #[cfg(test)]
-    pub(super) fn start_in_with(
+    #[cfg(any(test, feature = "service-tests"))]
+    pub(crate) fn start_in_with(
         profile: crate::management::LocalProfile,
         client_directory: std::path::PathBuf,
         local_ready: Arc<AtomicBool>,
@@ -44,7 +44,7 @@ impl Connection {
         Self::start_with_profile(profile, client_directory, None, local_ready, installer)
     }
 
-    pub(super) fn start_with_profile(
+    pub(crate) fn start_with_profile(
         profile: crate::management::LocalProfile,
         client_directory: std::path::PathBuf,
         startup_profile: Option<crate::daemon::ProfileId>,
@@ -180,7 +180,7 @@ impl Connection {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "service-tests"))]
     pub(crate) fn start_isolated(
         socket: std::path::PathBuf,
         client_directory: std::path::PathBuf,
@@ -188,7 +188,7 @@ impl Connection {
         Self::start_isolated_with(socket, client_directory, Box::new(|_, _, _| Ok(())))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "service-tests"))]
     pub(crate) fn start_isolated_with(
         socket: std::path::PathBuf,
         client_directory: std::path::PathBuf,

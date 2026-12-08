@@ -111,7 +111,7 @@ impl octarium_ui_workspace::WorkspaceLease for RemoteWorkspace {
 }
 
 impl RemoteWorkspace {
-    pub(crate) fn client(&self) -> &Arc<RemoteClient> {
+    pub fn client(&self) -> &Arc<RemoteClient> {
         &self.client
     }
 
@@ -136,7 +136,7 @@ impl RemoteWorkspace {
     }
 
     /// Filesystem work is evaluated by the daemon on this acquired lane.
-    pub(crate) fn requests(&self) -> &Arc<octarium_ui_ipc::request::Requests> {
+    pub fn requests(&self) -> &Arc<octarium_ui_ipc::request::Requests> {
         &self.client.requests
     }
 

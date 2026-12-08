@@ -22,7 +22,7 @@ pub(in crate::runtime) enum MemberUpdate {
     Inventory(HashMap<WorkspaceKey, WorkspaceActivity>),
 }
 
-pub(in crate::runtime) struct BackendOwner {
+pub(crate) struct BackendOwner {
     link: DaemonLink,
     client_directory: PathBuf,
     members: Option<octarium_ui_workspace::workspace::Members>,
@@ -30,10 +30,7 @@ pub(in crate::runtime) struct BackendOwner {
 }
 
 impl BackendOwner {
-    pub(in crate::runtime) fn new(
-        profile: crate::management::LocalProfile,
-        client_directory: PathBuf,
-    ) -> Self {
+    pub(crate) fn new(profile: crate::management::LocalProfile, client_directory: PathBuf) -> Self {
         Self::new_target(DaemonTarget::from_local_profile(profile), client_directory)
     }
 
@@ -59,7 +56,7 @@ impl BackendOwner {
         self.link.install_test_control(control);
     }
 
-    pub(in crate::runtime) fn disconnect(&mut self) {
+    pub(crate) fn disconnect(&mut self) {
         self.members = None;
         self.next_members = None;
         self.link.disconnect();
@@ -86,7 +83,7 @@ impl BackendOwner {
         Ok(registry)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "service-tests"))]
     pub(in crate::runtime) fn connect(
         &mut self,
     ) -> Result<(octarium_api::snapshots::RegistrySnapshot, ServiceId), Failure> {
@@ -133,7 +130,7 @@ impl BackendOwner {
         MemberUpdate::Unchanged
     }
 
-    pub(in crate::runtime) fn control(&self) -> Result<&ClientControl, &'static str> {
+    pub(crate) fn control(&self) -> Result<&ClientControl, &'static str> {
         self.link.control()
     }
 
@@ -158,5 +155,25 @@ impl BackendOwner {
     }
 }
 
-#[cfg(test)]
-mod tests;
+/// Bridges for the `service-tests` facade: they translate the runtime's private
+/// `Failure` into a plain detail string so nothing private leaks into the seam.
+#[cfg(feature = "service-tests")]
+impl BackendOwner {
+    pub(crate) fn service_connect(
+        &mut self,
+    ) -> Result<(octarium_api::snapshots::RegistrySnapshot, ServiceId), String> {
+        self.connect().map_err(|error| error.detail)
+    }
+
+    pub(crate) fn service_connect_link(&mut self) -> Result<ServiceId, String> {
+        self.connect_link().map_err(|error| error.detail)
+    }
+
+    pub(crate) fn service_read_initial_registry(
+        &mut self,
+        service: &ServiceId,
+    ) -> Result<octarium_api::snapshots::RegistrySnapshot, String> {
+        self.read_initial_registry(service)
+            .map_err(|error| error.detail)
+    }
+}

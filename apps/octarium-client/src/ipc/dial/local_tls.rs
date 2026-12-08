@@ -13,7 +13,7 @@ use crate::ipc::{
 
 impl ClientControl {
     /// Read or set the optional listener through this exact management lane.
-    pub(crate) fn local_tls_settings(
+    pub fn local_tls_settings(
         &self,
         service: &ServiceId,
         enabled: Option<bool>,

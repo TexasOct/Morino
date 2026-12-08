@@ -1,6 +1,6 @@
 //! Control connection, project registration and workspace acquisition.
 
-pub(super) mod backend;
+pub(crate) mod backend;
 pub(super) mod host;
 pub(super) mod prewarm;
 
@@ -114,7 +114,7 @@ impl Connection {
         Ok(next)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "service-tests"))]
     pub(crate) fn select(&self, key: WorkspaceKey) -> Result<u64, String> {
         self.select_with_hints(key, Vec::new())
     }

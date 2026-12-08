@@ -5,10 +5,10 @@ use std::sync::Arc;
 use octarium_api::{BackendHandle, ServiceId, WorkspaceKey};
 use octarium_ui_sessions::controller::details::DetailWorkspace;
 
-#[cfg(all(test, unix))]
+#[cfg(all(any(test, feature = "service-tests"), unix))]
 use crate::ipc::RemoteSubscription;
 use crate::ipc::RemoteWorkspace;
-#[cfg(test)]
+#[cfg(any(test, feature = "service-tests"))]
 use crate::ipc::{RemoteClient, RemoteError};
 
 impl octarium_ui_terminal::binding::BindingOwner for RemoteWorkspace {
@@ -83,7 +83,7 @@ impl RemoteWorkspace {
         }
     }
 
-    pub(crate) fn supports_directory_patches(&self) -> bool {
+    pub fn supports_directory_patches(&self) -> bool {
         octarium_ui_files::browser::supports_directory_patches(&self.bootstrap())
     }
 
@@ -95,7 +95,7 @@ impl RemoteWorkspace {
         )
     }
 
-    pub(crate) fn pty_opener(&self) -> octarium_ui_terminal::daemon::PtyOpener {
+    pub fn pty_opener(&self) -> octarium_ui_terminal::daemon::PtyOpener {
         let pty_lane = self.client().shared_resource(|requests, connector| {
             octarium_ui_terminal::daemon::PtyLane::new(requests.clone(), connector)
         });
@@ -145,15 +145,15 @@ impl RemoteWorkspace {
             .observe_session_detail(&self.backend().identity(), key, timeline_limit)
     }
 
-    #[cfg(all(test, unix))]
-    pub(crate) async fn subscribe_files(&self) -> Result<RemoteSubscription, RemoteError> {
+    #[cfg(all(any(test, feature = "service-tests"), unix))]
+    pub async fn subscribe_files(&self) -> Result<RemoteSubscription, RemoteError> {
         let (id, stream) = self.client().subscribe_local();
         octarium_ui_files::browser::open_directory_stream(self.requests(), id, self.key()).await?;
         Ok(stream)
     }
 
-    #[cfg(all(test, unix))]
-    pub(crate) fn observe_git_overview(
+    #[cfg(all(any(test, feature = "service-tests"), unix))]
+    pub fn observe_git_overview(
         &self,
     ) -> Result<octarium_ui_git::ipc::overview::Overview, octarium_ui_ipc::request::RequestError>
     {
@@ -190,14 +190,17 @@ impl SessionDetail {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "service-tests"))]
 impl RemoteClient {
-    pub(crate) fn pty_lane(&self) -> octarium_ui_terminal::daemon::PtyLane {
+    pub fn pty_lane(&self) -> octarium_ui_terminal::daemon::PtyLane {
         self.shared_resource(|requests, connector| {
             octarium_ui_terminal::daemon::PtyLane::new(requests.clone(), connector)
         })
     }
+}
 
+#[cfg(test)]
+impl RemoteClient {
     pub(crate) fn observe_session_detail(
         self: &Arc<Self>,
         service: &ServiceId,
@@ -216,9 +219,9 @@ impl RemoteClient {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(any(test, feature = "service-tests"), unix))]
 impl RemoteClient {
-    pub(crate) fn observe_git_overview(
+    pub fn observe_git_overview(
         &self,
         service: &ServiceId,
         workspace: WorkspaceKey,

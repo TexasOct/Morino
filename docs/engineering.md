@@ -151,6 +151,20 @@ python3 packaging/distribute.py --client-host gpui \
 
 ## 测试策略
 
+测试按「跑它需要什么」分三层，路径就是边界：
+
+| 层 | 位置 | 跑法 |
+| --- | --- | --- |
+| 服务级 | 根 `tests/`（workspace 成员 `octarium-service-tests`） | `python3 scripts/test_client_daemon.py` |
+| crate 级 | `<package>/tests/` | `cargo nextest run -p <package>` |
+| module 级 | `src/**` 的 `#[cfg(test)]` | `cargo nextest run -p <package> --lib` |
+
+- 只有根 `tests/` 可以拉起 `octarium-daemon` 或 `octarium-supervisor` 进程。`src/` 下的测试
+  出现 `OCTARIUM_TEST_DAEMON` 就是放错了层。
+- 服务级用例经 `octarium_service_tests::{daemon_binary, supervisor_binary}` 取产物路径。
+  `CARGO_BIN_EXE_*` 只在产物所在包内有效，跨包读不到。
+- crate 级只走该包公开 API。需要放宽可见性时，优先加带文档的方法；纯测试接缝用
+  `service-tests` feature 收口。
 - 用 fixture 而不是真实产品做单测；真实 provider 的对照是单独记录的证据，不是 crate 契约。
 - 一个测试只验证一个可观测行为；避免"大而全"的集成测试替代单元边界。
 - 项目自有 JavaScript 一律 ESM `.mjs`。Node 控件放在各自 crate 的 `tests/node/`。

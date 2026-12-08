@@ -169,7 +169,7 @@ impl ClientControl {
     }
 
     /// Read the registry on the original control lane without reconnecting.
-    pub(crate) fn registry_snapshot_at(
+    pub fn registry_snapshot_at(
         &self,
         expected: &octarium_api::ServiceId,
     ) -> Result<octarium_api::snapshots::RegistrySnapshot, RemoteError> {

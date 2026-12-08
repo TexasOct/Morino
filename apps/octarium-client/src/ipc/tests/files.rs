@@ -14,8 +14,6 @@ use octarium_ui_files::{FileAccess, browser::DirectoryLane, editor::source::Capt
 #[path = "files/create_tests.rs"]
 mod create_tests;
 #[cfg(unix)]
-#[path = "files/tree_tests.rs"]
-mod tree_tests;
 use crate::ipc::fixtures::ScriptedControl;
 
 fn peer(workspace: WorkspaceKey, path: WorkspaceFileId, reply: WireFileReply) -> ScriptedControl {

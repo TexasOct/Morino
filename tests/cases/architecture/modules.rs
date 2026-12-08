@@ -1,10 +1,8 @@
-use std::path::Path;
-
 use super::{
     UI_CRATES,
     scanner::{
-        code_only, has_sequence, is_test_module_file, masked_source, member_source,
-        production_rust_files, rust_files, source, tokens,
+        client_root, code_only, has_sequence, is_test_module_file, masked_source, member_source,
+        production_rust_files, rust_files, source, tokens, workspace_root,
     },
 };
 
@@ -125,7 +123,7 @@ fn path_registrations_without_test_gate(input: &str) -> Vec<String> {
 
 #[test]
 fn production_modules_are_declared_by_matching_file_names() {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let workspace = workspace_root();
     let files = production_rust_files(&workspace);
     assert!(
         files.len() > 100,
@@ -149,7 +147,7 @@ fn production_modules_are_declared_by_matching_file_names() {
 
 #[test]
 fn extracted_implementation_stays_under_its_owner_module() {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let workspace = workspace_root();
     for (owner, children) in [
         ("ui/files/src/browser", &["directory_stream"][..]),
         ("ui/files/src/create", &["exchange", "receipts"]),
@@ -216,7 +214,7 @@ fn path_registration_guard_separates_production_from_test_modules() {
         1
     );
     assert!(
-        production_rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."))
+        production_rust_files(&workspace_root())
             .iter()
             .all(|path| !is_test_module_file(path))
     );
@@ -341,7 +339,7 @@ fn app_and_feature_views_stay_host_neutral() {
         "nsh_platform_ios",
         "objc2_app_kit",
     ];
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/nsh");
+    let root = client_root().join("src/nsh");
     let framework = root.join("framework");
     let framework_root = root.join("framework.rs");
     // The shell material policy maps a host to its window backdrop; matching

@@ -23,7 +23,7 @@ fn icon_file_name(variant: &str) -> String {
 }
 
 // Exercise the real registry even when the optional UI crate is disabled.
-#[path = "../../../../ui/theme/src/icons.rs"]
+#[path = "../../../ui/theme/src/icons.rs"]
 mod product_icons;
 
 fn workspace_sources() -> Vec<PathBuf> {

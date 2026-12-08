@@ -1,4 +1,11 @@
 //! Authenticated socket fixture shared by IPC and App bootstrap tests.
+#![cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "the service-tests feature exposes only the daemon fixture"
+    )
+)]
 
 use std::{
     os::unix::{
@@ -229,7 +236,7 @@ impl ScriptedControl {
 }
 
 /// A single authenticated lane that runs a test action before replying to the registry read.
-pub(crate) fn scripted_registry_daemon(
+pub fn scripted_registry_daemon(
     service: WireServiceId,
     before_registry_reply: impl Fn() + Send + 'static,
 ) -> (

@@ -48,7 +48,7 @@ ui/<name>/
 1. 读取目标 crate 的 README，定位 trait 实现、安装函数、句柄调用方、注册顺序和已有测试。记录迁移前的 scoped 测试结果，并列出每个实现的当前文件和目标文件。用当前源代码核对下面的 Files 例子。
 2. 建立 `plugin.rs`，将现有安装入口移到该模块。按实际使用的扩展点提取 trait 实现，让回调调用已有业务操作。用普通 `mod` 声明和同名文件注册模块。已有公开类型和函数通过原路径兼容导出，采用新路径的客户端安装代码直接调用 `plugin::install`。[模块约定](../engineering.md#模块与目录) · [客户端安装入口](../../apps/octarium-client/src/nsh/window/lifecycle.rs)
 3. 将随插件接入变化的句柄和发布逻辑放在 `plugin/`。沿用业务模块对状态和操作的所有权。已有 IPC、存储和外部能力接口可以通过原模块接入。只有当实现已经需要独立的外部能力接口时，才增加对应的 `ports` 或 `adapters` 文件。
-4. 从 `octarium_ui_plugin::api` 引用已迁入的接口。客户端安装入口负责选择插件及安装顺序，安装过程把插件实例、句柄和所需的门控注册到宿主。沿用目标 crate 当前的安装返回值和注册方式。增加直接 Cargo 依赖时同步更新锁文件和该 crate 的架构依赖清单。[依赖检查](../../apps/octarium-client/tests/architecture/dependencies.rs)
+4. 从 `octarium_ui_plugin::api` 引用已迁入的接口。客户端安装入口负责选择插件及安装顺序，安装过程把插件实例、句柄和所需的门控注册到宿主。沿用目标 crate 当前的安装返回值和注册方式。增加直接 Cargo 依赖时同步更新锁文件和该 crate 的架构依赖清单。[依赖检查](../../tests/cases/architecture/dependencies.rs)
 5. 把现有生命周期测试跟随实现迁移，更新目标 crate README 中的文件索引。在真实安装入口检查注册、回调、句柄读写和窗口发布。按相关测试覆盖请求切换、关闭和归档路径。首轮交付附目录树、迁移文件对应关系和验证结果。
 
 ## Files 迁移对照

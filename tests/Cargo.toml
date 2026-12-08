@@ -1,0 +1,54 @@
+[package]
+edition.workspace = true
+name              = "octarium-service-tests"
+publish           = false
+version.workspace = true
+
+# Suites live in `cases/` because this package's own `tests/` directory would
+# otherwise be `tests/tests/`.
+[[test]]
+name = "architecture"
+path = "cases/architecture.rs"
+
+[[test]]
+name = "backend_owner"
+path = "cases/backend_owner.rs"
+
+[[test]]
+name = "daemon_endpoint"
+path = "cases/daemon_endpoint.rs"
+
+[[test]]
+name = "files"
+path = "cases/files.rs"
+
+[[test]]
+name = "handshake"
+path = "cases/handshake.rs"
+
+[[test]]
+name = "pty"
+path = "cases/pty.rs"
+
+[[test]]
+name = "secure_listener"
+path = "cases/secure_listener.rs"
+
+[dependencies]
+octarium-client = { path = "../apps/octarium-client", features = ["service-tests"] }
+
+[dev-dependencies]
+libc.workspace               = true
+octarium-api.workspace       = true
+octarium-bootstrap.workspace = true
+octarium-domain.workspace    = true
+octarium-protocol.workspace  = true
+octarium-transport.workspace = true
+octarium-ui-files.workspace  = true
+octarium-ui-git.workspace    = true
+octarium-ui-ipc.workspace    = true
+octarium-ui-terminal         = { workspace = true, features = ["test-support"] }
+octarium-ui-theme.workspace  = true
+octarium-wire.workspace      = true
+serde_json.workspace         = true
+tempfile.workspace           = true

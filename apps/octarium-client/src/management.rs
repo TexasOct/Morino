@@ -8,7 +8,7 @@
 //! already names. Nothing here can start or stop a process.
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub(crate) use octarium_daemon_manager::*;
+pub use octarium_daemon_manager::*;
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub(crate) use attach_only::{FailureKind, LocalProfile, ManagementError};

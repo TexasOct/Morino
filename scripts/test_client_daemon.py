@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build real app artifacts, then run their shared public-seam integration suite.
+"""Build real app artifacts, then run their service-level suites.
 
-Arguments are forwarded to nextest, e.g. --features ui-tests --test client_ui.
+Arguments are forwarded to nextest, e.g. --test pty or -E 'test(osc_)'.
 A leading -- instead executes the remaining command with the artifact environment.
 Uses Cargo's emitted executable paths, including custom target directories.
 Daemons spawned by tests that panic or time out outlive the test process; the
@@ -53,7 +53,7 @@ def main():
             raise RuntimeError("expected a command after --")
     else:
         command = [
-            "cargo", "nextest", "run", "-p", "octarium-client-daemon-tests",
+            "cargo", "nextest", "run", "-p", "octarium-service-tests",
             "--locked", "--offline", *arguments,
         ]
     daemon_gc.reap()

@@ -14,6 +14,8 @@ default     = ["appkit"]
 gpui        = ["dep:nsh-platform-gpui"]
 gpui-probes = ["gpui", "dep:gpui_platform"]
 ota-preview = []
+# Exposes the headless control surface the service-level suites drive.
+service-tests = []
 
 [[bin]]
 name = "octarium"

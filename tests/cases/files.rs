@@ -19,21 +19,14 @@ use octarium_wire::{
     lifecycle::WireSubscriptionEventBody,
 };
 
-use crate::ipc::remote::SubscriptionFrame;
-use crate::{LocalDaemon, RemoteWorkspace, ipc::remote::RemoteError};
+use octarium_client::{
+    MAX_SUBSCRIPTION_EVENTS, RemoteError, RemoteSubscription, RemoteWorkspace, SubscriptionFrame,
+};
+use octarium_service_tests::process::SpawnedDaemon;
 use octarium_ui_files::DirectoryReplica;
 
-struct DaemonGuard(Option<LocalDaemon>);
-impl Drop for DaemonGuard {
-    fn drop(&mut self) {
-        if let Some(daemon) = self.0.take() {
-            daemon.shutdown();
-        }
-    }
-}
-
 struct Fixture {
-    _daemon: DaemonGuard,
+    _daemon: SpawnedDaemon,
     _directory: tempfile::TempDir,
     socket: PathBuf,
     root: PathBuf,
@@ -47,9 +40,6 @@ impl Fixture {
 
     fn register(&self, name: &str) -> octarium_api::WorkspaceKey {
         self._daemon
-            .0
-            .as_ref()
-            .unwrap()
             .control()
             .register_workspace(WireWorkspaceDefinition {
                 id: name.into(),
@@ -101,18 +91,16 @@ fn fixture() -> Fixture {
     fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let socket = temp.path().join("d.sock");
-    let daemon = DaemonGuard(Some(
-        LocalDaemon::start(
-            program,
-            &socket,
-            temp.path().join("data"),
-            None,
-            "files-stream-test",
-            "test",
-        )
-        .unwrap(),
-    ));
-    let control = daemon.0.as_ref().unwrap().control();
+    let daemon = SpawnedDaemon::start(
+        program,
+        &socket,
+        temp.path().join("data"),
+        None,
+        "files-stream-test",
+        "test",
+    )
+    .unwrap();
+    let control = daemon.control();
     control
         .register_project(&root, "Files stream", None)
         .unwrap();
@@ -142,12 +130,12 @@ fn register_directory_lane(files: &RemoteWorkspace) -> octarium_ui_files::browse
     )
 }
 
-fn open_root(files: &RemoteWorkspace) -> crate::ipc::remote::RemoteSubscription {
+fn open_root(files: &RemoteWorkspace) -> RemoteSubscription {
     assert!(
         register_directory_lane(files).supports_patches(),
         "a current daemon must advertise directory patches"
     );
-    let stream = crate::async_runtime::runtime()
+    let stream = octarium_ui_ipc::async_runtime::runtime()
         .block_on(files.subscribe_files())
         .unwrap();
     stream.wake_current_thread();
@@ -280,8 +268,6 @@ fn git_overview_wakes_reader_when_repository_changes() {
 
 #[test]
 fn files_and_git_slow_consumers_lose_only_their_own_streams() {
-    use crate::ipc::remote::MAX_SUBSCRIPTION_EVENTS;
-
     let fixture = fixture();
     fixture.git(&["init", "-b", "main"]);
     let a = fixture.open("slow");
@@ -441,7 +427,7 @@ fn wait_git(
 }
 
 fn assert_delta(
-    stream: &crate::ipc::remote::RemoteSubscription,
+    stream: &RemoteSubscription,
     revision: u64,
     added: &[&str],
     removed: &[&str],
@@ -463,10 +449,7 @@ fn assert_delta(
     upserts
 }
 
-fn next_frame(
-    stream: &crate::ipc::remote::RemoteSubscription,
-    expected: &str,
-) -> SubscriptionFrame {
+fn next_frame(stream: &RemoteSubscription, expected: &str) -> SubscriptionFrame {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if let Some(frame) = stream.try_next() {
@@ -483,10 +466,7 @@ fn next_frame(
     }
 }
 
-fn next_change(
-    stream: &crate::ipc::remote::RemoteSubscription,
-    revision: u64,
-) -> WireDirectoryChange {
+fn next_change(stream: &RemoteSubscription, revision: u64) -> WireDirectoryChange {
     let frame = next_frame(stream, &format!("directory change at revision {revision}"));
     let SubscriptionFrame::Event(event) = frame else {
         panic!("unexpected Files frame: {frame:?}");

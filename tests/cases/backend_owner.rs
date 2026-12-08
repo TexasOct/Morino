@@ -1,15 +1,10 @@
-use super::*;
+use std::sync::Arc;
 
+use octarium_client::service_tests::{BackendOwner, LocalProfile, scripted_registry_daemon};
+use octarium_service_tests::process::SpawnedDaemon;
+
+#[path = "backend_owner/managed.rs"]
 mod managed;
-
-struct DaemonGuard(Option<crate::LocalDaemon>);
-impl Drop for DaemonGuard {
-    fn drop(&mut self) {
-        if let Some(daemon) = self.0.take() {
-            daemon.shutdown();
-        }
-    }
-}
 
 #[test]
 fn backend_owner_replacement_and_failure_leave_another_backend_usable() {
@@ -21,34 +16,30 @@ fn backend_owner_replacement_and_failure_leave_another_backend_usable() {
         .unwrap();
     let socket_a = directory.path().join("a.sock");
     let socket_b = directory.path().join("b.sock");
-    let mut daemon_a = DaemonGuard(Some(
-        crate::LocalDaemon::start(
-            program.clone(),
-            &socket_a,
-            directory.path().join("data-a"),
-            None,
-            "owner-test",
-            "test",
-        )
-        .unwrap(),
-    ));
-    let _daemon_b = DaemonGuard(Some(
-        crate::LocalDaemon::start(
-            program,
-            &socket_b,
-            directory.path().join("data-b"),
-            None,
-            "owner-test",
-            "test",
-        )
-        .unwrap(),
-    ));
+    let daemon_a = SpawnedDaemon::start(
+        program.clone(),
+        &socket_a,
+        directory.path().join("data-a"),
+        None,
+        "owner-test",
+        "test",
+    )
+    .unwrap();
+    let _daemon_b = SpawnedDaemon::start(
+        program,
+        &socket_b,
+        directory.path().join("data-b"),
+        None,
+        "owner-test",
+        "test",
+    )
+    .unwrap();
     let mut a = BackendOwner::new(
-        crate::management::LocalProfile::attach(socket_a),
+        LocalProfile::attach(socket_a),
         directory.path().join("client"),
     );
     let mut b = BackendOwner::new(
-        crate::management::LocalProfile::attach(socket_b),
+        LocalProfile::attach(socket_b),
         directory.path().join("client"),
     );
     let (_, service_a) = a
@@ -75,7 +66,7 @@ fn backend_owner_replacement_and_failure_leave_another_backend_usable() {
         !Arc::ptr_eq(&original_a, a.control().unwrap().client()),
         "explicit reconnect acquires a new lane"
     );
-    daemon_a.0.take().unwrap().shutdown();
+    daemon_a.shutdown();
     assert!(a.control().unwrap().registry_snapshot().is_err());
     assert!(
         a.connect().is_err(),
@@ -102,11 +93,11 @@ fn connect_link_validates_bootstrap_without_reading_workspace_registry() {
         epoch: 9,
     };
     let (socket_dir, socket, server) =
-        crate::ipc::fixtures::scripted_registry_daemon(expected_service.clone(), move || {
+        scripted_registry_daemon(expected_service.clone(), move || {
             seen_calls.fetch_add(1, Ordering::SeqCst);
         });
     let mut owner = BackendOwner::new(
-        crate::management::LocalProfile::attach(socket),
+        LocalProfile::attach(socket),
         socket_dir.path().join("client"),
     );
     let service = owner

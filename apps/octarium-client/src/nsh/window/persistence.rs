@@ -250,13 +250,10 @@ impl ViewState {
                             .and_then(|c| c.feature::<crate::nsh::window::TerminalHandle>())
                         {
                             for row in &model.workspaces {
-                                if let Some(id) =
-                                    octarium_ui_terminal::binding::SavedTerminal::first_shell(
-                                        ContentLayout::read(&store, &row.key).panes(),
-                                    )
-                                {
-                                    terminal.restore_identity(row.key.clone(), id);
-                                }
+                                terminal.restore_saved_binding(
+                                    row.key.clone(),
+                                    ContentLayout::read(&store, &row.key).panes(),
+                                );
                             }
                         }
                         retained.terminal_hints_loaded = true;
@@ -281,11 +278,11 @@ impl ViewState {
                     .connection
                     .as_ref()
                     .and_then(|c| c.feature::<crate::nsh::window::TerminalHandle>())
-                    && let Some(id) = octarium_ui_terminal::binding::SavedTerminal::first_shell(
-                        ContentLayout::read(&store, &saved).panes(),
-                    )
                 {
-                    terminal.restore_identity(saved.clone(), id);
+                    terminal.restore_saved_binding(
+                        saved.clone(),
+                        ContentLayout::read(&store, &saved).panes(),
+                    );
                 }
                 state.select_workspace(saved);
                 return;

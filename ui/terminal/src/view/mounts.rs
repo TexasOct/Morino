@@ -3,7 +3,8 @@ use std::collections::HashMap;
 
 use nsh_core::prelude::*;
 
-use super::TabProjection;
+use super::{TabProjection, terminal_close_prompt};
+use octarium_ui_window::window::close::ClosePrompt;
 
 #[derive(Clone, Copy)]
 pub struct WindowMounts {
@@ -32,6 +33,14 @@ impl WindowMounts {
 
     pub fn projections(&self) -> ReadSignal<HashMap<u64, TabProjection>> {
         self.projections.read_only()
+    }
+
+    /// The close confirmation for one mounted terminal, by request. The prompt
+    /// is the terminal's own reading of that tab's agent or program facts.
+    pub fn close_prompt(&self, request: u64) -> ClosePrompt {
+        self.projections
+            .read_only()
+            .with(|projections| terminal_close_prompt(projections.get(&request)))
     }
 
     pub fn mount(self, request: u64) -> TerminalMount {

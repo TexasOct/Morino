@@ -4,6 +4,7 @@ use std::sync::{Arc, atomic::AtomicU64};
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceTerminalId;
+use octarium_ui_store::PaneTree;
 
 use crate::{
     binding::{Admission, Binding, BindingOwner, Retained, SavedTerminal},
@@ -31,6 +32,14 @@ impl<O: BindingOwner> TerminalHandle<O> {
 
     pub fn restore_identity(&self, workspace: WorkspaceKey, id: WorkspaceTerminalId) {
         self.admission().restore_identity(workspace, id);
+    }
+
+    /// Seed a workspace's default binding from its saved layout. The layout
+    /// decides which terminal is the default; the caller supplies the record.
+    pub fn restore_saved_binding(&self, workspace: WorkspaceKey, panes: &PaneTree) {
+        if let Some(id) = SavedTerminal::first_shell(panes) {
+            self.restore_identity(workspace, id);
+        }
     }
 
     pub fn create(&self) -> Result<Binding<Arc<O>>, String> {

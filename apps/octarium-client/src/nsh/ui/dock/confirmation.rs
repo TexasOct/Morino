@@ -29,15 +29,6 @@ mod tests;
 
 type Copy = ReadSignal<Rc<RefCell<I18n>>>;
 
-fn terminal_prompt(
-    projection: ReadSignal<
-        std::collections::HashMap<u64, octarium_ui_terminal::view::TabProjection>,
-    >,
-    id: u64,
-) -> ClosePrompt {
-    projection.with(|entries| octarium_ui_terminal::view::terminal_close_prompt(entries.get(&id)))
-}
-
 /// The client's close custody: queue, window close and projected terminals.
 #[derive(Clone)]
 struct Decisions {
@@ -119,6 +110,7 @@ impl CloseSource for Decisions {
             Decision::Close(id) => decisions.with(|ids| ids.contains(&id)),
             _ => false,
         });
+        let mounts = state.terminal_window().mounts;
         let prompt = computed(move || match decision {
             Decision::Close(_) => request.with(|r| {
                 r.as_ref().map_or_else(
@@ -144,7 +136,7 @@ impl CloseSource for Decisions {
                     |w| w.prompt.clone(),
                 )
             }),
-            Decision::Terminal(id) => terminal_prompt(projection, id),
+            Decision::Terminal(id) => mounts.close_prompt(id),
             Decision::Unavailable => ClosePrompt::new(
                 UiText::message(MessageId::WorkspaceCloseTab),
                 UiText::message(MessageId::WorkspaceCloseUnavailable),

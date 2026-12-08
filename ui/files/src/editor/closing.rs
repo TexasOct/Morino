@@ -76,13 +76,15 @@ impl FileClose {
         ) {
             return Err("Not a file close decision".into());
         }
-        let mut status = self.0.lock_or_recover();
-        if *status != CloseStatus::DecisionRequired {
-            return Err("File is not awaiting a close decision".into());
+        {
+            let status = self.0.lock_or_recover();
+            if *status != CloseStatus::DecisionRequired {
+                return Err("File is not awaiting a close decision".into());
+            }
+            // Admitted commands run on this thread and may write this status,
+            // so the guard must be released before the decision is submitted.
         }
-        editor.send(super::Command::CloseDecision(self.clone(), action))?;
-        *status = CloseStatus::Pending;
-        Ok(())
+        editor.send(super::Command::CloseDecision(self.clone(), action))
     }
     pub(super) fn set(&self, status: CloseStatus) {
         *self.0.lock_or_recover() = status;

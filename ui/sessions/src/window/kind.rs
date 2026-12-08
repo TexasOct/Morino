@@ -195,6 +195,10 @@ impl TabKind for SessionKind {
         Some(&self.close)
     }
 
+    fn same_close_owner(&self, a: &ResourcePlacementId, b: &ResourcePlacementId) -> bool {
+        super::placement::same_close_owner(a, b)
+    }
+
     fn save(
         &self,
         host: &dyn TabHost,

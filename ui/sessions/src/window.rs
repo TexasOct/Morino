@@ -44,7 +44,6 @@ use octarium_ui_window::{
 };
 pub use placement::{
     ComposerPlacement, SessionPlacementHost, SessionPublication, SessionTransition,
-    same_close_owner,
 };
 pub use reclaim::ComposerReclaim;
 

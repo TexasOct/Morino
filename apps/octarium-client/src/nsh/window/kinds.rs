@@ -58,6 +58,17 @@ pub(crate) fn merge_key(state: &ViewState, kind: &str, identity: &dyn Any) -> Op
     with_kind(state, kind, |kind| kind.merge_key(identity))?
 }
 
+/// Whether two placements share one close owner. The kind registered for the
+/// identity answers; an unregistered kind keeps the exact record identity.
+pub(crate) fn same_close_owner(
+    state: &ViewState,
+    a: &ResourcePlacementId,
+    b: &ResourcePlacementId,
+) -> bool {
+    with_kind(state, a.identity.kind(), |kind| kind.same_close_owner(a, b))
+        .unwrap_or_else(|| a.same_identity(b))
+}
+
 /// Whether `kind` supplies its own selection hook. Kinds that do not keep the
 /// window's generic navigation.
 pub(crate) fn owns_selection(state: &ViewState, kind: &str) -> bool {

@@ -252,6 +252,13 @@ pub trait TabKind {
         false
     }
 
+    /// Whether two placements share one close owner. A kind may exclude the
+    /// observational fields of its identity that never move close custody; the
+    /// default is the exact record identity.
+    fn same_close_owner(&self, a: &ResourcePlacementId, b: &ResourcePlacementId) -> bool {
+        a.same_identity(b)
+    }
+
     /// The kind's close policy, or `None` when the host closes the tab itself.
     fn close(&self) -> Option<&dyn TabCloseBehavior> {
         None

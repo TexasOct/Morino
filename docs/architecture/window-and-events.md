@@ -62,7 +62,7 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 | 行为 | 契约 | 谁实现，谁调度 |
 | --- | --- | --- |
 | 页面挂载 | [`Page`](../../ui/window/src/lib.rs) 提供 `DESCRIPTOR` 与 `mount`；宿主用 `Registry::register(Surface, factory)` 指定位置 | 功能 crate 提供页面；[`Registry`](../../ui/window/src/registry.rs) 由 Shell 持有，按 `Surface` 和 `PageId` 调用工厂。 |
-| 标签外观与种类策略 | [`Tab`](../../ui/window/src/window/tab.rs) 提供标题、关闭标题、无障碍信息、脏状态和装饰；`TabKind` 按资源身份与宿主事实返回对应的 `Tab`，并声明持久化、已观测行的落位、关闭后的活动记录、后端依赖、原生内容和合并策略 | 会话、文件、终端、浏览器和 Git 在各自 crate 的 `kind.rs` 实现 kind；[`tabs.rs`](../../apps/octarium-client/src/nsh/window/tabs.rs) 用一行一个 kind 的清单注册，标签展示由 kind 自己通过宿主 trait 提供的展示事实组装。标签栏本身、行样式、关闭目标和面板菜单由 [`dock/tabs.rs`](../../ui/window/src/dock/tabs.rs) 持有。外观 trait 不负责选择、拖放或完成关闭。 |
+| 标签外观与种类策略 | [`Tab`](../../ui/window/src/window/tab.rs) 提供标题、关闭标题、无障碍信息、脏状态和装饰；`TabKind` 按资源身份与宿主事实返回对应的 `Tab`，并声明持久化、已观测行的落位、关闭后的活动记录、后端依赖、原生内容、合并策略和关闭归属的同一性 | 会话、文件、终端、浏览器和 Git 在各自 crate 的 `kind.rs` 实现 kind；[`tabs.rs`](../../apps/octarium-client/src/nsh/window/tabs.rs) 用一行一个 kind 的清单注册，标签展示由 kind 自己通过宿主 trait 提供的展示事实组装。标签栏本身、行样式、关闭目标和面板菜单由 [`dock/tabs.rs`](../../ui/window/src/dock/tabs.rs) 持有。外观 trait 不负责选择、拖放或完成关闭。 |
 | 关闭排队与执行 | [`CloseJob`](../../ui/window/src/window/close.rs) 通过 `poll`、`decide`、`needs_decision` 暴露关闭工作的进度和决策点 | [`Pane`](../../apps/octarium-client/src/nsh/window/pane/projection.rs) 受理标签或分栏关闭；Shell 的 [`closing.rs`](../../apps/octarium-client/src/nsh/window/closing.rs) 统一排队、确认、轮询和更新布局，按 `CloseBehavior` 描述符选择工作。用户同意不等于关闭作业已经完成。 |
 
 ### 由回调、数据或描述符承担的行为

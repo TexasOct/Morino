@@ -90,7 +90,8 @@ impl SessionPublication<'_> {
 
 /// Close identity is owned by the kind: a session's observational transcript
 /// revision is not part of its close owner, every other identity is exact.
-pub fn same_close_owner(a: &ResourcePlacementId, b: &ResourcePlacementId) -> bool {
+/// Reached through [`TabKind::same_close_owner`](octarium_ui_window::window::tab::TabKind::same_close_owner).
+pub(crate) fn same_close_owner(a: &ResourcePlacementId, b: &ResourcePlacementId) -> bool {
     if a.workspace != b.workspace {
         return false;
     }

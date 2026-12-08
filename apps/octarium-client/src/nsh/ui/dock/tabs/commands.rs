@@ -121,12 +121,12 @@ impl Target {
             if !state
                 .observed_drag_resource(&self.row.item)
                 .is_some_and(|current| {
-                    octarium_ui_sessions::window::same_close_owner(&current, resource)
+                    crate::nsh::window::kinds::same_close_owner(state, &current, resource)
                 })
                 || !state.placements.with(|p| {
                     p.resources.iter().any(|(current, leaf)| {
                         *leaf == state.leaf_id()
-                            && octarium_ui_sessions::window::same_close_owner(current, resource)
+                            && crate::nsh::window::kinds::same_close_owner(state, current, resource)
                     })
                 })
             {

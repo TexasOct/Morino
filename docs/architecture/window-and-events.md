@@ -51,7 +51,7 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 
 **业务订阅不走 UI 路由。** 点击「刷新」是组件事件；刷新成功后的工作区状态是业务结果。组件把意图交给所属 controller/actor，后者通过 client 注入的端口执行；IPC 订阅由 client 收到后投影成快照，视图再观察状态。[`octarium_api::Event`](../../crates/api/src/events.rs) 与 [`WireSubscriptionEvent`](../../crates/wire/src/lifecycle.rs) 没有 NSH 节点目标，不参与命中、焦点或冒泡。视图不直接处理 socket 帧，也不在 UI 回调里执行阻塞 IO。
 
-[`ui/files` 的创建控制器](../../ui/files/src/create.rs) 随窗口保留，负责准备、排队确认和撤回，并通过[回执模块](../../ui/files/src/create_receipts.rs) 核对原操作，成功时收起表单，并在原作用域内刷新原父目录一次。关闭表单后，已受理的原操作在后台结束。Shell 提供当前 scope、弹层和焦点，运行时负责最终准入及原连接上的执行。
+[`ui/files` 的创建控制器](../../ui/files/src/create.rs) 随窗口保留，负责准备、排队确认和撤回，并通过回执模块 核对原操作，成功时收起表单，并在原作用域内刷新原父目录一次。关闭表单后，已受理的原操作在后台结束。Shell 提供当前 scope、弹层和焦点，运行时负责最终准入及原连接上的执行。
 
 ## 通用行为契约与代码归属
 
@@ -63,22 +63,22 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 | --- | --- | --- |
 | 页面挂载 | [`Page`](../../ui/window/src/lib.rs) 提供 `DESCRIPTOR` 与 `mount`；宿主用 `Registry::register(Surface, factory)` 指定位置 | 功能 crate 提供页面；[`Registry`](../../ui/window/src/registry.rs) 由 Shell 持有，按 `Surface` 和 `PageId` 调用工厂。 |
 | 标签外观与种类策略 | [`Tab`](../../ui/window/src/window/tab.rs) 提供标题、关闭标题、无障碍信息、脏状态和装饰；`TabKind` 按资源身份与宿主事实返回对应的 `Tab`，并声明持久化、后端依赖、原生内容和合并策略 | 会话、文件、终端和 Git 提供各自的 kind；[`window/kinds.rs`](../../apps/octarium-client/src/nsh/window/kinds.rs) 集中注册，[`tabs/dispatch.rs`](../../apps/octarium-client/src/nsh/ui/dock/tabs/dispatch.rs) 按 kind 查找。外观 trait 不负责选择、拖放或完成关闭。 |
-| 关闭排队与执行 | [`CloseJob`](../../ui/window/src/window/close.rs) 通过 `poll`、`decide`、`needs_decision` 暴露关闭工作的进度和决策点 | [`Pane`](../../apps/octarium-client/src/nsh/window/pane/projection.rs) 受理标签或分栏关闭；Shell 的 [`closing.rs`](../../apps/octarium-client/src/nsh/window/closing.rs) 统一排队、确认、轮询和更新布局，按 [`CloseBehavior`](../../apps/octarium-client/src/nsh/window/kinds/close/registered.rs) 描述符选择工作。用户同意不等于关闭作业已经完成。 |
+| 关闭排队与执行 | [`CloseJob`](../../ui/window/src/window/close.rs) 通过 `poll`、`decide`、`needs_decision` 暴露关闭工作的进度和决策点 | [`Pane`](../../apps/octarium-client/src/nsh/window/pane/projection.rs) 受理标签或分栏关闭；Shell 的 [`closing.rs`](../../apps/octarium-client/src/nsh/window/closing.rs) 统一排队、确认、轮询和更新布局，按 `CloseBehavior` 描述符选择工作。用户同意不等于关闭作业已经完成。 |
 
 ### 由回调、数据或描述符承担的行为
 
 | 行为 | 当前接入点 | 代码归属 |
 | --- | --- | --- |
-| 关闭判断与确认汇总 | `CloseBehavior` 在同一条注册记录中提供单标签确认、多目标汇总和执行入口；确认与执行仍各自独立 | [`ui/window/src/closing.rs`](../../ui/window/src/closing.rs) 持有通用 `CloseGuard` 与汇总原语，各功能关闭策略分别归属 [`ui/sessions/src/window.rs`](../../ui/sessions/src/window.rs)、[`ui/terminal/src/window.rs`](../../ui/terminal/src/window.rs) 与 [`ui/files/src/window.rs`](../../ui/files/src/window.rs)，[`kinds/close/registered.rs`](../../apps/octarium-client/src/nsh/window/kinds/close/registered.rs) 按注册表装配。分栏只看其标签；整窗还看保留的编辑器和终端控制器。汇总按会话、终端、文件排列，无需提示的项不显示。 |
+| 关闭判断与确认汇总 | `CloseBehavior` 在同一条注册记录中提供单标签确认、多目标汇总和执行入口；确认与执行仍各自独立 | [`ui/window/src/closing.rs`](../../ui/window/src/closing.rs) 持有通用 `CloseGuard` 与汇总原语，各功能关闭策略分别归属 [`ui/sessions/src/window.rs`](../../ui/sessions/src/window.rs)、[`ui/terminal/src/window.rs`](../../ui/terminal/src/window.rs) 与 [`ui/files/src/window.rs`](../../ui/files/src/window.rs)，`kinds/close/registered.rs` 按注册表装配。分栏只看其标签；整窗还看保留的编辑器和终端控制器。汇总按会话、终端、文件排列，无需提示的项不显示。 |
 | 关闭请求去重 | `CloseQueue` 接收显式的分栏键；结果仍按完整捕获目标核对 | [`Pane`](../../apps/octarium-client/src/nsh/window/pane/projection.rs) 提供键，[`CloseQueue`](../../ui/window/src/window/close.rs) 管理请求。 |
 | 重命名 | 功能提供名称校验与目标捕获，Shell 提供弹窗与焦点宿主 | [会话](../../ui/sessions/src/tab.rs)提供会话校验规则；[文件](../../ui/files/src/window/mutate.rs)负责文件重命名与删除调度，Shell 管理[会话重命名](../../apps/octarium-client/src/nsh/window/rename.rs)及实现[文件窗口宿主](../../apps/octarium-client/src/nsh/window/lifecycle/plugins.rs)。 |
 | 调整分栏尺寸 | 拖柄通过回调报告限制范围内的比例 | 共享[分栏拖柄](../../ui/window/src/dock/splitter.rs)负责拖动和键盘调整；调用方保存状态。原生窗口尺寸仍走 `WindowRef`。 |
 | 窗口生命周期与原生事件 | NSH `Window` / `WindowRef`（类型），`WindowEvent`（枚举）以及状态、关闭、焦点等回调 | NSH 和平台路由并回报；[`app.rs`](../../apps/octarium-client/src/nsh/app.rs) 声明窗口，[`Desktop`](../../apps/octarium-client/src/nsh/app/desktop.rs) 决定显示、隐藏、关闭与重开。 |
 | 快捷键、取消、焦点恢复 | `on_key_with` 及局部 handler；没有通用 `Input` 或 `Dismissable` trait 负责这些路由 | Shell 的 [`bindings.rs`](../../apps/octarium-client/src/nsh/app/bindings.rs) 与 [`Layout::dismiss_overlay`](../../apps/octarium-client/src/nsh/ui/shell/layout.rs) 决定快捷键和取消的归属；[`window/focus.rs`](../../apps/octarium-client/src/nsh/window/focus.rs) 恢复内容焦点，原生控件保留文本编辑与 IME。 |
-| 分栏激活、标签选中与默认入口 | `ViewState::activate` 与 `Pane::select`；同一条标签类型记录可提供选中钩子与主标签来源；没有钩子时正常更新分栏选择 | [`pane.rs`](../../apps/octarium-client/src/nsh/window/pane.rs)、[`pane/projection.rs`](../../apps/octarium-client/src/nsh/window/pane/projection.rs) 决定选中与激活，[`kinds/select.rs`](../../apps/octarium-client/src/nsh/window/kinds/select.rs) 与 [`kinds/primary.rs`](../../apps/octarium-client/src/nsh/window/kinds/primary.rs) 接入特例。窗口前台状态仍由 [`tab_activity.rs`](../../apps/octarium-client/src/nsh/window/tab_activity.rs) 独立判断。 |
+| 分栏激活、标签选中与默认入口 | `ViewState::activate` 与 `Pane::select`；同一条标签类型记录可提供选中钩子与主标签来源；没有钩子时正常更新分栏选择 | [`pane.rs`](../../apps/octarium-client/src/nsh/window/pane.rs)、[`pane/projection.rs`](../../apps/octarium-client/src/nsh/window/pane/projection.rs) 决定选中与激活，`kinds/select.rs` 与 `kinds/primary.rs` 接入特例。窗口前台状态仍由 [`tab_activity.rs`](../../apps/octarium-client/src/nsh/window/tab_activity.rs) 独立判断。 |
 | 标签内容 | Dock 按 `TabKind` 选择标签内容工厂，原生内容走 `TabKind::native_body` | [`dock/body.rs`](../../apps/octarium-client/src/nsh/ui/dock/body.rs) 装配工厂；若内容再挂载 Dock 页面，页注册仍是单独一步。 |
-| 标签拖放 | `TabDrag`、`DragSession` 和命中位置是共享数据与回调；标签类型记录可提供准备与轮询钩子；没有钩子时直接进入提交流程 | [`ui/window::dock::drag`](../../ui/window/src/dock/drag.rs) 管测量与拖动状态；Shell 的 [`drag/gesture.rs`](../../apps/octarium-client/src/nsh/window/drag/gesture.rs) 管手势与预览，[`drop_tab_to`](../../apps/octarium-client/src/nsh/window/drag.rs) 提交布局变更，[`kinds/drag.rs`](../../apps/octarium-client/src/nsh/window/kinds/drag.rs) 接入资源准备。 |
-| 标签与布局保存、恢复 | 恢复选择与宿主的钩子按标签类型注册；布局编解码单独维护；保存的 Dock 数据不是原生窗口坐标 | Shell 的 [`restore_dock`](../../apps/octarium-client/src/nsh/window/persistence.rs) 重建分栏和标签，由 [`kinds/persistence.rs`](../../apps/octarium-client/src/nsh/window/kinds/persistence.rs) 与 [`kinds/restore.rs`](../../apps/octarium-client/src/nsh/window/kinds/restore.rs) 解释各类记录并恢复选择或宿主状态。 |
+| 标签拖放 | `TabDrag`、`DragSession` 和命中位置是共享数据与回调；标签类型记录可提供准备与轮询钩子；没有钩子时直接进入提交流程 | [`ui/window::dock::drag`](../../ui/window/src/dock/drag.rs) 管测量与拖动状态；Shell 的 [`drag/gesture.rs`](../../apps/octarium-client/src/nsh/window/drag/gesture.rs) 管手势与预览，[`drop_tab_to`](../../apps/octarium-client/src/nsh/window/drag.rs) 提交布局变更，`kinds/drag.rs` 接入资源准备。 |
+| 标签与布局保存、恢复 | 恢复选择与宿主的钩子按标签类型注册；布局编解码单独维护；保存的 Dock 数据不是原生窗口坐标 | Shell 的 [`restore_dock`](../../apps/octarium-client/src/nsh/window/persistence.rs) 重建分栏和标签，由 `kinds/persistence.rs` 与 `kinds/restore.rs` 解释各类记录并恢复选择或宿主状态。 |
 
 新增嵌入页面只需提供页面工厂。新增标签类型时，在 [`PaneItem`](../../ui/window/src/pane.rs)（以及需要自定义载荷的 `PanePayload`）接入标签身份，再到 [`window/kinds.rs`](../../apps/octarium-client/src/nsh/window/kinds.rs) 的 `BUILT_INS` 添加一条记录：先提供 `TabKind`，再按需指定选择、关闭、拖放与恢复钩子。需要 Dock 内容工厂的标签在 `dock/body.rs` 装配。不要为缺省行为另写空实现。[`ResourceIdentity`](../../ui/window/src/placement.rs) 与 [`Placements`](../../ui/window/src/placement.rs) 由 `ui/window` 持有通用结构。
 
@@ -105,7 +105,7 @@ pages
 let page = pages.borrow().mount(Surface::Window, SettingsPage::DESCRIPTOR.id);
 ```
 
-**Git：可按作用域重开的瞬态 Dock 标签。** [`GitDockPage`](../../ui/git/src/view/git/dock.rs) 注册为 `octarium.git/window`，[`dock/body.rs`](../../apps/octarium-client/src/nsh/ui/dock/body.rs) 提供 `GitDockProps` 后通过宿主挂载。标签策略在 [`git/tab.rs`](../../ui/git/src/view/git/tab.rs) 声明、由 [`window/kinds.rs`](../../apps/octarium-client/src/nsh/window/kinds.rs) 注册；这些标签不持久化。同一 scope 重开会复用标签并更新目标，而不同 scope 各有标签。Git crate 依赖自己的 [`GitService`](../../ui/git/src/port.rs) 端口，client 以 [`RemoteGit`](../../apps/octarium-client/src/ipc/git/service.rs) 注入实现。只想加嵌入式视图时不必复制整套标签策略。
+**Git：可按作用域重开的瞬态 Dock 标签。** [`GitDockPage`](../../ui/git/src/view/git/dock.rs) 注册为 `octarium.git/window`，[`dock/body.rs`](../../apps/octarium-client/src/nsh/ui/dock/body.rs) 提供 `GitDockProps` 后通过宿主挂载。标签策略在 [`git/tab.rs`](../../ui/git/src/view/git/tab.rs) 声明、由 [`window/kinds.rs`](../../apps/octarium-client/src/nsh/window/kinds.rs) 注册；这些标签不持久化。同一 scope 重开会复用标签并更新目标，而不同 scope 各有标签。Git crate 依赖自己的 [`GitService`](../../ui/git/src/port.rs) 端口，client 以 `RemoteGit` 注入实现。只想加嵌入式视图时不必复制整套标签策略。
 
 ## 验证入口
 

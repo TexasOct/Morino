@@ -93,65 +93,10 @@ client view intent
 admission 是非阻塞的：`command`/`query` 只返回 `RequestHandle`，真正的执行与等待由
 daemon 工作线程完成。UI 帧内不存在服务锁。
 
-## 如何验证分层
+## 可执行约束
 
-- 依赖方向：`cargo metadata --no-deps`，或者直接看本页表格对应的 `Cargo.toml`。
-- UI 与 client 的源码级约束：`apps/octarium-client/tests/architecture.rs` 与其
-  `architecture/` 子模块，扫描源码检查退役 crate、依赖方向、注册表与调色板。
-- 全量编译：`cargo check --workspace --all-targets`（见 [工程约定](../engineering.md)）。
-
-## crate 速查
-
-定位 owner 时先看这一页，再进对应 README；README 只写入口与边界。
-
-| crate | 一句话 |
-| --- | --- |
-| `octarium-domain` | 纯业务值：会话、工作区、外观 |
-| `octarium-api` | 进程内服务契约：`Backend`、命令、快照、身份 |
-| `octarium-wire` | 跨进程的封闭 payload 目录与 schema |
-| `octarium-protocol` | 帧、版本、ALPN、限值与握手 |
-| `octarium-transport` | lane 读写与握手驱动 |
-| `octarium-sync` | poison 容忍的锁策略 |
-| `octarium-paths` | `~/.octarium` 路径推导 |
-| `octarium-bootstrap` | 本地 socket/token 与远程 profile |
-| `octarium-logging` | 安全、有界的成对日志 |
-| `octarium-telemetry` | 后端结构化证据 |
-| `octarium-store` | split store、注册表、文件状态 |
-| `octarium-service` | `LocalBackend`：admission、worker、快照 |
-| `octarium-sessions` | 会话运行时协调与保留状态 |
-| `octarium-host` | 一个 daemon 进程的组合与生命周期 |
-| `octarium-agents` | agent 目录与持久绑定 |
-| `octarium-git` | 基于已安装 Git 的控制器 |
-| `octarium-terminal-agents` | 原生 agent CLI 的启动、恢复与观察 |
-| `octarium-quic` | QUIC 端点、SPKI 固定、单流 lane |
-| `octarium-daemon-manager` | 部署目录与 daemon 进程生命周期 |
-| `octarium-test-support` | 测试 fixture（仅 dev） |
-| `octarium-agent-protocol` | 中性 agent 端口 |
-| `octarium-pi` / `octarium-codex` / `octarium-claude` / `octarium-acp` | 四个 agent 适配器 |
-| `octarium-ui-ipc` | 客户端认证通道、请求关联与订阅生命周期（无 NSH/业务） |
-| `octarium-ui-store` | 客户端展示存档、CAS 与 Dock 布局序列化（无 NSH/业务） |
-| `octarium-ui-workspace` | 客户端工作区基础框架（无 NSH/业务）：租约、选择、预热、Registry、`controller`、`observation`、`snapshot`、`WorkspaceRuntime`（挂载 `FeatureRegistry`）与 `WorkspaceWindowMount` |
-| [`octarium-ui-plugin`](../../ui/plugin/README.md) | 内置插件的扩展接口、工作区上下文，以及宿主的注册、句柄存储和回调分发 |
-| `octarium-ui-runtime` | 无业务/无 NSH 的客户端运行时内核（`tasks`、`scope`、`profile`、`reconnect`、`mailbox`） |
-| [`octarium-ui-window`](../../ui/window/README.md) | 无业务的窗口表面内核：页面注册、Dock/tab/关闭契约、`PaneItem`/`Placements`、`CloseGuard`、`Drag`、`Kinds`、`Activity`、菜单/抽屉/通知 |
-| `octarium-ui-theme` | 主题、token、唯一 NSH 样式适配器 |
-| `octarium-ui-component` | 跨 crate 共享的通用 NSH UI 组件原语（按钮、输入、开关、菜单、徽章、弹窗、表面与行） |
-| `octarium-ui-text` / `octarium-ui-syntax` | 富文本与语法高亮 |
-| `octarium-ui-message` | 消息投影与行 DTO |
-| `octarium-ui-sessions` | 会话控制器、运行时插件、窗口宿主/首发交互、子代理库存与子会话阅读及转录/输入视图 |
-| `octarium-ui-browser` | 客户端内置 Web 浏览器：标签元数据、窗口 URL 状态、`WindowFeature` 生命周期与工作区链接弹窗 |
-| `octarium-ui-files` | 文件浏览、编辑器、运行时插件与窗口关闭/操作策略 |
-| `octarium-ui-git` | Git 读取、运行时插件、onboarding、提交图谱、提交详情与平铺窗口 |
-| `octarium-ui-settings` | 偏好选择与持久化 worker |
-| `octarium-ui-terminal` | VT 解析、运行时插件、窗口关闭策略、渲染与输入协议 |
-| `octarium-i18n` | 类型化消息与 Fluent 目录 |
+模块归属、`#[path]`、实现分片和 client/UI 依赖边界由 `apps/octarium-client/tests/architecture/` 测试维护。协议与领域基础 crate 的依赖边界、NSH 版本一致性和文档链接由 `scripts/agent_text_audit.py check` 维护。
 
 ## 客户端窗口与 UI 模块
 
 窗口声明、宿主事件路由和页面接入步骤见 [窗口抽象、事件路由与 UI 模块接入](window-and-events.md)。
-
-## 模块注册
-
-模块名等于文件名：`mod foo;` 与 `foo.rs` 并列，目录模块用 `foo/mod.rs`。`#[path]`
-只用于测试专用模块（例如 `tests/` 下的分组）。移动代码就是移动文件，并在原 owner 的
-README 里更新入口说明。详见 [工程约定](../engineering.md#模块与目录)。

@@ -28,7 +28,7 @@
 
 ## 启动后预热所有可访问的 Workspace
 
-AppKit 首帧可用且收到已连接 daemon 的登记表后，把所有当前可访问、未归档的 Workspace 加入后台队列。启动恢复的 Workspace 继续走前台选择。后台按正在执行的会话、最近访问、登记顺序依次挑选，任务开始后用前台优先级处理用户点击的目标。根据登记表增量补充新连接的 Workspace，移除已删除、归档或断开连接的项。 [登记表读取](../../apps/octarium-client/src/runtime/workspace.rs#L1001) · [后台会话活动](../../crates/client-workspace/src/workspace/members.rs)
+AppKit 首帧可用且收到已连接 daemon 的登记表后，把所有当前可访问、未归档的 Workspace 加入后台队列。启动恢复的 Workspace 继续走前台选择。后台按正在执行的会话、最近访问、登记顺序依次挑选，任务开始后用前台优先级处理用户点击的目标。根据登记表增量补充新连接的 Workspace，移除已删除、归档或断开连接的项。 [登记表读取](../../apps/octarium-client/src/runtime/workspace.rs#L1001) · 后台会话活动
 
 ### 客户端模块和数据
 
@@ -47,7 +47,7 @@ AppKit 首帧可用且收到已连接 daemon 的登记表后，把所有当前�
 2. **读取首屏。** acquire 后校验 Workspace 自己的 `ServiceId`，读取会话列表和选中分栏的明细。继续沿用现有的初始明细窗口上限。每个分栏按可读行、已确认空、仍同步分别记录就绪状态。保留已打开的 Session 的最新明细和读取锚点线索。只对现有租约可读取的数据发起后台请求，完整历史由前台分页。
 3. **保留和更新。** 暂定最多保留四个已就绪的后台 `Observation`。每个 Workspace 为选中分栏保留首批明细，首版按现有窗口上限截取，验证时同时量化内存。正在输出的 Workspace 优先，其次按最近访问。后台合并每批已收到的明细更新，保留最新快照及原订阅。其余 Workspace 走已有容量限制的缓存。超出预算或任务取消时，先丢掉订阅与观察引用，再由持有连接的一方释放租约。当前前台的观察对象独立计数。
 4. **前台接管。** 用户点击后，`begin_select` 使用自己的请求号。目标排队时直接启动，正在 acquire 时转交同一任务，已有基线时立即转移 `Observation` 及其明细读取。接管时重新核对 `WorkspaceKey`、daemon、Workspace 服务身份、布局中的 Session、明细状态和最新请求号，随后通过现有邮箱投影并发布。正文已就绪的分栏与 Dock 同批发布，未就绪分栏继续加载。原来跟随底部的会话继续跟随，暂停阅读的分栏按稳定消息 ID 恢复锚点。后台 acquire 失败且当前选择仍有效时，交由现有前台路径重试一次。
-5. **失效。** 租约释放后，缓存按现有来源证明重新校验。无法验证时走实时读取。`Revoked`、`Released`、权限拒绝及会话来源替换时清掉对应正文、锚点和在途结果。订阅溢出时，同一仍被授权的来源可保留已读正文，在新基线可读后衔接。后台结果不进入窗口命令的授权路径。 [租约与明细来源](../../apps/octarium-daemon/src/backend/state.rs#L1016) · [已校验预览条件](../../apps/octarium-client/src/runtime/session/details.rs#L369)
+5. **失效。** 租约释放后，缓存按现有来源证明重新校验。无法验证时走实时读取。`Revoked`、`Released`、权限拒绝及会话来源替换时清掉对应正文、锚点和在途结果。订阅溢出时，同一仍被授权的来源可保留已读正文，在新基线可读后衔接。后台结果不进入窗口命令的授权路径。 [租约与明细来源](../../apps/octarium-daemon/src/backend/state.rs#L1016) · 已校验预览条件
 
 ### 实现顺序与验收
 
@@ -74,7 +74,7 @@ AppKit 首帧可用且收到已连接 daemon 的登记表后，把所有当前�
 ### P1 让热回访稳定显示上次阅读内容
 
 - **先处理 Dock 前等待。** 如果实测仍集中在 Dock 出现之前，检查关联模型发布、Dock 恢复和终端绑定。工作区身份确认后，若确有无关门槛阻塞 Session 阅读，将这部分就绪判定移到各自的面板。终端交互仍由自身的绑定校验放行。 [Dock 恢复](../../apps/octarium-client/src/nsh/window/persistence.rs#L253)
-- **复用最近的阅读视图。** 同一仍有效的会话来源优先复用已挂载阅读状态。跨 Workspace 回访先通过目标身份校验，再显示已证明仍有效的版本。若测出二次验证往返占主导，将近期会话证明提前到目标 Workspace 握手时批量获取。视图复用从活跃分栏加一个最近会话开始，测量内存后再调整。 [现有缓存竞速](../../apps/octarium-client/src/runtime/session/details.rs#L619) · [来源校验](../../apps/octarium-daemon/src/ipc/streams/session_detail.rs#L47)
+- **复用最近的阅读视图。** 同一仍有效的会话来源优先复用已挂载阅读状态。跨 Workspace 回访先通过目标身份校验，再显示已证明仍有效的版本。若测出二次验证往返占主导，将近期会话证明提前到目标 Workspace 握手时批量获取。视图复用从活跃分栏加一个最近会话开始，测量内存后再调整。 现有缓存竞速 · [来源校验](../../apps/octarium-daemon/src/ipc/streams/session_detail.rs#L47)
 - **实时记录接入时保住阅读位置。** 稳定消息 ID 用于去重。用户在底部时跟随新增消息，在历史中阅读时保持锚点。实时基线尚未含可读历史时，已通过校验的内容继续可见。会话来源替换或权威撤销时收回对应预览。发送、停止及分页继续由当前会话的实时权限决定。 [现有交接](../../apps/octarium-client/src/nsh/ui/conversation.rs#L475) · [历史约定](../business/sessions.md#L121)
 
 ### P2 缩短冷打开的第一屏

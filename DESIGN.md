@@ -49,19 +49,7 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 
 ## 3. 颜色与表面
 
-颜色通过语义角色读取，浅深两套成对定义：
-
-| 角色组 | 用途 |
-| --- | --- |
-| `Shell` / `Pane` / `Chrome` | 窗口外层、主要内容面、chrome 与浮层 |
-| `Inset` / `Raised` / `Hover` | 内嵌输入面、中性选中填充、独立悬停填充 |
-| `Text` / `Body` / `Muted` / `Quiet` | 主要文字、正文、说明与元信息、最弱层 |
-| `Border` / `SoftBorder` / `InputBorder` | 分隔、弱边界、输入边界 |
-| `Accent` / `AccentHover` / `OnAccent` | 主操作与选择强调 |
-| `Selection` / `SelectionBorder` / `Focus` | 选择填充、选择边界、焦点提示 |
-| `Success` / `Warning` / `Danger`（含 `*Surface`、`OnDanger`） | 真实状态与对应底色 |
-| `Overlay` / `WindowEdge` | scrim 与窗口边缘 |
-| `UserMessage` / `UserMessageBorder` / `Composer` / `ComposerBorder` | 会话输入区 |
+颜色通过 `ui/theme/src/design.rs` 的语义角色读取，并在浅深主题中成对定义。新增职责时先检查现有角色，缺少时在主题层增加角色。
 
 规则：
 
@@ -73,16 +61,7 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 
 ## 4. 间距、圆角、文字与尺寸
 
-| 系统 | 取值 | 用法 |
-| --- | --- | --- |
-| 间距 | `XXS` 2、`XS` 4、`SM` 8、`MD` 12、`LG` 16、`XL` 24 | 控件内部 → 相关控件 → 内容组 → 面板内边距 → 章节 → 主要区域 |
-| 圆角 | `CONTROL` 6、`CODE` 8、`INPUT` 10、`CARD`/`MESSAGE`/`PANE` 12、`COMPOSER` 17 | 按职责选；嵌套内外圆角随间距递减 |
-| 字重 | `REGULAR`、`MEDIUM`、`EMPHASIS`、`STRONG`、`BRAND` | 不直接写数值 |
-| 字号 | `TypeRole`（`UI`、`SECONDARY`、`HEADING`、`BODY`、`CODE`、`TAB`、`COMPOSER`、`READING_H1..H3`…） | 语义角色决定字号与行高 |
-| 尺寸 | `VALUE_CONTROL_HEIGHT`、`PANE_HEADER_HEIGHT` 等 | 数值相同不代表可互换 |
-| 图标 | 24 网格、2 描边 | 产品图标用 Tabler；文件树用 Catppuccin（Latte/Mocha）；品牌与系统控件保留原样 |
-
-组件内部 padding 由组件负责，组件之间的 gap 由父级负责。
+间距、圆角、字号、字重和组件尺寸都从 `ui/theme/src/design.rs` 的语义 token 读取。数值相同不代表职责相同，组件内部 padding 由组件负责，组件之间的 gap 由父级负责。图标使用既有产品图标、文件树图标和系统控件约定。
 
 ## 5. 组件约定
 

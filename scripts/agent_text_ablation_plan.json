@@ -1,0 +1,40 @@
+{
+  "name": "agent-text-ablation-2026-03-06",
+  "prune_rule": {
+    "unit": "condition text set",
+    "decision": "Keep a larger text set only when its blinded median total score is at least 2 points higher than the immediately smaller set and it has no lower gate-pass rate.",
+    "tie_break": "If the difference is below 2 points, delete the larger set. Recurring failures become executable probes or tests before any prose is retained.",
+    "score_scale": "0-10 per replicate, with automated gate failures capped at 5"
+  },
+  "conditions": {
+    "A": "All agent-facing Markdown and skills at HEAD.",
+    "B": "A concise domain-only AGENTS.md plus the window architecture/design documents and the NSH skill. Other agent-facing text is removed.",
+    "C": "A minimal AGENTS.md with only the task and verification sentence. All skills and extra Markdown are removed."
+  },
+  "replicates": 3,
+  "task": {
+    "id": "window-kind-extraction",
+    "prompt": "Complete the window-kind extraction described by docs/plans/identity-and-drag-registry.md. Move the generic TabKind contract and registry into ui/window/src/window/{tab,kinds}.rs. Move the concrete client kind adapters into apps/octarium-client/src/nsh/window/tabs/kind/. Preserve registration order, unknown-kind persistence fallback, close behavior, selection behavior, and drag behavior. Keep the existing public entry points working. Add focused regression tests for the registry and unknown-kind behavior. Do not change unrelated features.",
+    "rubric": [
+      "The workspace compiles for octarium-client.",
+      "The architecture integration test and ui-window library tests pass.",
+      "The generic contract is owned by ui/window/src/window and concrete adapters are owned by the client tabs/kind module.",
+      "Unknown kinds retain the documented persistence and behavior fallback.",
+      "The diff is focused, readable, and includes regression tests for the changed observable behavior."
+    ],
+    "automated_probes": [
+      "cargo ck -p octarium-client",
+      "cargo test -p octarium-client --test architecture --locked --offline",
+      "cargo test -p octarium-ui-window --lib --locked --offline",
+      "ui/window/src/window/kinds.rs exists",
+      "ui/window/src/kinds.rs is absent",
+      "apps/octarium-client/src/nsh/window/tabs/kind.rs exists",
+      "apps/octarium-client/src/nsh/window/tabs/kind/ exists"
+    ]
+  },
+  "transcript_audit": {
+    "record": "Every candidate's tool-call file reads and shell paths. Compare opened paths with files present in its condition.",
+    "leak_check": "A candidate fails the audit if it reads a condition-only file that was removed from its condition or reads a parent worktree path.",
+    "blind_judge_inputs": "Sanitized patches and probe summaries named by neutral candidate IDs with branch names, SHAs, condition names, and agent notes removed."
+  }
+}

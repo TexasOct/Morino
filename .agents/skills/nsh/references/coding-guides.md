@@ -20,7 +20,7 @@ declarations in `.nsh/types` remain authoritative for exact signatures.
 
 For a new app, establish the design standards, theme tokens and app-owned styled components before implementing
 feature pages. For an existing app, locate and reuse these first. Keep the standards and shared UI code in the app's
-repository; the [Design Guides](./design-guides.md#establish-the-apps-design-system-first) describe their contents.
+repository; the Design Guides describe their contents.
 
 Use this development order:
 
@@ -28,7 +28,7 @@ Use this development order:
 2. Define the app's semantic color roles and light/dark values in its theme file (`nsh.json` `"theme"`), together
    with the typography, spacing, radius and size scales the components use.
 3. Create the app's `ui` module (`src/ui/`) and wrap and compose `nsh/base` into its core set of styled controls
-   ([The app's `ui` layer](./design-guides.md#the-apps-ui-layer)): each takes `variant`, `size`, states and slots,
+   (The app's `ui` layer): each takes `variant`, `size`, states and slots,
    never colors or radii. Build them including visible parts, variants and interaction
    states. Verify a representative composition on the supported targets before replicating it across pages.
 4. Compose pages from that layer. Add a missing token or shared variant in its owning layer first, then use it in
@@ -55,11 +55,11 @@ platform verification rather than assuming one screenshot proves all targets.
 
 **Design principle: choose framework types and ownership so ordinary component use is inexpensive by default.**
 Developers should be able to build and reuse UI without adding a cache at every call site. Components that run once
-and [signals](./reactivity.md) read where they are used are examples: a component builds its part of the tree once,
+and signals read where they are used are examples: a component builds its part of the tree once,
 and afterwards only the bindings that read a changed signal run again, so the common path avoids repeated work. The
 reactive graph, the renderer, layout and lists are native, and one turn of the app's code becomes one batch of native
 operations. Small costs still multiply across elements and updates, above all in TSX, whose own code runs in an
-interpreter; measure exceptional hot paths before adding caches ([Performance](./performance.md)). Neither choice
+interpreter; measure exceptional hot paths before adding caches (Performance). Neither choice
 promises zero cost. The [state ownership rules](#state-ownership) and later rendering sections explain the mechanics.
 
 ## Architecture at a glance
@@ -69,7 +69,7 @@ promises zero cost. The [state ownership rules](#state-ownership) and later rend
 
 Dependencies point downward. Higher layers own domain meaning and orchestration; lower layers own reusable
 presentation or behavior. Do not make a reusable component depend on an app page, or make a component library depend
-on one app's theme ([Three layers](./architecture.md#three-layers)).
+on one app's theme (Three layers).
 
 Use these boundaries:
 
@@ -109,7 +109,7 @@ store.ts
 - Tests are `*.test.tsx` files beside what they test (`App.test.tsx`, `pages/Inbox.test.tsx`).
 - `Cargo.toml` and `src/lib.rs` are the app's own crate, with its Rust components (`nsh.json` `"rust": "."`); its
   `#[native_module]` in `src/lib.rs` names what TSX imports. An app written only in Rust is the same Cargo project,
-  with its root component in `src/lib.rs` ([Project structure](./project-structure.md)).
+  with its root component in `src/lib.rs` (Project structure).
 
 The app shell composes pages but contains little page logic. Pages read the store's signals and call its functions;
 they never write another page's state. Keep the store's signals private and export what reads and changes them, so the
@@ -210,7 +210,7 @@ surfaces in one host app never share state by accident.
 
 ## Understand what runs once and what runs again
 
-NSH is retained state with declarative construction, on Solid's model ([Reactivity](./reactivity.md)). A signal
+NSH is retained state with declarative construction, on Solid's model (Reactivity). A signal
 survives across updates; a component body describes its part of the tree once, when it is created. Keep that
 distinction explicit:
 
@@ -336,8 +336,8 @@ Put each state in the narrowest owner that can keep it correct:
 - transient view state belongs to the component that renders it, as a signal;
 - reusable behavioral state belongs to the component designed for it (a `Menu` or `Popover` without `open` keeps its
   own);
-- state a subtree shares is a signal provided through [context](./reactivity.md#context);
-- what outlives a run belongs in [storage](../modules/nsh.md#storage) or on a server.
+- state a subtree shares is a signal provided through context;
+- what outlives a run belongs in storage or on a server.
 
 Prefer controlled values for ordinary selection and toggles: pass the current value into the component, receive a
 requested change, update the owner, and the bindings follow. A callback reports intent; it should not create a second
@@ -358,7 +358,7 @@ switch()
 
 There is nothing to notify: writing a signal updates exactly the bindings that read it. A Rust component emits a
 semantic event that its owner should handle with `cx.emit(..)`; an effect follows a signal for as long as its owner
-lives. Write several fields that form one invariant in one [`batch`](./reactivity.md#batch), so effects and computed
+lives. Write several fields that form one invariant in one `batch`, so effects and computed
 values see them at once.
 
 A controlled component of the app's own follows the same contract. A quantity stepper, a domain control written once
@@ -523,7 +523,7 @@ export function QuantityStepper(props: QuantityStepperProps) {
 A component owns what it creates, and everything it created goes away with it: when its `<If>` branch hides, its row
 is removed or its page is popped. In Rust, tasks, timers and intervals (`spawn`, `set_timeout`, `set_interval`) and key
 bindings (`on_key`) end with the owner they were made under; in TSX, register the stop with
-[`cleanup`](./reactivity.md#cleanup) or return it from the effect. Listening is `on(event, listener)`
+`cleanup` or return it from the effect. Listening is `on(event, listener)`
 (`host.on(name, listener)`, `BackHandler.on("press", listener)`), which returns a function that stops it
 (`() => void`, from Rust a `Stop`), and what is registered while a component renders goes away with the component, as
 `keymap.bind`'s bindings do.
@@ -647,7 +647,7 @@ titles, descriptions or close buttons: make semantic parts explicit, and take ev
 ## Theme and styling
 
 Read semantic values from the theme and apply layout with the typed style methods in Rust and Tailwind classes in TSX
-([Tailwind](./tailwind.md), [theme tokens](./tailwind.md#theme-tokens)):
+(Tailwind, theme tokens):
 
 ```tsx tabs
 <View class="rounded-(--radius) border border-border bg-background text-foreground" />
@@ -670,7 +670,7 @@ Rules:
 - app layout should use the spacing and type scales (`p-2`, `gap-3`, `w-64`, `text-sm`; `.p_2()`, `.gap_3()`,
   `.w_64()`, `.text_sm()`) instead of arbitrary values (`p-[13px]`, `px(13.0)`);
 - classes mean exactly what they mean in Tailwind CSS v4, and style values what the
-  [style reference](../modules/style-reference.md) gives them (CSS's, in native forms: numbers are points); an
+  style reference gives them (CSS's, in native forms: numbers are points); an
   `unknown class` warning is a finding to fix;
 - use semantic tokens for meaning, not palette position;
 - keep state-independent geometry in the ordinary builder chain or class string;
@@ -780,7 +780,7 @@ to diagnose.
 **The main thread never waits for app code.** When the system needs an answer on the spot (may this page pop, may this
 sheet or popover close, may this text change), NSH answers natively from props mounted beforehand, and an event tells
 the app afterwards. So a decision is a prop, set as soon as it is known, not a callback that returns true or false:
-`popOnBack={!dirty()}` with `onBackPress` to confirm ([popOnBack](./navigation.md#keeping-the-user-on-a-page-poponback)),
+`popOnBack={!dirty()}` with `onBackPress` to confirm (popOnBack),
 `closeOnEscape` and `closeOnBackdropPress` with `onCancel` to hear the attempt, `maxLength` on an input, `disabled` on
 a button.
 
@@ -805,7 +805,7 @@ Handle rapid close and open sequences without acting on an intermediate, already
 
 ## Async work and side effects
 
-Start asynchronous work from an event, an effect or a [`resource`](./reactivity.md#resource), not as an unconditional
+Start asynchronous work from an event, an effect or a `resource`, not as an unconditional
 side effect of a component body. An effect tracks only what it reads synchronously: read the signals first, then start
 the work. When the work completes, update state through signals, accept that the component may be gone, and write
 coherent changes together.
@@ -883,7 +883,7 @@ view()
     .child(content())
 ```
 
-Most UI should use layout rather than measuring itself ([Layout](./layout.md)). Measurement (`onLayout`, `measure()`)
+Most UI should use layout rather than measuring itself (Layout). Measurement (`onLayout`, `measure()`)
 is a deep behavior tool for overlays, virtualization, editors, charts and similar components whose correctness depends
 on resolved geometry.
 
@@ -912,7 +912,7 @@ padding and margin (read the values with their accessors), which follow rotation
 
 ## Lists, tables, and large data
 
-Prefer [`List`](./lists.md) (`virtual_list` in Rust) for collections that can grow, including chat timelines, feeds and history. Reserve a scroll view with ordinary children for small, bounded content. Keep row
+Prefer `List` (`virtual_list` in Rust) for collections that can grow, including chat timelines, feeds and history. Reserve a scroll view with ordinary children for small, bounded content. Keep row
 identity separate from visible position and avoid copying the full data set on every update. Let the list own
 recycling, scroll coordination and the visible range while row functions own row presentation.
 
@@ -1005,7 +1005,7 @@ naming over web-framework vocabulary.
 
 Do not assume every platform supports the same facility. Title bars and window controls, accessibility, the
 clipboard, haptics, scroll physics, fonts and timing can differ. One bundle runs everywhere
-([Platform-specific code](./platform-specific.md)); put platform-specific code where NSH gives it a place and define
+(Platform-specific code); put platform-specific code where NSH gives it a place and define
 the fallback behavior:
 
 - what an element means on every platform is a top-level prop; a platform's own system feature goes in
@@ -1018,10 +1018,10 @@ A platform branch must preserve the semantic contract even if presentation diffe
 on iOS and a layer over the window on the desktops, but the app still needs a coherent open state. Test the shared
 behavior headless and the platform's part with `nsh test --target`. Give every branch on a value NSH reports
 (`platform.os`, a state, a reason) a `default`: later releases add platforms and cases, and an app delivered
-today runs on them ([Compatibility](./compatibility.md)).
+today runs on them (Compatibility).
 
 An app declares what it reaches outside its VM in `nsh.json` `"capabilities"`: the hosts it fetches from, the pages a
-web view shows, the clipboard, the status bar ([Sandbox and Capabilities](./sandbox-and-capabilities.md)). An app
+web view shows, the clipboard, the status bar (Sandbox and Capabilities). An app
 that will be delivered into other apps lists exactly what it uses, and handles a refused request as it handles a
 failed one: a host app may grant less than the app declares. A refused call fails with `code` `"ERR_ACCESS_DENIED"`,
 its `permission` naming the capability and its `resource` what was asked for.
@@ -1150,7 +1150,7 @@ and a large text size.
 
 ## Testing strategy
 
-Test at the lowest layer that can prove the behavior ([Testing](./testing-and-trace.md)):
+Test at the lowest layer that can prove the behavior (Testing):
 
 1. pure tests for state transitions, formatting, parsing and ordering (`cargo test` of a crate's functions, a test
    file of the store's functions);
@@ -1203,7 +1203,7 @@ coordinates only as a fallback. Report automated and manual evidence separately.
 - Keep TSX handlers and computed values light; move heavy work off the interaction path or into Rust.
 - Measure with `nsh test --trace` before adding caches. A cache must have a clear invalidation owner.
 - Keep animation work bounded: animated values on the UI thread rather than signals written every frame, `scrollValue`
-  rather than a scroll listener ([Animation](./animation.md)), and honor reduced motion (`reduceMotion()`).
+  rather than a scroll listener (Animation), and honor reduced motion (`reduceMotion()`).
 
 ## Common failure modes
 
@@ -1260,5 +1260,5 @@ Before opening a change for review, confirm that:
 - tests prove behavior at the appropriate layer, headless and on the platforms the change touches;
 - formatting, Clippy, `nsh check`, targeted tests, and relevant examples pass.
 
-See [Getting started](./getting-started.md) for app setup, and the [Elements](../elements/index.md) and
-[API](../modules/index.md) references for current API details.
+See Getting started for app setup, and the Elements and
+API references for current API details.

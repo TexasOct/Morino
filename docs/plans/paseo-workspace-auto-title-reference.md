@@ -16,4 +16,4 @@
 
 复用现有同项目去重与 naming revision。自动命名使用独立的写回入口，按创建时的命名 revision 和可自动命名状态提交；不调用标记为手改的 `RenameWorkspace`。当前首发路径直接注册的名字不是可自动替换的占位名，若沿用该路径，需要显式区分临时名和用户命名。这样即便用户手动选择了与临时标题相同的文字，后台结果也不会覆盖。
 
-Octarium 相关入口：[草稿首发](../../apps/octarium-client/src/nsh/ui/pages/workspace_draft/first_send.rs) · [Workspace 注册](../../apps/octarium-client/src/runtime/workspace/registry.rs) · [命名状态](../../crates/store/src/persistence/state/backend_state/naming.rs) · [手动改名](../../crates/store/src/persistence/state/backend_state.rs)。
+Octarium 相关入口：[草稿首发](../../apps/octarium-client/src/nsh/ui/pages/workspace_draft/first_send.rs) · Workspace 注册 · [命名状态](../../crates/store/src/persistence/state/backend_state/naming.rs) · [手动改名](../../crates/store/src/persistence/state/backend_state.rs)。

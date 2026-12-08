@@ -157,20 +157,6 @@ python3 packaging/distribute.py --client-host gpui \
 - 安装态对照可用 `OCTARIUM_REQUIRE_PUBLIC_OBSERVER=1` 把"跳过"变成失败。
 - 断言窗口/分页/游标时用真实边界样本，不用"差不多"的计数。
 
-## 日志与遥测
-
-- 应用记录只能通过 `octarium_logging::Logger::emit` 与静态 `EventSpec` 产生；tracing 的
-  环境消息不能绕过安全字段模式。
-- 字段类型由 `FieldSpec` 声明（无符号、字符串、时长等），不要拼接自由文本。
-- 后端证据走 `octarium-telemetry`，不要跨 seam 传原始 result/error 的格式化字符串。
-- 加日志前先问：这个信息是否已经有结构化 owner？重复的日志也是冗余。
-
-## 锁与共享状态
-
-`std::sync::Mutex` 被 poison 说明持有者 panic 过，值仍然有效。工作区策略是**恢复**：
-用 `octarium_sync::PoisonExt::lock_or_recover`，不要 `lock().expect(..)`。`expect` 只用于
-调用方能处理的错误。
-
 ## 文档维护
 
 | 改动 | 更新 |

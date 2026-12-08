@@ -1,0 +1,46 @@
+name: Agent text contracts
+
+on:
+  pull_request:
+    paths:
+      - 'AGENTS.md'
+      - 'CLAUDE.md'
+      - '.agents/**'
+      - '.cursor/**'
+      - 'DESIGN.md'
+      - 'GLOSSARY.md'
+      - 'README.md'
+      - '**/README.md'
+      - 'docs/**'
+      - '**/Cargo.toml'
+      - 'scripts/agent_text_audit.py'
+      - '.github/workflows/agent-contracts.yml'
+  push:
+    paths:
+      - 'AGENTS.md'
+      - 'CLAUDE.md'
+      - '.agents/**'
+      - '.cursor/**'
+      - 'DESIGN.md'
+      - 'GLOSSARY.md'
+      - 'README.md'
+      - '**/README.md'
+      - 'docs/**'
+      - '**/Cargo.toml'
+      - 'scripts/agent_text_audit.py'
+      - '.github/workflows/agent-contracts.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check executable agent contracts
+        run: python3 scripts/agent_text_audit.py check
+      - name: Check client architecture contracts
+        run: cargo test -p octarium-client --test architecture --locked

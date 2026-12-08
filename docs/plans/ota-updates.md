@@ -23,7 +23,7 @@
 
 ## 2. 模块边界与平台行为
 
-第一步在 `apps/octarium-client/src/updates/` 做模块，不先拆公共 crate。更新服务由客户端持有，与 daemon 连接、工作区和窗口解耦。`ui/settings` 只消费更新快照和用户动作；不认识 NSH updater、HTTP、安装文件或 daemon。用已有后台执行设施 [`async_runtime.rs`](../../apps/octarium-client/src/async_runtime.rs) 跑网络与磁盘工作；从[共享设置入口](../../apps/octarium-client/src/nsh/app/preferences.rs)接 UI。启动后的检查不阻塞首帧；应用恢复到前台时按间隔检查，手动检查允许立即刷新但合并并发。自动检查可关闭；不自动下载、不静默安装、不做 APNs。模拟器、开发构建及未配置发布身份的安装默认关闭。
+第一步在 `apps/octarium-client/src/updates/` 做模块，不先拆公共 crate。更新服务由客户端持有，与 daemon 连接、工作区和窗口解耦。`ui/settings` 只消费更新快照和用户动作；不认识 NSH updater、HTTP、安装文件或 daemon。用已有后台执行设施 `async_runtime.rs` 跑网络与磁盘工作；从[共享设置入口](../../apps/octarium-client/src/nsh/app/preferences.rs)接 UI。启动后的检查不阻塞首帧；应用恢复到前台时按间隔检查，手动检查允许立即刷新但合并并发。自动检查可关闭；不自动下载、不静默安装、不做 APNs。模拟器、开发构建及未配置发布身份的安装默认关闭。
 
 更新服务给 UI 一组小接口：`snapshot` / `subscribe`、`check_now`、`perform_primary_action(release_id)`（去商店、打开下载页、下载或请求安装，由当前状态决定）、`remind_later(release_id)`。能力由**当前二进制和分发渠道**决定，feed 只能提供候选，不能授予安装权限。候选变化后拒绝旧动作，避免用户确认 A 却安装 B。内部保留可替换的清单来源、时钟和平台适配器，用同一公共接口测试，不强行要求每个平台实现 `install()`。
 

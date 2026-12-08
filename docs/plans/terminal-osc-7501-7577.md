@@ -11,7 +11,7 @@
 | --- | --- |
 | PTY 实时读写、停止与字节日志 | [daemon PTY](../../apps/octarium-daemon/src/backend/pty.rs)、[PTY lane](../../apps/octarium-daemon/src/ipc/pty_lane/pump.rs)、[回放检查点](../../apps/octarium-daemon/src/backend/pty/replay.rs) |
 | Agent 活动、会话身份与可恢复性 | [状态契约](../../crates/api/src/terminal_agents.rs)、[状态归约](../../crates/service/src/backend/terminal/agents.rs)、[原生适配器](../../crates/terminal-agents/README.md) |
-| 标签恢复与精确启动 | [客户端 PTY](../../apps/octarium-client/src/ipc/pty.rs)、[Dock 持久化](../../apps/octarium-client/src/nsh/window/kinds/persistence.rs)、[现有精确恢复](../../crates/terminal-agents/src/restore.rs) |
+| 标签恢复与精确启动 | 客户端 PTY、Dock 持久化、[现有精确恢复](../../crates/terminal-agents/src/restore.rs) |
 | 终端显示 | [终端视图](../../ui/terminal/README.md)、[渲染器选择](../../ui/terminal/src/view/body/render.rs) |
 
 ## 阶段 1 · 接入 7501 和通用 PTY 状态

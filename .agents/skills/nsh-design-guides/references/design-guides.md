@@ -17,8 +17,8 @@ radii, type and spacing from the first screen to the last. The app decides how i
 be true however it looks.
 
 This is a normative guide. **Must** identifies a correctness or ecosystem constraint, **should** is the default that
-needs a concrete reason to override, and **may** is an optional technique. The [Elements](../elements/index.md) and
-[API](../modules/index.md) pages remain the authority for individual props and methods.
+needs a concrete reason to override, and **may** is an optional technique. The Elements and
+API pages remain the authority for individual props and methods.
 
 The rules build on behavior in `nsh/base` (`nsh_base` in Rust), the theme and its tokens, and the interaction each
 platform's users already know. NSH renders with each platform's own UI and leaves the look to the app: `nsh/base`'s
@@ -36,7 +36,7 @@ decoration should support them rather than compete with them.
 2. **Composition before invention.** Start with established components and compose them into product-specific
    workflows. Create a new primitive only when its behavior is genuinely new.
 3. **Tokens before values.** Colors, radii, typography, and spacing should form a system. Avoid isolated literals that
-   cannot respond to themes. See [Styling](./styling.md), [Tailwind](./tailwind.md) and [the theme](./rust.md#theme).
+   cannot respond to themes. See Styling, Tailwind and the theme.
 4. **Platform before web convention.** Preserve keyboard access, window chrome, menus, dense data views, resizable
    regions, and persistent navigation on the desktops, and the system's headers, back gesture, alerts and touch
    targets on phones and tablets, where the task benefits from them.
@@ -71,7 +71,7 @@ with the app's needs, keeping every control complete.
 NSH has three layers: `nsh-core` provides the primitives, layout and rendering; `nsh-base` (`nsh/base`) provides
 unstyled components with behavior, state, focus and accessibility; the styled layer above them belongs to the app (its
 `ui` layer) or a community library. The default theme supplies starting tokens; the app's styled components turn them into a complete visual
-system. See [Coding Guides](./coding-guides.md#build-the-apps-ui-foundations-before-pages).
+system. See Coding Guides.
 
 ### The app's `ui` layer
 
@@ -182,7 +182,7 @@ character grid.
 A component keeps its value, events and accessibility meaning across families while its presentation changes: a popup
 with a pointer, a sheet on a phone, a framed list in TUI. Use device and idiom information (`platform.idiom`,
 `platform.desktop`), not assumptions. Validate the `ui` layer in each target's appearances, input modes and viewports,
-including terminal cells when TUI is a target ([TUI](./tui.md)).
+including terminal cells when TUI is a target (TUI).
 
 ## Learning from Shadcn
 
@@ -195,7 +195,7 @@ Shadcn's most useful contribution is not a particular border color. It is a way 
 - separate behavior primitives from the styled layer.
 
 NSH applies those ideas through the split between the primitives of `nsh`, the unstyled base components of
-`nsh/base`, and the styled layer, which belongs to the app ([Three layers](./architecture.md#three-layers)).
+`nsh/base`, and the styled layer, which belongs to the app (Three layers).
 Applications build their components on `nsh/base`, in TSX or in the app's Rust crate; reusable behavior belongs in
 `nsh/base`, and visual policy stays above it.
 
@@ -317,7 +317,7 @@ grouping decision.
 
 Application UI should not contain raw hex, `rgb()`/`rgba()`, or `hsl()` colors, or palette classes such as
 `bg-zinc-100`. Resolve colors from the theme by semantic role. If the required role does not exist, define it in the
-app's theme file ([Theme tokens](./tailwind.md#theme-tokens): `"up": "#16a34a"` in its `light` and `dark` makes
+app's theme file (Theme tokens: `"up": "#16a34a"` in its `light` and `dark` makes
 `text-up`, `bg-up/30`, `token("up")` in TSX and `theme().color("up")` in Rust) rather than embedding a palette value
 at the call site. Raw colors belong only inside theme definitions or in audited data/raster content whose color is itself the data.
 
@@ -415,7 +415,7 @@ role.
   one-third/two-thirds starting point is often useful, but content constraints are authoritative. On a phone the two
   become two pages of a `NavStack`.
 - Inspectors and auxiliary sheets should not cover the primary object by default. They should be resizable or
-  dismissible when their content grows; a [`Sheet`](../elements/sheet.md) closes with its backdrop, Escape and back.
+  dismissible when their content grows; a `Sheet` closes with its backdrop, Escape and back.
 - Dialog width comes from the decision: an `AlertDialog` for a short confirmation, a medium form, or a dedicated
   window/page for complex work. Do not enlarge a dialog simply to create whitespace.
 - Reserve the strongest elevation for the topmost decision layer. Within a layer, use background and hairlines—not
@@ -496,7 +496,7 @@ Medium is the default. Change density for the whole local context, not one isola
 - **extra compact / xsmall:** exceptional high-density utilities, never the automatic choice for an entire application.
 
 Use a bounded scale rather than arbitrary sizing. On touch screens every pressable target is at least 44 × 44 points
-([Touch targets](./accessibility.md#touch-targets)). With a pointer, buttons commonly move through approximately 24, 28,
+(Touch targets). With a pointer, buttons commonly move through approximately 24, 28,
 and 32 pt frames, inputs extend to about 40 pt at large size, and table rows use about 28, 32, and 40 pt. Give the
 app's components a size that changes typography, icon, padding, and hit target together; a custom height that changes
 only the outer box is usually incomplete.
@@ -509,7 +509,7 @@ size—not merely when every object becomes larger.
 
 NSH's lengths are points, and the user's text size (Dynamic Type on iOS, font size on Android, the desktops' text
 scaling, a host app's own setting) scales text: every text and input that allows font scaling grows, while spacing,
-radii, borders and images keep their size ([Text size](./device-and-environment.md#text-size)). The app's base text
+radii, borders and images keep their size (Text size). The app's base text
 size (Tailwind's `text-base`, 16 points) is the body size the type scale steps around.
 
 Design in ratios:
@@ -575,7 +575,7 @@ intended behavior instead of rebuilding scrolling or virtualization from nested 
 On the desktops, draw the app's own title bar by default. The system's title bar is painted in the operating system's
 colors, so on top of a themed app it reads as a light strip above a dark window (or the reverse), repeats the app name the
 sidebar already shows, and spends a row of height on nothing. Hide it (`titleBar: { style: "hidden", height }` in
-[`nsh/desktop`](../modules/nsh-desktop.md#a-title-bar-of-your-own), `TitleBarStyle::Hidden` in Rust) and let the app's
+`nsh/desktop`, `TitleBarStyle::Hidden` in Rust) and let the app's
 first row take its place:
 
 - the bar uses the app's surface tokens, so it follows the app's light, dark and custom themes; in a sidebar workspace the
@@ -614,8 +614,8 @@ overflow.
 
 Use a visible label for each field and place help or validation next to the field it describes. Align related fields,
 but do not force long labels into a narrow fixed column. Use the appropriate control: `Checkbox` for independent
-choices, a [`RadioGroup`](../elements/radio.md) of `Radio`s for a small visible set, a `Menu` of choices for a longer set,
-and [`Switch`](../elements/switch.md) for a setting that takes effect immediately. Their parts (the switch's track and
+choices, a `RadioGroup` of `Radio`s for a small visible set, a `Menu` of choices for a longer set,
+and `Switch` for a setting that takes effect immediately. Their parts (the switch's track and
 thumb, the checkbox's indicator) are the app's to style, with `checked:`, `indeterminate:` and `disabled:` classes
 that follow the control:
 
@@ -878,7 +878,7 @@ Every interactive control should be designed for:
 | Loading | | Preserve context, prevent duplicate action, explain long waits |
 | Error | | State what happened and how to recover |
 
-Bind commands that should work from the keyboard with [`keymap`](../modules/nsh.md#keymap) on the desktops and
+Bind commands that should work from the keyboard with `keymap` on the desktops and
 the web. Match familiar platform shortcuts (`"mod+k"` is Command on macOS, Control elsewhere), expose shortcuts in
 menus or tooltips, and keep focus in a logical place after opening or dismissing an overlay.
 
@@ -931,7 +931,7 @@ template habit, not a native convention; it breaks the item's rounded silhouette
 column that already aligns on its text.
 
 For destructive actions, distinguish between reversible and irreversible work. Prefer undo or a temporary notification
-for reversible changes. Use an [`AlertDialog`](../elements/alert-dialog.md) when the consequence is serious and cannot
+for reversible changes. Use an `AlertDialog` when the consequence is serious and cannot
 be undone; name the specific object and consequence in the confirmation copy.
 
 ### Pointer conventions
@@ -950,12 +950,12 @@ commands remain available through selection, keyboard, or a context menu.
 Use command frequency and scope to choose where an action lives:
 
 - keep the primary or frequent action visible as a labeled button or familiar toolbar control;
-- put secondary actions for the current region behind a visible [`Menu`](../elements/menu.md) trigger;
+- put secondary actions for the current region behind a visible `Menu` trigger;
 - put commands that act on the object under the pointer or finger in a `ContextMenu`: a right click on the desktops,
   a held finger on touch screens;
-- expose the same important command through a keyboard shortcut ([`keymap`](../modules/nsh.md#keymap)) when it has
+- expose the same important command through a keyboard shortcut (`keymap`) when it has
   a natural keyboard form, and in the application menu (`Menu.setApplicationMenu` from
-  [`nsh/desktop`](../modules/nsh-desktop.md));
+  `nsh/desktop`);
 - use a hover-revealed icon only as a shortcut to a command that remains reachable elsewhere.
 
 This is more than a visual preference. `nsh/base`'s menus already own placement at the trigger, cascading submenus on
@@ -1083,13 +1083,13 @@ the button's variant or the navigation component's selected state, never by lyin
 
 Choose the smallest surface that fits the decision:
 
-- tooltip: a short explanation or shortcut ([`Tooltip`](../elements/tooltip.md), or any element's `tooltip`);
-- popover: contextual controls that do not interrupt the task ([`Popover`](../elements/popover.md));
-- menu: a compact list of actions ([`Menu`](../elements/menu.md));
+- tooltip: a short explanation or shortcut (`Tooltip`, or any element's `tooltip`);
+- popover: contextual controls that do not interrupt the task (`Popover`);
+- menu: a compact list of actions (`Menu`);
 - notification: asynchronous status that does not require a decision;
-- dialog: a focused decision or short form ([`Dialog`](../elements/dialog.md));
-- alert dialog: explicit confirmation of a consequential action ([`AlertDialog`](../elements/alert-dialog.md));
-- sheet: supplementary work that benefits from more persistent space ([`Sheet`](../elements/sheet.md)).
+- dialog: a focused decision or short form (`Dialog`);
+- alert dialog: explicit confirmation of a consequential action (`AlertDialog`);
+- sheet: supplementary work that benefits from more persistent space (`Sheet`).
 
 Each takes the form its device expects, from one structure the app styles (`popupClass`, `backdropClass`):
 
@@ -1148,8 +1148,8 @@ never a default animation added to every component.
 | The value follows a scroll offset or pointer | Animated values bound to it (`interpolate`, arithmetic) | A sticky header folding, a selection following a scrolled list |
 
 Pick the lightest tool that says the change: a transition before a motion, a motion before an animated value, an
-animated value before a shader. See [Animation](./animation.md) for the APIs and
-[Shader](../elements/shader.md) for shaders.
+animated value before a shader. See Animation for the APIs and
+Shader for shaders.
 
 ### Motion inventory (required)
 
@@ -1507,16 +1507,16 @@ NSH apps run on phones, tablets, desktops, and the web, and often inside a host 
 
 - **System UI keeps the platform's look.** On iOS and Android a page's header is the system's (`NavPage`'s `title` and
   header options); the desktops and the web show the page's `header` slot, which the app draws. Give every page both
-  ([Navigation](./navigation.md#navpage-and-the-header)). Confirmations use `AlertDialog`; the status bar follows the
+  (Navigation). Confirmations use `AlertDialog`; the status bar follows the
   page or dialog on top (`statusBar`).
 - **The host's theme.** An embedded app can be given its host's theme; classes and Rust bindings that read tokens
-  follow it natively ([Theme tokens](./tailwind.md#theme-tokens)).
+  follow it natively (Theme tokens).
 - **Safe areas and the keyboard.** Keep content inside the safe area (`env(safe-area-inset-*)`, `safeAreaInsets()`) and inputs
-  above the software keyboard (`env(keyboard-inset-height)`) ([Device and environment](./device-and-environment.md)).
+  above the software keyboard (`env(keyboard-inset-height)`) (Device and environment).
 - **Appearance, text size, and motion.** Every surface works in light and dark (`dark:`, `colorScheme()`), at the
   user's text size, and with reduced motion (`motion-reduce:`, `reduceMotion()`).
 - **Right to left.** The layout direction follows the locale, and the `direction` style sets it for a view and its
-  subtree; start and end properties mirror ([Right to left](./layout.md#right-to-left)).
+  subtree; start and end properties mirror (Right to left).
 - **Touch and pointer.** Touch targets are at least 44 × 44 points; hover and tooltips exist only with a pointer.
 
 ```tsx tabs

@@ -20,10 +20,7 @@ use octarium_ui_window::{
 };
 use octarium_ui_window::{pane::PaneItem, placement::ResourceIdentity};
 
-pub use self::drag::{
-    file_drag_authority, file_drag_authority_is_current, file_drag_identity, poll_file_drag,
-    prepare_file_drag,
-};
+pub use self::drag::{file_drag_authority, file_drag_identity, poll_file_drag, prepare_file_drag};
 pub use self::navigation::{image_source_host, image_source_host_dynamic};
 pub use self::tab::{
     close_unopened_file, confirms_workspace_file_close, editor_close_decision, restore_file_host,

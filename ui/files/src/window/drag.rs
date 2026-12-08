@@ -13,28 +13,37 @@ use octarium_ui_window::{
 
 use super::{FilesWindowHost, FilesWindowState};
 use crate::{
-    browser::FilesScope,
+    browser::{FilesScope, FilesView},
     editor::{ActivationTicket, DragAuthority},
+    runtime::{FilesHandle, FilesWorkspaceOwner},
 };
 
-/// Capture the observed document authority for `workspace` when a drag starts.
-pub fn file_drag_authority<H: FilesWindowHost>(
-    host: &H,
+/// Capture the live document that authorises a file drag in `workspace`.
+///
+/// The handle owns the editor registry and the view owns the observed scope, so
+/// the caller supplies only the Files values it already holds.
+pub fn file_drag_authority<O: FilesWorkspaceOwner>(
+    handle: Option<&FilesHandle<O>>,
     workspace: &WorkspaceKey,
 ) -> Option<DragAuthority> {
-    DragAuthority::capture(host.file_editor(workspace)?)
+    DragAuthority::capture(handle?.editor(workspace)?)
 }
 
-/// Check that the drag's captured file authority still matches the workspace scope.
-pub fn file_drag_authority_is_current<H: FilesWindowHost>(
-    host: &H,
-    capture: &DragCapture<DragAuthority>,
-    observed_scope: Option<&FilesScope>,
-) -> bool {
-    capture.authority().is_none_or(|authority| {
-        let editor = host.file_editor(capture.workspace());
-        authority.remains_current(editor.as_ref(), observed_scope)
-    })
+impl FilesView {
+    /// Whether a captured authority still matches the live editor and scope.
+    ///
+    /// The view holds the scope the authority was captured against, so the
+    /// comparison closes here instead of the caller pairing the two facts.
+    pub fn drag_authority_is_current<O: FilesWorkspaceOwner>(
+        &self,
+        handle: Option<&FilesHandle<O>>,
+        capture: &DragCapture<DragAuthority>,
+    ) -> bool {
+        let editor = handle.and_then(|handle| handle.editor(capture.workspace()));
+        capture
+            .authority()
+            .is_none_or(|authority| authority.remains_current(editor.as_ref(), self.scope.as_ref()))
+    }
 }
 
 /// Resolve the live observed document identity for a file tab being dragged.

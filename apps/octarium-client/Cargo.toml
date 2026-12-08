@@ -71,7 +71,8 @@ octarium-wire.workspace         = true
 octarium-daemon-manager.workspace = true
 
 [target.'cfg(target_os = "ios")'.dependencies]
-# The UIKit backend the app's root, native components and views run on.
+# The UIKit runner and the backend its root, components and views run on.
+nsh-ios-app.workspace   = true
 nsh-platform-ios = { workspace = true, features = ["editor", "term", "highlight", "svg"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

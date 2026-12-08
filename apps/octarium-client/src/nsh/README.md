@@ -17,7 +17,7 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 | `framework/quit.rs` | 退出桥：应用请求、取消、原生交接与安装退出时的主循环停止 |
 | `framework/platform.rs` | 应用需要的少量 AppKit 服务：字体目录与「降低透明度」设置 |
 | `framework/native/` | 两个 macOS 宿主共用的保留式原生视图：Composer 编辑器与终端网格，只持有平台协议，不持有会话或运行时 |
-| `framework/ios.rs` | iOS 原生组件注册（当前为空集） |
+| `framework/ios.rs` | iOS 宿主：NSH UIKit runner 入口、`App` 根与原生组件注册（当前为空集） |
 | `process.rs` | 进程级状态：渲染的 profile、启动注册与偏好存储 |
 | `launch.rs` | daemon 注册/参数解析与启动时的工作区/标签恢复决策 |
 | `window/` | 窗口生命周期、标签、面板、焦点、关闭、重命名、拖拽、首发送、持久化；标签类型行为由 `window/kinds.rs` 的注册表统一分发，各类型适配器在 `window/tabs/kind/` |

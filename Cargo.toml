@@ -1,6 +1,6 @@
 [workspace]
 default-members = ["apps/octarium-client", "apps/octarium-daemon", "apps/octarium-supervisor"]
-members         = ["apps/*", "apps/octarium-client/ios", "crates/*", "ui/*", "agents/*"]
+members         = ["apps/*", "crates/*", "ui/*", "agents/*"]
 resolver        = "3"
 
 [workspace.package]

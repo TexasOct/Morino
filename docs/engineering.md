@@ -129,8 +129,8 @@ python3 packaging/distribute.py --client-host gpui \
 - 启动环境每次重新发现：`PATH` 取环境值 ⊕ 安装目录推导 ⊕ 登录 shell 的 `PATH`，所以 Finder 启动也能找到用户自备的 Node 与 Pi。
 - 用户自备兼容的 Node、Pi agent（> 1.2.0）与插件。
 - 前置条件与验收见 [packaging/macos-release.md](../packaging/macos-release.md)。
-- iOS 模拟器外壳单独打包，不进 macOS 产物：`python3 packaging/ios_sim_package.py` 构建
-  `nsh-app-octarium-client-rust-ios` 并组装 `Octarium.app`。这个 runner 是独立包，只链接客户端
+- iOS 模拟器外壳单独打包，不进 macOS 产物：`python3 packaging/ios_sim_package.py` 构建客户端的
+  `octarium` 可执行文件并组装 `Octarium.app`。iOS 构建不启用桌面宿主 feature，链接同一个客户端
   crate 与 NSH 的 UIKit 运行时，不链接 daemon、supervisor 或 `octarium-daemon-manager`：
   iOS 上的客户端是 attach-only，不启动也不托管任何 daemon。命令与验收见
   [packaging/ios-simulator.md](../packaging/ios-simulator.md)。

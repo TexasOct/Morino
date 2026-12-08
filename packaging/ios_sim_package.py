@@ -27,7 +27,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "target/distribution/octarium-client-ios-sim"
 APP = OUT / "Octarium.app"
-PACKAGE = "nsh-app-octarium-client-rust-ios"
+PACKAGE = "octarium-client"
+BIN = "octarium"
 TRIPLE = "aarch64-apple-ios-sim"
 BUNDLE_ID = "com.octarium.client"
 EXECUTABLE = "Octarium"
@@ -60,8 +61,18 @@ def sdk_version():
 
 
 def build(release):
-    """Build the app's iOS runner for the simulator, returning its binary."""
-    kwargs = ["cargo", "build", "--package", PACKAGE, "--target", TRIPLE]
+    """Build the client's iOS binary for the simulator, returning its path."""
+    kwargs = [
+        "cargo",
+        "build",
+        "--package",
+        PACKAGE,
+        "--bin",
+        BIN,
+        "--target",
+        TRIPLE,
+        "--no-default-features",
+    ]
     if release:
         kwargs.append("--release")
     # rustc links with `SDKROOT` when it is set, and a shell that points it at
@@ -72,9 +83,9 @@ def build(release):
     print(f"$ {' '.join(kwargs)}")
     subprocess.run([str(a) for a in kwargs], cwd=ROOT, check=True, env=env)
     profile = "release" if release else "debug"
-    binary = ROOT / "target" / TRIPLE / profile / PACKAGE
+    binary = ROOT / "target" / TRIPLE / profile / BIN
     if not binary.is_file():
-        raise SystemExit(f"the build produced no runner at {binary}")
+        raise SystemExit(f"the build produced no client binary at {binary}")
     return binary
 
 

@@ -85,8 +85,14 @@ pub fn run() -> std::process::ExitCode {
     return appkit::run();
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "ios")]
 pub fn run() -> std::process::ExitCode {
-    eprintln!("The Octarium client hosts currently support macOS only.");
+    ios::run();
+    std::process::ExitCode::SUCCESS
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub fn run() -> std::process::ExitCode {
+    eprintln!("The Octarium client hosts currently support macOS and iOS only.");
     std::process::ExitCode::FAILURE
 }

@@ -16,10 +16,12 @@ python3 packaging/ios_sim_package.py --device <UDID|name>  # another simulator
   `CFBundleIdentifier = com.octarium.client`, `CFBundleExecutable = Octarium`,
   `UIDeviceFamily = [1, 2]` and `NSAppTransportSecurity.NSAllowsLocalNetworking`
   for the daemon connection that comes later.
-- Runner: `nsh-app-octarium-client-rust-ios` in `apps/octarium-client/ios/`,
-  built for `aarch64-apple-ios-sim`. It links the client crate and NSH's UIKit
-  runtime; it never links `octarium-daemon-manager`, the daemon or the
-  supervisor (`target_os = "ios"` excludes them).
+- Runner: the client's `octarium` binary, built from the same
+  `apps/octarium-client/src/main.rs` entry for `aarch64-apple-ios-sim` with
+  `--no-default-features`. The `cfg(target_os = "ios")` arm under
+  `nsh/framework/ios.rs` starts NSH's UIKit runner. It links the client crate
+  and NSH's UIKit runtime; it never links `octarium-daemon-manager`, the daemon
+  or the supervisor (`target_os = "ios"` excludes them).
 - Default device: `iPhone 18 Pro`
   (`F354D35A-FCF1-458B-BBBA-AA63D32622FE`).
 - Screenshots: `/tmp/octarium-ios-sim.png` (shell) and

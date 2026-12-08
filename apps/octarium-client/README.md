@@ -1,9 +1,10 @@
 # octarium-client
 
-The client package. Produces one `octarium-ui` desktop binary that runs the same NSH app on
-either platform host — AppKit by default, or the GPUI Fast host when built with the `gpui`
-feature (`--no-default-features --features gpui`) — and, through `ios/`, the mobile app's iOS executable. Build one desktop host at a time to compile only its NSH backend. Both
-hosts mount the same retained AppKit composer and terminal views.
+The client package. Produces the `octarium` binary for macOS and iOS. On macOS it runs
+the same NSH app on either platform host: AppKit by default, or the GPUI Fast host when
+built with the `gpui` feature (`--no-default-features --features gpui`). On iOS the same
+entry starts NSH's UIKit runner. Build one desktop host at a time to compile only its NSH
+backend. Both desktop hosts mount the same retained AppKit composer and terminal views.
 
 **Layer**: L5 composition root. This is the only package that depends on every UI feature
 crate; its graph excludes the backend execution crates.
@@ -12,9 +13,8 @@ crate; its graph excludes the backend execution crates.
 
 | Path | Owns |
 | --- | --- |
-| `main.rs` | the single desktop binary entry; the `appkit`/`gpui` host features select which host runs |
+| `main.rs` | the single client entry for macOS and iOS; `cfg(target_os)` selects the platform runner, and the `appkit`/`gpui` features select the desktop host |
 | `lib.rs` | `Connection`, `RemoteClient`, `RemoteWorkspace`, `RemoteBackend` framing boundary, plus the crate-root NSH entries (`App`, `native`, `app_components`) the generated `nsh` hosts and runners call |
-| `ios/` | the iOS executable (`nsh-app-octarium-client-rust-ios`): NSH's release runner around the app's `App` root |
 | `management.rs` | the one seam onto local daemon management: `octarium-daemon-manager` on desktop, attach-only value types on mobile |
 | `ipc/` | daemon connection policy, endpoint dialing, and adapters that bind captured lanes to feature operations. Git exchanges live in [Git](../../ui/git/README.md), PTY custody in [Terminal](../../ui/terminal/README.md), and framing and inbound dispatch in [Client IPC](../../ui/ipc/README.md) |
 | `daemon/` | connection targets, desktop-managed / attach-only dial policy (`target.rs`, `dial.rs`), link state & dead-link policy (`link.rs`), and offline daemon registrations (`daemon.rs`, `storage.rs`) |

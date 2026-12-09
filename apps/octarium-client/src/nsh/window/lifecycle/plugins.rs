@@ -25,10 +25,6 @@ impl FilesPluginHost<Model> for ViewState {
         self.model
     }
 
-    fn request(model: &Model) -> u64 {
-        model.request
-    }
-
     fn selected_workspace(model: &Model) -> Option<&octarium_api::WorkspaceKey> {
         model.selected.as_ref()
     }
@@ -111,10 +107,6 @@ impl GitWindowHost for ViewState {
 
     fn git_stores(&self) -> &octarium_ui_window::slot::StoreSlots {
         &self.stores
-    }
-
-    fn git_request(&self) -> u64 {
-        self.model.with_untracked(|model| model.request)
     }
 }
 

@@ -1,7 +1,7 @@
 //! Workspace window plugin bridging Git publications into the window's store.
 
 use octarium_ui_plugin::{
-    api::workspace_window::WorkspaceWindowPlugin,
+    api::workspace_window::{HostFacts, WorkspaceWindowPlugin},
     slot::{StoreSlotFactory, StoreSlots},
 };
 
@@ -17,9 +17,6 @@ pub trait GitWindowHost {
     fn git_handle(&self) -> Option<&GitHandle>;
     /// The window's opaque store table; Git finds its own slot inside it.
     fn git_stores(&self) -> &StoreSlots;
-    /// The observation request the window currently accepts, used to reject a
-    /// view published for an observation scope the window already left.
-    fn git_request(&self) -> u64;
 }
 
 pub struct GitPlugin;
@@ -29,7 +26,7 @@ impl<H: GitWindowHost, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for GitPl
         vec![Box::new(GitSlotFactory)]
     }
 
-    fn on_snapshot(&self, host: &H, _model: &mut M) {
+    fn on_snapshot(&self, host: &H, _model: &mut M, _facts: &HostFacts<'_>) {
         if !host.git_connection_present() {
             return;
         }
@@ -43,17 +40,16 @@ impl<H: GitWindowHost, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for GitPl
         }
     }
 
-    fn on_frame(&self, host: &H, accepted_snapshot: bool) {
+    fn on_frame(&self, host: &H, facts: &HostFacts<'_>) {
         if !host.git_connection_present() {
             return;
         }
-        if !accepted_snapshot
+        if !facts.accepted_snapshot
             && let Some(git) = host.git_handle()
             && let Some(scoped) = git.try_take()
             && let Some(slot) = store::slot(host.git_stores())
         {
-            let current_request = host.git_request();
-            let accept_view = scoped.scope.request == 0 || scoped.scope.request == current_request;
+            let accept_view = scoped.scope.request == 0 || scoped.scope.request == facts.request;
             slot.write(|store| store.apply_frame(scoped.value, accept_view));
         }
     }

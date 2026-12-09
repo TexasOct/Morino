@@ -317,7 +317,9 @@ impl ViewState {
             // Old observation models may be discarded, but their local
             // edit success proofs travel independently of observation.
             let mut next = Model::from(next);
-            self.workspace_mount.apply_snapshot(self, &mut next);
+            let snapshot_facts = super::model::Facts::of(&next);
+            self.workspace_mount
+                .apply_snapshot(self, &mut next, &snapshot_facts.host(false));
             let observed = next.status == Status::Observing
                 && model.with_untracked(|current| current.status == Status::OpeningWorkspace);
             let request = next.request;
@@ -334,7 +336,9 @@ impl ViewState {
             }
         }
         self.poll_project_registration();
-        self.workspace_mount.poll_frame(self, accepted_snapshot);
+        let facts = model.with_untracked(super::model::Facts::of);
+        self.workspace_mount
+            .poll_frame(self, &facts.host(accepted_snapshot));
         // Session rows are reassembled once per frame, and these marks are
         // consumed here rather than by any feature's publication. They used to
         // ride the Git frame callback; the window owns them until the session

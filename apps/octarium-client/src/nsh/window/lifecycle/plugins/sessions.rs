@@ -34,10 +34,6 @@ impl SessionsWindowHost<Model> for ViewState {
         self.model
     }
 
-    fn request(model: &Model) -> u64 {
-        model.request
-    }
-
     fn watermarks(model: &Model) -> octarium_ui_sessions::controller::mailbox::Watermarks {
         model.watermarks
     }

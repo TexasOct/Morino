@@ -16,6 +16,7 @@ pub(in crate::nsh) use crate::runtime::snapshot::{
 use octarium_ui_runtime::reconnect::ReconnectSnapshot;
 use octarium_ui_sessions::reading::history::projection::HistoryView;
 pub(in crate::nsh) use octarium_ui_sessions::window::tab::SessionTabSnapshot;
+use octarium_ui_workspace::window::HostFacts;
 
 /// The connection fact the host pill states. The UI renders it in the current
 /// locale; the session count is read live from the model.
@@ -78,6 +79,42 @@ pub(crate) struct Model {
     pub(crate) created: Option<(u64, octarium_api::SessionKey)>,
     /// The latest submission the worker settled: refused, created or failed.
     pub(crate) creation_settled: u64,
+}
+
+/// One frame's observation identity, copied out of the model.
+///
+/// A plugin may write the model signal during the same frame, so the facts
+/// cannot borrow it. `service` and `selected` are the two non-`Copy` fields and
+/// are cloned once per frame.
+pub(crate) struct Facts {
+    request: u64,
+    service: Option<ServiceId>,
+    selected: Option<WorkspaceKey>,
+    connected: bool,
+    observing: bool,
+}
+
+impl Facts {
+    pub(crate) fn of(model: &Model) -> Self {
+        Self {
+            request: model.request,
+            service: model.service.clone(),
+            selected: model.selected.clone(),
+            connected: model.connected,
+            observing: model.status == Status::Observing,
+        }
+    }
+
+    pub(crate) fn host(&self, accepted_snapshot: bool) -> HostFacts<'_> {
+        HostFacts {
+            request: self.request,
+            service: self.service.as_ref(),
+            selected: self.selected.as_ref(),
+            connected: self.connected,
+            observing: self.observing,
+            accepted_snapshot,
+        }
+    }
 }
 
 impl Model {

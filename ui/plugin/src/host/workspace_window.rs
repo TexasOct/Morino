@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::api::workspace_window::{PublishPhase, WorkspaceWindowPlugin};
+use crate::api::workspace_window::{HostFacts, PublishPhase, WorkspaceWindowPlugin};
 use crate::slot::StoreSlotFactory;
 
 pub struct WorkspaceWindowMount<C, S> {
@@ -49,9 +49,9 @@ impl<C, S> WorkspaceWindowMount<C, S> {
         }
     }
 
-    pub fn apply_snapshot(&self, cx: &C, snapshot: &mut S) {
+    pub fn apply_snapshot(&self, cx: &C, snapshot: &mut S, facts: &HostFacts<'_>) {
         for plugin in &self.plugins {
-            plugin.on_snapshot(cx, snapshot);
+            plugin.on_snapshot(cx, snapshot, facts);
         }
     }
 
@@ -61,9 +61,9 @@ impl<C, S> WorkspaceWindowMount<C, S> {
         }
     }
 
-    pub fn poll_frame(&self, cx: &C, accepted_snapshot: bool) {
+    pub fn poll_frame(&self, cx: &C, facts: &HostFacts<'_>) {
         for plugin in &self.plugins {
-            plugin.on_frame(cx, accepted_snapshot);
+            plugin.on_frame(cx, facts);
         }
     }
 
@@ -98,7 +98,7 @@ mod tests {
             self.events.borrow_mut().push("before_snapshot");
         }
 
-        fn on_snapshot(&self, _: &(), snapshot: &mut Vec<&'static str>) {
+        fn on_snapshot(&self, _: &(), snapshot: &mut Vec<&'static str>, _: &HostFacts<'_>) {
             self.events.borrow_mut().push("snapshot");
             snapshot.push(self.id);
         }
@@ -115,8 +115,8 @@ mod tests {
             }
         }
 
-        fn on_frame(&self, _: &(), accepted_snapshot: bool) {
-            self.events.borrow_mut().push(if accepted_snapshot {
+        fn on_frame(&self, _: &(), facts: &HostFacts<'_>) {
+            self.events.borrow_mut().push(if facts.accepted_snapshot {
                 "frame_accepted"
             } else {
                 "frame_incremental"
@@ -141,13 +141,27 @@ mod tests {
             events: events.clone(),
         }));
         let mut snapshot = Vec::new();
+        let accepted = HostFacts {
+            request: 1,
+            service: None,
+            selected: None,
+            connected: true,
+            observing: true,
+            accepted_snapshot: true,
+        };
         mount.pre_frame(&());
         mount.before_snapshot(&());
-        mount.apply_snapshot(&(), &mut snapshot);
+        mount.apply_snapshot(&(), &mut snapshot, &accepted);
         mount.publish(&(), &mut snapshot, PublishPhase::Before);
         mount.publish(&(), &mut snapshot, PublishPhase::After);
-        mount.poll_frame(&(), true);
-        mount.poll_frame(&(), false);
+        mount.poll_frame(&(), &accepted);
+        mount.poll_frame(
+            &(),
+            &HostFacts {
+                accepted_snapshot: false,
+                ..accepted
+            },
+        );
         mount.cleanup(&());
         assert_eq!(snapshot, vec!["first", "second", "published", "published"]);
         assert_eq!(

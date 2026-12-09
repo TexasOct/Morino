@@ -9,6 +9,7 @@ pub mod marks;
 pub mod menu;
 pub mod projection;
 pub mod retained;
+pub mod schema;
 pub mod splitter;
 pub mod tabs;
 pub mod tiling;

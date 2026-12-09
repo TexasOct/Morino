@@ -76,6 +76,10 @@ impl Capabilities {
 }
 
 /// How a plugin supplies a tab's body.
+///
+/// A declarative body is a [`crate::Document`]: the six primitives the host
+/// renders itself. That is the only body kind an outside plugin may declare;
+/// `Native` mounts an element this process built.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BodyKind {
@@ -86,6 +90,13 @@ pub enum BodyKind {
     Native,
     /// The plugin describes the body and the host renders it.
     Declarative,
+}
+
+impl BodyKind {
+    /// Whether a plugin outside this process may declare this body.
+    pub const fn external(self) -> bool {
+        matches!(self, Self::None | Self::Declarative)
+    }
 }
 
 #[cfg(test)]
@@ -111,6 +122,13 @@ mod tests {
         assert!(!manifest.accepts_schema());
         manifest.schema = MIN_PLUGIN_SCHEMA_VERSION;
         assert!(manifest.accepts_schema());
+    }
+
+    #[test]
+    fn only_none_and_declarative_bodies_belong_to_an_outside_plugin() {
+        assert!(BodyKind::None.external());
+        assert!(BodyKind::Declarative.external());
+        assert!(!BodyKind::Native.external());
     }
 
     #[test]

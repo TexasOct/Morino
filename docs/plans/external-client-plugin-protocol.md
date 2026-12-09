@@ -286,5 +286,12 @@ cargo test -p octarium-client --lib nsh::window        # 160/9 基线
   让 `sessions_state()`/`files_state()` 由插件自查，连接存在性由句柄存在性推断；
   然后把 `WorkspaceWindowPlugin<C>` 去泛型，`Plugin<C, H>`/`Registration<C>`/
   `WorkspaceWindowMount<C>` 与四个功能 crate 的 `plugin()` 入口一起收敛。
-- **下一步**：`Payload::External`、`PanelPayloadWire::External` 与 store 编解码往返；
-  之后是 P8e 的 `Document`、P8f 的 transport。
+- **P8d 已落地一半**：`PaneItem::external(ExternalPayload)` 让外部标签拿到与外建 kind 同一张
+  表的身份（排序、关闭去重、拖拽都不用 downcast）；`decode_tabs` 把「本机不认识的 kind」
+  在能解成合法信封时保留为 `SavedPanel::External`，否则照旧丢弃；
+  `restore_for_dock` 绑定 `SavedPanel`，客户端把它变成 `PaneItem::external`。
+  **写入侧未做**：`encode_panel_snapshot` 仍只接受 `WorkspacePanelPayload`，
+  `crates/store` 的 `TabContent` 没有外部分支，所以外部标签现在能从磁盘恢复、
+  但保存时不会被写出。这是 P8d 剩下的部分。
+- **下一步**：P8d 写入侧（`TabContent`/`encode_panel_snapshot` 带原始 JSON），
+  之后 P8e 的 `Document`、P8f 的 transport。

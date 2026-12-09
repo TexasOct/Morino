@@ -8,7 +8,7 @@ use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_text::markdown::{FileTarget, ImageLoadSink, ImageSourceHost};
 use octarium_ui_theme::design::FeedbackLevel;
 
-use super::{FilesWindowHost, FilesWindowState, LinkFeedback, Navigation};
+use super::{FilesWindowApi, FilesWindowState, LinkFeedback, Navigation};
 use crate::{
     browser::FilesScope,
     editor::{
@@ -30,13 +30,13 @@ fn workspace_image_scope(workspace: &WorkspaceKey) -> nsh_core::element::SharedS
     .into()
 }
 
-fn image_load_sink<H: FilesWindowHost + Clone + 'static>(
-    host: &H,
+fn image_load_sink(
+    api: &FilesWindowApi,
     resolve_workspace: impl Fn() -> Option<WorkspaceKey> + 'static,
 ) -> ImageLoadSink {
-    let connected = host.connection_available();
-    let root_host = host.clone();
-    let request_host = host.clone();
+    let connected = api.connection_available();
+    let root_host = api.clone();
+    let request_host = api.clone();
     register_image_loader(
         connected,
         move || {
@@ -48,19 +48,16 @@ fn image_load_sink<H: FilesWindowHost + Clone + 'static>(
     )
 }
 
-pub fn image_source_host<H: FilesWindowHost + Clone + 'static>(
-    host: &H,
-    workspace: &WorkspaceKey,
-) -> ImageSourceHost {
+pub fn image_source_host(api: &FilesWindowApi, workspace: &WorkspaceKey) -> ImageSourceHost {
     let target = workspace.clone();
     ImageSourceHost::new(
         workspace_image_scope(workspace),
-        image_load_sink(host, move || Some(target.clone())),
+        image_load_sink(api, move || Some(target.clone())),
     )
 }
 
-pub fn image_source_host_dynamic<H: FilesWindowHost + Clone + 'static>(
-    host: &H,
+pub fn image_source_host_dynamic(
+    api: &FilesWindowApi,
     resolve_workspace: impl Fn() -> Option<WorkspaceKey> + 'static,
 ) -> ImageSourceHost {
     let resolve = Rc::new(resolve_workspace);
@@ -73,58 +70,58 @@ pub fn image_source_host_dynamic<H: FilesWindowHost + Clone + 'static>(
                 .map(workspace_image_scope)
                 .unwrap_or_default()
         }),
-        image_load_sink(host, move || resolve()),
+        image_load_sink(api, move || resolve()),
     )
 }
 
 impl FilesWindowState {
-    pub fn cancel_preparation<H: FilesWindowHost>(&self, host: &H) {
-        host.cancel_other_focus();
+    pub fn cancel_preparation(&self, api: &FilesWindowApi) {
+        api.cancel_other_focus();
         self.line_jump.set(None);
         if !self.activating.get_untracked() {
             self.navigation.borrow_mut().take();
         }
     }
 
-    pub fn open_callback<H: FilesWindowHost + Clone + 'static>(&self, host: &H) -> Open {
+    pub fn open_callback(&self, api: &FilesWindowApi) -> Open {
         let state = self.clone();
-        let host = host.clone();
+        let api = api.clone();
         Rc::new(move |scope, file| {
-            let active = host.active_content();
+            let active = api.active_content();
             state.open_file_intent(&active, scope, file)
         })
     }
 
     /// Submit from the owning leaf, never whichever window or pane last had focus.
     /// Resolve relative links on the daemon's project root, not the client CWD.
-    pub fn open_file_link<H: FilesWindowHost>(
+    pub fn open_file_link(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         workspace: &WorkspaceKey,
         target: &FileTarget,
         feedback: Option<LinkFeedback>,
     ) -> bool {
         let result = (|| {
             let unavailable = || UiText::message(MessageId::ShellFilesUnavailable);
-            if host.navigation_blocked() {
+            if api.navigation_blocked() {
                 return Err(UiText::message(MessageId::ShellFinishComposing));
             }
-            if host.selected_workspace().as_ref() != Some(workspace) || !host.is_observing() {
+            if api.selected_workspace().as_ref() != Some(workspace) || !api.is_observing() {
                 return Err(unavailable());
             }
             let path = if target.path.is_absolute() {
                 target.path.clone()
             } else {
-                let root = host.workspace_root(workspace).ok_or_else(unavailable)?;
+                let root = api.workspace_root(workspace).ok_or_else(unavailable)?;
                 root.join(&target.path)
             };
             let file = WorkspaceFileId::from_absolute_path(path).map_err(|_| unavailable())?;
-            let scope = host
+            let scope = api
                 .file_editor(workspace)
                 .and_then(|editor| editor.view().scope)
                 .ok_or_else(unavailable)?;
-            host.activate_leaf();
-            self.open_file_intent(host, scope, file)?;
+            api.activate_leaf();
+            self.open_file_intent(api, scope, file)?;
             if let Some(nav) = self.navigation.borrow_mut().as_mut() {
                 nav.link_feedback = feedback.clone();
                 nav.line = target.line;
@@ -140,150 +137,150 @@ impl FilesWindowState {
         true
     }
 
-    fn fresh_file_origin<H: FilesWindowHost>(
+    fn fresh_file_origin(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         origin: &NavigationOrigin,
         navigation: &FileNavigation,
     ) -> bool {
-        let leaf_present = host.topology_contains(origin.leaf);
-        let active_leaf = host.active_leaf();
-        let selected_workspace = host.selected_workspace();
+        let leaf_present = api.topology_contains(origin.leaf);
+        let active_leaf = api.active_leaf();
+        let selected_workspace = api.selected_workspace();
         (self.navigation_registration.origin_is_current)(
             navigation,
             origin,
             OriginObservation {
-                navigation_blocked: host.navigation_blocked(),
-                request: host.current_request(),
+                navigation_blocked: api.navigation_blocked(),
+                request: api.current_request(),
                 workspace: selected_workspace.as_ref(),
                 leaf_present,
                 active_leaf,
                 leaf_selection: &|| {
                     (
-                        host.leaf_close_locked(origin.leaf),
-                        host.leaf_selection_revision(origin.leaf),
+                        api.leaf_close_locked(origin.leaf),
+                        api.leaf_selection_revision(origin.leaf),
                     )
                 },
             },
         )
     }
 
-    fn admit_file_origin<H: FilesWindowHost>(
+    fn admit_file_origin(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         scope: &FilesScope,
         file: &WorkspaceFileId,
     ) -> Result<(), UiText> {
-        if host.navigation_blocked() {
+        if api.navigation_blocked() {
             return Err(UiText::message(MessageId::ShellFinishComposing));
         }
-        if host.selected_workspace().as_ref() != Some(&scope.workspace)
-            || host.current_request() != scope.request
+        if api.selected_workspace().as_ref() != Some(&scope.workspace)
+            || api.current_request() != scope.request
         {
             return Err(UiText::message(MessageId::ShellFilesUnavailable));
         }
         // Check same-workspace editor source owners before asking the actor to prepare.
-        if !host.can_place_file(host.leaf_id(), file) {
+        if !api.can_place_file(api.leaf_id(), file) {
             return Err(UiText::message(MessageId::ShellFilesUnavailable));
         }
         Ok(())
     }
 
-    fn open_file_intent<H: FilesWindowHost>(
+    fn open_file_intent(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         scope: FilesScope,
         file: WorkspaceFileId,
     ) -> Result<(), UiText> {
-        self.admit_file_origin(host, &scope, &file)?;
-        let editor = host
+        self.admit_file_origin(api, &scope, &file)?;
+        let editor = api
             .file_editor(&scope.workspace)
             .ok_or_else(|| UiText::message(MessageId::ShellEditorUnavailable))?;
         let navigation = (self.navigation_registration.open)(editor, scope);
-        self.prepare_file_navigation(host, navigation, file, false)
+        self.prepare_file_navigation(api, navigation, file, false)
     }
 
-    fn capture_file_origin<H: FilesWindowHost>(
+    fn capture_file_origin(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         navigation: FileNavigation,
         restoring: bool,
     ) -> Navigation {
         Navigation {
             origin: NavigationOrigin {
-                leaf: host.leaf_id(),
+                leaf: api.leaf_id(),
                 restoring,
-                revision: host.selection_revision(),
+                revision: api.selection_revision(),
             },
             navigation,
             link_feedback: None,
             line: None,
-            target: host.leaf_id(),
+            target: api.leaf_id(),
         }
     }
 
-    fn prepare_file_navigation<H: FilesWindowHost>(
+    fn prepare_file_navigation(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         mut navigation: FileNavigation,
         file: WorkspaceFileId,
         restoring: bool,
     ) -> Result<(), UiText> {
         (self.navigation_registration.prepare)(&mut navigation, file)?;
         self.line_jump.set(None);
-        *self.navigation.borrow_mut() = Some(self.capture_file_origin(host, navigation, restoring));
+        *self.navigation.borrow_mut() = Some(self.capture_file_origin(api, navigation, restoring));
         Ok(())
     }
 
-    pub fn select_file<H: FilesWindowHost>(&self, host: &H, file: WorkspaceFileId) {
-        if !host.can_place_file(host.leaf_id(), &file) {
+    pub fn select_file(&self, api: &FilesWindowApi, file: WorkspaceFileId) {
+        if !api.can_place_file(api.leaf_id(), &file) {
             return;
         }
-        let Some(workspace) = host.selected_workspace() else {
+        let Some(workspace) = api.selected_workspace() else {
             return;
         };
-        let Some(editor) = host.file_editor(&workspace) else {
+        let Some(editor) = api.file_editor(&workspace) else {
             return;
         };
         let Some((navigation, opened)) = (self.navigation_registration.observed)(editor, &file)
         else {
             return;
         };
-        host.activate_leaf();
+        api.activate_leaf();
         let Some(opened) = opened else {
             // A logical tab uses the same placement and activation as opening from Files.
-            let _ = self.open_file_intent(host, navigation.scope().clone(), file);
+            let _ = self.open_file_intent(api, navigation.scope().clone(), file);
             return;
         };
-        let mut nav = self.capture_file_origin(host, navigation, false);
-        host.activate_leaf();
-        if self.begin_file_activation(host, &mut nav, opened, false) {
+        let mut nav = self.capture_file_origin(api, navigation, false);
+        api.activate_leaf();
+        if self.begin_file_activation(api, &mut nav, opened, false) {
             *self.navigation.borrow_mut() = Some(nav);
         }
     }
 
-    pub fn restore_selected_file<H: FilesWindowHost>(
+    pub fn restore_selected_file(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         navigation: FileNavigation,
         file: WorkspaceFileId,
     ) {
         if self
-            .admit_file_origin(host, navigation.scope(), &file)
+            .admit_file_origin(api, navigation.scope(), &file)
             .is_ok()
         {
-            let _ = self.prepare_file_navigation(host, navigation, file, true);
+            let _ = self.prepare_file_navigation(api, navigation, file, true);
         }
     }
 
-    fn begin_file_activation<H: FilesWindowHost>(
+    fn begin_file_activation(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         nav: &mut Navigation,
         opened: OpenedFile,
         focus_owner: bool,
     ) -> bool {
-        if !self.fresh_file_origin(host, &nav.origin, &nav.navigation) {
+        if !self.fresh_file_origin(api, &nav.origin, &nav.navigation) {
             return false;
         }
         let result = (self.navigation_registration.activate)(
@@ -292,8 +289,8 @@ impl FilesWindowState {
             WindowActivation {
                 origin: &nav.origin,
                 focus_owner,
-                existing_owner: &|scope, file| host.existing_file_owner(&scope.workspace, file),
-                can_place: &|target, file| host.can_place_file(target, file),
+                existing_owner: &|scope, file| api.existing_file_owner(&scope.workspace, file),
+                can_place: &|target, file| api.can_place_file(target, file),
             },
         );
         match result {
@@ -304,13 +301,13 @@ impl FilesWindowState {
             }
             Ok(None) => false,
             Err(error) => {
-                host.report_file_error(error);
+                api.report_file_error(error);
                 false
             }
         }
     }
 
-    pub fn poll_navigation<H: FilesWindowHost>(&self, host: &H) {
+    pub fn poll_navigation(&self, api: &FilesWindowApi) {
         let Some(mut nav) = self.navigation.borrow_mut().take() else {
             return;
         };
@@ -318,7 +315,7 @@ impl FilesWindowState {
             &mut nav.navigation,
             WindowTick {
                 origin_is_current: &|navigation| {
-                    self.fresh_file_origin(host, &nav.origin, navigation)
+                    self.fresh_file_origin(api, &nav.origin, navigation)
                 },
                 release_activation: &|| self.activating.set(false),
             },
@@ -328,33 +325,28 @@ impl FilesWindowState {
                 *self.navigation.borrow_mut() = Some(nav);
             }
             WindowNavigationEffect::Activate(opened) => {
-                if self.begin_file_activation(host, &mut nav, opened, true) {
+                if self.begin_file_activation(api, &mut nav, opened, true) {
                     *self.navigation.borrow_mut() = Some(nav);
                 }
             }
             WindowNavigationEffect::Publish(opened) => {
-                self.publish_file_activation(host, nav, opened);
+                self.publish_file_activation(api, nav, opened);
             }
-            WindowNavigationEffect::Report(error) => host.report_file_error(error),
+            WindowNavigationEffect::Report(error) => api.report_file_error(error),
             WindowNavigationEffect::Discard => {}
         }
     }
 
-    fn publish_file_activation<H: FilesWindowHost>(
-        &self,
-        host: &H,
-        nav: Navigation,
-        opened: OpenedFile,
-    ) {
+    fn publish_file_activation(&self, api: &FilesWindowApi, nav: Navigation, opened: OpenedFile) {
         if nav.origin.restoring {
             nsh_core::prelude::batch(|| {
-                let _ = host.publish_file_placement(nav.target, &opened.file, true);
+                let _ = api.publish_file_placement(nav.target, &opened.file, true);
             });
             return;
         }
         let mut published = false;
         nsh_core::prelude::batch(|| {
-            if !host.publish_file_placement(nav.target, &opened.file, false) {
+            if !api.publish_file_placement(nav.target, &opened.file, false) {
                 return;
             }
             published = true;

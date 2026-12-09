@@ -1,5 +1,6 @@
 //! Window-scoped state, navigation/create/mutate orchestration, and close adapters for Files resources.
 
+mod api;
 mod create;
 mod drag;
 mod mutate;
@@ -55,61 +56,7 @@ pub struct Navigation {
     target: LeafId,
 }
 
-/// Narrow host port through which `FilesWindowState` reaches window placement, focus, and runtime lanes.
-pub trait FilesWindowHost {
-    fn active_content(&self) -> Self;
-    fn navigation_blocked(&self) -> bool;
-    fn cancel_other_focus(&self);
-    fn leaf_id(&self) -> LeafId;
-    fn selection_revision(&self) -> u64;
-    fn activate_leaf(&self);
-    fn active_leaf(&self) -> LeafId;
-    fn topology_contains(&self, leaf: LeafId) -> bool;
-    fn leaf_close_locked(&self, leaf: LeafId) -> bool;
-    fn leaf_selection_revision(&self, leaf: LeafId) -> u64;
-    fn selected_workspace(&self) -> Option<WorkspaceKey>;
-    fn model_service(&self) -> Option<ServiceId>;
-    fn is_observing(&self) -> bool;
-    fn current_request(&self) -> u64;
-    fn workspace_root(&self, workspace: &WorkspaceKey) -> Option<PathBuf>;
-    fn image_requests(&self, workspace: &WorkspaceKey) -> Option<Arc<Requests>>;
-    fn file_editor(&self, workspace: &WorkspaceKey) -> Option<Editor>;
-    fn can_place_file(&self, leaf: LeafId, file: &WorkspaceFileId) -> bool;
-    fn existing_file_owner(
-        &self,
-        workspace: &WorkspaceKey,
-        file: &WorkspaceFileId,
-    ) -> Option<LeafId>;
-    fn publish_file_placement(
-        &self,
-        target: LeafId,
-        file: &WorkspaceFileId,
-        restoring: bool,
-    ) -> bool;
-    fn report_file_error(&self, error: String);
-
-    fn create_blocked(&self) -> bool;
-    fn can_restore_focus(&self) -> bool;
-    fn connection_available(&self) -> bool;
-    fn with_create_observation<R>(
-        &self,
-        f: impl FnOnce(crate::create::window::Observation) -> R,
-    ) -> R;
-    fn prepare_file_directory(
-        &self,
-        capture: FileCreateCapture,
-        parent: String,
-    ) -> Result<RootTicket, BackendError>;
-    fn scope_is_current(&self, scope: &FilesScope) -> bool;
-    fn refresh_files(&self, intent: FilesIntent);
-
-    fn mutation_observation(&self) -> MutationObservation;
-    fn start_file_mutation(
-        &self,
-        target: MutationTarget,
-        operation: TreeMutation,
-    ) -> Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError>;
-}
+pub use self::api::FilesWindowApi;
 
 /// Window-scoped Files state registered in `WindowFeatureHandles`.
 #[derive(Clone)]

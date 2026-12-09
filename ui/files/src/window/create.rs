@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 use octarium_api::{BackendError, ServiceId};
 use octarium_i18n::message::UiText;
 
-use super::{FilesWindowHost, FilesWindowState};
+use super::{FilesWindowApi, FilesWindowState};
 #[cfg(feature = "test-support")]
 use crate::TreeProjectionKey;
 #[cfg(feature = "test-support")]
@@ -24,21 +24,19 @@ impl FilesWindowState {
             .with(|form| form.as_ref().is_some_and(|form| form.visible.get()))
     }
 
-    fn create_target_current<H: FilesWindowHost>(
+    fn create_target_current(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         service: &ServiceId,
         target: &CreateTarget,
     ) -> bool {
-        host.with_create_observation(|observation| {
-            (self.creation.accepts)(observation, service, target)
-        })
+        (self.creation.accepts)(api.create_observation(), service, target)
     }
 
     #[cfg(feature = "test-support")]
-    pub fn prepare_file_name<H: FilesWindowHost>(
+    pub fn prepare_file_name(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         capture: FileCreateCapture,
         key: TreeProjectionKey,
         trigger: ElementRef,
@@ -50,14 +48,14 @@ impl FilesWindowState {
             kind: crate::TreeProjectionKind::Directory,
             create_kind: FileCreateKind::File,
         };
-        self.prepare_file_target(host, capture, target, trigger)
+        self.prepare_file_target(api, capture, target, trigger)
     }
 
-    pub fn create_callback<H: FilesWindowHost + Clone + 'static>(&self, host: &H) -> Create {
+    pub fn create_callback(&self, api: &FilesWindowApi) -> Create {
         let state = self.clone();
-        let host = host.clone();
+        let api = api.clone();
         Rc::new(move |target, trigger| {
-            let service = host
+            let service = api
                 .model_service()
                 .ok_or_else(|| UiText::verbatim("The workspace service is unavailable"))?;
             let capture = FileCreateCapture {
@@ -65,29 +63,28 @@ impl FilesWindowState {
                 service,
             };
             state
-                .prepare_file_target(&host, capture, target, trigger)
+                .prepare_file_target(&api, capture, target, trigger)
                 .map_err(|error| UiText::verbatim(error.to_string()))
         })
     }
 
-    fn prepare_file_target<H: FilesWindowHost>(
+    fn prepare_file_target(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         capture: FileCreateCapture,
         target: CreateTarget,
         trigger: ElementRef,
     ) -> Result<(), BackendError> {
-        let blocked = host.create_blocked();
-        let connection_available = host.connection_available();
-        let admitted = host.with_create_observation(|observation| {
-            (self.creation.admit)(Start {
-                scope: capture.scope.clone(),
-                service: capture.service.clone(),
-                target,
-                blocked,
-                observation,
-                connection_available,
-            })
+        let blocked = api.create_blocked();
+        let connection_available = api.connection_available();
+        let observation = api.create_observation();
+        let admitted = (self.creation.admit)(Start {
+            scope: capture.scope.clone(),
+            service: capture.service.clone(),
+            target,
+            blocked,
+            observation,
+            connection_available,
         })?;
         (self.creation.start)(
             admitted,
@@ -95,7 +92,7 @@ impl FilesWindowState {
                 trigger.focus();
             }),
             &mut |parent| {
-                let ticket = host.prepare_file_directory(capture.clone(), parent)?;
+                let ticket = api.prepare_file_directory(capture.clone(), parent)?;
                 self.dismiss_mutation();
                 Ok(ticket)
             },
@@ -106,41 +103,41 @@ impl FilesWindowState {
         (self.creation.is_current)(token)
     }
 
-    pub fn submit_create_name<H: FilesWindowHost>(&self, host: &H) {
-        (self.creation.submit)(host.navigation_blocked(), &|service, target| {
-            self.create_target_current(host, service, target)
+    pub fn submit_create_name(&self, api: &FilesWindowApi) {
+        (self.creation.submit)(api.navigation_blocked(), &|service, target| {
+            self.create_target_current(api, service, target)
         });
     }
 
-    pub fn dismiss_create_name<H: FilesWindowHost>(&self, host: &H) {
+    pub fn dismiss_create_name(&self, api: &FilesWindowApi) {
         (self.creation.dismiss)(&|service, target| {
-            self.create_target_current(host, service, target) && host.can_restore_focus()
+            self.create_target_current(api, service, target) && api.can_restore_focus()
         });
     }
 
-    pub fn poll_create_name<H: FilesWindowHost>(&self, host: &H) {
+    pub fn poll_create_name(&self, api: &FilesWindowApi) {
         (self.creation.tick)(Tick {
-            blocked: &|| host.navigation_blocked(),
-            current: &|service, target| self.create_target_current(host, service, target),
-            can_restore_focus: &|| host.can_restore_focus(),
-            scope_current: &|scope| host.scope_is_current(scope),
-            refresh: &|intent| host.refresh_files(intent),
+            blocked: &|| api.navigation_blocked(),
+            current: &|service, target| self.create_target_current(api, service, target),
+            can_restore_focus: &|| api.can_restore_focus(),
+            scope_current: &|scope| api.scope_is_current(scope),
+            refresh: &|intent| api.refresh_files(intent),
         });
     }
 
     /// Mount inline create forms inside the tree row or root header.
-    pub fn inline_create<H: FilesWindowHost + Clone + 'static>(
+    pub fn inline_create(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         copy: crate::view::files::FileCopy,
     ) -> crate::view::files::InlineCreate {
         let state = self.clone();
-        let host = host.clone();
+        let api = api.clone();
         crate::view::files::InlineCreate(Rc::new(move |anchor| {
             let files = state.creation.active();
             let create_state = state.clone();
-            let create_host = host.clone();
-            let check_host = host.clone();
+            let create_host = api.clone();
+            let check_api = api.clone();
             let depth = anchor.as_ref().map_or(0, |(_, _, depth)| *depth);
             each(
                 move || {
@@ -156,7 +153,7 @@ impl FilesWindowState {
                                 }
                                 // Root and forms with no visible parent have a
                                 // home above the tree rather than disappearing.
-                                check_host.with_create_observation(|observation| {
+                                {
                                     fn contains(
                                         item: &crate::TreeProjectionItem,
                                         key: &crate::TreeProjectionKey,
@@ -165,13 +162,14 @@ impl FilesWindowState {
                                             || (item.expanded
                                                 && item.children.iter().any(|c| contains(c, key)))
                                     }
+                                    let observation = check_api.create_observation();
                                     *key == crate::TreeProjectionKey::Node(
                                         crate::FilesTreePath::Root,
                                     ) || observation.files.scope.as_ref() != Some(scope)
                                         || observation.files.tree.as_ref().is_none_or(|root| {
                                             !root.children.iter().any(|item| contains(item, key))
                                         })
-                                })
+                                }
                             })
                             .map(|f| f.token.clone())
                             .into_iter()
@@ -191,9 +189,9 @@ impl FilesWindowState {
     }
 }
 
-fn create_form_view<H: FilesWindowHost + Clone + 'static>(
+fn create_form_view(
     files_window: &FilesWindowState,
-    host: &H,
+    api: &FilesWindowApi,
     file: crate::create::Naming,
     depth: usize,
     copy: crate::view::files::FileCopy,
@@ -203,9 +201,9 @@ fn create_form_view<H: FilesWindowHost + Clone + 'static>(
     let token = file.token.clone();
     let current_state = files_window.clone();
     let confirm_state = files_window.clone();
-    let confirm_host = host.clone();
+    let confirm_host = api.clone();
     let dismiss_state = files_window.clone();
-    let dismiss_host = host.clone();
+    let dismiss_host = api.clone();
     create_form(
         CreateForm {
             name: NameFields {

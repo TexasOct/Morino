@@ -172,7 +172,7 @@ impl ViewState {
         }
         octarium_ui_files::store::with_store(&self.stores, |store| {
             octarium_ui_files::window::file_drag_identity(
-                self,
+                &self.files_window_api(),
                 item,
                 workspace,
                 store.view.scope.as_ref(),
@@ -263,7 +263,7 @@ impl ViewState {
             self.placements.with_untracked(|placements| {
                 octarium_ui_files::window::restore_file_host(
                     &self.files_window,
-                    self,
+                    &self.files_window_api(),
                     item,
                     workspace,
                     placements,
@@ -401,7 +401,7 @@ impl ViewState {
         }
         if kind == &octarium_ui_files::view::files::KIND_ID {
             return octarium_ui_files::window::workspace_file_close_requirement(
-                self,
+                &self.files_window_api(),
                 item,
                 self.connection.is_some(),
             );
@@ -437,7 +437,7 @@ impl ViewState {
                 Vec::new()
             };
             return octarium_ui_files::window::workspace_file_close_summary(
-                self,
+                &self.files_window_api(),
                 pane,
                 active_file.as_ref(),
                 &retained_editors,
@@ -492,7 +492,7 @@ impl ViewState {
         }
         octarium_ui_files::window::close_unopened_file(
             &self.files_window,
-            self,
+            &self.files_window_api(),
             item,
             self.placements,
             self.closed_tabs,
@@ -513,7 +513,10 @@ impl ViewState {
             });
         }
         if kind == &octarium_ui_files::view::files::KIND_ID {
-            return octarium_ui_files::window::confirms_workspace_file_close(self, identity);
+            return octarium_ui_files::window::confirms_workspace_file_close(
+                &self.files_window_api(),
+                identity,
+            );
         }
         kind == &octarium_ui_terminal::view::KIND_ID
             && self.terminal_window.confirms_close(

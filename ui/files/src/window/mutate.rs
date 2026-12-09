@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_i18n::message::UiText;
 
-use super::{FilesWindowHost, FilesWindowState};
+use super::{FilesWindowApi, FilesWindowState};
 use crate::{
     browser::FilesScope,
     view::files::{
@@ -20,14 +20,11 @@ impl FilesWindowState {
         self.mutation.with(Option::is_some)
     }
 
-    pub fn mutate_callbacks<H: FilesWindowHost + Clone + 'static>(
-        &self,
-        host: &H,
-    ) -> ResourceMutators {
+    pub fn mutate_callbacks(&self, api: &FilesWindowApi) -> ResourceMutators {
         let renaming_state = self.clone();
-        let renaming_host = host.clone();
+        let renaming_host = api.clone();
         let deleting_state = self.clone();
-        let deleting_host = host.clone();
+        let deleting_host = api.clone();
         ResourceMutators {
             rename: Rc::new(move |target, trigger| {
                 renaming_state.open_mutation(
@@ -46,32 +43,32 @@ impl FilesWindowState {
         self.mutation_registration.is_current(token)
     }
 
-    pub fn begin_tab_rename<H: FilesWindowHost>(
+    pub fn begin_tab_rename(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         scope: FilesScope,
         file: WorkspaceFileId,
         trigger: ElementRef,
         guard: Rc<dyn Fn() -> bool>,
     ) -> Result<(), UiText> {
         self.open_mutation(
-            host,
+            api,
             MutationStart::RenameTab { scope, file, guard },
             trigger,
         )
     }
 
-    fn open_mutation<H: FilesWindowHost>(
+    fn open_mutation(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         action: MutationStart,
         trigger: ElementRef,
     ) -> Result<(), UiText> {
         self.mutation_registration.open(
             action,
-            || host.navigation_blocked(),
-            || host.mutation_observation(),
-            || self.dismiss_create_name(host),
+            || api.navigation_blocked(),
+            || api.mutation_observation(),
+            || self.dismiss_create_name(api),
             Rc::new(move || trigger.focus()),
         )
     }
@@ -80,32 +77,32 @@ impl FilesWindowState {
         self.mutation_registration.dismiss();
     }
 
-    pub fn confirm_rename<H: FilesWindowHost>(&self, host: &H, original: &Rc<()>) {
-        self.confirm_mutation(host, MutationConfirmation::Rename, original);
+    pub fn confirm_rename(&self, api: &FilesWindowApi, original: &Rc<()>) {
+        self.confirm_mutation(api, MutationConfirmation::Rename, original);
     }
 
-    pub fn confirm_delete<H: FilesWindowHost>(&self, host: &H, original: &Rc<()>) {
-        self.confirm_mutation(host, MutationConfirmation::Delete, original);
+    pub fn confirm_delete(&self, api: &FilesWindowApi, original: &Rc<()>) {
+        self.confirm_mutation(api, MutationConfirmation::Delete, original);
     }
 
-    fn confirm_mutation<H: FilesWindowHost>(
+    fn confirm_mutation(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         kind: MutationConfirmation,
         original: &Rc<()>,
     ) {
         self.mutation_registration.confirm(
             kind,
             original,
-            || host.mutation_observation(),
-            |target, operation| host.start_file_mutation(target, operation),
+            || api.mutation_observation(),
+            |target, operation| api.start_file_mutation(target, operation),
         );
     }
 
     /// Mount inline tree-row rename forms for matching non-tab file mutations.
-    pub fn inline_rename<H: FilesWindowHost + Clone + 'static>(
+    pub fn inline_rename(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         copy: crate::view::files::FileCopy,
     ) -> crate::view::files::InlineRename {
         let active_signal = self.mutation;
@@ -122,7 +119,7 @@ impl FilesWindowState {
             })
         });
         let slot_state = self.clone();
-        let slot_host = host.clone();
+        let slot_host = api.clone();
         let slot = Rc::new(
             move |scope: FilesScope, key: crate::TreeProjectionKey, depth: usize| {
                 let current = slot_state.mutation;
@@ -157,16 +154,16 @@ impl FilesWindowState {
     }
 
     /// Render overlay delete confirmations and tab-initiated file rename dialogs.
-    pub fn mutation_dialogs<H: FilesWindowHost + Clone + 'static>(
+    pub fn mutation_dialogs(
         &self,
-        host: &H,
+        api: &FilesWindowApi,
         copy: crate::view::files::FileCopy,
     ) -> impl IntoElement {
         use crate::view::files::form::{DeleteForm, FileMutation, FormActions, delete_form};
 
         let current = self.mutation;
         let state = self.clone();
-        let host = host.clone();
+        let api = api.clone();
         each(
             move || {
                 current.with(|mutation| match mutation.as_ref() {
@@ -188,7 +185,7 @@ impl FilesWindowState {
                     },
                 ) = mutation
                 {
-                    return rename_form_view(&state, &host, mutation, None, copy);
+                    return rename_form_view(&state, &api, mutation, None, copy);
                 }
                 let Some(FileMutation::Delete {
                     token,
@@ -202,7 +199,7 @@ impl FilesWindowState {
                 };
                 let guard_state = state.clone();
                 let confirm_state = state.clone();
-                let confirm_host = host.clone();
+                let confirm_host = api.clone();
                 let dismiss_state = state.clone();
                 let confirm_token = token.clone();
                 delete_form(
@@ -226,9 +223,9 @@ impl FilesWindowState {
     }
 }
 
-fn rename_form_view<H: FilesWindowHost + Clone + 'static>(
+fn rename_form_view(
     files_window: &FilesWindowState,
-    host: &H,
+    api: &FilesWindowApi,
     mutation: crate::view::files::form::FileMutation,
     depth: Option<usize>,
     copy: crate::view::files::FileCopy,
@@ -251,7 +248,7 @@ fn rename_form_view<H: FilesWindowHost + Clone + 'static>(
     let current_token = token.clone();
     let guard_state = files_window.clone();
     let confirm_state = files_window.clone();
-    let confirm_host = host.clone();
+    let confirm_host = api.clone();
     let dismiss_state = files_window.clone();
     rename_form(
         RenameForm {

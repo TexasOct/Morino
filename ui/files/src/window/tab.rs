@@ -11,7 +11,7 @@ use octarium_ui_window::{
     window::close::{CloseDecision, CloseKind, ClosePromptItem},
 };
 
-use super::{FilesWindowHost, FilesWindowState};
+use super::{FilesWindowApi, FilesWindowState};
 use crate::{
     editor::{Editor, EditorAction, restore},
     view::editor::file_tab_label,
@@ -43,9 +43,9 @@ pub fn restore_file_tab(
 }
 
 /// Admit a restored selected file tab into the window's active editor navigation.
-pub fn restore_file_host<H: FilesWindowHost>(
+pub fn restore_file_host(
     window: &FilesWindowState,
-    host: &H,
+    api: &FilesWindowApi,
     item: &PaneItem,
     workspace: &WorkspaceKey,
     placements: &Placements,
@@ -53,12 +53,12 @@ pub fn restore_file_host<H: FilesWindowHost>(
     let Some(file) = item.as_file() else {
         return;
     };
-    let Some(editor) = host.file_editor(workspace) else {
+    let Some(editor) = api.file_editor(workspace) else {
         return;
     };
     let navigation_pending = window.navigation.borrow().is_some();
     let placed = placements.resources.iter().filter_map(|(resource, leaf)| {
-        if &resource.workspace != workspace || *leaf != host.leaf_id() {
+        if &resource.workspace != workspace || *leaf != api.leaf_id() {
             return None;
         }
         match &resource.identity {
@@ -71,14 +71,14 @@ pub fn restore_file_host<H: FilesWindowHost>(
     });
     if let Some(navigation) = restore::selected_navigation(editor, file, placed, navigation_pending)
     {
-        window.restore_selected_file(host, navigation, file.clone());
+        window.restore_selected_file(api, navigation, file.clone());
     }
 }
 
 /// Logically close a restored file tab that has never been opened in a native editor.
-pub fn close_unopened_file<H: FilesWindowHost>(
+pub fn close_unopened_file(
     window: &FilesWindowState,
-    host: &H,
+    api: &FilesWindowApi,
     item: &PaneItem,
     placements: Signal<Placements>,
     closed_tabs: Signal<Vec<(WorkspaceKey, PaneItem)>>,
@@ -87,13 +87,13 @@ pub fn close_unopened_file<H: FilesWindowHost>(
     let Some(file) = item.as_file() else {
         return false;
     };
-    if host.navigation_blocked() || host.leaf_close_locked(host.leaf_id()) {
+    if api.navigation_blocked() || api.leaf_close_locked(api.leaf_id()) {
         return false;
     }
-    let Some(workspace) = host.selected_workspace() else {
+    let Some(workspace) = api.selected_workspace() else {
         return false;
     };
-    if host.file_editor(&workspace).is_some_and(|editor| {
+    if api.file_editor(&workspace).is_some_and(|editor| {
         editor
             .view()
             .documents
@@ -102,7 +102,7 @@ pub fn close_unopened_file<H: FilesWindowHost>(
     }) {
         return false;
     }
-    let id = host.leaf_id();
+    let id = api.leaf_id();
     let logical_only = placements.with_untracked(|placements| {
         placements
             .unopened_files
@@ -126,7 +126,7 @@ pub fn close_unopened_file<H: FilesWindowHost>(
     if !logical_only {
         return false;
     }
-    window.cancel_preparation(host);
+    window.cancel_preparation(api);
     batch(|| {
         placements.update(|placements| {
             placements
@@ -155,34 +155,31 @@ pub fn editor_close_decision(action: EditorAction) -> Option<CloseDecision> {
     }
 }
 
-fn active_file_label<H: FilesWindowHost>(host: &H) -> Option<crate::view::editor::FileTabLabel> {
-    let workspace = host.selected_workspace()?;
-    let editor = host.file_editor(&workspace)?;
+fn active_file_label(api: &FilesWindowApi) -> Option<crate::view::editor::FileTabLabel> {
+    let workspace = api.selected_workspace()?;
+    let editor = api.file_editor(&workspace)?;
     file_tab_label(&editor.view())
 }
 
-pub fn confirms_workspace_file_close<H: FilesWindowHost>(
-    host: &H,
-    identity: &ResourceIdentity,
-) -> bool {
-    host.selected_workspace()
-        .and_then(|workspace| host.file_editor(&workspace))
+pub fn confirms_workspace_file_close(api: &FilesWindowApi, identity: &ResourceIdentity) -> bool {
+    api.selected_workspace()
+        .and_then(|workspace| api.file_editor(&workspace))
         .is_some_and(|editor| super::confirms_file_close(&editor, identity))
 }
 
-pub fn workspace_file_close_requirement<H: FilesWindowHost>(
-    host: &H,
+pub fn workspace_file_close_requirement(
+    api: &FilesWindowApi,
     item: &PaneItem,
     connected: bool,
 ) -> CloseKind {
-    super::file_close_requirement(item, active_file_label(host), connected)
+    super::file_close_requirement(item, active_file_label(api), connected)
 }
 
-pub fn workspace_file_close_summary<H: FilesWindowHost>(
-    host: &H,
+pub fn workspace_file_close_summary(
+    api: &FilesWindowApi,
     pane: Option<&[PaneItem]>,
     active_file: Option<&WorkspaceFileId>,
     retained_editors: &[Editor],
 ) -> Option<ClosePromptItem> {
-    super::file_close_summary(pane, active_file, active_file_label(host), retained_editors)
+    super::file_close_summary(pane, active_file, active_file_label(api), retained_editors)
 }

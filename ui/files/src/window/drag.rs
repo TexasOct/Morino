@@ -11,7 +11,7 @@ use octarium_ui_window::{
     window::tab::{PollResult, Preparation},
 };
 
-use super::{FilesWindowHost, FilesWindowState};
+use super::{FilesWindowApi, FilesWindowState};
 use crate::{
     browser::{FilesScope, FilesView},
     editor::{ActivationTicket, DragAuthority},
@@ -47,18 +47,18 @@ impl FilesView {
 }
 
 /// Resolve the live observed document identity for a file tab being dragged.
-pub fn file_drag_identity<H: FilesWindowHost>(
-    host: &H,
+pub fn file_drag_identity(
+    api: &FilesWindowApi,
     item: &PaneItem,
     workspace: &WorkspaceKey,
     observed_scope: Option<&FilesScope>,
 ) -> Option<ResourceIdentity> {
     let file = item.as_file()?;
-    let view = host.file_editor(workspace)?.view();
+    let view = api.file_editor(workspace)?.view();
     let incarnation = DragAuthority::observed_document(
         &view,
         workspace,
-        host.current_request(),
+        api.current_request(),
         observed_scope,
         file,
     )?;

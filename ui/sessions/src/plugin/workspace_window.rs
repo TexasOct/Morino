@@ -1,7 +1,7 @@
 //! Workspace window plugin bridging Sessions publications and composer lifecycle.
 
 use octarium_ui_plugin::{
-    api::workspace_window::{HostFacts, PublishPhase, WorkspaceWindowPlugin},
+    api::workspace_window::{FramePhase, HostFacts, WorkspaceWindowPlugin},
     slot::{StoreSlotFactory, StoreSlots},
 };
 
@@ -58,8 +58,8 @@ impl<H: SessionsWindowHost> WorkspaceWindowPlugin<H> for SessionsPlugin {
         }
     }
 
-    fn on_publish(&self, host: &H, phase: PublishPhase) {
-        if phase == PublishPhase::After {
+    fn on_publish(&self, host: &H, phase: FramePhase) {
+        if phase == FramePhase::PublishAfter {
             host.reconcile_composers();
             let watermarks = store::watermarks(host.sessions_stores());
             host.sessions_state().observe_composers(watermarks);

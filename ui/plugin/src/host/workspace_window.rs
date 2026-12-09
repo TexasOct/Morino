@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use octarium_ui_plugin_wire::{KindId, PluginManifest};
 
-use crate::api::workspace_window::{HostFacts, PublishPhase, WorkspaceWindowPlugin};
+use crate::api::workspace_window::{FramePhase, HostFacts, WorkspaceWindowPlugin};
 use crate::slot::StoreSlotFactory;
 
 pub struct WorkspaceWindowMount<C> {
@@ -78,7 +78,7 @@ impl<C> WorkspaceWindowMount<C> {
         }
     }
 
-    pub fn publish(&self, cx: &C, phase: PublishPhase) {
+    pub fn publish(&self, cx: &C, phase: FramePhase) {
         for plugin in &self.plugins {
             plugin.on_publish(cx, phase);
         }
@@ -125,10 +125,11 @@ mod tests {
             self.events.borrow_mut().push("snapshot");
         }
 
-        fn on_publish(&self, _: &(), phase: PublishPhase) {
+        fn on_publish(&self, _: &(), phase: FramePhase) {
             match phase {
-                PublishPhase::Before => self.events.borrow_mut().push("publish_before"),
-                PublishPhase::After => self.events.borrow_mut().push("publish_after"),
+                FramePhase::PublishBefore => self.events.borrow_mut().push("publish_before"),
+                FramePhase::PublishAfter => self.events.borrow_mut().push("publish_after"),
+                other => panic!("the mount only publishes, not {other:?}"),
             }
         }
 
@@ -168,8 +169,8 @@ mod tests {
         mount.pre_frame(&());
         mount.before_snapshot(&());
         mount.apply_snapshot(&(), &accepted);
-        mount.publish(&(), PublishPhase::Before);
-        mount.publish(&(), PublishPhase::After);
+        mount.publish(&(), FramePhase::PublishBefore);
+        mount.publish(&(), FramePhase::PublishAfter);
         mount.poll_frame(&(), &accepted);
         mount.poll_frame(
             &(),

@@ -4,16 +4,9 @@
 //! client created under its own owner, and reads one frame's host facts
 //! instead of reaching into the client's model.
 
-pub use octarium_ui_plugin_wire::HostFacts;
+pub use octarium_ui_plugin_wire::{FramePhase, HostFacts};
 
 use crate::slot::StoreSlotFactory;
-
-/// Phase for [`WorkspaceWindowPlugin::on_publish`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PublishPhase {
-    Before,
-    After,
-}
 
 /// One built-in window plugin.
 ///
@@ -37,7 +30,9 @@ pub trait WorkspaceWindowPlugin<C> {
 
     fn on_snapshot(&self, _cx: &C, _facts: &HostFacts<'_>) {}
 
-    fn on_publish(&self, _cx: &C, _phase: PublishPhase) {}
+    /// Called around the accepted model's publication. Only
+    /// [`FramePhase::PublishBefore`] and [`FramePhase::PublishAfter`] arrive here.
+    fn on_publish(&self, _cx: &C, _phase: FramePhase) {}
 
     fn on_frame(&self, _cx: &C, _facts: &HostFacts<'_>) {}
 

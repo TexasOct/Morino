@@ -3,7 +3,7 @@
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_ui_plugin::{
-    api::workspace_window::{HostFacts, PublishPhase, WorkspaceWindowPlugin},
+    api::workspace_window::{FramePhase, HostFacts, WorkspaceWindowPlugin},
     slot::{StoreSlotFactory, StoreSlots},
 };
 
@@ -75,8 +75,8 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
         }
     }
 
-    fn on_publish(&self, host: &H, phase: PublishPhase) {
-        if phase == PublishPhase::Before
+    fn on_publish(&self, host: &H, phase: FramePhase) {
+        if phase == FramePhase::PublishBefore
             && let Some(slot) = store::slot(host.files_stores())
         {
             // Only the file editor can change Files Tree's composition state.

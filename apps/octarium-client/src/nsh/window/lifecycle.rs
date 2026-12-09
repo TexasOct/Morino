@@ -349,8 +349,10 @@ impl ViewState {
     /// Accepted worker publication, shared with in-memory lifecycle regressions.
     /// The poller performs the workspace/request acceptance check before entry.
     pub(super) fn publish_accepted_model(&self, next: Model) {
-        self.workspace_mount
-            .publish(self, octarium_ui_workspace::window::PublishPhase::Before);
+        self.workspace_mount.publish(
+            self,
+            octarium_ui_workspace::window::FramePhase::PublishBefore,
+        );
         self.model.set(next);
         self.on_model_published();
     }
@@ -361,8 +363,10 @@ impl ViewState {
         }
         // Plugins read their own stores, so the after-publish phase needs no
         // copy of the model.
-        self.workspace_mount
-            .publish(self, octarium_ui_workspace::window::PublishPhase::After);
+        self.workspace_mount.publish(
+            self,
+            octarium_ui_workspace::window::FramePhase::PublishAfter,
+        );
     }
 
     pub(in crate::nsh) fn mark_preview_mounted(

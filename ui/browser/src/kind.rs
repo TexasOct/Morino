@@ -4,6 +4,7 @@ use std::any::Any;
 use nsh_core::prelude::Memo;
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
+use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::style::StatusLight;
 use octarium_ui_window::dock::tabs::DockCopy;
 use octarium_ui_window::{
@@ -29,7 +30,7 @@ impl BrowserKind {
 }
 
 impl TabKind for BrowserKind {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> KindId {
         tab::KIND_ID
     }
 
@@ -42,7 +43,7 @@ impl TabKind for BrowserKind {
     ) -> Option<Box<dyn Tab + 'a>> {
         let facts = host
             .presentation_host()?
-            .presentation(tab::KIND_ID, item, _status, copy)?;
+            .presentation(&tab::KIND_ID, item, _status, copy)?;
         tab::build_tab(item.identity(), Some(facts))
     }
 
@@ -66,7 +67,7 @@ impl TabKind for BrowserKind {
             section: DockMenuSection::Primary,
             icon: DockMenuIcon::Named("globe"),
             label: UiText::message(MessageId::ShellOpenBrowser),
-            disabled: menu.menu_blocked(tab::KIND_ID),
+            disabled: menu.menu_blocked(&tab::KIND_ID),
         }]
     }
 
@@ -74,7 +75,7 @@ impl TabKind for BrowserKind {
         if id == "open-browser"
             && let Some(menu) = host.menu_host()
         {
-            menu.create(tab::KIND_ID);
+            menu.create(&tab::KIND_ID);
         }
     }
 
@@ -83,7 +84,7 @@ impl TabKind for BrowserKind {
         let Some(id) = item.as_browser() else {
             return;
         };
-        let Some(state) = host.state(tab::KIND_ID) else {
+        let Some(state) = host.state(&tab::KIND_ID) else {
             return;
         };
         if let Some(state) = state.downcast_ref::<BrowserWindowState>() {
@@ -98,7 +99,7 @@ impl TabKind for BrowserKind {
         item: &PaneItem,
         _labels: &mut SessionTabLabels,
     ) -> Option<WorkspacePanelPayload> {
-        let state = host.state(tab::KIND_ID)?;
+        let state = host.state(&tab::KIND_ID)?;
         let state = state.downcast_ref::<BrowserWindowState>()?;
         state.save_tab(workspace, item)
     }
@@ -160,7 +161,7 @@ mod tests {
     struct NoHost;
 
     impl TabHost for NoHost {
-        fn extension(&self, _: &'static str) -> Option<&dyn std::any::Any> {
+        fn extension(&self, _: &str) -> Option<&dyn std::any::Any> {
             None
         }
     }

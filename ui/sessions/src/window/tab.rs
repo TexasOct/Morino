@@ -29,6 +29,7 @@ use octarium_domain::{
     workspace::{SessionTabLabel, SessionTabLabels, WorkspacePanelPayload},
 };
 use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::{
     brand::{self, AgentMark},
     style::{self, StatusLight},
@@ -273,7 +274,7 @@ pub struct TabHost {
     pub copy: Option<Copy>,
 }
 
-pub const KIND_ID: &str = "session";
+pub const KIND_ID: KindId = KindId::from_static("session");
 
 /// Builds a session tab from its identity and published host facts.
 pub fn build_tab<'a>(

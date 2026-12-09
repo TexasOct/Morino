@@ -5,12 +5,13 @@ use std::{any::Any, cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_domain::workspace::BrowserTabId;
 use octarium_i18n::message::MessageId;
+use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::style::{self, dimension};
 use octarium_ui_window::window::tab::Tab;
 
 pub type TabCopy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 
-pub const KIND_ID: &str = "browser";
+pub const KIND_ID: KindId = KindId::from_static("browser");
 pub const REQUIRES_BACKEND: bool = false;
 
 struct BrowserTab(TabCopy);

@@ -75,7 +75,7 @@ pub fn prepare_file_drag(
     target: LeafId,
     edge: Option<Edge>,
     index: Option<usize>,
-    kind: &'static str,
+    kind: &octarium_ui_plugin_wire::KindId,
     record: impl FnOnce(DragActivation),
 ) -> Preparation {
     let Some(file) = capture.item.as_ref().and_then(PaneItem::as_file) else {
@@ -100,7 +100,7 @@ pub fn prepare_file_drag(
         target,
         edge,
         index,
-        kind,
+        kind: kind.clone(),
         pending: Box::new(ticket),
     });
     Preparation::Waiting

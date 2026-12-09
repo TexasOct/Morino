@@ -202,7 +202,7 @@ mod tests {
             return None;
         };
         Some(crate::window::resource::ResourceKey::new(
-            "session",
+            octarium_ui_plugin_wire::KindId::from_static("session"),
             key.session.0.as_str(),
         ))
     }

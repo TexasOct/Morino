@@ -32,9 +32,9 @@ pub fn plugin<C, O: BindingOwner + Send + Sync + 'static>(
 ) -> Plugin<C, TerminalHandle<O>> {
     let (handle, feature) = env.map(install::<O>).unzip();
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    let kinds: &'static [&'static str] = &[crate::view::KIND_ID];
+    let kinds = vec![crate::view::KIND_ID];
     #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-    let kinds: &'static [&'static str] = &[];
+    let kinds = Vec::new();
     Plugin {
         feature,
         gate: None,

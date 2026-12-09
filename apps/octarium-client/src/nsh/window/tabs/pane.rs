@@ -11,14 +11,14 @@ pub(crate) fn identity(state: &ViewState, item: &PaneItem) -> Option<ResourceIde
         // resource: its registered merge key is the whole placement identity.
         Some(ResourceIdentity::Dock {
             kind: item.kind(),
-            key: crate::nsh::window::kinds::merge_key(state, item.kind(), item.identity())?,
+            key: crate::nsh::window::kinds::merge_key(state, &item.kind(), item.identity())?,
         })
     })
 }
 
 /// Tabs that carry a backend resource move by exact identity.
 pub(crate) fn is_resource_tab(state: &ViewState, item: &PaneItem) -> bool {
-    crate::nsh::window::kinds::carries_resource(state, item.kind())
+    crate::nsh::window::kinds::carries_resource(state, &item.kind())
 }
 
 /// Whether `item` is the exact tab for `identity`. Session tabs move through

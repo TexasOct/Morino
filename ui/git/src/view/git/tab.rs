@@ -5,6 +5,7 @@ use std::{any::Any, hash::Hasher, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_api::{WorkspaceKey, git::GitCommitTarget};
 use octarium_domain::workspace::WorkspacePanelPayload;
+use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::style::{self, ColorRole, dimension};
 use octarium_ui_window::pane::{PaneItem, PanePayload, hash_payload};
 use octarium_ui_window::window::{resource::ResourceKey, tab::Tab};
@@ -12,7 +13,7 @@ use octarium_ui_window::window::{resource::ResourceKey, tab::Tab};
 use super::tiled::{GitTile, Open};
 use crate::reader::{GitScope, GitView};
 
-pub const KIND_ID: &str = "git";
+pub const KIND_ID: KindId = KindId::from_static("git");
 pub const REQUIRES_BACKEND: bool = false;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -93,13 +94,13 @@ impl GitTab {
 }
 
 impl PanePayload for GitTab {
-    fn kind(&self) -> &'static str {
-        "git"
+    fn kind(&self) -> KindId {
+        KindId::from_static("git")
     }
 
     fn resource_key(&self) -> ResourceKey {
         ResourceKey::new(
-            "git",
+            KindId::from_static("git"),
             serde_json::to_string(self.workspace()).expect("workspace identity is serializable"),
         )
     }
@@ -243,7 +244,7 @@ impl GitKind {
 }
 
 impl octarium_ui_window::window::tab::TabKind for GitKind {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> KindId {
         KIND_ID
     }
 
@@ -254,7 +255,7 @@ impl octarium_ui_window::window::tab::TabKind for GitKind {
         _status: Option<nsh_core::prelude::Memo<octarium_ui_theme::style::StatusLight>>,
         _copy: Option<octarium_ui_window::dock::tabs::DockCopy>,
     ) -> Option<Box<dyn Tab + 'a>> {
-        let state = host.state(KIND_ID)?;
+        let state = host.state(&KIND_ID)?;
         let scope = state.downcast_ref::<GitScope>().cloned();
         build_tab(
             item.identity(),

@@ -32,24 +32,25 @@ octarium-telemetry       = { path = "crates/telemetry" }
 octarium-terminal-agents = { path = "crates/terminal-agents" }
 
 # Client UI crates
-octarium-i18n         = { path = "ui/i18n" }
-octarium-ui-browser   = { path = "ui/browser" }
-octarium-ui-component = { path = "ui/component" }
-octarium-ui-files     = { path = "ui/files" }
-octarium-ui-git       = { path = "ui/git" }
-octarium-ui-ipc       = { path = "ui/ipc" }
-octarium-ui-message   = { path = "ui/message" }
-octarium-ui-plugin    = { path = "ui/plugin" }
-octarium-ui-runtime   = { path = "ui/runtime" }
-octarium-ui-sessions  = { path = "ui/sessions" }
-octarium-ui-settings  = { path = "ui/settings" }
-octarium-ui-store     = { path = "ui/store" }
-octarium-ui-syntax    = { path = "ui/syntax" }
-octarium-ui-terminal  = { path = "ui/terminal" }
-octarium-ui-text      = { path = "ui/text" }
-octarium-ui-theme     = { path = "ui/theme" }
-octarium-ui-window    = { path = "ui/window" }
-octarium-ui-workspace = { path = "ui/workspace" }
+octarium-i18n           = { path = "ui/i18n" }
+octarium-ui-browser     = { path = "ui/browser" }
+octarium-ui-component   = { path = "ui/component" }
+octarium-ui-files       = { path = "ui/files" }
+octarium-ui-git         = { path = "ui/git" }
+octarium-ui-ipc         = { path = "ui/ipc" }
+octarium-ui-message     = { path = "ui/message" }
+octarium-ui-plugin      = { path = "ui/plugin" }
+octarium-ui-plugin-wire = { path = "ui/plugin-wire" }
+octarium-ui-runtime     = { path = "ui/runtime" }
+octarium-ui-sessions    = { path = "ui/sessions" }
+octarium-ui-settings    = { path = "ui/settings" }
+octarium-ui-store       = { path = "ui/store" }
+octarium-ui-syntax      = { path = "ui/syntax" }
+octarium-ui-terminal    = { path = "ui/terminal" }
+octarium-ui-text        = { path = "ui/text" }
+octarium-ui-theme       = { path = "ui/theme" }
+octarium-ui-window      = { path = "ui/window" }
+octarium-ui-workspace   = { path = "ui/workspace" }
 
 # Agent adapter
 octarium-acp            = { path = "agents/acp" }

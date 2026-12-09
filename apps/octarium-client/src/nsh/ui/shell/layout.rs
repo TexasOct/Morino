@@ -370,7 +370,7 @@ impl Layout {
         let kind_state = state.clone();
         let editor_here = computed(move || {
             selected.get().as_ref().is_some_and(|item| {
-                crate::nsh::window::kinds::native_body(&kind_state, item.kind()).is_some_and(
+                crate::nsh::window::kinds::native_body(&kind_state, &item.kind()).is_some_and(
                     |body| placements.with(|placements| placements.bodies.get(body) == Some(&id)),
                 )
             })

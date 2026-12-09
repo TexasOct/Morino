@@ -113,7 +113,7 @@ impl ViewState {
                 next.close(&key);
             }
             for key in closed {
-                match super::kinds::closed_activity(&state, key.1.kind()) {
+                match super::kinds::closed_activity(&state, &key.1.kind()) {
                     ClosedActivity::Release => next.close(&key),
                     ClosedActivity::Read => next.read(&key),
                 }

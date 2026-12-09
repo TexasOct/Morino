@@ -156,7 +156,7 @@ where
         feature,
         gate,
         window: Some(Box::new(SessionsPlugin)),
-        kinds: &[crate::window::tab::KIND_ID],
+        kinds: vec![crate::window::tab::KIND_ID],
         handle,
     }
 }

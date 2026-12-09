@@ -1,0 +1,17 @@
+//! Versioned contract shared by built-in and external client plugins.
+//!
+//! Everything a plugin contributes or observes is owned data here: no
+//! `Signal`, `AnyElement`, handle or callback crosses this boundary, so a
+//! plugin compiled separately can speak it. The window keeps its Rust traits;
+//! this crate is what an external implementation is translated into.
+
+pub mod ids;
+
+pub use ids::KindId;
+
+/// The contract revision a plugin manifest must fall inside.
+///
+/// A peer refuses a schema outside `MIN_PLUGIN_SCHEMA_VERSION..=PLUGIN_SCHEMA_VERSION`
+/// instead of guessing, the same rule the daemon wire follows.
+pub const PLUGIN_SCHEMA_VERSION: u32 = 1;
+pub const MIN_PLUGIN_SCHEMA_VERSION: u32 = 1;

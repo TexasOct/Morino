@@ -11,9 +11,10 @@ use std::{
 use crate::window::resource::ResourceKey;
 use octarium_api::SessionKey;
 use octarium_domain::workspace::{BrowserTabId, WorkspaceFileId};
+use octarium_ui_plugin_wire::KindId;
 
 pub trait PanePayload: fmt::Debug + Send + Sync + 'static {
-    fn kind(&self) -> &'static str;
+    fn kind(&self) -> KindId;
     fn resource_key(&self) -> ResourceKey;
     fn as_any(&self) -> &dyn Any;
     fn dyn_eq(&self, other: &dyn PanePayload) -> bool;
@@ -144,12 +145,12 @@ impl PaneItem {
     }
 
     /// The registered kind id for this identity.
-    pub fn kind(&self) -> &'static str {
+    pub fn kind(&self) -> KindId {
         match &self.0 {
-            Payload::Session(_) => "session",
-            Payload::File(_) => "file",
-            Payload::Terminal(_) => "terminal",
-            Payload::Browser(_) => "browser",
+            Payload::Session(_) => KindId::from_static("session"),
+            Payload::File(_) => KindId::from_static("file"),
+            Payload::Terminal(_) => KindId::from_static("terminal"),
+            Payload::Browser(_) => KindId::from_static("browser"),
             Payload::Custom(payload) => payload.kind(),
         }
     }
@@ -182,12 +183,17 @@ impl PaneItem {
     pub fn resource_key(&self) -> ResourceKey {
         match &self.0 {
             Payload::Session(key) => ResourceKey::new(
-                "session",
+                KindId::from_static("session"),
                 serde_json::to_string(key).expect("session identity is serializable"),
             ),
-            Payload::File(file) => ResourceKey::new("file", file.as_path().to_string_lossy()),
-            Payload::Terminal(request) => ResourceKey::new("terminal", request.to_string()),
-            Payload::Browser(id) => ResourceKey::new("browser", id.as_str()),
+            Payload::File(file) => ResourceKey::new(
+                KindId::from_static("file"),
+                file.as_path().to_string_lossy(),
+            ),
+            Payload::Terminal(request) => {
+                ResourceKey::new(KindId::from_static("terminal"), request.to_string())
+            }
+            Payload::Browser(id) => ResourceKey::new(KindId::from_static("browser"), id.as_str()),
             Payload::Custom(payload) => payload.resource_key(),
         }
     }
@@ -216,12 +222,12 @@ mod tests {
     struct CustomTab(&'static str);
 
     impl PanePayload for CustomTab {
-        fn kind(&self) -> &'static str {
-            "custom"
+        fn kind(&self) -> KindId {
+            KindId::from_static("custom")
         }
 
         fn resource_key(&self) -> ResourceKey {
-            ResourceKey::new("custom", self.0)
+            ResourceKey::new(KindId::from_static("custom"), self.0)
         }
 
         fn as_any(&self) -> &dyn Any {

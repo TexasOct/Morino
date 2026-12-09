@@ -10,6 +10,7 @@ use nsh_core::prelude::Memo;
 use octarium_ui_theme::style::StatusLight;
 
 use octarium_api::WorkspaceKey;
+use octarium_ui_plugin_wire::KindId;
 use octarium_ui_window::{
     dock::tiling::{Edge, LeafId},
     pane::PaneItem,
@@ -29,7 +30,7 @@ use super::{
 /// Answers from the kind registered for `kind`, when there is one.
 fn with_kind<R>(
     state: &ViewState,
-    kind: &str,
+    kind: &KindId,
     answer: impl FnOnce(&dyn TabKind) -> R,
 ) -> Option<R> {
     state.tab_registry.get(kind).map(answer)
@@ -41,20 +42,20 @@ pub(crate) fn tab<'a>(
     status: Option<Memo<StatusLight>>,
     copy: Option<crate::nsh::window::tabs::TabCopy>,
 ) -> Option<Box<dyn Tab + 'a>> {
-    with_kind(state, item.kind(), |kind| {
+    with_kind(state, &item.kind(), |kind| {
         kind.tab(state, item, status, copy)
     })?
 }
 
-pub(crate) fn requires_backend(state: &ViewState, kind: &str) -> bool {
+pub(crate) fn requires_backend(state: &ViewState, kind: &KindId) -> bool {
     with_kind(state, kind, |kind| kind.requires_backend()).unwrap_or(true)
 }
 
-pub(crate) fn native_body(state: &ViewState, kind: &str) -> Option<&'static str> {
+pub(crate) fn native_body(state: &ViewState, kind: &KindId) -> Option<&'static str> {
     with_kind(state, kind, |kind| kind.native_body())?
 }
 
-pub(crate) fn merge_key(state: &ViewState, kind: &str, identity: &dyn Any) -> Option<String> {
+pub(crate) fn merge_key(state: &ViewState, kind: &KindId, identity: &dyn Any) -> Option<String> {
     with_kind(state, kind, |kind| kind.merge_key(identity))?
 }
 
@@ -65,18 +66,20 @@ pub(crate) fn same_close_owner(
     a: &ResourcePlacementId,
     b: &ResourcePlacementId,
 ) -> bool {
-    with_kind(state, a.identity.kind(), |kind| kind.same_close_owner(a, b))
-        .unwrap_or_else(|| a.same_identity(b))
+    with_kind(state, &a.identity.kind(), |kind| {
+        kind.same_close_owner(a, b)
+    })
+    .unwrap_or_else(|| a.same_identity(b))
 }
 
 /// Whether `kind` supplies its own selection hook. Kinds that do not keep the
 /// window's generic navigation.
-pub(crate) fn owns_selection(state: &ViewState, kind: &str) -> bool {
+pub(crate) fn owns_selection(state: &ViewState, kind: &KindId) -> bool {
     with_kind(state, kind, |kind| kind.owns_selection()).unwrap_or(false)
 }
 
 pub(crate) fn select(state: &ViewState, item: &PaneItem) {
-    let _ = with_kind(state, item.kind(), |kind| kind.select(state, item));
+    let _ = with_kind(state, &item.kind(), |kind| kind.select(state, item));
 }
 
 pub(crate) fn primary(state: &ViewState, workspace: Option<&WorkspaceKey>) -> Option<PaneItem> {
@@ -88,34 +91,34 @@ pub(crate) fn primary(state: &ViewState, workspace: Option<&WorkspaceKey>) -> Op
 
 /// Whether `kind` owns the primary surface, including while its primary tab is
 /// absent.
-pub(crate) fn is_primary(state: &ViewState, kind: &str) -> bool {
+pub(crate) fn is_primary(state: &ViewState, kind: &KindId) -> bool {
     with_kind(state, kind, |kind| kind.owns_primary()).unwrap_or(false)
 }
 
 pub(crate) fn restore_selection(state: &ViewState, item: &PaneItem) -> bool {
-    with_kind(state, item.kind(), |kind| {
+    with_kind(state, &item.kind(), |kind| {
         kind.restore_selection(state, item)
     })
     .unwrap_or(false)
 }
 
 pub(crate) fn restore_host(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
-    let _ = with_kind(state, item.kind(), |kind| {
+    let _ = with_kind(state, &item.kind(), |kind| {
         kind.restore_host(state, item, workspace)
     });
 }
 
 pub(crate) fn pre_close(state: &ViewState, item: &PaneItem) -> bool {
-    with_kind(state, item.kind(), |kind| kind.pre_close(state, item)).unwrap_or(false)
+    with_kind(state, &item.kind(), |kind| kind.pre_close(state, item)).unwrap_or(false)
 }
 
 pub(crate) fn after_drop(state: &ViewState, item: &PaneItem) {
-    let _ = with_kind(state, item.kind(), |kind| kind.after_drop(state, item));
+    let _ = with_kind(state, &item.kind(), |kind| kind.after_drop(state, item));
 }
 
 /// Runs the kind's cleanup after a tab with no backend job left its placement.
 pub(crate) fn settle_local_close(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
-    let _ = with_kind(state, item.kind(), |kind| {
+    let _ = with_kind(state, &item.kind(), |kind| {
         kind.local_close(state, item, workspace)
     });
 }
@@ -138,7 +141,7 @@ pub(crate) fn drag_authority(
     item: &PaneItem,
     workspace: &WorkspaceKey,
 ) -> Option<std::sync::Arc<dyn std::any::Any>> {
-    with_kind(state, item.kind(), |kind| {
+    with_kind(state, &item.kind(), |kind| {
         kind.drag()?.authority(state, item, workspace)
     })?
 }
@@ -148,7 +151,7 @@ pub(crate) fn drag_authority_is_current(state: &ViewState, capture: &Capture) ->
     let Some(item) = capture.item.as_ref() else {
         return true;
     };
-    with_kind(state, item.kind(), |kind| {
+    with_kind(state, &item.kind(), |kind| {
         kind.drag()
             .is_none_or(|drag| drag.authority_is_current(state, capture))
     })
@@ -157,10 +160,11 @@ pub(crate) fn drag_authority_is_current(state: &ViewState, capture: &Capture) ->
 
 pub(crate) fn drag_capture(state: &ViewState, item: &PaneItem) -> Option<ResourcePlacementId> {
     let workspace = state.model.with(|model| model.selected.clone())?;
-    let captured = if with_kind(state, item.kind(), |kind| kind.drag().is_some()).unwrap_or(false) {
+    let captured = if with_kind(state, &item.kind(), |kind| kind.drag().is_some()).unwrap_or(false)
+    {
         // A kind that supplies drag behavior owns the answer, including "this
         // tab cannot be captured".
-        with_kind(state, item.kind(), |kind| {
+        with_kind(state, &item.kind(), |kind| {
             kind.drag()
                 .and_then(|drag| drag.identity(state, item, &workspace))
         })
@@ -183,7 +187,7 @@ pub(crate) fn prepare(
     let Some(item) = capture.item.as_ref() else {
         return Preparation::Ready;
     };
-    with_kind(state, item.kind(), |kind| match kind.drag() {
+    with_kind(state, &item.kind(), |kind| match kind.drag() {
         Some(drag) => drag.prepare(state, capture, target, edge, index),
         None => Preparation::Ready,
     })
@@ -191,7 +195,7 @@ pub(crate) fn prepare(
 }
 
 pub(crate) fn poll(state: &ViewState, activation: &Activation) -> PollResult {
-    with_kind(state, activation.kind, |kind| match kind.drag() {
+    with_kind(state, &activation.kind, |kind| match kind.drag() {
         Some(drag) => drag.poll(state, activation.pending.as_ref(), &activation.capture),
         None => PollResult::Ready,
     })
@@ -200,7 +204,7 @@ pub(crate) fn poll(state: &ViewState, activation: &Activation) -> PollResult {
 
 /// What closing `item` asks before the user is involved.
 pub(crate) fn close_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
-    with_kind(state, item.kind(), |kind| {
+    with_kind(state, &item.kind(), |kind| {
         kind.close().map(|close| close.requirement(state, item))
     })
     .flatten()
@@ -234,7 +238,7 @@ pub(super) fn window_close_rows(state: &ViewState) -> Vec<ClosePromptItem> {
 
 /// Files are asked about before processes are stopped.
 pub(crate) fn close_order(state: &ViewState, identity: &ResourceIdentity) -> CloseOrder {
-    with_kind(state, identity.kind(), |kind| {
+    with_kind(state, &identity.kind(), |kind| {
         kind.close().map(|close| close.order())
     })
     .flatten()
@@ -242,16 +246,16 @@ pub(crate) fn close_order(state: &ViewState, identity: &ResourceIdentity) -> Clo
 }
 
 pub(crate) fn admits_close(state: &ViewState, identity: &ResourceIdentity) -> bool {
-    with_kind(state, identity.kind(), |kind| kind.close().is_some()).unwrap_or(false)
+    with_kind(state, &identity.kind(), |kind| kind.close().is_some()).unwrap_or(false)
 }
 
 /// The exact backend resource behind one item, from its registered kind.
 pub(crate) fn resource(state: &ViewState, item: &PaneItem) -> Option<ResourceIdentity> {
-    with_kind(state, item.kind(), |kind| kind.resource(state, item)).flatten()
+    with_kind(state, &item.kind(), |kind| kind.resource(state, item)).flatten()
 }
 
 /// Whether the kind's tabs move as backend resources.
-pub(crate) fn carries_resource(state: &ViewState, kind: &str) -> bool {
+pub(crate) fn carries_resource(state: &ViewState, kind: &KindId) -> bool {
     with_kind(state, kind, |known| known.carries_resource()).unwrap_or(false)
 }
 
@@ -261,7 +265,7 @@ pub(crate) fn owns_resource(
     item: &PaneItem,
     identity: &ResourceIdentity,
 ) -> bool {
-    with_kind(state, item.kind(), |kind| {
+    with_kind(state, &item.kind(), |kind| {
         kind.owns_resource(item, identity)
     })
     .unwrap_or(false)
@@ -277,19 +281,19 @@ pub(crate) fn add_menu(state: &ViewState) -> Vec<octarium_ui_window::dock::menu:
 }
 
 /// Act on one contribution, back through the kind that made it.
-pub(crate) fn menu_action(state: &ViewState, kind: &str, id: &str) {
+pub(crate) fn menu_action(state: &ViewState, kind: &KindId, id: &str) {
     let _ = with_kind(state, kind, |kind| kind.menu_action(state, id));
 }
 
 /// Whether `kind` closes only through a captured resource identity.
-pub(crate) fn closes_with_captured_identity(state: &ViewState, kind: &str) -> bool {
+pub(crate) fn closes_with_captured_identity(state: &ViewState, kind: &KindId) -> bool {
     with_kind(state, kind, |known| known.closes_with_captured_identity()).unwrap_or(false)
 }
 
 /// What closing one tab of `kind` leaves in the activity ledger.
 pub(crate) fn closed_activity(
     state: &ViewState,
-    kind: &str,
+    kind: &KindId,
 ) -> octarium_ui_window::window::tab::activity::ClosedActivity {
     with_kind(state, kind, |known| known.closed_activity())
         .unwrap_or(octarium_ui_window::window::tab::activity::ClosedActivity::Read)
@@ -314,7 +318,7 @@ pub(crate) fn save(
     item: &PaneItem,
     labels: &mut octarium_domain::workspace::SessionTabLabels,
 ) -> Option<octarium_domain::workspace::WorkspacePanelPayload> {
-    with_kind(state, item.kind(), |kind| {
+    with_kind(state, &item.kind(), |kind| {
         kind.save(state, workspace, item, labels)
     })
     .flatten()
@@ -336,14 +340,14 @@ pub(crate) fn restore(
 }
 
 pub(crate) fn checkpoints(state: &ViewState, identity: &ResourceIdentity) -> bool {
-    with_kind(state, identity.kind(), |kind| {
+    with_kind(state, &identity.kind(), |kind| {
         kind.close().is_some_and(|close| close.checkpoint())
     })
     .unwrap_or(false)
 }
 
 pub(crate) fn confirms(state: &ViewState, identity: &ResourceIdentity) -> bool {
-    with_kind(state, identity.kind(), |kind| {
+    with_kind(state, &identity.kind(), |kind| {
         kind.close()
             .is_some_and(|close| close.confirms(state, identity))
     })
@@ -351,7 +355,7 @@ pub(crate) fn confirms(state: &ViewState, identity: &ResourceIdentity) -> bool {
 }
 
 pub(crate) fn settle_close(state: &ViewState, resource: &ResourcePlacementId, phase: SettlePhase) {
-    let _ = with_kind(state, resource.identity.kind(), |kind| {
+    let _ = with_kind(state, &resource.identity.kind(), |kind| {
         if let Some(close) = kind.close() {
             close.settle(state, resource, phase);
         }
@@ -364,7 +368,7 @@ pub(crate) fn admit(
     workspace: &WorkspaceKey,
     identity: &ResourceIdentity,
 ) -> Result<Option<CloseHandle>, String> {
-    let admitted = with_kind(state, identity.kind(), |kind| {
+    let admitted = with_kind(state, &identity.kind(), |kind| {
         kind.close()
             .map(|close| close.admit(state, id, workspace, identity))
     });

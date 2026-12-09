@@ -2,6 +2,8 @@
 
 use std::any::Any;
 
+use octarium_ui_plugin_wire::KindId;
+
 use crate::{
     api::{
         runtime::{FeatureRuntime, RequestGate},
@@ -18,7 +20,7 @@ pub struct Plugin<C, H> {
     pub feature: Option<Box<dyn FeatureRuntime>>,
     pub gate: Option<Box<dyn RequestGate>>,
     pub window: Option<Box<dyn WorkspaceWindowPlugin<C>>>,
-    pub kinds: &'static [&'static str],
+    pub kinds: Vec<KindId>,
     pub handle: Option<H>,
 }
 
@@ -29,7 +31,7 @@ pub struct Registration<C> {
     pub feature: Option<Box<dyn FeatureRuntime>>,
     pub gate: Option<Box<dyn RequestGate>>,
     pub window: Option<Box<dyn WorkspaceWindowPlugin<C>>>,
-    pub kinds: &'static [&'static str],
+    pub kinds: Vec<KindId>,
     insert_handle: Option<HandleInsert>,
 }
 

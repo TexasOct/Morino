@@ -89,7 +89,7 @@ impl Pane {
             let logical = || destination.with(|d| d.as_ref().and_then(|d| d.selected.clone()));
             if surface.get() {
                 return kinds::primary(&primary_selection, None).or_else(|| {
-                    logical().filter(|item| kinds::is_primary(&primary_selection, item.kind()))
+                    logical().filter(|item| kinds::is_primary(&primary_selection, &item.kind()))
                 });
             }
             logical()
@@ -135,7 +135,7 @@ impl Pane {
             primary
                 .clone()
                 .filter(|item| items.contains(item))
-                .or_else(|| selected.filter(|item| kinds::is_primary(state, item.kind())))
+                .or_else(|| selected.filter(|item| kinds::is_primary(state, &item.kind())))
         } else {
             selected
         };
@@ -160,7 +160,7 @@ impl Pane {
             p.destinations
                 .get(&(workspace, state.leaf_id()))
                 .and_then(|d| d.selected.clone())
-                .filter(|item| !primary_surface || kinds::is_primary(state, item.kind()))
+                .filter(|item| !primary_surface || kinds::is_primary(state, &item.kind()))
         })
     }
 
@@ -176,7 +176,7 @@ impl Pane {
         }
         // Selecting a tab runs its kind's own hook; kinds with none keep the
         // window's generic navigation.
-        if kinds::owns_selection(&self.state, item.kind()) {
+        if kinds::owns_selection(&self.state, &item.kind()) {
             kinds::select(&self.state, &item);
         } else if let Some(next) = self.plan_navigation(item.clone()) {
             self.publish_navigation(next);
@@ -330,21 +330,21 @@ impl ViewState {
         }
         // A native body id is a client mechanism; the kind only names which
         // body it grows into. Kinds without one render inside the dock.
-        let host = kinds::native_body(self, item.kind());
+        let host = kinds::native_body(self, &item.kind());
         // A merge key makes an open retarget the existing window instead of
         // duplicating it (one Git window per scope).
-        let merge = kinds::merge_key(self, item.kind(), item.identity());
+        let merge = kinds::merge_key(self, &item.kind(), item.identity());
         // File bodies are independently retained. Move only this logical file,
         // including stale incarnations, rather than its workspace's other tabs.
         let moves_item = |candidate: &PaneItem| {
             if let Some(key) = &merge {
                 candidate.kind() == item.kind()
-                    && kinds::merge_key(self, candidate.kind(), candidate.identity()).as_ref()
+                    && kinds::merge_key(self, &candidate.kind(), candidate.identity()).as_ref()
                         == Some(key)
             } else if super::tabs::pane::is_resource_tab(self, &item) {
                 candidate == &item
             } else {
-                host.is_some_and(|host| kinds::native_body(self, candidate.kind()) == Some(host))
+                host.is_some_and(|host| kinds::native_body(self, &candidate.kind()) == Some(host))
             }
         };
         let moves_resource = |identity: &ResourceIdentity| {
@@ -472,7 +472,7 @@ impl Pane {
 
     /// A local tab owns no backend job: close it now, never through the queue.
     fn close_local(&self, item: &PaneItem) -> bool {
-        if kinds::requires_backend(&self.state, item.kind())
+        if kinds::requires_backend(&self.state, &item.kind())
             || !self.items.with(|items| items.contains(item))
         {
             return false;
@@ -590,7 +590,7 @@ impl Pane {
             let mut resources = Vec::new();
             for item in items {
                 // Local tabs close directly; they own no resource to capture.
-                if !kinds::requires_backend(&self.state, item.kind()) {
+                if !kinds::requires_backend(&self.state, &item.kind()) {
                     continue;
                 }
                 let identity = super::tabs::pane::identity(&self.state, &item)?;
@@ -714,7 +714,7 @@ impl Pane {
             || capture
                 .resources
                 .iter()
-                .any(|(item, _)| kinds::requires_backend(&self.state, item.kind()));
+                .any(|(item, _)| kinds::requires_backend(&self.state, &item.kind()));
         if !backend_bound {
             self.resolve_close(id, &capture);
         } else if self.state.connection.is_some() {

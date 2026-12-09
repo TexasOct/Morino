@@ -65,7 +65,7 @@ octarium-ui-message.workspace   = true
 octarium-ui-runtime.workspace   = true
 octarium-ui-sessions.workspace  = true
 octarium-ui-settings.workspace  = true
-octarium-ui-terminal           = { workspace = true, features = ["test-support"] }
+octarium-ui-terminal            = { workspace = true, features = ["test-support"] }
 octarium-ui-theme.workspace     = true
 octarium-ui-workspace.workspace = true
 octarium-wire.workspace         = true

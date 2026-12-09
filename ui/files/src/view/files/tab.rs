@@ -7,6 +7,7 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::style::dimension;
 use octarium_ui_window::window::{
     close::{CloseKind, ClosePrompt},
@@ -232,7 +233,7 @@ pub struct TabHost {
     pub copy: Option<Copy>,
 }
 
-pub const KIND_ID: &str = "file";
+pub const KIND_ID: KindId = KindId::from_static("file");
 pub const NATIVE_BODY: Option<&'static str> = Some("editor");
 
 /// Builds a file tab from its identity and published host facts.

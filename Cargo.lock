@@ -5148,6 +5148,7 @@ dependencies = [
  "octarium-ui-git",
  "octarium-ui-ipc",
  "octarium-ui-message",
+ "octarium-ui-plugin-wire",
  "octarium-ui-runtime",
  "octarium-ui-sessions",
  "octarium-ui-settings",
@@ -5526,6 +5527,7 @@ dependencies = [
  "octarium-ui-component",
  "octarium-ui-ipc",
  "octarium-ui-plugin",
+ "octarium-ui-plugin-wire",
  "octarium-ui-theme",
  "octarium-ui-window",
  "octarium-wire",
@@ -5557,6 +5559,7 @@ dependencies = [
  "octarium-ui-component",
  "octarium-ui-ipc",
  "octarium-ui-plugin",
+ "octarium-ui-plugin-wire",
  "octarium-ui-runtime",
  "octarium-ui-store",
  "octarium-ui-syntax",
@@ -5584,6 +5587,7 @@ dependencies = [
  "octarium-ui-component",
  "octarium-ui-ipc",
  "octarium-ui-plugin",
+ "octarium-ui-plugin-wire",
  "octarium-ui-runtime",
  "octarium-ui-theme",
  "octarium-ui-window",
@@ -5635,8 +5639,17 @@ dependencies = [
  "octarium-api",
  "octarium-domain",
  "octarium-ui-ipc",
+ "octarium-ui-plugin-wire",
  "octarium-ui-store",
  "tokio",
+]
+
+[[package]]
+name = "octarium-ui-plugin-wire"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5677,6 +5690,7 @@ dependencies = [
  "octarium-ui-ipc",
  "octarium-ui-message",
  "octarium-ui-plugin",
+ "octarium-ui-plugin-wire",
  "octarium-ui-runtime",
  "octarium-ui-store",
  "octarium-ui-text",
@@ -5752,6 +5766,7 @@ dependencies = [
  "octarium-ui-component",
  "octarium-ui-ipc",
  "octarium-ui-plugin",
+ "octarium-ui-plugin-wire",
  "octarium-ui-runtime",
  "octarium-ui-store",
  "octarium-ui-text",
@@ -5800,6 +5815,7 @@ dependencies = [
  "octarium-sync",
  "octarium-ui-component",
  "octarium-ui-plugin",
+ "octarium-ui-plugin-wire",
  "octarium-ui-theme",
  "serde_json",
 ]

@@ -4,8 +4,9 @@ name              = "octarium-ui-plugin"
 version.workspace = true
 
 [dependencies]
-octarium-api.workspace      = true
-octarium-domain.workspace   = true
-octarium-ui-ipc.workspace   = true
-octarium-ui-store.workspace = true
-tokio.workspace             = true
+octarium-api.workspace            = true
+octarium-domain.workspace         = true
+octarium-ui-ipc.workspace         = true
+octarium-ui-plugin-wire.workspace = true
+octarium-ui-store.workspace       = true
+tokio.workspace                   = true

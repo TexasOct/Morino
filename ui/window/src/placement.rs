@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{BrowserTabId, BrowserUrl, WorkspaceFileId};
+use octarium_ui_plugin_wire::KindId;
 
 use crate::{
     closing::CloseCapture,
@@ -188,12 +189,12 @@ pub enum LeafSurface {
 
 impl ResourceIdentity {
     /// The registered close kind for this identity.
-    pub fn kind(&self) -> &'static str {
+    pub fn kind(&self) -> KindId {
         match self {
-            Self::Session { .. } => "session",
-            Self::File { .. } => "file",
-            Self::Terminal { .. } => "terminal",
-            Self::Dock { kind, .. } => kind,
+            Self::Session { .. } => KindId::from_static("session"),
+            Self::File { .. } => KindId::from_static("file"),
+            Self::Terminal { .. } => KindId::from_static("terminal"),
+            Self::Dock { kind, .. } => kind.clone(),
         }
     }
 }
@@ -227,7 +228,7 @@ pub enum ResourceIdentity {
     /// resource of the window's own. Its registered merge key is the whole
     /// placement identity: every tab of that kind with one key is one window.
     Dock {
-        kind: &'static str,
+        kind: KindId,
         key: String,
     },
 }

@@ -55,7 +55,7 @@ where
         feature,
         gate: None,
         window: Some(Box::new(GitPlugin)),
-        kinds: &[crate::view::git::tab::KIND_ID],
+        kinds: vec![crate::view::git::tab::KIND_ID],
         handle,
     })
 }

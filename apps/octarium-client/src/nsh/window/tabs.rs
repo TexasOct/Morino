@@ -9,6 +9,7 @@ pub(crate) mod persistence;
 use std::{any::Any, cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::ReadSignal;
+use octarium_ui_plugin_wire::KindId;
 use octarium_ui_window::dock::tabs::DockCopy;
 
 use super::pane::projection::Pane;
@@ -65,8 +66,8 @@ pub(super) fn unsupported_close() -> String {
 /// The window the built-in kinds act on. A kind reads the window only through
 /// the typed host its feature crate defines.
 impl TabHost for ViewState {
-    fn extension(&self, kind: &'static str) -> Option<&dyn Any> {
-        (kind == CLIENT).then_some(self as &dyn Any)
+    fn extension(&self, key: &str) -> Option<&dyn Any> {
+        (key == CLIENT).then_some(self as &dyn Any)
     }
 
     fn presentation_host(&self) -> Option<&dyn TabPresentationHost> {
@@ -97,11 +98,11 @@ impl TabHost for ViewState {
         Some(self)
     }
 
-    fn state(&self, kind: &'static str) -> Option<Box<dyn Any>> {
-        if kind == octarium_ui_browser::tab::KIND_ID {
+    fn state(&self, kind: &KindId) -> Option<Box<dyn Any>> {
+        if kind == &octarium_ui_browser::tab::KIND_ID {
             return Some(Box::new(ViewState::browser_window(self).clone()));
         }
-        if kind == octarium_ui_git::view::git::tab::KIND_ID {
+        if kind == &octarium_ui_git::view::git::tab::KIND_ID {
             return octarium_ui_git::store::scope(&self.stores)
                 .map(|scope| Box::new(scope) as Box<dyn Any>);
         }
@@ -112,15 +113,15 @@ impl TabHost for ViewState {
 impl TabPresentationHost for ViewState {
     fn presentation(
         &self,
-        kind: &'static str,
+        kind: &KindId,
         item: &octarium_ui_window::pane::PaneItem,
         status: Option<nsh_core::prelude::Memo<octarium_ui_theme::style::StatusLight>>,
         copy: Option<DockCopy>,
     ) -> Option<Box<dyn Any>> {
-        if kind == octarium_ui_browser::tab::KIND_ID {
+        if kind == &octarium_ui_browser::tab::KIND_ID {
             return Some(Box::new(copy?));
         }
-        if kind == octarium_ui_sessions::window::tab::KIND_ID {
+        if kind == &octarium_ui_sessions::window::tab::KIND_ID {
             let key = item.as_session()?;
             let saved = self.sessions_window().saved_session_tab_labels.get();
             let cached = saved
@@ -140,7 +141,7 @@ impl TabPresentationHost for ViewState {
                 copy,
             }));
         }
-        if kind == octarium_ui_files::view::files::KIND_ID {
+        if kind == &octarium_ui_files::view::files::KIND_ID {
             let file = item.as_file()?;
             let workspace = self.model.with(|model| model.selected.clone())?;
             let active = octarium_ui_files::store::active_file(&self.stores).as_ref() == Some(file);
@@ -159,7 +160,7 @@ impl TabPresentationHost for ViewState {
                 copy,
             }));
         }
-        if kind == octarium_ui_terminal::view::KIND_ID {
+        if kind == &octarium_ui_terminal::view::KIND_ID {
             let request = item.as_terminal()?;
             let projection = self
                 .terminal_window()
@@ -178,13 +179,13 @@ impl TabPresentationHost for ViewState {
 }
 
 impl TabMenuHost for ViewState {
-    fn menu_blocked(&self, kind: &'static str) -> bool {
-        kind == octarium_ui_browser::tab::KIND_ID
+    fn menu_blocked(&self, kind: &KindId) -> bool {
+        kind == &octarium_ui_browser::tab::KIND_ID
             && self.model.with_untracked(|model| model.selected.is_none())
     }
 
-    fn create(&self, kind: &'static str) {
-        if kind == octarium_ui_browser::tab::KIND_ID {
+    fn create(&self, kind: &KindId) {
+        if kind == &octarium_ui_browser::tab::KIND_ID {
             Pane::new(self).open_browser();
         }
     }

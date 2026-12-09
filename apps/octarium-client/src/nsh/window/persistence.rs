@@ -490,7 +490,7 @@ impl ViewState {
                         ResourcePlacementId {
                             workspace: workspace.clone(),
                             identity: ResourceIdentity::Dock {
-                                kind: "browser",
+                                kind: octarium_ui_plugin_wire::KindId::from_static("browser"),
                                 key: id.as_str().to_owned(),
                             },
                         },

@@ -123,7 +123,7 @@ where
         feature,
         gate,
         window: Some(Box::new(FilesPlugin)),
-        kinds: &[crate::view::files::KIND_ID],
+        kinds: vec![crate::view::files::KIND_ID],
         handle,
     }
 }

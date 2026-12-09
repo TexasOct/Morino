@@ -9,26 +9,27 @@ version.workspace = true
 test-support = []
 
 [dependencies]
-alacritty_terminal.workspace    = true
-base64.workspace                = true
-image.workspace                 = true
-nsh-base                        = { workspace = true, features = ["term"] }
-nsh-core.workspace              = true
-octarium-api.workspace          = true
-octarium-domain.workspace       = true
-octarium-i18n.workspace         = true
-octarium-logging.workspace      = true
-octarium-protocol.workspace     = true
-octarium-sync.workspace         = true
-octarium-transport.workspace    = true
-octarium-ui-component.workspace = true
-octarium-ui-ipc.workspace       = true
-octarium-ui-plugin.workspace    = true
-octarium-ui-store.workspace     = true
-octarium-ui-text.workspace      = true
-octarium-ui-theme               = { workspace = true, default-features = false }
-octarium-ui-window.workspace    = true
-octarium-wire.workspace         = true
+alacritty_terminal.workspace      = true
+base64.workspace                  = true
+image.workspace                   = true
+nsh-base                          = { workspace = true, features = ["term"] }
+nsh-core.workspace                = true
+octarium-api.workspace            = true
+octarium-domain.workspace         = true
+octarium-i18n.workspace           = true
+octarium-logging.workspace        = true
+octarium-protocol.workspace       = true
+octarium-sync.workspace           = true
+octarium-transport.workspace      = true
+octarium-ui-component.workspace   = true
+octarium-ui-ipc.workspace         = true
+octarium-ui-plugin.workspace      = true
+octarium-ui-plugin-wire.workspace = true
+octarium-ui-store.workspace       = true
+octarium-ui-text.workspace        = true
+octarium-ui-theme                 = { workspace = true, default-features = false }
+octarium-ui-window.workspace      = true
+octarium-wire.workspace           = true
 # Decoded images and launch settlement carry serde on every host.
 serde.workspace      = true
 serde_json.workspace = true

@@ -8,6 +8,7 @@ use std::rc::Rc;
 use nsh_core::prelude::Memo;
 use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
+use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::style::StatusLight;
 use octarium_ui_window::dock::tabs::DockCopy;
 use octarium_ui_window::{
@@ -71,7 +72,7 @@ fn row_identity<H: SessionTabHost + ?Sized>(
 }
 
 impl TabKind for SessionKind {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> KindId {
         KIND_ID
     }
 
@@ -84,7 +85,7 @@ impl TabKind for SessionKind {
     ) -> Option<Box<dyn Tab + 'a>> {
         let facts = host
             .presentation_host()?
-            .presentation(KIND_ID, item, status, copy)?;
+            .presentation(&KIND_ID, item, status, copy)?;
         build_tab(item.identity(), Some(facts))
     }
 
@@ -119,7 +120,7 @@ impl TabKind for SessionKind {
 
     fn blocks_navigation(&self, host: &dyn TabHost) -> bool {
         host.selection_host()
-            .is_some_and(|host| host.blocks_navigation(KIND_ID))
+            .is_some_and(|host| host.blocks_navigation(&KIND_ID))
     }
 
     fn closes_with_captured_identity(&self) -> bool {
@@ -139,7 +140,7 @@ impl TabKind for SessionKind {
             label: octarium_i18n::message::UiText::message(
                 octarium_i18n::message::MessageId::ShellCreateSession,
             ),
-            disabled: menu.menu_blocked(KIND_ID),
+            disabled: menu.menu_blocked(&KIND_ID),
         }]
     }
 
@@ -147,7 +148,7 @@ impl TabKind for SessionKind {
         if id == "create-session"
             && let Some(menu) = host.menu_host()
         {
-            menu.create(KIND_ID);
+            menu.create(&KIND_ID);
         }
     }
 
@@ -272,11 +273,11 @@ struct SessionClose;
 impl TabCloseBehavior for SessionClose {
     fn requirement(&self, host: &dyn TabHost, item: &PaneItem) -> CloseKind {
         host.close_host()
-            .map_or(CloseKind::Direct, |host| host.requirement(KIND_ID, item))
+            .map_or(CloseKind::Direct, |host| host.requirement(&KIND_ID, item))
     }
 
     fn summary(&self, host: &dyn TabHost, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
-        host.close_host()?.summary(KIND_ID, pane)
+        host.close_host()?.summary(&KIND_ID, pane)
     }
 
     fn admit(
@@ -288,17 +289,17 @@ impl TabCloseBehavior for SessionClose {
     ) -> Result<Option<CloseHandle>, String> {
         host.close_host()
             .ok_or_else(|| "Unsupported close kind".to_owned())?
-            .admit(KIND_ID, id, workspace, identity)
+            .admit(&KIND_ID, id, workspace, identity)
     }
 
     fn confirms(&self, host: &dyn TabHost, identity: &ResourceIdentity) -> bool {
         host.close_host()
-            .is_some_and(|host| host.confirms(KIND_ID, identity))
+            .is_some_and(|host| host.confirms(&KIND_ID, identity))
     }
 
     fn settle(&self, host: &dyn TabHost, resource: &ResourcePlacementId, phase: SettlePhase) {
         if let Some(host) = host.close_host() {
-            host.settle(KIND_ID, resource, phase);
+            host.settle(&KIND_ID, resource, phase);
         }
     }
 }
@@ -345,7 +346,7 @@ mod tests {
     struct NoHost;
 
     impl TabHost for NoHost {
-        fn extension(&self, _: &'static str) -> Option<&dyn std::any::Any> {
+        fn extension(&self, _: &str) -> Option<&dyn std::any::Any> {
             None
         }
     }

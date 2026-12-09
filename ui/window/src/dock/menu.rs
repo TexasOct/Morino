@@ -5,6 +5,7 @@ use nsh_core::prelude::{AnyElement, IntoElement};
 use octarium_i18n::message::UiText;
 
 use crate::dock::tabs::DockCopy;
+use octarium_ui_plugin_wire::KindId;
 
 /// Where one menu row sits. Rendering walks these in order, so a kind may
 /// contribute to several sections without controlling the final sequence.
@@ -41,7 +42,7 @@ pub enum DockMenuIcon {
 /// One contribution to the add menu, supplied by the kind that owns it.
 pub struct DockMenuEntry {
     /// The contributing kind, so activation returns to the same kind.
-    pub kind: &'static str,
+    pub kind: KindId,
     /// Stable id within the kind, for activation.
     pub id: &'static str,
     pub section: DockMenuSection,
@@ -55,7 +56,7 @@ pub struct DockMenuEntry {
 pub fn render(
     entries: Vec<DockMenuEntry>,
     copy: DockCopy,
-    activate: impl Fn(&'static str, &'static str) + 'static,
+    activate: impl Fn(&KindId, &str) + 'static,
 ) -> Vec<AnyElement> {
     let mut buckets: [Vec<DockMenuEntry>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     for entry in entries {
@@ -73,11 +74,12 @@ pub fn render(
                 DockMenuIcon::Named(icon) => crate::menu::action(icon, label),
                 DockMenuIcon::Element(icon) => crate::menu::action_with_icon(icon, label),
             };
-            let (kind, id) = (entry.kind, entry.id);
+            let kind = entry.kind;
+            let id = entry.id;
             let activate = activate.clone();
             menu.push(
                 row.disabled(entry.disabled)
-                    .on_select(move || activate(kind, id))
+                    .on_select(move || activate(&kind, id))
                     .into_element(),
             );
         }

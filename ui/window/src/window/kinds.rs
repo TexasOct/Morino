@@ -3,12 +3,20 @@
 //! Registration order is evaluation order: the host walks kinds in the order
 //! they were registered when it resolves a primary tab or collects close
 //! summaries. Nothing here names a feature or a concrete kind.
+use std::collections::HashMap;
+
+use octarium_ui_plugin_wire::KindId;
+
 use super::tab::TabKind;
 
 /// Every tab kind the window knows, in registration order.
+///
+/// The index gives a constant-time lookup by runtime id; the vector keeps the
+/// registration order every ordered walk evaluates in.
 #[derive(Default)]
 pub struct TabRegistry {
     kinds: Vec<Box<dyn TabKind>>,
+    index: HashMap<KindId, usize>,
 }
 
 impl TabRegistry {
@@ -17,14 +25,16 @@ impl TabRegistry {
     }
 
     pub fn register(&mut self, kind: Box<dyn TabKind>) {
+        let id = kind.id();
+        let at = self.kinds.len();
+        // A duplicate keeps its first registration, which is the one `get` and
+        // every ordered walk already resolved to.
+        self.index.entry(id).or_insert(at);
         self.kinds.push(kind);
     }
 
-    pub fn get(&self, kind: &str) -> Option<&dyn TabKind> {
-        self.kinds
-            .iter()
-            .map(Box::as_ref)
-            .find(|known| known.id() == kind)
+    pub fn get(&self, kind: &KindId) -> Option<&dyn TabKind> {
+        self.index.get(kind).map(|&at| self.kinds[at].as_ref())
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &dyn TabKind> + '_ {
@@ -47,8 +57,8 @@ mod tests {
     struct Kind(&'static str);
 
     impl TabKind for Kind {
-        fn id(&self) -> &'static str {
-            self.0
+        fn id(&self) -> KindId {
+            KindId::from_static(self.0)
         }
 
         fn tab<'a>(
@@ -78,14 +88,25 @@ mod tests {
         registry.register(Box::new(Kind("local")));
         registry.register(Box::new(Kind("two")));
 
-        assert_eq!(registry.get("local").map(|kind| kind.id()), Some("local"));
-        assert!(registry.get("absent").is_none());
+        let local = KindId::from_static("local");
+        assert_eq!(
+            registry.get(&local).map(|kind| kind.id()),
+            Some(local.clone())
+        );
+        assert!(registry.get(&KindId::from_static("absent")).is_none());
         assert!(
             registry
-                .get("local")
+                .get(&local)
                 .is_some_and(|kind| !kind.requires_backend())
         );
         let ids: Vec<_> = registry.iter().map(|kind| kind.id()).collect();
-        assert_eq!(ids, ["one", "local", "two"]);
+        assert_eq!(
+            ids,
+            [
+                KindId::from_static("one"),
+                KindId::from_static("local"),
+                KindId::from_static("two")
+            ]
+        );
     }
 }

@@ -213,7 +213,7 @@ impl DockTabHost for Strip {
                 disabled: false,
                 close_disabled: crate::nsh::window::kinds::closes_with_captured_identity(
                     &state,
-                    row.item.kind(),
+                    &row.item.kind(),
                 ) && row.identity.is_none(),
                 unavailable,
             }

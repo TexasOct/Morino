@@ -7,6 +7,7 @@ use crate::{
     window::drag::propose_split_drop,
 };
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
+use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::style::dimension;
 
 use crate::{
@@ -171,7 +172,7 @@ pub struct DragActivation {
     pub target: LeafId,
     pub edge: Option<Edge>,
     pub index: Option<usize>,
-    pub kind: &'static str,
+    pub kind: KindId,
     pub pending: Box<dyn Any>,
 }
 

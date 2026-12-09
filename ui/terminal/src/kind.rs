@@ -7,6 +7,7 @@ use nsh_core::prelude::IntoElement;
 use nsh_core::prelude::Memo;
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
+use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::style::StatusLight;
 use octarium_ui_window::dock::tabs::DockCopy;
 use octarium_ui_window::{
@@ -40,7 +41,7 @@ impl TerminalKind {
 }
 
 impl TabKind for TerminalKind {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> KindId {
         KIND_ID
     }
 
@@ -53,7 +54,7 @@ impl TabKind for TerminalKind {
     ) -> Option<Box<dyn Tab + 'a>> {
         let facts = host
             .presentation_host()?
-            .presentation(KIND_ID, item, status, copy)?;
+            .presentation(&KIND_ID, item, status, copy)?;
         build_tab(item.identity(), Some(facts))
     }
 
@@ -63,7 +64,7 @@ impl TabKind for TerminalKind {
 
     fn select(&self, host: &dyn TabHost, item: &PaneItem) {
         if let Some(host) = host.selection_host() {
-            host.select(KIND_ID, item);
+            host.select(&KIND_ID, item);
         }
     }
 
@@ -73,19 +74,19 @@ impl TabKind for TerminalKind {
 
     fn restore_host(&self, host: &dyn TabHost, item: &PaneItem, workspace: &WorkspaceKey) {
         if let Some(host) = host.selection_host() {
-            host.restore_host(KIND_ID, item, workspace);
+            host.restore_host(&KIND_ID, item, workspace);
         }
     }
 
     fn after_drop(&self, host: &dyn TabHost, item: &PaneItem) {
         if let Some(host) = host.selection_host() {
-            host.after_drop(KIND_ID, item);
+            host.after_drop(&KIND_ID, item);
         }
     }
 
     fn blocks_navigation(&self, host: &dyn TabHost) -> bool {
         host.selection_host()
-            .is_some_and(|host| host.blocks_navigation(KIND_ID))
+            .is_some_and(|host| host.blocks_navigation(&KIND_ID))
     }
 
     fn add_menu(&self, host: &dyn TabHost) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
@@ -95,7 +96,7 @@ impl TabKind for TerminalKind {
         let Some(menu) = host.menu_host() else {
             return Vec::new();
         };
-        let blocked = menu.menu_blocked(KIND_ID);
+        let blocked = menu.menu_blocked(&KIND_ID);
         let mut entries = vec![
             DockMenuEntry {
                 kind: KIND_ID,
@@ -131,11 +132,11 @@ impl TabKind for TerminalKind {
             return;
         };
         match id {
-            "open-terminal" => menu.create(KIND_ID),
+            "open-terminal" => menu.create(&KIND_ID),
             "terminal-profiles" => {}
             id => {
                 if let Some(kind) = TerminalAgentKind::ALL.iter().find(|kind| kind.name() == id) {
-                    menu.create_agent(KIND_ID, *kind);
+                    menu.create_agent(&KIND_ID, *kind);
                 }
             }
         }
@@ -152,7 +153,7 @@ impl TabKind for TerminalKind {
         item: &PaneItem,
         _labels: &mut SessionTabLabels,
     ) -> Option<WorkspacePanelPayload> {
-        host.persistence_host()?.save(KIND_ID, item)
+        host.persistence_host()?.save(&KIND_ID, item)
     }
 
     fn accepts(&self, payload: &WorkspacePanelPayload) -> bool {
@@ -171,7 +172,7 @@ impl TabKind for TerminalKind {
     ) -> Result<PaneItem, String> {
         host.persistence_host()
             .ok_or_else(|| UNSUPPORTED_TAB.to_owned())?
-            .restore(KIND_ID, workspace, payload)
+            .restore(&KIND_ID, workspace, payload)
     }
 
     fn resource(&self, _host: &dyn TabHost, item: &PaneItem) -> Option<ResourceIdentity> {
@@ -198,11 +199,11 @@ struct TerminalClose;
 impl TabCloseBehavior for TerminalClose {
     fn requirement(&self, host: &dyn TabHost, item: &PaneItem) -> CloseKind {
         host.close_host()
-            .map_or(CloseKind::Direct, |host| host.requirement(KIND_ID, item))
+            .map_or(CloseKind::Direct, |host| host.requirement(&KIND_ID, item))
     }
 
     fn summary(&self, host: &dyn TabHost, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
-        host.close_host()?.summary(KIND_ID, pane)
+        host.close_host()?.summary(&KIND_ID, pane)
     }
 
     fn admit(
@@ -214,12 +215,12 @@ impl TabCloseBehavior for TerminalClose {
     ) -> Result<Option<CloseHandle>, String> {
         host.close_host()
             .ok_or_else(|| "Unsupported close kind".to_owned())?
-            .admit(KIND_ID, id, workspace, identity)
+            .admit(&KIND_ID, id, workspace, identity)
     }
 
     fn confirms(&self, host: &dyn TabHost, identity: &ResourceIdentity) -> bool {
         host.close_host()
-            .is_some_and(|host| host.confirms(KIND_ID, identity))
+            .is_some_and(|host| host.confirms(&KIND_ID, identity))
     }
 
     fn checkpoint(&self) -> bool {
@@ -260,7 +261,7 @@ mod tests {
     struct NoHost;
 
     impl TabHost for NoHost {
-        fn extension(&self, _: &'static str) -> Option<&dyn std::any::Any> {
+        fn extension(&self, _: &str) -> Option<&dyn std::any::Any> {
             None
         }
     }

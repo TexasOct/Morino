@@ -5,6 +5,7 @@ use nsh_core::prelude::*;
 use octarium_api::terminal_agents::TerminalAgentSnapshot;
 use octarium_domain::workspace::TerminalAgentKind;
 use octarium_i18n::{I18n, message::MessageId, message::UiText, message::UiValue};
+use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::{
     brand,
     style::{self, StatusLight, dimension},
@@ -219,7 +220,7 @@ pub struct TabHost {
     pub copy: Option<ReadSignal<Rc<RefCell<I18n>>>>,
 }
 
-pub const KIND_ID: &str = "terminal";
+pub const KIND_ID: KindId = KindId::from_static("terminal");
 pub const NATIVE_BODY: Option<&'static str> = Some("terminal");
 
 /// Builds a terminal tab from its identity and published host facts.

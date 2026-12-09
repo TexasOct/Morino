@@ -98,30 +98,103 @@ impl KindId {
 
 ### P8c `HostCommand`
 
+P8a/P8b 之后，`WorkspaceWindowPlugin::on_frame(&self, cx, facts)` 返回 `()`，两个实现
+（`SessionsPlugin`、`FilesPlugin`）在帧内直接调宿主方法改窗口：
+
+| 宿主方法 | 调用点 | 窗口效果 |
+| --- | --- | --- |
+| `apply_session_selection()` | `on_publish(After)` | 清掉指向已消失行的 leaf 选择 |
+| `dispatch_created_sessions(created)` | `on_frame` | 每个 leaf 选出新建 session |
+| `poll_creation()` | `on_frame` | 创建确认落到选择 |
+| `drain_composer_acknowledgements()`、`reconcile_composers()` | `on_frame`、`on_publish` | 草稿与编辑器 ack 对齐到 leaf |
+| `on_model_published()` | `on_frame` | 重跑快照发布（恢复布局） |
+| `poll_file_name()`、`poll_file_navigation()` | `on_frame` | 改名与跳转落到 leaf |
+
+两条已经成立的事实决定了这一步的形状：
+
+1. 决定「哪个 leaf 显示什么」的循环已经在功能 crate 里
+   （`sessions::dispatch_created_sessions`、`files::FilesWindow::poll_navigation`），
+   客户端只提供宿主，所以不需要搬家。
+2. 这些循环要**读**每个 leaf 的选择与修订号。读的是事实，不是模型。
+
+于是这一步分两半：
+
+- **读**：功能宿主 trait 增加一个只读事实访问器，例如
+  `fn session_leaves(&self) -> Vec<SessionLeaf>`，
+  `SessionLeaf { leaf: u32, selected: Option<SessionKey>, primary_surface: bool, revision: u64 }`。
+  纯 owned 数据，外部 transport 直接序列化。
+- **写**：`on_frame` 返回 `Vec<HostCommand>`，命令只带 owned 数据：
+
+  | 命令 | 载荷 |
+  | --- | --- |
+  | `SelectWorkspace` | `WorkspaceKey` |
+  | `SelectSession` | `leaf: u32`、`session: Option<SessionKey>` |
+  | `FocusLeaf` | `leaf: u32` |
+  | `SetPrimarySurface` | `leaf: u32`、`primary: bool` |
+  | `OpenResource`、`CloseResource` | `KindId`、`key: String` |
+  | `Republish` | 无，`on_model_published` 的等价物 |
+
+  `OpenResource` 只带 `(KindId, String)`：内置面板的载荷是 Rust 类型，属于 P8d，
+  这里只覆盖「按已存在的资源身份选中或关闭」。
+
+客户端应用规则，集中在 `nsh/window/lifecycle.rs` 一处：
+
+- 命令在 `poll_frame` 返回后统一应用，不在插件回调中途应用，帧内顺序因此固定。
+- 每条命令先用该帧的 `HostFacts` 校验：`SelectWorkspace` 必须是本帧观察的 workspace，
+  `SelectSession` 的 leaf 必须存在。整条校验失败即丢弃并计数，不 panic。
+- 一轮最多 64 条，超出即丢弃并记一次诊断。
+- `Republish` 最多应用一次，且只在本帧 `accepted_snapshot` 为真时。
+
 | 文件 | 改动 |
 | --- | --- |
-| `ui/plugin-wire/src/command.rs`、`facts.rs`（新） | 命令枚举；`HostFacts` 从 `ui/plugin` 迁入 |
-| `ui/plugin/src/api/workspace_window.rs` | `on_frame(…) -> Vec<HostCommand>` |
-| `ui/plugin/src/host/workspace_window.rs` | 按注册顺序收集、去重、交给宿主 |
-| 客户端 `nsh/window/lifecycle.rs` | 收集 → 用观察身份校验 → 固定顺序应用 |
-| 客户端 `window/tabs.rs`、`workspace.rs`、`closing.rs`、`pane.rs` | 分别实现 `OpenTab/CloseTab/SelectWorkspace/FocusLeaf/SetPrimarySurface/SelectSession` |
-| 三个窗口插件 | 把 `host.apply_session_selection()`、`host.on_model_published()` 等回写改成命令 |
+| `ui/plugin-wire/src/facts.rs`（新） | `HostFacts` 从 `ui/plugin` 迁入；`MAX_COMMANDS` |
+| `ui/plugin-wire/src/command.rs`（新） | 六个命令与校验辅助 |
+| `ui/plugin/src/api/workspace_window.rs` | `on_frame(…) -> Vec<HostCommand>`；`HostFacts` 改为 re-export |
+| `ui/plugin/src/host/workspace_window.rs` | 收集、截断、按注册顺序合并 |
+| `ui/sessions/src/plugin/workspace_window.rs` | `apply_session_selection`、`dispatch_created_sessions` 改发命令 |
+| `ui/files/src/plugin/workspace_window.rs` | `poll_file_navigation` 的跳转改发命令 |
+| 客户端 `nsh/window/lifecycle.rs` | 校验并应用 |
+| 客户端 `nsh/window/tabs/hosts.rs` | 删掉被命令替代的宿主方法 |
+| `ui/sessions/src/plugin/tests.rs`、`ui/files/src/plugin/tests.rs` | 命令断言 |
 
-规模：约 9 个文件，**约 350 行**。这是 P8 的关键一步：插件从此只能「请求」窗口动作。
+规模：约 9 个文件，**约 350 行**。`on_frame` 的返回类型一变，两个内置实现当场编译失败，
+这是有意为之：没有插件能继续绕过命令。
+
+不属于这一步：`reconcile_composers`、`drain_composer_acknowledgements`、`poll_creation`、
+`poll_file_name`。它们的窗口效果是功能专属的写作与改名状态，要等 P8e 的 `Document` 才能
+表达成数据；在此之前留在宿主 trait 上，并在注释里写明原因。
 
 ### P8d 外部载荷
 
+P8a 已把 `ResourceKey.kind`、`ResourceIdentity::Dock { kind, key }`、`PaneItem::kind()`
+换成 `KindId`，所以这一步不新增 identity 类型，只处理**载荷**。
+
+现状：`ui/window/src/pane.rs` 的 `Payload` 是私有封闭集
+（`Session`、`File`、`Terminal`、`Browser`、`Custom(Arc<dyn PanePayload>)`）；持久化走
+`crates/domain/src/workspace/dock/payload_wire.rs` 的 `KnownPanelPayloadWire` +
+`PanelPayloadWire`，未知面板走「保留未来字段」路径。
+
+- `ui/plugin-wire/src/payload.rs`（新）：`ExternalPayload { kind: KindId, key: String, body: Value }`，
+  `body` 序列化后不超过 16 KiB，`key` 不超过 512 字节；构造即校验，越界返回 `Err`，不截断。
+- `ui/window/src/pane.rs`：`Payload::External(ExternalPayload)`；`PanePayload` trait 只服务内置
+  `Custom`，外部载荷不实现它。
+- `PanelPayloadWire`：增加 `External` 分支，`body` 原样透传；旧文件读进来仍走「未来字段」路径，
+  不认识的 kind 保留而不是丢掉 tab。
+- `ui/store/src/layout/dock.rs`：编码与解码两侧对称处理 `External`。
+- 客户端 `nsh/window/tabs/persistence.rs`：不解释 `body`，只搬运。
+
 | 文件 | 改动 |
 | --- | --- |
-| `ui/plugin-wire/src/payload.rs`（新） | `ExternalPayload { kind: KindId, body: Value }`，16 KiB 上限 |
-| `ui/window/src/pane.rs` | `Payload::External(ExternalPayload)`；`PanePayload` 只服务内置 `Custom` |
-| `ui/window/src/placement.rs` | `ResourceIdentity::External { kind, key }` |
-| `crates/domain/src/workspace/dock.rs`、`dock/payload_wire.rs` | `WorkspacePanelPayload::External`；复用 `KnownPanelPayloadWire` / 未来字段路径 |
-| `ui/store/src/layout/dock.rs` | 编码外部面板 |
-| 客户端 `nsh/window/tabs/persistence.rs` | 透明搬运外部载荷 |
-| `ui/window/src/window/layout/tests.rs` | 未知面板往返 |
+| `ui/plugin-wire/src/payload.rs`（新） | 载荷、上限、校验 |
+| `ui/window/src/pane.rs` | `Payload::External`，`kind()`、`key()` 分支 |
+| `crates/domain/src/workspace/dock/payload_wire.rs` | `PanelPayloadWire::External` |
+| `ui/store/src/layout/dock.rs` | 编解码 |
+| 客户端 `nsh/window/tabs/persistence.rs` | 透传 |
+| `ui/window/src/window/layout/tests.rs` | 往返与旧文件兼容 |
+| `crates/domain/src/workspace/dock/tests.rs` | wire 往返 |
 
-规模：约 7 个文件，**约 450 行**，其中一半是往返与兼容测试（磁盘上的布局文件不能坏）。
+规模：约 7 个文件，**约 450 行**，其中一半是往返与兼容测试。磁盘上的布局文件读进来必须不变：
+新字段只加在 `External` 分支，`KnownPanelPayloadWire` 的既有形状不动。
 
 ### P8e 声明式装饰与正文
 
@@ -205,4 +278,9 @@ cargo test -p octarium-client --lib nsh::window        # 160/9 基线
 - **新增守卫**：`ui_plugin_wire_stays_plain_data_on_foundation_contracts`（依赖白名单 +
   源码不得出现 `Rc<`/`Arc<`/`AnyElement`/`Signal<`/`Memo<`/`Owner`/`PanePayload`），
   architecture 由 64 项增至 65 项。
-- **未开始**：P8c（`HostCommand`）、P8d（`ExternalPayload`）、P8e（声明式正文）、P8f。
+- **P8c/P8d 计划已按落地后的代码重写**：P8c 拆成「读 leaf 事实 + 返回命令」，
+  `on_frame` 签名变化即编译期守卫；原计划里没有落点的 `ResourceIdentity::External` 删掉，
+  P8a 的 `Dock { kind, key }` 已经覆盖。P8d 只处理载荷，`OpenResource` 的载荷留到这一步。
+- **P8c 第一步已落地**：`HostFacts` 迁入 `ui/plugin-wire/src/facts.rs`，`ui/plugin` 改为
+  re-export；`writable()` 把「连接且可观察」的判据收到一处。
+- **未开始**：`HostCommand`、`ExternalPayload`、P8e（声明式正文）、P8f。

@@ -189,6 +189,7 @@ impl ViewState {
             presentation: Default::default(),
             layout_checkpoint: Default::default(),
             restore_observed_layout: Default::default(),
+            navigation_overlay: Rc::default(),
             layout_preferences_error: signal(None),
             project_registration: Rc::default(),
             leaf_owner,

@@ -44,22 +44,26 @@ impl octarium_ui_git::view::git::GitDockHost for ViewState {
         }
     }
 
-    fn git_worktree_workspace(
-        &self,
-        source: &octarium_api::WorkspaceKey,
-        path: &std::path::Path,
-    ) -> Option<octarium_api::WorkspaceKey> {
-        self.model.with(|model| {
-            let mut rows = model.workspaces.iter().filter(|row| {
-                row.key.backend == source.backend && row.project_id.as_path() == path
-            });
+    fn git_open_worktree(&self, path: &std::path::Path) {
+        // A working tree the Git pane points at becomes a workspace or selects
+        // the one that already exists. Which, and how, is this window's call.
+        let existing = self.model.with_untracked(|model| {
+            let backend = model
+                .selected
+                .as_ref()
+                .map(|key| key.backend.clone())
+                .or_else(|| model.workspaces.first().map(|row| row.key.backend.clone()))?;
+            let mut rows = model
+                .workspaces
+                .iter()
+                .filter(|row| row.key.backend == backend && row.project_id.as_path() == path);
             let row = rows.next()?;
-            (row.key != *source && rows.next().is_none()).then(|| row.key.clone())
-        })
-    }
-
-    fn git_open_workspace(&self, key: octarium_api::WorkspaceKey) {
-        self.select_workspace(key);
+            rows.next().is_none().then(|| row.key.clone())
+        });
+        match existing {
+            Some(key) => self.select_workspace(key),
+            None => self.register_project_at(path.to_path_buf()),
+        }
     }
 
     fn git_open_tab(&self, item: crate::nsh::window::pane::item::PaneItem) {

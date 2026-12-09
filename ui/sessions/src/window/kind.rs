@@ -92,7 +92,7 @@ impl TabKind for SessionKind {
     fn select(
         &self,
         host: &dyn TabHost,
-        ops: &octarium_ui_window::window::tab::TabOps,
+        _ops: &octarium_ui_window::window::tab::TabOps,
         item: &PaneItem,
     ) {
         if let Some(host) = self.host(host) {
@@ -120,7 +120,7 @@ impl TabKind for SessionKind {
     fn restore_host(
         &self,
         host: &dyn TabHost,
-        ops: &octarium_ui_window::window::tab::TabOps,
+        _ops: &octarium_ui_window::window::tab::TabOps,
         item: &PaneItem,
         workspace: &WorkspaceKey,
     ) {

@@ -89,12 +89,16 @@ impl Layout {
     pub(crate) fn new(state: &ViewState, pane: &Pane) -> Self {
         let safe = safe_area();
         let window = window();
-        Self::at_size(
+        let layout = Self::at_size(
             state,
             pane,
             (window.width.0 - safe.left.0 - safe.right.0).max(0.0),
             (window.height.0 - safe.top.0 - safe.bottom.0).max(0.0),
-        )
+        );
+        // The shell owns the overlay; the window keeps a handle so a feature can
+        // ask for a project without naming this type.
+        state.attach_navigation_overlay(layout.navigation_overlay_open);
+        layout
     }
 
     fn at_size(state: &ViewState, pane: &Pane, width: f32, height: f32) -> Self {

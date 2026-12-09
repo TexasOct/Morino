@@ -282,6 +282,20 @@ impl ViewState {
         );
     }
 
+    /// Record the shell's navigation overlay, so a feature can ask for a project
+    /// without naming the layout that shows it.
+    pub(crate) fn attach_navigation_overlay(&self, drawer: Signal<bool>) {
+        self.navigation_overlay.replace(Some(drawer));
+    }
+
+    /// Register a project from a feature that only knows a path.
+    pub(crate) fn register_project_at(&self, root: std::path::PathBuf) {
+        match self.navigation_overlay.borrow().as_ref() {
+            Some(drawer) => self.register_project(root, *drawer),
+            None => {}
+        }
+    }
+
     pub(crate) fn register_project(&self, root: std::path::PathBuf, drawer: Signal<bool>) {
         let request = self.workspace_selection.get_untracked().request();
         let Some(service) = self.model.with_untracked(|model| {

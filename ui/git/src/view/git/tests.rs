@@ -132,8 +132,7 @@ fn build_fixture(tiled: bool) -> impl IntoElement {
                 open: Rc::new(move |scope, target| {
                     tile.set(Some(tiled::GitTile { scope, target }))
                 }),
-                worktree_workspace: Rc::new(|_, _| None),
-                open_workspace: Rc::new(|_| {}),
+                open_worktree: Rc::new(|_| {}),
                 toggle_maximized: Rc::new(|| {}),
             },
             copy: copy.read_only(),

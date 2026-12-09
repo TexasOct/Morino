@@ -16,7 +16,7 @@ use octarium_ui_window::{
     placement::ResourceIdentity,
     window::{
         close::{CloseHandle, CloseKind, ClosePromptItem},
-        tab::{Tab, TabCloseBehavior, TabHost, TabKind, UNSUPPORTED_TAB, UnopenedFiles},
+        tab::{Tab, TabCloseBehavior, TabHost, TabKind, UnopenedFiles},
     },
 };
 

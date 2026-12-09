@@ -4,7 +4,6 @@
 use std::{path::Path, rc::Rc};
 
 use nsh_core::prelude::*;
-use octarium_api::WorkspaceKey;
 use octarium_i18n::message::MessageId;
 use octarium_ui_window::{
     DockPages, Page, PageDescriptor, PageId, dock::tiling::LeafId, pane::PaneItem,
@@ -25,8 +24,9 @@ pub trait GitDockHost: Clone + 'static {
     fn git_active(&self) -> Memo<bool>;
     fn git_maximized(&self, leaf: LeafId) -> bool;
     fn git_toggle_maximized(&self, leaf: LeafId);
-    fn git_worktree_workspace(&self, source: &WorkspaceKey, path: &Path) -> Option<WorkspaceKey>;
-    fn git_open_workspace(&self, key: WorkspaceKey);
+    /// Makes a working tree available as a workspace, or selects the one that
+    /// already exists. Which of the two belongs to the window.
+    fn git_open_worktree(&self, path: &Path);
     fn git_open_tab(&self, item: PaneItem);
     fn git_selected_tab(&self) -> Memo<Option<PaneItem>>;
     fn git_leaf_id(&self) -> LeafId;
@@ -72,7 +72,6 @@ pub fn mount<H: GitDockHost>(
     );
     let submit = host.git_submit();
     let worktree_host = host.clone();
-    let workspace_host = host.clone();
     let toggle_host = host.clone();
     let open = tile_opener(&host);
     let props = GitDockProps {
@@ -84,10 +83,7 @@ pub fn mount<H: GitDockHost>(
         maximized,
         controls: TileControls {
             open,
-            worktree_workspace: Rc::new(move |source, path| {
-                worktree_host.git_worktree_workspace(source, path)
-            }),
-            open_workspace: Rc::new(move |key| workspace_host.git_open_workspace(key)),
+            open_worktree: Rc::new(move |path| worktree_host.git_open_worktree(path)),
             toggle_maximized: Rc::new(move || toggle_host.git_toggle_maximized(leaf)),
         },
         copy,

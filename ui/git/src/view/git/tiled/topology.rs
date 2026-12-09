@@ -147,8 +147,7 @@ pub(super) fn panel(
         }
     });
     let open = controls.open;
-    let lookup = controls.worktree_workspace;
-    let open_workspace = controls.open_workspace;
+    let open_worktree = controls.open_worktree;
     let navigate: Rc<dyn Fn(GitCommitTarget)> = Rc::new(move |target| {
         if let Some(tile) = tile.get_untracked() {
             open(tile.scope, Some(target));
@@ -560,14 +559,11 @@ pub(super) fn panel(
         for worktree in obs.value.worktrees.iter().filter(|w| {
             w.branch.as_deref() == Some(node.branch.reference.as_str()) && !w.bare && !w.detached
         }) {
-            let workspace = obs.workspace.clone();
             let path = worktree.path.clone();
             let label = path.to_string_lossy().into_owned();
-            let lookup = lookup.clone();
-            let open_workspace = open_workspace.clone();
+            let open_worktree = open_worktree.clone();
             let current = worktree.exists && worktree.prunable.is_none();
-            let destination =
-                computed(move || current.then(|| lookup(&workspace, &path)).flatten());
+            let destination = computed(move || current);
             detail = detail.child(
                 view()
                     .flex_row()
@@ -592,17 +588,12 @@ pub(super) fn panel(
                             .truncate(),
                     )
                     .child(when(
-                        move || destination.get().is_some(),
+                        move || destination.get(),
                         move || {
-                            let open_workspace = open_workspace.clone();
+                            let open_worktree = open_worktree.clone();
+                            let path = path.clone();
                             icon_action("external-link", copy, MessageId::GitOpenLinkedWorkspace)
-                                .on_press(move || {
-                                    if tile.get_untracked().is_some()
-                                        && let Some(key) = destination.get()
-                                    {
-                                        open_workspace(key);
-                                    }
-                                })
+                                .on_press(move || open_worktree(&path))
                         },
                     )),
             );

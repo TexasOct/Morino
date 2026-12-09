@@ -270,6 +270,7 @@ impl TabDragBehavior for SessionDrag {
     fn prepare(
         &self,
         _host: &dyn TabHost,
+        _ops: &octarium_ui_window::window::tab::TabOps,
         _capture: &dyn Any,
         _target: octarium_ui_window::dock::tiling::LeafId,
         _edge: Option<octarium_ui_window::dock::tiling::Edge>,
@@ -278,13 +279,20 @@ impl TabDragBehavior for SessionDrag {
         Preparation::Ready
     }
 
-    fn poll(&self, _host: &dyn TabHost, _pending: &dyn Any, _capture: &dyn Any) -> PollResult {
+    fn poll(
+        &self,
+        _host: &dyn TabHost,
+        _ops: &octarium_ui_window::window::tab::TabOps,
+        _pending: &dyn Any,
+        _capture: &dyn Any,
+    ) -> PollResult {
         PollResult::Ready
     }
 
     fn identity(
         &self,
         host: &dyn TabHost,
+        _ops: &octarium_ui_window::window::tab::TabOps,
         item: &PaneItem,
         workspace: &WorkspaceKey,
     ) -> Option<ResourceIdentity> {
@@ -384,6 +392,17 @@ mod tests {
             },
             presentation: octarium_ui_window::window::tab::PresentationOps {
                 presentation: std::rc::Rc::new(|_, _, _, _, _| None),
+            },
+            drag: octarium_ui_window::window::tab::DragOps {
+                prepare: std::rc::Rc::new(|_, _, _, _, _, _| {
+                    octarium_ui_window::window::tab::Preparation::Refused
+                }),
+                poll: std::rc::Rc::new(|_, _, _, _| {
+                    octarium_ui_window::window::tab::PollResult::Ready
+                }),
+                identity: std::rc::Rc::new(|_, _, _, _| None),
+                authority: std::rc::Rc::new(|_, _, _, _| None),
+                authority_is_current: std::rc::Rc::new(|_, _, _| true),
             },
             close: octarium_ui_window::window::tab::CloseOps {
                 requirement: std::rc::Rc::new(|_, _, _| {

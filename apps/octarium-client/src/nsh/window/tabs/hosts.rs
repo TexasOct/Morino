@@ -11,7 +11,6 @@ use octarium_ui_plugin_wire::KindId;
 use octarium_ui_sessions::reading::row::SessionRow;
 use octarium_ui_sessions::window::tab::SessionTabFacts;
 use octarium_ui_sessions::window::tab::{SessionRowFacts, SessionTabHost};
-use octarium_ui_window::window::tab::TabDragHost;
 use octarium_ui_window::{
     dock::tiling::{Edge, LeafId},
     pane::PaneItem,
@@ -119,8 +118,8 @@ impl SessionTabHost for ViewState {
     }
 }
 
-impl TabDragHost for ViewState {
-    fn prepare(
+impl ViewState {
+    pub(crate) fn drag_prepare(
         &self,
         kind: &KindId,
         capture: &dyn Any,
@@ -147,7 +146,12 @@ impl TabDragHost for ViewState {
         )
     }
 
-    fn poll(&self, kind: &KindId, pending: &dyn Any, capture: &dyn Any) -> PollResult {
+    pub(crate) fn drag_poll(
+        &self,
+        kind: &KindId,
+        pending: &dyn Any,
+        capture: &dyn Any,
+    ) -> PollResult {
         if kind != &octarium_ui_files::view::files::KIND_ID {
             return PollResult::Failed("File activation state mismatch".into());
         }
@@ -157,7 +161,7 @@ impl TabDragHost for ViewState {
         octarium_ui_files::window::poll_file_drag(pending, capture)
     }
 
-    fn identity(
+    pub(crate) fn drag_identity(
         &self,
         kind: &KindId,
         item: &PaneItem,
@@ -177,7 +181,7 @@ impl TabDragHost for ViewState {
         .flatten()
     }
 
-    fn authority(
+    pub(crate) fn drag_authority(
         &self,
         kind: &KindId,
         _item: &PaneItem,
@@ -194,7 +198,7 @@ impl TabDragHost for ViewState {
         Some(std::sync::Arc::new(authority))
     }
 
-    fn authority_is_current(&self, kind: &KindId, capture: &dyn Any) -> bool {
+    pub(crate) fn drag_authority_is_current(&self, kind: &KindId, capture: &dyn Any) -> bool {
         if kind != &octarium_ui_files::view::files::KIND_ID {
             return true;
         }

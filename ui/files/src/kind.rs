@@ -169,44 +169,52 @@ impl TabDragBehavior for FileDrag {
     fn prepare(
         &self,
         host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
         capture: &dyn Any,
         target: LeafId,
         edge: Option<Edge>,
         index: Option<usize>,
     ) -> Preparation {
-        host.drag_host().map_or(Preparation::Refused, |host| {
-            host.prepare(&KIND_ID, capture, target, edge, index)
-        })
+        (ops.drag.prepare)(host, &KIND_ID, capture, target, edge, index)
     }
 
-    fn poll(&self, host: &dyn TabHost, pending: &dyn Any, capture: &dyn Any) -> PollResult {
-        host.drag_host().map_or_else(
-            || PollResult::Failed("File activation state mismatch".into()),
-            |host| host.poll(&KIND_ID, pending, capture),
-        )
+    fn poll(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        pending: &dyn Any,
+        capture: &dyn Any,
+    ) -> PollResult {
+        (ops.drag.poll)(host, &KIND_ID, pending, capture)
     }
 
     fn identity(
         &self,
         host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
         item: &PaneItem,
         workspace: &WorkspaceKey,
     ) -> Option<ResourceIdentity> {
-        host.drag_host()?.identity(&KIND_ID, item, workspace)
+        (ops.drag.identity)(host, &KIND_ID, item, workspace)
     }
 
     fn authority(
         &self,
         host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
         _item: &PaneItem,
         workspace: &WorkspaceKey,
     ) -> Option<std::sync::Arc<dyn Any>> {
-        host.drag_host()?.authority(&KIND_ID, _item, workspace)
+        (ops.drag.authority)(host, &KIND_ID, _item, workspace)
     }
 
-    fn authority_is_current(&self, host: &dyn TabHost, capture: &dyn Any) -> bool {
-        host.drag_host()
-            .is_some_and(|host| host.authority_is_current(&KIND_ID, capture))
+    fn authority_is_current(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        capture: &dyn Any,
+    ) -> bool {
+        (ops.drag.authority_is_current)(host, &KIND_ID, capture)
     }
 }
 

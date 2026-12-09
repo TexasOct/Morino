@@ -146,7 +146,7 @@ pub(crate) fn drag_authority(
     workspace: &WorkspaceKey,
 ) -> Option<std::sync::Arc<dyn std::any::Any>> {
     with_kind(state, &item.kind(), |kind| {
-        kind.drag()?.authority(state, item, workspace)
+        kind.drag()?.authority(state, &state.ops, item, workspace)
     })?
 }
 
@@ -157,7 +157,7 @@ pub(crate) fn drag_authority_is_current(state: &ViewState, capture: &Capture) ->
     };
     with_kind(state, &item.kind(), |kind| {
         kind.drag()
-            .is_none_or(|drag| drag.authority_is_current(state, capture))
+            .is_none_or(|drag| drag.authority_is_current(state, &state.ops, capture))
     })
     .unwrap_or(true)
 }
@@ -170,7 +170,7 @@ pub(crate) fn drag_capture(state: &ViewState, item: &PaneItem) -> Option<Resourc
         // tab cannot be captured".
         with_kind(state, &item.kind(), |kind| {
             kind.drag()
-                .and_then(|drag| drag.identity(state, item, &workspace))
+                .and_then(|drag| drag.identity(state, &state.ops, item, &workspace))
         })
     } else {
         Some(state.model.with(|_| tabs::pane::identity(state, item)))
@@ -192,7 +192,7 @@ pub(crate) fn prepare(
         return Preparation::Ready;
     };
     with_kind(state, &item.kind(), |kind| match kind.drag() {
-        Some(drag) => drag.prepare(state, capture, target, edge, index),
+        Some(drag) => drag.prepare(state, &state.ops, capture, target, edge, index),
         None => Preparation::Ready,
     })
     .unwrap_or(Preparation::Ready)
@@ -200,7 +200,12 @@ pub(crate) fn prepare(
 
 pub(crate) fn poll(state: &ViewState, activation: &Activation) -> PollResult {
     with_kind(state, &activation.kind, |kind| match kind.drag() {
-        Some(drag) => drag.poll(state, activation.pending.as_ref(), &activation.capture),
+        Some(drag) => drag.poll(
+            state,
+            &state.ops,
+            activation.pending.as_ref(),
+            &activation.capture,
+        ),
         None => PollResult::Ready,
     })
     .unwrap_or(PollResult::Ready)

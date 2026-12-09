@@ -19,7 +19,7 @@ use super::pane::{item::PaneItem, projection::Pane};
 use octarium_ui_window::window::{
     kinds::TabRegistry,
     tab::{
-        CloseOps, MenuOps, PersistenceOps, PresentationOps, ResourceOps, SelectionOps, TabDragHost,
+        CloseOps, DragOps, MenuOps, PersistenceOps, PresentationOps, ResourceOps, SelectionOps,
         TabHost, TabOps,
     },
 };
@@ -74,10 +74,6 @@ pub(super) fn unsupported_close() -> String {
 impl TabHost for ViewState {
     fn extension(&self, key: &str) -> Option<&dyn Any> {
         (key == CLIENT).then_some(self as &dyn Any)
-    }
-
-    fn drag_host(&self) -> Option<&dyn TabDragHost> {
-        Some(self)
     }
 
     fn state(&self, kind: &KindId) -> Option<Box<dyn Any>> {
@@ -171,6 +167,52 @@ pub(crate) fn presentation_ops() -> PresentationOps {
              copy: Option<DockCopy>| {
                 let state = client(host)?;
                 state.presentation(kind, item, status, copy)
+            },
+        ),
+    }
+}
+
+/// The drag table: each kind's drag actions, built by the window.
+pub(crate) fn drag_ops() -> DragOps {
+    DragOps {
+        prepare: std::rc::Rc::new(
+            |host: &dyn TabHost,
+             kind: &KindId,
+             capture: &dyn Any,
+             target: octarium_ui_window::dock::tiling::LeafId,
+             edge: Option<octarium_ui_window::dock::tiling::Edge>,
+             index: Option<usize>| {
+                client(host).map_or(
+                    octarium_ui_window::window::tab::Preparation::Refused,
+                    |state| state.drag_prepare(kind, capture, target, edge, index),
+                )
+            },
+        ),
+        poll: std::rc::Rc::new(
+            |host: &dyn TabHost, kind: &KindId, pending: &dyn Any, capture: &dyn Any| {
+                client(host).map_or_else(
+                    || {
+                        octarium_ui_window::window::tab::PollResult::Failed(
+                            "File activation state mismatch".into(),
+                        )
+                    },
+                    |state| state.drag_poll(kind, pending, capture),
+                )
+            },
+        ),
+        identity: std::rc::Rc::new(
+            |host: &dyn TabHost, kind: &KindId, item: &PaneItem, workspace: &WorkspaceKey| {
+                client(host).and_then(|state| state.drag_identity(kind, item, workspace))
+            },
+        ),
+        authority: std::rc::Rc::new(
+            |host: &dyn TabHost, kind: &KindId, item: &PaneItem, workspace: &WorkspaceKey| {
+                client(host).and_then(|state| state.drag_authority(kind, item, workspace))
+            },
+        ),
+        authority_is_current: std::rc::Rc::new(
+            |host: &dyn TabHost, kind: &KindId, capture: &dyn Any| {
+                client(host).map_or(true, |state| state.drag_authority_is_current(kind, capture))
             },
         ),
     }
@@ -284,6 +326,7 @@ pub(crate) fn ops() -> TabOps {
         },
         presentation: presentation_ops(),
         close: close_ops(),
+        drag: drag_ops(),
         selection: selection_ops(),
         persistence: PersistenceOps {
             save: std::rc::Rc::new(|host: &dyn TabHost, kind: &KindId, item: &PaneItem| {

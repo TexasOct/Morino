@@ -50,11 +50,6 @@ pub trait TabHost {
     /// unknown extension as absent rather than as an error.
     fn extension(&self, key: &str) -> Option<&dyn Any>;
 
-    /// The window's drag actions for a kind.
-    fn drag_host(&self) -> Option<&dyn TabDragHost> {
-        None
-    }
-
     /// The kind's own window state, opaque here so no feature type enters
     /// this crate.
     fn state(&self, _kind: &KindId) -> Option<Box<dyn Any>> {
@@ -74,6 +69,23 @@ pub struct TabOps {
     pub presentation: PresentationOps,
     pub selection: SelectionOps,
     pub close: CloseOps,
+    pub drag: DragOps,
+}
+
+/// A kind's drag actions, supplied by the window that hosts it.
+#[derive(Clone)]
+pub struct DragOps {
+    pub prepare: std::rc::Rc<
+        dyn Fn(&dyn TabHost, &KindId, &dyn Any, LeafId, Option<Edge>, Option<usize>) -> Preparation,
+    >,
+    pub poll: std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, &dyn Any, &dyn Any) -> PollResult>,
+    pub identity: std::rc::Rc<
+        dyn Fn(&dyn TabHost, &KindId, &PaneItem, &WorkspaceKey) -> Option<ResourceIdentity>,
+    >,
+    pub authority: std::rc::Rc<
+        dyn Fn(&dyn TabHost, &KindId, &PaneItem, &WorkspaceKey) -> Option<std::sync::Arc<dyn Any>>,
+    >,
+    pub authority_is_current: std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, &dyn Any) -> bool>,
 }
 
 /// A kind's close policy, supplied by the window that hosts it.
@@ -154,36 +166,6 @@ pub struct MenuOps {
         std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, octarium_domain::workspace::TerminalAgentKind)>,
 }
 
-/// Dragging a kind's tab: preparation, polling and the captured authority.
-pub trait TabDragHost {
-    fn prepare(
-        &self,
-        kind: &KindId,
-        capture: &dyn Any,
-        target: LeafId,
-        edge: Option<Edge>,
-        index: Option<usize>,
-    ) -> Preparation;
-    fn poll(&self, kind: &KindId, pending: &dyn Any, capture: &dyn Any) -> PollResult;
-    fn identity(
-        &self,
-        kind: &KindId,
-        item: &PaneItem,
-        workspace: &WorkspaceKey,
-    ) -> Option<ResourceIdentity>;
-    fn authority(
-        &self,
-        _kind: &KindId,
-        _item: &PaneItem,
-        _workspace: &WorkspaceKey,
-    ) -> Option<std::sync::Arc<dyn Any>> {
-        None
-    }
-    fn authority_is_current(&self, _kind: &KindId, _capture: &dyn Any) -> bool {
-        true
-    }
-}
-
 /// A kind's close policy as the window asks it.
 pub trait TabCloseHost {
     fn requirement(&self, kind: &KindId, item: &PaneItem) -> CloseKind;
@@ -251,6 +233,7 @@ pub trait TabDragBehavior {
     fn prepare(
         &self,
         host: &dyn TabHost,
+        _ops: &TabOps,
         capture: &dyn Any,
         target: LeafId,
         edge: Option<Edge>,
@@ -259,13 +242,20 @@ pub trait TabDragBehavior {
 
     /// Polls the pending state a previous [`TabDragBehavior::prepare`] left
     /// behind. `pending` is the kind's own token.
-    fn poll(&self, host: &dyn TabHost, pending: &dyn Any, capture: &dyn Any) -> PollResult;
+    fn poll(
+        &self,
+        host: &dyn TabHost,
+        _ops: &TabOps,
+        pending: &dyn Any,
+        capture: &dyn Any,
+    ) -> PollResult;
 
     /// The kind's own payload that authorizes moving this item, if it needs
     /// one. The window keeps it opaque and never inspects it.
     fn authority(
         &self,
         _host: &dyn TabHost,
+        _ops: &TabOps,
         _item: &PaneItem,
         _workspace: &WorkspaceKey,
     ) -> Option<std::sync::Arc<dyn Any>> {
@@ -274,7 +264,7 @@ pub trait TabDragBehavior {
 
     /// Whether a captured payload still matches the kind's live state, so a
     /// drop cannot commit against an editor or document that has moved on.
-    fn authority_is_current(&self, _host: &dyn TabHost, _capture: &dyn Any) -> bool {
+    fn authority_is_current(&self, _host: &dyn TabHost, _ops: &TabOps, _capture: &dyn Any) -> bool {
         true
     }
 
@@ -284,6 +274,7 @@ pub trait TabDragBehavior {
     fn identity(
         &self,
         _host: &dyn TabHost,
+        _ops: &TabOps,
         _item: &PaneItem,
         _workspace: &WorkspaceKey,
     ) -> Option<ResourceIdentity> {
@@ -616,6 +607,15 @@ mod tests {
             },
             presentation: PresentationOps {
                 presentation: std::rc::Rc::new(|_, _, _, _, _| None),
+            },
+            drag: DragOps {
+                prepare: std::rc::Rc::new(|_, _, _, _, _, _| Preparation::Refused),
+                poll: std::rc::Rc::new(|_, _, _, _| {
+                    PollResult::Failed("no drag in this test".into())
+                }),
+                identity: std::rc::Rc::new(|_, _, _, _| None),
+                authority: std::rc::Rc::new(|_, _, _, _| None),
+                authority_is_current: std::rc::Rc::new(|_, _, _| true),
             },
             close: CloseOps {
                 requirement: std::rc::Rc::new(|_, _, _| CloseKind::Direct),

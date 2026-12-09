@@ -304,7 +304,7 @@ def candidate():
         f"Source: `{required('RELEASE_COMMIT')}`\n\n"
         f"DMG SHA256: `{digest}`\n\n"
         "Review attached provenance/notary logs and complete the native acceptance "
-        "checklist in docs/plans/desktop-distribution/macos-release.md "
+        "checklist in packaging/macos-release.md "
         "before publishing. "
         "CI checks do not prove offline quarantined Finder installation, supported OS "
         "compatibility, artwork, redistribution rights or live provider behavior. "

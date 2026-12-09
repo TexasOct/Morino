@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use octarium_ui_plugin_wire::{KindId, PluginManifest};
 
 use crate::api::workspace_window::{FramePhase, HostFacts, WorkspaceWindowPlugin};
-use crate::slot::StoreSlotFactory;
+use crate::slot::{StoreSlotFactory, StoreSlots};
 
 pub struct WorkspaceWindowMount<C> {
     plugins: Vec<Box<dyn WorkspaceWindowPlugin<C>>>,
@@ -60,39 +60,39 @@ impl<C> WorkspaceWindowMount<C> {
         &self.stores
     }
 
-    pub fn pre_frame(&self, cx: &C) {
+    pub fn pre_frame(&self, cx: &C, stores: &StoreSlots) {
         for plugin in &self.plugins {
-            plugin.on_pre_frame(cx);
+            plugin.on_pre_frame(cx, stores);
         }
     }
 
-    pub fn before_snapshot(&self, cx: &C) {
+    pub fn before_snapshot(&self, cx: &C, stores: &StoreSlots) {
         for plugin in &self.plugins {
-            plugin.on_before_snapshot(cx);
+            plugin.on_before_snapshot(cx, stores);
         }
     }
 
-    pub fn apply_snapshot(&self, cx: &C, facts: &HostFacts<'_>) {
+    pub fn apply_snapshot(&self, cx: &C, stores: &StoreSlots, facts: &HostFacts<'_>) {
         for plugin in &self.plugins {
-            plugin.on_snapshot(cx, facts);
+            plugin.on_snapshot(cx, stores, facts);
         }
     }
 
-    pub fn publish(&self, cx: &C, phase: FramePhase) {
+    pub fn publish(&self, cx: &C, stores: &StoreSlots, phase: FramePhase) {
         for plugin in &self.plugins {
-            plugin.on_publish(cx, phase);
+            plugin.on_publish(cx, stores, phase);
         }
     }
 
-    pub fn poll_frame(&self, cx: &C, facts: &HostFacts<'_>) {
+    pub fn poll_frame(&self, cx: &C, stores: &StoreSlots, facts: &HostFacts<'_>) {
         for plugin in &self.plugins {
-            plugin.on_frame(cx, facts);
+            plugin.on_frame(cx, stores, facts);
         }
     }
 
-    pub fn cleanup(&self, cx: &C) {
+    pub fn cleanup(&self, cx: &C, stores: &StoreSlots) {
         for plugin in &self.plugins {
-            plugin.on_cleanup(cx);
+            plugin.on_cleanup(cx, stores);
         }
     }
 }
@@ -113,19 +113,19 @@ mod tests {
             self.id
         }
 
-        fn on_pre_frame(&self, _: &()) {
+        fn on_pre_frame(&self, _: &(), _: &StoreSlots) {
             self.events.borrow_mut().push("pre_frame");
         }
 
-        fn on_before_snapshot(&self, _: &()) {
+        fn on_before_snapshot(&self, _: &(), _: &StoreSlots) {
             self.events.borrow_mut().push("before_snapshot");
         }
 
-        fn on_snapshot(&self, _: &(), _: &HostFacts<'_>) {
+        fn on_snapshot(&self, _: &(), _: &StoreSlots, _: &HostFacts<'_>) {
             self.events.borrow_mut().push("snapshot");
         }
 
-        fn on_publish(&self, _: &(), phase: FramePhase) {
+        fn on_publish(&self, _: &(), _: &StoreSlots, phase: FramePhase) {
             match phase {
                 FramePhase::PublishBefore => self.events.borrow_mut().push("publish_before"),
                 FramePhase::PublishAfter => self.events.borrow_mut().push("publish_after"),
@@ -133,7 +133,7 @@ mod tests {
             }
         }
 
-        fn on_frame(&self, _: &(), facts: &HostFacts<'_>) {
+        fn on_frame(&self, _: &(), _: &StoreSlots, facts: &HostFacts<'_>) {
             self.events.borrow_mut().push(if facts.accepted_snapshot {
                 "frame_accepted"
             } else {
@@ -141,7 +141,7 @@ mod tests {
             });
         }
 
-        fn on_cleanup(&self, _: &()) {
+        fn on_cleanup(&self, _: &(), _: &StoreSlots) {
             self.events.borrow_mut().push("cleanup");
         }
     }
@@ -166,20 +166,21 @@ mod tests {
             observing: true,
             accepted_snapshot: true,
         };
-        mount.pre_frame(&());
-        mount.before_snapshot(&());
-        mount.apply_snapshot(&(), &accepted);
-        mount.publish(&(), FramePhase::PublishBefore);
-        mount.publish(&(), FramePhase::PublishAfter);
-        mount.poll_frame(&(), &accepted);
+        mount.pre_frame(&(), &StoreSlots::default());
+        mount.before_snapshot(&(), &StoreSlots::default());
+        mount.apply_snapshot(&(), &StoreSlots::default(), &accepted);
+        mount.publish(&(), &StoreSlots::default(), FramePhase::PublishBefore);
+        mount.publish(&(), &StoreSlots::default(), FramePhase::PublishAfter);
+        mount.poll_frame(&(), &StoreSlots::default(), &accepted);
         mount.poll_frame(
             &(),
+            &StoreSlots::default(),
             &HostFacts {
                 accepted_snapshot: false,
                 ..accepted
             },
         );
-        mount.cleanup(&());
+        mount.cleanup(&(), &StoreSlots::default());
         assert_eq!(
             *events.borrow(),
             vec![

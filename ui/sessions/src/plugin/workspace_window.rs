@@ -37,37 +37,37 @@ impl<H: SessionsWindowHost> WorkspaceWindowPlugin<H> for SessionsPlugin {
         vec![Box::new(SessionsSlotFactory)]
     }
 
-    fn on_pre_frame(&self, host: &H) {
+    fn on_pre_frame(&self, host: &H, _stores: &StoreSlots) {
         host.reconcile_composers();
     }
 
-    fn on_before_snapshot(&self, host: &H) {
+    fn on_before_snapshot(&self, host: &H, _stores: &StoreSlots) {
         host.sessions_state().submit_composers();
     }
 
-    fn on_snapshot(&self, host: &H, facts: &HostFacts<'_>) {
+    fn on_snapshot(&self, host: &H, stores: &StoreSlots, facts: &HostFacts<'_>) {
         let Some(sessions) = host.sessions_handle() else {
             return;
         };
         let publication = sessions.take_for_snapshot();
         let accepted = publication.scope.request == 0 || publication.scope.request == facts.request;
-        if let (true, Some(slot)) = (accepted, store::slot(host.sessions_stores())) {
+        if let (true, Some(slot)) = (accepted, store::slot(stores)) {
             // An accepted worker snapshot is authoritative: it may replace what
             // the previous publication left, including its diagnostic.
             slot.write(|store| store.apply(publication.value, true));
         }
     }
 
-    fn on_publish(&self, host: &H, phase: FramePhase) {
+    fn on_publish(&self, host: &H, stores: &StoreSlots, phase: FramePhase) {
         if phase == FramePhase::PublishAfter {
             host.reconcile_composers();
-            let watermarks = store::watermarks(host.sessions_stores());
+            let watermarks = store::watermarks(stores);
             host.sessions_state().observe_composers(watermarks);
             host.apply_session_selection();
         }
     }
 
-    fn on_frame(&self, host: &H, facts: &HostFacts<'_>) {
+    fn on_frame(&self, host: &H, stores: &StoreSlots, facts: &HostFacts<'_>) {
         if !host.sessions_connection_present() {
             return;
         }
@@ -75,7 +75,7 @@ impl<H: SessionsWindowHost> WorkspaceWindowPlugin<H> for SessionsPlugin {
         if !facts.accepted_snapshot
             && let Some(scoped) = sessions.and_then(SessionsHandle::try_take)
             && (scoped.scope.request == 0 || scoped.scope.request == facts.request)
-            && let Some(slot) = store::slot(host.sessions_stores())
+            && let Some(slot) = store::slot(stores)
         {
             slot.write(|store| store.apply(scoped.value, false));
             host.on_model_published();
@@ -91,7 +91,7 @@ impl<H: SessionsWindowHost> WorkspaceWindowPlugin<H> for SessionsPlugin {
         host.reconcile_composers();
     }
 
-    fn on_cleanup(&self, host: &H) {
+    fn on_cleanup(&self, host: &H, _stores: &StoreSlots) {
         host.sessions_state().cleanup_composers();
     }
 }

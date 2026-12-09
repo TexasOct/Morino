@@ -6,7 +6,7 @@
 
 pub use octarium_ui_plugin_wire::{FramePhase, HostFacts};
 
-use crate::slot::StoreSlotFactory;
+use crate::slot::{StoreSlotFactory, StoreSlots};
 
 /// One built-in window plugin.
 ///
@@ -24,17 +24,17 @@ pub trait WorkspaceWindowPlugin<C> {
         Vec::new()
     }
 
-    fn on_pre_frame(&self, _cx: &C) {}
+    fn on_pre_frame(&self, _cx: &C, _stores: &StoreSlots) {}
 
-    fn on_before_snapshot(&self, _cx: &C) {}
+    fn on_before_snapshot(&self, _cx: &C, _stores: &StoreSlots) {}
 
-    fn on_snapshot(&self, _cx: &C, _facts: &HostFacts<'_>) {}
+    fn on_snapshot(&self, _cx: &C, _stores: &StoreSlots, _facts: &HostFacts<'_>) {}
 
     /// Called around the accepted model's publication. Only
     /// [`FramePhase::PublishBefore`] and [`FramePhase::PublishAfter`] arrive here.
-    fn on_publish(&self, _cx: &C, _phase: FramePhase) {}
+    fn on_publish(&self, _cx: &C, _stores: &StoreSlots, _phase: FramePhase) {}
 
-    fn on_frame(&self, _cx: &C, _facts: &HostFacts<'_>) {}
+    fn on_frame(&self, _cx: &C, _stores: &StoreSlots, _facts: &HostFacts<'_>) {}
 
-    fn on_cleanup(&self, _cx: &C) {}
+    fn on_cleanup(&self, _cx: &C, _stores: &StoreSlots) {}
 }

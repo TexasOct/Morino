@@ -276,7 +276,11 @@ impl ViewState {
             }
         });
         let releasing = state.clone();
-        cleanup(move || releasing.workspace_mount.cleanup(&releasing));
+        cleanup(move || {
+            releasing
+                .workspace_mount
+                .cleanup(&releasing, &releasing.stores)
+        });
         state
     }
 
@@ -287,12 +291,12 @@ impl ViewState {
         self.poll_drag_activation();
         self.poll_close_jobs();
         self.poll_name();
-        self.workspace_mount.pre_frame(self);
+        self.workspace_mount.pre_frame(self, &self.stores);
         let Some(poller) = &self.connection else {
             return;
         };
         let model = self.model;
-        self.workspace_mount.before_snapshot(self);
+        self.workspace_mount.before_snapshot(self, &self.stores);
         let mut accepted_snapshot = false;
         if let Some(next) = poller.take().filter(|next| {
             if next.selected.is_none()
@@ -316,7 +320,7 @@ impl ViewState {
             let next = Model::from(next);
             let snapshot_facts = super::model::Facts::of(&next);
             self.workspace_mount
-                .apply_snapshot(self, &snapshot_facts.host(false));
+                .apply_snapshot(self, &self.stores, &snapshot_facts.host(false));
             let observed = next.status == Status::Observing
                 && model.with_untracked(|current| current.status == Status::OpeningWorkspace);
             let request = next.request;
@@ -335,7 +339,7 @@ impl ViewState {
         self.poll_project_registration();
         let facts = model.with_untracked(super::model::Facts::of);
         self.workspace_mount
-            .poll_frame(self, &facts.host(accepted_snapshot));
+            .poll_frame(self, &self.stores, &facts.host(accepted_snapshot));
         // The Files and Sessions stores each own their publication's diagnostic;
         // the window shows them once and keeps one error slot.
         if let Some(error) = octarium_ui_files::store::take_error(&self.stores) {
@@ -351,6 +355,7 @@ impl ViewState {
     pub(super) fn publish_accepted_model(&self, next: Model) {
         self.workspace_mount.publish(
             self,
+            &self.stores,
             octarium_ui_workspace::window::FramePhase::PublishBefore,
         );
         self.model.set(next);
@@ -365,6 +370,7 @@ impl ViewState {
         // copy of the model.
         self.workspace_mount.publish(
             self,
+            &self.stores,
             octarium_ui_workspace::window::FramePhase::PublishAfter,
         );
     }

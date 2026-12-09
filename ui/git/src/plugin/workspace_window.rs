@@ -26,7 +26,7 @@ impl<H: GitWindowHost> WorkspaceWindowPlugin<H> for GitPlugin {
         vec![Box::new(GitSlotFactory)]
     }
 
-    fn on_snapshot(&self, host: &H, _facts: &HostFacts<'_>) {
+    fn on_snapshot(&self, host: &H, stores: &StoreSlots, _facts: &HostFacts<'_>) {
         if !host.git_connection_present() {
             return;
         }
@@ -35,19 +35,19 @@ impl<H: GitWindowHost> WorkspaceWindowPlugin<H> for GitPlugin {
         };
         let _ = git.try_take();
         let publication = git.snapshot();
-        if let Some(slot) = store::slot(host.git_stores()) {
+        if let Some(slot) = store::slot(stores) {
             slot.write(|store| store.apply_snapshot(publication));
         }
     }
 
-    fn on_frame(&self, host: &H, facts: &HostFacts<'_>) {
+    fn on_frame(&self, host: &H, stores: &StoreSlots, facts: &HostFacts<'_>) {
         if !host.git_connection_present() {
             return;
         }
         if !facts.accepted_snapshot
             && let Some(git) = host.git_handle()
             && let Some(scoped) = git.try_take()
-            && let Some(slot) = store::slot(host.git_stores())
+            && let Some(slot) = store::slot(stores)
         {
             let accept_view = scoped.scope.request == 0 || scoped.scope.request == facts.request;
             slot.write(|store| store.apply_frame(scoped.value, accept_view));

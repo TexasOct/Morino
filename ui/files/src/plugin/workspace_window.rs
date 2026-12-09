@@ -54,11 +54,11 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
         vec![Box::new(FilesSlotFactory)]
     }
 
-    fn on_snapshot(&self, host: &H, facts: &HostFacts<'_>) {
+    fn on_snapshot(&self, host: &H, stores: &StoreSlots, facts: &HostFacts<'_>) {
         if !host.files_connection_present() {
             return;
         }
-        let Some(slot) = store::slot(host.files_stores()) else {
+        let Some(slot) = store::slot(stores) else {
             return;
         };
         let files = host.files_handle();
@@ -75,9 +75,9 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
         }
     }
 
-    fn on_publish(&self, host: &H, phase: FramePhase) {
+    fn on_publish(&self, host: &H, stores: &StoreSlots, phase: FramePhase) {
         if phase == FramePhase::PublishBefore
-            && let Some(slot) = store::slot(host.files_stores())
+            && let Some(slot) = store::slot(stores)
         {
             // Only the file editor can change Files Tree's composition state.
             let composing = host.files_state().composing.get_untracked();
@@ -85,11 +85,11 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
         }
     }
 
-    fn on_frame(&self, host: &H, facts: &HostFacts<'_>) {
+    fn on_frame(&self, host: &H, stores: &StoreSlots, facts: &HostFacts<'_>) {
         if !host.files_connection_present() {
             return;
         }
-        let Some(slot) = store::slot(host.files_stores()) else {
+        let Some(slot) = store::slot(stores) else {
             return;
         };
         let files_handle = host.files_handle();

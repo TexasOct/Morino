@@ -46,7 +46,7 @@ pub(crate) fn registry() -> TabRegistry {
     let mut registry = TabRegistry::new();
     registry.register(Box::new(
         octarium_ui_sessions::window::kind::SessionKind::new(kind_host!(
-            octarium_ui_sessions::window::kind::SessionKindHost
+            octarium_ui_sessions::window::tab::SessionTabHost
         )),
     ));
     registry.register(Box::new(octarium_ui_terminal::kind::TerminalKind::new()));

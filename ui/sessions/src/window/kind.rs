@@ -33,21 +33,7 @@ use crate::{
     },
 };
 
-/// Window facts and actions the Sessions tab kind needs.
-pub trait SessionKindHost: SessionTabHost {
-    fn saved_session_labels(&self, workspace: &WorkspaceKey) -> Option<Rc<SessionTabLabels>>;
-    fn session_tab_facts(
-        &self,
-        key: &SessionKey,
-        cached: Option<&SessionTabLabel>,
-    ) -> SessionTabFacts;
-    fn session_rows(&self) -> Vec<SessionRow>;
-    fn dock_session_closed(&self, workspace: &WorkspaceKey, key: &SessionKey) -> bool;
-    fn session_host_retention_pending(&self, key: &SessionKey) -> bool;
-    fn close_session_host(&self, key: &SessionKey, incarnation: Option<u64>);
-}
-
-type Resolver = Rc<dyn Fn(&dyn TabHost) -> Option<Rc<dyn SessionKindHost>>>;
+type Resolver = Rc<dyn Fn(&dyn TabHost) -> Option<Rc<dyn SessionTabHost>>>;
 
 /// The built-in Sessions kind.
 pub struct SessionKind {
@@ -57,9 +43,7 @@ pub struct SessionKind {
 }
 
 impl SessionKind {
-    pub fn new(
-        resolve: impl Fn(&dyn TabHost) -> Option<Rc<dyn SessionKindHost>> + 'static,
-    ) -> Self {
+    pub fn new(resolve: impl Fn(&dyn TabHost) -> Option<Rc<dyn SessionTabHost>> + 'static) -> Self {
         let host: Resolver = Rc::new(resolve);
         Self {
             host: host.clone(),
@@ -68,7 +52,7 @@ impl SessionKind {
         }
     }
 
-    fn host(&self, host: &dyn TabHost) -> Option<Rc<dyn SessionKindHost>> {
+    fn host(&self, host: &dyn TabHost) -> Option<Rc<dyn SessionTabHost>> {
         (self.host)(host)
     }
 }

@@ -2,8 +2,15 @@
 //! restore and drag identity. The window supplies facts and actions; the
 //! feature owns the rules.
 
+use std::rc::Rc;
+
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
+use octarium_domain::workspace::{SessionTabLabel, SessionTabLabels};
 use octarium_ui_window::{pane::PaneItem, placement::ResourceIdentity};
+
+use crate::reading::row::SessionRow;
+
+use super::SessionTabFacts;
 
 /// Facts a session row carries into placement identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +34,22 @@ pub trait SessionTabHost {
     fn selected_host_present(&self) -> bool;
     /// Admit the session for a restored native host, restoring leaf focus.
     fn admit_preserving_active(&self, key: &SessionKey);
+    /// The saved labels one workspace persisted, for a cold tab.
+    fn saved_session_labels(&self, workspace: &WorkspaceKey) -> Option<Rc<SessionTabLabels>>;
+    /// The facts one session tab merges: observed title, settings and saved label.
+    fn session_tab_facts(
+        &self,
+        key: &SessionKey,
+        cached: Option<&SessionTabLabel>,
+    ) -> SessionTabFacts;
+    /// The observed rows, for the activity tracker and the close summary.
+    fn session_rows(&self) -> Vec<SessionRow>;
+    /// Whether this session's tab was closed in `workspace`.
+    fn dock_session_closed(&self, workspace: &WorkspaceKey, key: &SessionKey) -> bool;
+    /// Whether a native session host still holds unretired input for `key`.
+    fn session_host_retention_pending(&self, key: &SessionKey) -> bool;
+    /// Close the native session host for `key` at `incarnation`.
+    fn close_session_host(&self, key: &SessionKey, incarnation: Option<u64>);
 }
 
 pub fn select<H: SessionTabHost + ?Sized>(host: &H, item: &PaneItem) {

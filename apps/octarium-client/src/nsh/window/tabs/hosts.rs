@@ -8,7 +8,6 @@ use std::any::Any;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{SessionTabLabel, SessionTabLabels};
 use octarium_ui_sessions::reading::row::SessionRow;
-use octarium_ui_sessions::window::kind::SessionKindHost;
 use octarium_ui_sessions::window::tab::SessionTabFacts;
 use octarium_ui_sessions::window::tab::{SessionRowFacts, SessionTabHost};
 use octarium_ui_window::window::tab::{
@@ -85,9 +84,7 @@ impl SessionTabHost for ViewState {
         self.admit_session(key.clone());
         self.topology.update(|tree| tree.focus(active));
     }
-}
 
-impl SessionKindHost for ViewState {
     fn saved_session_labels(
         &self,
         workspace: &WorkspaceKey,

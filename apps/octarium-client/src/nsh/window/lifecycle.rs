@@ -346,6 +346,12 @@ impl ViewState {
             }
         }
         self.poll_project_registration();
+        if self.connection.is_some() {
+            // The file name and navigation exchanges settle before the frame's
+            // slots are read, so the polls stay ahead of the plugin pass.
+            self.poll_file_name();
+            self.poll_file_navigation();
+        }
         let facts = model.with_untracked(super::model::Facts::of);
         self.workspace_mount.poll_frame(
             self,

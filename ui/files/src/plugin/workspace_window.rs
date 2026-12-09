@@ -30,8 +30,6 @@ pub trait FilesPluginHost: 'static {
 
     fn files_state(&self) -> &FilesWindowState;
     fn files_connection_present(&self) -> bool;
-    fn poll_file_name(&self);
-    fn poll_file_navigation(&self);
 }
 
 pub struct FilesPlugin;
@@ -123,8 +121,6 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
         {
             slot.write(|store| store.apply_frame(scoped.value));
         }
-        host.poll_file_name();
-        host.poll_file_navigation();
         let active = compute_active_file(slot, facts, files_handle);
         let composing = host.files_state().composing.get_untracked();
         slot.write(|store| store.apply_window_state(active, composing));

@@ -16,14 +16,6 @@ impl FilesPluginHost for ViewState {
     fn files_connection_present(&self) -> bool {
         self.connection.is_some()
     }
-
-    fn poll_file_name(&self) {
-        ViewState::poll_file_name(self);
-    }
-
-    fn poll_file_navigation(&self) {
-        ViewState::poll_file_navigation(self);
-    }
 }
 
 impl GitWindowHost for ViewState {

@@ -153,11 +153,12 @@ impl TabKind for TerminalKind {
     fn save(
         &self,
         host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
         _workspace: &WorkspaceKey,
         item: &PaneItem,
         _labels: &mut SessionTabLabels,
     ) -> Option<SavedPayload> {
-        host.persistence_host()?.save(&KIND_ID, item)
+        (ops.persistence.save)(host, &KIND_ID, item)
     }
 
     fn accepts(&self, payload: &WorkspacePanelPayload) -> bool {
@@ -170,13 +171,12 @@ impl TabKind for TerminalKind {
     fn restore(
         &self,
         host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
         workspace: &WorkspaceKey,
         payload: WorkspacePanelPayload,
         _unopened: &mut UnopenedFiles,
     ) -> Result<PaneItem, String> {
-        host.persistence_host()
-            .ok_or_else(|| UNSUPPORTED_TAB.to_owned())?
-            .restore(&KIND_ID, workspace, payload)
+        (ops.persistence.restore)(host, &KIND_ID, workspace, payload)
     }
 
     fn resource(
@@ -257,6 +257,12 @@ mod tests {
             },
             resource: octarium_ui_window::window::tab::ResourceOps {
                 resource: std::rc::Rc::new(|_, _, _| None),
+            },
+            persistence: octarium_ui_window::window::tab::PersistenceOps {
+                save: std::rc::Rc::new(|_, _, _| None),
+                restore: std::rc::Rc::new(|_, _, _, _| {
+                    Err("no window persistence in this test".to_owned())
+                }),
             },
         }
     }

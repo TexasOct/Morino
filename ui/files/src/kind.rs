@@ -109,6 +109,7 @@ impl TabKind for FileKind {
     fn save(
         &self,
         _host: &dyn TabHost,
+        _ops: &octarium_ui_window::window::tab::TabOps,
         _workspace: &WorkspaceKey,
         item: &PaneItem,
         _labels: &mut SessionTabLabels,
@@ -123,6 +124,7 @@ impl TabKind for FileKind {
     fn restore(
         &self,
         _host: &dyn TabHost,
+        _ops: &octarium_ui_window::window::tab::TabOps,
         workspace: &WorkspaceKey,
         payload: WorkspacePanelPayload,
         unopened: &mut UnopenedFiles,

@@ -9,6 +9,7 @@ pub(crate) mod persistence;
 use std::{any::Any, cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::ReadSignal;
+use octarium_api::WorkspaceKey;
 use octarium_ui_plugin_wire::KindId;
 use octarium_ui_window::dock::tabs::DockCopy;
 use octarium_ui_workspace::window::WorkspaceWindowMount;
@@ -17,7 +18,7 @@ use super::pane::{item::PaneItem, projection::Pane};
 use octarium_ui_window::window::{
     kinds::TabRegistry,
     tab::{
-        MenuOps, ResourceOps, TabCloseHost, TabDragHost, TabHost, TabOps, TabPersistenceHost,
+        MenuOps, PersistenceOps, ResourceOps, TabCloseHost, TabDragHost, TabHost, TabOps,
         TabPresentationHost, TabSelectionHost,
     },
 };
@@ -79,10 +80,6 @@ impl TabHost for ViewState {
     }
 
     fn selection_host(&self) -> Option<&dyn TabSelectionHost> {
-        Some(self)
-    }
-
-    fn persistence_host(&self) -> Option<&dyn TabPersistenceHost> {
         Some(self)
     }
 
@@ -207,6 +204,20 @@ pub(crate) fn ops() -> TabOps {
                 let state = client(host)?;
                 state.resource(kind, item)
             }),
+        },
+        persistence: PersistenceOps {
+            save: std::rc::Rc::new(|host: &dyn TabHost, kind: &KindId, item: &PaneItem| {
+                client(host)?.persistence_save(kind, item)
+            }),
+            restore: std::rc::Rc::new(
+                |host: &dyn TabHost,
+                 kind: &KindId,
+                 workspace: &WorkspaceKey,
+                 payload: octarium_domain::workspace::WorkspacePanelPayload| {
+                    let state = client(host).ok_or_else(|| "no window for this kind".to_owned())?;
+                    state.persistence_restore(kind, workspace, payload)
+                },
+            ),
         },
     }
 }

@@ -320,7 +320,7 @@ pub(crate) fn save(
     labels: &mut octarium_domain::workspace::SessionTabLabels,
 ) -> Option<octarium_ui_window::window::tab::SavedPayload> {
     with_kind(state, &item.kind(), |kind| {
-        kind.save(state, workspace, item, labels)
+        kind.save(state, &state.ops, workspace, item, labels)
     })
     .flatten()
 }
@@ -337,7 +337,7 @@ pub(crate) fn restore(
         .iter()
         .find(|kind| kind.accepts(&payload))
         .ok_or_else(|| octarium_ui_window::window::tab::UNSUPPORTED_TAB.to_owned())?;
-    kind.restore(state, workspace, payload, unopened)
+    kind.restore(state, &state.ops, workspace, payload, unopened)
 }
 
 pub(crate) fn checkpoints(state: &ViewState, identity: &ResourceIdentity) -> bool {

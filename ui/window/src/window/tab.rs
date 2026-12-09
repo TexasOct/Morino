@@ -61,11 +61,6 @@ pub trait TabHost {
         None
     }
 
-    /// The window's payload persistence for a kind.
-    fn persistence_host(&self) -> Option<&dyn TabPersistenceHost> {
-        None
-    }
-
     /// The window's close policy for a kind.
     fn close_host(&self) -> Option<&dyn TabCloseHost> {
         None
@@ -102,6 +97,21 @@ pub trait TabPresentationHost {
 pub struct TabOps {
     pub menu: MenuOps,
     pub resource: ResourceOps,
+    pub persistence: PersistenceOps,
+}
+
+/// Saving and restoring a kind's payload, supplied by the window that hosts it.
+#[derive(Clone)]
+pub struct PersistenceOps {
+    pub save: std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, &PaneItem) -> Option<SavedPayload>>,
+    pub restore: std::rc::Rc<
+        dyn Fn(
+            &dyn TabHost,
+            &KindId,
+            &WorkspaceKey,
+            WorkspacePanelPayload,
+        ) -> Result<PaneItem, String>,
+    >,
 }
 
 /// A kind's resource identity, supplied by the window that hosts it.
@@ -192,17 +202,6 @@ impl From<WorkspacePanelPayload> for SavedPayload {
     fn from(payload: WorkspacePanelPayload) -> Self {
         Self::Known(payload)
     }
-}
-
-/// Saving and restoring a kind's tab payload.
-pub trait TabPersistenceHost {
-    fn save(&self, kind: &KindId, item: &PaneItem) -> Option<SavedPayload>;
-    fn restore(
-        &self,
-        kind: &KindId,
-        workspace: &WorkspaceKey,
-        payload: WorkspacePanelPayload,
-    ) -> Result<PaneItem, String>;
 }
 
 /// Moving and selecting a kind's tab in the window.
@@ -497,6 +496,7 @@ pub trait TabKind {
     fn save(
         &self,
         _host: &dyn TabHost,
+        _ops: &TabOps,
         _workspace: &WorkspaceKey,
         item: &PaneItem,
         _labels: &mut SessionTabLabels,
@@ -519,6 +519,7 @@ pub trait TabKind {
     fn restore(
         &self,
         _host: &dyn TabHost,
+        _ops: &TabOps,
         _workspace: &WorkspaceKey,
         _payload: WorkspacePanelPayload,
         _unopened: &mut UnopenedFiles,

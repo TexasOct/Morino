@@ -100,6 +100,7 @@ impl TabKind for BrowserKind {
     fn save(
         &self,
         host: &dyn TabHost,
+        _ops: &octarium_ui_window::window::tab::TabOps,
         workspace: &WorkspaceKey,
         item: &PaneItem,
         _labels: &mut SessionTabLabels,
@@ -116,6 +117,7 @@ impl TabKind for BrowserKind {
     fn restore(
         &self,
         _host: &dyn TabHost,
+        _ops: &octarium_ui_window::window::tab::TabOps,
         _workspace: &WorkspaceKey,
         payload: WorkspacePanelPayload,
         _unopened: &mut UnopenedFiles,
@@ -146,6 +148,26 @@ mod tests {
         assert!(!kind().requires_backend());
     }
 
+    /// No window commands: the restore path this test covers needs none.
+    fn ops() -> octarium_ui_window::window::tab::TabOps {
+        octarium_ui_window::window::tab::TabOps {
+            menu: octarium_ui_window::window::tab::MenuOps {
+                blocked: std::rc::Rc::new(|_, _| false),
+                create: std::rc::Rc::new(|_, _| {}),
+                create_agent: std::rc::Rc::new(|_, _, _| {}),
+            },
+            resource: octarium_ui_window::window::tab::ResourceOps {
+                resource: std::rc::Rc::new(|_, _, _| None),
+            },
+            persistence: octarium_ui_window::window::tab::PersistenceOps {
+                save: std::rc::Rc::new(|_, _, _| None),
+                restore: std::rc::Rc::new(|_, _, _, _| {
+                    Err("no window persistence in this test".to_owned())
+                }),
+            },
+        }
+    }
+
     #[test]
     fn a_window_without_its_host_still_restores_its_tab() {
         let browser = WorkspacePanelPayload::Browser {
@@ -155,6 +177,7 @@ mod tests {
         let item = kind()
             .restore(
                 &NoHost,
+                &crate::kind::tests::ops(),
                 &crate::kind::tests::workspace(),
                 browser,
                 &mut Default::default(),

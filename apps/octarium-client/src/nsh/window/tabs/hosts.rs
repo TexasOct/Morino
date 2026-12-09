@@ -11,9 +11,7 @@ use octarium_ui_plugin_wire::KindId;
 use octarium_ui_sessions::reading::row::SessionRow;
 use octarium_ui_sessions::window::tab::SessionTabFacts;
 use octarium_ui_sessions::window::tab::{SessionRowFacts, SessionTabHost};
-use octarium_ui_window::window::tab::{
-    TabCloseHost, TabDragHost, TabPersistenceHost, TabSelectionHost,
-};
+use octarium_ui_window::window::tab::{TabCloseHost, TabDragHost, TabSelectionHost};
 use octarium_ui_window::{
     dock::tiling::{Edge, LeafId},
     pane::PaneItem,
@@ -307,8 +305,8 @@ impl TabSelectionHost for ViewState {
     }
 }
 
-impl TabPersistenceHost for ViewState {
-    fn save(
+impl ViewState {
+    pub(crate) fn persistence_save(
         &self,
         kind: &KindId,
         item: &PaneItem,
@@ -324,7 +322,7 @@ impl TabPersistenceHost for ViewState {
             .map(octarium_ui_window::window::tab::SavedPayload::Known)
     }
 
-    fn restore(
+    pub(crate) fn persistence_restore(
         &self,
         kind: &KindId,
         workspace: &WorkspaceKey,

@@ -275,6 +275,7 @@ impl octarium_ui_window::window::tab::TabKind for GitKind {
     fn save(
         &self,
         _host: &dyn octarium_ui_window::window::tab::TabHost,
+        _ops: &octarium_ui_window::window::tab::TabOps,
         workspace: &WorkspaceKey,
         item: &PaneItem,
         _labels: &mut octarium_domain::workspace::SessionTabLabels,
@@ -289,6 +290,7 @@ impl octarium_ui_window::window::tab::TabKind for GitKind {
     fn restore(
         &self,
         _host: &dyn octarium_ui_window::window::tab::TabHost,
+        _ops: &octarium_ui_window::window::tab::TabOps,
         workspace: &WorkspaceKey,
         payload: WorkspacePanelPayload,
         _unopened: &mut octarium_ui_window::window::tab::UnopenedFiles,

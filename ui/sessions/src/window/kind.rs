@@ -172,6 +172,7 @@ impl TabKind for SessionKind {
     fn save(
         &self,
         host: &dyn TabHost,
+        _ops: &octarium_ui_window::window::tab::TabOps,
         workspace: &WorkspaceKey,
         item: &PaneItem,
         labels: &mut SessionTabLabels,
@@ -192,6 +193,7 @@ impl TabKind for SessionKind {
     fn restore(
         &self,
         _host: &dyn TabHost,
+        _ops: &octarium_ui_window::window::tab::TabOps,
         workspace: &WorkspaceKey,
         payload: WorkspacePanelPayload,
         _unopened: &mut UnopenedFiles,
@@ -334,13 +336,39 @@ mod tests {
         }
     }
 
+    /// No window commands: the restore path this test covers needs none.
+    fn ops() -> octarium_ui_window::window::tab::TabOps {
+        octarium_ui_window::window::tab::TabOps {
+            menu: octarium_ui_window::window::tab::MenuOps {
+                blocked: std::rc::Rc::new(|_, _| false),
+                create: std::rc::Rc::new(|_, _| {}),
+                create_agent: std::rc::Rc::new(|_, _, _| {}),
+            },
+            resource: octarium_ui_window::window::tab::ResourceOps {
+                resource: std::rc::Rc::new(|_, _, _| None),
+            },
+            persistence: octarium_ui_window::window::tab::PersistenceOps {
+                save: std::rc::Rc::new(|_, _, _| None),
+                restore: std::rc::Rc::new(|_, _, _, _| {
+                    Err("no window persistence in this test".to_owned())
+                }),
+            },
+        }
+    }
+
     #[test]
     fn a_saved_session_restores_as_a_session_tab() {
         let workspace = workspace();
         let session = octarium_domain::SessionId::new("session");
         let payload = WorkspacePanelPayload::Session(session.clone());
         let item = kind()
-            .restore(&NoHost, &workspace, payload, &mut Default::default())
+            .restore(
+                &NoHost,
+                &ops(),
+                &workspace,
+                payload,
+                &mut Default::default(),
+            )
             .expect("restored tab");
         assert_eq!(item.as_session(), Some(&SessionKey { workspace, session }));
     }

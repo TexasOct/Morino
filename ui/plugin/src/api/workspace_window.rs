@@ -8,10 +8,17 @@ use std::any::Any;
 
 pub use octarium_ui_plugin_wire::{FramePhase, HostFacts};
 
-use crate::{
-    host::window::WindowFeatureHandles,
-    slot::{StoreSlotFactory, StoreSlots},
-};
+use crate::slot::{StoreSlotFactory, StoreSlots};
+
+/// Window facts a feature may read, as owned data.
+///
+/// A feature never holds the window's own tables: whatever it needs from the
+/// window is written here once per frame by the window that owns it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowFacts {
+    /// The file editor is composing, so the tree must not rebuild under it.
+    pub files_composing: bool,
+}
 
 /// What a plugin may read while the window calls it for a frame.
 ///
@@ -23,8 +30,8 @@ pub struct FrameServices<'a> {
     pub stores: &'a StoreSlots,
     /// The runtime handle table, downcast with [`FrameServices::table`].
     pub features: &'a dyn Any,
-    /// The window's feature handles, for a plugin that keeps state there.
-    pub window: &'a WindowFeatureHandles,
+    /// What the window keeps that a feature may read this frame.
+    pub facts: &'a WindowFacts,
 }
 
 impl FrameServices<'_> {

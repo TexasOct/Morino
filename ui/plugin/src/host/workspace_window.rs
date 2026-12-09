@@ -161,7 +161,7 @@ mod tests {
         let services = FrameServices {
             stores: &crate::slot::StoreSlots::default(),
             features: &(),
-            window: &crate::host::window::WindowFeatureHandles::default(),
+            facts: &crate::api::workspace_window::WindowFacts::default(),
         };
         let accepted = HostFacts {
             request: 1,

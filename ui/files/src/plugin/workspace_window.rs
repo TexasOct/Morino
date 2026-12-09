@@ -9,10 +9,7 @@ use octarium_ui_plugin::{
 use octarium_ui_runtime::feature::FeatureHandles;
 
 use super::FilesPublications;
-use crate::{
-    store::{self, FilesSlot, FilesSlotFactory},
-    window::FilesWindowState,
-};
+use crate::store::{self, FilesSlot, FilesSlotFactory};
 
 pub struct FilesPlugin;
 
@@ -29,10 +26,7 @@ fn files_present(services: &FrameServices<'_>) -> bool {
 
 /// Whether the file editor is composing, which only it can change.
 fn files_composing(services: &FrameServices<'_>) -> bool {
-    services
-        .window
-        .get::<FilesWindowState>()
-        .is_some_and(|window| window.composing.get_untracked())
+    services.facts.files_composing
 }
 
 /// The selected workspace's active canonical file, from the observation the

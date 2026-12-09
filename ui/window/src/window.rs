@@ -5,7 +5,9 @@ use octarium_ui_theme::style;
 
 /// Window plugin contracts, re-exported so a window does not depend on the
 /// plugin crate directly.
-pub use octarium_ui_plugin::api::workspace_window::{FramePhase, FrameServices, HostFacts};
+pub use octarium_ui_plugin::api::workspace_window::{
+    FramePhase, FrameServices, HostFacts, WindowFacts,
+};
 
 pub mod close;
 pub mod drag;

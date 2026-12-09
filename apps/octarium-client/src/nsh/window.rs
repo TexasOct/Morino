@@ -176,7 +176,11 @@ pub(crate) struct ViewState {
     /// The native bodies the pane card mounts, assembled from the same feature
     /// list as the registry.
     pub(super) bodies: Rc<octarium_ui_window::dock::body::DockBodies<ViewState>>,
-    window_features: Rc<octarium_ui_window::feature::WindowFeatureHandles>,
+    /// Feature window state, typed: a feature's views read its own field.
+    pub(crate) browser_window: BrowserWindow,
+    pub(crate) files_window: FilesWindow,
+    pub(crate) sessions_window: SessionsWindow,
+    pub(crate) terminal_window: TerminalWindow,
     workspace_mount: Rc<octarium_ui_workspace::window::WorkspaceWindowMount>,
     /// Feature-owned stores, created under this window's owner. The client
     /// moves them and never names a feature store type.

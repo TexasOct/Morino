@@ -39,28 +39,20 @@ impl ViewState {
         })
     }
 
-    pub(crate) fn window_feature<H: 'static>(&self) -> Option<&H> {
-        self.window_features.get::<H>()
-    }
-
     pub(crate) fn browser_window(&self) -> &BrowserWindow {
-        self.window_feature::<BrowserWindow>()
-            .expect("browser window feature installed")
+        &self.browser_window
     }
 
     pub(crate) fn files_window(&self) -> &FilesWindow {
-        self.window_feature::<FilesWindow>()
-            .expect("files window feature installed")
+        &self.files_window
     }
 
     pub(crate) fn sessions_window(&self) -> &SessionsWindow {
-        self.window_feature::<SessionsWindow>()
-            .expect("sessions window feature installed")
+        &self.sessions_window
     }
 
     pub(crate) fn terminal_window(&self) -> &TerminalWindow {
-        self.window_feature::<TerminalWindow>()
-            .expect("terminal window feature installed")
+        &self.terminal_window
     }
 
     pub(crate) fn navigation_blocked(&self) -> bool {
@@ -152,7 +144,7 @@ impl ViewState {
             },
         );
         let workspace_mount = Rc::new(plugins::mount(registrations));
-        let window_features = assembly.windows;
+        let windows = assembly.windows;
         let tab_registry = Rc::new(assembly.registry);
         let bodies = Rc::new(assembly.bodies);
         super::tabs::assert_declared(&tab_registry, &workspace_mount);
@@ -202,7 +194,10 @@ impl ViewState {
             content_focus: Default::default(),
             tab_registry,
             bodies,
-            window_features: Rc::new(window_features),
+            browser_window: windows.browser,
+            files_window: windows.files,
+            sessions_window: windows.sessions,
+            terminal_window: windows.terminal,
             workspace_mount,
             stores,
             focused_content: signal(None),
@@ -251,7 +246,7 @@ impl ViewState {
         cleanup(move || {
             releasing
                 .workspace_mount
-                .cleanup(&releasing.frame_services());
+                .cleanup(&releasing.frame_services(&releasing.window_facts()));
             releasing.sessions_cleanup()
         });
         state
@@ -264,13 +259,15 @@ impl ViewState {
         self.poll_drag_activation();
         self.poll_close_jobs();
         self.poll_name();
-        self.workspace_mount.pre_frame(&self.frame_services());
+        self.workspace_mount
+            .pre_frame(&self.frame_services(&self.window_facts()));
         self.sessions_pre_frame();
         let Some(poller) = &self.connection else {
             return;
         };
         let model = self.model;
-        self.workspace_mount.before_snapshot(&self.frame_services());
+        self.workspace_mount
+            .before_snapshot(&self.frame_services(&self.window_facts()));
         self.sessions_before_snapshot();
         let mut accepted_snapshot = false;
         if let Some(next) = poller.take().filter(|next| {
@@ -294,8 +291,10 @@ impl ViewState {
             // edit success proofs travel independently of observation.
             let next = Model::from(next);
             let snapshot_facts = super::model::Facts::of(&next);
-            self.workspace_mount
-                .apply_snapshot(&self.frame_services(), &snapshot_facts.host(false));
+            self.workspace_mount.apply_snapshot(
+                &self.frame_services(&self.window_facts()),
+                &snapshot_facts.host(false),
+            );
             let observed = next.status == Status::Observing
                 && model.with_untracked(|current| current.status == Status::OpeningWorkspace);
             let request = next.request;
@@ -322,7 +321,7 @@ impl ViewState {
         let facts = facts.host(accepted_snapshot);
         let published = self
             .workspace_mount
-            .poll_frame(&self.frame_services(), &facts);
+            .poll_frame(&self.frame_services(&self.window_facts()), &facts);
         self.sessions_after_frame(published);
         // The Files and Sessions stores each own their publication's diagnostic;
         // the window shows them once and keeps one error slot.
@@ -335,11 +334,21 @@ impl ViewState {
     }
 
     /// The tables a plugin reads while the window calls it.
-    fn frame_services(&self) -> octarium_ui_window::window::FrameServices<'_> {
+    /// What a feature may read from the window this frame.
+    fn window_facts(&self) -> octarium_ui_window::window::WindowFacts {
+        octarium_ui_window::window::WindowFacts {
+            files_composing: self.files_window().composing.get_untracked(),
+        }
+    }
+
+    fn frame_services<'a>(
+        &'a self,
+        facts: &'a octarium_ui_window::window::WindowFacts,
+    ) -> octarium_ui_window::window::FrameServices<'a> {
         octarium_ui_window::window::FrameServices {
             stores: &self.stores,
             features: self.feature_handles(),
-            window: &self.window_features,
+            facts,
         }
     }
 
@@ -354,7 +363,7 @@ impl ViewState {
     /// The poller performs the workspace/request acceptance check before entry.
     pub(super) fn publish_accepted_model(&self, next: Model) {
         self.workspace_mount.publish(
-            &self.frame_services(),
+            &self.frame_services(&self.window_facts()),
             octarium_ui_workspace::window::FramePhase::PublishBefore,
         );
         self.model.set(next);
@@ -368,7 +377,7 @@ impl ViewState {
         // Plugins read their own stores, so the after-publish phase needs no
         // copy of the model.
         self.workspace_mount.publish(
-            &self.frame_services(),
+            &self.frame_services(&self.window_facts()),
             octarium_ui_workspace::window::FramePhase::PublishAfter,
         );
         self.sessions_publish_after();

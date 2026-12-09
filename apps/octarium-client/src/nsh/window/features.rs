@@ -17,7 +17,6 @@ use octarium_ui_plugin_wire::KindId;
 use octarium_ui_runtime::feature::RuntimeEnv;
 use octarium_ui_window::{
     dock::body::DockBodies,
-    feature::WindowFeatureHandles,
     window::{kinds::TabRegistry, tab::TabKind},
 };
 use octarium_ui_workspace::window::{Registration, registration};
@@ -34,13 +33,24 @@ pub(crate) struct WindowScope {
     pub(crate) sessions: Option<octarium_ui_sessions::plugin::SessionsHandle>,
 }
 
+/// Window state the features keep, typed.
+///
+/// The client owns these four; a feature's views read them through the window's
+/// accessors. They are fields rather than an erased table, so a missing one is a
+/// field missing at construction instead of a downcast that panics at render.
+pub(crate) struct WindowStates {
+    pub(crate) browser: BrowserWindow,
+    pub(crate) files: FilesWindow,
+    pub(crate) sessions: SessionsWindow,
+    pub(crate) terminal: TerminalWindow,
+}
+
 /// Everything one feature contributes to a window.
 #[derive(Default)]
 pub(crate) struct Feature {
     plugin: Option<Registration>,
     kinds: Vec<Box<dyn TabKind>>,
     bodies: Vec<(KindId, Body)>,
-    window: Option<Box<dyn FnOnce(&WindowScope, &mut WindowFeatureHandles)>>,
 }
 
 impl Feature {
@@ -58,14 +68,6 @@ impl Feature {
 
     fn body(mut self, kind: KindId, body: Body) -> Self {
         self.bodies.push((kind, body));
-        self
-    }
-
-    fn window(
-        mut self,
-        install: impl FnOnce(&WindowScope, &mut WindowFeatureHandles) + 'static,
-    ) -> Self {
-        self.window = Some(Box::new(install));
         self
     }
 }
@@ -86,16 +88,12 @@ pub(crate) fn features(env: Option<&RuntimeEnv>) -> io::Result<Vec<Feature>> {
     )))
     .kind(octarium_ui_sessions::window::kind::SessionKind::new(
         tabs::session_host,
-    ))
-    .window(|scope, windows| {
-        windows.insert(SessionsWindow::new(scope.sessions.as_ref()));
-    });
+    ));
 
     let terminal = Feature::plugin(registration(octarium_ui_terminal::plugin::plugin::<
         crate::RemoteWorkspace,
     >(env)))
-    .kind(octarium_ui_terminal::kind::TerminalKind::new())
-    .window(|_, windows| windows.insert(TerminalWindow::default()));
+    .kind(octarium_ui_terminal::kind::TerminalKind::new());
 
     let files = Feature::plugin(registration(octarium_ui_files::plugin::plugin::<
         crate::RemoteWorkspace,
@@ -104,16 +102,14 @@ pub(crate) fn features(env: Option<&RuntimeEnv>) -> io::Result<Vec<Feature>> {
         env,
         crate::preferences::ClientDraftPersistenceHost,
     )))
-    .kind(octarium_ui_files::kind::FileKind::new())
-    .window(|scope, windows| windows.insert(FilesWindow::new(scope.owner)));
+    .kind(octarium_ui_files::kind::FileKind::new());
 
     let browser = Feature::default()
         .kind(octarium_ui_browser::kind::BrowserKind::new())
         .body(
             octarium_ui_browser::tab::KIND_ID,
             octarium_ui_browser::view::browser::mount::<ViewState> as Body,
-        )
-        .window(|_, windows| windows.insert(BrowserWindow::default()));
+        );
 
     let git = Feature::plugin(registration(octarium_ui_git::plugin::plugin(env)?))
         .kind(octarium_ui_git::view::git::tab::GitKind::new())
@@ -143,16 +139,18 @@ pub(crate) fn assemble(
     features: Vec<Feature>,
     scope: &WindowScope,
 ) -> (Assembly, Vec<Registration>) {
-    let mut windows = WindowFeatureHandles::default();
+    let windows = WindowStates {
+        browser: BrowserWindow::default(),
+        files: FilesWindow::new(scope.owner),
+        sessions: SessionsWindow::new(scope.sessions.as_ref()),
+        terminal: TerminalWindow::default(),
+    };
     let mut registry = TabRegistry::new();
     let mut bodies = Vec::new();
     let mut plugins = Vec::new();
     for feature in features {
         if let Some(plugin) = feature.plugin {
             plugins.push(plugin);
-        }
-        if let Some(install) = feature.window {
-            install(scope, &mut windows);
         }
         for kind in feature.kinds {
             registry.register(kind);
@@ -171,7 +169,7 @@ pub(crate) fn assemble(
 
 /// The parts of a feature list a window keeps.
 pub(crate) struct Assembly {
-    pub(crate) windows: WindowFeatureHandles,
+    pub(crate) windows: WindowStates,
     pub(crate) registry: TabRegistry,
     pub(crate) bodies: DockBodies<ViewState>,
 }

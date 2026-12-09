@@ -34,7 +34,7 @@ pub use self::{
     handle::SessionsHandle,
     publication::{SessionsPublication, SessionsSlot},
     runtime::SessionsFeature,
-    workspace_window::{SessionsPlugin, SessionsWindowHost},
+    workspace_window::SessionsPlugin,
 };
 
 fn build<O: SessionsWorkspaceOwner>(

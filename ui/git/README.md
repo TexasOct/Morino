@@ -17,7 +17,7 @@ window and branch topology).
 | `plugin/runtime.rs` | `GitFeature` (`FeatureRuntime`: attach, reveal, prewarm, catalog, archive, poll, shutdown) |
 | `plugin/handle.rs` | `GitHandle` demand, intent submission, and snapshot reading |
 | `plugin/publication.rs` | `GitPublication` payload and latest-wins snapshot publisher |
-| `plugin/workspace_window.rs` | `GitPlugin` (`WorkspaceWindowPlugin`) and `GitWindowHost` |
+| `plugin/workspace_window.rs` | `GitPlugin` (`WorkspaceWindowPlugin`); it needs no window host |
 | `plugin/tests.rs` | plugin installation, scope lifecycle, and stale-intent checks |
 | [`runtime.rs`](src/runtime.rs) | worker-owned reader, visibility demand, warm and live overview cache, and sidebar sweep |
 | `local_summary.rs` | scheduling and applying local sidebar scans |

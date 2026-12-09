@@ -26,7 +26,7 @@ mod placement;
 mod reclaim;
 pub mod tab;
 
-pub use crate::plugin::{SessionsPlugin, SessionsWindowHost};
+pub use crate::plugin::SessionsPlugin;
 pub use actions::{
     CreationStatus, create_session, dispatch_created_sessions, navigate_messages,
     reconcile_selection, request_history,

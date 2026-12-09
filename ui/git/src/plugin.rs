@@ -19,11 +19,7 @@ mod workspace_window;
 #[cfg(test)]
 mod tests;
 
-pub use self::{
-    handle::GitHandle,
-    publication::GitPublication,
-    workspace_window::{GitPlugin, GitWindowHost},
-};
+pub use self::{handle::GitHandle, publication::GitPublication, workspace_window::GitPlugin};
 
 pub fn install(env: &RuntimeEnv) -> std::io::Result<(GitHandle, Box<dyn FeatureRuntime>)> {
     let runtime = Runtime::start()?;

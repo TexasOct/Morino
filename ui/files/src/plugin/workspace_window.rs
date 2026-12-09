@@ -3,9 +3,10 @@
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_ui_plugin::{
-    api::workspace_window::{FramePhase, HostFacts, WorkspaceWindowPlugin},
-    slot::{StoreSlotFactory, StoreSlots},
+    api::workspace_window::{FramePhase, FrameServices, HostFacts, WorkspaceWindowPlugin},
+    slot::StoreSlotFactory,
 };
+use octarium_ui_runtime::feature::FeatureHandles;
 
 use super::FilesHandle;
 use crate::{
@@ -18,12 +19,6 @@ use crate::{
 ///
 /// Files keeps no field on the client's model: it writes its own store, which
 /// the window's store table.
-/// The handle table the frame driver passed, when it is ours.
-fn handle_table(
-    features: &dyn std::any::Any,
-) -> Option<&octarium_ui_runtime::feature::FeatureHandles> {
-    features.downcast_ref::<octarium_ui_runtime::feature::FeatureHandles>()
-}
 
 pub trait FilesPluginHost: 'static {
     type Owner: FilesWorkspaceOwner;
@@ -56,20 +51,16 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
         vec![Box::new(FilesSlotFactory)]
     }
 
-    fn on_snapshot(
-        &self,
-        host: &H,
-        stores: &StoreSlots,
-        features: &dyn std::any::Any,
-        facts: &HostFacts<'_>,
-    ) {
+    fn on_snapshot(&self, host: &H, services: &FrameServices<'_>, facts: &HostFacts<'_>) {
         if !host.files_connection_present() {
             return;
         }
-        let Some(slot) = store::slot(stores) else {
+        let Some(slot) = store::slot(services.stores) else {
             return;
         };
-        let files = handle_table(features).and_then(|table| table.get::<FilesHandle<H::Owner>>());
+        let files = services
+            .table::<FeatureHandles>()
+            .and_then(|table| table.get::<FilesHandle<H::Owner>>());
         let active = compute_active_file(slot, facts, files);
         slot.write(|store| {
             store.apply_window_state(active, host.files_state().composing.get_untracked());
@@ -83,15 +74,9 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
         }
     }
 
-    fn on_publish(
-        &self,
-        host: &H,
-        stores: &StoreSlots,
-        _features: &dyn std::any::Any,
-        phase: FramePhase,
-    ) {
+    fn on_publish(&self, host: &H, services: &FrameServices<'_>, phase: FramePhase) {
         if phase == FramePhase::PublishBefore
-            && let Some(slot) = store::slot(stores)
+            && let Some(slot) = store::slot(services.stores)
         {
             // Only the file editor can change Files Tree's composition state.
             let composing = host.files_state().composing.get_untracked();
@@ -99,21 +84,16 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
         }
     }
 
-    fn on_frame(
-        &self,
-        host: &H,
-        stores: &StoreSlots,
-        features: &dyn std::any::Any,
-        facts: &HostFacts<'_>,
-    ) {
+    fn on_frame(&self, host: &H, services: &FrameServices<'_>, facts: &HostFacts<'_>) -> bool {
         if !host.files_connection_present() {
-            return;
+            return false;
         }
-        let Some(slot) = store::slot(stores) else {
-            return;
+        let Some(slot) = store::slot(services.stores) else {
+            return false;
         };
-        let files_handle =
-            handle_table(features).and_then(|table| table.get::<FilesHandle<H::Owner>>());
+        let files_handle = services
+            .table::<FeatureHandles>()
+            .and_then(|table| table.get::<FilesHandle<H::Owner>>());
         if !facts.accepted_snapshot
             && let Some(files) = files_handle
             && let Some(scoped) = files.try_take()
@@ -124,5 +104,6 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
         let active = compute_active_file(slot, facts, files_handle);
         let composing = host.files_state().composing.get_untracked();
         slot.write(|store| store.apply_window_state(active, composing));
+        false
     }
 }

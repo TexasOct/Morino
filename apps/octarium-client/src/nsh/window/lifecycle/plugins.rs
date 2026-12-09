@@ -1,7 +1,6 @@
 //! Workspace window mount plugins bridging Runtime feature handles into `ViewState`.
 
 use octarium_ui_files::plugin::FilesPluginHost;
-use octarium_ui_git::plugin::GitWindowHost;
 use octarium_ui_workspace::window::WorkspaceWindowMount;
 
 use super::*;
@@ -14,12 +13,6 @@ impl FilesPluginHost for ViewState {
     }
 
     fn files_connection_present(&self) -> bool {
-        self.connection.is_some()
-    }
-}
-
-impl GitWindowHost for ViewState {
-    fn git_connection_present(&self) -> bool {
         self.connection.is_some()
     }
 }

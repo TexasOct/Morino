@@ -9,7 +9,6 @@ use crate::nsh::window::pane::{
 use octarium_ui_message::navigation::Navigation;
 use octarium_ui_sessions::{
     controller::CreatedSession,
-    plugin::SessionsWindowHost,
     reading::row::SessionRow,
     reading::transcript::{HistoryTrigger, ReadingSource},
     window::{
@@ -19,21 +18,53 @@ use octarium_ui_sessions::{
 };
 use octarium_ui_window::slot::StoreSlots;
 
-impl SessionsWindowHost for ViewState {
-    fn sessions_state(&self) -> &octarium_ui_sessions::window::SessionsWindowState {
-        self.sessions_window()
-    }
-
-    fn sessions_connection_present(&self) -> bool {
-        self.connection.is_some()
-    }
-
-    fn on_model_published(&self) {
-        ViewState::on_model_published(self);
-    }
-
-    fn reconcile_composers(&self) {
+impl ViewState {
+    /// Sessions' frame work, in the order the window needs it.
+    ///
+    /// The plugin owns the store; every step below changes the window, and
+    /// sessions shares the leaf set, the selection revision and the publish
+    /// phase with it, so the loop lives here rather than behind a host trait.
+    pub(in crate::nsh::window) fn sessions_pre_frame(&self) {
         self.reconcile_session_hosts();
+    }
+
+    pub(in crate::nsh::window) fn sessions_before_snapshot(&self) {
+        self.sessions_window().submit_composers();
+    }
+
+    pub(in crate::nsh::window) fn sessions_publish_after(&self) {
+        self.reconcile_session_hosts();
+        let watermarks = octarium_ui_sessions::store::watermarks(&self.stores);
+        self.sessions_window().observe_composers(watermarks);
+        self.apply_session_selection();
+    }
+
+    /// The window work that follows a frame's sessions write.
+    ///
+    /// `published` is the plugin's answer: its store took a scoped publication,
+    /// which the window treats like an accepted one for the phase after it.
+    pub(in crate::nsh::window) fn sessions_after_frame(&self, published: bool) {
+        if self.connection.is_none() {
+            return;
+        }
+        if published {
+            self.on_model_published();
+        }
+        // Outcomes and editor acknowledgements can arrive even if the frame's
+        // workspace publication was rejected, and without a handle of their own.
+        let created = self
+            .sessions_handle()
+            .map(|sessions| sessions.mailbox().take_created())
+            .unwrap_or_default();
+        self.dispatch_created_sessions(created);
+        self.poll_workspace_creation();
+        self.poll_first_send();
+        self.drain_session_acknowledgements();
+        self.reconcile_session_hosts();
+    }
+
+    pub(in crate::nsh::window) fn sessions_cleanup(&self) {
+        self.sessions_window().cleanup_composers();
     }
 
     fn apply_session_selection(&self) {
@@ -55,22 +86,6 @@ impl SessionsWindowHost for ViewState {
                 self.for_leaf(index).follow_created_session();
             }
         }
-    }
-
-    fn dispatch_created_sessions(
-        &self,
-        created: Vec<octarium_ui_sessions::controller::CreatedSession>,
-    ) {
-        ViewState::dispatch_created_sessions(self, created);
-    }
-
-    fn poll_creation(&self) {
-        self.poll_workspace_creation();
-        self.poll_first_send();
-    }
-
-    fn drain_composer_acknowledgements(&self) {
-        self.drain_session_acknowledgements();
     }
 }
 

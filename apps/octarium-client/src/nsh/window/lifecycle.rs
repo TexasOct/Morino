@@ -278,11 +278,10 @@ impl ViewState {
         });
         let releasing = state.clone();
         cleanup(move || {
-            releasing.workspace_mount.cleanup(
-                &releasing,
-                &releasing.stores,
-                releasing.feature_handles(),
-            )
+            releasing
+                .workspace_mount
+                .cleanup(&releasing, &releasing.frame_services());
+            releasing.sessions_cleanup()
         });
         state
     }
@@ -294,14 +293,15 @@ impl ViewState {
         self.poll_drag_activation();
         self.poll_close_jobs();
         self.poll_name();
-        self.workspace_mount
-            .pre_frame(self, &self.stores, self.feature_handles());
+        self.workspace_mount.pre_frame(self, &self.frame_services());
+        self.sessions_pre_frame();
         let Some(poller) = &self.connection else {
             return;
         };
         let model = self.model;
         self.workspace_mount
-            .before_snapshot(self, &self.stores, self.feature_handles());
+            .before_snapshot(self, &self.frame_services());
+        self.sessions_before_snapshot();
         let mut accepted_snapshot = false;
         if let Some(next) = poller.take().filter(|next| {
             if next.selected.is_none()
@@ -326,8 +326,7 @@ impl ViewState {
             let snapshot_facts = super::model::Facts::of(&next);
             self.workspace_mount.apply_snapshot(
                 self,
-                &self.stores,
-                self.feature_handles(),
+                &self.frame_services(),
                 &snapshot_facts.host(false),
             );
             let observed = next.status == Status::Observing
@@ -353,12 +352,11 @@ impl ViewState {
             self.poll_file_navigation();
         }
         let facts = model.with_untracked(super::model::Facts::of);
-        self.workspace_mount.poll_frame(
-            self,
-            &self.stores,
-            self.feature_handles(),
-            &facts.host(accepted_snapshot),
-        );
+        let facts = facts.host(accepted_snapshot);
+        let published = self
+            .workspace_mount
+            .poll_frame(self, &self.frame_services(), &facts);
+        self.sessions_after_frame(published);
         // The Files and Sessions stores each own their publication's diagnostic;
         // the window shows them once and keeps one error slot.
         if let Some(error) = octarium_ui_files::store::take_error(&self.stores) {
@@ -366,6 +364,15 @@ impl ViewState {
         }
         if let Some(error) = octarium_ui_sessions::store::take_error(&self.stores) {
             model.update(|model| model.error = Some(error));
+        }
+    }
+
+    /// The tables a plugin reads while the window calls it.
+    fn frame_services(&self) -> octarium_ui_window::window::FrameServices<'_> {
+        octarium_ui_window::window::FrameServices {
+            stores: &self.stores,
+            features: self.feature_handles(),
+            window: &self.window_features,
         }
     }
 
@@ -381,8 +388,7 @@ impl ViewState {
     pub(super) fn publish_accepted_model(&self, next: Model) {
         self.workspace_mount.publish(
             self,
-            &self.stores,
-            self.feature_handles(),
+            &self.frame_services(),
             octarium_ui_workspace::window::FramePhase::PublishBefore,
         );
         self.model.set(next);
@@ -397,10 +403,10 @@ impl ViewState {
         // copy of the model.
         self.workspace_mount.publish(
             self,
-            &self.stores,
-            self.feature_handles(),
+            &self.frame_services(),
             octarium_ui_workspace::window::FramePhase::PublishAfter,
         );
+        self.sessions_publish_after();
     }
 
     pub(in crate::nsh) fn mark_preview_mounted(

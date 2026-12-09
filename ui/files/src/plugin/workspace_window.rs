@@ -7,7 +7,7 @@ use octarium_ui_plugin::{
     slot::{StoreSlotFactory, StoreSlots},
 };
 
-use super::{FilesHandle, FilesPublication};
+use super::FilesHandle;
 use crate::{
     runtime::FilesWorkspaceOwner,
     store::{self, FilesSlot, FilesSlotFactory},

@@ -28,26 +28,22 @@ const CLIENT: &str = "client";
 /// The app's one shell copy, handed to tab presentation.
 pub(crate) type TabCopy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 
-/// Resolve a call-time window into one feature's typed kind host.
-macro_rules! kind_host {
-    ($host:path) => {
-        |host: &dyn TabHost| -> Option<std::rc::Rc<dyn $host>> {
-            let state = client(host)?;
-            Some(std::rc::Rc::new(state.clone()) as std::rc::Rc<dyn $host>)
-        }
-    };
-}
-
 /// The client's built-in kinds, in registration order.
 ///
 /// Each line only names the feature kind and its host trait; the kind itself
 /// lives in the crate that owns the resource.
 pub(crate) fn registry() -> TabRegistry {
     let mut registry = TabRegistry::new();
+    // Sessions still resolves its typed host at call time: the trait is
+    // object-safe but the window does not know it, so the closure is the seam.
     registry.register(Box::new(
-        octarium_ui_sessions::window::kind::SessionKind::new(kind_host!(
-            octarium_ui_sessions::window::tab::SessionTabHost
-        )),
+        octarium_ui_sessions::window::kind::SessionKind::new(|host: &dyn TabHost| {
+            let state = client(host)?;
+            Some(std::rc::Rc::new(state.clone())
+                as std::rc::Rc<
+                    dyn octarium_ui_sessions::window::tab::SessionTabHost,
+                >)
+        }),
     ));
     registry.register(Box::new(octarium_ui_terminal::kind::TerminalKind::new()));
     registry.register(Box::new(octarium_ui_files::kind::FileKind::new()));

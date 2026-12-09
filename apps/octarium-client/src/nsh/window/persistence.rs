@@ -733,7 +733,7 @@ impl ViewState {
 
     fn stage_dock_placements(
         &self,
-        model: &Model,
+        _model: &Model,
         workspace: &WorkspaceKey,
         active: LeafId,
         leaves: &[LeafId],

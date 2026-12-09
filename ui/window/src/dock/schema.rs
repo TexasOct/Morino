@@ -35,7 +35,13 @@ where
 
 /// What the host draws when it refuses a document.
 pub fn placeholder(error: DocumentError) -> AnyElement {
-    text(move || format!("This plugin's view is unavailable ({error:?})"))
+    placeholder_note(&format!("This plugin's view is unavailable ({error:?})"))
+}
+
+/// A quiet sentence in place of a body the host could not draw.
+pub fn placeholder_note(message: &str) -> AnyElement {
+    let message = message.to_owned();
+    text(move || message.clone())
         .text_color(style::color(ColorRole::Quiet))
         .into_element()
 }

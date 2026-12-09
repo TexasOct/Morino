@@ -1,0 +1,13 @@
+[package]
+edition.workspace = true
+name              = "octarium-ui-plugin-transport"
+version.workspace = true
+
+[lib]
+name = "octarium_ui_plugin_transport"
+path = "src/lib.rs"
+
+[dependencies]
+nsh-core.workspace                = true
+octarium-ui-plugin-wire.workspace = true
+octarium-ui-window.workspace      = true

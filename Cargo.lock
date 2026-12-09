@@ -5645,6 +5645,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "octarium-ui-plugin-transport"
+version = "0.1.0"
+dependencies = [
+ "nsh-core",
+ "octarium-ui-plugin-wire",
+ "octarium-ui-window",
+]
+
+[[package]]
 name = "octarium-ui-plugin-wire"
 version = "0.1.0"
 dependencies = [

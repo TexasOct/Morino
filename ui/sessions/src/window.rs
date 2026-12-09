@@ -33,7 +33,7 @@ pub use actions::{
 };
 pub use dock::{SessionDock, retained_composers};
 pub use first_send::{FollowCreation, ReleasedCreation};
-pub use first_workspace::{FirstWorkspaceHost, WorkspaceOpening};
+pub use first_workspace::{FirstWorkspaceApi, WorkspaceOpening};
 pub use hosts::ComposerHostContext;
 use octarium_domain::workspace::SessionTabLabels;
 use octarium_ui_message::view::SendFlightHost;

@@ -313,7 +313,7 @@ fn BranchFactsFixture(props: BranchFactsProps) -> impl IntoElement {
     facts.request = request;
     facts.registry_request = Some(request);
     facts.selected = Some(capture.workspace.clone());
-    let mut model: crate::nsh::window::model::Model = facts.into();
+    let model: crate::nsh::window::model::Model = facts.into();
     state.model.set(model);
     octarium_ui_git::store::write(&state.stores, |git| {
         git.summaries.insert(

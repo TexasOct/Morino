@@ -703,7 +703,12 @@ fn collect_manifests(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            if path.file_name().is_some_and(|name| name == "target") {
+            // `target` is build output, and a dotted directory is local tooling
+            // scratch: neither is a workspace member, whatever it writes.
+            if path
+                .file_name()
+                .is_some_and(|name| name == "target" || name.to_string_lossy().starts_with('.'))
+            {
                 continue;
             }
             collect_manifests(&path, out);

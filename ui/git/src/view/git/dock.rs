@@ -1,13 +1,11 @@
 //! The registered Dock page for a Git window. The Dock mounts it through the
 //! surface registry; the page owns only its own body and reads its window
 //! identity from the props the dock card provides.
-use std::{path::Path, rc::Rc};
+use std::rc::Rc;
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_window::{
-    DockPages, Page, PageDescriptor, PageId, dock::tiling::LeafId, pane::PaneItem,
-};
+use octarium_ui_window::{DockPages, Page, PageDescriptor, PageId, pane::PaneItem};
 
 use super::{
     GitCopy, Submit,
@@ -41,7 +39,7 @@ pub fn mount(
     if item.as_git().is_none() {
         return view().into_element();
     }
-    let leaf = window.leaf;
+    // let leaf = window.leaf;
     let maximized = window.maximized;
     // The Dock mounts one body per kind and keeps it mounted while the
     // selected tab's kind is unchanged, so a retarget publishes a new tab item

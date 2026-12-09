@@ -18,20 +18,56 @@ pub enum WorkspaceOpening {
     Observing,
 }
 
-pub trait FirstWorkspaceHost {
-    fn registration_current(&self, request: u64, service: &ServiceId) -> bool;
-    fn draft_page_active(&self) -> bool;
-    fn navigation_blocked(&self) -> bool;
-    fn open_registered_workspace(
+/// What first-send reads and asks of the window that hosts the Sessions pane.
+///
+/// Owned closures instead of a trait the window implements: the pane holds facts
+/// and asks through them.
+#[derive(Clone)]
+pub struct FirstWorkspaceApi {
+    pub registration_current: std::rc::Rc<dyn Fn(u64, &ServiceId) -> bool>,
+    pub draft_page_active: std::rc::Rc<dyn Fn() -> bool>,
+    pub navigation_blocked: std::rc::Rc<dyn Fn() -> bool>,
+    pub open_registered_workspace:
+        std::rc::Rc<dyn Fn(u64, ServiceId, &WorkspaceKey, ProjectId) -> Result<u64, String>>,
+    pub workspace_opening: std::rc::Rc<dyn Fn(u64, &WorkspaceKey) -> WorkspaceOpening>,
+    pub submit_first_session: std::rc::Rc<dyn Fn(FirstSession) -> bool>,
+    pub report_creation_error: std::rc::Rc<dyn Fn(String)>,
+}
+
+impl FirstWorkspaceApi {
+    pub fn registration_current(&self, request: u64, service: &ServiceId) -> bool {
+        (self.registration_current)(request, service)
+    }
+
+    pub fn draft_page_active(&self) -> bool {
+        (self.draft_page_active)()
+    }
+
+    pub fn navigation_blocked(&self) -> bool {
+        (self.navigation_blocked)()
+    }
+
+    pub fn open_registered_workspace(
         &self,
         request: u64,
         service: ServiceId,
         key: &WorkspaceKey,
         project: ProjectId,
-    ) -> Result<u64, String>;
-    fn workspace_opening(&self, request: u64, key: &WorkspaceKey) -> WorkspaceOpening;
-    fn submit_first_session(&self, first: FirstSession) -> bool;
-    fn report_creation_error(&self, error: String);
+    ) -> Result<u64, String> {
+        (self.open_registered_workspace)(request, service, key, project)
+    }
+
+    pub fn workspace_opening(&self, request: u64, key: &WorkspaceKey) -> WorkspaceOpening {
+        (self.workspace_opening)(request, key)
+    }
+
+    pub fn submit_first_session(&self, first: FirstSession) -> bool {
+        (self.submit_first_session)(first)
+    }
+
+    pub fn report_creation_error(&self, error: String) {
+        (self.report_creation_error)(error)
+    }
 }
 
 impl SessionsWindowState {
@@ -57,7 +93,7 @@ impl SessionsWindowState {
         }));
     }
 
-    pub fn poll_workspace_creation(&self, host: &impl FirstWorkspaceHost) {
+    pub fn poll_workspace_creation(&self, host: &FirstWorkspaceApi) {
         match self.workspace_creation.get_untracked() {
             Some(Creation::Registering {
                 request,

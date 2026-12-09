@@ -242,7 +242,9 @@ def skill_errors() -> list[str]:
 def workspace_manifests() -> list[Path]:
     result = [ROOT / "Cargo.toml"]
     for path in sorted(ROOT.glob("**/Cargo.toml")):
-        if path != ROOT / "Cargo.toml" and ".git" not in path.parts and "target" not in path.parts:
+        if path != ROOT / "Cargo.toml" and not any(
+            part == "target" or part.startswith(".") for part in path.parts
+        ):
             result.append(path)
     return result
 

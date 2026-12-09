@@ -1,7 +1,7 @@
 //! Window workspace selection and reconnect admission.
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
-use octarium_ui_sessions::window::{FirstWorkspaceHost, WorkspaceOpening};
+use octarium_ui_sessions::window::WorkspaceOpening;
 
 use super::FirstSession;
 
@@ -39,60 +39,81 @@ impl DraftProjectAdd {
 
 use super::*;
 
-impl FirstWorkspaceHost for ViewState {
-    fn registration_current(&self, request: u64, service: &ServiceId) -> bool {
-        self.model.with_untracked(|model| {
-            model.request == request && model.draft_projects(service).is_some()
-        })
-    }
-
-    fn draft_page_active(&self) -> bool {
-        self.page.get_untracked() == Page::LocalDraft
-    }
-
-    fn navigation_blocked(&self) -> bool {
-        ViewState::navigation_blocked(self)
-    }
-
-    fn open_registered_workspace(
+impl ViewState {
+    /// What first-send reads and asks of this window.
+    ///
+    /// The bodies below are the window's policy; the pane receives them as
+    /// callbacks and never names this type.
+    pub(in crate::nsh) fn first_workspace_api(
         &self,
-        request: u64,
-        service: ServiceId,
-        key: &WorkspaceKey,
-        project: ProjectId,
-    ) -> Result<u64, String> {
-        let connection = self.connection.as_ref().ok_or("Connection unavailable")?;
-        self.checkpoint_layout();
-        let mut selection = self.workspace_selection.get_untracked();
-        let request = connection.select_provisioned(key.clone(), request, service, project)?;
-        selection.record_admitted(request, key.clone());
-        batch(|| {
-            self.sessions_window
-                .first_send_opening(request, key.clone());
-            self.present_workspace_selection(selection);
-        });
-        Ok(request)
-    }
-
-    fn workspace_opening(&self, request: u64, key: &WorkspaceKey) -> WorkspaceOpening {
-        self.model.with_untracked(|model| {
-            if model.request != request || model.selected.as_ref() != Some(key) {
-                return WorkspaceOpening::Superseded;
-            }
-            match model.status {
-                Status::OpeningWorkspace => WorkspaceOpening::Opening,
-                Status::Observing if model.service.is_some() => WorkspaceOpening::Observing,
-                _ => WorkspaceOpening::Superseded,
-            }
-        })
-    }
-
-    fn submit_first_session(&self, first: FirstSession) -> bool {
-        self.create_session_with(Some(first))
-    }
-
-    fn report_creation_error(&self, error: String) {
-        self.model.update(|model| model.error = Some(error));
+    ) -> octarium_ui_sessions::window::FirstWorkspaceApi {
+        use octarium_ui_sessions::window::WorkspaceOpening;
+        let state = self.clone();
+        let opening_state = self.clone();
+        let submit_state = self.clone();
+        let error_state = self.clone();
+        octarium_ui_sessions::window::FirstWorkspaceApi {
+            registration_current: std::rc::Rc::new(move |request: u64, service: &ServiceId| {
+                state.model.with_untracked(|model| {
+                    model.request == request && model.draft_projects(service).is_some()
+                })
+            }),
+            draft_page_active: {
+                let state = self.clone();
+                std::rc::Rc::new(move || state.page.get_untracked() == Page::LocalDraft)
+            },
+            navigation_blocked: {
+                let state = self.clone();
+                std::rc::Rc::new(move || ViewState::navigation_blocked(&state))
+            },
+            open_registered_workspace: {
+                let state = self.clone();
+                std::rc::Rc::new(
+                    move |request: u64,
+                          service: ServiceId,
+                          key: &WorkspaceKey,
+                          project: ProjectId|
+                          -> Result<u64, String> {
+                        let connection =
+                            state.connection.as_ref().ok_or("Connection unavailable")?;
+                        state.checkpoint_layout();
+                        let mut selection = state.workspace_selection.get_untracked();
+                        let request = connection.select_provisioned(
+                            key.clone(),
+                            request,
+                            service,
+                            project,
+                        )?;
+                        selection.record_admitted(request, key.clone());
+                        batch(|| {
+                            state
+                                .sessions_window
+                                .first_send_opening(request, key.clone());
+                            state.present_workspace_selection(selection);
+                        });
+                        Ok(request)
+                    },
+                )
+            },
+            workspace_opening: std::rc::Rc::new(move |request: u64, key: &WorkspaceKey| {
+                opening_state.model.with_untracked(|model| {
+                    if model.request != request || model.selected.as_ref() != Some(key) {
+                        return WorkspaceOpening::Superseded;
+                    }
+                    match model.status {
+                        Status::OpeningWorkspace => WorkspaceOpening::Opening,
+                        Status::Observing if model.service.is_some() => WorkspaceOpening::Observing,
+                        _ => WorkspaceOpening::Superseded,
+                    }
+                })
+            }),
+            submit_first_session: std::rc::Rc::new(move |first| {
+                submit_state.create_session_with(Some(first))
+            }),
+            report_creation_error: std::rc::Rc::new(move |error: String| {
+                error_state.model.update(|model| model.error = Some(error));
+            }),
+        }
     }
 }
 
@@ -491,7 +512,8 @@ impl ViewState {
     }
 
     pub(super) fn poll_workspace_creation(&self) {
-        self.sessions_window.poll_workspace_creation(self);
+        self.sessions_window
+            .poll_workspace_creation(&self.first_workspace_api());
     }
 
     /// Open the configurable composer without registering a workspace.

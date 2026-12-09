@@ -641,10 +641,10 @@ impl ViewState {
                 model.selected = selected;
                 model.service = None;
                 model.registry_request = None;
-                model.sessions.clear();
                 model.error = None;
                 model.status = Status::OpeningWorkspace;
             });
+            octarium_ui_sessions::store::write(&self.stores, |store| store.rows.clear());
         });
     }
 }

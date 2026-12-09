@@ -62,30 +62,44 @@ fn accepted_publication_preserves_equality_and_settles_leaf_waits() {
         });
     });
     let mut next = Model::connecting(1);
-    next.selected = Some(workspace);
-    next.sessions.push(SessionRow::from_record(RowRecord {
-        reading_namespace: 0,
-        key: key.clone(),
-        title: "session".into(),
-        state: octarium_domain::RuntimeState::Dormant,
-        revision: 1,
-        generation: None,
-        incarnation: None,
-        transcript: Default::default(),
-        composer: Default::default(),
-        completion: Default::default(),
-        agent: Default::default(),
-        session_settings: Default::default(),
-        subagents: Default::default(),
-        stop: Default::default(),
-        queue: Default::default(),
-        recovery_status: String::new(),
-        permissions: vec![],
-        permission_timeout: None,
-        history_error: None,
-    }));
-    next.watermarks.agent = 5;
-    next.creation_settled = 6;
+    next.selected = Some(workspace.clone());
+    let publication = octarium_ui_sessions::runtime::SessionsPublication {
+        sessions: vec![SessionRow::from_record(RowRecord {
+            reading_namespace: 0,
+            key: key.clone(),
+            title: "session".into(),
+            state: octarium_domain::RuntimeState::Dormant,
+            revision: 1,
+            generation: None,
+            incarnation: None,
+            transcript: Default::default(),
+            composer: Default::default(),
+            completion: Default::default(),
+            agent: Default::default(),
+            session_settings: Default::default(),
+            subagents: Default::default(),
+            stop: Default::default(),
+            queue: Default::default(),
+            recovery_status: String::new(),
+            permissions: vec![],
+            permission_timeout: None,
+            history_error: None,
+        })],
+        watermarks: octarium_ui_sessions::controller::mailbox::Watermarks {
+            agent: 5,
+            ..Default::default()
+        },
+        creation_settled: 6,
+        ..Default::default()
+    };
+    // The Sessions plugin lands its publication in the store before the model
+    // is published, so the composer/selection callbacks read the same facts.
+    let stage = |publication| {
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.apply(publication, false);
+        });
+    };
+    stage(publication);
     leaf.agent_awaiting.set(Some(5));
     leaf.session_awaiting.set(Some(6));
     batch(|| state.publish_accepted_model(next.clone()));
@@ -100,14 +114,16 @@ fn accepted_publication_preserves_equality_and_settles_leaf_waits() {
     assert_eq!(leaf.session_awaiting.get(), None);
     assert_eq!(publications.get(), 2);
     // Creation follow-up must read the newly published row, not the previous model.
-    next.created = Some((7, key.clone()));
-    next.creation_settled = 7;
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        store.created = Some((7, key.clone()));
+        store.creation_settled = 7;
+    });
     leaf.session_awaiting.set(Some(7));
     batch(|| state.publish_accepted_model(next.clone()));
     assert_eq!(leaf.selected.get(), Some(key));
     assert_eq!(leaf.session_awaiting.get(), None);
     // Marked text defers selection reconciliation until composition releases it.
-    next.sessions.clear();
+    octarium_ui_sessions::store::write(&state.stores, |store| store.rows.clear());
     state.files_window().composing.set(true);
     batch(|| state.publish_accepted_model(next.clone()));
     assert!(leaf.selected.get().is_some());

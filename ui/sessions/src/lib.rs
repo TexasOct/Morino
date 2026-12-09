@@ -12,6 +12,7 @@ pub mod controller;
 pub mod plugin;
 pub mod reading;
 pub mod runtime;
+pub mod store;
 pub mod subagents;
 pub mod window;
 

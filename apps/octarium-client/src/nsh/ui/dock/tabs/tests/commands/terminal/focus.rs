@@ -33,7 +33,9 @@ fn pending_popup_focus_is_revoked_by_navigation_ime_other_overlay_or_retirement(
             ui.press(&caption);
             run(&mut ui, move |state| match mode {
                 0 => {
-                    let b = state.model.with_untracked(|m| m.sessions[1].key.clone());
+                    let b = octarium_ui_sessions::store::rows(&state.stores)[1]
+                        .key
+                        .clone();
                     state.select_session(b);
                     Pane::new(&state).open_terminal_binding(10);
                 }

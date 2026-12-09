@@ -2,10 +2,6 @@
 //! Local navigation, editor state and errors do not mutate worker facts.
 use octarium_api::{ServiceId, WorkspaceKey};
 pub(in crate::nsh) use octarium_ui_git::reader::WorkspaceGitSummary;
-use octarium_ui_sessions::{
-    composer::state::ComposerModel, controller::mailbox::Watermarks, reading::row::SessionRow,
-};
-
 // Registry row contract for the existing draft and sidebar views.
 use crate::runtime::snapshot::Status as ObservedStatus;
 pub(in crate::nsh) use crate::runtime::snapshot::{
@@ -13,8 +9,6 @@ pub(in crate::nsh) use crate::runtime::snapshot::{
     ProjectRow, Snapshot, WorkspaceRow,
 };
 use octarium_ui_runtime::reconnect::ReconnectSnapshot;
-use octarium_ui_sessions::reading::history::projection::HistoryView;
-pub(in crate::nsh) use octarium_ui_sessions::window::tab::SessionTabSnapshot;
 use octarium_ui_workspace::window::HostFacts;
 
 /// The connection fact the host pill states. The UI renders it in the current
@@ -34,9 +28,6 @@ pub(crate) enum Status {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Model {
     pub(crate) request: u64,
-    /// Processing watermarks of the composer's submissions, from the session
-    /// inbox. Processing, never success.
-    pub(crate) watermarks: Watermarks,
     pub(crate) service: Option<octarium_api::ServiceId>,
     /// Control bootstrap authority for registry navigation, not observation IO.
     pub(crate) registry_service: Option<octarium_api::ServiceId>,
@@ -57,24 +48,6 @@ pub(crate) struct Model {
     pub(crate) projects: Vec<ProjectRow>,
     pub(crate) workspaces: Vec<WorkspaceRow>,
     pub(crate) selected: Option<WorkspaceKey>,
-    pub(crate) sessions: Vec<SessionRow>,
-    /// Native session facts changed since the last publication. Only these
-    /// rows rebuild their row and tab views; unchanged rows share their Arc.
-    pub(crate) sessions_dirty: Vec<octarium_api::SessionKey>,
-    /// The whole session scope was replaced (service or workspace), so every
-    /// retained row and tab is stale regardless of its revision.
-    pub(crate) sessions_reset: bool,
-    pub(crate) history: std::collections::HashMap<octarium_api::SessionKey, HistoryView>,
-    pub(crate) viewport_previews: octarium_ui_sessions::reading::viewport_cache::Previews,
-    pub(crate) viewport_handoffs: octarium_ui_sessions::reading::viewport_cache::Handoffs,
-    pub(crate) session_tabs:
-        std::collections::HashMap<octarium_api::SessionKey, SessionTabSnapshot>,
-    /// The App submission whose CreateSession request is still open.
-    pub(crate) creating: Option<u64>,
-    /// The latest created session and the submission that asked for it.
-    pub(crate) created: Option<(u64, octarium_api::SessionKey)>,
-    /// The latest submission the worker settled: refused, created or failed.
-    pub(crate) creation_settled: u64,
 }
 
 /// One frame's observation identity, copied out of the model.
@@ -83,11 +56,11 @@ pub(crate) struct Model {
 /// cannot borrow it. `service` and `selected` are the two non-`Copy` fields and
 /// are cloned once per frame.
 pub(crate) struct Facts {
-    request: u64,
-    service: Option<ServiceId>,
-    selected: Option<WorkspaceKey>,
-    connected: bool,
-    observing: bool,
+    pub(crate) request: u64,
+    pub(crate) service: Option<ServiceId>,
+    pub(crate) selected: Option<WorkspaceKey>,
+    pub(crate) connected: bool,
+    pub(crate) observing: bool,
 }
 
 impl Facts {
@@ -127,45 +100,6 @@ impl Model {
         }
         let (service, workspace) = self.observed_scope()?;
         Some((self.request, workspace, service))
-    }
-
-    /// Live title and mark win once known. A cold-open row can precede its saved
-    /// title, so a placeholder on that row must not erase the display fallback.
-    /// The tab's merged close title and identity mark: an observed row wins
-    /// unless it is still loading history, and a saved label fills a cold or
-    /// unnamed session. The merge rules live in `octarium-ui-sessions`.
-    pub(in crate::nsh) fn session_tab_label(
-        &self,
-        key: &octarium_api::SessionKey,
-        cached: Option<&octarium_domain::workspace::SessionTabLabel>,
-    ) -> (String, Option<&'static octarium_ui_theme::brand::AgentMark>) {
-        self.session_tab_facts(key, cached).merged()
-    }
-
-    /// The exact facts one session tab merges, for callers that need the
-    /// feature's presentation rather than just the merged title.
-    pub(in crate::nsh) fn session_tab_facts(
-        &self,
-        key: &octarium_api::SessionKey,
-        cached: Option<&octarium_domain::workspace::SessionTabLabel>,
-    ) -> octarium_ui_sessions::window::tab::SessionTabFacts {
-        let settings = self.session_tabs.get(key).map(|facts| {
-            octarium_ui_sessions::window::tab::SettingsFacts {
-                agent: facts.settings_agent.clone(),
-                history_loading: facts.history_loading,
-            }
-        });
-        octarium_ui_sessions::window::tab::SessionTabFacts::from_host(
-            self.sessions
-                .iter()
-                .find(|row| &row.key == key)
-                .map(|row| row.title.clone()),
-            settings,
-            cached.map(|label| octarium_ui_sessions::window::tab::SavedLabel {
-                title: label.title.clone(),
-                agent: label.agent,
-            }),
-        )
     }
 
     /// Whether this projection still belongs to the captured workspace registry.
@@ -222,31 +156,6 @@ impl Model {
     pub(crate) fn connecting(request: u64) -> Self {
         Snapshot::connecting(request).into()
     }
-
-    pub(super) fn apply_sessions(
-        &mut self,
-        data: octarium_ui_sessions::runtime::SessionsPublication,
-        preserve_existing_error: bool,
-    ) {
-        self.watermarks = data.watermarks;
-        self.sessions = data.sessions;
-        self.sessions_dirty = data.sessions_dirty;
-        self.sessions_reset = data.sessions_reset;
-        self.history = data.history;
-        self.viewport_previews = data.viewport_previews;
-        self.viewport_handoffs = data.viewport_handoffs;
-        self.session_tabs = data.session_tabs;
-        self.creating = data.creating;
-        self.created = data.created;
-        self.creation_settled = data.creation_settled;
-        if preserve_existing_error {
-            if self.error.is_none() {
-                self.error = data.error;
-            }
-        } else if let Some(error) = data.error {
-            self.error = Some(error);
-        }
-    }
 }
 
 impl From<Snapshot> for Model {
@@ -272,7 +181,6 @@ impl From<Snapshot> for Model {
         } = snapshot;
         Self {
             request,
-            watermarks: Default::default(),
             service,
             registry_service,
             registry_request,
@@ -289,16 +197,6 @@ impl From<Snapshot> for Model {
             projects,
             workspaces,
             selected,
-            sessions: Default::default(),
-            sessions_dirty: Default::default(),
-            sessions_reset: false,
-            history: Default::default(),
-            viewport_previews: Default::default(),
-            viewport_handoffs: Default::default(),
-            session_tabs: Default::default(),
-            creating: None,
-            created: None,
-            creation_settled: 0,
         }
     }
 }
@@ -314,40 +212,5 @@ impl From<ObservedStatus> for Status {
             ObservedStatus::ObservationUnavailable => Self::ObservationUnavailable,
             ObservedStatus::ProjectAdded(name) => Self::ProjectAdded(name),
         }
-    }
-}
-
-/// The composer reads the same published model the app does.
-impl ComposerModel for Model {
-    fn request(&self) -> u64 {
-        self.request
-    }
-
-    fn connected(&self) -> bool {
-        self.connected
-    }
-
-    fn workspace(&self) -> Option<&WorkspaceKey> {
-        self.selected.as_ref()
-    }
-
-    fn service(&self) -> Option<&ServiceId> {
-        self.service.as_ref()
-    }
-
-    fn sessions(&self) -> &[SessionRow] {
-        &self.sessions
-    }
-
-    fn permission_submission(&self) -> u64 {
-        self.watermarks.permission
-    }
-
-    fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-
-    fn set_error(&mut self, error: String) {
-        self.error = Some(error);
     }
 }

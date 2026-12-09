@@ -11,21 +11,19 @@ use octarium_ui_runtime::scope::{ScopeStamp, Scoped};
 use tokio::sync::Notify;
 
 use crate::{
-    controller::mailbox::Watermarks,
-    plugin::invalidations::{self, Invalidations},
-    reading::history::projection::HistoryView,
-    reading::row::SessionRow,
-    reading::viewport_cache,
-    window::tab::SessionTabSnapshot,
+    controller::mailbox::Watermarks, reading::history::projection::HistoryView,
+    reading::row::SessionRow, reading::viewport_cache, window::tab::SessionTabSnapshot,
 };
 
-/// Session publication slice consumed by the window model.
+/// The full session snapshot one window renders.
+///
+/// There is no change list here: the window derives what changed per key from
+/// the rows and tab facts it holds, and the assembler keeps its projection
+/// deltas to itself.
 #[derive(Clone, Default, PartialEq)]
 pub struct SessionsPublication {
     pub watermarks: Watermarks,
     pub sessions: Vec<SessionRow>,
-    pub sessions_dirty: Vec<SessionKey>,
-    pub sessions_reset: bool,
     pub history: HashMap<SessionKey, HistoryView>,
     pub viewport_previews: viewport_cache::Previews,
     pub viewport_handoffs: viewport_cache::Handoffs,
@@ -36,7 +34,7 @@ pub struct SessionsPublication {
     pub error: Option<String>,
 }
 
-/// Coalescing latest-wins slot that unions dirty session keys across unconsumed publications.
+/// Latest-wins slot: a frame reads the newest snapshot once.
 pub struct SessionsSlot {
     inner: Mutex<SessionsSlotInner>,
     ui_wake: Arc<Notify>,
@@ -46,7 +44,6 @@ pub struct SessionsSlot {
 struct SessionsSlotInner {
     scope: ScopeStamp,
     latest: SessionsPublication,
-    invalidations: Invalidations,
     pending: bool,
 }
 
@@ -58,19 +55,8 @@ impl SessionsSlot {
         }
     }
 
-    pub fn publish(&self, scope: ScopeStamp, mut value: SessionsPublication) {
-        let dirty = std::mem::take(&mut value.sessions_dirty);
-        let reset = std::mem::take(&mut value.sessions_reset);
+    pub fn publish(&self, scope: ScopeStamp, value: SessionsPublication) {
         let mut inner = self.inner.lock_or_recover();
-        inner.invalidations.record(
-            invalidations::Scope {
-                request: scope.request,
-                service: scope.service.clone(),
-                workspace: scope.workspace.clone(),
-            },
-            dirty,
-            reset,
-        );
         inner.scope = scope;
         inner.latest = value;
         inner.pending = true;
@@ -84,26 +70,18 @@ impl SessionsSlot {
             return None;
         }
         inner.pending = false;
-        let (dirty, reset) = inner.invalidations.drain();
-        let mut value = inner.latest.clone();
-        value.sessions_dirty = dirty;
-        value.sessions_reset = reset;
         Some(Scoped {
             scope: inner.scope.clone(),
-            value,
+            value: inner.latest.clone(),
         })
     }
 
     pub fn take_for_snapshot(&self) -> Scoped<SessionsPublication> {
         let mut inner = self.inner.lock_or_recover();
         inner.pending = false;
-        let (dirty, reset) = inner.invalidations.drain();
-        let mut value = inner.latest.clone();
-        value.sessions_dirty = dirty;
-        value.sessions_reset = reset;
         Scoped {
             scope: inner.scope.clone(),
-            value,
+            value: inner.latest.clone(),
         }
     }
 

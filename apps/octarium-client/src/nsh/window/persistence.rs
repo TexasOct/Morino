@@ -14,7 +14,10 @@ use octarium_domain::workspace::{
     DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels, WorkspacePanelPayload,
     encode_panel_snapshot,
 };
-use octarium_ui_sessions::window::tab::saved::{RestoreAction, SavedTabRestore};
+use octarium_ui_sessions::{
+    reading::row::SessionRow,
+    window::tab::saved::{RestoreAction, SavedTabRestore},
+};
 
 use octarium_ui_settings::preferences::LocalStateHandle;
 use octarium_ui_store::ClientStore;
@@ -599,11 +602,12 @@ impl ViewState {
         let leaf = self.leaf_id();
         let workspace = &key.workspace;
         let item = PaneItem::session(key.clone());
+        let rows = octarium_ui_sessions::store::rows(&self.stores);
         if self.navigation_blocked()
             || self.leaf_close_locked()
             || !self.topology.with_untracked(|tree| tree.contains(leaf))
             || !self.model.with_untracked(|model| {
-                Self::register_saved_tab_restore(model, workspace).is_some_and(|restore| {
+                Self::register_saved_tab_restore(model, workspace, &rows).is_some_and(|restore| {
                     restore
                         .selected(key, || self.dock_session_closed(workspace, key))
                         .is_some()
@@ -640,16 +644,22 @@ impl ViewState {
         if self.navigation_blocked() || !self.closes.with_untracked(|q| q.requests.is_empty()) {
             return;
         }
+        let rows = octarium_ui_sessions::store::rows(&self.stores);
         self.model.with_untracked(|model| {
             if matches!(model.status, Status::Observing)
                 && let Some(workspace) = model.selected.as_ref()
             {
-                self.reconcile_observed_dock_tabs(model, workspace);
+                self.reconcile_observed_dock_tabs(model, workspace, &rows);
             }
         });
     }
 
-    fn reconcile_observed_dock_tabs(&self, model: &Model, workspace: &WorkspaceKey) {
+    fn reconcile_observed_dock_tabs(
+        &self,
+        model: &Model,
+        workspace: &WorkspaceKey,
+        rows: &[SessionRow],
+    ) {
         let tree = self.topology.get_untracked();
         let (active, leaves) = (tree.active(), tree.leaves());
         let next = self.placements.with_untracked(|current| {
@@ -663,6 +673,7 @@ impl ViewState {
                     workspace,
                     &leaves,
                     current,
+                    rows,
                     |action| {
                         // Full mailbox: retry on the next pass. The mailbox
                         // and worker deduplicate admitted attempts.
@@ -670,7 +681,7 @@ impl ViewState {
                     },
                 );
             }
-            self.stage_dock_placements(model, workspace, active, &leaves, current)
+            self.stage_dock_placements(model, workspace, active, &leaves, current, rows)
         });
         if let Some(next) = next {
             batch(|| {
@@ -684,6 +695,7 @@ impl ViewState {
     fn register_saved_tab_restore<'a>(
         model: &'a Model,
         workspace: &'a WorkspaceKey,
+        rows: &'a [SessionRow],
     ) -> Option<SavedTabRestore<'a>> {
         SavedTabRestore::register(
             workspace,
@@ -691,7 +703,7 @@ impl ViewState {
             matches!(model.status, Status::Observing)
                 .then(|| model.observed_scope())
                 .flatten(),
-            &model.sessions,
+            rows,
         )
     }
 
@@ -701,9 +713,10 @@ impl ViewState {
         workspace: &WorkspaceKey,
         leaves: &[LeafId],
         placements: &Placements,
+        rows: &[SessionRow],
         mut request: impl FnMut(RestoreAction<'_, '_>),
     ) {
-        let Some(restore) = Self::register_saved_tab_restore(model, workspace) else {
+        let Some(restore) = Self::register_saved_tab_restore(model, workspace, rows) else {
             return;
         };
         for ((owner, leaf), tabs) in &placements.destinations {
@@ -725,10 +738,12 @@ impl ViewState {
         active: LeafId,
         leaves: &[LeafId],
         current: &Placements,
+        rows: &[SessionRow],
     ) -> Option<Placements> {
         // During the first send, the correlated creation receipt, not the
         // first observed row, chooses which session owns the handoff.
-        let select_default = !self.first_send_waiting_for_session(model);
+        let _ = rows;
+        let select_default = !self.first_send_waiting_for_session();
         let mut next = Cow::Borrowed(current);
         let changed = octarium_ui_window::window::reconcile::stage(
             &mut next,

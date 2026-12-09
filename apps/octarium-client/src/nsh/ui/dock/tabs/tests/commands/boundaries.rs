@@ -114,7 +114,9 @@ fn changed_selection_placement_or_geometry_disables_the_original_transaction_wit
         ACTION.with(|a| {
             *a.borrow_mut() = Some(Box::new(move |state, size| match mode {
                 0 => {
-                    let a = state.model.with_untracked(|m| m.sessions[0].key.clone());
+                    let a = octarium_ui_sessions::store::rows(&state.stores)[0]
+                        .key
+                        .clone();
                     state.select_session(a);
                 }
                 1 => state.placements.update(|p| {

@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use nsh_core::prelude::Memo;
 use octarium_api::{SessionKey, WorkspaceKey};
-use octarium_domain::workspace::{SessionTabLabel, SessionTabLabels, WorkspacePanelPayload};
+use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
 use octarium_ui_theme::style::StatusLight;
 use octarium_ui_window::dock::tabs::DockCopy;
 use octarium_ui_window::{
@@ -23,14 +23,11 @@ use octarium_ui_window::{
     },
 };
 
-use crate::{
-    reading::row::SessionRow,
-    window::tab::{
-        KIND_ID, SessionTabFacts, SessionTabHost, build_tab,
-        saved::{SavedTabRestore, restore_saved_tab},
-        session_drag_identity, session_primary, session_restore_host, session_restore_selection,
-        session_select,
-    },
+use crate::window::tab::{
+    KIND_ID, SessionTabHost, build_tab,
+    saved::{SavedTabRestore, restore_saved_tab},
+    session_drag_identity, session_primary, session_restore_host, session_restore_selection,
+    session_select,
 };
 
 type Resolver = Rc<dyn Fn(&dyn TabHost) -> Option<Rc<dyn SessionTabHost>>>;
@@ -48,7 +45,7 @@ impl SessionKind {
         Self {
             host: host.clone(),
             drag: SessionDrag(host.clone()),
-            close: SessionClose(host),
+            close: SessionClose,
         }
     }
 
@@ -270,7 +267,7 @@ impl TabDragBehavior for SessionDrag {
     }
 }
 
-struct SessionClose(Resolver);
+struct SessionClose;
 
 impl TabCloseBehavior for SessionClose {
     fn requirement(&self, host: &dyn TabHost, item: &PaneItem) -> CloseKind {

@@ -101,10 +101,12 @@ fn ColdReading() -> impl IntoElement {
     );
     state.attach_copy(copy.read_only());
     let host = fixture_session(&state, octarium_ui_window::dock::tiling::LeafId(0));
-    state.model.update(|model| {
-        model.sessions[0].transcript = std::sync::Arc::new(projected(rows::next_namespace()));
-        model.status = crate::nsh::window::model::Status::Observing;
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        store.rows[0].transcript = std::sync::Arc::new(projected(rows::next_namespace()));
     });
+    state
+        .model
+        .update(|model| model.status = crate::nsh::window::model::Status::Observing);
     let pane = Pane::new(&state);
     let layout = Layout::new(&state, &pane);
     let visible = signal(false);
@@ -254,6 +256,7 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
     let key = host.id.key.clone();
     // Only the fixture publishes detail; no worker may race the baseline button.
     let (connection, _) = Harness::new().detach();
+    let mut preview = None;
     state.model.update(|model| {
         model.status = Status::Observing;
         if cached {
@@ -262,11 +265,14 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
                 .feature::<crate::nsh::window::SessionsHandle>()
                 .expect("sessions feature installed")
                 .set_fixture_visible(model.request, &service, &key);
-            model
-                .viewport_previews
-                .insert(key.clone(), fixture_preview(key.clone(), service, since));
+            preview = Some((key.clone(), fixture_preview(key.clone(), service, since)));
         }
     });
+    if let Some((key, preview)) = preview {
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.viewport_previews.insert(key, preview);
+        });
+    }
     state.connection = Some(Rc::new(connection));
     let model = state.model;
     let layout = Layout::new(&state, &Pane::new(&state));
@@ -287,6 +293,8 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
         navigation: Default::default(),
     };
     let pending_key = key.clone();
+    let stores = state.stores.clone();
+    let pending_stores = state.stores.clone();
     view()
         .flex_col()
         .w_full()
@@ -295,8 +303,8 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
             view()
                 .optional_label(Some("Publish detail baseline".into()))
                 .on_press(move || {
-                    model.update(|model| {
-                        model.history.insert(key.clone(), baseline(false));
+                    octarium_ui_sessions::store::write(&stores, |store| {
+                        store.history.insert(key.clone(), baseline(false));
                     });
                 }),
         )
@@ -304,8 +312,8 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
             view()
                 .optional_label(Some("Begin detail history load".into()))
                 .on_press(move || {
-                    model.update(|model| {
-                        model.history.insert(pending_key.clone(), baseline(true));
+                    octarium_ui_sessions::store::write(&pending_stores, |store| {
+                        store.history.insert(pending_key.clone(), baseline(true));
                     })
                 }),
         )

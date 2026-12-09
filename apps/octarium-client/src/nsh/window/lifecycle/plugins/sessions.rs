@@ -10,14 +10,16 @@ use octarium_ui_message::navigation::Navigation;
 use octarium_ui_sessions::{
     controller::CreatedSession,
     plugin::SessionsWindowHost,
+    reading::row::SessionRow,
     reading::transcript::{HistoryTrigger, ReadingSource},
     window::{
         self as sessions, ComposerHostContext, ComposerPlacement, CreationStatus, HOST_SOFT_LIMIT,
         HostId, HostModel, SessionComposerHost, SessionPlacementHost, SessionPublication,
     },
 };
+use octarium_ui_window::slot::StoreSlots;
 
-impl SessionsWindowHost<Model> for ViewState {
+impl SessionsWindowHost for ViewState {
     fn sessions_state(&self) -> &octarium_ui_sessions::window::SessionsWindowState {
         self.sessions_window()
     }
@@ -30,20 +32,8 @@ impl SessionsWindowHost<Model> for ViewState {
         self.connection.as_ref()?.feature::<SessionsHandle>()
     }
 
-    fn published_model(&self) -> Signal<Model> {
-        self.model
-    }
-
-    fn watermarks(model: &Model) -> octarium_ui_sessions::controller::mailbox::Watermarks {
-        model.watermarks
-    }
-
-    fn apply_sessions(
-        model: &mut Model,
-        sessions: octarium_ui_sessions::runtime::SessionsPublication,
-        snapshot: bool,
-    ) {
-        model.apply_sessions(sessions, snapshot);
+    fn sessions_stores(&self) -> &octarium_ui_window::slot::StoreSlots {
+        &self.stores
     }
 
     fn on_model_published(&self) {
@@ -54,25 +44,23 @@ impl SessionsWindowHost<Model> for ViewState {
         self.reconcile_session_hosts();
     }
 
-    fn apply_session_selection(&self, next: &Model) {
+    fn apply_session_selection(&self) {
+        let watermarks = octarium_ui_sessions::store::watermarks(&self.stores);
+        let rows = octarium_ui_sessions::store::rows(&self.stores);
         let open = self.topology.with_untracked(Tiling::leaves);
         for (index, leaf) in self.leaves.get_untracked().iter().enumerate() {
             if leaf
                 .agent_awaiting
                 .get()
-                .is_some_and(|submission| next.watermarks.agent >= submission)
+                .is_some_and(|submission| watermarks.agent >= submission)
             {
                 leaf.agent_awaiting.set(None);
             }
             if !self.navigation_blocked() {
-                sessions::reconcile_selection(
-                    &next.sessions,
-                    leaf.selected,
-                    leaf.selection_revision,
-                );
+                sessions::reconcile_selection(&rows, leaf.selected, leaf.selection_revision);
             }
             if open.contains(&LeafId(index)) {
-                self.for_leaf(index).follow_created_session(next);
+                self.for_leaf(index).follow_created_session();
             }
         }
     }
@@ -126,6 +114,7 @@ impl ViewState {
     }
 
     pub(in crate::nsh::window) fn dispatch_created_sessions(&self, created: Vec<CreatedSession>) {
+        let rows = octarium_ui_sessions::store::rows(&self.stores);
         for (index, leaf) in self.leaves.get_untracked().into_iter().enumerate() {
             let owner = self.for_leaf(index);
             let selected = leaf.selected;
@@ -144,7 +133,7 @@ impl ViewState {
                                 service: model.service.as_ref(),
                                 connected: model.connected,
                                 workspace: model.selected.as_ref(),
-                                sessions: &model.sessions,
+                                sessions: &rows,
                                 project_matches: &|workspace, project| {
                                     model.workspaces.iter().any(|row| {
                                         &row.key == workspace && &row.project_id == project
@@ -179,9 +168,10 @@ impl ViewState {
         self.admit_session(key);
     }
     pub(in crate::nsh::window) fn admit_session(&self, key: SessionKey) -> bool {
+        let rows = octarium_ui_sessions::store::rows(&self.stores);
         let resource = self
             .model
-            .with_untracked(|model| session_publication(model).resource(&key));
+            .with_untracked(|model| session_publication(model, &rows).resource(&key));
         self.sessions_window()
             .admit_session(self.placements, self.leaf_id(), resource, key, self)
     }
@@ -239,6 +229,7 @@ impl ViewState {
         let (model, awaiting) = (self.model, self.session_awaiting);
         let unavailable = self.connection.is_none();
         let state = self.clone();
+        let stores = self.stores.clone();
         computed(move || {
             unavailable
                 || state.leaf_close_locked()
@@ -248,7 +239,7 @@ impl ViewState {
                         connected: model.connected,
                         has_workspace: model.selected.is_some(),
                         has_service: model.service.is_some(),
-                        creating: model.creating.is_some(),
+                        creating: octarium_ui_sessions::store::creating(&stores).is_some(),
                         archived_project: model
                             .selected
                             .as_ref()
@@ -330,24 +321,31 @@ impl SessionPlacementHost for ViewState {
     }
 }
 
-fn session_publication(model: &Model) -> SessionPublication<'_> {
+fn session_publication<'a>(model: &'a Model, rows: &'a [SessionRow]) -> SessionPublication<'a> {
     SessionPublication {
         request: model.request,
         service: model.service.as_ref(),
         workspace: model.selected.as_ref(),
-        rows: &model.sessions,
+        rows,
     }
 }
 
-fn project_host_model(published: &Model, id: &HostId, retired: bool) -> HostModel {
+fn project_host_model(
+    stores: &StoreSlots,
+    published: &Model,
+    id: &HostId,
+    retired: bool,
+) -> HostModel {
+    let watermarks = octarium_ui_sessions::store::watermarks(stores);
+    let rows = octarium_ui_sessions::store::rows(stores);
     HostModel::project(
         published.request,
         published.connected,
         published.selected.as_ref(),
         published.service.as_ref(),
-        published.watermarks.permission,
+        watermarks.permission,
         published.error.as_deref(),
-        &published.sessions,
+        &rows,
         id,
         retired,
     )
@@ -360,12 +358,7 @@ impl ViewState {
 
     pub(crate) fn selected_host(&self) -> Option<SessionComposerHost> {
         let key = self.selected.get()?;
-        let incarnation = self.model.with(|m| {
-            m.sessions
-                .iter()
-                .find(|r| r.key == key)
-                .map(|r| r.incarnation)
-        })?;
+        let incarnation = octarium_ui_sessions::store::row(&self.stores, &key)?.incarnation;
         self.sessions_window()
             .selected_composer(&key, incarnation, |id| {
                 self.placed_host_leaf(id) == Some(self.leaf_id())
@@ -379,9 +372,10 @@ impl ViewState {
             return None;
         }
         let workspace = self.selected_workspace.get()?;
+        let rows = octarium_ui_sessions::store::rows(&self.stores);
         self.model.with(|model| {
             self.placements.with(|placements| {
-                session_publication(model).transition(
+                session_publication(model, &rows).transition(
                     placements,
                     sessions::SessionTransition {
                         leaf: self.leaf_id(),
@@ -402,23 +396,25 @@ impl ViewState {
     /// Reconcile only already-admitted logical tabs. No focus/Open call, selection
     /// mutation or receipt replay: publication replaces the exact resource in place.
     pub(in crate::nsh::window) fn reconcile_session_hosts(&self) {
-        self.model
-            .with_untracked(|model| self.reconcile_session_placements(model));
+        self.reconcile_session_placements();
         self.collect_session_hosts();
     }
 
-    fn reconcile_session_placements(&self, model: &Model) {
-        self.sessions_window().reconcile_placements(
-            self.placements,
-            session_publication(model),
-            ComposerPlacement {
-                body_required: &|key| self.session_body_required(key),
-                ensure_body: &|key| self.ensure_session_host(key),
-                replacement_admitted: &|resource, leaf| {
-                    self.session_replacement_admitted(resource, leaf)
+    fn reconcile_session_placements(&self) {
+        let rows = octarium_ui_sessions::store::rows(&self.stores);
+        self.model.with_untracked(|model| {
+            self.sessions_window().reconcile_placements(
+                self.placements,
+                session_publication(model, &rows),
+                ComposerPlacement {
+                    body_required: &|key| self.session_body_required(key),
+                    ensure_body: &|key| self.ensure_session_host(key),
+                    replacement_admitted: &|resource, leaf| {
+                        self.session_replacement_admitted(resource, leaf)
+                    },
                 },
-            },
-        );
+            )
+        });
     }
 
     fn session_replacement_admitted(&self, resource: &ResourcePlacementId, leaf: LeafId) -> bool {
@@ -456,13 +452,11 @@ impl ViewState {
     }
 
     pub(in crate::nsh::window) fn ensure_session_host(&self, key: &SessionKey) -> bool {
-        let incarnation = self.model.with_untracked(|model| {
-            model
-                .sessions
-                .iter()
-                .find(|row| &row.key == key)
-                .map(|row| row.incarnation)
-        });
+        let incarnation =
+            octarium_ui_sessions::store::with_store_untracked(&self.stores, |store| {
+                store.row(key).map(|row| row.incarnation)
+            })
+            .flatten();
         self.sessions_window().ensure_composer(
             key,
             incarnation,
@@ -471,10 +465,13 @@ impl ViewState {
             || {
                 let state = self.clone();
                 let error_model = self.model;
+                let stores = self.stores.clone();
                 ComposerHostContext {
                     owner: self.leaf_owner,
                     published: self.model,
-                    project: project_host_model,
+                    project: Rc::new(move |model: &Model, id: &HostId, retired| {
+                        project_host_model(&stores, model, id, retired)
+                    }),
                     publish_error: Rc::new(move |error| {
                         if error_model.with_untracked(|m| m.error.as_ref() != Some(&error)) {
                             error_model.update(|m| m.error = Some(error));
@@ -496,13 +493,14 @@ impl ViewState {
     }
 
     fn published_host(&self, id: &HostId) -> bool {
-        self.model.with(|model| {
-            model.selected.as_ref() == Some(&id.key.workspace)
-                && model
-                    .sessions
-                    .iter()
-                    .any(|row| row.key == id.key && row.incarnation == id.incarnation)
-        })
+        let selected = self.model.with(|model| model.selected.clone());
+        selected.as_ref() == Some(&id.key.workspace)
+            && octarium_ui_sessions::store::with_store(&self.stores, |store| {
+                store
+                    .row(&id.key)
+                    .is_some_and(|row| row.incarnation == id.incarnation)
+            })
+            .unwrap_or(false)
     }
 
     fn placed_host_leaf(&self, id: &HostId) -> Option<LeafId> {
@@ -537,9 +535,8 @@ impl ViewState {
             return;
         };
         let state = self.for_leaf(leaf.0);
-        self.model.with(|model| {
-            sessions::reconcile_selection(&model.sessions, state.selected, state.selection_revision)
-        });
+        let rows = octarium_ui_sessions::store::rows(&self.stores);
+        sessions::reconcile_selection(&rows, state.selected, state.selection_revision);
     }
 
     pub(in crate::nsh::window) fn close_session_host(
@@ -551,10 +548,8 @@ impl ViewState {
     }
 
     pub(in crate::nsh::window) fn collect_session_hosts(&self) {
-        self.model.with_untracked(|model| {
-            self.sessions_window()
-                .collect_retired_composers(&model.sessions);
-        });
+        let rows = octarium_ui_sessions::store::rows(&self.stores);
+        self.sessions_window().collect_retired_composers(&rows);
         self.sessions_window()
             .reclaim_composers(HOST_SOFT_LIMIT, |id| self.composer_required(id));
         self.sessions_window().collect_instances(self.placements);

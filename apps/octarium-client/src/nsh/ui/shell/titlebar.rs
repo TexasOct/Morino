@@ -121,21 +121,19 @@ pub(crate) fn titlebar(
     let dark = settings.is_dark();
     let workspace = state.workspace();
     let selected_session = state.selected;
-    let session_model = state.model;
     // Compact has no dock header, so the selected session names itself under
     // the workspace instead.
-    let session_title = computed(move || {
-        let key = selected_session.get()?;
-        session_model
-            .with(|model| {
-                model
-                    .sessions
-                    .iter()
-                    .find(|row| row.key == key)
-                    .map(|row| row.title.clone())
+    let session_title = {
+        let stores = state.stores.clone();
+        computed(move || {
+            let key = selected_session.get()?;
+            octarium_ui_sessions::store::with_store(&stores, |store| {
+                store.row(&key).map(|row| row.title.clone())
             })
+            .flatten()
             .filter(|title| !title.trim().is_empty())
-    });
+        })
+    };
     let compact = layout.compact;
     let navigation_visible = layout.navigation_visible;
     let navigation_width = layout.navigation_width;

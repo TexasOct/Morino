@@ -571,11 +571,9 @@ mod tests {
         );
         assert_eq!(local_rebuild, vec![local.clone()]);
 
-        let mut dirty = merged.dirty.clone();
-        dirty.extend(local_rebuild);
+        let expected = rows.len();
         let pub_data = SessionsPublication {
             sessions: rows,
-            sessions_dirty: dirty,
             ..Default::default()
         };
         let slot = SessionsSlot::new(Arc::new(Notify::new()));
@@ -587,10 +585,18 @@ mod tests {
             },
             pub_data,
         );
+        // The publication is a snapshot, not a delta: the window folds change
+        // per key from the rows and tab facts it holds.
         let taken = slot.take_for_snapshot();
-        assert!(taken.value.sessions_dirty.contains(&key("session-7")));
-        assert!(taken.value.sessions_dirty.contains(&local));
-        assert_eq!(taken.value.sessions_dirty.len(), 2);
+        assert_eq!(taken.value.sessions.len(), expected);
+        assert!(
+            taken
+                .value
+                .sessions
+                .iter()
+                .any(|row| row.key == key("session-7"))
+        );
+        assert!(taken.value.sessions.iter().any(|row| row.key == local));
     }
 
     #[test]

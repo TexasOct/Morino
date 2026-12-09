@@ -89,28 +89,28 @@ impl Binding {
     pub(super) fn rows(
         &mut self,
         model: &Model,
-        git: &octarium_ui_window::slot::StoreSlots,
+        stores: &octarium_ui_window::slot::StoreSlots,
         mode: Mode,
         lights: &HashMap<octarium_api::WorkspaceKey, octarium_ui_theme::style::StatusLight>,
     ) -> Vec<Row> {
-        self.ordered_rows(model, git, mode, lights, None)
+        self.ordered_rows(model, stores, mode, lights, None)
     }
 
     pub(super) fn ordered_rows(
         &mut self,
         model: &Model,
-        git: &octarium_ui_window::slot::StoreSlots,
+        stores: &octarium_ui_window::slot::StoreSlots,
         mode: Mode,
         lights: &HashMap<octarium_api::WorkspaceKey, octarium_ui_theme::style::StatusLight>,
         store: Option<&crate::nsh::window::presentation_contract::ClientStore>,
     ) -> Vec<Row> {
-        self.ordered_rows_for_host(model, git, mode, lights, store, None)
+        self.ordered_rows_for_host(model, stores, mode, lights, store, None)
     }
 
     pub(super) fn ordered_rows_for_host(
         &mut self,
         model: &Model,
-        git: &octarium_ui_window::slot::StoreSlots,
+        stores: &octarium_ui_window::slot::StoreSlots,
         mode: Mode,
         lights: &HashMap<octarium_api::WorkspaceKey, octarium_ui_theme::style::StatusLight>,
         store: Option<&crate::nsh::window::presentation_contract::ClientStore>,
@@ -134,7 +134,7 @@ impl Binding {
             self.agents.clear();
         }
         if let Some((key, summary)) = octarium_ui_git::store::observed_summary(
-            git,
+            stores,
             model.connected,
             model.request,
             model.registry_request,
@@ -143,7 +143,7 @@ impl Binding {
         ) {
             self.git.insert(key, summary);
         }
-        let published = octarium_ui_git::store::with_store(git, |store| {
+        let published = octarium_ui_git::store::with_store(stores, |store| {
             store
                 .summaries
                 .iter()
@@ -170,10 +170,11 @@ impl Binding {
                 .is_some_and(|service| service.backend == selected_key.backend)
         {
             let mut marks: Vec<&'static octarium_ui_theme::brand::AgentMark> = Vec::new();
-            for row in &model.sessions {
+            let rows = octarium_ui_sessions::store::rows(stores);
+            let tabs = octarium_ui_sessions::store::session_tabs(stores);
+            for row in &rows {
                 if row.key.workspace == *selected_key
-                    && let Some(mark) = model
-                        .session_tabs
+                    && let Some(mark) = tabs
                         .get(&row.key)
                         .and_then(|tab| tab.settings_agent.as_deref())
                         .and_then(octarium_ui_theme::brand::agent_mark)

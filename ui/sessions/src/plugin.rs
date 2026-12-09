@@ -21,7 +21,6 @@ use crate::{
 };
 
 mod handle;
-mod invalidations;
 mod prewarm;
 mod publication;
 mod request_gate;

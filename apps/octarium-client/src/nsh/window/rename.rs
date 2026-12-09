@@ -1,5 +1,6 @@
 //! Window-owned naming interaction; effects and original receipts stay runtime-owned.
 use super::*;
+use octarium_ui_sessions::reading::row::SessionRow;
 pub(crate) use octarium_ui_window::window::rename::RenamePhase as Phase;
 pub(crate) use octarium_ui_workspace::runtime::rename::{
     NameError, ProjectCapture, WorkspaceCapture as Capture, validate_name, validate_registry_name,
@@ -53,10 +54,10 @@ impl Target {
                 .map_err(|_| NameError::Invalid),
         }
     }
-    pub(crate) fn current(&self, model: &Model) -> bool {
+    pub(crate) fn current(&self, model: &Model, rows: &[SessionRow]) -> bool {
         match self {
             Self::Project(capture) => project_current(capture, model),
-            Self::Session(capture) => session_current(capture, model),
+            Self::Session(capture) => session_current(capture, model, rows),
             Self::Workspace(capture) => capture.current(
                 model.matches_registry(capture.request, &capture.service),
                 &model.workspaces,
@@ -72,8 +73,8 @@ fn project_current(capture: &ProjectCapture, model: &Model) -> bool {
     )
 }
 
-fn session_current(capture: &SessionCapture, model: &Model) -> bool {
-    capture.current(model.request, model.observed_scope(), &model.sessions)
+fn session_current(capture: &SessionCapture, model: &Model, rows: &[SessionRow]) -> bool {
+    capture.current(model.request, model.observed_scope(), rows)
 }
 
 pub(super) type Fields = octarium_ui_window::window::rename::Fields<Ticket>;
@@ -157,7 +158,11 @@ impl ViewState {
                 {
                     return Some(Err(error.to_string()));
                 }
-                if !self.model.with_untracked(|model| capture.current(model)) {
+                let rows = octarium_ui_sessions::store::rows(&self.stores);
+                if !self
+                    .model
+                    .with_untracked(|model| capture.current(model, &rows))
+                {
                     return Some(Err(
                         "The captured target changed; cancel and reopen Rename".into()
                     ));
@@ -260,20 +265,21 @@ impl ViewState {
             && self.naming.with(|n| n.is_none())
             && !self.file_name_visible()
             && self.connection.is_some()
-            && self.model.with(|model| session_current(capture, model))
+            && {
+                let rows = octarium_ui_sessions::store::rows(&self.stores);
+                self.model
+                    .with(|model| session_current(capture, model, &rows))
+            }
     }
 
     pub(crate) fn rename_session(&self, capture: SessionCapture, trigger: ElementRef) {
         if !self.can_rename_session(&capture) {
             return;
         }
-        let value = self.model.with_untracked(|model| {
-            model
-                .sessions
-                .iter()
-                .find(|row| row.key == capture.session)
-                .map(|row| row.title.clone())
-        });
+        let value = octarium_ui_sessions::store::with_store_untracked(&self.stores, |store| {
+            store.row(&capture.session).map(|row| row.title.clone())
+        })
+        .flatten();
         if let Some(value) = value {
             self.naming.set(Some(self.naming_fields.open(
                 Target::Session(capture),

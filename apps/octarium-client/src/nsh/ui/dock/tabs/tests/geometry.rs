@@ -13,9 +13,11 @@ const LONG_TITLE: &str =
 fn long_title_state() -> ViewState {
     let state = ViewState::fixture_unavailable();
     let key = key("long-title");
-    state.model.update(|model| {
-        model.selected = Some(key.workspace.clone());
-        model.sessions = vec![SessionRow::from_record(RowRecord {
+    state
+        .model
+        .update(|model| model.selected = Some(key.workspace.clone()));
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        store.rows = vec![SessionRow::from_record(RowRecord {
             reading_namespace: 0,
             key: key.clone(),
             title: LONG_TITLE.into(),

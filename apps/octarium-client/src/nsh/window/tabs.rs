@@ -131,16 +131,12 @@ impl TabPresentationHost for ViewState {
                 .as_ref()
                 .filter(|(workspace, _)| workspace == &key.workspace)
                 .and_then(|(_, labels)| labels.get(&key.session.0));
-            let (facts, state) = self.model.with(|model| {
-                (
-                    model.session_tab_facts(key, cached),
-                    model
-                        .sessions
-                        .iter()
-                        .find(|row| &row.key == key)
-                        .map(|row| row.state.clone()),
-                )
-            });
+            let facts = octarium_ui_sessions::store::tab_facts(&self.stores, key, cached)
+                .expect("the Sessions window owns a store");
+            let state = octarium_ui_sessions::store::with_store(&self.stores, |store| {
+                store.row(key).map(|row| row.state.clone())
+            })
+            .flatten();
             return Some(Box::new(octarium_ui_sessions::window::tab::TabHost {
                 facts,
                 state,

@@ -104,63 +104,51 @@ fn assert_first_send_visibility(animate: bool) {
     let unrelated_receipt = FirstPromptReceipt::default();
     assert!(!state.first_send_owns_navigation(&unrelated_receipt));
     state.first_send_creating(&unrelated_receipt, 1);
-    assert!(
-        !state
-            .model
-            .with(|model| state.first_send_waiting_for_session(model))
-    );
+    assert!(!state.first_send_waiting_for_session());
     state.first_send_creating(&receipt, 1);
 
     // Publish the new tab, but no detail, in an independent batch.
     batch(|| {
-        state
-            .model
-            .update(|model| model.sessions.push(row(key.clone(), 1)));
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows.push(row(key.clone(), 1));
+        });
         state.selected.set(Some(key.clone()));
         state.primary_surface.set(true);
         state.first_send_followed(1, key.clone(), Some(1));
         state.poll_first_send();
     });
     assert!(!visible.get());
-    assert_eq!(
-        state.model.with(|m| state.first_send_reading(m)),
-        Some(key.clone())
-    );
+    assert_eq!(state.first_send_reading(), Some(key.clone()));
 
     assert_eq!(state.first_send_header_leaf(), Some(state.leaf_id()));
     state.selected.set(Some(other.clone()));
     assert_eq!(state.first_send_header_leaf(), None);
     state.selected.set(Some(key.clone()));
-    state
-        .model
-        .update(|model| model.sessions[0].incarnation = Some(2));
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        store.rows[0].incarnation = Some(2);
+    });
     assert_eq!(state.first_send_header_leaf(), None);
-    assert!(
-        state
-            .model
-            .with(|model| state.first_send_reading(model))
-            .is_none()
-    );
-    state
-        .model
-        .update(|model| model.sessions[0].incarnation = Some(1));
+    assert!(state.first_send_reading().is_none());
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        store.rows[0].incarnation = Some(1);
+    });
 
     // Delivery and a user row for another session do not make this tab ready.
     *receipt.lock_or_recover() = Some(true);
     batch(|| {
-        state.model.update(|model| {
+        octarium_ui_sessions::store::write(&state.stores, |store| {
             let mut other_row = row(other.clone(), 1);
             other_row.transcript = user_transcript();
-            model.sessions.push(other_row);
-            model.history.insert(other, baseline());
+            store.rows.push(other_row);
+            store.history.insert(other.clone(), baseline());
         });
         state.poll_first_send();
     });
     assert!(!visible.get());
 
     batch(|| {
-        state.model.update(|model| {
-            model.history.insert(key.clone(), baseline());
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.history.insert(key.clone(), baseline());
         });
         state.poll_first_send();
     });
@@ -173,9 +161,9 @@ fn assert_first_send_visibility(animate: bool) {
     // target transcript becomes ready.
     state.draft_composing.set(true);
     batch(|| {
-        state
-            .model
-            .update(|model| model.sessions[0].transcript = user_transcript());
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows[0].transcript = user_transcript();
+        });
         state.poll_first_send();
     });
     assert!(!visible.get());
@@ -190,7 +178,7 @@ fn assert_first_send_visibility(animate: bool) {
         state.poll_first_send();
     }
     assert!(visible.get());
-    assert!(state.model.with(|m| state.first_send_reading(m)).is_none());
+    assert!(state.first_send_reading().is_none());
     owner.dispose();
 }
 
@@ -225,20 +213,17 @@ fn choosing_the_destination_workspace_releases_the_handoff_without_following_a_l
     assert_eq!(state.session_awaiting.get(), None);
     assert_eq!(state.model.with(|model| model.request), 7);
 
-    let mut next = state.model.get();
-    next.created = Some((3, key.clone()));
-    next.sessions.push(row(key, 1));
+    let next = state.model.get();
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        store.created = Some((3, key.clone()));
+        store.rows.push(row(key, 1));
+    });
     batch(|| {
         state.publish_accepted_model(next);
         state.poll_first_send();
     });
     assert_eq!(state.selected.get(), None);
-    assert!(
-        state
-            .model
-            .with(|model| state.first_send_reading(model))
-            .is_none()
-    );
+    assert!(state.first_send_reading().is_none());
 
     *receipt.lock_or_recover() = Some(true);
     state.poll_first_send();

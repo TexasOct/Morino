@@ -215,7 +215,7 @@ pub(in crate::nsh) fn workspace_tiles(
                 } else {
                     Default::default()
                 };
-            if let Some(first_session) = state.model.with(|model| state.first_send_reading(model)) {
+            if let Some(first_session) = state.first_send_reading() {
                 visible.insert(first_session);
             }
             let inspector =

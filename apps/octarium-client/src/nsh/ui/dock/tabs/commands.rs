@@ -20,10 +20,11 @@ fn rename_inventory_does_not_rebind_a_stale_tab() {
     use super::tests::commands::{run, ui};
 
     run(&mut ui(), |state| {
+        let rows = octarium_ui_sessions::store::rows(&state.stores);
         let (item, scope, identity) = state.model.with_untracked(|model| {
-            let item = PaneItem::session(model.sessions[0].key.clone());
+            let item = PaneItem::session(rows[0].key.clone());
             let scope = MenuScope::capture(model);
-            let identity = Identity::capture(&item, model);
+            let identity = Identity::capture(&item, model, &rows);
             (item, scope, identity)
         });
         let row = TabRow {
@@ -37,19 +38,20 @@ fn rename_inventory_does_not_rebind_a_stale_tab() {
             indicator: Indicator::default(),
         };
         assert!(Target::capture(&state, row.clone()).rename.is_some());
-        state
-            .model
-            .update(|model| model.sessions[0].incarnation = Some(2));
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows[0].incarnation = Some(2);
+        });
         assert!(Target::capture(&state, row).rename.is_none());
     });
 }
 
 impl Target {
     fn capture(state: &ViewState, row: TabRow) -> Self {
+        let rows = octarium_ui_sessions::store::rows(&state.stores);
         let rename = state.model.with_untracked(|model| {
-            let id = Identity::capture(&row.item, model)?;
+            let id = Identity::capture(&row.item, model, &rows)?;
             // A delayed menu event must not grant the old tab a new identity.
-            if row.identity.as_ref() != Some(&id) || !id.present(model) {
+            if row.identity.as_ref() != Some(&id) || !id.present(model, &rows) {
                 return None;
             }
             Some(crate::nsh::window::rename::SessionCapture {
@@ -109,11 +111,10 @@ impl Target {
             return false;
         }
         if self.row.item.as_session().is_some()
-            && !self
-                .row
-                .identity
-                .as_ref()
-                .is_some_and(|id| state.model.with(|m| id.present(m)))
+            && !self.row.identity.as_ref().is_some_and(|id| {
+                let rows = octarium_ui_sessions::store::rows(&state.stores);
+                state.model.with(|m| id.present(m, &rows))
+            })
         {
             return false;
         }

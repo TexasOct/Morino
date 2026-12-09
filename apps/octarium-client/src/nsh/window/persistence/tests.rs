@@ -469,8 +469,9 @@ fn stable_dock_reconciliation_preserves_placements_until_a_receipt_changes() {
         });
 
         let request = state.model.with_untracked(|m| m.request);
-        state.model.update(|m| {
-            m.sessions
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store
+                .rows
                 .iter_mut()
                 .find(|row| row.key == a)
                 .unwrap()

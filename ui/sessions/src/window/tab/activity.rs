@@ -85,10 +85,18 @@ impl SessionTabSnapshot {
 #[derive(Default)]
 pub struct SessionActivityTracker {
     scope: Option<(u64, Option<ServiceId>, Option<WorkspaceKey>)>,
-    publications: HashMap<SessionKey, u64>,
+    /// The facts each present key was last observed for: its row publication
+    /// and the tab snapshot derived from it. A key is re-observed when either
+    /// side changes, so no publication has to mark keys dirty.
+    publications: HashMap<SessionKey, (u64, SessionTabSnapshot)>,
 }
 
 impl SessionActivityTracker {
+    /// Folds the rows a window holds into tab activity.
+    ///
+    /// A key is observed when its row publication or its tab facts changed, so
+    /// the fold needs no dirty list and nothing to clear: the row set it is
+    /// given is the authority, and a key that left it is retired.
     #[allow(clippy::too_many_arguments)]
     pub fn collect<S>(
         &mut self,
@@ -96,8 +104,6 @@ impl SessionActivityTracker {
         request: u64,
         service: Option<&ServiceId>,
         selected: Option<&WorkspaceKey>,
-        reset: bool,
-        dirty_keys: &[SessionKey],
         rows: &[SessionRow],
         snapshots: &HashMap<SessionKey, SessionTabSnapshot>,
         is_reading: impl Fn(&(WorkspaceKey, ResourceKey)) -> bool,
@@ -106,50 +112,36 @@ impl SessionActivityTracker {
         mut on_retired: impl FnMut((WorkspaceKey, ResourceKey)),
     ) {
         let current_scope = (request, service.cloned(), selected.cloned());
-        if self.scope.as_ref() != Some(&current_scope) || reset {
+        if self.scope.as_ref() != Some(&current_scope) {
             self.publications.clear();
             self.scope = Some(current_scope);
         }
         let (true, Some(service)) = (connected, service) else {
             return;
         };
-        // Native rows are published by dirty key: re-observing an
-        // unchanged row cannot learn a new fact, while the focused
-        // or closed tab still has to clear its read receipt.
-        let dirty = dirty_keys.iter().collect::<HashSet<_>>();
         let mut present = HashSet::new();
         for row in rows {
-            present.insert(&row.key);
+            present.insert(row.key.clone());
             let key = (
                 row.key.workspace.clone(),
                 PaneItem::session(row.key.clone()).resource_key(),
             );
-            let publication_changed = self.publications.insert(row.key.clone(), row.publication())
-                != Some(row.publication());
-            if !(reset || dirty.contains(&row.key) || is_reading(&key) || publication_changed) {
-                continue;
-            }
             let fallback = SessionTabSnapshot::default();
             let facts = snapshots.get(&row.key).unwrap_or(&fallback);
+            let fingerprint = (row.publication(), facts.clone());
+            let changed = self
+                .publications
+                .insert(row.key.clone(), fingerprint.clone())
+                != Some(fingerprint);
+            if !(changed || is_reading(&key)) {
+                continue;
+            }
             on_observed(
                 key,
                 facts
                     .activity(service.clone(), row.incarnation, &row.state)
                     .map_scope(|(service, incarnation)| map_scope(service, incarnation)),
             );
-        }
-        // A removed source row has no retained snapshot, so its
-        // dirty key is the only signal that its ledger entry has
-        // to be retired. This also applies to a reset scope, whose
-        // dirty set contains both the full replacement and any
-        // removed keys.
-        for key in dirty_keys {
-            if !present.contains(key) {
-                on_retired((
-                    key.workspace.clone(),
-                    PaneItem::session(key.clone()).resource_key(),
-                ));
-            }
         }
         self.publications.retain(|key, _| {
             let retained = present.contains(key);

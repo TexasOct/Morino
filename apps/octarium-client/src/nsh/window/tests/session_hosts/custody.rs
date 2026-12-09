@@ -402,12 +402,15 @@ fn inactive_revision_advances_placement_without_resurrecting_its_body() {
     let target = evicted.clone();
     run(&mut core, move || {
         let state = probe().state;
-        let mut next = state.model.get_untracked();
-        next.sessions
-            .iter_mut()
-            .find(|row| row.key == target)
-            .expect("the retained logical row")
-            .revision = 2;
+        let next = state.model.get_untracked();
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store
+                .rows
+                .iter_mut()
+                .find(|row| row.key == target)
+                .expect("the retained logical row")
+                .revision = 2;
+        });
         state.publish_accepted_model(next);
         state.reconcile_session_hosts();
     });
@@ -472,16 +475,18 @@ fn pending_submission_pins_a_body_until_its_processing_watermark() {
     let sending_for_send = sending.clone();
     run(&mut core, move || {
         let state = probe().state;
-        let mut next = state.model.get_untracked();
-        let row = next
-            .sessions
-            .iter_mut()
-            .find(|row| row.key == key)
-            .expect("the selected session row");
-        row.composer.sendable = true;
-        row.composer.mode = Some(octarium_api::commands::PromptMode::Prompt);
-        row.composer.durable_revision = Some(1);
-        row.composer.text = "send this draft".into();
+        let next = state.model.get_untracked();
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            let row = store
+                .rows
+                .iter_mut()
+                .find(|row| row.key == key)
+                .expect("the selected session row");
+            row.composer.sendable = true;
+            row.composer.mode = Some(octarium_api::commands::PromptMode::Prompt);
+            row.composer.durable_revision = Some(1);
+            row.composer.text = "send this draft".into();
+        });
         state.publish_accepted_model(next);
     });
     core.commit();

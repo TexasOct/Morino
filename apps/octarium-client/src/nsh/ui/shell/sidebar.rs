@@ -82,14 +82,14 @@ pub(crate) fn navigation(
     let cleanup_targets = targets.clone();
     cleanup(move || cleanup_targets.cancel());
     let store = state.presentation.clone();
-    let git = state.stores.clone();
+    let stores = state.stores.clone();
     let rows = computed(move || {
         disclosure_revision.get();
         let selection = host_filter.get();
         model.with(|model| {
             projection.borrow_mut().ordered_rows_for_host(
                 model,
-                &git,
+                &stores,
                 mode.get(),
                 &state.workspace_status.get(),
                 store.get(),
@@ -291,7 +291,7 @@ pub(crate) fn navigation(
                         let placeholder = matches!(captured.target, Target::NewWorkspace(_));
                         let select = state.clone();
                         let guarded = state.clone();
-                        let git = state.stores.clone();
+                        let stores = state.stores.clone();
                         let workspace_layout = layout.clone();
                         let binding = binding.clone();
                         let trigger = element_ref();
@@ -397,7 +397,7 @@ pub(crate) fn navigation(
                                             .borrow_mut()
                                             .rows(
                                                 model,
-                                                &git,
+                                                &stores,
                                                 mode.get_untracked(),
                                                 &state.workspace_status.get(),
                                             )

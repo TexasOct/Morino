@@ -196,9 +196,9 @@ fn SilentCloseFixture() -> impl IntoElement {
     let state = ViewState::fixture_unavailable();
     let key = fixture_key("idle-session");
     add_fixture_row(&state, &key);
-    state
-        .model
-        .update(|m| m.sessions[0].state = octarium_domain::RuntimeState::Idle);
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        store.rows[0].state = octarium_domain::RuntimeState::Idle;
+    });
     let leaf = state.for_leaf(0);
     leaf.select_session(key.clone());
     let pane = Pane::new(&leaf);

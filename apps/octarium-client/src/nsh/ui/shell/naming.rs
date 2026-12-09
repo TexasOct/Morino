@@ -47,7 +47,11 @@ pub(crate) fn naming(
                 Target::Session(_) => MessageId::NavigatorRenameSession,
             };
             let current_target = target.clone();
-            let available = computed(move || model.with(|m| current_target.current(m)));
+            let stores = state.stores.clone();
+            let available = computed(move || {
+                let rows = octarium_ui_sessions::store::rows(&stores);
+                model.with(|m| current_target.current(m, &rows))
+            });
             let validation =
                 computed(move || model.with(|m| target.validate(m, value.get().trim())));
             let valid = computed(move || validation.get().is_ok());

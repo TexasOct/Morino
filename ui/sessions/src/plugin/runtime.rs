@@ -66,6 +66,17 @@ struct ActiveScope<O> {
 }
 
 /// Worker-thread runtime plugin for all session state, observations, details, and history.
+/// The projection deltas the assembler keeps while building one publication.
+///
+/// A dirty key decides which rows to rebuild, and a replay rebuilds all of
+/// them. Both are projection bookkeeping, so they never leave this module: the
+/// window derives what changed per key from the snapshot it receives.
+#[derive(Default)]
+struct Assembly {
+    dirty: Vec<SessionKey>,
+    reset: bool,
+}
+
 pub struct SessionsFeature<O> {
     pub(super) env: RuntimeEnv,
     pub(super) runtime: tokio::runtime::Handle,
@@ -87,6 +98,7 @@ pub struct SessionsFeature<O> {
     retired_sessions: Vec<SessionController>,
     workspace_projects: HashMap<WorkspaceKey, ProjectId>,
     state: SessionsPublication,
+    assembly: Assembly,
     pub(super) active_request: u64,
     selected: Option<WorkspaceKey>,
     published_service: Option<ServiceId>,
@@ -142,6 +154,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             retired_sessions: Vec::new(),
             workspace_projects: HashMap::new(),
             state: SessionsPublication::default(),
+            assembly: Assembly::default(),
             active_request,
             selected: None,
             published_service: None,
@@ -176,8 +189,6 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         let published = SessionsPublication {
             watermarks: self.state.watermarks,
             sessions: self.state.sessions.clone(),
-            sessions_dirty: std::mem::take(&mut self.state.sessions_dirty),
-            sessions_reset: std::mem::take(&mut self.state.sessions_reset),
             history: self.state.history.clone(),
             viewport_previews: self.state.viewport_previews.clone(),
             viewport_handoffs: self.state.viewport_handoffs.clone(),
@@ -187,6 +198,10 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             creation_settled: self.state.creation_settled,
             error: self.state.error.clone(),
         };
+        // The projection deltas are the assembler's own ledger: they decide
+        // which rows to rebuild, not which rows the window has seen.
+        self.assembly.dirty.clear();
+        self.assembly.reset = false;
         self.publication.publish(scope, published);
     }
 
@@ -476,7 +491,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         }
         let projects = &self.workspace_projects;
         let project = |workspace: &WorkspaceKey| projects.get(workspace).cloned();
-        let dirty: HashSet<SessionKey> = self.state.sessions_dirty.iter().cloned().collect();
+        let dirty: HashSet<SessionKey> = self.assembly.dirty.iter().cloned().collect();
         let rebuilt = self.inbox.project(
             &self.session,
             &mut self.state.sessions,
@@ -487,10 +502,10 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                 snapshots: &self.snapshots,
                 project: &project,
                 dirty: &dirty,
-                all: self.state.sessions_reset,
+                all: self.assembly.reset,
             },
         );
-        self.state.sessions_dirty.extend(rebuilt);
+        self.assembly.dirty.extend(rebuilt);
     }
 
     fn project_history(&mut self, request: u64) -> bool {
@@ -512,7 +527,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
                 published_handoffs: &mut self.state.viewport_handoffs,
                 rows: &mut self.state.sessions,
                 history: &mut self.state.history,
-                dirty: &mut self.state.sessions_dirty,
+                dirty: &mut self.assembly.dirty,
             },
         )
     }
@@ -553,9 +568,9 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             .history
             .retain(|key, _| self.snapshots.contains_key(key));
         if reset {
-            self.state.sessions_reset = true;
+            self.assembly.reset = true;
         }
-        self.state.sessions_dirty.extend(dirty);
+        self.assembly.dirty.extend(dirty);
     }
 
     fn poll_active_observation(&mut self, ctx: &mut PollContext<'_>) -> bool {
@@ -711,7 +726,7 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
             if let Some(snapshot) = bootstrap_snapshot.as_ref() {
                 self.apply_snapshot(snapshot, scope.service, service_changed, true);
             }
-            self.state.sessions_reset |= service_changed;
+            self.assembly.reset |= service_changed;
         } else {
             self.snapshots = bootstrap_snapshot
                 .as_ref()
@@ -739,7 +754,7 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
                 .map(|s| (s.key.clone(), SessionTabSnapshot::from_snapshot(s)))
                 .collect();
             self.state.history.clear();
-            self.state.sessions_reset = true;
+            self.assembly.reset = true;
         }
         self.active_request = scope.request;
         self.selected = Some(scope.workspace.clone());
@@ -747,8 +762,8 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
         self.retained_service = None;
         self.connected = true;
         self.state.error = None;
-        self.state
-            .sessions_dirty
+        self.assembly
+            .dirty
             .extend(self.state.sessions.iter().map(|row| row.key.clone()));
         self.active = Some(ActiveScope {
             owner,
@@ -854,7 +869,7 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
                 self.state.session_tabs.clear();
                 self.state.history.clear();
                 self.published_service = None;
-                self.state.sessions_reset = true;
+                self.assembly.reset = true;
                 self.publish(ctx.active_request);
             }
             DetachReason::Reset => {
@@ -876,7 +891,7 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
                 self.selected = None;
                 self.published_service = None;
                 self.connected = false;
-                self.state.sessions_reset = true;
+                self.assembly.reset = true;
                 self.publish(publish_request);
             }
             DetachReason::Released => {
@@ -892,7 +907,7 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
                     row.reading_namespace = 0;
                 }
                 self.published_service = None;
-                self.state.sessions_reset = true;
+                self.assembly.reset = true;
                 self.publish(ctx.active_request);
             }
         }
@@ -923,7 +938,7 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
             self.state.sessions.clear();
             self.state.session_tabs.clear();
             self.state.history.clear();
-            self.state.sessions_reset = true;
+            self.assembly.reset = true;
             self.publish(ctx.active_request);
         }
     }

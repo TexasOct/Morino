@@ -33,14 +33,13 @@ use crate::nsh::window::{
 
 impl SessionTabHost for ViewState {
     fn session_known(&self, key: &SessionKey) -> bool {
-        self.model
-            .with_untracked(|model| model.sessions.iter().any(|row| &row.key == key))
+        octarium_ui_sessions::store::contains(&self.stores, key)
     }
 
     fn session_row(&self, key: &SessionKey) -> Option<SessionRowFacts> {
-        self.model.with_untracked(|model| {
-            model
-                .sessions
+        octarium_ui_sessions::store::with_store_untracked(&self.stores, |store| {
+            store
+                .rows
                 .iter()
                 .find(|row| &row.key == key)
                 .map(|row| SessionRowFacts {
@@ -49,6 +48,7 @@ impl SessionTabHost for ViewState {
                     revision: row.revision,
                 })
         })
+        .flatten()
     }
 
     fn authority_request(&self) -> u64 {
@@ -97,12 +97,12 @@ impl SessionTabHost for ViewState {
         key: &SessionKey,
         cached: Option<&SessionTabLabel>,
     ) -> SessionTabFacts {
-        self.model
-            .with_untracked(|model| model.session_tab_facts(key, cached))
+        octarium_ui_sessions::store::tab_facts(&self.stores, key, cached)
+            .expect("the Sessions window owns a store")
     }
 
     fn session_rows(&self) -> Vec<SessionRow> {
-        self.model.with_untracked(|model| model.sessions.clone())
+        octarium_ui_sessions::store::rows(&self.stores)
     }
 
     fn dock_session_closed(&self, workspace: &WorkspaceKey, key: &SessionKey) -> bool {
@@ -360,12 +360,13 @@ impl TabCloseHost for ViewState {
                 else {
                     return;
                 };
+                let rows = octarium_ui_sessions::store::rows(&self.stores);
                 let clear = self.model.with_untracked(|model| {
                     session.clears_selection(
                         model.selected.as_ref(),
                         model.request,
                         model.service.as_ref(),
-                        &model.sessions,
+                        &rows,
                         self.selected.get_untracked().as_ref(),
                     )
                 });
@@ -408,9 +409,8 @@ impl TabCloseHost for ViewState {
 
     fn summary(&self, kind: &'static str, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
         if kind == octarium_ui_sessions::window::tab::KIND_ID {
-            return self.model.with_untracked(|model| {
-                octarium_ui_sessions::window::session_close_summary(pane, &model.sessions)
-            });
+            let rows = octarium_ui_sessions::store::rows(&self.stores);
+            return octarium_ui_sessions::window::session_close_summary(pane, &rows);
         }
         if kind == octarium_ui_files::view::files::KIND_ID {
             let active_file =
@@ -489,12 +489,13 @@ impl TabCloseHost for ViewState {
 
     fn confirms(&self, kind: &'static str, identity: &ResourceIdentity) -> bool {
         if kind == octarium_ui_sessions::window::tab::KIND_ID {
+            let rows = octarium_ui_sessions::store::rows(&self.stores);
             return self.model.with_untracked(|model: &Model| {
                 octarium_ui_sessions::window::confirms_session_close(
                     identity,
                     model.request,
                     model.service.as_ref(),
-                    &model.sessions,
+                    &rows,
                 )
             });
         }
@@ -521,15 +522,19 @@ fn session_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
         .as_ref()
         .and_then(|labels| labels.get(&key.session.0))
         .cloned();
-    state.model.with_untracked(|model| {
-        let title = model.session_tab_label(key, cached.as_ref()).0;
-        let runtime = model
-            .sessions
-            .iter()
-            .find(|row| &row.key == key)
-            .map(|row| &row.state);
-        octarium_ui_sessions::window::tab::SessionTab::close_kind_for(runtime, &title)
+    let title = octarium_ui_sessions::store::tab_label(&state.stores, key, cached.as_ref())
+        .map(|label| label.0)
+        .unwrap_or_default();
+    octarium_ui_sessions::store::with_store_untracked(&state.stores, |store| {
+        store.row(key).map(|row| row.state.clone())
     })
+    .flatten()
+    .map_or_else(
+        || octarium_ui_sessions::window::tab::SessionTab::close_kind_for(None, &title),
+        |runtime| {
+            octarium_ui_sessions::window::tab::SessionTab::close_kind_for(Some(&runtime), &title)
+        },
+    )
 }
 
 fn window_documents(state: &ViewState) -> Vec<octarium_ui_files::editor::Editor> {

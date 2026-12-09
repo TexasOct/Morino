@@ -57,22 +57,25 @@ impl Mailbox {
             let Some((ack, text)) = self.edits.borrow().last().cloned() else {
                 return;
             };
-            let mut next = state.model.get_untracked();
-            let row = next
-                .sessions
-                .iter_mut()
-                .find(|row| row.key == ack.key)
-                .unwrap();
-            row.composer.text = text;
-            row.composer.edit_version = ack.version;
-            if let Some(sendable) = self.pending_sendable.take() {
-                next.sessions
+            let next = state.model.get_untracked();
+            octarium_ui_sessions::store::write(&state.stores, |store| {
+                let row = store
+                    .rows
                     .iter_mut()
                     .find(|row| row.key == ack.key)
-                    .unwrap()
-                    .composer
-                    .sendable = sendable;
-            }
+                    .unwrap();
+                row.composer.text = text;
+                row.composer.edit_version = ack.version;
+                if let Some(sendable) = self.pending_sendable.take() {
+                    store
+                        .rows
+                        .iter_mut()
+                        .find(|row| row.key == ack.key)
+                        .unwrap()
+                        .composer
+                        .sendable = sendable;
+                }
+            });
             state.publish_accepted_model(next);
             self.acks.borrow_mut().push(ack);
             state.drain_session_acknowledgements();
@@ -93,22 +96,25 @@ impl Mailbox {
             else {
                 return;
             };
-            let mut next = state.model.get_untracked();
-            let row = next
-                .sessions
-                .iter_mut()
-                .find(|row| row.key == ack.key)
-                .unwrap();
-            row.composer.text = text;
-            row.composer.edit_version = ack.version;
-            if let Some(sendable) = self.pending_sendable.take() {
-                next.sessions
+            let next = state.model.get_untracked();
+            octarium_ui_sessions::store::write(&state.stores, |store| {
+                let row = store
+                    .rows
                     .iter_mut()
                     .find(|row| row.key == ack.key)
-                    .unwrap()
-                    .composer
-                    .sendable = sendable;
-            }
+                    .unwrap();
+                row.composer.text = text;
+                row.composer.edit_version = ack.version;
+                if let Some(sendable) = self.pending_sendable.take() {
+                    store
+                        .rows
+                        .iter_mut()
+                        .find(|row| row.key == ack.key)
+                        .unwrap()
+                        .composer
+                        .sendable = sendable;
+                }
+            });
             state.publish_accepted_model(next);
             self.acks.borrow_mut().push(ack);
         });
@@ -123,16 +129,18 @@ impl Mailbox {
             let Some((ack, text)) = self.edits.borrow().last().cloned() else {
                 return;
             };
-            let mut next = state.model.get_untracked();
-            let row = next
-                .sessions
-                .iter_mut()
-                .find(|row| row.key == ack.key)
-                .unwrap();
-            row.composer.text = text;
-            self.pending_sendable.set(Some(row.composer.sendable));
-            row.composer.sendable = false;
-            row.composer.edit_version = ack.version;
+            let next = state.model.get_untracked();
+            octarium_ui_sessions::store::write(&state.stores, |store| {
+                let row = store
+                    .rows
+                    .iter_mut()
+                    .find(|row| row.key == ack.key)
+                    .unwrap();
+                row.composer.text = text;
+                row.composer.edit_version = ack.version;
+                self.pending_sendable.set(Some(row.composer.sendable));
+                row.composer.sendable = false;
+            });
             state.publish_accepted_model(next);
         });
     }
@@ -242,8 +250,10 @@ pub(crate) fn add_fixture_row(state: &ViewState, key: &SessionKey) {
             backend: key.workspace.backend.clone(),
             epoch: 1,
         });
-        if !m.sessions.iter().any(|r| &r.key == key) {
-            m.sessions.push(row(key.clone(), 1));
+    });
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        if !store.rows.iter().any(|r| &r.key == key) {
+            store.rows.push(row(key.clone(), 1));
         }
     });
 }
@@ -698,9 +708,9 @@ fn retained_host_round_trip(reverse: bool) {
                 .split_leaf(octarium_ui_window::dock::tiling::Axis::Vertical),
             None
         );
-        p.state
-            .model
-            .update(|m| m.sessions.retain(|r| r.key != ac.id.key));
+        octarium_ui_sessions::store::write(&p.state.stores, |store| {
+            store.rows.retain(|r| r.key != ac.id.key);
+        });
         event(
             &ac,
             EditorKind::Changed,
@@ -725,10 +735,8 @@ fn retained_host_round_trip(reverse: bool) {
     let ac = a.clone();
     run(&mut core, move || {
         let p = probe();
-        p.state.model.update(|m| {
-            m.selected = None;
-            m.sessions.clear();
-        });
+        p.state.model.update(|m| m.selected = None);
+        octarium_ui_sessions::store::write(&p.state.stores, |store| store.rows.clear());
         p.size.set((400., 400.));
         let mut wrong = p.mailbox.edits.borrow()[0].0.clone();
         wrong.restoration += 99;
@@ -815,8 +823,10 @@ fn close_and_incarnation_cleanup_wait_for_exact_ack_and_native_revocation() {
             Selection::default(),
         );
         p.state.submit_session_hosts();
-        let mut next = p.state.model.get_untracked();
-        next.sessions = vec![row(h.id.key.clone(), 2)];
+        let next = p.state.model.get_untracked();
+        octarium_ui_sessions::store::write(&p.state.stores, |store| {
+            store.rows = vec![row(h.id.key.clone(), 2)];
+        });
         p.state.publish_accepted_model(next);
         assert_eq!(p.state.selected_host().unwrap().id.incarnation, Some(2));
         assert_eq!(p.state.sessions_window().hosts.get().len(), 2);
@@ -871,7 +881,7 @@ fn close_and_incarnation_cleanup_wait_for_exact_ack_and_native_revocation() {
             h.live(),
             "stale published row prevents same-incarnation resurrection"
         );
-        p.state.model.update(|m| m.sessions.clear());
+        octarium_ui_sessions::store::write(&p.state.stores, |store| store.rows.clear());
     });
     core.commit();
     run(&mut core, || probe().state.collect_session_hosts());
@@ -917,8 +927,10 @@ fn publication_during_native_composition_defers_then_poll_recovers_with_old_cust
         let p = probe();
         p.state.submit_session_hosts();
         let before = p.state.placements.get();
-        let mut next = p.state.model.get_untracked();
-        next.sessions[0] = row(h.id.key.clone(), 7);
+        let next = p.state.model.get_untracked();
+        octarium_ui_sessions::store::write(&p.state.stores, |store| {
+            store.rows[0] = row(h.id.key.clone(), 7);
+        });
         p.state.publish_accepted_model(next);
         assert_eq!(
             p.state.session_transition(),
@@ -1019,9 +1031,9 @@ fn conversation_preparing_copy_is_scoped_to_current_owner_and_logical_session() 
             };
             let mut other = a.id.key.clone();
             other.session = SessionId::new("parked-at-same-owner");
-            p.state
-                .model
-                .update(|m| m.sessions.push(row(other.clone(), 1)));
+            octarium_ui_sessions::store::write(&p.state.stores, |store| {
+                store.rows.push(row(other.clone(), 1));
+            });
             let leaf = p.state.for_leaf(owner.0);
             leaf.select_session(other);
             let parked = leaf.selected_host().unwrap();
@@ -1046,12 +1058,14 @@ fn conversation_preparing_copy_is_scoped_to_current_owner_and_logical_session() 
                 &PaneItem::session(ac.id.key.clone()),
                 crate::nsh::window::closing::CloseKind::Confirm(Default::default()),
             );
-            let mut next = p.state.model.get_untracked();
-            *next
-                .sessions
-                .iter_mut()
-                .find(|row| row.key == ac.id.key)
-                .unwrap() = row(ac.id.key.clone(), 7);
+            let next = p.state.model.get_untracked();
+            octarium_ui_sessions::store::write(&p.state.stores, |store| {
+                *store
+                    .rows
+                    .iter_mut()
+                    .find(|row| row.key == ac.id.key)
+                    .unwrap() = row(ac.id.key.clone(), 7);
+            });
             p.state.publish_accepted_model(next);
             assert_eq!(
                 conversation_transition(&leaf, None),
@@ -1179,12 +1193,14 @@ fn conversation_preparing_copy_follows_moved_host_and_real_composition() {
             p.state.for_leaf(0).selection_revision.get(),
             p.state.for_leaf(right.0).selection_revision.get(),
         ];
-        let mut next = p.state.model.get_untracked();
-        *next
-            .sessions
-            .iter_mut()
-            .find(|row| row.key == ac.id.key)
-            .unwrap() = row(ac.id.key.clone(), 7);
+        let next = p.state.model.get_untracked();
+        octarium_ui_sessions::store::write(&p.state.stores, |store| {
+            *store
+                .rows
+                .iter_mut()
+                .find(|row| row.key == ac.id.key)
+                .unwrap() = row(ac.id.key.clone(), 7);
+        });
         p.state.publish_accepted_model(next);
         revisions
     });
@@ -1257,20 +1273,22 @@ fn retained_projection_tracks_publication_retirement_and_error_bridge() {
     let _entered = runtime.enter();
     let (owner, state) = create_root(ViewState::fixture_unavailable);
     let host = fixture_session(&state, LeafId(0));
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        store.watermarks.permission = 31;
+        store.rows[0].revision = 12;
+        store.rows[0].composer.text = "new draft".into();
+    });
     state.model.update(|model| {
         model.request = 53;
-        model.watermarks.permission = 31;
         model.service.as_mut().unwrap().epoch = 9;
-        model.sessions[0].revision = 12;
-        model.sessions[0].composer.text = "new draft".into();
     });
-    host.model.with(|model| {
-        assert_eq!(model.request(), 53);
-        assert_eq!(model.permission_submission(), 31);
-        assert_eq!(model.service().unwrap().epoch, 9);
-        assert_eq!(model.sessions.len(), 1);
-        assert_eq!(model.sessions[0].revision, 12);
-        assert_eq!(model.sessions[0].composer.text, "new draft");
+    host.model.with(|projection| {
+        assert_eq!(projection.request(), 53);
+        assert_eq!(projection.permission_submission(), 31);
+        assert_eq!(projection.service().unwrap().epoch, 9);
+        assert_eq!(projection.sessions.len(), 1);
+        assert_eq!(projection.sessions[0].revision, 12);
+        assert_eq!(projection.sessions[0].composer.text, "new draft");
     });
     host.model
         .update(|model| model.set_error("local refusal".into()));
@@ -1280,12 +1298,12 @@ fn retained_projection_tracks_publication_retirement_and_error_bridge() {
     );
 
     // Empty publications must not unsubscribe the retirement dependency.
-    let saved = state.model.with(|model| model.sessions[0].clone());
-    state.model.update(|model| model.sessions.clear());
-    assert!(host.model.with(|model| model.sessions.is_empty()));
+    let saved = octarium_ui_sessions::store::rows(&state.stores)[0].clone();
+    octarium_ui_sessions::store::write(&state.stores, |store| store.rows.clear());
+    assert!(host.model.with(|projection| projection.sessions.is_empty()));
     host.retired.set(true);
-    state.model.update(|model| model.sessions.push(saved));
-    assert!(host.model.with(|model| model.sessions.is_empty()));
+    octarium_ui_sessions::store::write(&state.stores, |store| store.rows.push(saved));
+    assert!(host.model.with(|projection| projection.sessions.is_empty()));
     assert!(host.composer.current().get().is_none());
     owner.dispose();
 }

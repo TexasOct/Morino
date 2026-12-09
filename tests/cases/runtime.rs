@@ -396,7 +396,9 @@ fn link_loss_retains_model_and_selection_for_link_recovery() {
     assert!(failed.service.is_some());
     assert!(failed.registry_service.is_some());
     assert!(failed.registry_request.is_some());
-    assert!(!failed_sessions.sessions_reset);
+    // A failure publishes the replaced row set itself; the window derives the
+    // replay per key, so no separate reset flag travels with it.
+    assert!(failed_sessions.sessions.is_empty());
     assert!(failed_sessions.history.is_empty());
     assert!(
         !connection

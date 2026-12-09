@@ -18,9 +18,11 @@ fn same_host_publication_refreshes_exact_close_identity_without_reopening() {
             let old_resource = state
                 .placements
                 .with(|p| p.resources.keys().next().unwrap().clone());
-            let mut next = state.model.get_untracked();
-            next.sessions[0].generation = generation;
-            next.sessions[0].revision = revision;
+            let next = state.model.get_untracked();
+            octarium_ui_sessions::store::write(&state.stores, |store| {
+                store.rows[0].generation = generation;
+                store.rows[0].revision = revision;
+            });
             state.publish_accepted_model(next);
             let mut expected = old_resource.clone();
             if let ResourceIdentity::Session {
@@ -87,8 +89,10 @@ fn same_host_observation_refresh_preserves_every_original_close_capture() {
             state.closes.update(|q| q.requests[0].phase = phase);
             let captured = state.closes.get();
             let placed = state.placements.get();
-            let mut next = state.model.get_untracked();
-            next.sessions[0].revision = 11;
+            let next = state.model.get_untracked();
+            octarium_ui_sessions::store::write(&state.stores, |store| {
+                store.rows[0].revision = 11;
+            });
             state.publish_accepted_model(next);
             assert!(
                 state.closes.get() == captured,
@@ -147,8 +151,10 @@ fn accepted_publication_reclaims_inactive_bodies_at_the_soft_limit() {
     let key = old_key.clone();
     run(&mut core, move || {
         let state = probe().state;
-        let mut next = state.model.get_untracked();
-        next.sessions[0] = row(key, 8);
+        let next = state.model.get_untracked();
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows[0] = row(key, 8);
+        });
         state.publish_accepted_model(next);
         assert!(state.session_transition().is_none());
     });
@@ -213,9 +219,9 @@ fn accepted_publication_replaces_selected_incarnation_without_reopening() {
         state.append_leaf(LeafId(1));
         let key = initial.id.key.clone();
         // Establish a normally admitted cold row, then use ONLY production publication.
-        state
-            .model
-            .update(|model| model.sessions[0].incarnation = None);
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows[0].incarnation = None;
+        });
         let old_placement = state
             .placements
             .with(|p| p.resources.keys().next().unwrap().clone());
@@ -230,8 +236,10 @@ fn accepted_publication_replaces_selected_incarnation_without_reopening() {
         let revision = owner.selection_revision.get();
         let tabs = state.placements.with(|p| p.destinations.clone());
         for incarnation in [7, 8] {
-            let mut next = state.model.get_untracked();
-            next.sessions[0] = row(key.clone(), incarnation);
+            let next = state.model.get_untracked();
+            octarium_ui_sessions::store::write(&state.stores, |store| {
+                store.rows[0] = row(key.clone(), incarnation);
+            });
             batch(|| state.publish_accepted_model(next));
             let host = owner
                 .selected_host()
@@ -288,8 +296,10 @@ fn accepted_publication_defers_every_close_phase_and_recovers_on_poll() {
             state.closes.update(|q| q.requests[0].phase = phase);
             let capture = state.closes.get();
             let placement = state.placements.get();
-            let mut next = state.model.get_untracked();
-            next.sessions[0] = row(old.id.key.clone(), 8);
+            let next = state.model.get_untracked();
+            octarium_ui_sessions::store::write(&state.stores, |store| {
+                store.rows[0] = row(old.id.key.clone(), 8);
+            });
             state.publish_accepted_model(next);
             assert!(state.selected_host().is_none());
             assert_eq!(
@@ -365,8 +375,10 @@ fn accepted_publication_respects_duplicate_tab_and_selection_close_reservations(
                 }
                 let capture = state.closes.get();
                 let placement = state.placements.get();
-                let mut next = state.model.get_untracked();
-                next.sessions[0] = row(old.id.key.clone(), 8);
+                let next = state.model.get_untracked();
+                octarium_ui_sessions::store::write(&state.stores, |store| {
+                    store.rows[0] = row(old.id.key.clone(), 8);
+                });
                 state.publish_accepted_model(next);
                 assert!(state.selected_host().is_none());
                 assert_eq!(

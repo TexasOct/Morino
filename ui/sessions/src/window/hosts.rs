@@ -14,7 +14,7 @@ type ReadingRenderer = Rc<dyn Fn(&octarium_i18n::message::UiText) -> String>;
 pub struct ComposerHostContext<M: 'static> {
     pub owner: Owner,
     pub published: Signal<M>,
-    pub project: fn(&M, &HostId, bool) -> HostModel,
+    pub project: Rc<dyn Fn(&M, &HostId, bool) -> HostModel>,
     pub publish_error: Rc<dyn Fn(String)>,
     pub composition_ended: Rc<dyn Fn(&HostId)>,
     pub render: Option<ReadingRenderer>,
@@ -124,7 +124,7 @@ impl SessionsWindowState {
                 let selected = signal(Some(id.key.clone()));
                 let filter_id = id.clone();
                 let published = context.published;
-                let project = context.project;
+                let project = Rc::clone(&context.project);
                 effect(move || {
                     let retired = retired.get();
                     let next = published.with(|m| project(m, &filter_id, retired));

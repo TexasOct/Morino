@@ -168,7 +168,7 @@ fn DraftNavigationFixture() -> impl IntoElement {
         )
 }
 
-fn seed_draft_hosts(model: &mut crate::nsh::window::model::Model) {
+fn seed_draft_hosts(window: &mut crate::nsh::window::model::Model) {
     use crate::nsh::window::model::{DaemonEndpointSummary, DaemonRow, ProjectRow};
     use octarium_api::{BackendId, ServiceId};
     use octarium_domain::workspace::ProjectId;
@@ -230,11 +230,11 @@ fn seed_draft_hosts(model: &mut crate::nsh::window::model::Model) {
             project("Tools", "/src/build-tools"),
         ],
     );
-    model.connected = true;
-    model.registry_request = Some(model.request);
-    model.registry_service = local.service.clone();
-    model.projects = local.projects.clone();
-    model.workspaces = vec![crate::nsh::window::model::WorkspaceRow {
+    window.connected = true;
+    window.registry_request = Some(window.request);
+    window.registry_service = local.service.clone();
+    window.projects = local.projects.clone();
+    window.workspaces = vec![crate::nsh::window::model::WorkspaceRow {
         key: octarium_api::WorkspaceKey {
             backend: local.service.as_ref().unwrap().backend.clone(),
             workspace: octarium_domain::workspace::WorkspaceId::new(),
@@ -245,7 +245,7 @@ fn seed_draft_hosts(model: &mut crate::nsh::window::model::Model) {
         project_id: local.projects[0].id.clone(),
         naming: None,
     }];
-    model.daemons = vec![local, remote];
+    window.daemons = vec![local, remote];
 }
 
 #[test]

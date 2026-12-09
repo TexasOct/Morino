@@ -49,9 +49,9 @@ fn GestureFixture() -> impl IntoElement {
                     computed(|| true),
                     move || {
                         PaneItem::session(
-                            tab_state
-                                .model
-                                .with_untracked(|m| m.sessions[0].key.clone()),
+                            octarium_ui_sessions::store::rows(&tab_state.stores)[0]
+                                .key
+                                .clone(),
                         )
                     },
                     nsh_base::button()
@@ -73,20 +73,26 @@ fn GestureFixture() -> impl IntoElement {
                         .accessibility_label("sibling close"),
                 )
                 .child(when(
-                    move || has_second.with(|m| m.sessions.len() > 1),
-                    move || {
-                        let item = PaneItem::session(
-                            second.model.with_untracked(|m| m.sessions[1].key.clone()),
-                        );
-                        let span = element_ref();
-                        second.dock_drag.register_tab(LeafId(0), item, span);
-                        view()
-                            .absolute()
-                            .left(px(240.0))
-                            .top(px(0.0))
-                            .w(px(160.0))
-                            .h(px(dimension::PANE_HEADER))
-                            .element_ref(&span)
+                    {
+                        let stores = second.stores.clone();
+                        move || octarium_ui_sessions::store::len(&stores) > 1
+                    },
+                    {
+                        let stores = second.stores.clone();
+                        move || {
+                            let item = PaneItem::session(
+                                octarium_ui_sessions::store::rows(&stores)[1].key.clone(),
+                            );
+                            let span = element_ref();
+                            second.dock_drag.register_tab(LeafId(0), item, span);
+                            view()
+                                .absolute()
+                                .left(px(240.0))
+                                .top(px(0.0))
+                                .w(px(160.0))
+                                .h(px(dimension::PANE_HEADER))
+                                .element_ref(&span)
+                        }
                     },
                 ))
                 .child(crate::nsh::window::drag::gesture::overlay(
@@ -344,9 +350,8 @@ fn measured_header_marker_and_commit_use_the_same_drop_slot() {
     mounted.settle();
     mounted.engine(|state| {
         assert_eq!(state.topology.get().leaves(), vec![LeafId(0)]);
-        let expected = state
-            .model
-            .with(|m| [1, 0].map(|i| PaneItem::session(m.sessions[i].key.clone())));
+        let rows = octarium_ui_sessions::store::rows(&state.stores);
+        let expected = [1, 0].map(|i| PaneItem::session(rows[i].key.clone()));
         assert_eq!(Pane::new(&state).items().get(), expected);
         assert!(state.dock_drag.gesture.preview().get().is_none());
     });

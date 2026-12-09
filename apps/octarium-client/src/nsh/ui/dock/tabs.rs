@@ -9,6 +9,7 @@ use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_i18n::message::MessageId;
+use octarium_ui_sessions::reading::row::SessionRow;
 use octarium_ui_theme::style::StatusLight;
 use octarium_ui_window::{
     dock::tabs::{DockTabHost, DockTabRow, DockTabs},
@@ -34,9 +35,9 @@ struct Identity {
     incarnation: Option<u64>,
 }
 impl Identity {
-    fn capture(item: &PaneItem, model: &Model) -> Option<Self> {
+    fn capture(item: &PaneItem, model: &Model, rows: &[SessionRow]) -> Option<Self> {
         let key = item.as_session()?;
-        let mut matches = model.sessions.iter().filter(|row| &row.key == key);
+        let mut matches = rows.iter().filter(|row| &row.key == key);
         let row = matches.next()?;
         matches.next().is_none().then(|| Self {
             key: key.clone(),
@@ -46,7 +47,7 @@ impl Identity {
         })
     }
 
-    fn present(&self, model: &Model) -> bool {
+    fn present(&self, model: &Model, rows: &[SessionRow]) -> bool {
         model.connected
             && model.request == self.request
             && model.service == self.service
@@ -56,7 +57,7 @@ impl Identity {
                 .is_some_and(|service| service.backend == self.key.workspace.backend)
             && model.selected.as_ref() == Some(&self.key.workspace)
             && {
-                let mut matches = model.sessions.iter().filter(|row| row.key == self.key);
+                let mut matches = rows.iter().filter(|row| row.key == self.key);
                 matches
                     .next()
                     .is_some_and(|row| row.incarnation == self.incarnation)
@@ -135,25 +136,24 @@ pub(in crate::nsh) fn session_tab_presentation(
         ))),
         SignalEquals::Never,
     );
-    state.model.with_untracked(|model| {
-        let saved = state
-            .sessions_window()
-            .saved_session_tab_labels
-            .get_untracked();
-        use octarium_ui_window::window::tab::Tab;
-        let cached = saved
-            .as_ref()
-            .filter(|(workspace, _)| workspace == &key.workspace)
-            .and_then(|(_, labels)| labels.get(&key.session.0));
-        let row = model.sessions.iter().find(|row| &row.key == key);
-        let tab = octarium_ui_sessions::window::tab::SessionTab {
-            facts: model.session_tab_facts(key, cached),
-            state: row.map(|row| row.state.clone()),
-            status: None,
-            copy: Some(copy.read_only()),
-        };
-        (tab.title(), tab.agent(), row.is_some())
-    })
+    let saved = state
+        .sessions_window()
+        .saved_session_tab_labels
+        .get_untracked();
+    use octarium_ui_window::window::tab::Tab;
+    let cached = saved
+        .as_ref()
+        .filter(|(workspace, _)| workspace == &key.workspace)
+        .and_then(|(_, labels)| labels.get(&key.session.0));
+    let row = octarium_ui_sessions::store::row(&state.stores, key);
+    let facts = octarium_ui_sessions::store::tab_facts(&state.stores, key, cached);
+    let tab = octarium_ui_sessions::window::tab::SessionTab {
+        facts: facts.unwrap_or_default(),
+        state: row.as_ref().map(|row| row.state.clone()),
+        status: None,
+        copy: Some(copy.read_only()),
+    };
+    (tab.title(), tab.agent(), row.is_some())
 }
 
 /// One leaf's registered tab strip.
@@ -198,11 +198,11 @@ impl DockTabHost for Strip {
             else {
                 return DockTabRow::unavailable(String::new());
             };
+            let rows = octarium_ui_sessions::store::rows(&state.stores);
             let unavailable = !state.model.with(|model| row.scope.present(model))
-                || row
-                    .identity
-                    .as_ref()
-                    .is_some_and(|identity| !state.model.with(|model| identity.present(model)));
+                || row.identity.as_ref().is_some_and(|identity| {
+                    !state.model.with(|model| identity.present(model, &rows))
+                });
             DockTabRow {
                 title: row.title,
                 close_title: row.close_title,
@@ -330,9 +330,11 @@ pub(crate) fn tabs(
     let model = state.model;
     let items = pane.items();
     let activity = state.clone();
+    let stores = state.stores.clone();
     let rows = computed(move || {
         items.with(|items| {
             model.with(|model| {
+                let session_rows = octarium_ui_sessions::store::rows(&stores);
                 items
                     .iter()
                     .map(|item| {
@@ -361,7 +363,7 @@ pub(crate) fn tabs(
                             close_title,
                             accessibility,
                             dirty,
-                            identity: Identity::capture(item, model),
+                            identity: Identity::capture(item, model, &session_rows),
                             indicator,
                         }
                     })

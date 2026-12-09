@@ -58,7 +58,9 @@ pub(super) fn install(state: &ViewState) {
 fn prepare(ui: &mut MenuHarness) {
     run(ui, |state| {
         Pane::new(&state).open_terminal_binding(10);
-        let b = state.model.with_untracked(|m| m.sessions[1].key.clone());
+        let b = octarium_ui_sessions::store::rows(&state.stores)[1]
+            .key
+            .clone();
         state.select_session(b);
     });
 }

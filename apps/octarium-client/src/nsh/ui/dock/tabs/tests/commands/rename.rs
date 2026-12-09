@@ -19,11 +19,11 @@ fn eligible_ui(
     CONNECTION.with(|slot| *slot.borrow_mut() = Some(connection));
     let mut ui = ui();
     run(&mut ui, move |state| {
-        state.model.update(|model| {
-            model.session_tabs.clear();
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.session_tabs.clear();
             if let Some(agent) = agent {
-                for row in &model.sessions {
-                    model.session_tabs.insert(
+                for row in &store.rows {
+                    store.session_tabs.insert(
                         row.key.clone(),
                         SessionTabSnapshot {
                             settings_agent: Some(agent.into()),
@@ -59,7 +59,7 @@ fn inactive_context_rename_opens_only_the_captured_session_without_activation_or
                 state.selected.get_untracked().unwrap().session,
                 SessionId::new("b")
             );
-            assert_eq!(state.model.with_untracked(|m| m.sessions.len()), 2);
+            assert_eq!(octarium_ui_sessions::store::len(&state.stores), 2);
             assert_eq!(state.session_hosts().len(), 2);
             assert_eq!(state.topology.get_untracked().leaves().len(), 1);
             assert!(state.closes.get_untracked().requests.is_empty());
@@ -76,13 +76,15 @@ fn queued_rename_menu_callback_refuses_replaced_authority_or_incarnation() {
         open(&mut ui, "a", false);
         let rename = ui.labels["Rename…"];
         assert!(!ui.accessibility[&rename].state.disabled);
-        run(&mut ui, move |state| {
-            state.model.update(|model| match mode {
-                0 => model.request += 1,
-                1 => model.service.as_mut().unwrap().epoch += 1,
-                2 => model.sessions[0].incarnation = Some(2),
-                _ => unreachable!(),
-            });
+        run(&mut ui, move |state| match mode {
+            0 => state.model.update(|model| model.request += 1),
+            1 => state
+                .model
+                .update(|model| model.service.as_mut().unwrap().epoch += 1),
+            2 => octarium_ui_sessions::store::write(&state.stores, |store| {
+                store.rows[0].incarnation = Some(2);
+            }),
+            _ => unreachable!(),
         });
         ui.core
             .component_event(rename, EventKind::Press, &EventPayload::None);

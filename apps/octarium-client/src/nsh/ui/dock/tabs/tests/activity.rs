@@ -47,9 +47,11 @@ fn ActivityFixture() -> impl IntoElement {
             backend: key("a").workspace.backend,
             epoch: 1,
         });
-        model.sessions = vec![row("a"), row("b")];
+    });
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        store.rows = vec![row("a"), row("b")];
         for name in ["a", "b"] {
-            model.session_tabs.insert(
+            store.session_tabs.insert(
                 key(name),
                 SessionTabSnapshot {
                     settings_agent: Some("pi".into()),
@@ -106,12 +108,12 @@ fn ActivityFixture() -> impl IntoElement {
             copy.read_only(),
         ))
         .child(view().label("finish").on_press(move || {
-            finish.model.update(|model| {
-                for row in &mut model.sessions {
+            octarium_ui_sessions::store::write(&finish.stores, |store| {
+                for row in &mut store.rows {
                     row.state = RuntimeState::Idle;
-                    model.session_tabs.get_mut(&row.key).unwrap().completion =
+                    store.session_tabs.get_mut(&row.key).unwrap().completion =
                         Some(("work:1".into(), Outcome::Success));
-                    model.session_tabs.get_mut(&row.key).unwrap().unread = true;
+                    store.session_tabs.get_mut(&row.key).unwrap().unread = true;
                 }
             })
         }))

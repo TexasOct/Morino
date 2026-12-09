@@ -77,21 +77,21 @@ impl ViewState {
                 .collect();
             let mut observations = Vec::new();
             let mut retired = Vec::new();
-            state.model.with(|model| {
-                tracker.borrow_mut().collect(
-                    model.connected,
-                    model.request,
-                    model.service.as_ref(),
-                    model.selected.as_ref(),
-                    model.sessions_reset,
-                    &model.sessions_dirty,
-                    &model.sessions,
-                    &model.session_tabs,
-                    |key| reading.as_ref() == Some(key) || closed.contains(key),
-                    Scope::Native,
-                    |key, observed| observations.push((key, observed)),
-                    |key| retired.push(key),
-                );
+            octarium_ui_sessions::store::with_store(&state.stores, |sessions| {
+                state.model.with(|model| {
+                    tracker.borrow_mut().collect(
+                        model.connected,
+                        model.request,
+                        model.service.as_ref(),
+                        model.selected.as_ref(),
+                        &sessions.rows,
+                        &sessions.session_tabs,
+                        |key| reading.as_ref() == Some(key) || closed.contains(key),
+                        Scope::Native,
+                        |key, observed| observations.push((key, observed)),
+                        |key| retired.push(key),
+                    );
+                });
             });
             let mut released = Vec::new();
             state.terminal_window().collect_activity(

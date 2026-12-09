@@ -21,15 +21,58 @@ use octarium_ui_sessions::{
     reading::row::{RowRecord, SessionRow},
 };
 
+use octarium_api::ServiceId;
+use octarium_ui_sessions::composer::state::ComposerModel;
+
 use super::{Notifications, ToastId};
-use crate::nsh::window::model::Model;
 
 const STALE: &str = "Native editor deferred a stale proposal; retaining its current input";
 
+/// The desktop composer's subject: window facts plus the rows it is mounted
+/// for. Production uses `HostModel`; this fixture keeps the test's direct field
+/// staging, and the session rows live here rather than in the window model.
+#[derive(Clone, PartialEq)]
+struct Desktop {
+    request: u64,
+    connected: bool,
+    selected: Option<WorkspaceKey>,
+    service: Option<ServiceId>,
+    sessions: Vec<SessionRow>,
+    permission_submission: u64,
+    error: Option<String>,
+}
+
+impl ComposerModel for Desktop {
+    fn request(&self) -> u64 {
+        self.request
+    }
+    fn connected(&self) -> bool {
+        self.connected
+    }
+    fn workspace(&self) -> Option<&WorkspaceKey> {
+        self.selected.as_ref()
+    }
+    fn service(&self) -> Option<&ServiceId> {
+        self.service.as_ref()
+    }
+    fn sessions(&self) -> &[SessionRow] {
+        &self.sessions
+    }
+    fn permission_submission(&self) -> u64 {
+        self.permission_submission
+    }
+    fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+    fn set_error(&mut self, error: String) {
+        self.error = Some(error);
+    }
+}
+
 type Action = Box<dyn FnOnce(&Fixture)>;
 struct Fixture {
-    composer: Composer<Model>,
-    model: Signal<Model>,
+    composer: Composer<Desktop>,
+    model: Signal<Desktop>,
     notifications: Notifications,
     // Keeping the actual receiver alive permits edit/Bound admission, but it
     // deliberately produces no ACK: admission must never retire edit custody.
@@ -92,10 +135,15 @@ fn row() -> SessionRow {
 fn NativeRace() -> impl IntoElement {
     let row = row();
     let key = row.key.clone();
-    let mut initial = Model::connecting(1);
-    initial.connected = true;
-    initial.selected = Some(key.workspace.clone());
-    initial.sessions = vec![row];
+    let initial = Desktop {
+        request: 1,
+        connected: true,
+        selected: Some(key.workspace.clone()),
+        service: None,
+        sessions: vec![row],
+        permission_submission: 0,
+        error: None,
+    };
     let model = signal(initial);
     let (mailbox, inbox) = channel();
     let mailbox = Rc::new(mailbox);

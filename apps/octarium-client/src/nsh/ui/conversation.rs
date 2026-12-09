@@ -82,16 +82,20 @@ pub(crate) fn conversation_reading(
     let available_height = signal(0.0_f32);
     let conversation_visible = layout.conversation_visible;
     let model = state.model;
+    let stores = state.stores.clone();
     let mount_hosts = instance.is_some();
     let session_key = computed(move || {
         instance
             .clone()
             .or_else(|| hosts.with(|hosts| hosts.first().map(|host| host.id.key.clone())))
     });
-    let session = computed(move || {
-        let key = session_key.get()?;
-        model.with(|model| model.sessions.iter().find(|row| row.key == key).cloned())
-    });
+    let session = {
+        let state = state.clone();
+        computed(move || {
+            let key = session_key.get()?;
+            octarium_ui_sessions::store::row(&state.stores, &key)
+        })
+    };
     let rows = computed(move || {
         session
             .get()
@@ -114,43 +118,56 @@ pub(crate) fn conversation_reading(
     });
     let live = state.connection.is_some();
     let preview_connection = state.connection.clone();
-    let verified_preview = computed(move || {
-        if !reading_visible.get() {
-            return None;
-        }
-        let key = session_key.get()?;
-        model.with(|model| {
-            model
-                .viewport_previews
-                .get(&key)
-                .filter(|preview| {
-                    model.service.as_ref() == Some(&preview.entry.source.service)
-                        && preview_connection
+    let verified_preview = {
+        let state = state.clone();
+        computed(move || {
+            if !reading_visible.get() {
+                return None;
+            }
+            let key = session_key.get()?;
+            octarium_ui_sessions::store::with_store(&state.stores, |store| {
+                store
+                    .viewport_previews
+                    .get(&key)
+                    .filter(|preview| {
+                        state.model.with_untracked(|model| {
+                            model.service.as_ref() == Some(&preview.entry.source.service)
+                        }) && preview_connection
                             .as_ref()
                             .and_then(|connection| {
                                 connection.feature::<crate::nsh::window::SessionsHandle>()
                             })
                             .is_some_and(|sessions| {
-                                sessions.preview_is_current(model.request, &key, preview)
-                            })
-                })
-                .cloned()
-        })
-    });
-    let reading_active = computed(move || {
-        reading_visible.get()
-            && (!live
-                || session.get().is_some_and(|row| {
-                    model.with(|model| {
-                        model.service.is_some()
-                            && model.history.get(&row.key).is_some_and(|history| {
-                                !history.initial_loading
-                                    || (!row.transcript.is_empty()
-                                        && verified_preview.get().is_none())
+                                sessions.preview_is_current(
+                                    state.model.with_untracked(|model| model.request),
+                                    &key,
+                                    preview,
+                                )
                             })
                     })
-                }))
-    });
+                    .cloned()
+            })
+            .flatten()
+        })
+    };
+    let reading_active = {
+        let state = state.clone();
+        computed(move || {
+            reading_visible.get()
+                && (!live
+                    || session.get().is_some_and(|row| {
+                        state.model.with_untracked(|model| model.service.is_some())
+                            && octarium_ui_sessions::store::with_store(&state.stores, |store| {
+                                store.history.get(&row.key).is_some_and(|history| {
+                                    !history.initial_loading
+                                        || (!row.transcript.is_empty()
+                                            && verified_preview.get().is_none())
+                                })
+                            })
+                            .unwrap_or(false)
+                    }))
+        })
+    };
     let admitted = admitted_source(source, reading_active);
     let waiting_for_detail = computed(move || {
         live && reading_visible.get() && session.get().is_some() && admitted.get().is_none()
@@ -187,48 +204,72 @@ pub(crate) fn conversation_reading(
         }
     });
     let history_key = source;
-    let history_status = computed(move || {
-        history_key.get().and_then(|source| {
-            model.with(|model| model.history.get(&source.0).map(|view| view.status.clone()))
-        })
-    });
-    let history_has_earlier = computed(move || {
-        history_key.get().is_some_and(|source| {
-            model.with(|model| {
-                model
-                    .history
-                    .get(&source.0)
-                    .is_some_and(|view| view.has_earlier)
-            })
-        })
-    });
-    let history_has_newer = computed(move || {
-        history_key.get().is_some_and(|source| {
-            model.with(|model| {
-                model
-                    .history
-                    .get(&source.0)
-                    .is_some_and(|view| view.status.has_newer)
-            })
-        })
-    });
-    let history_detached = computed(move || {
-        history_key.get().is_some_and(|source| {
-            model.with(|model| {
-                model.history.get(&source.0).is_some_and(|view| {
-                    matches!(
-                        view.join,
-                        octarium_ui_message::transcripts::HistoryJoin::Invalid
-                    )
+    let history_status = {
+        let state = state.clone();
+        computed(move || {
+            history_key.get().and_then(|source| {
+                octarium_ui_sessions::store::with_store(&state.stores, |store| {
+                    store.history.get(&source.0).map(|view| view.status.clone())
                 })
+                .flatten()
             })
         })
-    });
-    let navigation_view = computed(move || {
-        history_key.get().and_then(|source| {
-            model.with(|model| model.history.get(&source.0).map(|view| view.navigation))
+    };
+    let history_has_earlier = {
+        let state = state.clone();
+        computed(move || {
+            history_key.get().is_some_and(|source| {
+                octarium_ui_sessions::store::with_store(&state.stores, |store| {
+                    store
+                        .history
+                        .get(&source.0)
+                        .is_some_and(|view| view.has_earlier)
+                })
+                .unwrap_or(false)
+            })
         })
-    });
+    };
+    let history_has_newer = {
+        let state = state.clone();
+        computed(move || {
+            history_key.get().is_some_and(|source| {
+                octarium_ui_sessions::store::with_store(&state.stores, |store| {
+                    store
+                        .history
+                        .get(&source.0)
+                        .is_some_and(|view| view.status.has_newer)
+                })
+                .unwrap_or(false)
+            })
+        })
+    };
+    let history_detached = {
+        let state = state.clone();
+        computed(move || {
+            history_key.get().is_some_and(|source| {
+                octarium_ui_sessions::store::with_store(&state.stores, |store| {
+                    store.history.get(&source.0).is_some_and(|view| {
+                        matches!(
+                            view.join,
+                            octarium_ui_message::transcripts::HistoryJoin::Invalid
+                        )
+                    })
+                })
+                .unwrap_or(false)
+            })
+        })
+    };
+    let navigation_view = {
+        let state = state.clone();
+        computed(move || {
+            history_key.get().and_then(|source| {
+                octarium_ui_sessions::store::with_store(&state.stores, |store| {
+                    store.history.get(&source.0).map(|view| view.navigation)
+                })
+                .flatten()
+            })
+        })
+    };
     let projection = computed(move || {
         session.with(|session| {
             session
@@ -344,23 +385,26 @@ pub(crate) fn conversation_reading(
         let host = hosts.with(|hosts| hosts.first().cloned());
         conversation_transition(&transition_state, host.as_ref())
     });
-    let empty_reason = computed(move || {
-        let (selected, empty) =
-            model.with(|model| (model.selected.is_some(), model.sessions.is_empty()));
-        if !selected {
-            (
-                MessageId::ShellNoWorkspace,
-                MessageId::ShellNoWorkspaceDetail,
-            )
-        } else if empty {
-            (MessageId::ShellNoSessions, MessageId::ShellNoSessionsDetail)
-        } else {
-            (
-                MessageId::ShellChooseSession,
-                MessageId::ShellChooseSessionDetail,
-            )
-        }
-    });
+    let empty_reason = {
+        let state = state.clone();
+        computed(move || {
+            let selected = model.with(|model| model.selected.is_some());
+            let empty = octarium_ui_sessions::store::is_empty(&state.stores);
+            if !selected {
+                (
+                    MessageId::ShellNoWorkspace,
+                    MessageId::ShellNoWorkspaceDetail,
+                )
+            } else if empty {
+                (MessageId::ShellNoSessions, MessageId::ShellNoSessionsDetail)
+            } else {
+                (
+                    MessageId::ShellChooseSession,
+                    MessageId::ShellChooseSessionDetail,
+                )
+            }
+        })
+    };
     let create = state.clone();
     let link_window = state.clone();
     let link_feedback =
@@ -521,89 +565,97 @@ pub(crate) fn conversation_reading(
                 },
             )
         })
-        .child(each(
-            move || {
-                admitted
-                    .get()
-                    .filter(|_| !opening.get())
-                    .into_iter()
-                    .collect::<Vec<_>>()
-            },
-            |source| source.clone(),
-            move |captured, _| {
-                let link_source = captured.get_untracked();
-                let link_feedback = link_feedback.clone();
-                let window = link_window.clone();
-                provide_context(window.image_source_host(&link_source.0.workspace));
-                provide_context(
-                    octarium_ui_sessions::reading::transcript::ReadingViewportReady(
-                        std::rc::Rc::new(move || report_ready("live")),
-                    ),
-                );
-                provide_context(octarium_ui_text::markdown::FileOpenHost {
-                    label: "session".into(),
-                    anchor: None,
-                    open: std::rc::Rc::new(move |target| {
-                        if admitted.get_untracked().as_ref() != Some(&link_source)
-                            || opening.get_untracked()
-                        {
-                            return false;
-                        }
-                        let leaf = hosts.with_untracked(|hosts| {
-                            hosts.iter().find_map(|host| {
-                                if host.id.key != link_source.0 || !window.can_focus_host(host) {
-                                    return None;
-                                }
-                                let id = window.host_leaf(&host.id)?;
-                                let leaf = window.for_leaf(id.0);
-                                (leaf.primary_surface.get_untracked()
-                                    && leaf
-                                        .selected_host()
-                                        .is_some_and(|current| current.id == host.id))
-                                .then_some(leaf)
-                            })
-                        });
-                        let Some(leaf) = leaf else {
-                            return false;
-                        };
-                        leaf.open_file_link(&link_source.0.workspace, target, link_feedback.clone())
-                    }),
-                });
-                let captured = captured.get_untracked();
-                let handoff = shown
-                    .get_untracked()
-                    .filter(|_| !preview_moved.get_untracked())
-                    .and_then(|(key, since)| {
-                        model.with_untracked(|model| {
-                            let handoff = model.viewport_handoffs.get(&captured.0)?;
+        .child({
+            let stores = stores.clone();
+            each(
+                move || {
+                    admitted
+                        .get()
+                        .filter(|_| !opening.get())
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                },
+                |source| source.clone(),
+                move |captured, _| {
+                    let link_source = captured.get_untracked();
+                    let link_feedback = link_feedback.clone();
+                    let window = link_window.clone();
+                    provide_context(window.image_source_host(&link_source.0.workspace));
+                    provide_context(
+                        octarium_ui_sessions::reading::transcript::ReadingViewportReady(
+                            std::rc::Rc::new(move || report_ready("live")),
+                        ),
+                    );
+                    provide_context(octarium_ui_text::markdown::FileOpenHost {
+                        label: "session".into(),
+                        anchor: None,
+                        open: std::rc::Rc::new(move |target| {
+                            if admitted.get_untracked().as_ref() != Some(&link_source)
+                                || opening.get_untracked()
+                            {
+                                return false;
+                            }
+                            let leaf = hosts.with_untracked(|hosts| {
+                                hosts.iter().find_map(|host| {
+                                    if host.id.key != link_source.0 || !window.can_focus_host(host)
+                                    {
+                                        return None;
+                                    }
+                                    let id = window.host_leaf(&host.id)?;
+                                    let leaf = window.for_leaf(id.0);
+                                    (leaf.primary_surface.get_untracked()
+                                        && leaf
+                                            .selected_host()
+                                            .is_some_and(|current| current.id == host.id))
+                                    .then_some(leaf)
+                                })
+                            });
+                            let Some(leaf) = leaf else {
+                                return false;
+                            };
+                            leaf.open_file_link(
+                                &link_source.0.workspace,
+                                target,
+                                link_feedback.clone(),
+                            )
+                        }),
+                    });
+                    let captured = captured.get_untracked();
+                    let handoff = shown
+                        .get_untracked()
+                        .filter(|_| !preview_moved.get_untracked())
+                        .and_then(|(key, since)| {
+                            let handoff = octarium_ui_sessions::store::with_store_untracked(
+                                &stores,
+                                |store| store.viewport_handoffs.get(&captured.0).cloned(),
+                            )
+                            .flatten()?;
                             (key == captured.0
                                 && handoff.since == since
                                 && Some(handoff.anchor.row.namespace()) == captured.2)
                                 .then_some(handoff.anchor)
-                        })
-                    });
-                shown.set(None);
-                view()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .child(transcript_with_handoff_autofill(
-                        captured,
-                        TranscriptContext {
-                            source,
-                            rows,
-                            reading,
-                            active: Some(reading_active),
-                            paging: Some(paging.clone()),
-                            message_navigation: Some(transcript_navigation.clone()),
-                            inset,
-                            copy,
-                        },
-                        handoff,
-                        history_feedback,
-                    ))
-            },
-        ));
+                        });
+                    shown.set(None);
+                    view().flex_col().flex_1().min_h(px(0.0)).child(
+                        transcript_with_handoff_autofill(
+                            captured,
+                            TranscriptContext {
+                                source,
+                                rows,
+                                reading,
+                                active: Some(reading_active),
+                                paging: Some(paging.clone()),
+                                message_navigation: Some(transcript_navigation.clone()),
+                                inset,
+                                copy,
+                            },
+                            handoff,
+                            history_feedback,
+                        ),
+                    )
+                },
+            )
+        });
     root.child(octarium_ui_sessions::window::retained_composers(
         move || hosts.get(),
         mount_hosts,

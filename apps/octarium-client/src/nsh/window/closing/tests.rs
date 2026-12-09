@@ -72,7 +72,9 @@ fn setup(transport: &Arc<Transport>) -> (ViewState, Harness) {
         m.request = 1;
         m.selected = Some(key().workspace);
         m.service = Some(transport.identity());
-        m.sessions = vec![row("a"), row("b")];
+    });
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        store.rows = vec![row("a"), row("b")];
     });
     let leaf = state.for_leaf(0);
     for name in ["a", "b"] {
@@ -83,8 +85,8 @@ fn setup(transport: &Arc<Transport>) -> (ViewState, Harness) {
 // Keep current exact capture/confirmation guards: revision drift occurs only
 // after confirmation, while the original owner is already closing.
 fn revision_ten(state: &ViewState) {
-    state.model.update(|m| {
-        for row in &mut m.sessions {
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        for row in &mut store.rows {
             row.revision = 10;
         }
     });
@@ -98,8 +100,8 @@ fn revision_ten(state: &ViewState) {
     }));
 }
 fn observed_revision_eleven(state: &ViewState) {
-    state.model.update(|m| {
-        for row in &mut m.sessions {
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        for row in &mut store.rows {
             row.revision = 11;
         }
     });
@@ -302,8 +304,8 @@ fn unrelated_workspace_focus_does_not_revoke_confirmed_close_or_remove_current_t
         state.model.update(|m| {
             m.request = 2;
             m.selected = Some(other.clone());
-            m.sessions.clear();
         });
+        octarium_ui_sessions::store::write(&state.stores, |store| store.rows.clear());
         prepared(&transport, row("b").key.clone());
         harness.pump();
         finish(&transport, Ok(CommandResult::Applied { revision: 0 }));
@@ -314,7 +316,9 @@ fn unrelated_workspace_focus_does_not_revoke_confirmed_close_or_remove_current_t
         state.model.update(|m| {
             m.request = 1;
             m.selected = Some(key().workspace);
-            m.sessions = vec![row("a")];
+        });
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows = vec![row("a")];
         });
         // Returning with a real current row must not resurrect the settled tab.
         assert!(
@@ -356,10 +360,10 @@ fn replacement_survives(authority: u64, incarnation: Option<u64>, generation: Op
         let mut replacement = row(&closed.session.0);
         replacement.incarnation = incarnation;
         replacement.generation = generation;
-        state.model.update(|m| {
-            m.request = authority;
-            m.sessions.retain(|r| r.key != closed);
-            m.sessions.push(replacement.clone());
+        state.model.update(|m| m.request = authority);
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows.retain(|r| r.key != closed);
+            store.rows.push(replacement.clone());
         });
         let exact = ResourcePlacementId {
             workspace: key().workspace,

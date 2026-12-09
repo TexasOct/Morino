@@ -84,7 +84,6 @@ fn reviewed_feature_hierarchy_exists() {
         ("octarium-ui-sessions", "reading/transcript.rs"),
         ("octarium-ui-sessions", "window/tab.rs"),
         ("octarium-ui-sessions", "window/tab/host.rs"),
-        ("octarium-ui-sessions", "plugin/invalidations.rs"),
         ("octarium-ui-sessions", "controller/custody.rs"),
         ("octarium-ui-sessions", "controller/drafts.rs"),
         ("octarium-ui-sessions", "controller/queue.rs"),

@@ -1,24 +1,30 @@
 //! Workspace window plugin bridging Sessions publications and composer lifecycle.
 
-use nsh_core::prelude::*;
-use octarium_ui_plugin::api::workspace_window::{HostFacts, PublishPhase, WorkspaceWindowPlugin};
+use octarium_ui_plugin::{
+    api::workspace_window::{HostFacts, PublishPhase, WorkspaceWindowPlugin},
+    slot::{StoreSlotFactory, StoreSlots},
+};
 
-use super::{SessionsHandle, SessionsPublication};
+use super::SessionsHandle;
 use crate::{
-    controller::{CreatedSession, mailbox::Watermarks},
+    controller::CreatedSession,
+    store::{self, SessionsSlotFactory},
     window::SessionsWindowState,
 };
 
-pub trait SessionsWindowHost<M: 'static> {
+/// The window facts and the store table the Sessions plugin needs.
+///
+/// Sessions keeps no field on the client's model: it writes its own store,
+/// which the window created from [`SessionsWindowHost::sessions_stores`].
+pub trait SessionsWindowHost: 'static {
     fn sessions_state(&self) -> &SessionsWindowState;
     fn sessions_connection_present(&self) -> bool;
     fn sessions_handle(&self) -> Option<&SessionsHandle>;
-    fn published_model(&self) -> Signal<M>;
-    fn watermarks(model: &M) -> Watermarks;
-    fn apply_sessions(model: &mut M, sessions: SessionsPublication, snapshot: bool);
+    /// The window's opaque store table; Sessions finds its own slot inside it.
+    fn sessions_stores(&self) -> &StoreSlots;
     fn on_model_published(&self);
     fn reconcile_composers(&self);
-    fn apply_session_selection(&self, model: &M);
+    fn apply_session_selection(&self);
     fn dispatch_created_sessions(&self, created: Vec<CreatedSession>);
     fn poll_creation(&self);
     fn drain_composer_acknowledgements(&self);
@@ -26,7 +32,11 @@ pub trait SessionsWindowHost<M: 'static> {
 
 pub struct SessionsPlugin;
 
-impl<H: SessionsWindowHost<M>, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for SessionsPlugin {
+impl<H: SessionsWindowHost, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for SessionsPlugin {
+    fn store_factories(&self) -> Vec<Box<dyn StoreSlotFactory>> {
+        vec![Box::new(SessionsSlotFactory)]
+    }
+
     fn on_pre_frame(&self, host: &H) {
         host.reconcile_composers();
     }
@@ -35,21 +45,25 @@ impl<H: SessionsWindowHost<M>, M: Clone + 'static> WorkspaceWindowPlugin<H, M> f
         host.sessions_state().submit_composers();
     }
 
-    fn on_snapshot(&self, host: &H, model: &mut M, facts: &HostFacts<'_>) {
-        if let Some(sessions) = host.sessions_handle() {
-            let publication = sessions.take_for_snapshot();
-            if publication.scope.request == 0 || publication.scope.request == facts.request {
-                H::apply_sessions(model, publication.value, true);
-            }
+    fn on_snapshot(&self, host: &H, _model: &mut M, facts: &HostFacts<'_>) {
+        let Some(sessions) = host.sessions_handle() else {
+            return;
+        };
+        let publication = sessions.take_for_snapshot();
+        let accepted = publication.scope.request == 0 || publication.scope.request == facts.request;
+        if let (true, Some(slot)) = (accepted, store::slot(host.sessions_stores())) {
+            // An accepted worker snapshot is authoritative: it may replace what
+            // the previous publication left, including its diagnostic.
+            slot.write(|store| store.apply(publication.value, true));
         }
     }
 
-    fn on_publish(&self, host: &H, model: &mut M, phase: PublishPhase) {
+    fn on_publish(&self, host: &H, _model: &mut M, phase: PublishPhase) {
         if phase == PublishPhase::After {
             host.reconcile_composers();
-            host.sessions_state()
-                .observe_composers(H::watermarks(model));
-            host.apply_session_selection(model);
+            let watermarks = store::watermarks(host.sessions_stores());
+            host.sessions_state().observe_composers(watermarks);
+            host.apply_session_selection();
         }
     }
 
@@ -58,12 +72,12 @@ impl<H: SessionsWindowHost<M>, M: Clone + 'static> WorkspaceWindowPlugin<H, M> f
             return;
         }
         let sessions = host.sessions_handle();
-        let model = host.published_model();
         if !facts.accepted_snapshot
             && let Some(scoped) = sessions.and_then(SessionsHandle::try_take)
             && (scoped.scope.request == 0 || scoped.scope.request == facts.request)
+            && let Some(slot) = store::slot(host.sessions_stores())
         {
-            model.update(|model| H::apply_sessions(model, scoped.value, false));
+            slot.write(|store| store.apply(scoped.value, false));
             host.on_model_published();
         }
         // Outcomes and editor acknowledgements can arrive even if the frame's

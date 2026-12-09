@@ -292,14 +292,19 @@ fn register_subagents(
     use octarium_ui_sessions::subagents::view::{Inspect, Scope, Source, SubagentsDrawerPage};
 
     let model = state.model;
+    let stores = state.stores.clone();
     let selected = state.active_session();
     let source = computed(move || {
         let selected = selected.get();
-        model.with(|model| {
-            let row = model
-                .sessions
+        let row = octarium_ui_sessions::store::with_store(&stores, |store| {
+            store
+                .rows
                 .iter()
-                .find(|row| Some(&row.key) == selected.as_ref())?;
+                .find(|row| Some(&row.key) == selected.as_ref())
+                .cloned()
+        })
+        .flatten()?;
+        model.with(|model| {
             Some(Source {
                 scope: Scope {
                     request: model.request,

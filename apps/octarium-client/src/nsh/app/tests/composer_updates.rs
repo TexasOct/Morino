@@ -43,14 +43,16 @@ fn render_composer_workspace(with_sidebar: bool) -> impl IntoElement {
     );
     state.attach_copy(copy.read_only());
     let host = fixture_session(&state, octarium_ui_window::dock::tiling::LeafId(0));
-    state.model.update(|m| {
-        let row = &mut m.sessions[0];
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        let row = &mut store.rows[0];
         row.composer.sendable = true;
         row.composer.send_context_ready = true;
         row.composer.removable = true;
         row.composer.text = "draft".into();
-        m.status = crate::nsh::window::model::Status::Observing;
     });
+    state
+        .model
+        .update(|m| m.status = crate::nsh::window::model::Status::Observing);
     let workspace = state
         .model
         .with_untracked(|m| m.selected.clone())
@@ -251,10 +253,12 @@ fn send_replaces_native_composer_without_replacing_the_reading_scroll() {
             STATE.with(|slot| {
                 let borrowed = slot.borrow();
                 let state = &borrowed.as_ref().unwrap().0;
-                let mut next = state.model.get_untracked();
-                next.sessions[0].incarnation = Some(incarnation);
-                next.sessions[0].composer.binding = incarnation;
-                next.sessions[0].composer.restoration = incarnation;
+                let next = state.model.get_untracked();
+                octarium_ui_sessions::store::write(&state.stores, |store| {
+                    store.rows[0].incarnation = Some(incarnation);
+                    store.rows[0].composer.binding = incarnation;
+                    store.rows[0].composer.restoration = incarnation;
+                });
                 batch(|| {
                     crate::nsh::window::tests::session_hosts::publish_fixture_model(state, next)
                 });
@@ -286,15 +290,20 @@ fn sending_from_history_scrolls_to_the_latest_message() {
         STATE.with(|slot| {
             let borrowed = slot.borrow();
             let state = &borrowed.as_ref().unwrap().0;
-            let mut next = state.model.get_untracked();
-            let row = &mut next.sessions[0];
-            row.transcript =
-                std::sync::Arc::new(crate::nsh::ui::conversation::projected_with_roles(
-                    rows::next_namespace(),
-                    std::iter::repeat_n(octarium_domain::session::message::MessageRole::User, 36),
-                ));
-            row.composer.mode = Some(octarium_api::commands::PromptMode::Prompt);
-            row.composer.durable_revision = Some(1);
+            let next = state.model.get_untracked();
+            octarium_ui_sessions::store::write(&state.stores, |store| {
+                let row = &mut store.rows[0];
+                row.transcript =
+                    std::sync::Arc::new(crate::nsh::ui::conversation::projected_with_roles(
+                        rows::next_namespace(),
+                        std::iter::repeat_n(
+                            octarium_domain::session::message::MessageRole::User,
+                            36,
+                        ),
+                    ));
+                row.composer.mode = Some(octarium_api::commands::PromptMode::Prompt);
+                row.composer.durable_revision = Some(1);
+            });
             publish_fixture_model(state, next);
         });
     });
@@ -479,23 +488,27 @@ fn ordinary_edit_skin_does_not_hide_revoked_or_unavailable_controls() {
         }
         run(&mut app, move || {
             STATE.with(|s| {
-                s.borrow()
-                    .as_ref()
-                    .unwrap()
-                    .0
-                    .model
-                    .update(|model| match fence {
-                        0 => {
-                            let composer = &mut model.sessions[0].composer;
+                let state = s.borrow().as_ref().unwrap().0.clone();
+                let stores = state.stores.clone();
+                state.model.update(|model| match fence {
+                    1 => model.connected = false,
+                    2 => model.request += 1,
+                    _ => {}
+                });
+                if fence == 0 || fence >= 3 {
+                    octarium_ui_sessions::store::write(&stores, |store| {
+                        if fence == 0 {
+                            let composer = &mut store.rows[0].composer;
                             composer.sendable = false;
                             composer.editable = false;
                             composer.removable = false;
+                        } else if fence == 3 {
+                            store.rows[0].composer.binding += 1;
+                        } else {
+                            store.rows[0].generation = Some(2);
                         }
-                        1 => model.connected = false,
-                        2 => model.request += 1,
-                        3 => model.sessions[0].composer.binding += 1,
-                        _ => model.sessions[0].generation = Some(2),
                     });
+                }
             })
         });
         for id in actions {
@@ -531,8 +544,8 @@ fn empty_draft_changes_send_appearance_once_instead_of_per_edit() {
     // Sendability is worker authority, not guessed from the editor's text.
     run(&mut app, || {
         STATE.with(|s| {
-            s.borrow().as_ref().unwrap().0.model.update(|m| {
-                m.sessions[0].composer.sendable = false;
+            octarium_ui_sessions::store::write(&s.borrow().as_ref().unwrap().0.stores, |store| {
+                store.rows[0].composer.sendable = false;
             })
         })
     });
@@ -550,8 +563,8 @@ fn empty_draft_changes_send_appearance_once_instead_of_per_edit() {
     assert_eq!(app.styles[&send].opacity, 1.0);
     run(&mut app, || {
         STATE.with(|s| {
-            s.borrow().as_ref().unwrap().0.model.update(|m| {
-                m.sessions[0].composer.sendable = true;
+            octarium_ui_sessions::store::write(&s.borrow().as_ref().unwrap().0.stores, |store| {
+                store.rows[0].composer.sendable = true;
             })
         })
     });

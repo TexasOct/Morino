@@ -30,13 +30,13 @@ fn session_callback_refuses_disconnected_or_replaced_request() {
         service: None,
         incarnation: Some(1),
     };
-    assert!(!identity.present(&model));
+    assert!(!identity.present(&model, &[]));
     model.connected = true;
     model.selected = Some(identity.key.workspace.clone());
     // No observed service/incarnation is never a focus capability.
-    assert!(!identity.present(&model));
+    assert!(!identity.present(&model, &[]));
     model.request = 2;
-    assert!(!identity.present(&model));
+    assert!(!identity.present(&model, &[]));
 }
 
 #[test]

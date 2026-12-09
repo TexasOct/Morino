@@ -161,7 +161,9 @@ fn receipt_fixture() -> (ViewState, CreatedSession, SessionKey) {
             checkout: None,
             project_id: project.clone(),
         }];
-        m.sessions = vec![s, row(destination.clone())];
+    });
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        store.rows = vec![s, row(destination.clone())];
     });
     state.select_session(source.clone());
     let composer = state.selected_host().unwrap().composer;

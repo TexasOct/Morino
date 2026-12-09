@@ -173,7 +173,7 @@ fn secondary_and_keyboard_menus_capture_inactive_tab_without_activating_or_creat
                 state.selected.get_untracked().unwrap().session,
                 SessionId::new("b")
             );
-            assert_eq!(state.model.with_untracked(|m| m.sessions.len()), 2);
+            assert_eq!(octarium_ui_sessions::store::len(&state.stores), 2);
             assert_eq!(state.session_hosts().len(), 2);
             assert_eq!(state.topology.get_untracked().leaves().len(), 1);
             assert!(state.closes.get_untracked().requests.is_empty());
@@ -249,7 +249,7 @@ fn all_four_context_splits_move_only_the_captured_existing_session_and_keep_its_
             );
             assert!(original.live());
             assert_eq!(state.session_hosts().len(), 2);
-            assert_eq!(state.model.with_untracked(|m| m.sessions.len()), 2);
+            assert_eq!(octarium_ui_sessions::store::len(&state.stores), 2);
             assert!(state.closes.get_untracked().requests.is_empty());
         });
     }
@@ -263,7 +263,9 @@ fn queued_context_callbacks_refuse_replaced_incarnation_authority_or_membership(
         let close = ui.labels["Close tab"];
         let split = ui.labels["Move tab into a new pane on the right"];
         run(&mut ui, move |state| match mode {
-            0 => state.model.update(|m| m.sessions[0].incarnation = Some(2)),
+            0 => octarium_ui_sessions::store::write(&state.stores, |store| {
+                store.rows[0].incarnation = Some(2);
+            }),
             1 => state
                 .model
                 .update(|m| m.service.as_mut().unwrap().epoch += 1),
@@ -286,7 +288,7 @@ fn queued_context_callbacks_refuse_replaced_incarnation_authority_or_membership(
         run(&mut ui, |state| {
             assert!(state.closes.get_untracked().requests.is_empty());
             assert_eq!(state.topology.get_untracked().leaves().len(), 1);
-            assert_eq!(state.model.with_untracked(|m| m.sessions.len()), 2);
+            assert_eq!(octarium_ui_sessions::store::len(&state.stores), 2);
         });
     }
 }
@@ -298,7 +300,9 @@ fn header_inventory_uses_the_same_move_commands_and_rejects_a_stale_selection_tr
     let move_right = ui.labels["Move tab into a new pane on the right"];
     assert!(!ui.accessibility[&move_right].state.disabled);
     run(&mut ui, |state| {
-        let a = state.model.with_untracked(|m| m.sessions[0].key.clone());
+        let a = octarium_ui_sessions::store::rows(&state.stores)[0]
+            .key
+            .clone();
         state.select_session(a);
     });
     assert!(ui.accessibility[&move_right].state.disabled);

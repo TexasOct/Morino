@@ -23,9 +23,9 @@ fn unrelated_model_and_resource_updates_do_not_recompute_pane_navigation() {
         let workspace = workspace("reactive");
         let session = row(&workspace, "session");
         let key = session.key.clone();
-        state.model.update(|m| {
-            m.selected = Some(workspace.clone());
-            m.sessions = vec![session];
+        state.model.update(|m| m.selected = Some(workspace.clone()));
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows = vec![session];
         });
         state.selected.set(Some(key.clone()));
         state.primary_surface.set(false);
@@ -46,15 +46,21 @@ fn unrelated_model_and_resource_updates_do_not_recompute_pane_navigation() {
     let publications = std::rc::Rc::new(std::cell::Cell::new(0));
     let observed = publications.clone();
     let model = state.model;
+    let stores = state.stores.clone();
     let (observer, ()) = create_root(move || {
         effect(move || {
             model.with(|_| ());
+            // Row publications now land in the session store, so the frame's
+            // observation covers both sources.
+            octarium_ui_sessions::store::with_store(&stores, |_| ());
             observed.set(observed.get() + 1);
         });
     });
     for revision in 1..=32 {
         // A genuine unequal row publication, simulating transcript-only frames.
-        state.model.update(|m| m.sessions[0].revision = revision);
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows[0].revision = revision;
+        });
         // Exact receipt identity advances even when the logical tab is unchanged.
         state.placements.update(|p| {
             p.place_resource(
@@ -200,9 +206,9 @@ fn session_tabs_are_leaf_local_and_default_close_requires_confirmation() {
         let w = workspace("one");
         let a = row(&w, "a");
         let b = row(&w, "b");
-        state.model.update(|m| {
-            m.selected = Some(w);
-            m.sessions = vec![a.clone(), b.clone()];
+        state.model.update(|m| m.selected = Some(w));
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows = vec![a.clone(), b.clone()];
         });
         let leaf = state.for_leaf(0);
         let pane = Pane::new(&leaf);
@@ -376,9 +382,9 @@ fn mixed_axis_sessions_focus_existing_host_and_reveal_over_terminal() {
         let w = workspace("split");
         let a = row(&w, "a");
         let b = row(&w, "b");
-        state.model.update(|m| {
-            m.selected = Some(w);
-            m.sessions = vec![a.clone(), b.clone()];
+        state.model.update(|m| m.selected = Some(w));
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows = vec![a.clone(), b.clone()];
         });
         let primary = state.for_leaf(0);
         primary.select_session(a.key.clone());
@@ -413,9 +419,9 @@ fn populated_close_waits_for_exact_result_across_workspace_navigation() {
         let state = ViewState::fixture_unavailable();
         let w = workspace("one");
         let a = row(&w, "a");
-        state.model.update(|m| {
-            m.selected = Some(w.clone());
-            m.sessions = vec![a.clone()];
+        state.model.update(|m| m.selected = Some(w.clone()));
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows = vec![a.clone()];
         });
         let primary = state.for_leaf(0);
         primary.select_session(a.key.clone());
@@ -451,9 +457,9 @@ fn aggregate_failure_retry_excludes_completed_resource() {
         let w = workspace("partial");
         let a = row(&w, "a");
         let b = row(&w, "b");
-        state.model.update(|m| {
-            m.selected = Some(w.clone());
-            m.sessions = vec![a.clone(), b.clone()];
+        state.model.update(|m| m.selected = Some(w.clone()));
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows = vec![a.clone(), b.clone()];
         });
         let leaf = state.for_leaf(0);
         leaf.select_session(a.key.clone());
@@ -495,9 +501,9 @@ fn same_owner_success_settles_revision_ten_to_eleven() {
         let w = workspace("revision-drift");
         let mut a = row(&w, "a");
         a.revision = 10;
-        state.model.update(|m| {
-            m.selected = Some(w.clone());
-            m.sessions = vec![a.clone()];
+        state.model.update(|m| m.selected = Some(w.clone()));
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows = vec![a.clone()];
         });
         let leaf = state.for_leaf(0);
         leaf.select_session(a.key.clone());
@@ -509,7 +515,9 @@ fn same_owner_success_settles_revision_ten_to_eleven() {
         if let ResourceIdentity::Session { revision, .. } = &mut observed {
             *revision = 11;
         }
-        state.model.update(|m| m.sessions[0].revision = 11);
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows[0].revision = 11;
+        });
         state.placements.update(|p| {
             p.place_resource(
                 ResourcePlacementId {
@@ -532,9 +540,9 @@ fn stale_receipt_cannot_retire_replacement_incarnation() {
         let state = ViewState::fixture_unavailable();
         let w = workspace("replacement");
         let a = row(&w, "a");
-        state.model.update(|m| {
-            m.selected = Some(w.clone());
-            m.sessions = vec![a.clone()];
+        state.model.update(|m| m.selected = Some(w.clone()));
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows = vec![a.clone()];
         });
         let leaf = state.for_leaf(0);
         leaf.select_session(a.key.clone());
@@ -547,7 +555,9 @@ fn stale_receipt_cannot_retire_replacement_incarnation() {
         if let ResourceIdentity::Session { incarnation, .. } = &mut replacement {
             *incarnation = Some(2);
         }
-        state.model.update(|m| m.sessions[0].incarnation = Some(2));
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows[0].incarnation = Some(2);
+        });
         state.placements.update(|p| {
             p.place_resource(
                 ResourcePlacementId {
@@ -575,15 +585,17 @@ fn stale_confirm_and_failure_keep_original_resource_and_layout() {
         let state = ViewState::fixture_unavailable();
         let w = workspace("stale");
         let a = row(&w, "a");
-        state.model.update(|m| {
-            m.selected = Some(w);
-            m.sessions = vec![a.clone()];
+        state.model.update(|m| m.selected = Some(w));
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows = vec![a.clone()];
         });
         state.for_leaf(0).select_session(a.key.clone());
         let pane = Pane::new(&state.for_leaf(0));
         pane.close_leaf();
         let id = state.closes.get().requests[0].id;
-        state.model.update(|m| m.sessions[0].revision += 1);
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows[0].revision += 1;
+        });
         assert_eq!(pane.confirm_close(id), None);
         pane.cancel_close(id);
         // Cancellation releases custody, but cannot silently upgrade an exact
@@ -622,16 +634,16 @@ fn closing_current_pane_does_not_capture_or_retire_parked_resources() {
         let state = ViewState::fixture_unavailable();
         let one = workspace("parked");
         let a = row(&one, "background");
-        state.model.update(|m| {
-            m.selected = Some(one.clone());
-            m.sessions = vec![a.clone()];
+        state.model.update(|m| m.selected = Some(one.clone()));
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows = vec![a.clone()];
         });
         state.select_session(a.key.clone());
         state.model.update(|m| {
             m.selected = Some(workspace("current"));
-            m.sessions.clear();
             m.request += 1;
         });
+        octarium_ui_sessions::store::write(&state.stores, |store| store.rows.clear());
         state.selected.set(None);
         let pane = Pane::new(&state);
         pane.close_leaf_with(crate::nsh::window::closing::CloseKind::Confirm(
@@ -754,9 +766,9 @@ fn replacement_checks_all_equivalent_owners_and_retains_exact_close_custody() {
             let w = workspace("revision");
             let mut session = row(&w, "s");
             session.revision = 1;
-            state.model.update(|m| {
-                m.selected = Some(w.clone());
-                m.sessions = vec![session.clone()];
+            state.model.update(|m| m.selected = Some(w.clone()));
+            octarium_ui_sessions::store::write(&state.stores, |store| {
+                store.rows = vec![session.clone()];
             });
             let right = state.split_leaf(Axis::Horizontal).unwrap();
             let left = state.for_leaf(0);
@@ -1017,9 +1029,9 @@ fn session_revision_replacement_requires_cancel_or_exact_completion_and_is_works
             let b = workspace("b");
             let session = row(&a, "same");
             let other = row(&b, "same");
-            state.model.update(|m| {
-                m.selected = Some(a.clone());
-                m.sessions = vec![session.clone()];
+            state.model.update(|m| m.selected = Some(a.clone()));
+            octarium_ui_sessions::store::write(&state.stores, |store| {
+                store.rows = vec![session.clone()];
             });
             let right = state.split_leaf(Axis::Horizontal).unwrap();
             let left = state.for_leaf(0);
@@ -1223,9 +1235,9 @@ fn kind_owned_drag_identity_never_falls_back_to_placement_identity() {
         let state = ViewState::fixture_unavailable();
         let shown = workspace("shown");
         let placed = workspace("placed");
-        state.model.update(|m| {
-            m.selected = Some(shown);
-            m.sessions = vec![row(&placed, "a")];
+        state.model.update(|m| m.selected = Some(shown));
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows = vec![row(&placed, "a")];
         });
         let item = PaneItem::session(SessionKey {
             workspace: placed,

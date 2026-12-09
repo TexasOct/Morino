@@ -339,20 +339,13 @@ impl ViewState {
         let facts = model.with_untracked(super::model::Facts::of);
         self.workspace_mount
             .poll_frame(self, &facts.host(accepted_snapshot));
-        // The Files store owns the editor diagnostic; the window shows it once
-        // and keeps its single error slot.
+        // The Files and Sessions stores each own their publication's diagnostic;
+        // the window shows them once and keeps one error slot.
         if let Some(error) = octarium_ui_files::store::take_error(&self.stores) {
             model.update(|model| model.error = Some(error));
         }
-        // Session rows are reassembled once per frame, and these marks are
-        // consumed here rather than by any feature's publication. They used to
-        // ride the Git frame callback; the window owns them until the session
-        // store records its own affected set.
-        if !accepted_snapshot {
-            model.update(|model| {
-                model.sessions_dirty.clear();
-                model.sessions_reset = false;
-            });
+        if let Some(error) = octarium_ui_sessions::store::take_error(&self.stores) {
+            model.update(|model| model.error = Some(error));
         }
     }
 

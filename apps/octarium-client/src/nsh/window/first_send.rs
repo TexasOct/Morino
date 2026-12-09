@@ -21,12 +21,12 @@ fn leaf_selection(owner: &ViewState) -> LeafSelection {
     }
 }
 
-fn observation(model: &Model) -> Observation<'_> {
+fn observation(facts: &super::model::Facts) -> Observation<'_> {
     Observation {
-        request: model.request,
-        workspace: model.selected.as_ref(),
-        service: model.service.as_ref(),
-        observing: model.status == Status::Observing,
+        request: facts.request,
+        workspace: facts.selected.as_ref(),
+        service: facts.service.as_ref(),
+        observing: facts.observing,
     }
 }
 
@@ -55,17 +55,17 @@ impl ViewState {
     #[cfg(test)]
     pub(in crate::nsh) fn fixture_complete_first_send(&self, receipt: &FirstPromptReceipt) {
         let session = self
-            .model
-            .with_untracked(|model| self.first_send_reading(model))
+            .first_send_reading()
             .expect("the first session must already be admitted");
         *receipt.lock_or_recover() = Some(true);
-        self.model.update(|m| {
-            m.sessions
+        octarium_ui_sessions::store::write(&self.stores, |store| {
+            store
+                .rows
                 .iter_mut()
                 .find(|row| row.key == session)
                 .unwrap()
                 .transcript = tests::user_transcript();
-            m.history.insert(session, tests::baseline());
+            store.history.insert(session, tests::baseline());
         });
         self.poll_first_send();
     }
@@ -98,28 +98,31 @@ impl ViewState {
     }
 
     pub(super) fn first_send_creating(&self, receipt: &FirstPromptReceipt, submission: u64) {
-        self.model.with_untracked(|model| {
-            self.sessions_window().first_send_creating(
-                receipt,
-                observation(model),
-                leaf_selection(self),
-                submission,
-            );
-        });
+        let facts = self.model.with_untracked(super::model::Facts::of);
+        self.sessions_window().first_send_creating(
+            receipt,
+            observation(&facts),
+            leaf_selection(self),
+            submission,
+        );
     }
 
-    pub(super) fn follow_created_session(&self, model: &Model) {
+    pub(super) fn follow_created_session(&self) {
         let Some(submission) = self.session_awaiting.get_untracked() else {
             return;
         };
+        let rows = octarium_ui_sessions::store::rows(&self.stores);
+        let created = octarium_ui_sessions::store::created(&self.stores);
+        let settled = octarium_ui_sessions::store::creation_settled(&self.stores);
+        let facts = self.model.with_untracked(super::model::Facts::of);
         self.sessions_window().follow_created_session(
             self.session_awaiting,
             FollowCreation {
                 submission,
-                created: model.created.as_ref(),
-                settled: model.creation_settled,
-                rows: &model.sessions,
-                observation: observation(model),
+                created: created.as_ref(),
+                settled,
+                rows: &rows,
+                observation: observation(&facts),
                 active: &leaf_selection(&self.active()),
                 leaf: self.leaf_id(),
                 navigation_blocked: self.navigation_blocked(),
@@ -146,9 +149,10 @@ impl ViewState {
         );
     }
 
-    pub(super) fn first_send_waiting_for_session(&self, model: &Model) -> bool {
+    pub(super) fn first_send_waiting_for_session(&self) -> bool {
+        let facts = self.model.with_untracked(super::model::Facts::of);
         self.sessions_window()
-            .first_send_waiting_for_session(observation(model))
+            .first_send_waiting_for_session(observation(&facts))
     }
 
     fn release_first_send_creation(&self, release: ReleasedCreation) {
@@ -164,49 +168,47 @@ impl ViewState {
     }
 
     pub(in crate::nsh) fn first_send_inspector_ready(&self) -> bool {
-        self.model.with(|model| {
-            self.sessions_window()
-                .first_send_inspector_ready(observation(model))
-        })
+        let facts = self.model.with(super::model::Facts::of);
+        self.sessions_window()
+            .first_send_inspector_ready(observation(&facts))
     }
 
     pub(in crate::nsh) fn first_send_header_leaf(&self) -> Option<LeafId> {
-        self.model.with(|model| {
-            self.sessions_window().first_send_header_leaf(
-                observation(model),
-                &model.sessions,
-                || {
-                    let active = self.active();
-                    LeafSelection {
-                        leaf: active.leaf_id(),
-                        primary_surface: active.primary_surface.get(),
-                        selected: active.selected.get(),
-                    }
-                },
-            )
-        })
+        let facts = self.model.with(super::model::Facts::of);
+        let rows = octarium_ui_sessions::store::rows(&self.stores);
+        self.sessions_window()
+            .first_send_header_leaf(observation(&facts), &rows, || {
+                let active = self.active();
+                LeafSelection {
+                    leaf: active.leaf_id(),
+                    primary_surface: active.primary_surface.get(),
+                    selected: active.selected.get(),
+                }
+            })
     }
 
-    pub(in crate::nsh) fn first_send_reading(&self, model: &Model) -> Option<SessionKey> {
+    pub(in crate::nsh) fn first_send_reading(&self) -> Option<SessionKey> {
+        let facts = self.model.with_untracked(super::model::Facts::of);
+        let rows = octarium_ui_sessions::store::rows(&self.stores);
         self.sessions_window()
-            .first_send_reading(observation(model), &model.sessions)
+            .first_send_reading(observation(&facts), &rows)
     }
 
     pub(super) fn poll_first_send(&self) {
-        self.model.with_untracked(|model| {
-            self.sessions_window().poll_first_send(
-                PollContext {
-                    observation: observation(model),
-                    on_draft: self.page.get_untracked() == Page::LocalDraft,
-                    active: &leaf_selection(&self.active()),
-                    rows: &model.sessions,
-                    composing: self.draft_composing.get_untracked(),
-                },
-                |session| model.history.contains_key(session),
-                nsh_core::time::now,
-                |release| self.release_first_send_creation(release),
-            );
-        });
+        let facts = self.model.with_untracked(super::model::Facts::of);
+        let rows = octarium_ui_sessions::store::rows(&self.stores);
+        self.sessions_window().poll_first_send(
+            PollContext {
+                observation: observation(&facts),
+                on_draft: self.page.get_untracked() == Page::LocalDraft,
+                active: &leaf_selection(&self.active()),
+                rows: &rows,
+                composing: self.draft_composing.get_untracked(),
+            },
+            |session| octarium_ui_sessions::store::history_view(&self.stores, session).is_some(),
+            nsh_core::time::now,
+            |release| self.release_first_send_creation(release),
+        );
     }
 }
 

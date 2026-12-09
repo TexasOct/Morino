@@ -56,9 +56,9 @@ pub(in crate::nsh) fn populate(state: ViewState) -> (ViewState, SessionKey, Sess
         })
     };
     let (a, b) = (row("a"), row("b"));
-    state.model.update(|model| {
-        model.selected = Some(workspace);
-        model.sessions = vec![a.clone(), b.clone()];
+    state.model.update(|model| model.selected = Some(workspace));
+    octarium_ui_sessions::store::write(&state.stores, |store| {
+        store.rows = vec![a.clone(), b.clone()];
     });
     state.for_leaf(0).select_session(a.key.clone());
     state.for_leaf(0).select_session(b.key.clone());
@@ -137,7 +137,9 @@ fn stale_or_locked_tab_drop_does_not_split_or_move_anything() {
                     state.model.update(|m| m.request += 1);
                 }
                 2 => {
-                    state.model.update(|m| m.sessions[0].incarnation = Some(2));
+                    octarium_ui_sessions::store::write(&state.stores, |store| {
+                        store.rows[0].incarnation = Some(2);
+                    });
                 }
                 3 => {
                     state.files_window().composing.set(true);
@@ -170,7 +172,9 @@ fn whole_pane_capture_rejects_a_changed_unselected_session() {
         let capture = state.for_leaf(0).capture_pane_drag().unwrap();
         let tree = state.topology.get();
         let placements = state.placements.get();
-        state.model.update(|m| m.sessions[0].generation = Some(2));
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows[0].generation = Some(2);
+        });
         assert_eq!(state.drop_tab_at(&capture, target, Edge::Bottom), None);
         assert_eq!(state.topology.get(), tree);
         assert!(state.placements.get() == placements);

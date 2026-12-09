@@ -7,8 +7,8 @@ use std::{
     time::Instant,
 };
 
-use octarium_api::{BackendHandle, BackendId, ServiceId, SessionKey, WorkspaceKey};
-use octarium_domain::{SessionId, workspace::WorkspaceId};
+use octarium_api::{BackendHandle, BackendId, WorkspaceKey};
+use octarium_domain::workspace::WorkspaceId;
 use octarium_ui_plugin::{
     api::runtime::{PollContext, RuntimeEnv},
     host::runtime::{FeatureHandles, FeatureRegistry},
@@ -22,117 +22,59 @@ use crate::{
     window::SessionsWindowState,
 };
 
-fn key(name: &str) -> SessionKey {
-    SessionKey {
-        workspace: WorkspaceKey {
-            backend: BackendId::parse("latest").unwrap(),
-            workspace: WorkspaceId::parse("workspace").unwrap(),
-        },
-        session: SessionId::new(name),
-    }
-}
-
-fn pub_with(dirty: impl IntoIterator<Item = SessionKey>, reset: bool) -> SessionsPublication {
+fn publication(name: &str) -> SessionsPublication {
     SessionsPublication {
-        sessions_dirty: dirty.into_iter().collect(),
-        sessions_reset: reset,
+        error: Some(name.into()),
         ..Default::default()
     }
 }
 
-fn scope(request: u64, backend: &str, epoch: u128) -> ScopeStamp {
-    let backend = BackendId::parse(backend).unwrap();
+fn scope(request: u64) -> ScopeStamp {
     ScopeStamp {
         request,
-        service: Some(ServiceId {
-            backend: backend.clone(),
-            epoch,
-        }),
-        workspace: Some(WorkspaceKey {
-            backend,
-            workspace: WorkspaceId::parse(backend_name(epoch)).unwrap(),
-        }),
+        service: None,
+        workspace: None,
     }
 }
 
-fn backend_name(epoch: u128) -> &'static str {
-    if epoch == 1 { "first" } else { "second" }
+#[test]
+fn the_slot_hands_out_the_newest_publication_once() {
+    let slot = SessionsSlot::new(Arc::new(Notify::new()));
+    slot.publish(scope(1), publication("first"));
+    slot.publish(scope(1), publication("second"));
+    let taken = slot.try_take().expect("a pending publication");
+    assert_eq!(taken.scope.request, 1);
+    assert_eq!(taken.value.error.as_deref(), Some("second"));
+    assert!(
+        slot.try_take().is_none(),
+        "a take consumes the publication it hands out"
+    );
 }
 
 #[test]
-fn coalesced_publications_union_dirty_keys_until_taken() {
+fn an_accepted_worker_frame_takes_the_publication_without_reading_it() {
     let slot = SessionsSlot::new(Arc::new(Notify::new()));
-    let s = ScopeStamp {
-        request: 1,
-        service: None,
-        workspace: None,
-    };
-    slot.publish(s.clone(), pub_with([key("a")], false));
-    slot.publish(s, pub_with([key("b")], false));
-    let taken = slot.try_take().expect("published model");
-    let mut dirty = taken.value.sessions_dirty;
-    dirty.sort_by_key(|key| key.session.to_string());
-    assert_eq!(dirty, vec![key("a"), key("b")]);
-    assert!(!taken.value.sessions_reset);
-    assert!(slot.try_take().is_none());
-}
+    slot.publish(scope(1), publication("snapshot"));
+    let taken = slot.take_for_snapshot();
+    assert_eq!(taken.value.error.as_deref(), Some("snapshot"));
+    assert!(slot.try_take().is_none(), "the accepted frame consumed it");
 
-#[test]
-fn a_new_request_clears_dirty_keys_even_without_a_callers_reset() {
-    let slot = SessionsSlot::new(Arc::new(Notify::new()));
-    slot.publish(
-        ScopeStamp {
-            request: 1,
-            service: None,
-            workspace: None,
-        },
-        pub_with([key("old")], false),
+    slot.publish(scope(2), publication("frame"));
+    assert_eq!(
+        slot.snapshot().value.error.as_deref(),
+        Some("frame"),
+        "a snapshot read sees the newest publication"
     );
-    slot.publish(
-        ScopeStamp {
-            request: 2,
-            service: None,
-            workspace: None,
-        },
-        pub_with([key("new")], false),
+    assert_eq!(
+        slot.snapshot().value.error.as_deref(),
+        Some("frame"),
+        "a snapshot read does not consume it"
     );
-    let taken = slot.try_take().expect("published model");
-    assert_eq!(taken.value.sessions_dirty, vec![key("new")]);
-    assert!(taken.value.sessions_reset);
-}
-
-#[test]
-fn service_or_workspace_replacement_clears_dirty_keys() {
-    let slot = SessionsSlot::new(Arc::new(Notify::new()));
-    slot.publish(scope(1, "first", 1), pub_with([key("old")], false));
-    slot.publish(scope(1, "second", 2), pub_with([key("new")], false));
-    let taken = slot.try_take().expect("published model");
-    assert_eq!(taken.value.sessions_dirty, vec![key("new")]);
-    assert!(taken.value.sessions_reset);
-}
-
-#[test]
-fn replacement_scope_discards_keys_from_the_previous_scope() {
-    let slot = SessionsSlot::new(Arc::new(Notify::new()));
-    slot.publish(
-        ScopeStamp {
-            request: 1,
-            service: None,
-            workspace: None,
-        },
-        pub_with([key("old")], false),
+    assert_eq!(
+        slot.try_take().map(|taken| taken.scope.request),
+        Some(2),
+        "the frame is still pending"
     );
-    slot.publish(
-        ScopeStamp {
-            request: 2,
-            service: None,
-            workspace: None,
-        },
-        pub_with([key("new")], true),
-    );
-    let taken = slot.try_take().expect("published model");
-    assert_eq!(taken.value.sessions_dirty, vec![key("new")]);
-    assert!(taken.value.sessions_reset);
 }
 
 #[test]

@@ -716,7 +716,7 @@ fn standard_message(
                                 )
                                 .read_only();
                                 if is_group {
-                                    virtual_list(
+                                    list(
                                         move || children_rows.with(Vec::len),
                                         move |position| {
                                             let bound = computed(move || {
@@ -1668,7 +1668,9 @@ fn reading_with_code_actions(
             })
             .on_code_block_action(|event: &TextViewCodeActionEvent| {
                 if event.id.as_ref() == "octarium-copy-code" {
-                    drop(nsh_core::element::set_clipboard(event.code.code.clone()));
+                    drop(nsh_core::element::set_clipboard_text(
+                        event.code.code.clone(),
+                    ));
                 }
             })
             .render_image(

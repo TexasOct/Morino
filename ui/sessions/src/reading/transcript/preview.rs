@@ -45,7 +45,7 @@ pub fn captured_reading(
                     octarium_ui_component::surface::reading_column()
                         .pt(px(space::LG))
                         .child(
-                            virtual_list(count, move |position| {
+                            nsh_core::element::list(count, move |position| {
                                 let row = &excerpt.rows[position.index()];
                                 let user = row.speaker == ProseSpeaker::User;
                                 // Render literal source as prose, not as actionable markup.

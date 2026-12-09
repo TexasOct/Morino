@@ -6,7 +6,7 @@ fn plain_prose_projects_links_without_eating_text_or_newlines() {
         "See (/tmp/file.rs:3).
 Then src/a.rs!",
     );
-    let [Block::Paragraph { content }] = &doc.blocks[..] else {
+    let [Block::Paragraph { content, .. }] = &doc.blocks[..] else {
         panic!("expected paragraph")
     };
     assert_eq!(
@@ -29,7 +29,7 @@ fn chinese_prose_keeps_slashes_and_only_links_the_standalone_path() {
         "优化files这里的按钮交互，文件/文件夹的操作需要注意，文件在同级。\n\
          另外新建文件/文件夹的时候参考图3，具体实现见 （目录/文件.rs:12）。",
     );
-    let [Block::Paragraph { content }] = &doc.blocks[..] else {
+    let [Block::Paragraph { content, .. }] = &doc.blocks[..] else {
         panic!("expected paragraph")
     };
     assert_eq!(
@@ -59,7 +59,7 @@ fn rich_projection_preserves_existing_links_and_inline_code_labels() {
         command.clone(),
     ])]);
     link_files(&mut doc);
-    let [Block::Paragraph { content }] = &doc.blocks[..] else {
+    let [Block::Paragraph { content, .. }] = &doc.blocks[..] else {
         panic!("expected paragraph")
     };
     assert_eq!(

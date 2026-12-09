@@ -431,7 +431,7 @@ fn in_tree_grid_renders_the_pty_text() {
         app.focus(node);
         app.settle();
         // Text arrives as committed input text (what an IME also commits).
-        let _ = app.core.component_event(
+        let handled = app.core.component_event(
             node,
             nsh_core::EventKind::ChangeText,
             &nsh_core::EventPayload::Text {
@@ -439,6 +439,7 @@ fn in_tree_grid_renders_the_pty_text() {
                 count: 1,
             },
         );
+        assert!(handled, "the terminal input takes committed text");
         app.settle();
         // Named keys arrive through the platform key map, not text editing.
         app.key("backspace");
@@ -481,14 +482,18 @@ fn in_tree_grid_renders_the_pty_text() {
         // encode it once, not twice (an unmodified Enter binding must not also
         // fire).
         app.key("shift+enter");
-        let _ = app.core.component_event(
+        // ChangeText carries the input's whole text. The hidden input still
+        // holds the earlier "a" here (this harness injects text without the
+        // native editing that would clear it), so the next text is "a!".
+        let handled = app.core.component_event(
             node,
             nsh_core::EventKind::ChangeText,
             &nsh_core::EventPayload::Text {
-                text: "!".into(),
-                count: 1,
+                text: "a!".into(),
+                count: 2,
             },
         );
+        assert!(handled, "the terminal input takes committed text");
         app.settle();
         for _ in 0..60 {
             if lane

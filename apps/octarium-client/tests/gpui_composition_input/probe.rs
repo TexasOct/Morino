@@ -110,9 +110,10 @@ pub fn run() {
         let mtm = MainThreadMarker::new().unwrap();
         let input = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::new(0.,0.),NSSize::new(300.,200.)));
         let retained = input.clone();
-        let handle = cx.open_window(gpui::WindowOptions { show: false, focus: false, window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(gpui::point(gpui::px(0.),gpui::px(0.)),gpui::size(gpui::px(400.),gpui::px(240.))))), ..Default::default() }, |_, cx| cx.new(|_| {
+        let opened = cx.open_window(gpui::WindowOptions { show: false, focus: false, window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(gpui::point(gpui::px(0.),gpui::px(0.)),gpui::size(gpui::px(400.),gpui::px(240.))))), ..Default::default() }, |_, cx| cx.new(|_| {
             Probe { host: super::native::Host::new(Box::new(Input(input))), clicks, clipped: true, size: [300.,200.] }
-        })).expect("private hidden GPUI window");
+        }));
+        let handle = cx.foreground_executor().block_on(opened).expect("private hidden GPUI window");
         let any: gpui::AnyWindowHandle = handle.into();
         cx.spawn(async move |cx| {
             cx.background_executor().timer(Duration::from_millis(100)).await;

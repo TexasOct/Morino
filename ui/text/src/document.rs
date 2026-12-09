@@ -1,6 +1,6 @@
 use std::{cell::OnceCell, rc::Rc};
 
-use nsh_core::{element::set_clipboard, prelude::*};
+use nsh_core::prelude::*;
 
 use crate::{ansi, markdown};
 
@@ -90,7 +90,7 @@ impl TextDocument {
     pub fn copy_source(&self) {
         // 0.7 answers with the clipboard write; copying is still fire-and-forget.
         // The write happens before the answer is dropped.
-        drop(set_clipboard(self.0.source.to_string()));
+        drop(set_clipboard_text(self.0.source.to_string()));
     }
     /// Whether the safe terminal projection is needed. Shares the same lazy
     /// preparation as rendering; callers need not rescan the source to route it.

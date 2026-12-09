@@ -126,7 +126,7 @@ impl Grid {
                             };
                             let Some(frame) = owner.frame() else { return };
                             let target = (frame.mount, frame.generation);
-                            let clipboard = nsh_core::element::clipboard_string();
+                            let clipboard = nsh_core::element::clipboard_text();
                             let grid = grid.clone();
                             let live = live.clone();
                             spawn(async move {

@@ -113,16 +113,15 @@ pub(super) fn run() {
             gpui::point(gpui::px(40.), gpui::px(40.)),
             gpui::size(gpui::px(360.), gpui::px(240.)),
         );
-        let handle = cx
-            .open_window(
+        let opened = cx.open_window(
                 gpui::WindowOptions {
                     show: true,
                     focus: false,
                     window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 },
-                |window, cx| {
-                    // SAFETY: The terminal factory creates a live, unparented
+                move |window, cx| {
+                    // SAFETY: the terminal factory creates a live, unparented
                     // AppKit grid on this main thread. GPUI owns its placement.
                     let ptr = NonNull::from(&*attached_grid).cast();
                     let native = unsafe { gpui::NativeView::new(ptr, window, cx) }
@@ -133,7 +132,10 @@ pub(super) fn run() {
                         clicks,
                     })
                 },
-            )
+        );
+        let handle = cx
+            .foreground_executor()
+            .block_on(opened)
             .expect("single-pane GPUI window");
         let any: gpui::AnyWindowHandle = handle.into();
         cx.spawn(async move |cx| {

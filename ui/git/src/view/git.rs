@@ -673,7 +673,7 @@ pub fn git_panel_localized(
     let open_commit = tile.clone();
     let scroll_load_older = load_older.clone();
     let scroll_load_newer = load_newer.clone();
-    let history_list = virtual_list(
+    let history_list = list(
         move || history_rows.with(Vec::len),
         move |position| {
             let history = history.clone();
@@ -1459,7 +1459,7 @@ fn commit_detail(
                 .unwrap_or_default()
         })
     });
-    let tree = virtual_list(
+    let tree = list(
         move || commit_file_rows.with(Vec::len),
         move |position| {
             let files = files.clone();

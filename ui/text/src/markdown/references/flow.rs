@@ -633,6 +633,7 @@ impl ReferenceBlock {
                 level,
                 content,
                 anchor: None,
+                align: Default::default(),
             },
             None => nsh_base::text_view::Block::paragraph(content),
         }

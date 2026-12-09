@@ -458,7 +458,7 @@ pub(super) fn panel(
                     )
                     .child(
                         icon_action("copy", copy, MessageId::GitCopyBranch).on_press(move || {
-                            drop(nsh_core::element::set_clipboard(copy_name.clone()));
+                            drop(nsh_core::element::set_clipboard_text(copy_name.clone()));
                         }),
                     )
                     .child(

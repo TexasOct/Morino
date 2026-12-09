@@ -162,7 +162,7 @@ pub(super) fn patch_parts(
                 .child(
                     icon_action("copy", copy, MessageId::GitDiffCopyPath).on_press(move || {
                         if let Some(diff) = input.get_untracked() {
-                            drop(nsh_core::element::set_clipboard(
+                            drop(nsh_core::element::set_clipboard_text(
                                 String::from_utf8_lossy(diff.file.path.as_bytes()).into_owned(),
                             ));
                         }
@@ -300,7 +300,7 @@ pub(super) fn patch_parts(
             },
         ))
         .child(
-            virtual_list(
+            list(
                 move || {
                     parsed.with(|p| {
                         p.as_ref().map_or(

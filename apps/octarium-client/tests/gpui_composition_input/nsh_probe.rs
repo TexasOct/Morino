@@ -542,10 +542,11 @@ pub fn run() {
                 Box::new(super::native::Host::new(Box::new(Input(slot, editor))).with_context(context).with_focus_gate(gate.clone()))
             }));
         }
-        let h = cx.open_window(g::WindowOptions { show: true, focus: true, window_bounds: Some(g::WindowBounds::Windowed(g::Bounds::new(g::point(g::px(0.), g::px(0.)), g::size(g::px(500.), g::px(300.))))), ..Default::default() }, |w, cx| cx.new(|cx| {
+        let opened = cx.open_window(g::WindowOptions { show: true, focus: true, window_bounds: Some(g::WindowBounds::Windowed(g::Bounds::new(g::point(g::px(0.), g::px(0.)), g::size(g::px(500.), g::px(300.))))), ..Default::default() }, |w, cx| cx.new(|cx| {
             let v = AppView::new(AppOptions { components, ..Default::default() }, w, cx);
             v.load(nsh_platform_gpui::App::Rust(nsh_platform_gpui::Root::new::<Fixture>(move || focus_gate.clone()))); v
-        })).unwrap();
+        }));
+        let h = cx.foreground_executor().block_on(opened).unwrap();
         let any: g::AnyWindowHandle = h.into();
         cx.spawn(async move |cx| {
             for _ in 0..80 {

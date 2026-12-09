@@ -136,13 +136,12 @@ fn open(input: &Retained<InputView>, embedded: bool, cx: &mut g::App) -> g::AnyW
         ..Default::default()
     };
     if !embedded {
-        return cx
-            .open_window(options, |window, cx| {
-                let native = attach(input, window, cx);
-                cx.new(|_| Bare(native))
-            })
-            .unwrap()
-            .into();
+        let input = input.clone();
+        let opened = cx.open_window(options, move |window, cx| {
+            let native = attach(&input, window, cx);
+            cx.new(|_| Bare(native))
+        });
+        return cx.foreground_executor().block_on(opened).unwrap().into();
     }
     let input = input.clone();
     let components = Components::default();
@@ -160,7 +159,7 @@ fn open(input: &Retained<InputView>, embedded: bool, cx: &mut g::App) -> g::AnyW
             ))
         }),
     );
-    cx.open_window(options, |window, cx| {
+    let opened = cx.open_window(options, |window, cx| {
         cx.new(|cx| {
             let view = AppView::new(
                 AppOptions {
@@ -173,9 +172,8 @@ fn open(input: &Retained<InputView>, embedded: bool, cx: &mut g::App) -> g::AnyW
             view.load(NshApp::Rust(Root::new::<NshFixture>(|| ())));
             view
         })
-    })
-    .unwrap()
-    .into()
+    });
+    cx.foreground_executor().block_on(opened).unwrap().into()
 }
 
 fn check(input: &InputView, embedded: bool) -> bool {

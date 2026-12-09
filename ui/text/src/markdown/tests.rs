@@ -81,7 +81,7 @@ fn native_alert_first_paragraph_keeps_canonical_reference_compensation() {
                     panic!("expected native alert for {source:?}");
                 };
                 assert_eq!(*alert, Some(Alert::Note));
-                let Block::Paragraph { content } = &children[0] else {
+                let Block::Paragraph { content, .. } = &children[0] else {
                     panic!("expected compensated alert body");
                 };
                 assert!(
@@ -259,7 +259,7 @@ fn markdown_images_and_image_references_emit_native_image_inlines() {
     use nsh_base::text_view::{Block, Inline};
 
     let inline = prepare("Look:\n\n![demo chart](assets/chart.png \"Demo\")".into());
-    let Block::Paragraph { content } = &inline.document().blocks[1] else {
+    let Block::Paragraph { content, .. } = &inline.document().blocks[1] else {
         panic!("expected paragraph");
     };
     assert!(matches!(
@@ -271,7 +271,7 @@ fn markdown_images_and_image_references_emit_native_image_inlines() {
     ));
 
     let reference = prepare("![ref chart][c]\n\n[c]: /daemon/out/chart.png".into());
-    let Block::Paragraph { content } = &reference.document().blocks[0] else {
+    let Block::Paragraph { content, .. } = &reference.document().blocks[0] else {
         panic!("expected paragraph");
     };
     assert!(matches!(

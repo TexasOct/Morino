@@ -277,8 +277,7 @@ pub(super) fn run() {
         cx.activate(true);
         let observed = Rc::new(RefCell::new(Observed::default()));
         let components = components(observed.clone());
-        let window = cx
-            .open_window(
+        let opened = cx.open_window(
                 g::WindowOptions {
                     window_bounds: Some(g::WindowBounds::Windowed(g::Bounds::new(
                         g::point(g::px(40.), g::px(40.)),
@@ -300,8 +299,8 @@ pub(super) fn run() {
                         view
                     })
                 },
-            )
-            .unwrap();
+        );
+        let window = cx.foreground_executor().block_on(opened).unwrap();
         cx.spawn(async move |cx| {
             let mut editor = None;
             for _ in 0..120 {

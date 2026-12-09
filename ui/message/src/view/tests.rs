@@ -106,6 +106,7 @@ fn markdown_file_link_projection_preserves_native_reading_blocks() {
         level: 2,
         content,
         anchor: Some(_),
+        ..
     } = &projected.blocks[0]
     else {
         panic!("native heading with anchor")

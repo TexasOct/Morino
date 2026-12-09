@@ -47,7 +47,7 @@ fn huge_single_message_retains_complete_fence_source_and_late_reference_context(
     assert_eq!(fragment.source().as_ref(), source);
     assert_eq!(prepared.source().as_ref(), source);
     assert_eq!(context.source().as_ref(), context_source);
-    let Block::Paragraph { content } = &prepared.document().blocks[0] else {
+    let Block::Paragraph { content, .. } = &prepared.document().blocks[0] else {
         panic!("expected reference paragraph")
     };
     assert!(content.iter().any(|inline| matches!(inline,
@@ -70,7 +70,7 @@ fn huge_single_message_retains_complete_fence_source_and_late_reference_context(
     );
     let changed = TextDocument::new_fragment("huge-fragment", source.into(), &changed_context);
     assert!(!fragment.same_document(&changed));
-    let Block::Paragraph { content } = &changed.prepared_markdown().document().blocks[0] else {
+    let Block::Paragraph { content, .. } = &changed.prepared_markdown().document().blocks[0] else {
         panic!("expected reference paragraph")
     };
     assert!(content.iter().any(|inline| matches!(inline,

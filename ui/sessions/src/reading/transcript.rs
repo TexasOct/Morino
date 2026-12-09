@@ -1376,7 +1376,7 @@ fn transcript_inner<Feedback: IntoElement>(
             active_tail.set(TailScroll::Idle);
         }
     });
-    let stream = virtual_list(
+    let stream = list(
         move || rows.with(Vec::len),
         move |position| {
             let bound = computed(move || rows.with(|rows| rows.get(position.index()).cloned()));

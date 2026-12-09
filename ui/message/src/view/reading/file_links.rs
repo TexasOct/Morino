@@ -52,7 +52,7 @@ pub(in crate::view) fn link_files(document: &mut Document) {
 fn blocks(nodes: &mut [Block]) {
     for block in nodes {
         match block {
-            Block::Paragraph { content } | Block::Heading { content, .. } => inlines(content),
+            Block::Paragraph { content, .. } | Block::Heading { content, .. } => inlines(content),
             Block::Blockquote { children, .. } => blocks(children),
             Block::Details {
                 summary, children, ..

@@ -256,7 +256,7 @@ fn count_blocks_chars(blocks: &[Block]) -> usize {
     blocks
         .iter()
         .map(|block| match block {
-            Block::Paragraph { content } | Block::Heading { content, .. } => {
+            Block::Paragraph { content, .. } | Block::Heading { content, .. } => {
                 count_inlines_chars(content)
             }
             Block::Blockquote { children, .. } | Block::Details { children, .. } => {
@@ -349,7 +349,7 @@ fn apply_blocks(
             break;
         }
         match &mut block {
-            Block::Paragraph { content } => {
+            Block::Paragraph { content, .. } => {
                 apply_inlines(content, cursor, reveal_limit, settled, chunks, now, role);
                 if !content.is_empty() {
                     out.push(block);
@@ -793,7 +793,7 @@ mod tests {
         }
         let mut out = String::new();
         for block in &doc.blocks {
-            if let Block::Paragraph { content } = block {
+            if let Block::Paragraph { content, .. } = block {
                 collect_inlines(content, &mut out);
             }
         }
@@ -835,7 +835,7 @@ mod tests {
             assert!(!active);
             assert!(matches!(
                 &doc.blocks[0],
-                Block::Paragraph { content } if matches!(&content[0], Inline::Text { text } if text == "Hello")
+                Block::Paragraph { content, .. } if matches!(&content[0], Inline::Text { text } if text == "Hello")
             ));
 
             // Appended streaming characters enter the buffer and reveal smoothly as translucent TextStyle spans.
@@ -848,7 +848,7 @@ mod tests {
                 false,
             );
             assert!(active);
-            let Block::Paragraph { content } = &doc.blocks[0] else {
+            let Block::Paragraph { content, .. } = &doc.blocks[0] else {
                 panic!("expected paragraph");
             };
             assert!(matches!(&content[0], Inline::Text { text } if text == "Hello"));
@@ -870,7 +870,7 @@ mod tests {
             assert!(!active);
             assert!(matches!(
                 &doc.blocks[0],
-                Block::Paragraph { content } if content.len() == 1 && matches!(&content[0], Inline::Text { text } if text == "Hello world!")
+                Block::Paragraph { content, .. } if content.len() == 1 && matches!(&content[0], Inline::Text { text } if text == "Hello world!")
             ));
         });
     }
@@ -931,7 +931,7 @@ mod tests {
             assert!(active);
             assert!(matches!(
                 &doc.blocks[0],
-                Block::Paragraph { content } if matches!(&content[0], Inline::TextStyle { color: Some(_), .. })
+                Block::Paragraph { content, .. } if matches!(&content[0], Inline::TextStyle { color: Some(_), .. })
             ));
 
             let mut reduced = FadeSchedule::default();
@@ -939,7 +939,7 @@ mod tests {
             assert!(!active);
             assert!(matches!(
                 &doc.blocks[0],
-                Block::Paragraph { content } if matches!(&content[0], Inline::Text { text } if text == "Hi!")
+                Block::Paragraph { content, .. } if matches!(&content[0], Inline::Text { text } if text == "Hi!")
             ));
         });
     }
@@ -955,7 +955,7 @@ mod tests {
             ])]);
             let (doc1, active1) = schedule.step(full.clone(), true, ColorRole::Body, t0, false);
             assert!(active1);
-            let Block::Paragraph { content } = &doc1.blocks[0] else {
+            let Block::Paragraph { content, .. } = &doc1.blocks[0] else {
                 panic!("expected paragraph");
             };
             assert!(
@@ -973,7 +973,7 @@ mod tests {
                 false,
             );
             assert!(!active2);
-            let Block::Paragraph { content } = &doc2.blocks[0] else {
+            let Block::Paragraph { content, .. } = &doc2.blocks[0] else {
                 panic!("expected paragraph");
             };
             assert!(

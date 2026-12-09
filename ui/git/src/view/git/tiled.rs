@@ -647,7 +647,7 @@ fn detail_metadata(
                 .child(
                     icon_action("copy", copy, MessageId::GitCopyCommitSha).on_press(move || {
                         if let Some(target) = selected.get_untracked() {
-                            drop(nsh_core::element::set_clipboard(target.commit.oid));
+                            drop(nsh_core::element::set_clipboard_text(target.commit.oid));
                         }
                     }),
                 )
@@ -1027,7 +1027,7 @@ fn graph(
     let loading_empty = computed(move || {
         rows.with(Vec::is_empty) && model.with(|m| m.loading && m.graph_error.is_none())
     });
-    let list = virtual_list(
+    let list = list(
         move || rows.with(Vec::len),
         move |position| {
             let show_commit = show_commit.clone();

@@ -60,7 +60,7 @@ pub(super) fn status(model: Prop<GitView>, copy: GitCopy) -> impl IntoElement {
                     move || expanded.update(|open| *open = !*open),
                 ))
                 .child(
-                    virtual_list(
+                    list(
                         move || tree_rows.with(Vec::len),
                         move |position| {
                             let bound = computed(move || {

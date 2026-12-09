@@ -143,6 +143,7 @@ struct Mounted {
     labels: HashMap<NodeId, String>,
     texts: HashMap<NodeId, String>,
     focusable: HashMap<NodeId, bool>,
+    events: HashMap<NodeId, nsh_core::EventMask>,
 }
 impl Mounted {
     fn collect(&mut self, core: &mut Core<ApproxTextEngine>) {
@@ -184,6 +185,9 @@ impl Mounted {
                     MountItem::Text { id, text, .. } => {
                         self.texts.insert(id, text.text.to_string());
                     }
+                    MountItem::Events { id, events } => {
+                        self.events.insert(id, events);
+                    }
                     MountItem::Delete { id } => {
                         self.images.remove(&id);
                         self.ids.retain(|_, node| *node != id);
@@ -192,6 +196,7 @@ impl Mounted {
                         self.parents.remove(&id);
                         self.labels.remove(&id);
                         self.texts.remove(&id);
+                        self.events.remove(&id);
                     }
                     _ => {}
                 }
@@ -918,7 +923,12 @@ fn assistant_markdown_image_loads_through_host_deduplicates_and_opens_viewer() {
         .labels
         .iter()
         .find(|(id, label)| {
-            label.as_str() == "demo chart" && mounted.focusable.get(id).copied() == Some(true)
+            label.as_str() == "demo chart"
+                && mounted.focusable.get(id).copied() == Some(true)
+                && mounted
+                    .events
+                    .get(id)
+                    .is_some_and(|events| events.contains(nsh_core::EventKind::Press))
         })
         .unwrap()
         .0;

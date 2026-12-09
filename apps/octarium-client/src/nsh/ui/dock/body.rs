@@ -24,6 +24,8 @@ mod tests {
 
     #[test]
     fn dock_mounts_only_kinds_with_local_factories() {
+        let runtime = nsh_core::element::reactive::Runtime::default();
+        let _entered = runtime.enter();
         let state = ViewState::fixture_unavailable();
         assert!(
             mount_for(
@@ -44,6 +46,8 @@ mod tests {
 
     #[test]
     fn registered_bodies_are_the_ones_the_kinds_publish() {
+        let runtime = nsh_core::element::reactive::Runtime::default();
+        let _entered = runtime.enter();
         let state = ViewState::fixture_unavailable();
         let _: fn(
             ViewState,

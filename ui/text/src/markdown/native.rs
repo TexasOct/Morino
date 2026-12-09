@@ -6,10 +6,7 @@ use nsh_base::text_view::{
     Block, Document, Inline, MarkdownOptions, MarkdownPlugin, MarkdownPlugins, ParseContext,
     Parser, TextViewCodeAction, TextViewElement, TextViewLinkPressEvent, TextViewLinks, text_view,
 };
-use nsh_core::{
-    element::{open_url, set_clipboard},
-    prelude::*,
-};
+use nsh_core::{element::open_url, prelude::*};
 use octarium_sync::PoisonExt;
 
 use super::{Definitions, FileOpenHost, Node, SourceContext, html_literals, references};
@@ -572,7 +569,7 @@ pub(crate) fn activate_target(target: &str, host: Option<&FileOpenHost>) {
             {
                 return;
             }
-            drop(set_clipboard(target.to_owned()));
+            drop(set_clipboard_text(target.to_owned()));
         }
     }
 }

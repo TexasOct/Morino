@@ -651,7 +651,7 @@ impl Grid {
                     && serial > grid.clipboard_serial.get()
                 {
                     grid.clipboard_serial.set(serial);
-                    drop(nsh_core::element::set_clipboard(text));
+                    drop(nsh_core::element::set_clipboard_text(text));
                 }
             });
         }

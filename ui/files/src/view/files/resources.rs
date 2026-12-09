@@ -415,7 +415,7 @@ fn inventory<M: FilesModel>(
                                 open.with(|open| {
                                     invoke(target.as_ref(), action, model, submit, open, &|text| {
                                         // Request the clipboard write without waiting for confirmation.
-                                        drop(set_clipboard(text));
+                                        drop(set_clipboard_text(text));
                                     })
                                 })
                             })

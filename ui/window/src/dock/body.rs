@@ -7,22 +7,25 @@ use octarium_ui_plugin_wire::KindId;
 /// reads; this crate only decides which registered factory answers a kind id.
 pub type DockBody<H> = fn(H, PaneItem, DockCopy, Memo<bool>) -> AnyElement;
 
-/// The registered body factories of one window.
+/// The registered body factories of one window, in registration order.
+///
+/// Owned rather than a `'static` table: the window assembles its features at
+/// start-up, so the bodies arrive as data like every other part of a feature.
+#[derive(Clone)]
 pub struct DockBodies<H: 'static> {
-    entries: &'static [(KindId, DockBody<H>)],
+    entries: Vec<(KindId, DockBody<H>)>,
 }
-
-impl<H: 'static> Clone for DockBodies<H> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<H: 'static> Copy for DockBodies<H> {}
 
 impl<H: 'static> DockBodies<H> {
-    pub const fn new(entries: &'static [(KindId, DockBody<H>)]) -> Self {
-        Self { entries }
+    pub fn new(entries: impl IntoIterator<Item = (KindId, DockBody<H>)>) -> Self {
+        Self {
+            entries: entries.into_iter().collect(),
+        }
+    }
+
+    /// Every registered body, in registration order.
+    pub fn iter(&self) -> impl Iterator<Item = (&KindId, DockBody<H>)> {
+        self.entries.iter().map(|(kind, body)| (kind, *body))
     }
 
     /// The factory registered for `kind`, if any.
@@ -45,11 +48,10 @@ mod tests {
 
     #[test]
     fn only_registered_kinds_have_a_body() {
-        static BODIES: [(KindId, DockBody<()>); 2] = [
-            (KindId::from_static("browser"), body),
+        let bodies = DockBodies::new([
+            (KindId::from_static("browser"), body as DockBody<()>),
             (KindId::from_static("git"), body),
-        ];
-        let bodies = DockBodies::new(&BODIES);
+        ]);
         assert!(bodies.mount_for(&KindId::from_static("browser")).is_some());
         assert!(bodies.mount_for(&KindId::from_static("git")).is_some());
         assert!(bodies.mount_for(&KindId::from_static("unknown")).is_none());

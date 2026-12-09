@@ -1291,9 +1291,9 @@ fn closing_the_browser_falls_back_to_a_tab_that_can_still_draw() {
         let chosen = pane.selected().get_untracked();
         assert_eq!(chosen, Some(session), "the neighbour tab is selected");
         // Whatever the fallback rule decides, one of these must draw the pane.
-        let draws_native_body = chosen
-            .as_ref()
-            .is_some_and(|item| crate::nsh::ui::dock::body::mount_for(&item.kind()).is_some());
+        let draws_native_body = chosen.as_ref().is_some_and(|item| {
+            crate::nsh::ui::dock::body::mount_for(&state, &item.kind()).is_some()
+        });
         let draws_retained = state.for_leaf(0).selected_host().is_some();
         let draws_fallback =
             !state.for_leaf(0).primary_surface.get_untracked() || drawn_by_primary(&state);

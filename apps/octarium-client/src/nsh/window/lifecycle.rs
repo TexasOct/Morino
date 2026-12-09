@@ -5,33 +5,16 @@ mod plugins;
 #[cfg(test)]
 mod tests;
 
+/// The runtime plugins, from the one feature list.
 pub(super) fn client_plugins(
     env: Option<&octarium_ui_runtime::feature::RuntimeEnv>,
 ) -> std::io::Result<Vec<octarium_ui_workspace::window::Registration>> {
-    use octarium_ui_workspace::window::registration;
-    Ok(vec![
-        registration(octarium_ui_git::plugin::plugin(env)?),
-        registration(octarium_ui_terminal::plugin::plugin::<crate::RemoteWorkspace>(env)),
-        registration(
-            octarium_ui_files::plugin::plugin::<crate::RemoteWorkspace, _>(
-                env,
-                crate::preferences::ClientDraftPersistenceHost,
-            ),
-        ),
-        registration(
-            octarium_ui_sessions::plugin::plugin::<crate::RemoteWorkspace>(
-                env,
-                env.is_some()
-                    .then(|| crate::async_runtime::runtime().clone()),
-                env.is_some().then(crate::logging::logger).flatten(),
-            ),
-        ),
-    ])
+    super::features::plugins(env)
 }
 
 pub(crate) fn install_client_features() -> octarium_ui_runtime::feature::FeatureInstaller {
     Box::new(|env, handles, registry| {
-        for plugin in client_plugins(Some(env))? {
+        for plugin in super::features::plugins(Some(env))? {
             plugin.install_runtime(handles, registry);
         }
         Ok(())
@@ -165,21 +148,20 @@ impl ViewState {
         // create_root is detached from parent disposal in NSH 0.5.0.
         cleanup(move || leaf_owner.dispose());
         let owner = Owner::current();
-        let workspace_mount = Rc::new(plugins::install_workspace_window_plugins());
-        let mut window_features = octarium_ui_window::feature::WindowFeatureHandles::default();
-        let browser_window = BrowserWindow::default();
-        window_features.insert(browser_window);
-        let files_window = FilesWindow::new(owner);
-        window_features.insert(files_window);
-        let sessions_window = SessionsWindow::new(
-            connection
-                .as_ref()
-                .and_then(|connection| connection.feature::<SessionsHandle>()),
+        let assembly = super::features::assemble(
+            super::features::features(None).expect("the window builds without a runtime"),
+            &super::features::WindowScope {
+                owner,
+                sessions: connection
+                    .as_ref()
+                    .and_then(|connection| connection.feature::<SessionsHandle>())
+                    .cloned(),
+            },
         );
-        window_features.insert(sessions_window);
-        let terminal_window = TerminalWindow::default();
-        window_features.insert(terminal_window);
-        let tab_registry = Rc::new(super::tabs::registry());
+        let workspace_mount = Rc::new(plugins::install_workspace_window_plugins());
+        let window_features = assembly.windows;
+        let tab_registry = Rc::new(assembly.registry);
+        let bodies = Rc::new(assembly.bodies);
         super::tabs::assert_declared(&tab_registry, &workspace_mount);
         let stores = Rc::new(octarium_ui_window::slot::create_stores(
             workspace_mount.store_factories(),
@@ -226,6 +208,7 @@ impl ViewState {
             leaf_focus: signal(std::collections::HashMap::new()),
             content_focus: Default::default(),
             tab_registry,
+            bodies,
             window_features: Rc::new(window_features),
             workspace_mount,
             stores,

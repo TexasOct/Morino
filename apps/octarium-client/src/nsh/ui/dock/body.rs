@@ -1,28 +1,18 @@
-//! Registered Dock body factories.
+//! Native Dock bodies, looked up on the window the card draws.
 //!
-//! Only the kinds that grow a native host appear here; the lookup itself lives
-//! in `octarium_ui_window::dock::body`.
-use octarium_ui_window::dock::body::DockBodies;
+//! The table itself is assembled from the feature list the window was built
+//! from, so a kind that mounts a native body declares it once, next to its
+//! plugin and its tab kind.
+
+use octarium_ui_plugin_wire::KindId;
 
 use crate::nsh::window::ViewState;
 
-type Body = octarium_ui_window::dock::body::DockBody<ViewState>;
+pub(crate) type Body = octarium_ui_window::dock::body::DockBody<ViewState>;
 
-static BODIES_TABLE: [(octarium_ui_plugin_wire::KindId, Body); 2] = [
-    (
-        octarium_ui_browser::tab::KIND_ID,
-        octarium_ui_browser::view::browser::mount::<ViewState> as Body,
-    ),
-    (
-        octarium_ui_git::view::git::tab::KIND_ID,
-        octarium_ui_git::view::git::mount_dock::<ViewState> as Body,
-    ),
-];
-
-const BODIES: DockBodies<ViewState> = DockBodies::new(&BODIES_TABLE);
-
-pub(crate) fn mount_for(kind: &octarium_ui_plugin_wire::KindId) -> Option<Body> {
-    BODIES.mount_for(kind)
+/// The body factory registered for `kind`, when the feature list has one.
+pub(crate) fn mount_for(state: &ViewState, kind: &KindId) -> Option<Body> {
+    state.bodies.mount_for(kind)
 }
 
 #[cfg(test)]
@@ -34,19 +24,33 @@ mod tests {
 
     #[test]
     fn dock_mounts_only_kinds_with_local_factories() {
-        assert!(mount_for(&octarium_ui_plugin_wire::KindId::from_static("browser")).is_some());
-        assert!(mount_for(&octarium_ui_plugin_wire::KindId::from_static("git")).is_some());
-        assert!(mount_for(&octarium_ui_plugin_wire::KindId::from_static("unknown")).is_none());
+        let state = ViewState::fixture_unavailable();
+        assert!(
+            mount_for(
+                &state,
+                &octarium_ui_plugin_wire::KindId::from_static("browser")
+            )
+            .is_some()
+        );
+        assert!(mount_for(&state, &octarium_ui_plugin_wire::KindId::from_static("git")).is_some());
+        assert!(
+            mount_for(
+                &state,
+                &octarium_ui_plugin_wire::KindId::from_static("unknown")
+            )
+            .is_none()
+        );
     }
 
     #[test]
     fn registered_bodies_are_the_ones_the_kinds_publish() {
+        let state = ViewState::fixture_unavailable();
         let _: fn(
             ViewState,
             PaneItem,
             TabCopy,
             nsh_core::prelude::Memo<bool>,
         ) -> nsh_core::prelude::AnyElement =
-            mount_for(&octarium_ui_browser::tab::KIND_ID).expect("browser body");
+            mount_for(&state, &octarium_ui_browser::tab::KIND_ID).expect("browser body");
     }
 }

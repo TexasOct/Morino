@@ -30,28 +30,18 @@ const CLIENT: &str = "client";
 /// The app's one shell copy, handed to tab presentation.
 pub(crate) type TabCopy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 
-/// The client's built-in kinds, in registration order.
+/// The sessions kind's typed host, resolved from the window it is called with.
 ///
-/// Each line only names the feature kind and its host trait; the kind itself
-/// lives in the crate that owns the resource.
-pub(crate) fn registry() -> TabRegistry {
-    let mut registry = TabRegistry::new();
-    // Sessions still resolves its typed host at call time: the trait is
-    // object-safe but the window does not know it, so the closure is the seam.
-    registry.register(Box::new(
-        octarium_ui_sessions::window::kind::SessionKind::new(|host: &dyn TabHost| {
-            let state = client(host)?;
-            Some(std::rc::Rc::new(state.clone())
-                as std::rc::Rc<
-                    dyn octarium_ui_sessions::window::tab::SessionTabHost,
-                >)
-        }),
-    ));
-    registry.register(Box::new(octarium_ui_terminal::kind::TerminalKind::new()));
-    registry.register(Box::new(octarium_ui_files::kind::FileKind::new()));
-    registry.register(Box::new(octarium_ui_browser::kind::BrowserKind::new()));
-    registry.register(Box::new(octarium_ui_git::view::git::tab::GitKind::new()));
-    registry
+/// The trait is object-safe but the window does not name it, so the closure is
+/// the seam between the registry and this crate.
+pub(super) fn session_host(
+    host: &dyn TabHost,
+) -> Option<std::rc::Rc<dyn octarium_ui_sessions::window::tab::SessionTabHost>> {
+    let state = client(host)?;
+    Some(std::rc::Rc::new(state.clone())
+        as std::rc::Rc<
+            dyn octarium_ui_sessions::window::tab::SessionTabHost,
+        >)
 }
 
 /// Refuse a start where a plugin publishes a kind no `TabKind` answers.
@@ -242,14 +232,22 @@ impl TabMenuHost for ViewState {
 #[cfg(test)]
 mod creation_tests {
     use super::*;
-    use octarium_ui_window::window::tab::TabHost;
 
     /// Kinds the built-in registry publishes that offer to create a tab.
     const CREATING: [&str; 3] = ["session", "terminal", "browser"];
 
     #[test]
     fn every_kind_that_offers_a_creation_entry_can_create_it() {
-        let registry = registry();
+        let runtime = nsh_core::element::reactive::Runtime::default();
+        let _entered = runtime.enter();
+        let registry = crate::nsh::window::features::assemble(
+            crate::nsh::window::features::features(None).expect("no runtime needed"),
+            &crate::nsh::window::features::WindowScope {
+                owner: nsh_core::prelude::Owner::current(),
+                sessions: None,
+            },
+        )
+        .registry;
         for kind in registry.iter() {
             let id = kind.id();
             if !CREATING.iter().any(|name| id.as_str() == *name) {

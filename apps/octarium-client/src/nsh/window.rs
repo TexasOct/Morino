@@ -13,6 +13,7 @@
 )]
 pub(crate) mod closing;
 pub(crate) mod drag;
+mod features;
 pub(in crate::nsh) mod first_send;
 pub(crate) mod focus;
 pub(in crate::nsh) mod host_settings;
@@ -172,6 +173,9 @@ pub(crate) struct ViewState {
     pub(crate) leaf_focus: Signal<std::collections::HashMap<LeafId, ElementRef>>,
     pub(crate) content_focus: focus::Registry,
     pub(super) tab_registry: Rc<octarium_ui_window::window::kinds::TabRegistry>,
+    /// The native bodies the pane card mounts, assembled from the same feature
+    /// list as the registry.
+    pub(super) bodies: Rc<octarium_ui_window::dock::body::DockBodies<ViewState>>,
     window_features: Rc<octarium_ui_window::feature::WindowFeatureHandles>,
     workspace_mount: Rc<octarium_ui_workspace::window::WorkspaceWindowMount>,
     /// Feature-owned stores, created under this window's owner. The client

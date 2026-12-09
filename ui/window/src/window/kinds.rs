@@ -41,6 +41,11 @@ impl TabRegistry {
         self.kinds.iter().map(Box::as_ref)
     }
 
+    /// How many kinds are registered.
+    pub fn len(&self) -> usize {
+        self.kinds.len()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.kinds.is_empty()
     }

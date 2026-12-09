@@ -69,11 +69,12 @@ impl Card {
     /// A registered kind may render its whole tab body inside the dock.
     fn has_body(&self) -> Memo<bool> {
         let selected = self.pane.selected();
+        let state = self.state.clone();
         computed(move || {
             selected.with(|selected| {
                 selected
                     .as_ref()
-                    .is_some_and(|item| mount_for(&item.kind()).is_some())
+                    .is_some_and(|item| mount_for(&state, &item.kind()).is_some())
             })
         })
     }
@@ -150,6 +151,7 @@ impl DockCardHost for Card {
 
     fn bodies(&self) -> AnyElement {
         let state = self.state.clone();
+        let bodies = self.state.clone();
         let pane = self.pane.clone();
         let copy = self.copy;
         let has_body = self.has_body();
@@ -164,14 +166,17 @@ impl DockCardHost for Card {
                 workspace
                     .get()
                     .zip(pane.selected().get())
-                    .filter(|(_, item)| has_body.get() && mount_for(&item.kind()).is_some())
+                    .filter(|(_, item)| {
+                        has_body.get() && mount_for(&bodies, &item.kind()).is_some()
+                    })
                     .into_iter()
                     .collect::<Vec<_>>()
             },
             |(workspace, item)| (workspace.clone(), item.clone()),
             move |row, _| {
                 let (_, item) = row.get_untracked();
-                let body = mount_for(&item.kind()).expect("the registered body for this kind");
+                let body =
+                    mount_for(&state, &item.kind()).expect("the registered body for this kind");
                 body(state.clone(), item, copy, interactive)
             },
         )

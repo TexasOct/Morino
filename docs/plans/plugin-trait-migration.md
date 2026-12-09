@@ -279,6 +279,15 @@ P0–P5 与 P7 已落地，P6 未做（理由见下）。每步单独提交，�
   `retain` 退休。没人再手工清标记，`plugin/invalidations.rs` 与槽里的合并账本一并删除。
   `ComposerHostContext::project` 的函数指针改为闭包，让 host 投影能读 store；
   first-send 路径改为读 `Facts` 拷贝，不在功能回调期间持有模型借用。
+- **补充（P6 相邻）**：终端焦点交接的**判定表**搬进 `ui/terminal/src/focus.rs`。
+  客户端只读窗口事实（身份、placement、投影、保留绑定、页面/导航/关闭队列）并装成
+  `Facts`，`Capture::current` 决定这些事实如何合成一个布尔；`Capture`、`Arming`、
+  `popup_status`（`PopupExit → PopupStatus`）也随之下移。`WindowFocus` 与
+  `TerminalWindowState` 因此不再泛型化，客户端代码不再命名 `PopupStatus`。
+  `ui/terminal` 新增三条纯谓词测试，不需要 `ViewState`；客户端 `focus.rs` 只剩注册表
+  和事实读取，三个组合测试原样保留。行数几乎没变（客户的 `Facts` 构造是 ~70 行机械读取），
+  改的是端口形状：功能 crate 拥有策略，窗口只提供事实。
+
 - **P7**：`tests/cases/architecture/plugin_traits.rs` 新增三条守卫（功能 crate 不得定义
   `*KindHost` 行为 trait、功能 crate 之间零依赖、客户端不得命名三个 store 类型）；
   `kind_host!` 宏已删（sessions 那一个调用点是唯一残留），`Model` 只剩真正的窗口事实。

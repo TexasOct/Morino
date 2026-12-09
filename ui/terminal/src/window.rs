@@ -4,7 +4,6 @@ use std::collections::HashMap;
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspacePanelPayload;
-use octarium_ui_theme::occlusion::PopupExit;
 use octarium_ui_window::{
     dock::tiling::LeafId,
     notifications::ToastContent,
@@ -27,12 +26,12 @@ use crate::{
 };
 
 /// Window-scoped terminal state registered in `WindowFeatureHandles`.
-pub struct TerminalWindowState<C: Clone + PartialEq + 'static> {
+pub struct TerminalWindowState {
     pub mounts: WindowMounts,
-    pub focus: WindowFocus<C, PopupExit>,
+    pub focus: WindowFocus,
 }
 
-impl<C: Clone + PartialEq + 'static> Clone for TerminalWindowState<C> {
+impl Clone for TerminalWindowState {
     fn clone(&self) -> Self {
         Self {
             mounts: self.mounts,
@@ -41,7 +40,7 @@ impl<C: Clone + PartialEq + 'static> Clone for TerminalWindowState<C> {
     }
 }
 
-impl<C: Clone + PartialEq + 'static> Default for TerminalWindowState<C> {
+impl Default for TerminalWindowState {
     fn default() -> Self {
         Self {
             mounts: WindowMounts::default(),
@@ -143,7 +142,7 @@ pub fn terminal_close_summary<O: BindingOwner>(
     close_summary(&snapshot)
 }
 
-impl<C: Clone + PartialEq + 'static> TerminalWindowState<C> {
+impl TerminalWindowState {
     /// Whether an active terminal IME composition blocks window navigation.
     pub fn blocks_navigation(&self) -> bool {
         self.mounts.composing().get()

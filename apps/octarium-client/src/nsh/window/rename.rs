@@ -1,13 +1,15 @@
 //! Window-owned naming interaction; effects and original receipts stay runtime-owned.
 use super::*;
+
+pub(crate) use octarium_ui_sessions::controller::naming::SessionCapture;
 use octarium_ui_sessions::reading::row::SessionRow;
 pub(crate) use octarium_ui_window::window::rename::RenamePhase as Phase;
 pub(crate) use octarium_ui_workspace::runtime::rename::{
     NameError, ProjectCapture, WorkspaceCapture as Capture, validate_name, validate_registry_name,
 };
 use octarium_ui_workspace::runtime::rename::{Phase as WorkspaceRenamePhase, RenameTicket};
+
 type RegistryTicket = RenameTicket<crate::ipc::RegistryCommandObservation>;
-pub(crate) use octarium_ui_sessions::controller::naming::SessionCapture;
 
 #[derive(Clone)]
 pub(crate) enum Ticket {

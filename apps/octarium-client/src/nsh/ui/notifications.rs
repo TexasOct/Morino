@@ -5,10 +5,10 @@ use std::{cell::RefCell, ops::Deref, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::UiText};
 use octarium_ui_theme::design::FeedbackLevel;
-#[cfg(test)]
-pub(super) use octarium_ui_window::notifications::ToastId;
 use octarium_ui_window::notifications::WindowNotifications;
 
+#[cfg(test)]
+pub(super) use octarium_ui_window::notifications::ToastId;
 #[cfg(test)]
 mod tests;
 

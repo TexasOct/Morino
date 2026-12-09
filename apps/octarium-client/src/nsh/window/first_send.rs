@@ -2,16 +2,16 @@
 //! custody of the original operation independently of what the window shows.
 #[cfg(test)]
 use octarium_sync::PoisonExt;
-pub(in crate::nsh) use octarium_ui_sessions::window::FIRST_SEND_DOCK_TIME;
 #[cfg(test)]
 use octarium_ui_sessions::window::first_prompt::READING_GRACE;
+
+use super::FirstPromptReceipt;
+use super::*;
+pub(in crate::nsh) use octarium_ui_sessions::window::FIRST_SEND_DOCK_TIME;
 use octarium_ui_sessions::window::{
     FollowCreation, ReleasedCreation,
     first_prompt::{LeafSelection, Observation, PollContext},
 };
-
-use super::FirstPromptReceipt;
-use super::*;
 
 fn leaf_selection(owner: &ViewState) -> LeafSelection {
     LeafSelection {

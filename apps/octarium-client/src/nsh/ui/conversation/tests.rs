@@ -274,7 +274,6 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
         });
     }
     state.connection = Some(Rc::new(connection));
-    let model = state.model;
     let layout = Layout::new(&state, &Pane::new(&state));
     let baseline = |initial_loading| HistoryView {
         initial_loading,

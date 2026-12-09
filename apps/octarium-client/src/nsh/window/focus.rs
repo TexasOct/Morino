@@ -1,11 +1,14 @@
 //! Window-local focus capabilities, keyed by logical tab and exact content kind.
+//!
+//! The window owns the registry of restore callbacks and the placement lookup;
+//! the terminal crate owns when a captured handoff stops being current.
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::{FocusTarget, LayoutFocus};
-use octarium_ui_terminal::focus::PopupStatus;
-use octarium_ui_theme::occlusion::{ExitState, Occlusion, PopupExit};
+use octarium_ui_terminal::focus::{Arming, Capture, Facts};
+use octarium_ui_theme::occlusion::{Occlusion, PopupExit};
 
 use super::{
     Page, ViewState,
@@ -18,25 +21,6 @@ mod tests;
 pub(crate) type Restore = Rc<dyn Fn()>;
 pub(crate) type Registry = Rc<RefCell<Vec<(WorkspaceKey, PaneItem, FocusTarget, Restore)>>>;
 
-#[derive(Clone, PartialEq)]
-pub(crate) struct Capture {
-    workspace: WorkspaceKey,
-    authority: u64,
-    service: Option<octarium_api::ServiceId>,
-    leaf: super::LeafId,
-    // A popup command additionally captures an exact projected resource.
-    // Retain the authority fence even after the popup releases.
-    resource: Option<ResourcePlacementId>,
-}
-
-fn popup_status(exit: &PopupExit) -> PopupStatus {
-    match exit.state() {
-        ExitState::Waiting => PopupStatus::Waiting,
-        ExitState::Released => PopupStatus::Released,
-        ExitState::Canceled => PopupStatus::Canceled,
-    }
-}
-
 impl ViewState {
     /// Only an explicit command can await its own popup.
     pub(crate) fn request_terminal_focus_after_popup(
@@ -48,30 +32,36 @@ impl ViewState {
         self.terminal_window().focus.request_after_popup(
             request,
             exit,
-            popup_status,
             self.navigation_blocked(),
             || self.terminal_focus_capture(Some(resource)),
         );
     }
 
+    /// The authority one command arms its handoff with, or none without an
+    /// observed workspace.
     fn terminal_focus_capture(&self, resource: Option<ResourcePlacementId>) -> Option<Capture> {
-        let workspace = self.model.with_untracked(|m| m.selected.clone())?;
-        self.focused_content.set(None);
-        Some(Capture {
-            workspace,
-            authority: self.model.with_untracked(|m| m.request),
-            service: self.model.with_untracked(|m| m.service.clone()),
-            leaf: self.leaf_id(),
-            resource,
-        })
+        let leaf = self.leaf_id();
+        let capture = self.model.with_untracked(|model| {
+            Arming {
+                workspace: model.selected.as_ref(),
+                request: model.request,
+                service: model.service.as_ref(),
+                leaf,
+            }
+            .capture(resource)
+        });
+        if capture.is_some() {
+            self.focused_content.set(None);
+        }
+        capture
     }
 
     pub(crate) fn update_terminal_focus_blockers(&self, occlusion: Occlusion, other: bool) {
-        self.terminal_window().focus.update_blockers(
-            occlusion.blocked() || other,
-            || other || self.navigation_blocked(),
-            popup_status,
-        );
+        self.terminal_window()
+            .focus
+            .update_blockers(occlusion.blocked() || other, || {
+                other || self.navigation_blocked()
+            });
     }
 
     pub(crate) fn request_terminal_focus(&self, request: u64) {
@@ -84,84 +74,83 @@ impl ViewState {
         self.terminal_window().focus.poll(
             request,
             visible,
-            popup_status,
-            |intent| {
-                let workspace = &intent.workspace;
-                let current = self.model.with_untracked(|m| {
-                    m.selected.as_ref() == Some(workspace)
-                        && m.request == intent.authority
-                        && m.service == intent.service
-                }) && !self.for_leaf(intent.leaf.0).primary_surface.get_untracked()
-                    && self.topology.with_untracked(|tree| {
-                        tree.contains(intent.leaf) && tree.active() == intent.leaf
-                    })
-                    && self.placements.with_untracked(|p| {
-                        p.destinations
-                            .get(&(workspace.clone(), intent.leaf))
-                            .is_some_and(|d| d.selected == Some(PaneItem::terminal(request)))
-                    })
-                    && intent.resource.as_ref().is_none_or(|resource| {
+            |capture| capture.current(&self.terminal_focus_facts(request, capture)),
+            |capture| Some(self.restore_content_focus(&capture.workspace, &capture.target())),
+        );
+    }
+
+    /// One handoff's facts.
+    ///
+    /// Identity and layout stay with the window and the conjunction over them
+    /// lives in `octarium-ui-terminal`. The pinned-resource facts are only read
+    /// when the capture has a resource, and `current` only reads them then too.
+    fn terminal_focus_facts(&self, request: u64, capture: &Capture) -> Facts {
+        let workspace = capture.workspace.clone();
+        let leaf = capture.leaf;
+        let tab = PaneItem::terminal(request);
+        let (selected, observation, service) = self
+            .model
+            .with_untracked(|model| (model.selected.clone(), model.request, model.service.clone()));
+        let (mount_current, retained_live, same_owner) =
+            capture
+                .resource
+                .as_ref()
+                .map_or((false, false, false), |resource| {
+                    (
                         self.terminal_window()
                             .mounts
                             .projections()
-                            .with_untracked(|p| {
-                                p.get(&request).is_some_and(|p| p.request == request)
-                            })
-                            && self.connection.as_ref().is_none_or(|connection| {
-                                connection
-                                    .feature::<crate::nsh::window::TerminalHandle>()
-                                    .and_then(|terminal| terminal.retained(request))
-                                    .is_some_and(|binding| {
-                                        binding.scope.workspace() == workspace
-                                            && !binding
-                                                .retired
-                                                .load(std::sync::atomic::Ordering::Acquire)
-                                    })
-                            })
-                            && self
-                                .observed_drag_resource(&PaneItem::terminal(request))
-                                .is_some_and(|current| {
-                                    crate::nsh::window::kinds::same_close_owner(
-                                        self, &current, resource,
+                            .with_untracked(|projections| {
+                                projections
+                                    .get(&request)
+                                    .is_some_and(|projection| projection.request == request)
+                            }),
+                        self.connection.as_ref().is_none_or(|connection| {
+                            connection
+                                .feature::<crate::nsh::window::TerminalHandle>()
+                                .and_then(|terminal| terminal.retained(request))
+                                .is_some_and(|binding| {
+                                    binding.scope.workspace() == &workspace
+                                        && !binding
+                                            .retired
+                                            .load(std::sync::atomic::Ordering::Acquire)
+                                })
+                        }),
+                        self.observed_drag_resource(&tab).is_some_and(|current| {
+                            crate::nsh::window::kinds::same_close_owner(self, &current, resource)
+                        }) && self.placements.with_untracked(|placements| {
+                            placements.resources.iter().any(|(current, owner)| {
+                                *owner == leaf
+                                    && crate::nsh::window::kinds::same_close_owner(
+                                        self, current, resource,
                                     )
-                                })
-                            && self.placements.with_untracked(|p| {
-                                p.resources.iter().any(|(current, leaf)| {
-                                    *leaf == intent.leaf
-                                        && crate::nsh::window::kinds::same_close_owner(
-                                            self, current, resource,
-                                        )
-                                })
                             })
-                    });
-                current
-                    && self.page.get_untracked() == Page::Workspace
-                    && !self.navigation_blocked()
-                    && !self
-                        .closes
-                        .with_untracked(|q| q.unavailable || !q.requests.is_empty())
-            },
-            |intent| {
-                let workspace = &intent.workspace;
-                let leaf = self.placements.with_untracked(|p| {
-                    p.destinations.iter().find_map(|((w, leaf), d)| {
-                        (w == workspace && d.selected == Some(PaneItem::terminal(request)))
-                            .then_some(*leaf)
-                    })
+                        }),
+                    )
                 });
-                let leaf = leaf.filter(|leaf| {
-                    *leaf == intent.leaf
-                        && self
-                            .topology
-                            .with_untracked(|tree| tree.contains(*leaf) && tree.active() == *leaf)
-                })?;
-                let focus = LayoutFocus {
-                    leaf: leaf.0 as u32,
-                    target: FocusTarget::Terminal,
-                };
-                Some(self.restore_content_focus(workspace, &focus))
-            },
-        );
+        Facts {
+            selected,
+            request: observation,
+            service,
+            primary_surface: self.for_leaf(leaf.0).primary_surface.get_untracked(),
+            leaf_active: self
+                .topology
+                .with_untracked(|tree| tree.contains(leaf) && tree.active() == leaf),
+            tab_selected: self.placements.with_untracked(|placements| {
+                placements
+                    .destinations
+                    .get(&(workspace, leaf))
+                    .is_some_and(|destination| destination.selected.as_ref() == Some(&tab))
+            }),
+            mount_current,
+            retained_live,
+            same_owner,
+            workspace_page: self.page.get_untracked() == Page::Workspace,
+            unblocked: !self.navigation_blocked(),
+            closes_clear: !self
+                .closes
+                .with_untracked(|queue| queue.unavailable || !queue.requests.is_empty()),
+        }
     }
 
     pub(crate) fn register_content_focus(
@@ -181,6 +170,7 @@ impl ViewState {
             })
         });
     }
+
     pub(crate) fn observe_content_focus(
         &self,
         workspace: &WorkspaceKey,
@@ -210,6 +200,7 @@ impl ViewState {
             )));
         }
     }
+
     pub(crate) fn restore_content_focus(
         &self,
         workspace: &WorkspaceKey,

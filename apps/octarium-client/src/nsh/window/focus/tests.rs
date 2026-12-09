@@ -56,10 +56,7 @@ fn explicit_terminal_focus_waits_for_registration_and_consumes_only_on_ack() {
         state.try_terminal_focus(42, true);
         assert_eq!(calls.get(), 2);
         state.request_terminal_focus(42);
-        state
-            .terminal_window()
-            .focus
-            .update_blockers(true, || true, popup_status);
+        state.terminal_window().focus.update_blockers(true, || true);
         state.try_terminal_focus(42, true);
         assert!(!state.terminal_window().focus.pending_for_test());
         state.request_terminal_focus(42);
@@ -67,7 +64,7 @@ fn explicit_terminal_focus_waits_for_registration_and_consumes_only_on_ack() {
         state
             .terminal_window()
             .focus
-            .update_blockers(false, || false, popup_status);
+            .update_blockers(false, || false);
         state.request_terminal_focus(42);
         state.active().activate();
         assert!(

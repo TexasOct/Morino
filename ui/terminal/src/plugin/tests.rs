@@ -203,7 +203,7 @@ fn terminal_window_state_tracks_composing_mounts() {
 
     let runtime = Runtime::default();
     let _entered = runtime.enter();
-    let (owner, state) = create_root(TerminalWindowState::<()>::default);
+    let (owner, state) = create_root(TerminalWindowState::default);
     assert!(!state.mounts.composing().get());
     let (mount_owner, mount) = create_root(|| state.mounts.mount(1));
     mount.composing().set(true);

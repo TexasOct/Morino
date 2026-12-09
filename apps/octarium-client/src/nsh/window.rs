@@ -64,7 +64,7 @@ pub(crate) type TerminalBinding =
 pub(crate) type BrowserWindow = octarium_ui_browser::window::BrowserWindowState;
 pub(crate) type FilesWindow = octarium_ui_files::window::FilesWindowState;
 pub(crate) type SessionsWindow = octarium_ui_sessions::window::SessionsWindowState;
-pub(crate) type TerminalWindow = octarium_ui_terminal::window::TerminalWindowState<focus::Capture>;
+pub(crate) type TerminalWindow = octarium_ui_terminal::window::TerminalWindowState;
 pub(in crate::nsh) use crate::runtime::{DAEMON_DISCONNECTED, ProfileChange, WorkspaceHandle};
 pub(in crate::nsh) use octarium_ui_workspace::runtime::{
     DraftSettingsReceipt, DraftSettingsResult,

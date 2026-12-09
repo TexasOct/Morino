@@ -2,11 +2,11 @@
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
+use octarium_ui_syntax::service::SyntaxService;
 use octarium_ui_window::dock::tiling::Projection;
 
 use octarium_ui_files::view::editor::FileDock;
 use octarium_ui_sessions::window::SessionDock;
-use octarium_ui_syntax::service::SyntaxService;
 use octarium_ui_terminal::view::{TerminalDock, TerminalDockActions, TerminalFocus, TerminalFont};
 
 use crate::nsh::{

@@ -1,29 +1,34 @@
 //! Retains a single explicit focus intent above the mounted terminal hosts.
 use nsh_core::prelude::*;
+use octarium_ui_theme::occlusion::PopupExit;
 
-use super::{Handoff, Instant, PopupStatus};
+use super::{Capture, Handoff, Instant, popup_status};
 
 #[derive(Clone, PartialEq)]
-struct Intent<Capture, Exit> {
+struct Intent {
     target: u64,
     capture: Capture,
-    handoff: Handoff<Exit>,
+    handoff: Handoff<PopupExit>,
 }
 
-pub struct WindowFocus<Capture: 'static, Exit: 'static> {
-    intent: Signal<Option<Intent<Capture, Exit>>>,
+/// The one focus intent the window retains above its terminal hosts.
+///
+/// The capture and the popup witness are both crate-owned types, so the window
+/// only supplies facts and callbacks and never names the intent's shape.
+pub struct WindowFocus {
+    intent: Signal<Option<Intent>>,
     blocked: Signal<bool>,
 }
 
-impl<Capture, Exit> Copy for WindowFocus<Capture, Exit> {}
+impl Copy for WindowFocus {}
 
-impl<Capture, Exit> Clone for WindowFocus<Capture, Exit> {
+impl Clone for WindowFocus {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<Capture: Clone + PartialEq, Exit: Clone + PartialEq> Default for WindowFocus<Capture, Exit> {
+impl Default for WindowFocus {
     fn default() -> Self {
         Self {
             intent: signal(None),
@@ -32,7 +37,7 @@ impl<Capture: Clone + PartialEq, Exit: Clone + PartialEq> Default for WindowFocu
     }
 }
 
-impl<Capture: Clone + PartialEq, Exit: Clone + PartialEq> WindowFocus<Capture, Exit> {
+impl WindowFocus {
     pub fn request(&self, target: u64, capture: impl FnOnce() -> Option<Capture>) {
         if !self.blocked.get_untracked() {
             self.arm(target, Handoff::ready(Instant::now()), capture);
@@ -42,8 +47,7 @@ impl<Capture: Clone + PartialEq, Exit: Clone + PartialEq> WindowFocus<Capture, E
     pub fn request_after_popup(
         &self,
         target: u64,
-        exit: Exit,
-        popup_status: impl FnOnce(&Exit) -> PopupStatus,
+        exit: PopupExit,
         navigation_blocked: bool,
         capture: impl FnOnce() -> Option<Capture>,
     ) {
@@ -52,7 +56,12 @@ impl<Capture: Clone + PartialEq, Exit: Clone + PartialEq> WindowFocus<Capture, E
         }
     }
 
-    fn arm(&self, target: u64, handoff: Handoff<Exit>, capture: impl FnOnce() -> Option<Capture>) {
+    fn arm(
+        &self,
+        target: u64,
+        handoff: Handoff<PopupExit>,
+        capture: impl FnOnce() -> Option<Capture>,
+    ) {
         if let Some(capture) = capture() {
             self.intent.set(Some(Intent {
                 target,
@@ -62,12 +71,7 @@ impl<Capture: Clone + PartialEq, Exit: Clone + PartialEq> WindowFocus<Capture, E
         }
     }
 
-    pub fn update_blockers(
-        &self,
-        blocked: bool,
-        other: impl FnOnce() -> bool,
-        popup_status: impl FnOnce(&Exit) -> PopupStatus,
-    ) {
+    pub fn update_blockers(&self, blocked: bool, other: impl FnOnce() -> bool) {
         self.blocked.set(blocked);
         if let Some(mut intent) = self.intent.get() {
             intent.handoff.update_blockers(blocked, other, popup_status);
@@ -85,7 +89,6 @@ impl<Capture: Clone + PartialEq, Exit: Clone + PartialEq> WindowFocus<Capture, E
         &self,
         target: u64,
         visible: bool,
-        popup_status: impl FnOnce(&Exit) -> PopupStatus,
         current: impl FnOnce(&Capture) -> bool,
         restore: impl FnOnce(&Capture) -> Option<bool>,
     ) {

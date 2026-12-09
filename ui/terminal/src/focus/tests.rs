@@ -86,3 +86,121 @@ fn ready_cancels_when_hidden_blocked_or_expired() {
     handoff.update_blockers(true, || panic!("only observed for popup"), no_popup);
     assert!(!handoff.pending());
 }
+
+mod revalidation {
+    use octarium_api::{BackendId, ServiceId};
+    use octarium_domain::workspace::WorkspaceId;
+    use octarium_ui_window::{dock::tiling::LeafId, placement::ResourceIdentity};
+
+    use super::super::*;
+
+    fn workspace() -> WorkspaceKey {
+        WorkspaceKey {
+            backend: BackendId::parse("focus-test").unwrap(),
+            workspace: WorkspaceId::parse("workspace").unwrap(),
+        }
+    }
+
+    fn service() -> ServiceId {
+        ServiceId {
+            backend: workspace().backend,
+            epoch: 3,
+        }
+    }
+
+    fn capture(resource: bool) -> Capture {
+        Capture {
+            workspace: workspace(),
+            authority: 7,
+            service: Some(service()),
+            leaf: LeafId(0),
+            resource: resource.then(|| ResourcePlacementId {
+                workspace: workspace(),
+                identity: ResourceIdentity::Terminal {
+                    binding_request: 42,
+                },
+            }),
+        }
+    }
+
+    /// One conjunct flipped away from the agreeing baseline.
+    type Flip = fn(&mut Facts);
+
+    fn facts() -> Facts {
+        Facts {
+            selected: Some(workspace()),
+            request: 7,
+            service: Some(service()),
+            primary_surface: false,
+            leaf_active: true,
+            tab_selected: true,
+            mount_current: true,
+            retained_live: true,
+            same_owner: true,
+            workspace_page: true,
+            unblocked: true,
+            closes_clear: true,
+        }
+    }
+
+    #[test]
+    fn a_capture_is_current_only_while_every_window_fact_agrees() {
+        let capture = capture(false);
+        assert!(capture.current(&facts()));
+
+        for flip in [
+            (|facts: &mut Facts| facts.selected = None) as Flip,
+            |facts| facts.request += 1,
+            |facts| facts.service = None,
+            |facts| facts.primary_surface = true,
+            |facts| facts.leaf_active = false,
+            |facts| facts.tab_selected = false,
+            |facts| facts.workspace_page = false,
+            |facts| facts.unblocked = false,
+            |facts| facts.closes_clear = false,
+        ] {
+            let mut facts = facts();
+            flip(&mut facts);
+            assert!(
+                !capture.current(&facts),
+                "a changed window fact must retire the capture"
+            );
+        }
+    }
+
+    #[test]
+    fn a_popup_capture_also_pins_the_projected_resource() {
+        let plain = capture(false);
+        let mut without_mount = facts();
+        without_mount.mount_current = false;
+        assert!(
+            plain.current(&without_mount),
+            "a command with no resource does not read the projection"
+        );
+
+        let pinned = capture(true);
+        assert!(pinned.current(&facts()));
+        for flip in [
+            (|facts: &mut Facts| facts.mount_current = false) as Flip,
+            |facts| facts.retained_live = false,
+            |facts| facts.same_owner = false,
+        ] {
+            let mut facts = facts();
+            flip(&mut facts);
+            assert!(
+                !pinned.current(&facts),
+                "a pinned resource must stay mounted, retained and owned"
+            );
+        }
+    }
+
+    #[test]
+    fn a_capture_restores_the_terminal_focus_of_its_own_leaf() {
+        let focus = capture(false).target();
+        assert_eq!(focus.leaf, 0);
+        assert_eq!(
+            focus.target,
+            octarium_domain::workspace::FocusTarget::Terminal
+        );
+    }
+}

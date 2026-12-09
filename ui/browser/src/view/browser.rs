@@ -18,7 +18,7 @@ use octarium_ui_theme::{
 };
 use octarium_ui_window::pane::PaneItem;
 
-use crate::{tab::TabCopy, window::BrowserHost};
+use crate::{tab::TabCopy, window::BrowserApi};
 
 use super::{BrowserFeedback, links, tr};
 
@@ -42,8 +42,8 @@ fn tool_icon(icon: &str) -> impl IntoElement {
         .accessibility_elements_hidden(true)
 }
 
-pub fn mount<H: BrowserHost>(
-    host: H,
+pub fn mount(
+    host: BrowserApi,
     item: PaneItem,
     copy: TabCopy,
     interactive: Memo<bool>,

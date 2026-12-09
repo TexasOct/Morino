@@ -167,7 +167,7 @@ fn mount_window(
             copy,
         ))
         .child(overlays.files_window.mutation_dialogs(&overlays, copy))
-        .child(browser_links.modal(overlays, copy))
+        .child(browser_links.modal(overlays.browser_api(), copy))
         .child(notifications.host(copy))
         .child(close_choice)
 }

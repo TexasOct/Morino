@@ -75,19 +75,68 @@ pub struct BrowserScope {
 /// Asynchronous workspace links RPC outcome.
 pub type LinksReplyFuture = Pin<Box<dyn Future<Output = Result<Vec<SharedBrowserLink>, String>>>>;
 
-/// Narrow host port through which browser views reach window selection, layout, and workspace RPCs.
-pub trait BrowserHost: Clone + 'static {
-    fn browser_window(&self) -> &BrowserWindowState;
-    fn selected_workspace(&self) -> Option<WorkspaceKey>;
-    fn current_scope(&self) -> Option<BrowserScope>;
-    fn is_scope_valid(&self, scope: &BrowserScope) -> bool;
-    fn leaf_id(&self) -> LeafId;
-    fn is_browser_selected(&self, workspace: &WorkspaceKey, item: &PaneItem) -> bool;
-    fn should_save_url(&self, workspace: &WorkspaceKey, leaf: LeafId, id: &BrowserTabId) -> bool;
-    fn open_browser_at(&self, leaf: LeafId, url: Option<BrowserUrl>);
-    fn request_links(
+/// What a browser view reads and asks of the window.
+///
+/// The window builds this per mount: its own state by value, and one callback per
+/// question the view asks. Nothing here names the window type, so a view is a
+/// function of data.
+#[derive(Clone)]
+pub struct BrowserApi {
+    pub window: BrowserWindowState,
+    pub selected_workspace: std::rc::Rc<dyn Fn() -> Option<WorkspaceKey>>,
+    pub current_scope: std::rc::Rc<dyn Fn() -> Option<BrowserScope>>,
+    pub is_scope_valid: std::rc::Rc<dyn Fn(&BrowserScope) -> bool>,
+    pub leaf_id: LeafId,
+    pub is_browser_selected: std::rc::Rc<dyn Fn(&WorkspaceKey, &PaneItem) -> bool>,
+    pub should_save_url: std::rc::Rc<dyn Fn(&WorkspaceKey, LeafId, &BrowserTabId) -> bool>,
+    pub open_browser_at: std::rc::Rc<dyn Fn(LeafId, Option<BrowserUrl>)>,
+    pub request_links:
+        std::rc::Rc<dyn Fn(&WorkspaceKey, BrowserLinksAction) -> Option<LinksReplyFuture>>,
+}
+
+impl BrowserApi {
+    pub fn browser_window(&self) -> &BrowserWindowState {
+        &self.window
+    }
+
+    pub fn selected_workspace(&self) -> Option<WorkspaceKey> {
+        (self.selected_workspace)()
+    }
+
+    pub fn current_scope(&self) -> Option<BrowserScope> {
+        (self.current_scope)()
+    }
+
+    pub fn is_scope_valid(&self, scope: &BrowserScope) -> bool {
+        (self.is_scope_valid)(scope)
+    }
+
+    pub fn leaf_id(&self) -> LeafId {
+        self.leaf_id
+    }
+
+    pub fn is_browser_selected(&self, workspace: &WorkspaceKey, item: &PaneItem) -> bool {
+        (self.is_browser_selected)(workspace, item)
+    }
+
+    pub fn should_save_url(
+        &self,
+        workspace: &WorkspaceKey,
+        leaf: LeafId,
+        id: &BrowserTabId,
+    ) -> bool {
+        (self.should_save_url)(workspace, leaf, id)
+    }
+
+    pub fn open_browser_at(&self, leaf: LeafId, url: Option<BrowserUrl>) {
+        (self.open_browser_at)(leaf, url)
+    }
+
+    pub fn request_links(
         &self,
         workspace: &WorkspaceKey,
         action: BrowserLinksAction,
-    ) -> Option<LinksReplyFuture>;
+    ) -> Option<LinksReplyFuture> {
+        (self.request_links)(workspace, action)
+    }
 }

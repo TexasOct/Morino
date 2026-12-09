@@ -14,7 +14,7 @@ use octarium_ui_theme::{
 
 use crate::{
     tab::TabCopy,
-    window::{BrowserHost, BrowserScope},
+    window::{BrowserApi, BrowserScope},
 };
 
 use super::{BrowserFeedback, tr};
@@ -67,11 +67,11 @@ impl Links {
         });
     }
 
-    fn valid<H: BrowserHost>(scope: &Scope, host: &H) -> bool {
+    fn valid(scope: &Scope, host: &BrowserApi) -> bool {
         host.is_scope_valid(&scope.inner)
     }
 
-    pub(super) fn open<H: BrowserHost>(self, host: &H, tab: BrowserTabId, trigger: ElementRef) {
+    pub(super) fn open(self, host: &BrowserApi, tab: BrowserTabId, trigger: ElementRef) {
         let Some(inner) = host.current_scope() else {
             return;
         };
@@ -92,9 +92,9 @@ impl Links {
         self.request(host, Action::List, None);
     }
 
-    fn request<H: BrowserHost>(
+    fn request(
         self,
-        host: &H,
+        host: &BrowserApi,
         action: Action,
         feedback: Option<Stored<Option<BrowserFeedback>>>,
     ) {
@@ -143,7 +143,7 @@ impl Links {
         });
     }
 
-    pub fn modal<H: BrowserHost>(self, host: H, copy: TabCopy) -> impl IntoElement {
+    pub fn modal(self, host: BrowserApi, copy: TabCopy) -> impl IntoElement {
         let feedback = Some(stored(use_context::<BrowserFeedback>()));
         let poll = host.clone();
         set_interval(Duration::from_secs(2), move || {

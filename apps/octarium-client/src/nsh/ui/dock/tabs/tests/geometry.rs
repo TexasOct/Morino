@@ -150,7 +150,7 @@ fn BrowserDockFixture() -> impl IntoElement {
             computed(|| None),
             copy,
         ))
-        .child(links.modal(state, copy))
+        .child(links.modal(state.browser_api(), copy))
         .child(notifications.host(copy))
 }
 

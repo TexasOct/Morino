@@ -54,3 +54,13 @@ mod tests {
             mount_for(&state, &octarium_ui_browser::tab::KIND_ID).expect("browser body");
     }
 }
+
+/// Browser bodies receive the window's browser facts, not the window.
+pub(crate) fn browser_body(
+    state: ViewState,
+    item: octarium_ui_window::pane::PaneItem,
+    copy: octarium_ui_window::dock::tabs::DockCopy,
+    interactive: nsh_core::prelude::Memo<bool>,
+) -> nsh_core::prelude::AnyElement {
+    octarium_ui_browser::view::browser::mount(state.browser_api(), item, copy, interactive)
+}

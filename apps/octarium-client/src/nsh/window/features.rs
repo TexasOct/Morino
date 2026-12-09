@@ -110,7 +110,7 @@ pub(crate) fn features(env: Option<&RuntimeEnv>) -> io::Result<Vec<Feature>> {
         .kind(octarium_ui_browser::kind::BrowserKind::new())
         .body(
             octarium_ui_browser::tab::KIND_ID,
-            octarium_ui_browser::view::browser::mount::<ViewState> as Body,
+            crate::nsh::ui::dock::body::browser_body as Body,
         );
 
     let git = Feature::plugin(registration(octarium_ui_git::plugin::plugin(env)?))

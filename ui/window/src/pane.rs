@@ -11,7 +11,7 @@ use std::{
 use crate::window::resource::ResourceKey;
 use octarium_api::SessionKey;
 use octarium_domain::workspace::{BrowserTabId, WorkspaceFileId};
-use octarium_ui_plugin_wire::KindId;
+use octarium_ui_plugin_wire::{ExternalPayload, KindId};
 
 pub trait PanePayload: fmt::Debug + Send + Sync + 'static {
     fn kind(&self) -> KindId;
@@ -48,9 +48,9 @@ impl fmt::Debug for PaneItem {
 
 /// The kind-owned payload; never exposed outside this module.
 ///
-/// This is a deliberately closed set of built-in kinds (session, file,
-/// terminal, browser). A feature that adds a window kind uses `Custom` with a
-/// `PanePayload`; it must not add a variant here.
+/// The named variants are the built-in kinds (session, file, terminal,
+/// browser). A compiled-in feature adds `Custom` with a `PanePayload`; a plugin
+/// outside the process adds `External`, whose identity and body are data.
 #[derive(Clone, Debug)]
 enum Payload {
     Session(SessionKey),
@@ -58,6 +58,7 @@ enum Payload {
     Terminal(u64),
     Browser(BrowserTabId),
     Custom(Arc<dyn PanePayload>),
+    External(ExternalPayload),
 }
 
 impl PartialEq for Payload {
@@ -68,6 +69,7 @@ impl PartialEq for Payload {
             (Self::Terminal(a), Self::Terminal(b)) => a == b,
             (Self::Browser(a), Self::Browser(b)) => a == b,
             (Self::Custom(a), Self::Custom(b)) => a.kind() == b.kind() && a.dyn_eq(&**b),
+            (Self::External(a), Self::External(b)) => a == b,
             _ => false,
         }
     }
@@ -86,6 +88,12 @@ impl Hash for Payload {
             Self::Custom(payload) => {
                 payload.kind().hash(state);
                 payload.dyn_hash(state);
+            }
+            Self::External(payload) => {
+                // The key identifies the tab; the body is payload, so equal
+                // items always hash together even when only one body changed.
+                payload.kind.hash(state);
+                payload.key.hash(state);
             }
         }
     }
@@ -126,6 +134,19 @@ impl PaneItem {
         Self(Payload::Custom(Arc::new(payload)))
     }
 
+    /// A tab published by a plugin outside this process.
+    pub fn external(payload: ExternalPayload) -> Self {
+        Self(Payload::External(payload))
+    }
+
+    /// The external envelope, when this tab came from one.
+    pub fn as_external(&self) -> Option<&ExternalPayload> {
+        match &self.0 {
+            Payload::External(payload) => Some(payload),
+            _ => None,
+        }
+    }
+
     pub fn downcast<P: 'static>(&self) -> Option<&P> {
         match &self.0 {
             Payload::Custom(payload) => payload.as_any().downcast_ref::<P>(),
@@ -152,6 +173,7 @@ impl PaneItem {
             Payload::Terminal(_) => KindId::from_static("terminal"),
             Payload::Browser(_) => KindId::from_static("browser"),
             Payload::Custom(payload) => payload.kind(),
+            Payload::External(payload) => payload.kind.clone(),
         }
     }
 
@@ -195,6 +217,9 @@ impl PaneItem {
             }
             Payload::Browser(id) => ResourceKey::new(KindId::from_static("browser"), id.as_str()),
             Payload::Custom(payload) => payload.resource_key(),
+            Payload::External(payload) => {
+                ResourceKey::new(payload.kind.clone(), payload.key.clone())
+            }
         }
     }
 
@@ -206,6 +231,7 @@ impl PaneItem {
             Payload::Terminal(request) => request,
             Payload::Browser(id) => id,
             Payload::Custom(payload) => payload.as_any(),
+            Payload::External(payload) => payload,
         }
     }
 }
@@ -258,6 +284,46 @@ mod tests {
             PaneItem::terminal(7).resource_key().key(),
             PaneItem::terminal(8).resource_key().key()
         );
+    }
+
+    fn external(body: &str, key: &str) -> PaneItem {
+        PaneItem::external(
+            ExternalPayload::new(
+                KindId::from_plugin("demo"),
+                key,
+                serde_json::json!({ "body": body }),
+            )
+            .expect("envelope within limits"),
+        )
+    }
+
+    #[test]
+    fn an_external_tab_carries_its_kind_key_and_body() {
+        let item = external("one", "demo-1");
+        assert_eq!(item.kind(), KindId::from_plugin("demo"));
+        assert_eq!(item.resource_key().kind(), &KindId::from_plugin("demo"));
+        assert_eq!(item.resource_key().key(), "demo-1");
+        assert!(item.as_external().is_some());
+        assert!(item.as_session().is_none());
+        assert!(item.downcast::<CustomTab>().is_none());
+    }
+
+    #[test]
+    fn external_tabs_compare_and_hash_by_identity_and_body() {
+        let key = "demo-1";
+        assert_eq!(external("one", key), external("one", key));
+        assert_ne!(external("one", key), external("two", key));
+        assert_ne!(external("one", key), external("one", "demo-2"));
+        let distinct: HashSet<_> = [external("one", key), external("two", key)]
+            .into_iter()
+            .collect();
+        assert_eq!(distinct.len(), 2);
+        // The key is the placement identity, so a changed body keeps one tab.
+        let by_key: HashSet<ResourceKey> = [external("one", key), external("two", key)]
+            .into_iter()
+            .map(|item| item.resource_key())
+            .collect();
+        assert_eq!(by_key.len(), 1);
     }
 
     #[test]

@@ -8,10 +8,12 @@
 pub mod facts;
 pub mod ids;
 pub mod manifest;
+pub mod payload;
 
 pub use facts::HostFacts;
 pub use ids::KindId;
 pub use manifest::{BodyKind, Capabilities, PluginManifest};
+pub use payload::{ExternalPayload, PayloadError};
 
 /// The contract revision a plugin manifest must fall inside.
 ///

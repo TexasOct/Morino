@@ -261,5 +261,8 @@ cargo test -p octarium-client --lib nsh::window        # 160/9 基线
   architecture 由 64 项增至 65 项。
 - **P8c 取消**：`HostCommand` 不做了。第一方功能允许与窗口高度耦合，外部插件只按
   `Capabilities` 回答，不需要命令通道。`HostFacts` 保留在 wire，改作 `BodyRequest` 的输入。
-- **下一步**：P8d（`ExternalPayload` 与磁盘往返）。原计划里没有落点的
-  `ResourceIdentity::External` 已删掉，P8a 的 `Dock { kind, key }` 覆盖身份。
+- **P8d 第一步已落地**：`ui/plugin-wire/src/payload.rs` 的 `ExternalPayload`，key 上限
+  512 字节、body 上限 16 KiB、整帧上限，`decode` 在解析前先看长度。`ResourceIdentity::External`
+  不再需要，P8a 的 `Dock { kind, key }` 已覆盖身份。
+- **下一步**：`Payload::External`、`PanelPayloadWire::External` 与 store 编解码往返；
+  之后是 P8e 的 `Document`、P8f 的 transport。

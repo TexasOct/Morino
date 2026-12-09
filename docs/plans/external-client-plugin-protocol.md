@@ -19,8 +19,9 @@ P8a/P8b 之后 `KindId` 与清单已经落地，边界问题只剩「谁需要�
    宿主 trait 传递；它不是 UI 能力，也不由 transport 承载。
 4. 宿主侧虚表保留：`Box<dyn TabKind>` 由一个协议 adapter 实现，客户端仍然只认它。
 5. 外部插件不持有窗口状态；宿主只持有投影（`StoreSlots`）。
-6. 帧顺序只约束第一方功能：`pre_frame → snapshot → publish(Before/After) → frame → cleanup`。
-   外部插件没有帧回调，它的数据只在被提问时给出。
+6. 帧生命周期属于 UI 层，是能力契约的一部分：`pre_frame → snapshot → publish(Before/After)
+   → frame → cleanup` 的阶段与顺序固定，输入是 owned 的 `FrameFacts`，不是窗口类型。
+   第一方与外部插件都按 `Capabilities` 参与，差别只在输出形状。
 7. schema 版本随清单协商，超出区间拒绝，与 `octarium-wire` 同规则。
 
 ## 1. 非目标（v1）
@@ -121,7 +122,10 @@ owner 里。
   files、terminal 走同一条 `TabKind` 加能力 trait 的路径。`SessionKind` 不享有特权，
   窗口代码里不出现 kind 判断。内置与外部插件的差别只在正文形状：内置是 Rust 元素，
   外部是 `Document`。
-- **外部插件：只有能力，没有生命周期。**它不实现 `WorkspaceWindowPlugin`，不接 `on_frame`，
+- **帧生命周期：UI 层。** 阶段与顺序是契约的一部分，第一方与外部插件都按 `Capabilities`
+  参与。输入是 owned 的 `FrameFacts`（`HostFacts` 加投影），不是 `&ViewState`。所以业务
+  宿主 trait 只能由客户端自己的帧驱动调用，不能当作插件的帧回调参数。
+- **外部插件：只有能力，没有窗口状态。**它不实现 `WorkspaceWindowPlugin`，不接 `on_frame`，
   不发命令。它声明 `Capabilities`，宿主只按声明的能力提问：
 
   | 能力 | 宿主的问题 |
@@ -141,9 +145,12 @@ owner 里。
 后果：
 
 - `HostCommand`、`SessionLeaf`、`MAX_COMMANDS` 都不进入 wire crate。
-- `HostFacts` 留在 wire：外部正文请求仍要用。`writable()` 保留。
-- 客户端不需要命令应用循环，`lifecycle.rs` 的帧驱动不变。
-- 节省约 350 行实现，换成约 120 行的边界说明与 trait 注释整理。
+- `HostFacts` 留在 wire，并扩成 `FrameFacts`：外部正文请求与帧回调都要用。
+- `WorkspaceWindowPlugin<C>` 的钩子从 `&C` 改成 `&FrameFacts`。三个内置插件里读写窗口的
+  帧内逻辑（`apply_session_selection`、`dispatch_created_sessions`、`poll_file_navigation`、
+  `reconcile_composers`）改由客户端以业务身份调用，不进插件契约。
+- 客户端因此多一处「业务驱动 + 插件驱动」的分界，帧顺序不变。
+- 节省约 350 行的命令通道，换成约 200 行的帧输入重塑与三个插件的帧内逻辑重排。
 
 ### P8d 外部载荷
 

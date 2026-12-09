@@ -290,8 +290,10 @@ cargo test -p octarium-client --lib nsh::window        # 160/9 基线
   表的身份（排序、关闭去重、拖拽都不用 downcast）；`decode_tabs` 把「本机不认识的 kind」
   在能解成合法信封时保留为 `SavedPanel::External`，否则照旧丢弃；
   `restore_for_dock` 绑定 `SavedPanel`，客户端把它变成 `PaneItem::external`。
-  **写入侧未做**：`encode_panel_snapshot` 仍只接受 `WorkspacePanelPayload`，
-  `crates/store` 的 `TabContent` 没有外部分支，所以外部标签现在能从磁盘恢复、
-  但保存时不会被写出。这是 P8d 剩下的部分。
+  **写入侧已完成**（`7a6510fe`）：`TabKind::save` 返回 `SavedPayload`
+  （`Known` 或原样信封），默认实现直接从 `PaneItem::as_external()` 取，
+  `encode_panel_snapshot_raw` 把 JSON 写进以 kind 命名的面板；客户端在写入前
+  用 `ExternalPayload::validate` 复核，超限的信封不会进布局文件。
+  P8d 因此完成，读写对称。
 - **下一步**：P8d 写入侧（`TabContent`/`encode_panel_snapshot` 带原始 JSON），
   之后 P8e 的 `Document`、P8f 的 transport。

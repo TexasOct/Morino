@@ -188,6 +188,11 @@ impl ViewState {
         window_features.insert(sessions_window);
         let terminal_window = TerminalWindow::default();
         window_features.insert(terminal_window);
+        let workspace_mount = Rc::new(plugins::install_workspace_window_plugins());
+        let stores = Rc::new(octarium_ui_window::slot::create_stores(
+            workspace_mount.store_factories(),
+            &owner,
+        ));
         let state = Self {
             owner,
             model,
@@ -229,7 +234,8 @@ impl ViewState {
             content_focus: Default::default(),
             tab_registry,
             window_features: Rc::new(window_features),
-            workspace_mount: Rc::new(plugins::install_workspace_window_plugins()),
+            workspace_mount,
+            stores,
             focused_content: signal(None),
             presentation: Default::default(),
             layout_checkpoint: Default::default(),
@@ -329,6 +335,16 @@ impl ViewState {
         }
         self.poll_project_registration();
         self.workspace_mount.poll_frame(self, accepted_snapshot);
+        // Session rows are reassembled once per frame, and these marks are
+        // consumed here rather than by any feature's publication. They used to
+        // ride the Git frame callback; the window owns them until the session
+        // store records its own affected set.
+        if !accepted_snapshot {
+            model.update(|model| {
+                model.sessions_dirty.clear();
+                model.sessions_reset = false;
+            });
+        }
     }
 
     /// Accepted worker publication, shared with in-memory lifecycle regressions.

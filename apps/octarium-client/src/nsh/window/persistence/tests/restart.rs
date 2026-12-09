@@ -43,13 +43,13 @@ fn git_tab_restores_from_disk_in_its_selected_split() {
             ));
         }
         let cold = ViewState::fixture_unavailable();
-        cold.model.update(|m| {
-            m.status = Status::Observing;
-            m.connected = true;
-            m.selected = Some(workspace.clone());
-            m.request = 7;
-            m.git.scope = Some(scope(7));
+        cold.model.update(|model| {
+            model.status = Status::Observing;
+            model.connected = true;
+            model.selected = Some(workspace.clone());
+            model.request = 7;
         });
+        octarium_ui_git::store::write(&cold.stores, |git| git.view.scope = Some(scope(7)));
         let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
         Retained::default()
             .restore_observed(&cold, &store, &workspace, 7)
@@ -82,8 +82,8 @@ fn git_tab_restores_only_in_its_saved_workspace_on_return() {
             state.model.update(|model| {
                 model.selected = Some(workspace.clone());
                 model.request = request;
-                model.git.scope = None;
             });
+            octarium_ui_git::store::write(&state.stores, |git| git.view.scope = None);
         };
         observe(&workspace, 1);
         retained
@@ -118,9 +118,7 @@ fn git_tab_restores_only_in_its_saved_workspace_on_return() {
             request: 3,
             incarnation: 2,
         };
-        state
-            .model
-            .update(|model| model.git.scope = Some(scope.clone()));
+        octarium_ui_git::store::write(&state.stores, |git| git.view.scope = Some(scope.clone()));
         assert_eq!(
             selected.as_git().unwrap().tile(&scope).unwrap().scope,
             scope

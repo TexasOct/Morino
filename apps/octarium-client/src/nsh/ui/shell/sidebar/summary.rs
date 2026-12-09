@@ -81,15 +81,12 @@ impl Summary {
                     .is_some_and(|service| service.backend == row.key.backend)
             })
             .unwrap_or(0);
-        let fallback_git = model.workspace_git.get(&row.key).cloned();
         Self {
             daemon,
             host_index,
             project: (mode == Mode::Activity).then(|| row.project.clone()),
             project_title: row.project.clone(),
-            git: valid
-                .then(|| git.get(&row.key).cloned().or(fallback_git))
-                .flatten(),
+            git: valid.then(|| git.get(&row.key).cloned()).flatten(),
             agents: if valid {
                 agents.get(&row.key).cloned().unwrap_or_default()
             } else {

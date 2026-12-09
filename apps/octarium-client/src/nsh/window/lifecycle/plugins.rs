@@ -98,7 +98,7 @@ impl FilesPluginHost<Model> for ViewState {
     }
 }
 
-impl GitWindowHost<Model> for ViewState {
+impl GitWindowHost for ViewState {
     fn git_connection_present(&self) -> bool {
         self.connection.is_some()
     }
@@ -109,37 +109,19 @@ impl GitWindowHost<Model> for ViewState {
             .feature::<octarium_ui_git::plugin::GitHandle>()
     }
 
-    fn published_model(&self) -> Signal<Model> {
-        self.model
+    fn git_stores(&self) -> &octarium_ui_window::slot::StoreSlots {
+        &self.stores
     }
 
-    fn request(model: &Model) -> u64 {
-        model.request
-    }
-
-    fn apply_git_snapshot(model: &mut Model, publication: octarium_ui_git::plugin::GitPublication) {
-        model.git = publication.view;
-        model.workspace_git = publication.summaries;
-    }
-
-    fn apply_git_frame(
-        model: &mut Model,
-        publication: octarium_ui_git::plugin::GitPublication,
-        accept_view: bool,
-    ) {
-        model.sessions_dirty.clear();
-        model.sessions_reset = false;
-        if accept_view {
-            model.git = publication.view;
-        }
-        model.workspace_git = publication.summaries;
+    fn git_request(&self) -> u64 {
+        self.model.with_untracked(|model| model.request)
     }
 }
 
 impl octarium_ui_git::view::git::GitDockHost for ViewState {
     fn git_model(&self) -> Prop<octarium_ui_git::reader::GitView> {
-        let model = self.model;
-        Prop::bind(move || model.with(|m| m.git.clone()))
+        let stores = self.stores.clone();
+        Prop::bind(move || octarium_ui_git::store::view(&stores))
     }
 
     fn git_composing(&self) -> Memo<bool> {

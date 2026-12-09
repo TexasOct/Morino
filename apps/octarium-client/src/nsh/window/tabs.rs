@@ -106,9 +106,7 @@ impl TabHost for ViewState {
             return Some(Box::new(ViewState::browser_window(self).clone()));
         }
         if kind == octarium_ui_git::view::git::tab::KIND_ID {
-            return self
-                .model
-                .with(|model| model.git.scope.clone())
+            return octarium_ui_git::store::scope(&self.stores)
                 .map(|scope| Box::new(scope) as Box<dyn Any>);
         }
         None

@@ -2,7 +2,6 @@
 //! Local navigation, editor state and errors do not mutate worker facts.
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_ui_files::{browser::FilesView, view::FilesModel};
-use octarium_ui_git::reader::GitView;
 pub(in crate::nsh) use octarium_ui_git::reader::WorkspaceGitSummary;
 use octarium_ui_sessions::{
     composer::state::ComposerModel, controller::mailbox::Watermarks, reading::row::SessionRow,
@@ -61,8 +60,6 @@ pub(crate) struct Model {
     pub(crate) files: FilesView,
     pub(crate) active_file: Option<octarium_domain::workspace::WorkspaceFileId>,
     pub(crate) files_composing: bool,
-    pub(crate) git: GitView,
-    pub(crate) workspace_git: std::collections::HashMap<WorkspaceKey, WorkspaceGitSummary>,
     pub(crate) sessions: Vec<SessionRow>,
     /// Native session facts changed since the last publication. Only these
     /// rows rebuild their row and tab views; unchanged rows share their Arc.
@@ -260,8 +257,6 @@ impl From<Snapshot> for Model {
             workspaces,
             selected,
             files: FilesView::default(),
-            git: GitView::default(),
-            workspace_git: Default::default(),
             sessions: Default::default(),
             sessions_dirty: Default::default(),
             sessions_reset: false,

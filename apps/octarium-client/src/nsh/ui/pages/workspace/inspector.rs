@@ -396,12 +396,13 @@ fn register_git(
     }));
     pages
         .register(Surface::Drawer, move || {
+            let stores = state.stores.clone();
             provide_context(open.clone());
             provide_context(octarium_ui_git::view::git::tiled::OpenGitTile(
                 octarium_ui_git::view::git::tile_opener(&state),
             ));
             GitDrawerPage {
-                model: Prop::bind(move || state.model.with(|m| m.git.clone())),
+                model: Prop::bind(move || octarium_ui_git::store::view(&stores)),
                 submit: admit.clone(),
                 blocked: computed(|| false),
                 visible: computed(|| true),

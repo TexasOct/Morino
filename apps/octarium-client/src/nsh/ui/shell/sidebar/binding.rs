@@ -89,25 +89,28 @@ impl Binding {
     pub(super) fn rows(
         &mut self,
         model: &Model,
+        git: &octarium_ui_window::slot::StoreSlots,
         mode: Mode,
         lights: &HashMap<octarium_api::WorkspaceKey, octarium_ui_theme::style::StatusLight>,
     ) -> Vec<Row> {
-        self.ordered_rows(model, mode, lights, None)
+        self.ordered_rows(model, git, mode, lights, None)
     }
 
     pub(super) fn ordered_rows(
         &mut self,
         model: &Model,
+        git: &octarium_ui_window::slot::StoreSlots,
         mode: Mode,
         lights: &HashMap<octarium_api::WorkspaceKey, octarium_ui_theme::style::StatusLight>,
         store: Option<&crate::nsh::window::presentation_contract::ClientStore>,
     ) -> Vec<Row> {
-        self.ordered_rows_for_host(model, mode, lights, store, None)
+        self.ordered_rows_for_host(model, git, mode, lights, store, None)
     }
 
     pub(super) fn ordered_rows_for_host(
         &mut self,
         model: &Model,
+        git: &octarium_ui_window::slot::StoreSlots,
         mode: Mode,
         lights: &HashMap<octarium_api::WorkspaceKey, octarium_ui_theme::style::StatusLight>,
         store: Option<&crate::nsh::window::presentation_contract::ClientStore>,
@@ -130,19 +133,26 @@ impl Binding {
             self.git.clear();
             self.agents.clear();
         }
-        if let Some((key, git)) = model.git.observed_summary(
+        if let Some((key, summary)) = octarium_ui_git::store::observed_summary(
+            git,
             model.connected,
             model.request,
             model.registry_request,
             model.selected.as_ref(),
             model.registry_service.as_ref(),
         ) {
-            self.git.insert(key.clone(), git);
+            self.git.insert(key, summary);
         }
-        for (key, summary) in &model.workspace_git {
-            self.git
-                .entry(key.clone())
-                .or_insert_with(|| summary.clone());
+        let published = octarium_ui_git::store::with_store(git, |store| {
+            store
+                .summaries
+                .iter()
+                .map(|(key, summary)| (key.clone(), summary.clone()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+        for (key, summary) in published {
+            self.git.entry(key).or_insert(summary);
         }
         let has_workspace = |key: &WorkspaceKey| {
             model.workspaces.iter().any(|row| &row.key == key)

@@ -4,50 +4,21 @@
 //! feature type stored inside, so a store can move into its owning crate
 //! without touching the window or the client's model.
 
-use std::any::Any;
-
 use nsh_core::element::reactive::Owner;
 
-/// One feature's store, type-erased.
+pub use octarium_ui_plugin::slot::{StoreSlot, StoreSlotFactory, StoreSlots};
+
+/// Creates one store per registered factory, all owned by the window.
 ///
-/// Only the crate that registered the value downcasts it back; the window only
-/// moves the box and never inspects it.
-pub trait StoreSlot: Any {
-    fn as_any(&self) -> &dyn Any;
-}
-
-impl<T: Any> StoreSlot for T {
-    fn as_any(&self) -> &dyn Any {
-        self
+/// The client calls this once, before the first frame: a store created later
+/// would miss the frame that named it, and a store created outside the owner
+/// would outlive the window it was built for.
+pub fn create_stores(factories: &[Box<dyn StoreSlotFactory>], owner: &Owner) -> StoreSlots {
+    let mut slots = StoreSlots::default();
+    for factory in factories {
+        slots.insert_boxed(owner.run(|| factory.create()));
     }
-}
-
-/// The window's opaque store table.
-#[derive(Default)]
-pub struct StoreSlots(Vec<Box<dyn StoreSlot>>);
-
-impl StoreSlots {
-    pub fn insert<T: Any>(&mut self, value: T) {
-        self.0.push(Box::new(value));
-    }
-
-    /// The owning crate asks for its own type; a miss means the slot is absent
-    /// rather than that another feature was consulted.
-    pub fn get<T: Any>(&self) -> Option<&T> {
-        self.0
-            .iter()
-            .find_map(|slot| slot.as_any().downcast_ref::<T>())
-    }
-}
-
-/// Creates one feature's store for a newly mounted window.
-///
-/// The feature crate supplies the factory, so the client can hold the store
-/// without naming its type: it calls [`StoreSlotFactory::create`] and keeps the
-/// box in [`StoreSlots`]. Only the client owns reactivity, so the factory
-/// receives the window's owner instead of creating its own.
-pub trait StoreSlotFactory {
-    fn create(&self, owner: &Owner) -> Box<dyn StoreSlot>;
+    slots
 }
 
 /// Removes the contribution it guards when dropped.

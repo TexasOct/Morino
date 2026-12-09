@@ -14,7 +14,12 @@ fn expanded_empty_project_has_a_scoped_create_row_only_in_project_view() {
         version: None,
     });
     let mut binding = Binding::default();
-    let rows = binding.rows(&model, Mode::Projects, &Default::default());
+    let rows = binding.rows(
+        &model,
+        &Default::default(),
+        Mode::Projects,
+        &Default::default(),
+    );
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].target, Target::Project(project.clone()));
     assert_eq!(rows[1].target, Target::NewWorkspace(project.clone()));
@@ -22,14 +27,24 @@ fn expanded_empty_project_has_a_scoped_create_row_only_in_project_view() {
     assert!(!rows[1].selected);
     assert!(
         binding
-            .rows(&model, Mode::Activity, &Default::default())
+            .rows(
+                &model,
+                &Default::default(),
+                Mode::Activity,
+                &Default::default()
+            )
             .is_empty()
     );
 
     binding.toggle(&project);
     assert_eq!(
         binding
-            .rows(&model, Mode::Projects, &Default::default())
+            .rows(
+                &model,
+                &Default::default(),
+                Mode::Projects,
+                &Default::default()
+            )
             .len(),
         1
     );
@@ -37,16 +52,31 @@ fn expanded_empty_project_has_a_scoped_create_row_only_in_project_view() {
     model.projects.last_mut().unwrap().archived = true;
     assert!(
         binding
-            .rows(&model, Mode::Projects, &Default::default())
+            .rows(
+                &model,
+                &Default::default(),
+                Mode::Projects,
+                &Default::default()
+            )
             .is_empty()
     );
     model.workspaces.push(workspace);
-    let rows = binding.rows(&model, Mode::Projects, &Default::default());
+    let rows = binding.rows(
+        &model,
+        &Default::default(),
+        Mode::Projects,
+        &Default::default(),
+    );
     assert_eq!(rows.len(), 2);
     assert!(matches!(&rows[1].target, Target::Workspace(id, _) if id == &project));
     assert!(
         binding
-            .rows(&model, Mode::Activity, &Default::default())
+            .rows(
+                &model,
+                &Default::default(),
+                Mode::Activity,
+                &Default::default()
+            )
             .iter()
             .any(|row| matches!(&row.target, Target::Workspace(id, _) if id == &project))
     );
@@ -71,18 +101,33 @@ fn activity_view_includes_collapsed_workspaces_without_changing_disclosure() {
     let mut binding = Binding::default();
     assert_eq!(
         binding
-            .rows(&model, Mode::Projects, &Default::default())
+            .rows(
+                &model,
+                &Default::default(),
+                Mode::Projects,
+                &Default::default()
+            )
             .len(),
         3
     );
     binding.toggle(&primary.project_id);
     assert_eq!(
         binding
-            .rows(&model, Mode::Projects, &Default::default())
+            .rows(
+                &model,
+                &Default::default(),
+                Mode::Projects,
+                &Default::default()
+            )
             .len(),
         1
     );
-    let rows = binding.rows(&model, Mode::Activity, &Default::default());
+    let rows = binding.rows(
+        &model,
+        &Default::default(),
+        Mode::Activity,
+        &Default::default(),
+    );
     assert_eq!(rows.len(), 2);
     assert!(rows[0].section_start);
     assert!(!rows[1].section_start);
@@ -96,7 +141,12 @@ fn activity_view_includes_collapsed_workspaces_without_changing_disclosure() {
     assert_eq!(summary.daemon, "remote-host");
     assert_eq!(
         binding
-            .rows(&model, Mode::Projects, &Default::default())
+            .rows(
+                &model,
+                &Default::default(),
+                Mode::Projects,
+                &Default::default()
+            )
             .len(),
         1
     );
@@ -111,7 +161,12 @@ fn activity_view_includes_collapsed_workspaces_without_changing_disclosure() {
             running: 0,
         },
     );
-    let rows = binding.rows(&model, Mode::Activity, &Default::default());
+    let rows = binding.rows(
+        &model,
+        &Default::default(),
+        Mode::Activity,
+        &Default::default(),
+    );
     assert_eq!(
         rows[0].target,
         Target::Workspace(observed.project_id, observed.key)
@@ -184,8 +239,13 @@ fn ordered_rows_respects_local_project_order_only_in_project_view() {
         .unwrap();
 
     let mut binding = Binding::default();
-    let project_rows =
-        binding.ordered_rows(&model, Mode::Projects, &Default::default(), Some(&store));
+    let project_rows = binding.ordered_rows(
+        &model,
+        &Default::default(),
+        Mode::Projects,
+        &Default::default(),
+        Some(&store),
+    );
     let project_order: Vec<_> = project_rows
         .iter()
         .filter_map(|r| match &r.target {
@@ -197,8 +257,13 @@ fn ordered_rows_respects_local_project_order_only_in_project_view() {
     assert_eq!(project_order, vec![p_b, p_a, p_c]);
 
     // Activity mode ignores project list ordering and groups by workspace status.
-    let activity_rows =
-        binding.ordered_rows(&model, Mode::Activity, &Default::default(), Some(&store));
+    let activity_rows = binding.ordered_rows(
+        &model,
+        &Default::default(),
+        Mode::Activity,
+        &Default::default(),
+        Some(&store),
+    );
     assert!(
         activity_rows
             .iter()

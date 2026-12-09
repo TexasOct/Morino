@@ -3,3 +3,4 @@
 pub mod api;
 pub mod host;
 pub mod plugin;
+pub mod slot;

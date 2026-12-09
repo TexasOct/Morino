@@ -248,6 +248,7 @@ fn project_drag_displaces_siblings_animates_them_and_persists_drop() {
         let reordered_rows = state.model.with_untracked(|m| {
             binding.ordered_rows(
                 m,
+                &state.stores,
                 Mode::Projects,
                 &Default::default(),
                 state.presentation.get(),

@@ -15,4 +15,5 @@ pub mod port;
 pub mod reader;
 pub mod runtime;
 pub mod setup;
+pub mod store;
 pub mod view;

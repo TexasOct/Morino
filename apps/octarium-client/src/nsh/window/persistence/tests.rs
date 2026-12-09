@@ -35,9 +35,9 @@ fn git_tab_reuses_its_leaf_across_scope_changes_and_closes_immediately() {
             scope: scope(1),
             target: None,
         })));
-        state.model.update(|model| model.git.scope = None);
+        octarium_ui_git::store::write(&state.stores, |git| git.view.scope = None);
         assert_eq!(pane.selected().get_untracked(), Some(graph.clone()));
-        state.model.update(|model| model.git.scope = Some(scope(2)));
+        octarium_ui_git::store::write(&state.stores, |git| git.view.scope = Some(scope(2)));
         let tab = pane.selected().get_untracked().unwrap();
         assert_eq!(
             tab.as_git().unwrap().tile(&scope(2)).unwrap().scope,

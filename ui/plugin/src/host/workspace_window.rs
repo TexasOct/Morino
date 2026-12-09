@@ -3,10 +3,12 @@
 use std::collections::HashSet;
 
 use crate::api::workspace_window::{PublishPhase, WorkspaceWindowPlugin};
+use crate::slot::StoreSlotFactory;
 
 pub struct WorkspaceWindowMount<C, S> {
     plugins: Vec<Box<dyn WorkspaceWindowPlugin<C, S>>>,
     ids: HashSet<&'static str>,
+    stores: Vec<Box<dyn StoreSlotFactory>>,
 }
 
 impl<C, S> Default for WorkspaceWindowMount<C, S> {
@@ -14,6 +16,7 @@ impl<C, S> Default for WorkspaceWindowMount<C, S> {
         Self {
             plugins: Vec::new(),
             ids: HashSet::new(),
+            stores: Vec::new(),
         }
     }
 }
@@ -25,7 +28,13 @@ impl<C, S> WorkspaceWindowMount<C, S> {
             self.ids.insert(id),
             "duplicate workspace window plugin registration for id '{id}'"
         );
+        self.stores.extend(plugin.store_factories());
         self.plugins.push(plugin);
+    }
+
+    /// Every registered feature store factory, in registration order.
+    pub fn store_factories(&self) -> &[Box<dyn StoreSlotFactory>] {
+        &self.stores
     }
 
     pub fn pre_frame(&self, cx: &C) {

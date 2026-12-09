@@ -169,21 +169,21 @@ pub(crate) fn titlebar(
     // The repository fact lives with the workspace it belongs to, not in each
     // session's header: one title bar, one branch.
     let facts = {
-        let model = state.model;
+        let stores = state.stores.clone();
         let selected = workspace;
-        move || {
-            model.with(|model| {
-                let workspace = selected.get()?.key.clone();
+        computed(move || {
+            let workspace = selected.get()?.key.clone();
+            octarium_ui_git::store::with_store(&stores, |git| {
                 let live = (matches!(
-                    model.git.presence,
+                    git.view.presence,
                     octarium_ui_git::reader::GitPresence::Repository
-                ) && model
-                    .git
+                ) && git
+                    .view
                     .scope
                     .as_ref()
                     .is_some_and(|scope| scope.workspace == workspace))
                 .then(|| {
-                    model.git.overview.as_ref().and_then(|overview| {
+                    git.view.overview.as_ref().and_then(|overview| {
                         let repository = overview.repository()?;
                         let status = overview.status()?;
                         Some(crate::nsh::window::model::WorkspaceGitSummary {
@@ -195,13 +195,14 @@ pub(crate) fn titlebar(
                     })
                 })
                 .flatten();
-                live.or_else(|| model.workspace_git.get(&workspace).cloned())
+                live.or_else(|| git.summaries.get(&workspace).cloned())
             })
-        }
+            .flatten()
+        })
     };
-    let branch = move || facts().and_then(|facts| facts.branch);
+    let branch = move || facts.get().and_then(|facts| facts.branch);
     let worktree = move || {
-        facts().and_then(|facts| {
+        facts.get().and_then(|facts| {
             facts.linked_worktree.then(|| {
                 facts
                     .worktree

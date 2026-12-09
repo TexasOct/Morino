@@ -192,15 +192,81 @@ impl TabPresentationHost for ViewState {
     }
 }
 
+/// What the add menu creates for a kind.
+///
+/// Every kind whose menu offers a creation entry must appear here; a kind that
+/// puts an entry in the menu without a branch would render a row that does
+/// nothing, which is what this function exists to prevent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Creation {
+    Session,
+    Terminal,
+    Browser,
+}
+
+fn creation(kind: &KindId) -> Option<Creation> {
+    if kind == &octarium_ui_sessions::window::tab::KIND_ID {
+        Some(Creation::Session)
+    } else if kind == &octarium_ui_terminal::view::KIND_ID {
+        Some(Creation::Terminal)
+    } else if kind == &octarium_ui_browser::tab::KIND_ID {
+        Some(Creation::Browser)
+    } else {
+        None
+    }
+}
+
 impl TabMenuHost for ViewState {
     fn menu_blocked(&self, kind: &KindId) -> bool {
+        // Nothing can be created before a workspace is observed.
         kind == &octarium_ui_browser::tab::KIND_ID
             && self.model.with_untracked(|model| model.selected.is_none())
     }
 
     fn create(&self, kind: &KindId) {
-        if kind == &octarium_ui_browser::tab::KIND_ID {
-            Pane::new(self).open_browser();
+        match creation(kind) {
+            Some(Creation::Session) => self.create_session(),
+            Some(Creation::Terminal) => Pane::new(self).open_terminal(),
+            Some(Creation::Browser) => Pane::new(self).open_browser(),
+            None => {}
+        }
+    }
+
+    fn create_agent(&self, kind: &KindId, agent: octarium_domain::workspace::TerminalAgentKind) {
+        if kind == &octarium_ui_terminal::view::KIND_ID {
+            Pane::new(self).open_agent(agent);
+        }
+    }
+}
+
+#[cfg(test)]
+mod creation_tests {
+    use super::*;
+    use octarium_ui_window::window::tab::TabHost;
+
+    /// Kinds the built-in registry publishes that offer to create a tab.
+    const CREATING: [&str; 3] = ["session", "terminal", "browser"];
+
+    #[test]
+    fn every_kind_that_offers_a_creation_entry_can_create_it() {
+        let registry = registry();
+        for kind in registry.iter() {
+            let id = kind.id();
+            if !CREATING.iter().any(|name| id.as_str() == *name) {
+                continue;
+            }
+            assert!(
+                creation(&id).is_some(),
+                "kind '{id}' declares a creation entry the window cannot create"
+            );
+        }
+        for name in CREATING {
+            let kind = KindId::from_static(name);
+            assert!(registry.get(&kind).is_some(), "kind '{name}' is registered");
+            assert!(
+                creation(&kind).is_some(),
+                "kind '{name}' routes to a creation"
+            );
         }
     }
 }

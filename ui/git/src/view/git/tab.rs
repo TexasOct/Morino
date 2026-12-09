@@ -226,37 +226,19 @@ impl Tab for GitTabLabel<'_> {
 }
 
 /// Window facts the Git kind needs: the live scope its tab renders against.
-pub trait GitKindHost {
-    fn git_scope(&self) -> Option<GitScope>;
-}
-
-type Resolver = std::rc::Rc<
-    dyn Fn(&dyn octarium_ui_window::window::tab::TabHost) -> Option<std::rc::Rc<dyn GitKindHost>>,
->;
-
 /// The Git Dock kind. It renders entirely inside the Dock and owns no backend
 /// resource; the window still supplies the live scope its label reads.
-pub struct GitKind {
-    host: Resolver,
+pub struct GitKind;
+
+impl Default for GitKind {
+    fn default() -> Self {
+        Self
+    }
 }
 
 impl GitKind {
-    pub fn new(
-        resolve: impl Fn(
-            &dyn octarium_ui_window::window::tab::TabHost,
-        ) -> Option<std::rc::Rc<dyn GitKindHost>>
-        + 'static,
-    ) -> Self {
-        Self {
-            host: std::rc::Rc::new(resolve),
-        }
-    }
-
-    fn host(
-        &self,
-        host: &dyn octarium_ui_window::window::tab::TabHost,
-    ) -> Option<std::rc::Rc<dyn GitKindHost>> {
-        (self.host)(host)
+    pub fn new() -> Self {
+        Self
     }
 }
 
@@ -272,7 +254,8 @@ impl octarium_ui_window::window::tab::TabKind for GitKind {
         _status: Option<nsh_core::prelude::Memo<octarium_ui_theme::style::StatusLight>>,
         _copy: Option<octarium_ui_window::dock::tabs::DockCopy>,
     ) -> Option<Box<dyn Tab + 'a>> {
-        let scope = self.host(host)?.git_scope();
+        let state = host.state(KIND_ID)?;
+        let scope = state.downcast_ref::<GitScope>().cloned();
         build_tab(
             item.identity(),
             scope.map(|scope| Box::new(scope) as Box<dyn Any>),

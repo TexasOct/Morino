@@ -17,6 +17,7 @@ pub mod menu;
 pub mod naming;
 pub mod notifications;
 mod registry;
+pub mod slot;
 pub mod window;
 pub use registry::{DuplicatePage, Registry};
 

@@ -34,7 +34,7 @@ use octarium_ui_workspace::{
     snapshot::WorkspaceRow,
 };
 
-use super::*;
+use super::super::*;
 use crate::{
     ipc::{RegistryCommandObservation, fixtures::ScriptedControl},
     runtime::{Connection, Snapshot, Worker, WorkspaceHandle, WorkspaceRuntime},

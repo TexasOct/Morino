@@ -18,10 +18,10 @@ use std::{
 };
 
 use octarium_api::{BackendHandle, BackendSnapshot, ServiceId, SessionKey, WorkspaceKey};
-#[cfg(test)]
-use octarium_api::{BackendId, Command, CommandResult, RequestHandle, RequestPoll};
+
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_runtime::reconnect::ReconnectState;
+
 pub(crate) type WorkspaceHandle =
     octarium_ui_workspace::runtime::WorkspaceHandle<crate::ipc::RegistryCommandObservation>;
 pub(crate) type WorkspaceRuntime =
@@ -40,6 +40,9 @@ mod lifecycle;
 use failure::Failure;
 mod projection;
 use octarium_ui_runtime::tasks::{self, TaskRunner};
+
+#[cfg(test)]
+use octarium_api::{BackendId, Command, CommandResult, RequestHandle};
 #[cfg(test)]
 pub(crate) mod tests;
 pub(crate) mod workspace;

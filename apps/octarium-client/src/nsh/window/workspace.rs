@@ -658,7 +658,7 @@ mod tests {
     use octarium_domain::{SessionId, workspace::WorkspaceId};
 
     use super::*;
-    use crate::nsh::window::pane::projection::{Pane, PaneItem};
+    use crate::nsh::window::pane::{item::PaneItem, projection::Pane};
 
     #[test]
     fn admitted_workspace_switch_publishes_only_target_pane_items() {

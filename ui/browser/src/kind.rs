@@ -1,6 +1,5 @@
 //! The Browser Dock kind, published by its feature crate.
 use std::any::Any;
-use std::rc::Rc;
 
 use nsh_core::prelude::Memo;
 use octarium_api::WorkspaceKey;
@@ -41,7 +40,9 @@ impl TabKind for BrowserKind {
         _status: Option<Memo<StatusLight>>,
         copy: Option<DockCopy>,
     ) -> Option<Box<dyn Tab + 'a>> {
-        let facts = host.presentation_host()?.presentation(tab::KIND_ID, copy)?;
+        let facts = host
+            .presentation_host()?
+            .presentation(tab::KIND_ID, item, _status, copy)?;
         tab::build_tab(item.identity(), Some(facts))
     }
 
@@ -82,10 +83,10 @@ impl TabKind for BrowserKind {
         let Some(id) = item.as_browser() else {
             return;
         };
-        if let Some(state) = host
-            .state(tab::KIND_ID)
-            .and_then(|state| state.downcast_ref::<BrowserWindowState>())
-        {
+        let Some(state) = host.state(tab::KIND_ID) else {
+            return;
+        };
+        if let Some(state) = state.downcast_ref::<BrowserWindowState>() {
             state.remove_url(workspace, id);
         }
     }
@@ -97,9 +98,9 @@ impl TabKind for BrowserKind {
         item: &PaneItem,
         _labels: &mut SessionTabLabels,
     ) -> Option<WorkspacePanelPayload> {
-        host.state(tab::KIND_ID)
-            .and_then(|state| state.downcast_ref::<BrowserWindowState>())?
-            .save_tab(workspace, item)
+        let state = host.state(tab::KIND_ID)?;
+        let state = state.downcast_ref::<BrowserWindowState>()?;
+        state.save_tab(workspace, item)
     }
 
     fn accepts(&self, payload: &WorkspacePanelPayload) -> bool {

@@ -2,9 +2,6 @@
 //!
 //! The window hands the kind a typed host on demand; this crate owns what a
 //! terminal tab selects, restores, saves and closes.
-use std::any::Any;
-use std::rc::Rc;
-
 use nsh_core::prelude::IntoElement;
 
 use nsh_core::prelude::Memo;
@@ -23,60 +20,22 @@ use octarium_ui_window::{
 
 use crate::view::{KIND_ID, NATIVE_BODY, build_tab};
 
-/// Window facts and actions the Terminal tab kind needs.
-pub trait TerminalKindHost {
-    fn menu_terminal_blocked(&self) -> bool;
-    fn open_terminal(&self);
-    fn open_agent(&self, kind: octarium_domain::workspace::TerminalAgentKind);
-    /// This tab's presentation facts, as the feature crate defines them.
-    fn presentation(
-        &self,
-        item: &PaneItem,
-        status: Option<Memo<StatusLight>>,
-        copy: Option<DockCopy>,
-    ) -> Option<Box<dyn Any>>;
-    fn select_terminal_tab(&self, item: &PaneItem);
-    fn restore_terminal_host(&self, item: &PaneItem, workspace: &WorkspaceKey);
-    fn after_terminal_drop(&self, item: &PaneItem);
-    fn blocks_navigation(&self) -> bool;
-    fn save_terminal_tab(&self, item: &PaneItem) -> Option<WorkspacePanelPayload>;
-    fn restore_terminal_tab(
-        &self,
-        workspace: &WorkspaceKey,
-        payload: WorkspacePanelPayload,
-    ) -> Result<PaneItem, String>;
-    fn terminal_close_requirement(&self, item: &PaneItem) -> CloseKind;
-    fn terminal_close_summary(&self, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem>;
-    fn admit_terminal_close(
-        &self,
-        id: u64,
-        workspace: &WorkspaceKey,
-        identity: &ResourceIdentity,
-    ) -> Result<Option<CloseHandle>, String>;
-    fn confirms_terminal_close(&self, identity: &ResourceIdentity) -> bool;
-}
-
-type Resolver = Rc<dyn Fn(&dyn TabHost) -> Option<Rc<dyn TerminalKindHost>>>;
-
 /// The built-in Terminals kind.
 pub struct TerminalKind {
-    host: Resolver,
     close: TerminalClose,
 }
 
-impl TerminalKind {
-    pub fn new(
-        resolve: impl Fn(&dyn TabHost) -> Option<Rc<dyn TerminalKindHost>> + 'static,
-    ) -> Self {
-        let host: Resolver = Rc::new(resolve);
-        Self {
-            host: host.clone(),
-            close: TerminalClose(host),
-        }
+impl Default for TerminalKind {
+    fn default() -> Self {
+        Self::new()
     }
+}
 
-    fn host(&self, host: &dyn TabHost) -> Option<Rc<dyn TerminalKindHost>> {
-        (self.host)(host)
+impl TerminalKind {
+    pub fn new() -> Self {
+        Self {
+            close: TerminalClose,
+        }
     }
 }
 
@@ -92,7 +51,9 @@ impl TabKind for TerminalKind {
         status: Option<Memo<StatusLight>>,
         copy: Option<DockCopy>,
     ) -> Option<Box<dyn Tab + 'a>> {
-        let facts = self.host(host)?.presentation(item, status, copy)?;
+        let facts = host
+            .presentation_host()?
+            .presentation(KIND_ID, item, status, copy)?;
         build_tab(item.identity(), Some(facts))
     }
 
@@ -101,8 +62,8 @@ impl TabKind for TerminalKind {
     }
 
     fn select(&self, host: &dyn TabHost, item: &PaneItem) {
-        if let Some(host) = self.host(host) {
-            host.select_terminal_tab(item);
+        if let Some(host) = host.selection_host() {
+            host.select(KIND_ID, item);
         }
     }
 
@@ -111,29 +72,30 @@ impl TabKind for TerminalKind {
     }
 
     fn restore_host(&self, host: &dyn TabHost, item: &PaneItem, workspace: &WorkspaceKey) {
-        if let Some(host) = self.host(host) {
-            host.restore_terminal_host(item, workspace);
+        if let Some(host) = host.selection_host() {
+            host.restore_host(KIND_ID, item, workspace);
         }
     }
 
     fn after_drop(&self, host: &dyn TabHost, item: &PaneItem) {
-        if let Some(host) = self.host(host) {
-            host.after_terminal_drop(item);
+        if let Some(host) = host.selection_host() {
+            host.after_drop(KIND_ID, item);
         }
     }
 
     fn blocks_navigation(&self, host: &dyn TabHost) -> bool {
-        self.host(host).is_some_and(|host| host.blocks_navigation())
+        host.selection_host()
+            .is_some_and(|host| host.blocks_navigation(KIND_ID))
     }
 
     fn add_menu(&self, host: &dyn TabHost) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
         use octarium_domain::workspace::TerminalAgentKind;
         use octarium_i18n::message::{MessageId, UiText};
         use octarium_ui_window::dock::menu::{DockMenuEntry, DockMenuIcon, DockMenuSection};
-        let Some(host) = self.host(host) else {
+        let Some(menu) = host.menu_host() else {
             return Vec::new();
         };
-        let blocked = host.menu_terminal_blocked();
+        let blocked = menu.menu_blocked(KIND_ID);
         let mut entries = vec![
             DockMenuEntry {
                 kind: KIND_ID,
@@ -165,15 +127,15 @@ impl TabKind for TerminalKind {
 
     fn menu_action(&self, host: &dyn TabHost, id: &str) {
         use octarium_domain::workspace::TerminalAgentKind;
-        let Some(host) = self.host(host) else {
+        let Some(menu) = host.menu_host() else {
             return;
         };
         match id {
-            "open-terminal" => host.open_terminal(),
+            "open-terminal" => menu.create(KIND_ID),
             "terminal-profiles" => {}
             id => {
                 if let Some(kind) = TerminalAgentKind::ALL.iter().find(|kind| kind.name() == id) {
-                    host.open_agent(*kind);
+                    menu.create_agent(KIND_ID, *kind);
                 }
             }
         }
@@ -190,7 +152,7 @@ impl TabKind for TerminalKind {
         item: &PaneItem,
         _labels: &mut SessionTabLabels,
     ) -> Option<WorkspacePanelPayload> {
-        self.host(host)?.save_terminal_tab(item)
+        host.persistence_host()?.save(KIND_ID, item)
     }
 
     fn accepts(&self, payload: &WorkspacePanelPayload) -> bool {
@@ -207,9 +169,9 @@ impl TabKind for TerminalKind {
         payload: WorkspacePanelPayload,
         _unopened: &mut UnopenedFiles,
     ) -> Result<PaneItem, String> {
-        self.host(host)
+        host.persistence_host()
             .ok_or_else(|| UNSUPPORTED_TAB.to_owned())?
-            .restore_terminal_tab(workspace, payload)
+            .restore(KIND_ID, workspace, payload)
     }
 
     fn resource(&self, _host: &dyn TabHost, item: &PaneItem) -> Option<ResourceIdentity> {
@@ -231,23 +193,16 @@ impl TabKind for TerminalKind {
     }
 }
 
-struct TerminalClose(Resolver);
-
-impl TerminalClose {
-    fn host(&self, host: &dyn TabHost) -> Option<Rc<dyn TerminalKindHost>> {
-        (self.0)(host)
-    }
-}
+struct TerminalClose;
 
 impl TabCloseBehavior for TerminalClose {
     fn requirement(&self, host: &dyn TabHost, item: &PaneItem) -> CloseKind {
-        self.host(host).map_or(CloseKind::Direct, |host| {
-            host.terminal_close_requirement(item)
-        })
+        host.close_host()
+            .map_or(CloseKind::Direct, |host| host.requirement(KIND_ID, item))
     }
 
     fn summary(&self, host: &dyn TabHost, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
-        self.host(host)?.terminal_close_summary(pane)
+        host.close_host()?.summary(KIND_ID, pane)
     }
 
     fn admit(
@@ -257,14 +212,14 @@ impl TabCloseBehavior for TerminalClose {
         workspace: &WorkspaceKey,
         identity: &ResourceIdentity,
     ) -> Result<Option<CloseHandle>, String> {
-        self.host(host)
+        host.close_host()
             .ok_or_else(|| "Unsupported close kind".to_owned())?
-            .admit_terminal_close(id, workspace, identity)
+            .admit(KIND_ID, id, workspace, identity)
     }
 
     fn confirms(&self, host: &dyn TabHost, identity: &ResourceIdentity) -> bool {
-        self.host(host)
-            .is_some_and(|host| host.confirms_terminal_close(identity))
+        host.close_host()
+            .is_some_and(|host| host.confirms(KIND_ID, identity))
     }
 
     fn checkpoint(&self) -> bool {
@@ -279,7 +234,7 @@ mod tests {
     use super::*;
 
     fn kind() -> TerminalKind {
-        TerminalKind::new(|_| None)
+        TerminalKind::new()
     }
 
     #[test]

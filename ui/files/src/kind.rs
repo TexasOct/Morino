@@ -3,11 +3,10 @@
 //! The window hands the kind a typed host on demand; this crate owns what
 //! selecting, restoring, dragging and closing a file tab means.
 use std::any::Any;
-use std::rc::Rc;
 
 use nsh_core::prelude::Memo;
 use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::{SessionTabLabels, WorkspaceFileId, WorkspacePanelPayload};
+use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
 use octarium_ui_theme::style::StatusLight;
 use octarium_ui_window::dock::tabs::DockCopy;
 use octarium_ui_window::{
@@ -28,69 +27,24 @@ use crate::{
     window::{restore_file_tab, save_file_tab},
 };
 
-/// Window facts and actions the Files tab kind needs.
-pub trait FileKindHost {
-    /// This tab's presentation facts, as the feature crate defines them.
-    fn presentation(
-        &self,
-        item: &PaneItem,
-        status: Option<Memo<StatusLight>>,
-        copy: Option<DockCopy>,
-    ) -> Option<Box<dyn Any>>;
-    fn select_file_tab(&self, file: WorkspaceFileId);
-    fn restore_file_host(&self, item: &PaneItem, workspace: &WorkspaceKey);
-    fn close_unopened_file(&self, item: &PaneItem) -> bool;
-    fn blocks_navigation(&self) -> bool;
-    fn prepare_file_drop(
-        &self,
-        capture: &dyn Any,
-        target: LeafId,
-        edge: Option<Edge>,
-        index: Option<usize>,
-    ) -> Preparation;
-    fn poll_file_drop(&self, pending: &dyn Any, capture: &dyn Any) -> PollResult;
-    /// The editor instance that authorizes moving this tab, when one exists.
-    fn file_drag_authority(&self, workspace: &WorkspaceKey) -> Option<std::sync::Arc<dyn Any>>;
-    /// Whether a captured authority still matches the live editor and scope.
-    fn file_drag_authority_is_current(&self, capture: &dyn Any) -> bool;
-    fn file_drop_identity(
-        &self,
-        item: &PaneItem,
-        workspace: &WorkspaceKey,
-    ) -> Option<ResourceIdentity>;
-    fn file_resource(&self, item: &PaneItem) -> Option<ResourceIdentity>;
-    fn file_close_requirement(&self, item: &PaneItem) -> CloseKind;
-    fn file_close_summary(&self, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem>;
-    fn admit_file_close(
-        &self,
-        id: u64,
-        workspace: &WorkspaceKey,
-        identity: &ResourceIdentity,
-    ) -> Result<Option<CloseHandle>, String>;
-    fn confirms_file_close(&self, identity: &ResourceIdentity) -> bool;
-}
-
-type Resolver = Rc<dyn Fn(&dyn TabHost) -> Option<Rc<dyn FileKindHost>>>;
-
 /// The built-in Files kind.
 pub struct FileKind {
-    host: Resolver,
     drag: FileDrag,
     close: FileClose,
 }
 
-impl FileKind {
-    pub fn new(resolve: impl Fn(&dyn TabHost) -> Option<Rc<dyn FileKindHost>> + 'static) -> Self {
-        let host: Resolver = Rc::new(resolve);
-        Self {
-            host: host.clone(),
-            drag: FileDrag(host.clone()),
-            close: FileClose(host),
-        }
+impl Default for FileKind {
+    fn default() -> Self {
+        Self::new()
     }
+}
 
-    fn host(&self, host: &dyn TabHost) -> Option<Rc<dyn FileKindHost>> {
-        (self.host)(host)
+impl FileKind {
+    pub fn new() -> Self {
+        Self {
+            drag: FileDrag,
+            close: FileClose,
+        }
     }
 }
 
@@ -106,7 +60,9 @@ impl TabKind for FileKind {
         status: Option<Memo<StatusLight>>,
         copy: Option<DockCopy>,
     ) -> Option<Box<dyn Tab + 'a>> {
-        let facts = self.host(host)?.presentation(item, status, copy)?;
+        let facts = host
+            .presentation_host()?
+            .presentation(KIND_ID, item, status, copy)?;
         build_tab(item.identity(), Some(facts))
     }
 
@@ -115,10 +71,9 @@ impl TabKind for FileKind {
     }
 
     fn select(&self, host: &dyn TabHost, item: &PaneItem) {
-        let (Some(host), Some(file)) = (self.host(host), item.as_file().cloned()) else {
-            return;
-        };
-        host.select_file_tab(file);
+        if let Some(host) = host.selection_host() {
+            host.select(KIND_ID, item);
+        }
     }
 
     fn owns_selection(&self) -> bool {
@@ -126,18 +81,19 @@ impl TabKind for FileKind {
     }
 
     fn restore_host(&self, host: &dyn TabHost, item: &PaneItem, workspace: &WorkspaceKey) {
-        if let Some(host) = self.host(host) {
-            host.restore_file_host(item, workspace);
+        if let Some(host) = host.selection_host() {
+            host.restore_host(KIND_ID, item, workspace);
         }
     }
 
     fn pre_close(&self, host: &dyn TabHost, item: &PaneItem) -> bool {
-        self.host(host)
-            .is_some_and(|host| host.close_unopened_file(item))
+        host.close_host()
+            .is_some_and(|host| host.unopened(KIND_ID, item))
     }
 
     fn blocks_navigation(&self, host: &dyn TabHost) -> bool {
-        self.host(host).is_some_and(|host| host.blocks_navigation())
+        host.selection_host()
+            .is_some_and(|host| host.blocks_navigation(KIND_ID))
     }
 
     fn drag(&self) -> Option<&dyn TabDragBehavior> {
@@ -173,7 +129,7 @@ impl TabKind for FileKind {
     }
 
     fn resource(&self, host: &dyn TabHost, item: &PaneItem) -> Option<ResourceIdentity> {
-        self.host(host)?.file_resource(item)
+        host.resource_host()?.resource(KIND_ID, item)
     }
 
     fn carries_resource(&self) -> bool {
@@ -185,13 +141,7 @@ impl TabKind for FileKind {
     }
 }
 
-struct FileDrag(Resolver);
-
-impl FileDrag {
-    fn host(&self, host: &dyn TabHost) -> Option<Rc<dyn FileKindHost>> {
-        (self.0)(host)
-    }
-}
+struct FileDrag;
 
 impl TabDragBehavior for FileDrag {
     fn prepare(
@@ -202,17 +152,16 @@ impl TabDragBehavior for FileDrag {
         edge: Option<Edge>,
         index: Option<usize>,
     ) -> Preparation {
-        let Some(host) = self.host(host) else {
-            return Preparation::Refused;
-        };
-        host.prepare_file_drop(capture, target, edge, index)
+        host.drag_host().map_or(Preparation::Refused, |host| {
+            host.prepare(KIND_ID, capture, target, edge, index)
+        })
     }
 
     fn poll(&self, host: &dyn TabHost, pending: &dyn Any, capture: &dyn Any) -> PollResult {
-        let Some(host) = self.host(host) else {
-            return PollResult::Failed("File activation state mismatch".into());
-        };
-        host.poll_file_drop(pending, capture)
+        host.drag_host().map_or_else(
+            || PollResult::Failed("File activation state mismatch".into()),
+            |host| host.poll(KIND_ID, pending, capture),
+        )
     }
 
     fn identity(
@@ -221,7 +170,7 @@ impl TabDragBehavior for FileDrag {
         item: &PaneItem,
         workspace: &WorkspaceKey,
     ) -> Option<ResourceIdentity> {
-        self.host(host)?.file_drop_identity(item, workspace)
+        host.drag_host()?.identity(KIND_ID, item, workspace)
     }
 
     fn authority(
@@ -230,31 +179,25 @@ impl TabDragBehavior for FileDrag {
         _item: &PaneItem,
         workspace: &WorkspaceKey,
     ) -> Option<std::sync::Arc<dyn Any>> {
-        self.host(host)?.file_drag_authority(workspace)
+        host.drag_host()?.authority(KIND_ID, _item, workspace)
     }
 
     fn authority_is_current(&self, host: &dyn TabHost, capture: &dyn Any) -> bool {
-        self.host(host)
-            .is_some_and(|host| host.file_drag_authority_is_current(capture))
+        host.drag_host()
+            .is_some_and(|host| host.authority_is_current(KIND_ID, capture))
     }
 }
 
-struct FileClose(Resolver);
-
-impl FileClose {
-    fn host(&self, host: &dyn TabHost) -> Option<Rc<dyn FileKindHost>> {
-        (self.0)(host)
-    }
-}
+struct FileClose;
 
 impl TabCloseBehavior for FileClose {
     fn requirement(&self, host: &dyn TabHost, item: &PaneItem) -> CloseKind {
-        self.host(host)
-            .map_or(CloseKind::Direct, |host| host.file_close_requirement(item))
+        host.close_host()
+            .map_or(CloseKind::Direct, |host| host.requirement(KIND_ID, item))
     }
 
     fn summary(&self, host: &dyn TabHost, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
-        self.host(host)?.file_close_summary(pane)
+        host.close_host()?.summary(KIND_ID, pane)
     }
 
     fn admit(
@@ -264,14 +207,14 @@ impl TabCloseBehavior for FileClose {
         workspace: &WorkspaceKey,
         identity: &ResourceIdentity,
     ) -> Result<Option<CloseHandle>, String> {
-        self.host(host)
+        host.close_host()
             .ok_or_else(|| "Unsupported close kind".to_owned())?
-            .admit_file_close(id, workspace, identity)
+            .admit(KIND_ID, id, workspace, identity)
     }
 
     fn confirms(&self, host: &dyn TabHost, identity: &ResourceIdentity) -> bool {
-        self.host(host)
-            .is_some_and(|host| host.confirms_file_close(identity))
+        host.close_host()
+            .is_some_and(|host| host.confirms(KIND_ID, identity))
     }
 
     fn order(&self) -> CloseOrder {
@@ -281,12 +224,13 @@ impl TabCloseBehavior for FileClose {
 
 #[cfg(test)]
 mod tests {
+    use octarium_domain::workspace::{WorkspaceFileId, WorkspacePanelPayload};
     use octarium_ui_window::window::tab::TabKind;
 
     use super::*;
 
     fn kind() -> FileKind {
-        FileKind::new(|_| None)
+        FileKind::new()
     }
 
     #[test]

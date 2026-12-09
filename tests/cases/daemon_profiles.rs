@@ -6,7 +6,6 @@ use octarium_client::daemon::{
 };
 use octarium_client::service_tests::scripted_registry_daemon;
 use octarium_service_tests::process::SpawnedDaemon;
-use octarium_wire::ids::{WireBackendId, WireServiceId};
 
 fn id(value: &str) -> ProfileId {
     ProfileId::parse(value).unwrap()
@@ -104,7 +103,7 @@ fn two_local_registrations_connect_disconnect_and_remove_independently() {
         .unwrap();
     let a_socket = root.path().join("a.sock");
     let b_socket = root.path().join("b.sock");
-    let mut a = SpawnedDaemon::from_local(
+    let a = SpawnedDaemon::from_local(
         LocalDaemon::start(
             program.clone(),
             &a_socket,

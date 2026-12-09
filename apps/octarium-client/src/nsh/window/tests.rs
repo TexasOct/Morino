@@ -412,7 +412,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
     // Drive the production queue/worker receipts. Never inject resolve_close.
     use octarium_domain::workspace::WorkspaceFileId;
 
-    use crate::nsh::window::pane::projection::{Pane, PaneItem};
+    use crate::nsh::window::pane::{item::PaneItem, projection::Pane};
     macro_rules! wait_close {
         ($check:expr) => {{
             let until = Instant::now() + Duration::from_secs(30);

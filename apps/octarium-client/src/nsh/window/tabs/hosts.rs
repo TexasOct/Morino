@@ -5,19 +5,15 @@
 //! client module or constructor survives.
 use std::any::Any;
 
-use nsh_core::prelude::Memo;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
-use octarium_domain::workspace::{SessionTabLabel, SessionTabLabels, WorkspaceFileId};
-use octarium_ui_browser::window::BrowserWindowState;
-use octarium_ui_files::kind::FileKindHost;
-use octarium_ui_git::view::git::tab::GitKindHost;
+use octarium_domain::workspace::{SessionTabLabel, SessionTabLabels};
 use octarium_ui_sessions::reading::row::SessionRow;
 use octarium_ui_sessions::window::kind::SessionKindHost;
 use octarium_ui_sessions::window::tab::SessionTabFacts;
 use octarium_ui_sessions::window::tab::{SessionRowFacts, SessionTabHost};
-use octarium_ui_terminal::kind::TerminalKindHost;
-use octarium_ui_theme::style::StatusLight;
-use octarium_ui_window::dock::tabs::DockCopy;
+use octarium_ui_window::window::tab::{
+    TabCloseHost, TabDragHost, TabPersistenceHost, TabResourceHost, TabSelectionHost,
+};
 use octarium_ui_window::{
     dock::tiling::{Edge, LeafId},
     pane::PaneItem,
@@ -35,12 +31,6 @@ use crate::nsh::window::{
     model::Model,
     pane::projection::Pane,
 };
-
-impl GitKindHost for ViewState {
-    fn git_scope(&self) -> Option<octarium_ui_git::reader::GitScope> {
-        self.model.with(|model| model.git.scope.clone())
-    }
-}
 
 impl SessionTabHost for ViewState {
     fn session_known(&self, key: &SessionKey) -> bool {
@@ -98,48 +88,6 @@ impl SessionTabHost for ViewState {
 }
 
 impl SessionKindHost for ViewState {
-    fn menu_create_blocked(&self) -> bool {
-        self.creating_blocked().get_untracked()
-    }
-
-    fn create_session(&self) {
-        ViewState::create_session(self);
-    }
-
-    fn presentation(
-        &self,
-        item: &PaneItem,
-        status: Option<Memo<StatusLight>>,
-        copy: Option<DockCopy>,
-    ) -> Option<Box<dyn Any>> {
-        let key = item.as_session()?;
-        let saved = self.sessions_window().saved_session_tab_labels.get();
-        let cached = saved
-            .as_ref()
-            .filter(|(workspace, _)| workspace == &key.workspace)
-            .and_then(|(_, labels)| labels.get(&key.session.0));
-        let (facts, state) = self.model.with(|model| {
-            (
-                model.session_tab_facts(key, cached),
-                model
-                    .sessions
-                    .iter()
-                    .find(|row| &row.key == key)
-                    .map(|row| row.state.clone()),
-            )
-        });
-        Some(Box::new(octarium_ui_sessions::window::tab::TabHost {
-            facts,
-            state,
-            status,
-            copy,
-        }))
-    }
-
-    fn blocks_navigation(&self) -> bool {
-        self.sessions_window().blocks_navigation()
-    }
-
     fn saved_session_labels(
         &self,
         workspace: &WorkspaceKey,
@@ -173,42 +121,238 @@ impl SessionKindHost for ViewState {
     fn close_session_host(&self, key: &SessionKey, incarnation: Option<u64>) {
         ViewState::close_session_host(self, key, incarnation);
     }
+}
 
-    fn session_close_requirement(&self, item: &PaneItem) -> CloseKind {
-        session_requirement(self, item)
-    }
-
-    fn session_close_summary(&self, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
-        self.model.with_untracked(|model| {
-            octarium_ui_sessions::window::session_close_summary(pane, &model.sessions)
-        })
-    }
-
-    fn admit_session_close(
+impl TabDragHost for ViewState {
+    fn prepare(
         &self,
-        _id: u64,
-        workspace: &WorkspaceKey,
-        identity: &ResourceIdentity,
-    ) -> Result<Option<CloseHandle>, String> {
-        let connection = self.connection.as_ref().ok_or_else(unsupported_close)?;
-        let sessions = connection
-            .feature::<crate::nsh::window::SessionsHandle>()
-            .ok_or("Session owner is unavailable")?;
-        octarium_ui_sessions::window::admit_session_close(sessions, workspace, identity)
+        kind: &'static str,
+        capture: &dyn Any,
+        target: LeafId,
+        edge: Option<Edge>,
+        index: Option<usize>,
+    ) -> Preparation {
+        if kind != octarium_ui_files::view::files::KIND_ID {
+            return Preparation::Refused;
+        }
+        let Some(capture) = capture.downcast_ref::<Capture>() else {
+            return Preparation::Refused;
+        };
+        octarium_ui_files::window::prepare_file_drag(
+            self.files_window(),
+            capture,
+            target,
+            edge,
+            index,
+            "file",
+            |activation: Activation| {
+                *self.drag_activation.borrow_mut() = Some(activation);
+            },
+        )
     }
 
-    fn confirms_session_close(&self, identity: &ResourceIdentity) -> bool {
-        self.model.with_untracked(|model: &Model| {
-            octarium_ui_sessions::window::confirms_session_close(
-                identity,
-                model.request,
-                model.service.as_ref(),
-                &model.sessions,
+    fn poll(&self, kind: &'static str, pending: &dyn Any, capture: &dyn Any) -> PollResult {
+        if kind != octarium_ui_files::view::files::KIND_ID {
+            return PollResult::Failed("File activation state mismatch".into());
+        }
+        let Some(capture) = capture.downcast_ref::<Capture>() else {
+            return PollResult::Failed("File activation state mismatch".into());
+        };
+        octarium_ui_files::window::poll_file_drag(pending, capture)
+    }
+
+    fn identity(
+        &self,
+        kind: &'static str,
+        item: &PaneItem,
+        workspace: &WorkspaceKey,
+    ) -> Option<ResourceIdentity> {
+        if kind != octarium_ui_files::view::files::KIND_ID {
+            return None;
+        }
+        self.model.with(|model| {
+            octarium_ui_files::window::file_drag_identity(
+                self,
+                item,
+                workspace,
+                model.files.scope.as_ref(),
             )
         })
     }
 
-    fn settle_session_close(&self, resource: &ResourcePlacementId, phase: SettlePhase) {
+    fn authority(
+        &self,
+        kind: &'static str,
+        _item: &PaneItem,
+        workspace: &WorkspaceKey,
+    ) -> Option<std::sync::Arc<dyn Any>> {
+        if kind != octarium_ui_files::view::files::KIND_ID {
+            return None;
+        }
+        let handle = self
+            .connection
+            .as_ref()?
+            .feature::<super::super::FilesHandle>()?;
+        let authority = octarium_ui_files::window::file_drag_authority(Some(handle), workspace)?;
+        Some(std::sync::Arc::new(authority))
+    }
+
+    fn authority_is_current(&self, kind: &'static str, capture: &dyn Any) -> bool {
+        if kind != octarium_ui_files::view::files::KIND_ID {
+            return true;
+        }
+        let Some(capture) = capture.downcast_ref::<Capture>() else {
+            return false;
+        };
+        let handle = self
+            .connection
+            .as_ref()
+            .and_then(|connection| connection.feature::<super::super::FilesHandle>());
+        self.model
+            .with(|model| model.files.drag_authority_is_current(handle, capture))
+    }
+}
+
+impl TabResourceHost for ViewState {
+    fn resource(&self, kind: &'static str, item: &PaneItem) -> Option<ResourceIdentity> {
+        if kind != octarium_ui_files::view::files::KIND_ID {
+            return None;
+        }
+        let file = item.as_file()?;
+        let workspace = self.model.with_untracked(|model| model.selected.clone())?;
+        let editor = self.file_editor(&workspace)?;
+        let view = editor.view();
+        let document = view
+            .documents
+            .iter()
+            .find(|document| &document.file == file)?;
+        Some(ResourceIdentity::File {
+            file: file.clone(),
+            incarnation: document.incarnation,
+        })
+    }
+}
+
+impl TabSelectionHost for ViewState {
+    fn select(&self, kind: &'static str, item: &PaneItem) {
+        if kind == octarium_ui_files::view::files::KIND_ID {
+            if let Some(file) = item.as_file() {
+                self.select_file(file.clone());
+            }
+            return;
+        }
+        if kind != octarium_ui_terminal::view::KIND_ID {
+            return;
+        }
+        let Some(request) = item.as_terminal() else {
+            return;
+        };
+        let pane = Pane::new(self);
+        if let Some(next) = pane.plan_navigation(item.clone()) {
+            pane.publish_navigation(next);
+            pane.launch_idle_terminal(request);
+            self.request_terminal_focus(request);
+        }
+    }
+
+    fn restore_host(&self, kind: &'static str, item: &PaneItem, workspace: &WorkspaceKey) {
+        if kind == octarium_ui_files::view::files::KIND_ID {
+            self.placements.with_untracked(|placements| {
+                octarium_ui_files::window::restore_file_host(
+                    self.files_window(),
+                    self,
+                    item,
+                    workspace,
+                    placements,
+                );
+            });
+            return;
+        }
+        if kind != octarium_ui_terminal::view::KIND_ID {
+            return;
+        }
+        self.placements.with_untracked(|placements| {
+            octarium_ui_terminal::window::restore_terminal_host(
+                item,
+                workspace,
+                self.leaf_id(),
+                placements,
+                |item| {
+                    let active = self.topology.with_untracked(|tree| tree.active());
+                    self.restore_pane_item(item);
+                    self.topology.update(|tree| tree.focus(active));
+                },
+            );
+        });
+    }
+
+    fn after_drop(&self, kind: &'static str, item: &PaneItem) {
+        if kind != octarium_ui_terminal::view::KIND_ID {
+            return;
+        }
+        // The source removal can dispose the drag listener's owner when the
+        // batch flushes.
+        Pane::new(self).select(item.clone());
+    }
+
+    fn blocks_navigation(&self, kind: &'static str) -> bool {
+        if kind == octarium_ui_sessions::window::tab::KIND_ID {
+            return self.sessions_window().blocks_navigation();
+        }
+        if kind == octarium_ui_files::view::files::KIND_ID {
+            return self.files_window().blocks_navigation();
+        }
+        kind == octarium_ui_terminal::view::KIND_ID && self.terminal_window().blocks_navigation()
+    }
+}
+
+impl TabPersistenceHost for ViewState {
+    fn save(
+        &self,
+        kind: &'static str,
+        item: &PaneItem,
+    ) -> Option<octarium_domain::workspace::WorkspacePanelPayload> {
+        if kind != octarium_ui_terminal::view::KIND_ID {
+            return None;
+        }
+        let terminal = self
+            .connection
+            .as_ref()?
+            .feature::<crate::nsh::window::TerminalHandle>();
+        octarium_ui_terminal::window::save_terminal_tab(terminal, item)
+    }
+
+    fn restore(
+        &self,
+        kind: &'static str,
+        workspace: &WorkspaceKey,
+        payload: octarium_domain::workspace::WorkspacePanelPayload,
+    ) -> Result<PaneItem, String> {
+        if kind != octarium_ui_terminal::view::KIND_ID {
+            return Err(octarium_ui_window::window::tab::UNSUPPORTED_TAB.to_owned());
+        }
+        let terminal = self
+            .connection
+            .as_ref()
+            .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
+        self.model.with_untracked(|model| {
+            let (request, _, service) = model
+                .workspace_observation()
+                .filter(|(_, selected, _)| *selected == workspace)
+                .ok_or("Terminal workspace observation unavailable")?;
+            octarium_ui_terminal::window::restore_terminal_tab(
+                terminal, request, workspace, service, payload,
+            )?
+            .ok_or_else(|| octarium_ui_window::window::tab::UNSUPPORTED_TAB.to_owned())
+        })
+    }
+}
+
+impl TabCloseHost for ViewState {
+    fn settle(&self, kind: &'static str, resource: &ResourcePlacementId, phase: SettlePhase) {
+        if kind != octarium_ui_sessions::window::tab::KIND_ID {
+            return;
+        }
         match phase {
             SettlePhase::Selection => {
                 let Some(session) =
@@ -241,53 +385,94 @@ impl SessionKindHost for ViewState {
             }
         }
     }
-}
-
-impl FileKindHost for ViewState {
-    fn presentation(
-        &self,
-        item: &PaneItem,
-        _status: Option<Memo<StatusLight>>,
-        copy: Option<DockCopy>,
-    ) -> Option<Box<dyn Any>> {
-        let file = item.as_file()?;
-        let workspace = self.model.with(|model| model.selected.clone())?;
-        let active = self
-            .model
-            .with(|model| model.active_file.as_ref() == Some(file));
-        let label = if active {
-            self.file_editor(&workspace).and_then(|editor| {
-                let view = editor.view();
-                octarium_ui_files::view::editor::file_tab_label(&view)
-            })
-        } else {
-            None
-        };
-        let connected = self.model.with(|model| model.connected);
-        Some(Box::new(octarium_ui_files::view::files::TabHost {
-            label,
-            connected,
-            copy,
-        }))
-    }
-
-    fn select_file_tab(&self, file: WorkspaceFileId) {
-        self.select_file(file);
-    }
-
-    fn restore_file_host(&self, item: &PaneItem, workspace: &WorkspaceKey) {
-        self.placements.with_untracked(|placements| {
-            octarium_ui_files::window::restore_file_host(
-                self.files_window(),
+    fn requirement(&self, kind: &'static str, item: &PaneItem) -> CloseKind {
+        if kind == octarium_ui_sessions::window::tab::KIND_ID {
+            return session_requirement(self, item);
+        }
+        if kind == octarium_ui_files::view::files::KIND_ID {
+            return octarium_ui_files::window::workspace_file_close_requirement(
                 self,
                 item,
-                workspace,
-                placements,
+                self.connection.is_some(),
             );
-        });
+        }
+        if kind != octarium_ui_terminal::view::KIND_ID {
+            return CloseKind::Direct;
+        }
+        let terminal = self
+            .connection
+            .as_ref()
+            .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
+        self.terminal_window().close_requirement(item, terminal)
     }
 
-    fn close_unopened_file(&self, item: &PaneItem) -> bool {
+    fn summary(&self, kind: &'static str, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
+        if kind == octarium_ui_sessions::window::tab::KIND_ID {
+            return self.model.with_untracked(|model| {
+                octarium_ui_sessions::window::session_close_summary(pane, &model.sessions)
+            });
+        }
+        if kind == octarium_ui_files::view::files::KIND_ID {
+            let active_file = self.model.with_untracked(|model| model.active_file.clone());
+            let retained_editors = if pane.is_none() {
+                window_documents(self)
+            } else {
+                Vec::new()
+            };
+            return octarium_ui_files::window::workspace_file_close_summary(
+                self,
+                pane,
+                active_file.as_ref(),
+                &retained_editors,
+            );
+        }
+        if kind != octarium_ui_terminal::view::KIND_ID {
+            return None;
+        }
+        let terminal = self
+            .connection
+            .as_ref()
+            .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
+        self.terminal_window().close_summary(pane, terminal)
+    }
+
+    fn admit(
+        &self,
+        kind: &'static str,
+        id: u64,
+        workspace: &WorkspaceKey,
+        identity: &ResourceIdentity,
+    ) -> Result<Option<CloseHandle>, String> {
+        if kind == octarium_ui_sessions::window::tab::KIND_ID {
+            let connection = self.connection.as_ref().ok_or_else(unsupported_close)?;
+            let sessions = connection
+                .feature::<crate::nsh::window::SessionsHandle>()
+                .ok_or("Session owner is unavailable")?;
+            return octarium_ui_sessions::window::admit_session_close(
+                sessions, workspace, identity,
+            );
+        }
+        if kind == octarium_ui_files::view::files::KIND_ID {
+            let connection = self.connection.as_ref().ok_or_else(unsupported_close)?;
+            let files = connection
+                .feature::<crate::nsh::window::FilesHandle>()
+                .ok_or("File owner is unavailable")?;
+            return octarium_ui_files::window::admit_file_close(files, workspace, identity);
+        }
+        if kind != octarium_ui_terminal::view::KIND_ID {
+            return Err(unsupported_close());
+        }
+        let connection = self.connection.as_ref().ok_or_else(unsupported_close)?;
+        let terminal = connection
+            .feature::<crate::nsh::window::TerminalHandle>()
+            .ok_or("Terminal owner is unavailable")?;
+        octarium_ui_terminal::window::admit_terminal_close(terminal, id, identity)
+    }
+
+    fn unopened(&self, kind: &'static str, item: &PaneItem) -> bool {
+        if kind != octarium_ui_files::view::files::KIND_ID {
+            return false;
+        }
         octarium_ui_files::window::close_unopened_file(
             self.files_window(),
             self,
@@ -298,270 +483,27 @@ impl FileKindHost for ViewState {
         )
     }
 
-    fn blocks_navigation(&self) -> bool {
-        self.files_window().blocks_navigation()
-    }
-
-    fn prepare_file_drop(
-        &self,
-        capture: &dyn Any,
-        target: LeafId,
-        edge: Option<Edge>,
-        index: Option<usize>,
-    ) -> Preparation {
-        let Some(capture) = capture.downcast_ref::<Capture>() else {
-            return Preparation::Refused;
-        };
-        octarium_ui_files::window::prepare_file_drag(
-            self.files_window(),
-            capture,
-            target,
-            edge,
-            index,
-            "file",
-            |activation: Activation| {
-                *self.drag_activation.borrow_mut() = Some(activation);
-            },
-        )
-    }
-
-    fn file_drag_authority(&self, workspace: &WorkspaceKey) -> Option<std::sync::Arc<dyn Any>> {
-        let handle = self
-            .connection
-            .as_ref()?
-            .feature::<super::super::FilesHandle>()?;
-        let authority = octarium_ui_files::window::file_drag_authority(Some(handle), workspace)?;
-        Some(std::sync::Arc::new(authority))
-    }
-
-    fn file_drag_authority_is_current(&self, capture: &dyn Any) -> bool {
-        let Some(capture) = capture.downcast_ref::<Capture>() else {
-            return false;
-        };
-        let handle = self
-            .connection
-            .as_ref()
-            .and_then(|connection| connection.feature::<super::super::FilesHandle>());
-        self.model
-            .with(|model| model.files.drag_authority_is_current(handle, capture))
-    }
-
-    fn poll_file_drop(&self, pending: &dyn Any, capture: &dyn Any) -> PollResult {
-        let Some(capture) = capture.downcast_ref::<Capture>() else {
-            return PollResult::Failed("File activation state mismatch".into());
-        };
-        octarium_ui_files::window::poll_file_drag(pending, capture)
-    }
-
-    fn file_drop_identity(
-        &self,
-        item: &PaneItem,
-        workspace: &WorkspaceKey,
-    ) -> Option<ResourceIdentity> {
-        self.model.with(|model| {
-            octarium_ui_files::window::file_drag_identity(
-                self,
-                item,
-                workspace,
-                model.files.scope.as_ref(),
-            )
-        })
-    }
-
-    fn file_resource(&self, item: &PaneItem) -> Option<ResourceIdentity> {
-        let file = item.as_file()?;
-        let workspace = self.model.with_untracked(|model| model.selected.clone())?;
-        let editor = self.file_editor(&workspace)?;
-        let view = editor.view();
-        let document = view
-            .documents
-            .iter()
-            .find(|document| &document.file == file)?;
-        Some(ResourceIdentity::File {
-            file: file.clone(),
-            incarnation: document.incarnation,
-        })
-    }
-
-    fn file_close_requirement(&self, item: &PaneItem) -> CloseKind {
-        octarium_ui_files::window::workspace_file_close_requirement(
-            self,
-            item,
-            self.connection.is_some(),
-        )
-    }
-
-    fn file_close_summary(&self, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
-        let active_file = self.model.with_untracked(|model| model.active_file.clone());
-        let retained_editors = if pane.is_none() {
-            window_documents(self)
-        } else {
-            Vec::new()
-        };
-        octarium_ui_files::window::workspace_file_close_summary(
-            self,
-            pane,
-            active_file.as_ref(),
-            &retained_editors,
-        )
-    }
-
-    fn admit_file_close(
-        &self,
-        _id: u64,
-        workspace: &WorkspaceKey,
-        identity: &ResourceIdentity,
-    ) -> Result<Option<CloseHandle>, String> {
-        let connection = self.connection.as_ref().ok_or_else(unsupported_close)?;
-        let files = connection
-            .feature::<crate::nsh::window::FilesHandle>()
-            .ok_or("File owner is unavailable")?;
-        octarium_ui_files::window::admit_file_close(files, workspace, identity)
-    }
-
-    fn confirms_file_close(&self, identity: &ResourceIdentity) -> bool {
-        octarium_ui_files::window::confirms_workspace_file_close(self, identity)
-    }
-}
-
-impl TerminalKindHost for ViewState {
-    fn menu_terminal_blocked(&self) -> bool {
-        self.model.with_untracked(|model| model.selected.is_none())
-    }
-
-    fn open_terminal(&self) {
-        Pane::new(self).open_terminal();
-    }
-
-    fn open_agent(&self, kind: octarium_domain::workspace::TerminalAgentKind) {
-        Pane::new(self).open_agent(kind);
-    }
-
-    fn presentation(
-        &self,
-        item: &PaneItem,
-        status: Option<Memo<StatusLight>>,
-        copy: Option<DockCopy>,
-    ) -> Option<Box<dyn Any>> {
-        let request = item.as_terminal()?;
-        let projection = self
-            .terminal_window()
-            .mounts
-            .projections()
-            .with(|bindings| bindings.get(&request).cloned());
-        Some(Box::new(octarium_ui_terminal::view::TabHost {
-            projection,
-            agent_kind: None,
-            status,
-            copy,
-        }))
-    }
-
-    fn select_terminal_tab(&self, item: &PaneItem) {
-        let Some(request) = item.as_terminal() else {
-            return;
-        };
-        let pane = Pane::new(self);
-        if let Some(next) = pane.plan_navigation(item.clone()) {
-            pane.publish_navigation(next);
-            pane.launch_idle_terminal(request);
-            self.request_terminal_focus(request);
+    fn confirms(&self, kind: &'static str, identity: &ResourceIdentity) -> bool {
+        if kind == octarium_ui_sessions::window::tab::KIND_ID {
+            return self.model.with_untracked(|model: &Model| {
+                octarium_ui_sessions::window::confirms_session_close(
+                    identity,
+                    model.request,
+                    model.service.as_ref(),
+                    &model.sessions,
+                )
+            });
         }
-    }
-
-    fn restore_terminal_host(&self, item: &PaneItem, workspace: &WorkspaceKey) {
-        self.placements.with_untracked(|placements| {
-            octarium_ui_terminal::window::restore_terminal_host(
-                item,
-                workspace,
-                self.leaf_id(),
-                placements,
-                |item| {
-                    let active = self.topology.with_untracked(|tree| tree.active());
-                    self.restore_pane_item(item);
-                    self.topology.update(|tree| tree.focus(active));
-                },
-            );
-        });
-    }
-
-    fn after_terminal_drop(&self, item: &PaneItem) {
-        // The source removal can dispose the drag listener's owner when the
-        // batch flushes.
-        Pane::new(self).select(item.clone());
-    }
-
-    fn blocks_navigation(&self) -> bool {
-        self.terminal_window().blocks_navigation()
-    }
-
-    fn save_terminal_tab(
-        &self,
-        item: &PaneItem,
-    ) -> Option<octarium_domain::workspace::WorkspacePanelPayload> {
-        let terminal = self
-            .connection
-            .as_ref()?
-            .feature::<crate::nsh::window::TerminalHandle>();
-        octarium_ui_terminal::window::save_terminal_tab(terminal, item)
-    }
-
-    fn restore_terminal_tab(
-        &self,
-        workspace: &WorkspaceKey,
-        payload: octarium_domain::workspace::WorkspacePanelPayload,
-    ) -> Result<PaneItem, String> {
-        let terminal = self
-            .connection
-            .as_ref()
-            .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
-        self.model.with_untracked(|model| {
-            let (request, _, service) = model
-                .workspace_observation()
-                .filter(|(_, selected, _)| *selected == workspace)
-                .ok_or("Terminal workspace observation unavailable")?;
-            octarium_ui_terminal::window::restore_terminal_tab(
-                terminal, request, workspace, service, payload,
-            )?
-            .ok_or_else(|| octarium_ui_window::window::tab::UNSUPPORTED_TAB.to_owned())
-        })
-    }
-
-    fn terminal_close_requirement(&self, item: &PaneItem) -> CloseKind {
-        let terminal = self
-            .connection
-            .as_ref()
-            .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
-        self.terminal_window().close_requirement(item, terminal)
-    }
-
-    fn terminal_close_summary(&self, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
-        let terminal = self
-            .connection
-            .as_ref()
-            .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
-        self.terminal_window().close_summary(pane, terminal)
-    }
-
-    fn admit_terminal_close(
-        &self,
-        id: u64,
-        _workspace: &WorkspaceKey,
-        identity: &ResourceIdentity,
-    ) -> Result<Option<CloseHandle>, String> {
-        let connection = self.connection.as_ref().ok_or_else(unsupported_close)?;
-        let terminal = connection
-            .feature::<crate::nsh::window::TerminalHandle>()
-            .ok_or("Terminal owner is unavailable")?;
-        octarium_ui_terminal::window::admit_terminal_close(terminal, id, identity)
-    }
-
-    fn confirms_terminal_close(&self, identity: &ResourceIdentity) -> bool {
-        let terminal = self
-            .connection
-            .as_ref()
-            .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
-        self.terminal_window().confirms_close(terminal, identity)
+        if kind == octarium_ui_files::view::files::KIND_ID {
+            return octarium_ui_files::window::confirms_workspace_file_close(self, identity);
+        }
+        kind == octarium_ui_terminal::view::KIND_ID
+            && self.terminal_window().confirms_close(
+                self.connection.as_ref().and_then(|connection| {
+                    connection.feature::<crate::nsh::window::TerminalHandle>()
+                }),
+                identity,
+            )
     }
 }
 

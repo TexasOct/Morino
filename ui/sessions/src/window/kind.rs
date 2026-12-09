@@ -35,16 +35,6 @@ use crate::{
 
 /// Window facts and actions the Sessions tab kind needs.
 pub trait SessionKindHost: SessionTabHost {
-    fn menu_create_blocked(&self) -> bool;
-    fn create_session(&self);
-    /// This tab's presentation facts, as the feature crate defines them.
-    fn presentation(
-        &self,
-        item: &PaneItem,
-        status: Option<Memo<StatusLight>>,
-        copy: Option<DockCopy>,
-    ) -> Option<Box<dyn Any>>;
-    fn blocks_navigation(&self) -> bool;
     fn saved_session_labels(&self, workspace: &WorkspaceKey) -> Option<Rc<SessionTabLabels>>;
     fn session_tab_facts(
         &self,
@@ -55,16 +45,6 @@ pub trait SessionKindHost: SessionTabHost {
     fn dock_session_closed(&self, workspace: &WorkspaceKey, key: &SessionKey) -> bool;
     fn session_host_retention_pending(&self, key: &SessionKey) -> bool;
     fn close_session_host(&self, key: &SessionKey, incarnation: Option<u64>);
-    fn session_close_requirement(&self, item: &PaneItem) -> CloseKind;
-    fn session_close_summary(&self, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem>;
-    fn admit_session_close(
-        &self,
-        id: u64,
-        workspace: &WorkspaceKey,
-        identity: &ResourceIdentity,
-    ) -> Result<Option<CloseHandle>, String>;
-    fn confirms_session_close(&self, identity: &ResourceIdentity) -> bool;
-    fn settle_session_close(&self, resource: &ResourcePlacementId, phase: SettlePhase);
 }
 
 type Resolver = Rc<dyn Fn(&dyn TabHost) -> Option<Rc<dyn SessionKindHost>>>;
@@ -121,7 +101,9 @@ impl TabKind for SessionKind {
         status: Option<Memo<StatusLight>>,
         copy: Option<DockCopy>,
     ) -> Option<Box<dyn Tab + 'a>> {
-        let facts = self.host(host)?.presentation(item, status, copy)?;
+        let facts = host
+            .presentation_host()?
+            .presentation(KIND_ID, item, status, copy)?;
         build_tab(item.identity(), Some(facts))
     }
 
@@ -155,7 +137,8 @@ impl TabKind for SessionKind {
     }
 
     fn blocks_navigation(&self, host: &dyn TabHost) -> bool {
-        self.host(host).is_some_and(|host| host.blocks_navigation())
+        host.selection_host()
+            .is_some_and(|host| host.blocks_navigation(KIND_ID))
     }
 
     fn closes_with_captured_identity(&self) -> bool {
@@ -164,7 +147,7 @@ impl TabKind for SessionKind {
 
     fn add_menu(&self, host: &dyn TabHost) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
         use octarium_ui_window::dock::menu::{DockMenuEntry, DockMenuIcon, DockMenuSection};
-        let Some(host) = self.host(host) else {
+        let Some(menu) = host.menu_host() else {
             return Vec::new();
         };
         vec![DockMenuEntry {
@@ -175,15 +158,15 @@ impl TabKind for SessionKind {
             label: octarium_i18n::message::UiText::message(
                 octarium_i18n::message::MessageId::ShellCreateSession,
             ),
-            disabled: host.menu_create_blocked(),
+            disabled: menu.menu_blocked(KIND_ID),
         }]
     }
 
     fn menu_action(&self, host: &dyn TabHost, id: &str) {
         if id == "create-session"
-            && let Some(host) = self.host(host)
+            && let Some(menu) = host.menu_host()
         {
-            host.create_session();
+            menu.create(KIND_ID);
         }
     }
 
@@ -307,13 +290,12 @@ struct SessionClose(Resolver);
 
 impl TabCloseBehavior for SessionClose {
     fn requirement(&self, host: &dyn TabHost, item: &PaneItem) -> CloseKind {
-        (self.0)(host).map_or(CloseKind::Direct, |host| {
-            host.session_close_requirement(item)
-        })
+        host.close_host()
+            .map_or(CloseKind::Direct, |host| host.requirement(KIND_ID, item))
     }
 
     fn summary(&self, host: &dyn TabHost, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
-        (self.0)(host)?.session_close_summary(pane)
+        host.close_host()?.summary(KIND_ID, pane)
     }
 
     fn admit(
@@ -323,18 +305,19 @@ impl TabCloseBehavior for SessionClose {
         workspace: &WorkspaceKey,
         identity: &ResourceIdentity,
     ) -> Result<Option<CloseHandle>, String> {
-        (self.0)(host)
+        host.close_host()
             .ok_or_else(|| "Unsupported close kind".to_owned())?
-            .admit_session_close(id, workspace, identity)
+            .admit(KIND_ID, id, workspace, identity)
     }
 
     fn confirms(&self, host: &dyn TabHost, identity: &ResourceIdentity) -> bool {
-        (self.0)(host).is_some_and(|host| host.confirms_session_close(identity))
+        host.close_host()
+            .is_some_and(|host| host.confirms(KIND_ID, identity))
     }
 
     fn settle(&self, host: &dyn TabHost, resource: &ResourcePlacementId, phase: SettlePhase) {
-        if let Some(host) = (self.0)(host) {
-            host.settle_session_close(resource, phase);
+        if let Some(host) = host.close_host() {
+            host.settle(KIND_ID, resource, phase);
         }
     }
 }

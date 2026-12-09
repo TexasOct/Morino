@@ -14,7 +14,10 @@ use octarium_ui_window::dock::tabs::DockCopy;
 use super::pane::projection::Pane;
 use octarium_ui_window::window::{
     kinds::TabRegistry,
-    tab::{TabHost, TabMenuHost, TabPresentationHost},
+    tab::{
+        TabCloseHost, TabDragHost, TabHost, TabMenuHost, TabPersistenceHost, TabPresentationHost,
+        TabResourceHost, TabSelectionHost,
+    },
 };
 
 use super::ViewState;
@@ -46,16 +49,10 @@ pub(crate) fn registry() -> TabRegistry {
             octarium_ui_sessions::window::kind::SessionKindHost
         )),
     ));
-    registry.register(Box::new(octarium_ui_terminal::kind::TerminalKind::new(
-        kind_host!(octarium_ui_terminal::kind::TerminalKindHost),
-    )));
-    registry.register(Box::new(octarium_ui_files::kind::FileKind::new(
-        kind_host!(octarium_ui_files::kind::FileKindHost),
-    )));
+    registry.register(Box::new(octarium_ui_terminal::kind::TerminalKind::new()));
+    registry.register(Box::new(octarium_ui_files::kind::FileKind::new()));
     registry.register(Box::new(octarium_ui_browser::kind::BrowserKind::new()));
-    registry.register(Box::new(octarium_ui_git::view::git::tab::GitKind::new(
-        kind_host!(octarium_ui_git::view::git::tab::GitKindHost),
-    )));
+    registry.register(Box::new(octarium_ui_git::view::git::tab::GitKind::new()));
     registry
 }
 
@@ -84,18 +81,111 @@ impl TabHost for ViewState {
         Some(self)
     }
 
-    fn state(&self, kind: &'static str) -> Option<&dyn Any> {
-        (kind == octarium_ui_browser::tab::KIND_ID)
-            .then(|| ViewState::browser_window(self) as &dyn Any)
+    fn selection_host(&self) -> Option<&dyn TabSelectionHost> {
+        Some(self)
+    }
+
+    fn persistence_host(&self) -> Option<&dyn TabPersistenceHost> {
+        Some(self)
+    }
+
+    fn close_host(&self) -> Option<&dyn TabCloseHost> {
+        Some(self)
+    }
+
+    fn drag_host(&self) -> Option<&dyn TabDragHost> {
+        Some(self)
+    }
+
+    fn resource_host(&self) -> Option<&dyn TabResourceHost> {
+        Some(self)
+    }
+
+    fn state(&self, kind: &'static str) -> Option<Box<dyn Any>> {
+        if kind == octarium_ui_browser::tab::KIND_ID {
+            return Some(Box::new(ViewState::browser_window(self).clone()));
+        }
+        if kind == octarium_ui_git::view::git::tab::KIND_ID {
+            return self
+                .model
+                .with(|model| model.git.scope.clone())
+                .map(|scope| Box::new(scope) as Box<dyn Any>);
+        }
+        None
     }
 }
 
 impl TabPresentationHost for ViewState {
-    fn presentation(&self, kind: &'static str, copy: Option<DockCopy>) -> Option<Box<dyn Any>> {
-        match kind {
-            octarium_ui_browser::tab::KIND_ID => Some(Box::new(copy?)),
-            _ => None,
+    fn presentation(
+        &self,
+        kind: &'static str,
+        item: &octarium_ui_window::pane::PaneItem,
+        status: Option<nsh_core::prelude::Memo<octarium_ui_theme::style::StatusLight>>,
+        copy: Option<DockCopy>,
+    ) -> Option<Box<dyn Any>> {
+        if kind == octarium_ui_browser::tab::KIND_ID {
+            return Some(Box::new(copy?));
         }
+        if kind == octarium_ui_sessions::window::tab::KIND_ID {
+            let key = item.as_session()?;
+            let saved = self.sessions_window().saved_session_tab_labels.get();
+            let cached = saved
+                .as_ref()
+                .filter(|(workspace, _)| workspace == &key.workspace)
+                .and_then(|(_, labels)| labels.get(&key.session.0));
+            let (facts, state) = self.model.with(|model| {
+                (
+                    model.session_tab_facts(key, cached),
+                    model
+                        .sessions
+                        .iter()
+                        .find(|row| &row.key == key)
+                        .map(|row| row.state.clone()),
+                )
+            });
+            return Some(Box::new(octarium_ui_sessions::window::tab::TabHost {
+                facts,
+                state,
+                status,
+                copy,
+            }));
+        }
+        if kind == octarium_ui_files::view::files::KIND_ID {
+            let file = item.as_file()?;
+            let workspace = self.model.with(|model| model.selected.clone())?;
+            let active = self
+                .model
+                .with(|model| model.active_file.as_ref() == Some(file));
+            let label = if active {
+                self.file_editor(&workspace).and_then(|editor| {
+                    let view = editor.view();
+                    octarium_ui_files::view::editor::file_tab_label(&view)
+                })
+            } else {
+                None
+            };
+            let connected = self.model.with(|model| model.connected);
+            return Some(Box::new(octarium_ui_files::view::files::TabHost {
+                label,
+                connected,
+                copy,
+            }));
+        }
+        if kind == octarium_ui_terminal::view::KIND_ID {
+            let request = item.as_terminal()?;
+            let projection = self
+                .terminal_window()
+                .mounts
+                .projections()
+                .with(|bindings| bindings.get(&request).cloned());
+            return Some(Box::new(octarium_ui_terminal::view::TabHost {
+                projection,
+                agent_kind: None,
+                status,
+                copy,
+            }));
+        }
+        None
     }
 }
 

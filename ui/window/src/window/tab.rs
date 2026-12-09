@@ -60,22 +60,135 @@ pub trait TabHost {
         None
     }
 
+    /// The window's selection actions for a kind.
+    fn selection_host(&self) -> Option<&dyn TabSelectionHost> {
+        None
+    }
+
+    /// The window's payload persistence for a kind.
+    fn persistence_host(&self) -> Option<&dyn TabPersistenceHost> {
+        None
+    }
+
+    /// The window's close policy for a kind.
+    fn close_host(&self) -> Option<&dyn TabCloseHost> {
+        None
+    }
+
+    /// The window's drag actions for a kind.
+    fn drag_host(&self) -> Option<&dyn TabDragHost> {
+        None
+    }
+
+    /// The window's resource identity for a kind.
+    fn resource_host(&self) -> Option<&dyn TabResourceHost> {
+        None
+    }
+
     /// The kind's own window state, opaque here so no feature type enters
     /// this crate.
-    fn state(&self, _kind: &'static str) -> Option<&dyn Any> {
+    fn state(&self, _kind: &'static str) -> Option<Box<dyn Any>> {
         None
     }
 }
 
 /// Facts a kind renders, produced by the window and left opaque to it.
 pub trait TabPresentationHost {
-    fn presentation(&self, kind: &'static str, copy: Option<DockCopy>) -> Option<Box<dyn Any>>;
+    fn presentation(
+        &self,
+        kind: &'static str,
+        item: &PaneItem,
+        status: Option<Memo<octarium_ui_theme::style::StatusLight>>,
+        copy: Option<DockCopy>,
+    ) -> Option<Box<dyn Any>>;
 }
 
 /// The window's create command and its availability, per registered kind.
 pub trait TabMenuHost {
     fn menu_blocked(&self, kind: &'static str) -> bool;
     fn create(&self, kind: &'static str);
+    /// Creating a specific agent terminal for a kind that offers profiles.
+    fn create_agent(
+        &self,
+        kind: &'static str,
+        agent: octarium_domain::workspace::TerminalAgentKind,
+    ) {
+        let _ = (kind, agent);
+    }
+}
+
+/// Dragging a kind's tab: preparation, polling and the captured authority.
+pub trait TabDragHost {
+    fn prepare(
+        &self,
+        kind: &'static str,
+        capture: &dyn Any,
+        target: LeafId,
+        edge: Option<Edge>,
+        index: Option<usize>,
+    ) -> Preparation;
+    fn poll(&self, kind: &'static str, pending: &dyn Any, capture: &dyn Any) -> PollResult;
+    fn identity(
+        &self,
+        kind: &'static str,
+        item: &PaneItem,
+        workspace: &WorkspaceKey,
+    ) -> Option<ResourceIdentity>;
+    fn authority(
+        &self,
+        _kind: &'static str,
+        _item: &PaneItem,
+        _workspace: &WorkspaceKey,
+    ) -> Option<std::sync::Arc<dyn Any>> {
+        None
+    }
+    fn authority_is_current(&self, _kind: &'static str, _capture: &dyn Any) -> bool {
+        true
+    }
+}
+
+/// The identity a kind's tab resolves to, as the window asks it.
+pub trait TabResourceHost {
+    fn resource(&self, kind: &'static str, item: &PaneItem) -> Option<ResourceIdentity>;
+}
+
+/// A kind's close policy as the window asks it.
+pub trait TabCloseHost {
+    fn requirement(&self, kind: &'static str, item: &PaneItem) -> CloseKind;
+    fn summary(&self, kind: &'static str, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem>;
+    fn admit(
+        &self,
+        kind: &'static str,
+        id: u64,
+        workspace: &WorkspaceKey,
+        identity: &ResourceIdentity,
+    ) -> Result<Option<CloseHandle>, String>;
+    fn confirms(&self, kind: &'static str, identity: &ResourceIdentity) -> bool;
+    /// Closing a tab whose resource was never opened.
+    fn unopened(&self, _kind: &'static str, _item: &PaneItem) -> bool {
+        false
+    }
+    /// Settling a completed close, per phase.
+    fn settle(&self, _kind: &'static str, _resource: &ResourcePlacementId, _phase: SettlePhase) {}
+}
+
+/// Saving and restoring a kind's tab payload.
+pub trait TabPersistenceHost {
+    fn save(&self, kind: &'static str, item: &PaneItem) -> Option<WorkspacePanelPayload>;
+    fn restore(
+        &self,
+        kind: &'static str,
+        workspace: &WorkspaceKey,
+        payload: WorkspacePanelPayload,
+    ) -> Result<PaneItem, String>;
+}
+
+/// Moving and selecting a kind's tab in the window.
+pub trait TabSelectionHost {
+    fn select(&self, kind: &'static str, item: &PaneItem);
+    fn restore_host(&self, kind: &'static str, item: &PaneItem, workspace: &WorkspaceKey);
+    fn after_drop(&self, kind: &'static str, item: &PaneItem);
+    fn blocks_navigation(&self, kind: &'static str) -> bool;
 }
 
 /// How far a drop got before the host commits it.

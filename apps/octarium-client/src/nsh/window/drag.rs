@@ -8,7 +8,7 @@ use octarium_ui_window::{
 };
 
 use super::{
-    FilesHandle, ViewState, kinds,
+    ViewState, kinds,
     pane::{item::PaneItem, placement::ResourcePlacementId, projection::Pane},
 };
 

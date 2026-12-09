@@ -2,10 +2,7 @@
 use octarium_protocol::ClientIdentity;
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
+use std::{thread, time::Duration};
 
 use octarium_api::{Command, CommandResult, ErrorCode, Query, QueryResult, RequestHandle};
 use octarium_client::service_tests::{

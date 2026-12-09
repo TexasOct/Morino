@@ -25,7 +25,7 @@ use octarium_ui_git::{
     runtime::GitHandle,
 };
 use octarium_ui_ipc::async_runtime;
-use octarium_ui_workspace::snapshot::{self, Latest, Snapshot, Status};
+use octarium_ui_workspace::snapshot::{Snapshot, Status};
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
 #[path = "runtime/native_history_pages.rs"]
@@ -370,7 +370,7 @@ fn revisiting_and_archiving_a_workspace_does_not_block_its_same_root_neighbor() 
 
 #[test]
 fn link_loss_retains_model_and_selection_for_link_recovery() {
-    let (connection, mut daemon, key, _directory) = observed_workspace_fixture();
+    let (connection, daemon, key, _directory) = observed_workspace_fixture();
     let observed = wait_model(&connection, |model| model.service.is_some());
     let request = observed.request;
     assert_eq!(observed.selected.as_ref(), Some(&key));
@@ -436,7 +436,7 @@ fn link_loss_reconnects_and_reacquires_the_same_workspace() {
 
 #[test]
 fn switching_workspace_during_link_recovery_acquires_latest_selection() {
-    let (connection, mut daemon, key_a, directory) = observed_workspace_fixture();
+    let (connection, daemon, key_a, directory) = observed_workspace_fixture();
     let root = directory.path().join("project").canonicalize().unwrap();
     let key_b = daemon
         .control()
@@ -506,7 +506,7 @@ fn switching_workspace_during_link_recovery_acquires_latest_selection() {
 fn link_loss_keeps_open_session_messages_until_recovery_begins() {
     use octarium_api::commands::SessionOpenSource;
 
-    let (connection, mut daemon, workspace, directory) = observed_workspace_fixture();
+    let (connection, daemon, workspace, directory) = observed_workspace_fixture();
     wait_model(&connection, |model| model.service.is_some());
     let control = daemon.control();
     let root = directory.path().join("project").canonicalize().unwrap();

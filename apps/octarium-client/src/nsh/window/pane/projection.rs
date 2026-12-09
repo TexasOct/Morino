@@ -4,7 +4,7 @@ use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_window::window::close::{CloseKind, ClosePhase, ClosePrompt};
 
 use super::placement::{Destinations, Placements, ResourceIdentity, ResourcePlacementId};
-pub(crate) use crate::nsh::window::pane::item::PaneItem;
+use crate::nsh::window::pane::item::PaneItem;
 use crate::nsh::window::{ViewState, closing::CloseCapture, kinds};
 
 /// Evaluates all tabs in a pane to decide whether closing the whole pane needs confirmation.

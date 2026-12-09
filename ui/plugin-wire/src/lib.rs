@@ -5,9 +5,11 @@
 //! plugin compiled separately can speak it. The window keeps its Rust traits;
 //! this crate is what an external implementation is translated into.
 
+pub mod facts;
 pub mod ids;
 pub mod manifest;
 
+pub use facts::HostFacts;
 pub use ids::KindId;
 pub use manifest::{BodyKind, Capabilities, PluginManifest};
 

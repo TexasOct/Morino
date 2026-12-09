@@ -4,7 +4,7 @@
 //! client created under its own owner, and reads one frame's host facts
 //! instead of reaching into the client's model.
 
-use octarium_api::{ServiceId, WorkspaceKey};
+pub use octarium_ui_plugin_wire::HostFacts;
 
 use crate::slot::StoreSlotFactory;
 
@@ -13,22 +13,6 @@ use crate::slot::StoreSlotFactory;
 pub enum PublishPhase {
     Before,
     After,
-}
-
-/// The observation identity and connection facts one frame is driven for.
-///
-/// The window owns these; a plugin reads them here rather than through the
-/// window model, so closing ownership, drag scope and navigation blocking all
-/// keep answering from the same source.
-#[derive(Clone, Copy, Debug)]
-pub struct HostFacts<'a> {
-    pub request: u64,
-    pub service: Option<&'a ServiceId>,
-    pub selected: Option<&'a WorkspaceKey>,
-    pub connected: bool,
-    pub observing: bool,
-    /// The worker snapshot for this frame was accepted and published.
-    pub accepted_snapshot: bool,
 }
 
 /// One built-in window plugin.

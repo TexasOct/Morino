@@ -4,5 +4,6 @@ name              = "octarium-ui-plugin-wire"
 version.workspace = true
 
 [dependencies]
-serde.workspace      = true
-serde_json.workspace = true
+octarium-api.workspace = true
+serde.workspace        = true
+serde_json.workspace   = true

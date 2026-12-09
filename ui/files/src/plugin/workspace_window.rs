@@ -8,33 +8,39 @@ use octarium_ui_plugin::{
 };
 use octarium_ui_runtime::feature::FeatureHandles;
 
-use super::FilesHandle;
+use super::FilesPublications;
 use crate::{
-    runtime::FilesWorkspaceOwner,
     store::{self, FilesSlot, FilesSlotFactory},
     window::FilesWindowState,
 };
 
-/// The window facts and the store table the Files plugin needs.
-///
-/// Files keeps no field on the client's model: it writes its own store, which
-/// the window's store table.
+pub struct FilesPlugin;
 
-pub trait FilesPluginHost: 'static {
-    type Owner: FilesWorkspaceOwner;
-
-    fn files_state(&self) -> &FilesWindowState;
-    fn files_connection_present(&self) -> bool;
+/// The publication view, when this frame carries the Files runtime.
+fn files<'a>(services: &'a FrameServices<'_>) -> Option<&'a FilesPublications> {
+    services
+        .table::<FeatureHandles>()
+        .and_then(|table| table.get::<FilesPublications>())
 }
 
-pub struct FilesPlugin;
+fn files_present(services: &FrameServices<'_>) -> bool {
+    files(services).is_some()
+}
+
+/// Whether the file editor is composing, which only it can change.
+fn files_composing(services: &FrameServices<'_>) -> bool {
+    services
+        .window
+        .get::<FilesWindowState>()
+        .is_some_and(|window| window.composing.get_untracked())
+}
 
 /// The selected workspace's active canonical file, from the observation the
 /// window's store holds. A view published for another scope answers nothing.
-fn compute_active_file<O: FilesWorkspaceOwner>(
+fn compute_active_file(
     slot: FilesSlot,
     facts: &HostFacts<'_>,
-    files: Option<&FilesHandle<O>>,
+    files: Option<&FilesPublications>,
 ) -> Option<WorkspaceFileId> {
     let workspace: &WorkspaceKey = facts.selected?;
     slot.with(|store| {
@@ -46,24 +52,22 @@ fn compute_active_file<O: FilesWorkspaceOwner>(
     })
 }
 
-impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
+impl WorkspaceWindowPlugin for FilesPlugin {
     fn store_factories(&self) -> Vec<Box<dyn StoreSlotFactory>> {
         vec![Box::new(FilesSlotFactory)]
     }
 
-    fn on_snapshot(&self, host: &H, services: &FrameServices<'_>, facts: &HostFacts<'_>) {
-        if !host.files_connection_present() {
+    fn on_snapshot(&self, services: &FrameServices<'_>, facts: &HostFacts<'_>) {
+        if !files_present(services) {
             return;
         }
         let Some(slot) = store::slot(services.stores) else {
             return;
         };
-        let files = services
-            .table::<FeatureHandles>()
-            .and_then(|table| table.get::<FilesHandle<H::Owner>>());
+        let files = files(services);
         let active = compute_active_file(slot, facts, files);
         slot.write(|store| {
-            store.apply_window_state(active, host.files_state().composing.get_untracked());
+            store.apply_window_state(active, files_composing(services));
         });
         if let Some(files) = files {
             let _ = files.try_take();
@@ -74,18 +78,18 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
         }
     }
 
-    fn on_publish(&self, host: &H, services: &FrameServices<'_>, phase: FramePhase) {
+    fn on_publish(&self, services: &FrameServices<'_>, phase: FramePhase) {
         if phase == FramePhase::PublishBefore
             && let Some(slot) = store::slot(services.stores)
         {
             // Only the file editor can change Files Tree's composition state.
-            let composing = host.files_state().composing.get_untracked();
+            let composing = files_composing(services);
             slot.write(|store| store.set_composing(composing));
         }
     }
 
-    fn on_frame(&self, host: &H, services: &FrameServices<'_>, facts: &HostFacts<'_>) -> bool {
-        if !host.files_connection_present() {
+    fn on_frame(&self, services: &FrameServices<'_>, facts: &HostFacts<'_>) -> bool {
+        if !files_present(services) {
             return false;
         }
         let Some(slot) = store::slot(services.stores) else {
@@ -93,7 +97,7 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
         };
         let files_handle = services
             .table::<FeatureHandles>()
-            .and_then(|table| table.get::<FilesHandle<H::Owner>>());
+            .and_then(|table| table.get::<FilesPublications>());
         if !facts.accepted_snapshot
             && let Some(files) = files_handle
             && let Some(scoped) = files.try_take()
@@ -102,7 +106,7 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
             slot.write(|store| store.apply_frame(scoped.value));
         }
         let active = compute_active_file(slot, facts, files_handle);
-        let composing = host.files_state().composing.get_untracked();
+        let composing = files_composing(services);
         slot.write(|store| store.apply_window_state(active, composing));
         false
     }

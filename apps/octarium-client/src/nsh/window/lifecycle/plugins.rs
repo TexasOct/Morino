@@ -1,21 +1,8 @@
 //! Workspace window mount plugins bridging Runtime feature handles into `ViewState`.
 
-use octarium_ui_files::plugin::FilesPluginHost;
 use octarium_ui_workspace::window::WorkspaceWindowMount;
 
 use super::*;
-
-impl FilesPluginHost for ViewState {
-    type Owner = crate::RemoteWorkspace;
-
-    fn files_state(&self) -> &FilesWindow {
-        self.files_window()
-    }
-
-    fn files_connection_present(&self) -> bool {
-        self.connection.is_some()
-    }
-}
 
 impl octarium_ui_git::view::git::GitDockHost for ViewState {
     fn git_model(&self) -> Prop<octarium_ui_git::reader::GitView> {
@@ -460,7 +447,7 @@ impl ViewState {
     }
 }
 
-pub(super) fn install_workspace_window_plugins() -> WorkspaceWindowMount<ViewState> {
+pub(super) fn install_workspace_window_plugins() -> WorkspaceWindowMount {
     let mut mount = WorkspaceWindowMount::default();
     for plugin in
         super::client_plugins(None).expect("window plugin registration without runtime cannot fail")

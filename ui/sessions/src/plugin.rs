@@ -6,10 +6,7 @@ use std::sync::{Mutex, atomic::AtomicUsize};
 
 use octarium_logging::Logger;
 use octarium_ui_plugin::{
-    api::{
-        runtime::{FeatureRuntime, RequestGate, RuntimeEnv},
-        workspace_window::WorkspaceWindowPlugin,
-    },
+    api::runtime::{FeatureRuntime, RequestGate, RuntimeEnv},
     host::runtime::{FeatureHandles, FeatureRegistry},
     plugin::Plugin,
 };
@@ -135,13 +132,12 @@ pub fn install<O: SessionsWorkspaceOwner>(
     registry.register(feature);
 }
 
-pub fn plugin<C, O: SessionsWorkspaceOwner>(
+pub fn plugin<O: SessionsWorkspaceOwner>(
     env: Option<&RuntimeEnv>,
     runtime: Option<tokio::runtime::Handle>,
     logger: Option<Logger>,
-) -> Plugin<C, SessionsHandle>
+) -> Plugin<SessionsHandle>
 where
-    SessionsPlugin: WorkspaceWindowPlugin<C>,
 {
     let (handle, gate, feature) = match env {
         Some(env) => {
@@ -153,6 +149,7 @@ where
         None => (None, None, None),
     };
     Plugin {
+        extra_handles: Vec::new(),
         feature,
         gate,
         window: Some(Box::new(SessionsPlugin)),

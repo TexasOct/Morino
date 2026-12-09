@@ -16,27 +16,31 @@ use crate::{
 };
 
 /// Everything one built-in plugin contributes to the runtime worker and window host.
-pub struct Plugin<C, H> {
+pub struct Plugin<H> {
     pub feature: Option<Box<dyn FeatureRuntime>>,
     pub gate: Option<Box<dyn RequestGate>>,
-    pub window: Option<Box<dyn WorkspaceWindowPlugin<C>>>,
+    pub window: Option<Box<dyn WorkspaceWindowPlugin>>,
     pub manifest: PluginManifest,
     pub handle: Option<H>,
+    /// Further handles the runtime registers beside `handle`, for readers that
+    /// cannot name its type.
+    pub extra_handles: Vec<Box<dyn FnOnce(&mut FeatureHandles)>>,
 }
 
 type HandleInsert = Box<dyn FnOnce(&mut FeatureHandles)>;
 
 /// Type-erased registration record produced from [`Plugin`] via [`registration`].
-pub struct Registration<C> {
+pub struct Registration {
     pub feature: Option<Box<dyn FeatureRuntime>>,
     pub gate: Option<Box<dyn RequestGate>>,
-    pub window: Option<Box<dyn WorkspaceWindowPlugin<C>>>,
+    pub window: Option<Box<dyn WorkspaceWindowPlugin>>,
     pub manifest: PluginManifest,
     insert_handle: Option<HandleInsert>,
+    extra_handles: Vec<Box<dyn FnOnce(&mut FeatureHandles)>>,
 }
 
 /// Converts a typed [`Plugin`] into a homogeneous [`Registration`] for host lists.
-pub fn registration<C, H: Any + Send + Sync + 'static>(plugin: Plugin<C, H>) -> Registration<C> {
+pub fn registration<H: Any + Send + Sync + 'static>(plugin: Plugin<H>) -> Registration {
     Registration {
         feature: plugin.feature,
         gate: plugin.gate,
@@ -45,13 +49,17 @@ pub fn registration<C, H: Any + Send + Sync + 'static>(plugin: Plugin<C, H>) -> 
         insert_handle: plugin.handle.map(|handle| {
             Box::new(move |handles: &mut FeatureHandles| handles.insert(handle)) as _
         }),
+        extra_handles: plugin.extra_handles,
     }
 }
 
-impl<C> Registration<C> {
+impl Registration {
     pub fn install_runtime(self, handles: &mut FeatureHandles, registry: &mut FeatureRegistry) {
         self.check_schema();
         if let Some(insert) = self.insert_handle {
+            insert(handles);
+        }
+        for insert in self.extra_handles {
             insert(handles);
         }
         if let Some(gate) = self.gate {
@@ -62,7 +70,7 @@ impl<C> Registration<C> {
         }
     }
 
-    pub fn install_window(self, mount: &mut WorkspaceWindowMount<C>) {
+    pub fn install_window(self, mount: &mut WorkspaceWindowMount) {
         self.check_schema();
         let Self {
             window, manifest, ..

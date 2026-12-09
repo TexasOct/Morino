@@ -43,31 +43,31 @@ impl FrameServices<'_> {
 /// A plugin is told which stage it is in, its own tables and one frame's
 /// [`HostFacts`]. Feature data lives in the plugin's own store, so there is no
 /// model type parameter here to write through.
-pub trait WorkspaceWindowPlugin<C> {
+pub trait WorkspaceWindowPlugin {
     /// Feature stores this plugin renders from. The client creates each one
     /// under the window's owner before the first callback.
     fn store_factories(&self) -> Vec<Box<dyn StoreSlotFactory>> {
         Vec::new()
     }
 
-    fn on_pre_frame(&self, _cx: &C, _services: &FrameServices<'_>) {}
+    fn on_pre_frame(&self, _services: &FrameServices<'_>) {}
 
-    fn on_before_snapshot(&self, _cx: &C, _services: &FrameServices<'_>) {}
+    fn on_before_snapshot(&self, _services: &FrameServices<'_>) {}
 
-    fn on_snapshot(&self, _cx: &C, _services: &FrameServices<'_>, _facts: &HostFacts<'_>) {}
+    fn on_snapshot(&self, _services: &FrameServices<'_>, _facts: &HostFacts<'_>) {}
 
     /// Called around the accepted model's publication. Only
     /// [`FramePhase::PublishBefore`] and [`FramePhase::PublishAfter`] arrive here.
-    fn on_publish(&self, _cx: &C, _services: &FrameServices<'_>, _phase: FramePhase) {}
+    fn on_publish(&self, _services: &FrameServices<'_>, _phase: FramePhase) {}
 
     /// Write this frame's feature data.
     ///
     /// The answer says whether a scoped publication reached the plugin's store,
     /// so the window can run the work that follows a publication without
     /// knowing which feature produced it.
-    fn on_frame(&self, _cx: &C, _services: &FrameServices<'_>, _facts: &HostFacts<'_>) -> bool {
+    fn on_frame(&self, _services: &FrameServices<'_>, _facts: &HostFacts<'_>) -> bool {
         false
     }
 
-    fn on_cleanup(&self, _cx: &C, _services: &FrameServices<'_>) {}
+    fn on_cleanup(&self, _services: &FrameServices<'_>) {}
 }

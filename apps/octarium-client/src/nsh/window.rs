@@ -173,7 +173,7 @@ pub(crate) struct ViewState {
     pub(crate) content_focus: focus::Registry,
     pub(super) tab_registry: Rc<octarium_ui_window::window::kinds::TabRegistry>,
     window_features: Rc<octarium_ui_window::feature::WindowFeatureHandles>,
-    workspace_mount: Rc<octarium_ui_workspace::window::WorkspaceWindowMount<ViewState>>,
+    workspace_mount: Rc<octarium_ui_workspace::window::WorkspaceWindowMount>,
     /// Feature-owned stores, created under this window's owner. The client
     /// moves them and never names a feature store type.
     pub(super) stores: Rc<octarium_ui_window::slot::StoreSlots>,

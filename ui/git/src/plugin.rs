@@ -1,10 +1,7 @@
 //! Git's runtime plugin, installation entry point, and installed handle.
 
 use octarium_ui_plugin::{
-    api::{
-        runtime::{FeatureRuntime, RuntimeEnv},
-        workspace_window::WorkspaceWindowPlugin,
-    },
+    api::runtime::{FeatureRuntime, RuntimeEnv},
     plugin::Plugin,
 };
 use tokio::sync::mpsc;
@@ -36,10 +33,7 @@ pub fn install(env: &RuntimeEnv) -> std::io::Result<(GitHandle, Box<dyn FeatureR
     Ok((handle, feature))
 }
 
-pub fn plugin<C>(env: Option<&RuntimeEnv>) -> std::io::Result<Plugin<C, GitHandle>>
-where
-    GitPlugin: WorkspaceWindowPlugin<C>,
-{
+pub fn plugin(env: Option<&RuntimeEnv>) -> std::io::Result<Plugin<GitHandle>> {
     let (handle, feature) = match env {
         Some(env) => {
             let (handle, feature) = install(env)?;
@@ -49,6 +43,7 @@ where
     };
     Ok(Plugin {
         feature,
+        extra_handles: Vec::new(),
         gate: None,
         window: Some(Box::new(GitPlugin)),
         manifest: octarium_ui_plugin_wire::PluginManifest::builtin(

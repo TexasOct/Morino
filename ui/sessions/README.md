@@ -14,7 +14,7 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 | `plugin/` | `install` entry point, handle/plugin exports, and plugin submodule wiring |
 | `plugin/runtime.rs` | `SessionsFeature` (`FeatureRuntime`: scope lifecycle, catalog, poll, shutdown) |
 | `plugin/prewarm.rs` | prewarmed session observations and cached reading details |
-| `plugin/workspace_window.rs` | `SessionsPlugin` (`WorkspaceWindowPlugin`) and `SessionsWindowHost` |
+| `plugin/workspace_window.rs` | `SessionsPlugin` (`WorkspaceWindowPlugin`): the store factory and the two store writes; the publication loop runs in the client window |
 | `plugin/request_gate.rs` | `SessionsStopGate` (`RequestGate` closing the session mailbox on stop) |
 | `plugin/handle.rs` | `SessionsHandle` non-blocking UI command and demand ingress |
 | `plugin/publication.rs` | `SessionsPublication` slice and coalescing `SessionsSlot` |

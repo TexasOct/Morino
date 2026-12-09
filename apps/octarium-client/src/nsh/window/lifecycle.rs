@@ -7,30 +7,25 @@ mod tests;
 
 pub(super) fn client_plugins(
     env: Option<&octarium_ui_runtime::feature::RuntimeEnv>,
-) -> std::io::Result<Vec<octarium_ui_workspace::window::Registration<ViewState>>> {
+) -> std::io::Result<Vec<octarium_ui_workspace::window::Registration>> {
     use octarium_ui_workspace::window::registration;
     Ok(vec![
         registration(octarium_ui_git::plugin::plugin(env)?),
-        registration(octarium_ui_terminal::plugin::plugin::<
-            _,
-            crate::RemoteWorkspace,
-        >(env)),
-        registration(octarium_ui_files::plugin::plugin::<
-            _,
-            crate::RemoteWorkspace,
-            _,
-        >(
-            env, crate::preferences::ClientDraftPersistenceHost
-        )),
-        registration(octarium_ui_sessions::plugin::plugin::<
-            _,
-            crate::RemoteWorkspace,
-        >(
-            env,
-            env.is_some()
-                .then(|| crate::async_runtime::runtime().clone()),
-            env.is_some().then(crate::logging::logger).flatten(),
-        )),
+        registration(octarium_ui_terminal::plugin::plugin::<crate::RemoteWorkspace>(env)),
+        registration(
+            octarium_ui_files::plugin::plugin::<crate::RemoteWorkspace, _>(
+                env,
+                crate::preferences::ClientDraftPersistenceHost,
+            ),
+        ),
+        registration(
+            octarium_ui_sessions::plugin::plugin::<crate::RemoteWorkspace>(
+                env,
+                env.is_some()
+                    .then(|| crate::async_runtime::runtime().clone()),
+                env.is_some().then(crate::logging::logger).flatten(),
+            ),
+        ),
     ])
 }
 
@@ -280,7 +275,7 @@ impl ViewState {
         cleanup(move || {
             releasing
                 .workspace_mount
-                .cleanup(&releasing, &releasing.frame_services());
+                .cleanup(&releasing.frame_services());
             releasing.sessions_cleanup()
         });
         state
@@ -293,14 +288,13 @@ impl ViewState {
         self.poll_drag_activation();
         self.poll_close_jobs();
         self.poll_name();
-        self.workspace_mount.pre_frame(self, &self.frame_services());
+        self.workspace_mount.pre_frame(&self.frame_services());
         self.sessions_pre_frame();
         let Some(poller) = &self.connection else {
             return;
         };
         let model = self.model;
-        self.workspace_mount
-            .before_snapshot(self, &self.frame_services());
+        self.workspace_mount.before_snapshot(&self.frame_services());
         self.sessions_before_snapshot();
         let mut accepted_snapshot = false;
         if let Some(next) = poller.take().filter(|next| {
@@ -324,11 +318,8 @@ impl ViewState {
             // edit success proofs travel independently of observation.
             let next = Model::from(next);
             let snapshot_facts = super::model::Facts::of(&next);
-            self.workspace_mount.apply_snapshot(
-                self,
-                &self.frame_services(),
-                &snapshot_facts.host(false),
-            );
+            self.workspace_mount
+                .apply_snapshot(&self.frame_services(), &snapshot_facts.host(false));
             let observed = next.status == Status::Observing
                 && model.with_untracked(|current| current.status == Status::OpeningWorkspace);
             let request = next.request;
@@ -355,7 +346,7 @@ impl ViewState {
         let facts = facts.host(accepted_snapshot);
         let published = self
             .workspace_mount
-            .poll_frame(self, &self.frame_services(), &facts);
+            .poll_frame(&self.frame_services(), &facts);
         self.sessions_after_frame(published);
         // The Files and Sessions stores each own their publication's diagnostic;
         // the window shows them once and keeps one error slot.
@@ -387,7 +378,6 @@ impl ViewState {
     /// The poller performs the workspace/request acceptance check before entry.
     pub(super) fn publish_accepted_model(&self, next: Model) {
         self.workspace_mount.publish(
-            self,
             &self.frame_services(),
             octarium_ui_workspace::window::FramePhase::PublishBefore,
         );
@@ -402,7 +392,6 @@ impl ViewState {
         // Plugins read their own stores, so the after-publish phase needs no
         // copy of the model.
         self.workspace_mount.publish(
-            self,
             &self.frame_services(),
             octarium_ui_workspace::window::FramePhase::PublishAfter,
         );

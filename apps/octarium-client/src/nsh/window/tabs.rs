@@ -58,7 +58,7 @@ pub(crate) fn registry() -> TabRegistry {
 ///
 /// Without this a missing registration renders every tab of that kind as
 /// unsupported, long after the plugin declared it.
-pub(crate) fn assert_declared(registry: &TabRegistry, mount: &WorkspaceWindowMount<ViewState>) {
+pub(crate) fn assert_declared(registry: &TabRegistry, mount: &WorkspaceWindowMount) {
     for kind in mount.declared_kinds() {
         assert!(
             registry.get(kind).is_some(),

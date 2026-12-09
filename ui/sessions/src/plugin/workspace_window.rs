@@ -20,14 +20,14 @@ pub struct SessionsPlugin;
 /// publication loop reconciles leaf selection, composer hosts and the creation
 /// acknowledgements, all of which live behind the window's business driver.
 /// The plugin still owns the store slot the window renders from.
-impl<H> WorkspaceWindowPlugin<H> for SessionsPlugin {
+impl WorkspaceWindowPlugin for SessionsPlugin {
     fn store_factories(&self) -> Vec<Box<dyn StoreSlotFactory>> {
         vec![Box::new(SessionsSlotFactory)]
     }
 
     /// Write the accepted worker snapshot, which is authoritative: it may
     /// replace what the previous publication left, including its diagnostic.
-    fn on_snapshot(&self, _cx: &H, services: &FrameServices<'_>, facts: &HostFacts<'_>) {
+    fn on_snapshot(&self, services: &FrameServices<'_>, facts: &HostFacts<'_>) {
         let Some(sessions) = services
             .table::<FeatureHandles>()
             .and_then(|table| table.get::<SessionsHandle>())
@@ -44,7 +44,7 @@ impl<H> WorkspaceWindowPlugin<H> for SessionsPlugin {
     /// Write this frame's scoped publication, and report whether it landed.
     ///
     /// Only the store is the plugin's; the window acts on the answer.
-    fn on_frame(&self, _cx: &H, services: &FrameServices<'_>, facts: &HostFacts<'_>) -> bool {
+    fn on_frame(&self, services: &FrameServices<'_>, facts: &HostFacts<'_>) -> bool {
         if facts.accepted_snapshot {
             return false;
         }

@@ -144,7 +144,40 @@ impl<O: FilesWorkspaceOwner> Clone for FilesHandle<O> {
     }
 }
 
+/// The publication side of a Files handle.
+///
+/// A window plugin only needs the publications, never the owner type the handle
+/// is generic over, so the runtime registers this alongside the handle.
+#[derive(Clone)]
+pub struct FilesPublications {
+    publisher: Publisher,
+    editors: Arc<std::sync::Mutex<HashMap<WorkspaceKey, Editor>>>,
+}
+
+impl FilesPublications {
+    pub fn try_take(&self) -> Option<Scoped<FilesPublication>> {
+        self.publisher.try_take()
+    }
+
+    pub fn snapshot(&self) -> Scoped<FilesPublication> {
+        self.publisher.snapshot()
+    }
+
+    /// One workspace's editor, when the registry is not held elsewhere.
+    pub fn editor(&self, workspace: &WorkspaceKey) -> Option<Editor> {
+        self.editors.try_lock().ok()?.get(workspace).cloned()
+    }
+}
+
 impl<O: FilesWorkspaceOwner> FilesHandle<O> {
+    /// The owner-free view a window plugin reads.
+    pub fn publications(&self) -> FilesPublications {
+        FilesPublications {
+            publisher: self.publisher.clone(),
+            editors: self.editors.clone(),
+        }
+    }
+
     pub fn try_take(&self) -> Option<Scoped<FilesPublication>> {
         self.publisher.try_take()
     }

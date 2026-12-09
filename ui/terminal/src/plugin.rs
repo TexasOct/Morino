@@ -27,9 +27,9 @@ pub fn install<O: BindingOwner + Send + Sync + 'static>(
     (handle, feature)
 }
 
-pub fn plugin<C, O: BindingOwner + Send + Sync + 'static>(
+pub fn plugin<O: BindingOwner + Send + Sync + 'static>(
     env: Option<&RuntimeEnv>,
-) -> Plugin<C, TerminalHandle<O>> {
+) -> Plugin<TerminalHandle<O>> {
     let (handle, feature) = env.map(install::<O>).unzip();
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     let kinds = vec![crate::view::KIND_ID];
@@ -37,6 +37,7 @@ pub fn plugin<C, O: BindingOwner + Send + Sync + 'static>(
     let kinds = Vec::new();
     let manifest = octarium_ui_plugin_wire::PluginManifest::builtin("octarium.terminal", kinds);
     Plugin {
+        extra_handles: Vec::new(),
         feature,
         gate: None,
         window: None,

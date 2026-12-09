@@ -13,12 +13,12 @@ pub struct GitPlugin;
 
 /// Git needs no window: a published view arrives through its runtime handle and
 /// is written to its own store. The handle's presence is the connection check.
-impl<H> WorkspaceWindowPlugin<H> for GitPlugin {
+impl WorkspaceWindowPlugin for GitPlugin {
     fn store_factories(&self) -> Vec<Box<dyn StoreSlotFactory>> {
         vec![Box::new(GitSlotFactory)]
     }
 
-    fn on_snapshot(&self, _cx: &H, services: &FrameServices<'_>, _facts: &HostFacts<'_>) {
+    fn on_snapshot(&self, services: &FrameServices<'_>, _facts: &HostFacts<'_>) {
         let Some(git) = services
             .table::<FeatureHandles>()
             .and_then(|table| table.get::<GitHandle>())
@@ -32,7 +32,7 @@ impl<H> WorkspaceWindowPlugin<H> for GitPlugin {
         }
     }
 
-    fn on_frame(&self, _cx: &H, services: &FrameServices<'_>, facts: &HostFacts<'_>) -> bool {
+    fn on_frame(&self, services: &FrameServices<'_>, facts: &HostFacts<'_>) -> bool {
         if !facts.accepted_snapshot
             && let Some(git) = services
                 .table::<FeatureHandles>()

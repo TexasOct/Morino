@@ -6,10 +6,7 @@ use std::{
 };
 
 use octarium_ui_plugin::{
-    api::{
-        runtime::{FeatureRuntime, RequestGate, RuntimeEnv},
-        workspace_window::WorkspaceWindowPlugin,
-    },
+    api::runtime::{FeatureRuntime, RequestGate, RuntimeEnv},
     host::runtime::{FeatureHandles, FeatureRegistry},
     plugin::Plugin,
 };
@@ -32,10 +29,10 @@ mod tests;
 #[cfg(feature = "test-support")]
 pub use self::handle::FileCreateTicket;
 pub use self::{
-    handle::FilesHandle,
+    handle::{FilesHandle, FilesPublications},
     publication::FilesPublication,
     runtime::FilesFeature,
-    workspace_window::{FilesPlugin, FilesPluginHost},
+    workspace_window::FilesPlugin,
 };
 
 fn build<O, H>(
@@ -101,16 +98,17 @@ pub fn install<O, H>(
     H: DraftPersistenceHost<O>,
 {
     let (handle, gate, feature) = build(env, host);
+    // The window plugin reads publications through the owner-free view.
+    handles.insert(handle.publications());
     handles.insert(handle);
     handles.register_gate(gate);
     registry.register(feature);
 }
 
-pub fn plugin<C, O, H>(env: Option<&RuntimeEnv>, host: H) -> Plugin<C, FilesHandle<O>>
+pub fn plugin<O, H>(env: Option<&RuntimeEnv>, host: H) -> Plugin<FilesHandle<O>>
 where
     O: FilesWorkspaceOwner,
     H: DraftPersistenceHost<O>,
-    FilesPlugin: WorkspaceWindowPlugin<C>,
 {
     let (handle, gate, feature) = match env {
         Some(env) => {
@@ -119,10 +117,20 @@ where
         }
         None => (None, None, None),
     };
+    let extra_handles = handle
+        .as_ref()
+        .map(|handle| {
+            let publications = handle.publications();
+            Box::new(move |handles: &mut FeatureHandles| handles.insert(publications))
+                as Box<dyn FnOnce(&mut FeatureHandles)>
+        })
+        .into_iter()
+        .collect();
     Plugin {
         feature,
         gate,
         window: Some(Box::new(FilesPlugin)),
+        extra_handles,
         manifest: octarium_ui_plugin_wire::PluginManifest::builtin(
             "octarium.files",
             vec![crate::view::files::KIND_ID],

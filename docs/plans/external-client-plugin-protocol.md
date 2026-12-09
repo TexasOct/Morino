@@ -275,7 +275,12 @@ cargo test -p octarium-client --lib nsh::window        # 160/9 基线
   再拿到运行时句柄表 `&dyn Any`（`65f503ff`），宿主 trait 上的 `*_stores`/`*_handle`
   访问器随之删除；Files 的 `poll_file_name`/`poll_file_navigation` 回到窗口自己的帧驱动
   （`f161897c`），因为那两个轮询改的是窗口而不是插件 store。
-- **`&C` 仍是最后一块**：钩子签名还是 `(cx: &C, …)`，因为 sessions 的
+- **`&C` 已移除（`WorkspaceWindowPlugin` 不再有类型参数）**：帧钩子收 `&FrameServices<'_>`
+  （store 表、运行时句柄表、窗口特性表）与 `&HostFacts`。sessions 的发布循环移进客户端窗口，
+  `SessionsWindowHost`/`GitWindowHost`/`FilesPluginHost` 三个宿主 trait 全部删除；
+  Files 通过 `FilesPublications`（无 owner 的发布视图）读句柄，通过 `FrameServices::window`
+  读 composing。`on_frame` 返回「是否有 scoped 发布落进 store」，窗口据此跑发布后续。
+- **旧记录：`&C` 曾是最后一块**：钩子签名还是 `(cx: &C, …)`，因为 sessions 的
   `sessions_state()`、`apply_session_selection`、`dispatch_created_sessions` 等十个方法
   还在宿主 trait 上。要拆掉 `C`，得先给钩子一个窗口特性表（`WindowFeatureHandles`），
   让 `sessions_state()`/`files_state()` 由插件自查，连接存在性由句柄存在性推断；

@@ -243,3 +243,60 @@ cargo test -p octarium-ui-browser --lib
 - **`TabHost` 不得泛型化**：会失去对象安全性（E0038）。
 - **`signal(值)` 而非 `Signal::new`**：本仓库的构造方式。
 - **`signal` 要求 `T: PartialEq`**：store 类型需派生 `PartialEq`。
+
+## 7. 进度记录
+
+已落地（每步单独提交，工作树在各步结束时可编译、测试可跑）：
+
+- **P0**：基线为 **160 passed / 9 failed**（计划记的 159/10 已过时；失败仍全为守护进程/真实编辑器用例）。
+  HEAD 上 lib test 目标本身不编译：`runtime/tests/rename.rs` 在测试搬家后仍靠
+  `use super::*` 借运行时作用域。已改为 `use super::super::*` 并补回 `BackendId` 导入。
+- **P1**：`StoreSlot` / `StoreSlots` / `StoreSlotFactory` 落在 **`ui/plugin/src/slot.rs`**。
+  `ui/plugin` 在 `ui/window` 之下，而 `WorkspaceWindowPlugin::store_factories()` 必须能命名工厂类型，
+  所以词汇放在 `ui/plugin`，`ui/window/src/slot.rs` 再导出。
+  `create_stores(factories, &Owner)` 在 `ui/window`：它在 `owner.run(..)` 内调用各工厂，
+  因此句柄里不会出现响应式单元。
+- **P2**：`GitStore` + `GitSlot` + `GitSlotFactory` 在 `ui/git/src/store.rs`；客户端只持有
+  `StoreSlots`，13 处读点改走 `store::with_store` / `scope` / `observed_summary`。
+- **P3**：`HostFacts` 已接入 `on_snapshot`（发布中的快照）与 `on_frame`（当前帧）；
+  三个 `*PluginHost` 删掉了 `request(model)`。
+  **`HostCommand` 暂缺**：`OpenTab`/`CloseTab` 的载荷是 `PaneItem`、`FocusLeaf` 是 `LeafId`，
+  三者都定义在 `ui/window`，而 `ui/window` 依赖 `ui/plugin`——放进 `ui/plugin` 会成环。
+  当前也没有插件需要发窗口命令（三者都只写自己的 store），所以命令通道没有生产者，
+  等出现第一个真实命令时再放在 `ui/window` 侧定义并由帧驱动执行。
+- **P4**：`FilesStore { view, active_file, composing, error }` 在 `ui/files/src/store.rs`。
+  `FilesModel` 仍返回 `&FilesView`，所以客户端每帧构造一个 `FilesSnapshot`（`Prop::bind`）
+  作为渲染主体，`FilesModel` 因此要求 `PartialEq`，Files 面板参数由 `Signal<M>` 改为 `Prop<M>`。
+  编辑器的 diagnostic 进 store，帧驱动用 `store::take_error` 一次性取走，写入窗口唯一的错误槽。
+  同时修了 `StoreSlots::get`：`StoreSlot` 对一切 `Any` 有 blanket impl，`Box<dyn StoreSlot>`
+  会以自己作答，必须先解引用再 downcast。
+- **P5 第 1 步**：`SessionKindHost` 的 6 个方法并入 `SessionTabHost`，trait 删除；
+  `SessionKind` 的 resolver 类型改为 `Rc<dyn SessionTabHost>`；客户端合成一个 impl。
+- **P7（部分）**：`tests/cases/architecture/plugin_traits.rs` 新增三条守卫——
+  功能 crate 不得定义 `*KindHost` 行为 trait、功能 crate 之间零依赖、客户端不得命名
+  `GitStore`/`FilesStore`/`SessionsStore`。
+
+未完成：
+
+- **P5 第 2–3 步**：`SessionsStore` 与受影响集合。`Model` 仍带
+  `sessions`、`sessions_dirty`、`sessions_reset`、`history`、`viewport_previews`、
+  `viewport_handoffs`、`session_tabs`、`creating`、`created`、`creation_settled`、`watermarks`；
+  `SessionsWindowHost` 仍有 `apply_sessions(model: &mut M, ..)`。
+  读点集中在 `tab_activity`、`conversation`、`dock/tabs`、`first_send`、`persistence`，
+  受影响集合要同时替换 `SessionActivityTracker::collect` 的 `sessions_reset`/`sessions_dirty` 入参。
+- **P6**：未开始（计划本身标为可选）。
+- **P7 余项**：`kind_host!` 仍有 sessions 一个调用者；`Model` 的空壳方法与 resolver 残留
+  要随 P5 一起删。
+
+验收（当前）：
+
+| 命令 | 结果 |
+| --- | --- |
+| `rg 'SessionKindHost' ui apps` | 0 |
+| `rg 'file_authority' apps` | 0（`files_handle` 仍作为 `FilesPluginHost` 的句柄读取器存在） |
+| `rg 'model\.(files\|git)' apps` | 0（`model.sessions` 待 P5） |
+| `rg 'fn .*\(model: &mut Model' apps` | 0 |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo check --workspace --all-targets` | 通过 |
+| `cargo test -p octarium-ui-{files,sessions,terminal,git,browser,window} --lib` | 793 项全过 |
+| `cargo test -p octarium-client --lib nsh::window` | 160 / 9，与 P0 基线一致 |

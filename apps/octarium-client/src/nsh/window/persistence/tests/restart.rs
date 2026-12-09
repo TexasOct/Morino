@@ -138,7 +138,7 @@ fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
         let browser = PaneItem::browser(id.clone());
         let address = BrowserUrl::parse("https://example.com/docs").unwrap();
         assert!(warm.open_tab(browser.clone()));
-        warm.browser_window().urls.update(|urls| {
+        warm.browser_window.urls.update(|urls| {
             urls.insert((workspace.clone(), id.clone()), address.clone());
         });
         let saved = warm.dock_snapshot(&workspace);
@@ -174,7 +174,7 @@ fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
             Some(browser.clone())
         );
         assert_eq!(
-            cold.browser_window()
+            cold.browser_window
                 .urls
                 .with_untracked(|urls| urls.get(&(workspace.clone(), id.clone())).cloned()),
             Some(address)
@@ -183,7 +183,7 @@ fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
         assert!(cold.capture_tab_drag(browser).is_none());
         assert!(
             !cold
-                .browser_window()
+                .browser_window
                 .urls
                 .with_untracked(|urls| urls.contains_key(&(workspace, id)))
         );
@@ -473,9 +473,9 @@ fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
         let left = cold.for_leaf(0);
         let pane = Pane::new(&left);
         let picked = PaneItem::session(a.clone());
-        left.files_window().composing.set(true);
+        left.files_window.composing.set(true);
         pane.select(picked.clone());
-        left.files_window().composing.set(false);
+        left.files_window.composing.set(false);
         assert_eq!(requests(), vec![b.clone(), c.clone()]);
         cold.model.update(|m| m.connected = false);
         pane.select(picked.clone());
@@ -919,7 +919,7 @@ fn confirmed_native_absence_removes_only_its_tab_but_read_failure_does_not() {
         // Logical tab cleanup, not a native-editor custody fixture: populate()
         // creates proposals which cannot be adopted without mounted controls.
         state.cleanup_session_hosts();
-        state.sessions_window().hosts.set(Vec::new());
+        state.sessions_window.hosts.set(Vec::new());
         use octarium_api::{BackendError, ErrorCode, ServiceId, identity::ResourceKey};
         let service = ServiceId {
             backend: a.workspace.backend.clone(),

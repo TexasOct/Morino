@@ -13,12 +13,12 @@ use octarium_ui_plugin_wire::KindId;
 use octarium_ui_window::dock::tabs::DockCopy;
 use octarium_ui_workspace::window::WorkspaceWindowMount;
 
-use super::pane::projection::Pane;
+use super::pane::{item::PaneItem, projection::Pane};
 use octarium_ui_window::window::{
     kinds::TabRegistry,
     tab::{
-        MenuOps, TabCloseHost, TabDragHost, TabHost, TabPersistenceHost, TabPresentationHost,
-        TabResourceHost, TabSelectionHost,
+        MenuOps, ResourceOps, TabCloseHost, TabDragHost, TabHost, TabOps, TabPersistenceHost,
+        TabPresentationHost, TabSelectionHost,
     },
 };
 
@@ -94,13 +94,9 @@ impl TabHost for ViewState {
         Some(self)
     }
 
-    fn resource_host(&self) -> Option<&dyn TabResourceHost> {
-        Some(self)
-    }
-
     fn state(&self, kind: &KindId) -> Option<Box<dyn Any>> {
         if kind == &octarium_ui_browser::tab::KIND_ID {
-            return Some(Box::new(ViewState::browser_window(self).clone()));
+            return Some(Box::new(self.browser_window.clone()));
         }
         if kind == &octarium_ui_git::view::git::tab::KIND_ID {
             return octarium_ui_git::store::scope(&self.stores)
@@ -123,7 +119,7 @@ impl TabPresentationHost for ViewState {
         }
         if kind == &octarium_ui_sessions::window::tab::KIND_ID {
             let key = item.as_session()?;
-            let saved = self.sessions_window().saved_session_tab_labels.get();
+            let saved = self.sessions_window.saved_session_tab_labels.get();
             let cached = saved
                 .as_ref()
                 .filter(|(workspace, _)| workspace == &key.workspace)
@@ -163,7 +159,7 @@ impl TabPresentationHost for ViewState {
         if kind == &octarium_ui_terminal::view::KIND_ID {
             let request = item.as_terminal()?;
             let projection = self
-                .terminal_window()
+                .terminal_window
                 .mounts
                 .projections()
                 .with(|bindings| bindings.get(&request).cloned());
@@ -199,6 +195,19 @@ fn creation(kind: &KindId) -> Option<Creation> {
         Some(Creation::Browser)
     } else {
         None
+    }
+}
+
+/// The window commands a kind may call, built once with the window.
+pub(crate) fn ops() -> TabOps {
+    TabOps {
+        menu: menu_ops(),
+        resource: ResourceOps {
+            resource: std::rc::Rc::new(|host: &dyn TabHost, kind: &KindId, item: &PaneItem| {
+                let state = client(host)?;
+                state.resource(kind, item)
+            }),
+        },
     }
 }
 

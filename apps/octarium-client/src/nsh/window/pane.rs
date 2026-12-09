@@ -231,7 +231,7 @@ impl ViewState {
 
     /// Structural retirement is private to successful resource-close resolution.
     pub(crate) fn retire_closed_leaf(&self, id: LeafId) {
-        if self.files_window().activating.get_untracked() {
+        if self.files_window.activating.get_untracked() {
             return;
         }
         let mut tree = self.topology.get_untracked();

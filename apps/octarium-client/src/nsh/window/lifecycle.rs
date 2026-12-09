@@ -39,22 +39,6 @@ impl ViewState {
         })
     }
 
-    pub(crate) fn browser_window(&self) -> &BrowserWindow {
-        &self.browser_window
-    }
-
-    pub(crate) fn files_window(&self) -> &FilesWindow {
-        &self.files_window
-    }
-
-    pub(crate) fn sessions_window(&self) -> &SessionsWindow {
-        &self.sessions_window
-    }
-
-    pub(crate) fn terminal_window(&self) -> &TerminalWindow {
-        &self.terminal_window
-    }
-
     pub(crate) fn navigation_blocked(&self) -> bool {
         self.draft_composing.get() || super::kinds::any_blocks_navigation(self)
     }
@@ -198,7 +182,7 @@ impl ViewState {
             files_window: windows.files,
             sessions_window: windows.sessions,
             terminal_window: windows.terminal,
-            menu_ops: windows.menu,
+            ops: windows.ops,
             workspace_mount,
             stores,
             focused_content: signal(None),
@@ -338,7 +322,7 @@ impl ViewState {
     /// What a feature may read from the window this frame.
     fn window_facts(&self) -> octarium_ui_window::window::WindowFacts {
         octarium_ui_window::window::WindowFacts {
-            files_composing: self.files_window().composing.get_untracked(),
+            files_composing: self.files_window.composing.get_untracked(),
         }
     }
 

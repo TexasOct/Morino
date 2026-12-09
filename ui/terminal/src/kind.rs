@@ -93,12 +93,12 @@ impl TabKind for TerminalKind {
     fn add_menu(
         &self,
         host: &dyn TabHost,
-        menu: &octarium_ui_window::window::tab::MenuOps,
+        ops: &octarium_ui_window::window::tab::TabOps,
     ) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
         use octarium_domain::workspace::TerminalAgentKind;
         use octarium_i18n::message::{MessageId, UiText};
         use octarium_ui_window::dock::menu::{DockMenuEntry, DockMenuIcon, DockMenuSection};
-        let blocked = (menu.blocked)(host, &KIND_ID);
+        let blocked = (ops.menu.blocked)(host, &KIND_ID);
         let mut entries = vec![
             DockMenuEntry {
                 kind: KIND_ID,
@@ -131,16 +131,16 @@ impl TabKind for TerminalKind {
     fn menu_action(
         &self,
         host: &dyn TabHost,
-        menu: &octarium_ui_window::window::tab::MenuOps,
+        ops: &octarium_ui_window::window::tab::TabOps,
         id: &str,
     ) {
         use octarium_domain::workspace::TerminalAgentKind;
         match id {
-            "open-terminal" => (menu.create)(host, &KIND_ID),
+            "open-terminal" => (ops.menu.create)(host, &KIND_ID),
             "terminal-profiles" => {}
             id => {
                 if let Some(kind) = TerminalAgentKind::ALL.iter().find(|kind| kind.name() == id) {
-                    (menu.create_agent)(host, &KIND_ID, *kind);
+                    (ops.menu.create_agent)(host, &KIND_ID, *kind);
                 }
             }
         }
@@ -179,7 +179,12 @@ impl TabKind for TerminalKind {
             .restore(&KIND_ID, workspace, payload)
     }
 
-    fn resource(&self, _host: &dyn TabHost, item: &PaneItem) -> Option<ResourceIdentity> {
+    fn resource(
+        &self,
+        _host: &dyn TabHost,
+        _ops: &octarium_ui_window::window::tab::TabOps,
+        item: &PaneItem,
+    ) -> Option<ResourceIdentity> {
         Some(ResourceIdentity::Terminal {
             binding_request: item.as_terminal()?,
         })
@@ -242,11 +247,25 @@ mod tests {
         TerminalKind::new()
     }
 
+    /// No window commands: a terminal's identity needs none.
+    fn ops() -> octarium_ui_window::window::tab::TabOps {
+        octarium_ui_window::window::tab::TabOps {
+            menu: octarium_ui_window::window::tab::MenuOps {
+                blocked: std::rc::Rc::new(|_, _| false),
+                create: std::rc::Rc::new(|_, _| {}),
+                create_agent: std::rc::Rc::new(|_, _, _| {}),
+            },
+            resource: octarium_ui_window::window::tab::ResourceOps {
+                resource: std::rc::Rc::new(|_, _, _| None),
+            },
+        }
+    }
+
     #[test]
     fn a_terminal_tab_is_its_binding_resource() {
         let item = PaneItem::terminal(7);
         assert_eq!(
-            kind().resource(&NoHost, &item),
+            kind().resource(&NoHost, &ops(), &item),
             Some(ResourceIdentity::Terminal { binding_request: 7 })
         );
         assert!(kind().owns_resource(&item, &ResourceIdentity::Terminal { binding_request: 7 }));

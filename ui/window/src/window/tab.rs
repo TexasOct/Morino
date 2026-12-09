@@ -76,11 +76,6 @@ pub trait TabHost {
         None
     }
 
-    /// The window's resource identity for a kind.
-    fn resource_host(&self) -> Option<&dyn TabResourceHost> {
-        None
-    }
-
     /// The kind's own window state, opaque here so no feature type enters
     /// this crate.
     fn state(&self, _kind: &KindId) -> Option<Box<dyn Any>> {
@@ -97,6 +92,23 @@ pub trait TabPresentationHost {
         status: Option<Memo<octarium_ui_theme::style::StatusLight>>,
         copy: Option<DockCopy>,
     ) -> Option<Box<dyn Any>>;
+}
+
+/// The commands a kind may call on the window that hosts it.
+///
+/// One table per capability, built once per window. A callback takes the host it
+/// is called with, so the table captures nothing and serves every kind.
+#[derive(Clone)]
+pub struct TabOps {
+    pub menu: MenuOps,
+    pub resource: ResourceOps,
+}
+
+/// A kind's resource identity, supplied by the window that hosts it.
+#[derive(Clone)]
+pub struct ResourceOps {
+    /// The exact backend resource behind an item, when the window knows one.
+    pub resource: std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, &PaneItem) -> Option<ResourceIdentity>>,
 }
 
 /// A kind's add-menu commands, supplied by the window that hosts it.
@@ -141,11 +153,6 @@ pub trait TabDragHost {
     fn authority_is_current(&self, _kind: &KindId, _capture: &dyn Any) -> bool {
         true
     }
-}
-
-/// The identity a kind's tab resolves to, as the window asks it.
-pub trait TabResourceHost {
-    fn resource(&self, kind: &KindId, item: &PaneItem) -> Option<ResourceIdentity>;
 }
 
 /// A kind's close policy as the window asks it.
@@ -416,13 +423,13 @@ pub trait TabKind {
     fn add_menu(
         &self,
         _host: &dyn TabHost,
-        _menu: &MenuOps,
+        _ops: &TabOps,
     ) -> Vec<crate::dock::menu::DockMenuEntry> {
         Vec::new()
     }
 
     /// Act on one of this kind's contributed menu entries.
-    fn menu_action(&self, _host: &dyn TabHost, _menu: &MenuOps, _id: &str) {}
+    fn menu_action(&self, _host: &dyn TabHost, _ops: &TabOps, _id: &str) {}
 
     /// Whether closing one of this kind's tabs needs a captured resource
     /// identity. A tab whose identity cannot be captured then cannot close.
@@ -448,6 +455,7 @@ pub trait TabKind {
     fn resource(
         &self,
         _host: &dyn TabHost,
+        _ops: &TabOps,
         _item: &PaneItem,
     ) -> Option<crate::placement::ResourceIdentity> {
         None

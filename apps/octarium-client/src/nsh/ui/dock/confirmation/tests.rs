@@ -407,7 +407,7 @@ fn terminal_fixture_content() -> impl IntoElement {
     let ready = actions.can_close;
     effect(move || TERMINAL_READY.with(|value| value.set(ready.get())));
     state
-        .terminal_window()
+        .terminal_window
         .mounts
         .projections_for_test()
         .update(|p| {

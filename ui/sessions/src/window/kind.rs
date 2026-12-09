@@ -131,7 +131,7 @@ impl TabKind for SessionKind {
     fn add_menu(
         &self,
         host: &dyn TabHost,
-        menu: &octarium_ui_window::window::tab::MenuOps,
+        ops: &octarium_ui_window::window::tab::TabOps,
     ) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
         use octarium_ui_window::dock::menu::{DockMenuEntry, DockMenuIcon, DockMenuSection};
         vec![DockMenuEntry {
@@ -142,18 +142,18 @@ impl TabKind for SessionKind {
             label: octarium_i18n::message::UiText::message(
                 octarium_i18n::message::MessageId::ShellCreateSession,
             ),
-            disabled: (menu.blocked)(host, &KIND_ID),
+            disabled: (ops.menu.blocked)(host, &KIND_ID),
         }]
     }
 
     fn menu_action(
         &self,
         host: &dyn TabHost,
-        menu: &octarium_ui_window::window::tab::MenuOps,
+        ops: &octarium_ui_window::window::tab::TabOps,
         id: &str,
     ) {
         if id == "create-session" {
-            (menu.create)(host, &KIND_ID);
+            (ops.menu.create)(host, &KIND_ID);
         }
     }
 
@@ -201,7 +201,12 @@ impl TabKind for SessionKind {
             .ok_or_else(|| UNSUPPORTED_TAB.to_owned())
     }
 
-    fn resource(&self, host: &dyn TabHost, item: &PaneItem) -> Option<ResourceIdentity> {
+    fn resource(
+        &self,
+        host: &dyn TabHost,
+        _ops: &octarium_ui_window::window::tab::TabOps,
+        item: &PaneItem,
+    ) -> Option<ResourceIdentity> {
         let host = self.host(host)?;
         row_identity(&*host, item.as_session()?)
     }

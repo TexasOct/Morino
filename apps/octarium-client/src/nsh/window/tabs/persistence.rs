@@ -39,9 +39,7 @@ pub(crate) fn remember_labels(
     workspace: &WorkspaceKey,
     labels: &SessionTabLabels,
 ) {
-    state
-        .sessions_window()
-        .remember_tab_labels(workspace, labels);
+    state.sessions_window.remember_tab_labels(workspace, labels);
 }
 
 /// Session tabs the reader explicitly closed, sorted and deduplicated.

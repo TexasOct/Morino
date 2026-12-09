@@ -67,7 +67,7 @@ impl FirstWorkspaceHost for ViewState {
         let request = connection.select_provisioned(key.clone(), request, service, project)?;
         selection.record_admitted(request, key.clone());
         batch(|| {
-            self.sessions_window()
+            self.sessions_window
                 .first_send_opening(request, key.clone());
             self.present_workspace_selection(selection);
         });
@@ -395,7 +395,7 @@ impl ViewState {
         let state = self.clone();
         computed(move || {
             state.connection.is_none()
-                || state.sessions_window().first_workspace_in_progress()
+                || state.sessions_window.first_workspace_in_progress()
                 || state.navigation_blocked()
                 || state.model.with(|model| !model.connected)
         })
@@ -459,7 +459,7 @@ impl ViewState {
         };
         match workspace.create_workspace(request, service.clone(), project, title, worktree_base) {
             Ok(receipt) => {
-                self.sessions_window().start_workspace_creation(
+                self.sessions_window.start_workspace_creation(
                     request,
                     service,
                     receipt,
@@ -477,7 +477,7 @@ impl ViewState {
     }
 
     pub(super) fn poll_workspace_creation(&self) {
-        self.sessions_window().poll_workspace_creation(self);
+        self.sessions_window.poll_workspace_creation(self);
     }
 
     /// Open the configurable composer without registering a workspace.

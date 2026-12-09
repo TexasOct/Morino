@@ -29,7 +29,7 @@ impl ViewState {
         resource: ResourcePlacementId,
         exit: PopupExit,
     ) {
-        self.terminal_window().focus.request_after_popup(
+        self.terminal_window.focus.request_after_popup(
             request,
             exit,
             self.navigation_blocked(),
@@ -57,7 +57,7 @@ impl ViewState {
     }
 
     pub(crate) fn update_terminal_focus_blockers(&self, occlusion: Occlusion, other: bool) {
-        self.terminal_window()
+        self.terminal_window
             .focus
             .update_blockers(occlusion.blocked() || other, || {
                 other || self.navigation_blocked()
@@ -65,13 +65,13 @@ impl ViewState {
     }
 
     pub(crate) fn request_terminal_focus(&self, request: u64) {
-        self.terminal_window()
+        self.terminal_window
             .focus
             .request(request, || self.terminal_focus_capture(None));
     }
 
     pub(crate) fn try_terminal_focus(&self, request: u64, visible: bool) {
-        self.terminal_window().focus.poll(
+        self.terminal_window.focus.poll(
             request,
             visible,
             |capture| capture.current(&self.terminal_focus_facts(request, capture)),
@@ -97,7 +97,7 @@ impl ViewState {
                 .as_ref()
                 .map_or((false, false, false), |resource| {
                     (
-                        self.terminal_window()
+                        self.terminal_window
                             .mounts
                             .projections()
                             .with_untracked(|projections| {

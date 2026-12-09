@@ -8,7 +8,7 @@ use octarium_ui_browser::window::{
 
 impl BrowserHost for ViewState {
     fn browser_window(&self) -> &BrowserWindowState {
-        self.browser_window()
+        &self.browser_window
     }
 
     fn selected_workspace(&self) -> Option<octarium_api::WorkspaceKey> {

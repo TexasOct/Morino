@@ -66,8 +66,8 @@ pub(in crate::nsh::ui) fn mount(
                     .retained_editors()
             })
         },
-        composing: state.files_window().composing,
-        line_jump: state.files_window().line_jump,
+        composing: state.files_window.composing,
+        line_jump: state.files_window.line_jump,
         projection,
         placements: state.placements,
         workspace_visible,
@@ -132,7 +132,7 @@ pub(in crate::nsh::ui) fn mount(
                     .active_bindings()
             })
         },
-        mounts: state.terminal_window().mounts,
+        mounts: state.terminal_window.mounts,
         geometry: projection,
         placements: state.placements,
         workspace_visible,
@@ -242,8 +242,8 @@ pub(in crate::nsh::ui) fn mount(
         },
     };
     let sessions = SessionDock {
-        instances: state.sessions_window().instances,
-        hosts: state.sessions_window().hosts,
+        instances: state.sessions_window.instances,
+        hosts: state.sessions_window.hosts,
         projection,
         workspace_visible,
         host_leaf: {

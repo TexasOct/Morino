@@ -370,8 +370,8 @@ fn register_files(
     let open = state.files_open_callback();
     let create = state.files_create_callback();
     let mutate = state.files_mutate_callbacks();
-    let inline = state.files_window().inline_create(&state, copy);
-    let inline_rename = state.files_window().inline_rename(&state, copy);
+    let inline = state.files_window.inline_create(&state, copy);
+    let inline_rename = state.files_window.inline_rename(&state, copy);
     pages
         .register(Surface::Drawer, move || FilesDrawerPage {
             model: files_model,

@@ -142,7 +142,7 @@ fn stale_or_locked_tab_drop_does_not_split_or_move_anything() {
                     });
                 }
                 3 => {
-                    state.files_window().composing.set(true);
+                    state.files_window.composing.set(true);
                 }
                 _ => {
                     Pane::new(&leaf).close(&PaneItem::session(a));

@@ -187,7 +187,7 @@ fn CompactDetailFixture() -> impl IntoElement {
                     let active = file_state.active();
                     let pane = crate::nsh::window::pane::projection::Pane::new(&active);
                     pane.open_file(crate::nsh::window::pane::item::PaneItem::file(file));
-                    file_state.files_window().opened.update(|seq| *seq += 1);
+                    file_state.files_window.opened.update(|seq| *seq += 1);
                 }),
         )
         .child(titlebar(state, layout, settings, copy.read_only()))

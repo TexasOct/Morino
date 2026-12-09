@@ -94,7 +94,7 @@ impl ViewState {
                 });
             });
             let mut released = Vec::new();
-            state.terminal_window().collect_activity(
+            state.terminal_window.collect_activity(
                 Scope::Terminal,
                 |key, observed| observations.push((key, observed)),
                 |key| released.push(key),

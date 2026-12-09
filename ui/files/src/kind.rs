@@ -130,8 +130,13 @@ impl TabKind for FileKind {
         restore_file_tab(workspace, payload, unopened).ok_or_else(|| UNSUPPORTED_TAB.to_owned())
     }
 
-    fn resource(&self, host: &dyn TabHost, item: &PaneItem) -> Option<ResourceIdentity> {
-        host.resource_host()?.resource(&KIND_ID, item)
+    fn resource(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        item: &PaneItem,
+    ) -> Option<ResourceIdentity> {
+        (ops.resource.resource)(host, &KIND_ID, item)
     }
 
     fn carries_resource(&self) -> bool {

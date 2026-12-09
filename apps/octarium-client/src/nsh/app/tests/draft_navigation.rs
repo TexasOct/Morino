@@ -23,7 +23,7 @@ fn DraftNavigationFixture() -> impl IntoElement {
     );
     let settings_open = signal(false);
     let page = state.page;
-    let composing = state.files_window().composing;
+    let composing = state.files_window.composing;
     let inspector = signal(0.0);
     view()
         .w_full()

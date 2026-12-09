@@ -24,7 +24,7 @@ pub(super) fn install(state: &ViewState) {
         }
     });
     state
-        .terminal_window()
+        .terminal_window
         .mounts
         .projections_for_test()
         .update(|p| {
@@ -131,7 +131,7 @@ fn eligible_terminal_action_activates_only_its_captured_binding_once() {
             );
             assert_eq!(
                 state
-                    .terminal_window()
+                    .terminal_window
                     .mounts
                     .projections_for_test()
                     .with_untracked(|p| p[&10].request),
@@ -213,7 +213,7 @@ fn retired_terminal_projection_or_binding_cannot_inherit_an_old_menu() {
         run(&mut ui, move |state| {
             if remove_projection {
                 state
-                    .terminal_window()
+                    .terminal_window
                     .mounts
                     .projections_for_test()
                     .update(|p| {
@@ -252,7 +252,7 @@ fn valid_terminal_move_keeps_binding_and_never_launches_another_process() {
         // activating an unstarted terminal on move; owner_lifetime covers that.
         let running = computed(|| TerminalTabState::Running);
         state
-            .terminal_window()
+            .terminal_window
             .mounts
             .projections_for_test()
             .update(|projections| {
@@ -280,7 +280,7 @@ fn valid_terminal_move_keeps_binding_and_never_launches_another_process() {
         );
         assert_eq!(
             state
-                .terminal_window()
+                .terminal_window
                 .mounts
                 .projections_for_test()
                 .with_untracked(|p| p[&10].request),

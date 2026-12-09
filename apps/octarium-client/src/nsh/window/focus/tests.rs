@@ -29,9 +29,9 @@ fn explicit_terminal_focus_waits_for_registration_and_consumes_only_on_ack() {
         state.primary_surface.set(false);
         state.request_terminal_focus(42);
         state.try_terminal_focus(41, true);
-        assert!(state.terminal_window().focus.pending_for_test());
+        assert!(state.terminal_window.focus.pending_for_test());
         state.try_terminal_focus(42, true);
-        assert!(state.terminal_window().focus.pending_for_test());
+        assert!(state.terminal_window.focus.pending_for_test());
         let calls = Rc::new(Cell::new(0));
         let count = calls.clone();
         let observed = state.clone();
@@ -49,36 +49,33 @@ fn explicit_terminal_focus_waits_for_registration_and_consumes_only_on_ack() {
             }),
         );
         state.try_terminal_focus(42, true);
-        assert!(state.terminal_window().focus.pending_for_test());
+        assert!(state.terminal_window.focus.pending_for_test());
         assert_eq!(calls.get(), 1, "dispatch is not acknowledgement");
         state.try_terminal_focus(42, true);
-        assert!(!state.terminal_window().focus.pending_for_test());
+        assert!(!state.terminal_window.focus.pending_for_test());
         state.try_terminal_focus(42, true);
         assert_eq!(calls.get(), 2);
         state.request_terminal_focus(42);
-        state.terminal_window().focus.update_blockers(true, || true);
+        state.terminal_window.focus.update_blockers(true, || true);
         state.try_terminal_focus(42, true);
-        assert!(!state.terminal_window().focus.pending_for_test());
+        assert!(!state.terminal_window.focus.pending_for_test());
         state.request_terminal_focus(42);
-        assert!(!state.terminal_window().focus.pending_for_test());
-        state
-            .terminal_window()
-            .focus
-            .update_blockers(false, || false);
+        assert!(!state.terminal_window.focus.pending_for_test());
+        state.terminal_window.focus.update_blockers(false, || false);
         state.request_terminal_focus(42);
         state.active().activate();
         assert!(
-            !state.terminal_window().focus.pending_for_test(),
+            !state.terminal_window.focus.pending_for_test(),
             "subsequent navigation cancels intent"
         );
         state.request_terminal_focus(42);
         state.model.update(|m| m.request += 1);
         state.try_terminal_focus(42, true);
-        assert!(!state.terminal_window().focus.pending_for_test());
+        assert!(!state.terminal_window.focus.pending_for_test());
         assert_eq!(calls.get(), 2);
         state.request_terminal_focus(42);
         state.try_terminal_focus(42, false);
-        assert!(!state.terminal_window().focus.pending_for_test());
+        assert!(!state.terminal_window.focus.pending_for_test());
         assert_eq!(calls.get(), 2);
     });
 }

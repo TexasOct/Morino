@@ -413,7 +413,7 @@ pub(crate) fn conversation_reading(
                 as crate::nsh::window::LinkFeedback
         });
     let transcript_navigation = message_navigation.clone();
-    let sessions_window = state.sessions_window();
+    let sessions_window = state.sessions_window.clone();
     let flight = sessions_window.send_flight;
     // Each retained reading observes its own composer once, not per commit.
     let reading_key = session_key.get_untracked();

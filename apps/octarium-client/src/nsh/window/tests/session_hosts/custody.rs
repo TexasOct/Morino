@@ -444,7 +444,7 @@ fn selected_body_is_recreated_even_when_the_placement_resource_is_unchanged() {
     let selected = mounted_fixture_session(&mut core, LeafId(0));
     run(&mut core, move || {
         let state = probe().state;
-        state.sessions_window().reclaim_composers(0, |_| false);
+        state.sessions_window.reclaim_composers(0, |_| false);
         assert!(state.session_hosts().is_empty());
         state.reconcile_session_hosts();
     });

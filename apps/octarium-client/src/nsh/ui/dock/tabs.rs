@@ -137,7 +137,7 @@ pub(in crate::nsh) fn session_tab_presentation(
         SignalEquals::Never,
     );
     let saved = state
-        .sessions_window()
+        .sessions_window
         .saved_session_tab_labels
         .get_untracked();
     use octarium_ui_window::window::tab::Tab;

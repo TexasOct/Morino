@@ -9,7 +9,7 @@ impl super::ViewState {
                     .with(|q| q.unavailable || q.foreground(ids).is_some())
             })
             || self
-                .terminal_window()
+                .terminal_window
                 .mounts
                 .projections()
                 .with(|projections| {

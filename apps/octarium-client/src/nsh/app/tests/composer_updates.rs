@@ -32,7 +32,7 @@ fn render_composer_workspace(with_sidebar: bool) -> impl IntoElement {
     let mailbox = Rc::new(Mailbox::default());
     MAILBOX.with(|slot| *slot.borrow_mut() = Some(mailbox.clone()));
     state
-        .sessions_window()
+        .sessions_window
         .set_port(Some(mailbox as Rc<dyn SessionPort>));
     provide_context(crate::nsh::ui::notifications::Notifications::new());
     let copy = signal_with(

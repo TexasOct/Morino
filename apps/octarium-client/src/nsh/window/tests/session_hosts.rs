@@ -377,7 +377,7 @@ fn Driver() -> impl IntoElement {
 fn Fixture() -> impl IntoElement {
     let state = ViewState::fixture_unavailable();
     let mailbox = Rc::new(Mailbox::default());
-    state.sessions_window().set_port(Some(mailbox.clone()));
+    state.sessions_window.set_port(Some(mailbox.clone()));
     let size = signal((1600., 1000.));
     let projection = octarium_ui_window::dock::projection::projection(
         state.clone(),
@@ -829,7 +829,7 @@ fn close_and_incarnation_cleanup_wait_for_exact_ack_and_native_revocation() {
         });
         p.state.publish_accepted_model(next);
         assert_eq!(p.state.selected_host().unwrap().id.incarnation, Some(2));
-        assert_eq!(p.state.sessions_window().hosts.get().len(), 2);
+        assert_eq!(p.state.sessions_window.hosts.get().len(), 2);
         assert!(h.live());
     });
     core.commit();

@@ -91,7 +91,7 @@ fn receipt_fixture() -> (ViewState, CreatedSession, SessionKey) {
     let (owner, state) = create_root(|| {
         let state = ViewState::fixture_unavailable().for_leaf(0);
         state
-            .sessions_window()
+            .sessions_window
             .set_port(Some(Rc::new(BindingMailbox)));
         state
     });

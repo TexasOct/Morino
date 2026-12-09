@@ -92,7 +92,7 @@ impl octarium_ui_files::window::FilesWindowHost for ViewState {
     }
 
     fn cancel_other_focus(&self) {
-        self.terminal_window().focus.cancel();
+        self.terminal_window.focus.cancel();
     }
 
     fn leaf_id(&self) -> LeafId {
@@ -368,11 +368,11 @@ impl ViewState {
     }
 
     pub(crate) fn cancel_file_preparation(&self) {
-        self.files_window().cancel_preparation(self);
+        self.files_window.cancel_preparation(self);
     }
 
     pub(crate) fn files_open_callback(&self) -> octarium_ui_files::view::files::Open {
-        self.files_window().open_callback(self)
+        self.files_window.open_callback(self)
     }
 
     pub(crate) fn open_file_link(
@@ -381,12 +381,12 @@ impl ViewState {
         target: &octarium_ui_text::markdown::FileTarget,
         feedback: Option<LinkFeedback>,
     ) -> bool {
-        self.files_window()
+        self.files_window
             .open_file_link(self, workspace, target, feedback)
     }
 
     pub(crate) fn select_file(&self, file: octarium_domain::workspace::WorkspaceFileId) {
-        self.files_window().select_file(self, file);
+        self.files_window.select_file(self, file);
     }
 
     pub(in crate::nsh::window) fn restore_selected_file(
@@ -394,16 +394,16 @@ impl ViewState {
         navigation: octarium_ui_files::editor::FileNavigation,
         file: octarium_domain::workspace::WorkspaceFileId,
     ) {
-        self.files_window()
+        self.files_window
             .restore_selected_file(self, navigation, file);
     }
 
     pub(in crate::nsh::window) fn poll_file_navigation(&self) {
-        self.files_window().poll_navigation(self);
+        self.files_window.poll_navigation(self);
     }
 
     pub(crate) fn file_name_visible(&self) -> bool {
-        self.files_window().create_name_visible()
+        self.files_window.create_name_visible()
     }
 
     #[cfg(test)]
@@ -413,26 +413,26 @@ impl ViewState {
         key: octarium_ui_files::TreeProjectionKey,
         trigger: ElementRef,
     ) -> Result<(), octarium_api::BackendError> {
-        self.files_window()
+        self.files_window
             .prepare_file_name(self, capture, key, trigger)
     }
 
     pub(crate) fn files_create_callback(&self) -> octarium_ui_files::view::files::Create {
-        self.files_window().create_callback(self)
+        self.files_window.create_callback(self)
     }
 
     pub(in crate::nsh::window) fn poll_file_name(&self) {
-        self.files_window().poll_create_name(self);
+        self.files_window.poll_create_name(self);
     }
 
     pub(crate) fn file_mutation_visible(&self) -> bool {
-        self.files_window().mutation_visible()
+        self.files_window.mutation_visible()
     }
 
     pub(crate) fn files_mutate_callbacks(
         &self,
     ) -> octarium_ui_files::view::files::ResourceMutators {
-        self.files_window().mutate_callbacks(self)
+        self.files_window.mutate_callbacks(self)
     }
 
     pub(crate) fn begin_tab_file_rename(
@@ -442,7 +442,7 @@ impl ViewState {
         trigger: ElementRef,
         guard: Rc<dyn Fn() -> bool>,
     ) -> Result<(), octarium_i18n::message::UiText> {
-        self.files_window()
+        self.files_window
             .begin_tab_rename(self, scope, file, trigger, guard)
     }
 }

@@ -12,7 +12,7 @@ use octarium_ui_sessions::reading::row::SessionRow;
 use octarium_ui_sessions::window::tab::SessionTabFacts;
 use octarium_ui_sessions::window::tab::{SessionRowFacts, SessionTabHost};
 use octarium_ui_window::window::tab::{
-    TabCloseHost, TabDragHost, TabPersistenceHost, TabResourceHost, TabSelectionHost,
+    TabCloseHost, TabDragHost, TabPersistenceHost, TabSelectionHost,
 };
 use octarium_ui_window::{
     dock::tiling::{Edge, LeafId},
@@ -90,7 +90,7 @@ impl SessionTabHost for ViewState {
         &self,
         workspace: &WorkspaceKey,
     ) -> Option<std::rc::Rc<SessionTabLabels>> {
-        self.sessions_window().saved_tab_labels(workspace)
+        self.sessions_window.saved_tab_labels(workspace)
     }
 
     fn session_tab_facts(
@@ -137,7 +137,7 @@ impl TabDragHost for ViewState {
             return Preparation::Refused;
         };
         octarium_ui_files::window::prepare_file_drag(
-            self.files_window(),
+            &self.files_window,
             capture,
             target,
             edge,
@@ -214,8 +214,8 @@ impl TabDragHost for ViewState {
     }
 }
 
-impl TabResourceHost for ViewState {
-    fn resource(&self, kind: &KindId, item: &PaneItem) -> Option<ResourceIdentity> {
+impl ViewState {
+    pub(crate) fn resource(&self, kind: &KindId, item: &PaneItem) -> Option<ResourceIdentity> {
         if kind != &octarium_ui_files::view::files::KIND_ID {
             return None;
         }
@@ -260,7 +260,7 @@ impl TabSelectionHost for ViewState {
         if kind == &octarium_ui_files::view::files::KIND_ID {
             self.placements.with_untracked(|placements| {
                 octarium_ui_files::window::restore_file_host(
-                    self.files_window(),
+                    &self.files_window,
                     self,
                     item,
                     workspace,
@@ -298,12 +298,12 @@ impl TabSelectionHost for ViewState {
 
     fn blocks_navigation(&self, kind: &KindId) -> bool {
         if kind == &octarium_ui_sessions::window::tab::KIND_ID {
-            return self.sessions_window().blocks_navigation();
+            return self.sessions_window.blocks_navigation();
         }
         if kind == &octarium_ui_files::view::files::KIND_ID {
-            return self.files_window().blocks_navigation();
+            return self.files_window.blocks_navigation();
         }
-        kind == &octarium_ui_terminal::view::KIND_ID && self.terminal_window().blocks_navigation()
+        kind == &octarium_ui_terminal::view::KIND_ID && self.terminal_window.blocks_navigation()
     }
 }
 
@@ -406,7 +406,7 @@ impl TabCloseHost for ViewState {
             .connection
             .as_ref()
             .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
-        self.terminal_window().close_requirement(item, terminal)
+        self.terminal_window.close_requirement(item, terminal)
     }
 
     fn summary(&self, kind: &KindId, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
@@ -439,7 +439,7 @@ impl TabCloseHost for ViewState {
             .connection
             .as_ref()
             .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
-        self.terminal_window().close_summary(pane, terminal)
+        self.terminal_window.close_summary(pane, terminal)
     }
 
     fn admit(
@@ -480,7 +480,7 @@ impl TabCloseHost for ViewState {
             return false;
         }
         octarium_ui_files::window::close_unopened_file(
-            self.files_window(),
+            &self.files_window,
             self,
             item,
             self.placements,
@@ -505,7 +505,7 @@ impl TabCloseHost for ViewState {
             return octarium_ui_files::window::confirms_workspace_file_close(self, identity);
         }
         kind == &octarium_ui_terminal::view::KIND_ID
-            && self.terminal_window().confirms_close(
+            && self.terminal_window.confirms_close(
                 self.connection.as_ref().and_then(|connection| {
                     connection.feature::<crate::nsh::window::TerminalHandle>()
                 }),
@@ -519,7 +519,7 @@ fn session_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
     let Some(key) = item.as_session() else {
         return CloseKind::Direct;
     };
-    let saved = state.sessions_window().saved_tab_labels(&key.workspace);
+    let saved = state.sessions_window.saved_tab_labels(&key.workspace);
     let cached = saved
         .as_ref()
         .and_then(|labels| labels.get(&key.session.0))

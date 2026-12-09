@@ -26,7 +26,7 @@ fn TerminalDragFixture() -> impl IntoElement {
     let no = computed(|| false);
     let noop: Rc<dyn Fn()> = Rc::new(|| {});
     state
-        .terminal_window()
+        .terminal_window
         .mounts
         .projections_for_test()
         .update(|p| {
@@ -142,11 +142,11 @@ fn TerminalDragFixture() -> impl IntoElement {
             );
             assert!(state.closes.get().requests.is_empty());
             assert_eq!(LAUNCHES.get(), 1, "drop must finish terminal activation");
-            assert!(state.terminal_window().focus.pending_for_test());
+            assert!(state.terminal_window.focus.pending_for_test());
             state.try_terminal_focus(10, true);
             state.try_terminal_focus(10, true);
             assert_eq!(FOCUSES.get(), 1);
-            assert!(!state.terminal_window().focus.pending_for_test());
+            assert!(!state.terminal_window.focus.pending_for_test());
             assert_eq!(
                 state.focused_content.get(),
                 Some((

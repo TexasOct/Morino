@@ -439,7 +439,7 @@ impl ViewState {
         placements
             .unopened_files
             .retain(|(key, _)| key != workspace);
-        let mut browser_urls = self.browser_window().urls.get_untracked();
+        let mut browser_urls = self.browser_window.urls.get_untracked();
         browser_urls.retain(|(key, _), _| key != workspace);
         let topology::DockRestore { mut tree, leaves } =
             topology::restore_for_dock(layout, |panel| match panel {
@@ -533,7 +533,7 @@ impl ViewState {
         // Never recycle retired registry indices when restoring a smaller tree.
         tree.reserve_leaf_ids(self.leaves.with_untracked(Vec::len));
         batch(|| {
-            self.browser_window().urls.set(browser_urls);
+            self.browser_window.urls.set(browser_urls);
             super::tabs::persistence::restore_closed_tabs(
                 self,
                 workspace,

@@ -211,7 +211,7 @@ impl Pane {
         if let Some(next) = self.plan_navigation(PaneItem::browser(id.clone())) {
             batch(|| {
                 if let Some(url) = url {
-                    self.state.browser_window().urls.update(|urls| {
+                    self.state.browser_window.urls.update(|urls| {
                         urls.insert((workspace, id), url);
                     });
                 }
@@ -277,7 +277,7 @@ impl Pane {
             }
         } else if let Some(projection) = self
             .state
-            .terminal_window()
+            .terminal_window
             .mounts
             .projections()
             .with_untracked(|p| p.get(&request).cloned())

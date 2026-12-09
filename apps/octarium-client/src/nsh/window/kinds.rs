@@ -224,7 +224,7 @@ pub(super) fn window_close_rows(state: &ViewState) -> Vec<ClosePromptItem> {
             state.first_send_pending(),
             || {
                 state
-                    .sessions_window()
+                    .sessions_window
                     .workspace_creation
                     .with_untracked(Option::is_some)
             },
@@ -248,7 +248,10 @@ pub(crate) fn admits_close(state: &ViewState, identity: &ResourceIdentity) -> bo
 
 /// The exact backend resource behind one item, from its registered kind.
 pub(crate) fn resource(state: &ViewState, item: &PaneItem) -> Option<ResourceIdentity> {
-    with_kind(state, &item.kind(), |kind| kind.resource(state, item)).flatten()
+    with_kind(state, &item.kind(), |kind| {
+        kind.resource(state, &state.ops, item)
+    })
+    .flatten()
 }
 
 /// Whether the kind's tabs move as backend resources.
@@ -270,19 +273,17 @@ pub(crate) fn owns_resource(
 
 /// Every registered kind's add-menu contributions, in kind order.
 pub(crate) fn add_menu(state: &ViewState) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
-    let menu = &state.menu_ops;
+    let ops = &state.ops;
     state
         .tab_registry
         .iter()
-        .flat_map(|kind| kind.add_menu(state, menu))
+        .flat_map(|kind| kind.add_menu(state, ops))
         .collect()
 }
 
 /// Act on one contribution, back through the kind that made it.
 pub(crate) fn menu_action(state: &ViewState, kind: &KindId, id: &str) {
-    let _ = with_kind(state, kind, |kind| {
-        kind.menu_action(state, &state.menu_ops, id)
-    });
+    let _ = with_kind(state, kind, |kind| kind.menu_action(state, &state.ops, id));
 }
 
 /// Whether `kind` closes only through a captured resource identity.

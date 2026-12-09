@@ -59,7 +59,7 @@ impl TabKind for BrowserKind {
     fn add_menu(
         &self,
         host: &dyn TabHost,
-        menu: &octarium_ui_window::window::tab::MenuOps,
+        ops: &octarium_ui_window::window::tab::TabOps,
     ) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
         use octarium_i18n::message::{MessageId, UiText};
         use octarium_ui_window::dock::menu::{DockMenuEntry, DockMenuIcon, DockMenuSection};
@@ -69,18 +69,18 @@ impl TabKind for BrowserKind {
             section: DockMenuSection::Primary,
             icon: DockMenuIcon::Named("globe"),
             label: UiText::message(MessageId::ShellOpenBrowser),
-            disabled: (menu.blocked)(host, &tab::KIND_ID),
+            disabled: (ops.menu.blocked)(host, &tab::KIND_ID),
         }]
     }
 
     fn menu_action(
         &self,
         host: &dyn TabHost,
-        menu: &octarium_ui_window::window::tab::MenuOps,
+        ops: &octarium_ui_window::window::tab::TabOps,
         id: &str,
     ) {
         if id == "open-browser" {
-            (menu.create)(host, &tab::KIND_ID);
+            (ops.menu.create)(host, &tab::KIND_ID);
         }
     }
 

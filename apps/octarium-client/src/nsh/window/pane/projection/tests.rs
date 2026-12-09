@@ -836,7 +836,7 @@ fn terminal_projection(state: &ViewState, request: u64) {
     let no = computed(|| false);
     let noop: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(|| {});
     state
-        .terminal_window()
+        .terminal_window
         .mounts
         .projections_for_test()
         .update(|p| {
@@ -1150,8 +1150,8 @@ fn all_leaf_and_native_composition_pins_block_split_close_focus_and_destinations
             crate::nsh::window::tests::session_hosts::fixture_session(&state, third)
                 .composer
                 .composing(),
-            state.files_window().composing,
-            state.terminal_window().mounts.composing_for_test(),
+            state.files_window.composing,
+            state.terminal_window.mounts.composing_for_test(),
         ] {
             let before = state.topology.get();
             pin.set(true);
@@ -1371,7 +1371,7 @@ fn a_closed_browser_tab_drops_its_saved_url() {
         let id = octarium_domain::workspace::BrowserTabId::new();
         let item = PaneItem::browser(id.clone());
         let url = octarium_domain::workspace::BrowserUrl::parse("https://example.com").unwrap();
-        state.browser_window().urls.update(|urls| {
+        state.browser_window.urls.update(|urls| {
             urls.insert((selected.clone(), id.clone()), url);
         });
         state.placements.update(|p| {
@@ -1385,7 +1385,7 @@ fn a_closed_browser_tab_drops_its_saved_url() {
         Pane::new(&state).close(&item);
         assert!(
             state
-                .browser_window()
+                .browser_window
                 .urls
                 .with_untracked(|urls| !urls.contains_key(&(selected.clone(), id.clone())))
         );

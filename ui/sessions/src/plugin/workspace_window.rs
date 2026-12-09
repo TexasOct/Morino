@@ -15,13 +15,11 @@ use crate::{
 /// The window facts and the store table the Sessions plugin needs.
 ///
 /// Sessions keeps no field on the client's model: it writes its own store,
-/// which the window created from [`SessionsWindowHost::sessions_stores`].
+/// which the window's store table holds.
 pub trait SessionsWindowHost: 'static {
     fn sessions_state(&self) -> &SessionsWindowState;
     fn sessions_connection_present(&self) -> bool;
     fn sessions_handle(&self) -> Option<&SessionsHandle>;
-    /// The window's opaque store table; Sessions finds its own slot inside it.
-    fn sessions_stores(&self) -> &StoreSlots;
     fn on_model_published(&self);
     fn reconcile_composers(&self);
     fn apply_session_selection(&self);

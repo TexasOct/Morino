@@ -17,15 +17,13 @@ use crate::{
 /// The window facts and the store table the Files plugin needs.
 ///
 /// Files keeps no field on the client's model: it writes its own store, which
-/// the window created from [`FilesPluginHost::files_stores`].
+/// the window's store table.
 pub trait FilesPluginHost: 'static {
     type Owner: FilesWorkspaceOwner;
 
     fn files_state(&self) -> &FilesWindowState;
     fn files_connection_present(&self) -> bool;
     fn files_handle(&self) -> Option<&FilesHandle<Self::Owner>>;
-    /// The window's opaque store table; Files finds its own slot inside it.
-    fn files_stores(&self) -> &StoreSlots;
     fn poll_file_name(&self);
     fn poll_file_navigation(&self);
 }

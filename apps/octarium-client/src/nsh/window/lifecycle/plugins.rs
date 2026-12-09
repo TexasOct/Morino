@@ -21,10 +21,6 @@ impl FilesPluginHost for ViewState {
         self.connection.as_ref()?.feature::<FilesHandle>()
     }
 
-    fn files_stores(&self) -> &octarium_ui_window::slot::StoreSlots {
-        &self.stores
-    }
-
     fn poll_file_name(&self) {
         ViewState::poll_file_name(self);
     }
@@ -43,10 +39,6 @@ impl GitWindowHost for ViewState {
         self.connection
             .as_ref()?
             .feature::<octarium_ui_git::plugin::GitHandle>()
-    }
-
-    fn git_stores(&self) -> &octarium_ui_window::slot::StoreSlots {
-        &self.stores
     }
 }
 

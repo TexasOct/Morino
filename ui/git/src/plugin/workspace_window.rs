@@ -11,12 +11,10 @@ use crate::store::{self, GitSlotFactory};
 /// The window facts and the store table the Git plugin needs.
 ///
 /// Git keeps no field on the client's model: it writes its own store, which the
-/// window created from [`GitWindowHost::git_stores`].
+/// window's store table holds.
 pub trait GitWindowHost {
     fn git_connection_present(&self) -> bool;
     fn git_handle(&self) -> Option<&GitHandle>;
-    /// The window's opaque store table; Git finds its own slot inside it.
-    fn git_stores(&self) -> &StoreSlots;
 }
 
 pub struct GitPlugin;

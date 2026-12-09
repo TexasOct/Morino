@@ -32,10 +32,6 @@ impl SessionsWindowHost for ViewState {
         self.connection.as_ref()?.feature::<SessionsHandle>()
     }
 
-    fn sessions_stores(&self) -> &octarium_ui_window::slot::StoreSlots {
-        &self.stores
-    }
-
     fn on_model_published(&self) {
         ViewState::on_model_published(self);
     }

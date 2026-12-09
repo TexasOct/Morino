@@ -4,15 +4,26 @@ use octarium_ui_workspace::window::WorkspaceWindowMount;
 
 use super::*;
 
-impl octarium_ui_git::view::git::GitDockHost for ViewState {
-    fn git_model(&self) -> Prop<octarium_ui_git::reader::GitView> {
+impl ViewState {
+    /// What a Git body reads, and the bus it asks through.
+    pub(crate) fn git_window(&self) -> octarium_ui_git::window::GitWindow {
         let stores = self.stores.clone();
-        Prop::bind(move || octarium_ui_git::store::view(&stores))
-    }
-
-    fn git_composing(&self) -> Memo<bool> {
-        let stores = self.stores.clone();
-        computed(move || octarium_ui_files::store::composing(&stores))
+        let composing_stores = self.stores.clone();
+        octarium_ui_git::window::GitWindow {
+            model: Prop::bind(move || octarium_ui_git::store::view(&stores)),
+            composing: computed(move || octarium_ui_files::store::composing(&composing_stores)),
+            submit: self.git_submit(),
+            active: self.is_active(),
+            maximized: {
+                let state = self.clone();
+                let leaf = self.leaf_id();
+                computed(move || state.maximized_leaf.get() == Some(leaf))
+            },
+            selected: crate::nsh::window::pane::projection::Pane::new(self).selected(),
+            leaf: self.leaf_id(),
+            connected: self.connection.is_some(),
+            bus: self.bus.clone(),
+        }
     }
 
     fn git_submit(&self) -> octarium_ui_git::view::git::Submit {
@@ -23,63 +34,62 @@ impl octarium_ui_git::view::git::GitDockHost for ViewState {
             .unwrap_or_else(octarium_ui_git::view::git::unavailable_submit)
     }
 
-    fn git_active(&self) -> Memo<bool> {
-        self.is_active()
+    /// The three commands a Git body asks for, answered by this window.
+    pub(crate) fn register_feature_events(&self) {
+        self.register_git_events();
     }
 
-    fn git_maximized(&self, leaf: LeafId) -> bool {
-        self.maximized_leaf.get() == Some(leaf)
-    }
-
-    fn git_toggle_maximized(&self, leaf: LeafId) {
-        if !self.navigation_blocked() {
-            self.activate();
-            self.maximized_leaf.update(|current| {
-                *current = if *current == Some(leaf) {
-                    None
-                } else {
-                    Some(leaf)
-                };
-            });
-        }
-    }
-
-    fn git_open_worktree(&self, path: &std::path::Path) {
-        // A working tree the Git pane points at becomes a workspace or selects
-        // the one that already exists. Which, and how, is this window's call.
-        let existing = self.model.with_untracked(|model| {
-            let backend = model
-                .selected
-                .as_ref()
-                .map(|key| key.backend.clone())
-                .or_else(|| model.workspaces.first().map(|row| row.key.backend.clone()))?;
-            let mut rows = model
-                .workspaces
-                .iter()
-                .filter(|row| row.key.backend == backend && row.project_id.as_path() == path);
-            let row = rows.next()?;
-            rows.next().is_none().then(|| row.key.clone())
-        });
-        match existing {
-            Some(key) => self.select_workspace(key),
-            None => self.register_project_at(path.to_path_buf()),
-        }
-    }
-
-    fn git_open_tab(&self, item: crate::nsh::window::pane::item::PaneItem) {
-        self.open_tab(item);
-    }
-
-    fn git_selected_tab(&self) -> Memo<Option<crate::nsh::window::pane::item::PaneItem>> {
-        crate::nsh::window::pane::projection::Pane::new(self).selected()
-    }
-
-    fn git_leaf_id(&self) -> LeafId {
-        ViewState::leaf_id(self)
-    }
-
-    fn git_connected(&self) -> bool {
-        self.connection.is_some()
+    fn register_git_events(&self) {
+        let toggle = self.clone();
+        self.bus
+            .register::<octarium_ui_git::window::ToggleMaximized, ()>(std::rc::Rc::new(
+                move |_: &octarium_ui_git::window::ToggleMaximized| {
+                    if toggle.navigation_blocked() {
+                        return;
+                    }
+                    toggle.activate();
+                    let leaf = toggle.leaf_id();
+                    toggle.maximized_leaf.update(|current| {
+                        *current = if *current == Some(leaf) {
+                            None
+                        } else {
+                            Some(leaf)
+                        };
+                    });
+                },
+            ));
+        let open_worktree = self.clone();
+        self.bus
+            .register::<octarium_ui_git::window::OpenWorktree, ()>(std::rc::Rc::new(
+                move |event: &octarium_ui_git::window::OpenWorktree| {
+                    let path = event.0.as_path();
+                    let existing = open_worktree.model.with_untracked(|model| {
+                        let backend = model
+                            .selected
+                            .as_ref()
+                            .map(|key| key.backend.clone())
+                            .or_else(|| {
+                                model.workspaces.first().map(|row| row.key.backend.clone())
+                            })?;
+                        let mut rows = model.workspaces.iter().filter(|row| {
+                            row.key.backend == backend && row.project_id.as_path() == path
+                        });
+                        let row = rows.next()?;
+                        rows.next().is_none().then(|| row.key.clone())
+                    });
+                    match existing {
+                        Some(key) => open_worktree.select_workspace(key),
+                        None => open_worktree.register_project_at(event.0.clone()),
+                    }
+                },
+            ));
+        let open_tab = self.clone();
+        self.bus
+            .register::<octarium_ui_git::window::OpenTab, ()>(std::rc::Rc::new(
+                move |event: &octarium_ui_git::window::OpenTab| {
+                    open_tab.open_tab(event.0.clone());
+                },
+            ));
     }
 }
 

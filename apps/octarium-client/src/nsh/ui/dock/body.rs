@@ -64,3 +64,13 @@ pub(crate) fn browser_body(
 ) -> nsh_core::prelude::AnyElement {
     octarium_ui_browser::view::browser::mount(state.browser_api(), item, copy, interactive)
 }
+
+/// Git bodies receive the window's Git facts and its event bus, not the window.
+pub(crate) fn git_body(
+    state: ViewState,
+    item: octarium_ui_window::pane::PaneItem,
+    copy: octarium_ui_window::dock::tabs::DockCopy,
+    interactive: nsh_core::prelude::Memo<bool>,
+) -> nsh_core::prelude::AnyElement {
+    octarium_ui_git::view::git::mount_dock(state.git_window(), item, copy, interactive)
+}

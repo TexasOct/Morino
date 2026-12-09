@@ -8,6 +8,9 @@ use octarium_ui_theme::style;
 pub use octarium_ui_plugin::api::workspace_window::{
     FramePhase, FrameServices, HostFacts, WindowFacts,
 };
+/// The window's event bus, re-exported so a shell does not depend on the plugin
+/// contract directly.
+pub use octarium_ui_plugin::bus::EventBus;
 
 pub mod close;
 pub mod drag;

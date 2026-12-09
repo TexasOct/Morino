@@ -117,7 +117,7 @@ pub(crate) fn features(env: Option<&RuntimeEnv>) -> io::Result<Vec<Feature>> {
         .kind(octarium_ui_git::view::git::tab::GitKind::new())
         .body(
             octarium_ui_git::view::git::tab::KIND_ID,
-            octarium_ui_git::view::git::mount_dock as Body,
+            crate::nsh::ui::dock::body::git_body as Body,
         );
 
     Ok(vec![sessions, terminal, files, browser, git])

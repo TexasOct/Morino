@@ -15,41 +15,25 @@ use super::{
     tiled::{self, GitTile, Open, TileControls},
 };
 use crate::reader::GitView;
-
-/// Narrow host port through which a Git Dock body and tile opener reach workspace navigation and tabs.
-pub trait GitDockHost: Clone + 'static {
-    fn git_model(&self) -> Prop<GitView>;
-    fn git_composing(&self) -> Memo<bool>;
-    fn git_submit(&self) -> Submit;
-    fn git_active(&self) -> Memo<bool>;
-    fn git_maximized(&self, leaf: LeafId) -> bool;
-    fn git_toggle_maximized(&self, leaf: LeafId);
-    /// Makes a working tree available as a workspace, or selects the one that
-    /// already exists. Which of the two belongs to the window.
-    fn git_open_worktree(&self, path: &Path);
-    fn git_open_tab(&self, item: PaneItem);
-    fn git_selected_tab(&self) -> Memo<Option<PaneItem>>;
-    fn git_leaf_id(&self) -> LeafId;
-    fn git_connected(&self) -> bool;
-}
+use crate::window::GitWindow;
 
 /// Admit and open Git commit or graph tabs from observed workspace facts.
-pub fn tile_opener<H: GitDockHost>(host: &H) -> Open {
-    let model = host.git_model();
-    let place = host.clone();
-    let connected = host.git_connected();
+pub fn tile_opener(window: &GitWindow) -> Open {
+    let model = window.model;
+    let place = window.clone();
+    let connected = window.connected;
     Rc::new(move |scope, target| {
         if connected
             && let Some(tab) = model.with_untracked(|view| GitTab::admit(view, scope, target))
         {
-            place.git_open_tab(PaneItem::git_tab(tab));
+            place.open_tab(PaneItem::git_tab(tab));
         }
     })
 }
 
 /// Build the Git Dock window body for `item`, mounting its registered Dock page.
-pub fn mount<H: GitDockHost>(
-    host: H,
+pub fn mount(
+    window: GitWindow,
     item: PaneItem,
     copy: GitCopy,
     _interactive: Memo<bool>,
@@ -57,34 +41,35 @@ pub fn mount<H: GitDockHost>(
     if item.as_git().is_none() {
         return view().into_element();
     }
-    let leaf = host.git_leaf_id();
-    let maximized_host = host.clone();
-    let maximized = computed(move || maximized_host.git_maximized(leaf));
+    let leaf = window.leaf;
+    let maximized = window.maximized;
     // The Dock mounts one body per kind and keeps it mounted while the
     // selected tab's kind is unchanged, so a retarget publishes a new tab item
     // without rebuilding this body: the window identity must stay reactive.
-    let selected = host.git_selected_tab();
-    let model = host.git_model();
+    let selected = window.selected;
+    let composing = window.composing;
+    let active = window.active;
+    let model = window.model;
     let scope_model = model;
     let tile = tab::register_tile_projection(
         move || selected.get()?.as_git().cloned(),
         move || scope_model.with(|view| view.scope.clone()),
     );
-    let submit = host.git_submit();
-    let worktree_host = host.clone();
-    let toggle_host = host.clone();
-    let open = tile_opener(&host);
+    let submit = window.submit.clone();
+    let open = tile_opener(&window);
+    let worktree_window = window.clone();
+    let toggle_window = window.clone();
     let props = GitDockProps {
         model,
-        composing: host.git_composing(),
+        composing,
         tile,
         submit,
-        active: host.git_active(),
+        active,
         maximized,
         controls: TileControls {
             open,
-            open_worktree: Rc::new(move |path| worktree_host.git_open_worktree(path)),
-            toggle_maximized: Rc::new(move || toggle_host.git_toggle_maximized(leaf)),
+            open_worktree: Rc::new(move |path| worktree_window.open_worktree(path.to_path_buf())),
+            toggle_maximized: Rc::new(move || toggle_window.toggle_maximized()),
         },
         copy,
     };

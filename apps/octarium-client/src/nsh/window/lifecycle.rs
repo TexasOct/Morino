@@ -189,6 +189,7 @@ impl ViewState {
             presentation: Default::default(),
             layout_checkpoint: Default::default(),
             restore_observed_layout: Default::default(),
+            bus: Rc::new(octarium_ui_window::window::EventBus::new()),
             navigation_overlay: Rc::default(),
             layout_preferences_error: signal(None),
             project_registration: Rc::default(),
@@ -196,6 +197,7 @@ impl ViewState {
             leaf_index: 0,
             routed: true,
         };
+        state.register_feature_events();
         state.leaves.set(vec![state.leaf()]);
         state.observe_tab_activity();
         if let Some(connection) = &state.connection {

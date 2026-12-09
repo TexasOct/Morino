@@ -196,6 +196,8 @@ pub(crate) struct ViewState {
     pub(in crate::nsh) presentation: Rc<std::cell::OnceCell<octarium_ui_store::ClientStore>>,
     layout_checkpoint: LayoutCheckpoint,
     restore_observed_layout: RestoreObservedLayout,
+    /// The window's one event bus: features ask, this window answers.
+    pub(crate) bus: std::rc::Rc<octarium_ui_window::window::EventBus>,
     /// The shell's navigation overlay, handed over when the layout is built.
     navigation_overlay: Rc<std::cell::RefCell<Option<Signal<bool>>>>,
     pub(in crate::nsh) layout_preferences_error: Signal<Option<String>>,

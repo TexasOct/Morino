@@ -1,7 +1,6 @@
 //! Window workspace selection and reconnect admission.
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
-use octarium_ui_sessions::window::WorkspaceOpening;
 
 use super::FirstSession;
 

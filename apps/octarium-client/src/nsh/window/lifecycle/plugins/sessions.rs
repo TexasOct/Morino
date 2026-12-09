@@ -12,8 +12,10 @@ use octarium_ui_sessions::{
     reading::row::SessionRow,
     reading::transcript::{HistoryTrigger, ReadingSource},
     window::{
-        self as sessions, ComposerHostContext, ComposerPlacement, CreationStatus, HOST_SOFT_LIMIT,
-        HostId, HostModel, SessionComposerHost, SessionPlacementHost, SessionPublication,
+        self as sessions, CommitSessionPlacement, ComposerHostContext, ComposerPlacement,
+        CreationStatus, DestinationAvailable, EnsureComposer, HOST_SOFT_LIMIT, HostId, HostModel,
+        ReplacementAdmitted, RequestSessionFocus, SelectedSessionLeaf, SessionComposerHost,
+        SessionPublication, SourceAvailable,
     },
 };
 use octarium_ui_window::slot::StoreSlots;
@@ -131,7 +133,12 @@ impl ViewState {
                 leaf.agent_selection,
                 &created,
                 primary_surface.get_untracked(),
-                || !owner.leaf_close_locked() && self.session_destination_available(LeafId(index)),
+                || {
+                    !owner.leaf_close_locked()
+                        && self
+                            .topology
+                            .with_untracked(|tree| tree.contains(LeafId(index)))
+                },
                 |next| {
                     self.model.with_untracked(|model| {
                         next.destination(
@@ -179,8 +186,13 @@ impl ViewState {
         let resource = self
             .model
             .with_untracked(|model| session_publication(model, &rows).resource(&key));
-        self.sessions_window
-            .admit_session(self.placements, self.leaf_id(), resource, key, self)
+        self.sessions_window.admit_session(
+            self.placements,
+            self.leaf_id(),
+            resource,
+            key,
+            &self.bus,
+        )
     }
 
     /// Ask for one new session in the selected workspace. The App opens it
@@ -258,50 +270,86 @@ impl ViewState {
     }
 }
 
-impl SessionPlacementHost for ViewState {
-    fn session_source_available(&self) -> bool {
-        !self.navigation_blocked()
-            && !self.leaf_close_locked()
-            && self.session_destination_available(self.leaf_id())
+impl ViewState {
+    /// The placement questions a Sessions pane asks, answered on the bus.
+    pub(super) fn register_session_placement_events(&self) {
+        let source = self.clone();
+        self.bus
+            .register::<SourceAvailable, bool>(std::rc::Rc::new(move |_: &SourceAvailable| {
+                !source.navigation_blocked()
+                    && !source.leaf_close_locked()
+                    && source
+                        .topology
+                        .with_untracked(|tree| tree.contains(source.leaf_id()))
+            }));
+        let destination = self.clone();
+        self.bus
+            .register::<DestinationAvailable, bool>(std::rc::Rc::new(
+                move |event: &DestinationAvailable| {
+                    destination
+                        .topology
+                        .with_untracked(|tree| tree.contains(event.0))
+                },
+            ));
+        let selected = self.clone();
+        self.bus
+            .register::<SelectedSessionLeaf, Option<LeafId>>(std::rc::Rc::new(
+                move |event: &SelectedSessionLeaf| {
+                    let key = &event.0;
+                    selected.leaves.with_untracked(|leaves| {
+                        leaves.iter().enumerate().find_map(|(index, leaf)| {
+                            let id = LeafId(index);
+                            (id != selected.leaf_id()
+                                && selected.topology.with_untracked(|tree| tree.contains(id))
+                                && leaf.selected.get_untracked().as_ref() == Some(key))
+                            .then_some(id)
+                        })
+                    })
+                },
+            ));
+        let replacement = self.clone();
+        self.bus
+            .register::<ReplacementAdmitted, bool>(std::rc::Rc::new(
+                move |event: &ReplacementAdmitted| {
+                    untracked(|| {
+                        replacement.session_replacement_admitted(&event.resource, event.leaf)
+                    })
+                },
+            ));
+        let composer = self.clone();
+        self.bus.register::<EnsureComposer, bool>(std::rc::Rc::new(
+            move |event: &EnsureComposer| composer.ensure_session_host(&event.0),
+        ));
+        let focus = self.clone();
+        self.bus
+            .register::<RequestSessionFocus, bool>(std::rc::Rc::new(
+                move |event: &RequestSessionFocus| {
+                    if let Some(sessions) = focus.sessions_handle()
+                        && let Err(error) = sessions.mailbox().focus(
+                            focus.model.with_untracked(|model| model.request),
+                            event.0.clone(),
+                        )
+                    {
+                        focus.model.update(|model| model.error = Some(error));
+                        return false;
+                    }
+                    true
+                },
+            ));
+        let commit = self.clone();
+        self.bus
+            .register::<CommitSessionPlacement, ()>(std::rc::Rc::new(
+                move |event: &CommitSessionPlacement| {
+                    commit.commit_session_placement(
+                        event.resource.clone(),
+                        event.key.clone(),
+                        event.leaf,
+                    );
+                },
+            ));
     }
 
-    fn session_destination_available(&self, leaf: LeafId) -> bool {
-        self.topology.with_untracked(|tree| tree.contains(leaf))
-    }
-
-    fn selected_session_leaf(&self, key: &SessionKey) -> Option<LeafId> {
-        self.leaves.with_untracked(|leaves| {
-            leaves.iter().enumerate().find_map(|(index, leaf)| {
-                let id = LeafId(index);
-                (id != self.leaf_id()
-                    && self.session_destination_available(id)
-                    && leaf.selected.get_untracked().as_ref() == Some(key))
-                .then_some(id)
-            })
-        })
-    }
-
-    fn replacement_admitted(&self, resource: &ResourcePlacementId, leaf: LeafId) -> bool {
-        untracked(|| self.session_replacement_admitted(resource, leaf))
-    }
-
-    fn ensure_composer(&self, key: &SessionKey) -> bool {
-        self.ensure_session_host(key)
-    }
-
-    fn request_session_focus(&self, key: &SessionKey) -> bool {
-        if let Some(sessions) = self.sessions_handle()
-            && let Err(error) = sessions.mailbox().focus(
-                self.model.with_untracked(|model| model.request),
-                key.clone(),
-            )
-        {
-            self.model.update(|model| model.error = Some(error));
-            return false;
-        }
-        true
-    }
-
+    /// The placement commit, in one batch over leaves and placements.
     fn commit_session_placement(&self, resource: ResourcePlacementId, key: SessionKey, id: LeafId) {
         let item = PaneItem::session(key.clone());
         let target = self.for_leaf(id.0);

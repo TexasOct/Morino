@@ -7,13 +7,12 @@ mod mutate;
 mod navigation;
 mod tab;
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::{element::reactive::Owner, prelude::*};
-use octarium_api::{BackendError, ServiceId, WorkspaceKey};
-use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
+use octarium_api::WorkspaceKey;
+use octarium_domain::workspace::WorkspaceFileId;
 use octarium_i18n::message::UiText;
-use octarium_ui_ipc::request::Requests;
 use octarium_ui_theme::design::FeedbackLevel;
 use octarium_ui_window::{
     dock::tiling::LeafId,
@@ -29,19 +28,16 @@ pub use self::tab::{
     workspace_file_close_summary,
 };
 use crate::{
-    browser::{FilesIntent, FilesScope},
-    create::coordinator::RootTicket,
     editor::{
         Editor, FileNavigation, WindowNavigationRegistration, confirms_close, register_close,
         register_window_navigation,
     },
-    mutate::{MutationTarget, TreeMutation},
-    runtime::{FileCreateCapture, FilesHandle, FilesWorkspaceOwner},
+    runtime::{FilesHandle, FilesWorkspaceOwner},
     view::{
         editor::{DocumentLineJump, FileTabLabel},
         files::{
             CloseSnapshot, FileTab, close_summary,
-            form::{FileMutation, MutationObservation, MutationRegistration, register_mutations},
+            form::{FileMutation, MutationRegistration, register_mutations},
         },
     },
 };

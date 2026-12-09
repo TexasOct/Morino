@@ -43,7 +43,9 @@ use octarium_ui_window::{
     placement::{Placements, ResourceIdentity, ResourcePlacementId},
 };
 pub use placement::{
-    ComposerPlacement, SessionPlacementHost, SessionPublication, SessionTransition,
+    CommitSessionPlacement, ComposerPlacement, DestinationAvailable, EnsureComposer,
+    ReplacementAdmitted, RequestSessionFocus, SelectedSessionLeaf, SessionPublication,
+    SessionTransition, SourceAvailable,
 };
 pub use reclaim::ComposerReclaim;
 

@@ -39,6 +39,7 @@ impl ViewState {
     /// The three commands a Git body asks for, answered by this window.
     pub(crate) fn register_feature_events(&self) {
         self.register_git_events();
+        self.register_session_placement_events();
     }
 
     fn register_git_events(&self) {

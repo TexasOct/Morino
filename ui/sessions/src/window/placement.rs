@@ -124,19 +124,24 @@ pub(crate) fn same_close_owner(a: &ResourcePlacementId, b: &ResourcePlacementId)
     }
 }
 
-pub trait SessionPlacementHost {
-    fn session_destination_available(&self, leaf: LeafId) -> bool;
-    fn session_source_available(&self) -> bool;
-    fn selected_session_leaf(&self, key: &SessionKey) -> Option<LeafId>;
-    fn replacement_admitted(&self, resource: &ResourcePlacementId, leaf: LeafId) -> bool;
-    fn ensure_composer(&self, key: &SessionKey) -> bool;
-    fn request_session_focus(&self, key: &SessionKey) -> bool;
-    fn commit_session_placement(
-        &self,
-        resource: ResourcePlacementId,
-        key: SessionKey,
-        leaf: LeafId,
-    );
+/// The placement questions a window answers, as events.
+///
+/// Placing a session is one transaction over the window's leaves and placements,
+/// so the window answers each step on the bus instead of implementing a trait.
+pub struct DestinationAvailable(pub LeafId);
+pub struct SourceAvailable;
+pub struct SelectedSessionLeaf(pub SessionKey);
+pub struct ReplacementAdmitted {
+    pub resource: ResourcePlacementId,
+    pub leaf: LeafId,
+}
+pub struct EnsureComposer(pub SessionKey);
+pub struct RequestSessionFocus(pub SessionKey);
+/// The whole commit: the window applies it as one batch.
+pub struct CommitSessionPlacement {
+    pub resource: ResourcePlacementId,
+    pub key: SessionKey,
+    pub leaf: LeafId,
 }
 
 impl SessionsWindowState {
@@ -146,9 +151,10 @@ impl SessionsWindowState {
         source: LeafId,
         resource: Option<ResourcePlacementId>,
         key: SessionKey,
-        host: &impl SessionPlacementHost,
+        bus: &octarium_ui_plugin::bus::EventBus,
     ) -> bool {
-        let Some(resource) = resource.filter(|_| host.session_source_available()) else {
+        let ask = |event: SourceAvailable| bus.emit::<SourceAvailable, bool>(&event);
+        let Some(resource) = resource.filter(|_| ask(SourceAvailable).unwrap_or(false)) else {
             return false;
         };
         let item = PaneItem::session(key.clone());
@@ -159,7 +165,9 @@ impl SessionsWindowState {
                     .iter()
                     .find_map(|(known, leaf)| {
                         (placements.replaces(&resource, known)
-                            && host.session_destination_available(*leaf))
+                            && bus
+                                .emit::<DestinationAvailable, bool>(&DestinationAvailable(*leaf))
+                                .unwrap_or(false))
                         .then_some(*leaf)
                     })
                     .or_else(|| {
@@ -168,21 +176,41 @@ impl SessionsWindowState {
                             .iter()
                             .find_map(|((workspace, leaf), tabs)| {
                                 (workspace == &key.workspace
-                                    && host.session_destination_available(*leaf)
+                                    && bus
+                                        .emit::<DestinationAvailable, bool>(&DestinationAvailable(
+                                            *leaf,
+                                        ))
+                                        .unwrap_or(false)
                                     && tabs.items.contains(&item))
                                 .then_some(*leaf)
                             })
                     })
             })
-            .or_else(|| host.selected_session_leaf(&key))
+            .or_else(|| {
+                bus.emit::<SelectedSessionLeaf, Option<LeafId>>(&SelectedSessionLeaf(key.clone()))
+                    .flatten()
+            })
             .unwrap_or(source);
-        if !host.replacement_admitted(&resource, target)
-            || !host.ensure_composer(&key)
-            || !host.request_session_focus(&key)
-        {
+        let admitted = bus
+            .emit::<ReplacementAdmitted, bool>(&ReplacementAdmitted {
+                resource: resource.clone(),
+                leaf: target,
+            })
+            .unwrap_or(false)
+            && bus
+                .emit::<EnsureComposer, bool>(&EnsureComposer(key.clone()))
+                .unwrap_or(false)
+            && bus
+                .emit::<RequestSessionFocus, bool>(&RequestSessionFocus(key.clone()))
+                .unwrap_or(false);
+        if !admitted {
             return false;
         }
-        host.commit_session_placement(resource, key, target);
+        bus.send(CommitSessionPlacement {
+            resource,
+            key,
+            leaf: target,
+        });
         true
     }
 

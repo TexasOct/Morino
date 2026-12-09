@@ -94,6 +94,11 @@ impl Connection {
         self.features.get::<H>()
     }
 
+    /// The table a plugin reads its runtime handle from.
+    pub(crate) fn feature_handles(&self) -> &octarium_ui_runtime::feature::FeatureHandles {
+        &self.features
+    }
+
     pub(crate) fn install_presentation_store(&self, store: octarium_ui_store::ClientStore) {
         let _ = self.presentation.set(store);
     }

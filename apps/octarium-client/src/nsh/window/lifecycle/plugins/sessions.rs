@@ -28,10 +28,6 @@ impl SessionsWindowHost for ViewState {
         self.connection.is_some()
     }
 
-    fn sessions_handle(&self) -> Option<&SessionsHandle> {
-        self.connection.as_ref()?.feature::<SessionsHandle>()
-    }
-
     fn on_model_published(&self) {
         ViewState::on_model_published(self);
     }
@@ -645,5 +641,17 @@ impl ViewState {
     #[cfg(test)]
     pub(crate) fn session_instances(&self) -> Vec<sessions::SessionInstance> {
         self.sessions_window().instances.get()
+    }
+}
+
+impl ViewState {
+    /// The sessions runtime handle for the current connection.
+    ///
+    /// Plugins read it from the frame's handle table; the window keeps this for
+    /// its own frame driving.
+    fn sessions_handle(&self) -> Option<&octarium_ui_sessions::plugin::SessionsHandle> {
+        self.connection
+            .as_ref()?
+            .feature::<octarium_ui_sessions::plugin::SessionsHandle>()
     }
 }

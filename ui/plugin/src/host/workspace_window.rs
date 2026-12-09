@@ -60,39 +60,57 @@ impl<C> WorkspaceWindowMount<C> {
         &self.stores
     }
 
-    pub fn pre_frame(&self, cx: &C, stores: &StoreSlots) {
+    pub fn pre_frame(&self, cx: &C, stores: &StoreSlots, features: &dyn std::any::Any) {
         for plugin in &self.plugins {
-            plugin.on_pre_frame(cx, stores);
+            plugin.on_pre_frame(cx, stores, features);
         }
     }
 
-    pub fn before_snapshot(&self, cx: &C, stores: &StoreSlots) {
+    pub fn before_snapshot(&self, cx: &C, stores: &StoreSlots, features: &dyn std::any::Any) {
         for plugin in &self.plugins {
-            plugin.on_before_snapshot(cx, stores);
+            plugin.on_before_snapshot(cx, stores, features);
         }
     }
 
-    pub fn apply_snapshot(&self, cx: &C, stores: &StoreSlots, facts: &HostFacts<'_>) {
+    pub fn apply_snapshot(
+        &self,
+        cx: &C,
+        stores: &StoreSlots,
+        features: &dyn std::any::Any,
+        facts: &HostFacts<'_>,
+    ) {
         for plugin in &self.plugins {
-            plugin.on_snapshot(cx, stores, facts);
+            plugin.on_snapshot(cx, stores, features, facts);
         }
     }
 
-    pub fn publish(&self, cx: &C, stores: &StoreSlots, phase: FramePhase) {
+    pub fn publish(
+        &self,
+        cx: &C,
+        stores: &StoreSlots,
+        features: &dyn std::any::Any,
+        phase: FramePhase,
+    ) {
         for plugin in &self.plugins {
-            plugin.on_publish(cx, stores, phase);
+            plugin.on_publish(cx, stores, features, phase);
         }
     }
 
-    pub fn poll_frame(&self, cx: &C, stores: &StoreSlots, facts: &HostFacts<'_>) {
+    pub fn poll_frame(
+        &self,
+        cx: &C,
+        stores: &StoreSlots,
+        features: &dyn std::any::Any,
+        facts: &HostFacts<'_>,
+    ) {
         for plugin in &self.plugins {
-            plugin.on_frame(cx, stores, facts);
+            plugin.on_frame(cx, stores, features, facts);
         }
     }
 
-    pub fn cleanup(&self, cx: &C, stores: &StoreSlots) {
+    pub fn cleanup(&self, cx: &C, stores: &StoreSlots, features: &dyn std::any::Any) {
         for plugin in &self.plugins {
-            plugin.on_cleanup(cx, stores);
+            plugin.on_cleanup(cx, stores, features);
         }
     }
 }
@@ -113,19 +131,19 @@ mod tests {
             self.id
         }
 
-        fn on_pre_frame(&self, _: &(), _: &StoreSlots) {
+        fn on_pre_frame(&self, _: &(), _: &StoreSlots, _: &dyn std::any::Any) {
             self.events.borrow_mut().push("pre_frame");
         }
 
-        fn on_before_snapshot(&self, _: &(), _: &StoreSlots) {
+        fn on_before_snapshot(&self, _: &(), _: &StoreSlots, _: &dyn std::any::Any) {
             self.events.borrow_mut().push("before_snapshot");
         }
 
-        fn on_snapshot(&self, _: &(), _: &StoreSlots, _: &HostFacts<'_>) {
+        fn on_snapshot(&self, _: &(), _: &StoreSlots, _: &dyn std::any::Any, _: &HostFacts<'_>) {
             self.events.borrow_mut().push("snapshot");
         }
 
-        fn on_publish(&self, _: &(), _: &StoreSlots, phase: FramePhase) {
+        fn on_publish(&self, _: &(), _: &StoreSlots, _: &dyn std::any::Any, phase: FramePhase) {
             match phase {
                 FramePhase::PublishBefore => self.events.borrow_mut().push("publish_before"),
                 FramePhase::PublishAfter => self.events.borrow_mut().push("publish_after"),
@@ -133,7 +151,7 @@ mod tests {
             }
         }
 
-        fn on_frame(&self, _: &(), _: &StoreSlots, facts: &HostFacts<'_>) {
+        fn on_frame(&self, _: &(), _: &StoreSlots, _: &dyn std::any::Any, facts: &HostFacts<'_>) {
             self.events.borrow_mut().push(if facts.accepted_snapshot {
                 "frame_accepted"
             } else {
@@ -141,7 +159,7 @@ mod tests {
             });
         }
 
-        fn on_cleanup(&self, _: &(), _: &StoreSlots) {
+        fn on_cleanup(&self, _: &(), _: &StoreSlots, _: &dyn std::any::Any) {
             self.events.borrow_mut().push("cleanup");
         }
     }
@@ -166,21 +184,22 @@ mod tests {
             observing: true,
             accepted_snapshot: true,
         };
-        mount.pre_frame(&(), &StoreSlots::default());
-        mount.before_snapshot(&(), &StoreSlots::default());
-        mount.apply_snapshot(&(), &StoreSlots::default(), &accepted);
-        mount.publish(&(), &StoreSlots::default(), FramePhase::PublishBefore);
-        mount.publish(&(), &StoreSlots::default(), FramePhase::PublishAfter);
-        mount.poll_frame(&(), &StoreSlots::default(), &accepted);
+        mount.pre_frame(&(), &StoreSlots::default(), &());
+        mount.before_snapshot(&(), &StoreSlots::default(), &());
+        mount.apply_snapshot(&(), &StoreSlots::default(), &(), &accepted);
+        mount.publish(&(), &StoreSlots::default(), &(), FramePhase::PublishBefore);
+        mount.publish(&(), &StoreSlots::default(), &(), FramePhase::PublishAfter);
+        mount.poll_frame(&(), &StoreSlots::default(), &(), &accepted);
         mount.poll_frame(
             &(),
             &StoreSlots::default(),
+            &(),
             &HostFacts {
                 accepted_snapshot: false,
                 ..accepted
             },
         );
-        mount.cleanup(&(), &StoreSlots::default());
+        mount.cleanup(&(), &StoreSlots::default(), &());
         assert_eq!(
             *events.borrow(),
             vec![

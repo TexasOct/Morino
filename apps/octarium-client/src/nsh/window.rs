@@ -98,6 +98,8 @@ pub(crate) enum Page {
 #[derive(Clone)]
 pub(crate) struct ViewState {
     owner: Owner,
+    /// The table handed to plugins while there is no connection.
+    no_features: std::rc::Rc<octarium_ui_runtime::feature::FeatureHandles>,
     pub(crate) model: Signal<Model>,
     pub(crate) selected_workspace: Memo<Option<octarium_api::WorkspaceKey>>,
     pub(crate) page: Signal<Page>,

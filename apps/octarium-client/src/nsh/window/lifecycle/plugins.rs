@@ -17,10 +17,6 @@ impl FilesPluginHost for ViewState {
         self.connection.is_some()
     }
 
-    fn files_handle(&self) -> Option<&FilesHandle> {
-        self.connection.as_ref()?.feature::<FilesHandle>()
-    }
-
     fn poll_file_name(&self) {
         ViewState::poll_file_name(self);
     }
@@ -33,12 +29,6 @@ impl FilesPluginHost for ViewState {
 impl GitWindowHost for ViewState {
     fn git_connection_present(&self) -> bool {
         self.connection.is_some()
-    }
-
-    fn git_handle(&self) -> Option<&octarium_ui_git::plugin::GitHandle> {
-        self.connection
-            .as_ref()?
-            .feature::<octarium_ui_git::plugin::GitHandle>()
     }
 }
 

@@ -192,6 +192,7 @@ impl ViewState {
         ));
         let state = Self {
             owner,
+            no_features: Default::default(),
             model,
             selected_workspace,
             page: signal(Page::Workspace),
@@ -277,9 +278,11 @@ impl ViewState {
         });
         let releasing = state.clone();
         cleanup(move || {
-            releasing
-                .workspace_mount
-                .cleanup(&releasing, &releasing.stores)
+            releasing.workspace_mount.cleanup(
+                &releasing,
+                &releasing.stores,
+                releasing.feature_handles(),
+            )
         });
         state
     }
@@ -291,12 +294,14 @@ impl ViewState {
         self.poll_drag_activation();
         self.poll_close_jobs();
         self.poll_name();
-        self.workspace_mount.pre_frame(self, &self.stores);
+        self.workspace_mount
+            .pre_frame(self, &self.stores, self.feature_handles());
         let Some(poller) = &self.connection else {
             return;
         };
         let model = self.model;
-        self.workspace_mount.before_snapshot(self, &self.stores);
+        self.workspace_mount
+            .before_snapshot(self, &self.stores, self.feature_handles());
         let mut accepted_snapshot = false;
         if let Some(next) = poller.take().filter(|next| {
             if next.selected.is_none()
@@ -319,8 +324,12 @@ impl ViewState {
             // edit success proofs travel independently of observation.
             let next = Model::from(next);
             let snapshot_facts = super::model::Facts::of(&next);
-            self.workspace_mount
-                .apply_snapshot(self, &self.stores, &snapshot_facts.host(false));
+            self.workspace_mount.apply_snapshot(
+                self,
+                &self.stores,
+                self.feature_handles(),
+                &snapshot_facts.host(false),
+            );
             let observed = next.status == Status::Observing
                 && model.with_untracked(|current| current.status == Status::OpeningWorkspace);
             let request = next.request;
@@ -338,8 +347,12 @@ impl ViewState {
         }
         self.poll_project_registration();
         let facts = model.with_untracked(super::model::Facts::of);
-        self.workspace_mount
-            .poll_frame(self, &self.stores, &facts.host(accepted_snapshot));
+        self.workspace_mount.poll_frame(
+            self,
+            &self.stores,
+            self.feature_handles(),
+            &facts.host(accepted_snapshot),
+        );
         // The Files and Sessions stores each own their publication's diagnostic;
         // the window shows them once and keeps one error slot.
         if let Some(error) = octarium_ui_files::store::take_error(&self.stores) {
@@ -350,12 +363,20 @@ impl ViewState {
         }
     }
 
+    /// The feature handle table for this frame, empty while disconnected.
+    fn feature_handles(&self) -> &octarium_ui_runtime::feature::FeatureHandles {
+        self.connection
+            .as_ref()
+            .map_or(&self.no_features, |connection| connection.feature_handles())
+    }
+
     /// Accepted worker publication, shared with in-memory lifecycle regressions.
     /// The poller performs the workspace/request acceptance check before entry.
     pub(super) fn publish_accepted_model(&self, next: Model) {
         self.workspace_mount.publish(
             self,
             &self.stores,
+            self.feature_handles(),
             octarium_ui_workspace::window::FramePhase::PublishBefore,
         );
         self.model.set(next);
@@ -371,6 +392,7 @@ impl ViewState {
         self.workspace_mount.publish(
             self,
             &self.stores,
+            self.feature_handles(),
             octarium_ui_workspace::window::FramePhase::PublishAfter,
         );
     }

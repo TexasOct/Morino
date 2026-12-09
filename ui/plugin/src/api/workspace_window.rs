@@ -24,17 +24,38 @@ pub trait WorkspaceWindowPlugin<C> {
         Vec::new()
     }
 
-    fn on_pre_frame(&self, _cx: &C, _stores: &StoreSlots) {}
+    fn on_pre_frame(&self, _cx: &C, _stores: &StoreSlots, _features: &dyn std::any::Any) {}
 
-    fn on_before_snapshot(&self, _cx: &C, _stores: &StoreSlots) {}
+    fn on_before_snapshot(&self, _cx: &C, _stores: &StoreSlots, _features: &dyn std::any::Any) {}
 
-    fn on_snapshot(&self, _cx: &C, _stores: &StoreSlots, _facts: &HostFacts<'_>) {}
+    fn on_snapshot(
+        &self,
+        _cx: &C,
+        _stores: &StoreSlots,
+        _features: &dyn std::any::Any,
+        _facts: &HostFacts<'_>,
+    ) {
+    }
 
     /// Called around the accepted model's publication. Only
     /// [`FramePhase::PublishBefore`] and [`FramePhase::PublishAfter`] arrive here.
-    fn on_publish(&self, _cx: &C, _stores: &StoreSlots, _phase: FramePhase) {}
+    fn on_publish(
+        &self,
+        _cx: &C,
+        _stores: &StoreSlots,
+        _features: &dyn std::any::Any,
+        _phase: FramePhase,
+    ) {
+    }
 
-    fn on_frame(&self, _cx: &C, _stores: &StoreSlots, _facts: &HostFacts<'_>) {}
+    fn on_frame(
+        &self,
+        _cx: &C,
+        _stores: &StoreSlots,
+        _features: &dyn std::any::Any,
+        _facts: &HostFacts<'_>,
+    ) {
+    }
 
-    fn on_cleanup(&self, _cx: &C, _stores: &StoreSlots) {}
+    fn on_cleanup(&self, _cx: &C, _stores: &StoreSlots, _features: &dyn std::any::Any) {}
 }

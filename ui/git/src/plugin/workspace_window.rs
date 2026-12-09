@@ -12,9 +12,15 @@ use crate::store::{self, GitSlotFactory};
 ///
 /// Git keeps no field on the client's model: it writes its own store, which the
 /// window's store table holds.
+/// The handle table the frame driver passed, when it is ours.
+fn handle_table(
+    features: &dyn std::any::Any,
+) -> Option<&octarium_ui_runtime::feature::FeatureHandles> {
+    features.downcast_ref::<octarium_ui_runtime::feature::FeatureHandles>()
+}
+
 pub trait GitWindowHost {
     fn git_connection_present(&self) -> bool;
-    fn git_handle(&self) -> Option<&GitHandle>;
 }
 
 pub struct GitPlugin;
@@ -24,11 +30,17 @@ impl<H: GitWindowHost> WorkspaceWindowPlugin<H> for GitPlugin {
         vec![Box::new(GitSlotFactory)]
     }
 
-    fn on_snapshot(&self, host: &H, stores: &StoreSlots, _facts: &HostFacts<'_>) {
+    fn on_snapshot(
+        &self,
+        host: &H,
+        stores: &StoreSlots,
+        features: &dyn std::any::Any,
+        _facts: &HostFacts<'_>,
+    ) {
         if !host.git_connection_present() {
             return;
         }
-        let Some(git) = host.git_handle() else {
+        let Some(git) = handle_table(features).and_then(|table| table.get::<GitHandle>()) else {
             return;
         };
         let _ = git.try_take();
@@ -38,12 +50,18 @@ impl<H: GitWindowHost> WorkspaceWindowPlugin<H> for GitPlugin {
         }
     }
 
-    fn on_frame(&self, host: &H, stores: &StoreSlots, facts: &HostFacts<'_>) {
+    fn on_frame(
+        &self,
+        host: &H,
+        stores: &StoreSlots,
+        features: &dyn std::any::Any,
+        facts: &HostFacts<'_>,
+    ) {
         if !host.git_connection_present() {
             return;
         }
         if !facts.accepted_snapshot
-            && let Some(git) = host.git_handle()
+            && let Some(git) = handle_table(features).and_then(|table| table.get::<GitHandle>())
             && let Some(scoped) = git.try_take()
             && let Some(slot) = store::slot(stores)
         {

@@ -16,10 +16,16 @@ use crate::{
 ///
 /// Sessions keeps no field on the client's model: it writes its own store,
 /// which the window's store table holds.
+/// The handle table the frame driver passed, when it is ours.
+fn handle_table(
+    features: &dyn std::any::Any,
+) -> Option<&octarium_ui_runtime::feature::FeatureHandles> {
+    features.downcast_ref::<octarium_ui_runtime::feature::FeatureHandles>()
+}
+
 pub trait SessionsWindowHost: 'static {
     fn sessions_state(&self) -> &SessionsWindowState;
     fn sessions_connection_present(&self) -> bool;
-    fn sessions_handle(&self) -> Option<&SessionsHandle>;
     fn on_model_published(&self);
     fn reconcile_composers(&self);
     fn apply_session_selection(&self);
@@ -35,16 +41,23 @@ impl<H: SessionsWindowHost> WorkspaceWindowPlugin<H> for SessionsPlugin {
         vec![Box::new(SessionsSlotFactory)]
     }
 
-    fn on_pre_frame(&self, host: &H, _stores: &StoreSlots) {
+    fn on_pre_frame(&self, host: &H, _stores: &StoreSlots, _features: &dyn std::any::Any) {
         host.reconcile_composers();
     }
 
-    fn on_before_snapshot(&self, host: &H, _stores: &StoreSlots) {
+    fn on_before_snapshot(&self, host: &H, _stores: &StoreSlots, _features: &dyn std::any::Any) {
         host.sessions_state().submit_composers();
     }
 
-    fn on_snapshot(&self, host: &H, stores: &StoreSlots, facts: &HostFacts<'_>) {
-        let Some(sessions) = host.sessions_handle() else {
+    fn on_snapshot(
+        &self,
+        _host: &H,
+        stores: &StoreSlots,
+        features: &dyn std::any::Any,
+        facts: &HostFacts<'_>,
+    ) {
+        let Some(sessions) = handle_table(features).and_then(|table| table.get::<SessionsHandle>())
+        else {
             return;
         };
         let publication = sessions.take_for_snapshot();
@@ -56,7 +69,13 @@ impl<H: SessionsWindowHost> WorkspaceWindowPlugin<H> for SessionsPlugin {
         }
     }
 
-    fn on_publish(&self, host: &H, stores: &StoreSlots, phase: FramePhase) {
+    fn on_publish(
+        &self,
+        host: &H,
+        stores: &StoreSlots,
+        _features: &dyn std::any::Any,
+        phase: FramePhase,
+    ) {
         if phase == FramePhase::PublishAfter {
             host.reconcile_composers();
             let watermarks = store::watermarks(stores);
@@ -65,11 +84,17 @@ impl<H: SessionsWindowHost> WorkspaceWindowPlugin<H> for SessionsPlugin {
         }
     }
 
-    fn on_frame(&self, host: &H, stores: &StoreSlots, facts: &HostFacts<'_>) {
+    fn on_frame(
+        &self,
+        host: &H,
+        stores: &StoreSlots,
+        features: &dyn std::any::Any,
+        facts: &HostFacts<'_>,
+    ) {
         if !host.sessions_connection_present() {
             return;
         }
-        let sessions = host.sessions_handle();
+        let sessions = handle_table(features).and_then(|table| table.get::<SessionsHandle>());
         if !facts.accepted_snapshot
             && let Some(scoped) = sessions.and_then(SessionsHandle::try_take)
             && (scoped.scope.request == 0 || scoped.scope.request == facts.request)
@@ -89,7 +114,7 @@ impl<H: SessionsWindowHost> WorkspaceWindowPlugin<H> for SessionsPlugin {
         host.reconcile_composers();
     }
 
-    fn on_cleanup(&self, host: &H, _stores: &StoreSlots) {
+    fn on_cleanup(&self, host: &H, _stores: &StoreSlots, _features: &dyn std::any::Any) {
         host.sessions_state().cleanup_composers();
     }
 }

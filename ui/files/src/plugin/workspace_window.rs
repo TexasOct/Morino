@@ -18,12 +18,18 @@ use crate::{
 ///
 /// Files keeps no field on the client's model: it writes its own store, which
 /// the window's store table.
+/// The handle table the frame driver passed, when it is ours.
+fn handle_table(
+    features: &dyn std::any::Any,
+) -> Option<&octarium_ui_runtime::feature::FeatureHandles> {
+    features.downcast_ref::<octarium_ui_runtime::feature::FeatureHandles>()
+}
+
 pub trait FilesPluginHost: 'static {
     type Owner: FilesWorkspaceOwner;
 
     fn files_state(&self) -> &FilesWindowState;
     fn files_connection_present(&self) -> bool;
-    fn files_handle(&self) -> Option<&FilesHandle<Self::Owner>>;
     fn poll_file_name(&self);
     fn poll_file_navigation(&self);
 }
@@ -52,14 +58,20 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
         vec![Box::new(FilesSlotFactory)]
     }
 
-    fn on_snapshot(&self, host: &H, stores: &StoreSlots, facts: &HostFacts<'_>) {
+    fn on_snapshot(
+        &self,
+        host: &H,
+        stores: &StoreSlots,
+        features: &dyn std::any::Any,
+        facts: &HostFacts<'_>,
+    ) {
         if !host.files_connection_present() {
             return;
         }
         let Some(slot) = store::slot(stores) else {
             return;
         };
-        let files = host.files_handle();
+        let files = handle_table(features).and_then(|table| table.get::<FilesHandle<H::Owner>>());
         let active = compute_active_file(slot, facts, files);
         slot.write(|store| {
             store.apply_window_state(active, host.files_state().composing.get_untracked());
@@ -73,7 +85,13 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
         }
     }
 
-    fn on_publish(&self, host: &H, stores: &StoreSlots, phase: FramePhase) {
+    fn on_publish(
+        &self,
+        host: &H,
+        stores: &StoreSlots,
+        _features: &dyn std::any::Any,
+        phase: FramePhase,
+    ) {
         if phase == FramePhase::PublishBefore
             && let Some(slot) = store::slot(stores)
         {
@@ -83,14 +101,21 @@ impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
         }
     }
 
-    fn on_frame(&self, host: &H, stores: &StoreSlots, facts: &HostFacts<'_>) {
+    fn on_frame(
+        &self,
+        host: &H,
+        stores: &StoreSlots,
+        features: &dyn std::any::Any,
+        facts: &HostFacts<'_>,
+    ) {
         if !host.files_connection_present() {
             return;
         }
         let Some(slot) = store::slot(stores) else {
             return;
         };
-        let files_handle = host.files_handle();
+        let files_handle =
+            handle_table(features).and_then(|table| table.get::<FilesHandle<H::Owner>>());
         if !facts.accepted_snapshot
             && let Some(files) = files_handle
             && let Some(scoped) = files.try_take()

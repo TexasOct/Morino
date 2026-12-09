@@ -506,6 +506,19 @@ impl Pane {
                 }
             });
             kinds::settle_local_close(&self.state, item, &workspace);
+            // The surviving selection decides which surface this leaf shows. A
+            // leaf that was showing a secondary surface keeps the flag otherwise,
+            // and its new primary tab would render into the surface it is not.
+            let chosen = self.state.placements.with_untracked(|placements| {
+                placements
+                    .destinations
+                    .get(&(workspace.clone(), leaf))
+                    .and_then(|destinations| destinations.selected.clone())
+            });
+            if let Some(chosen) = chosen {
+                let primary = kinds::is_primary(&self.state, &chosen.kind());
+                self.state.for_leaf(leaf.0).primary_surface.set(primary);
+            }
             let empty = self.state.placements.with_untracked(|placements| {
                 placements
                     .destinations

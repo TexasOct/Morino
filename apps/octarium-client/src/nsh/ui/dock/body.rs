@@ -21,7 +21,7 @@ static BODIES_TABLE: [(octarium_ui_plugin_wire::KindId, Body); 2] = [
 
 const BODIES: DockBodies<ViewState> = DockBodies::new(&BODIES_TABLE);
 
-pub(super) fn mount_for(kind: &octarium_ui_plugin_wire::KindId) -> Option<Body> {
+pub(crate) fn mount_for(kind: &octarium_ui_plugin_wire::KindId) -> Option<Body> {
     BODIES.mount_for(kind)
 }
 

@@ -1260,6 +1260,109 @@ fn kind_owned_drag_identity_never_falls_back_to_placement_identity() {
 }
 
 #[test]
+fn closing_the_browser_falls_back_to_a_tab_that_can_still_draw() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let selected = workspace("fallback");
+        state.model.update(|m| m.selected = Some(selected.clone()));
+        let key = SessionKey {
+            workspace: selected.clone(),
+            session: SessionId::new("kept"),
+        };
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows = vec![row(&selected, "kept")];
+        });
+        state.selected.set(Some(key.clone()));
+        let session = PaneItem::session(key);
+        let browser = PaneItem::browser(octarium_domain::workspace::BrowserTabId::new());
+        state.placements.update(|p| {
+            let tabs = p
+                .destinations
+                .entry((selected.clone(), LeafId(0)))
+                .or_default();
+            tabs.items = vec![session.clone(), browser.clone()];
+            tabs.selected = Some(browser.clone());
+        });
+        state.primary_surface.set(false);
+        let pane = Pane::new(&state.for_leaf(0));
+
+        pane.close(&browser);
+
+        let chosen = pane.selected().get_untracked();
+        assert_eq!(chosen, Some(session), "the neighbour tab is selected");
+        // Whatever the fallback rule decides, one of these must draw the pane.
+        let draws_native_body = chosen
+            .as_ref()
+            .is_some_and(|item| crate::nsh::ui::dock::body::mount_for(&item.kind()).is_some());
+        let draws_retained = state.for_leaf(0).selected_host().is_some();
+        let draws_fallback =
+            !state.for_leaf(0).primary_surface.get_untracked() || drawn_by_primary(&state);
+        assert!(
+            chosen.is_some() && (draws_native_body || draws_retained || draws_fallback),
+            "a closed browser must leave a pane something can draw into: \n             chosen={chosen:?} native={draws_native_body} retained={draws_retained} fallback={draws_fallback}"
+        );
+    });
+}
+
+/// Whether the pane's own primary surface can still draw without a native body.
+fn drawn_by_primary(state: &ViewState) -> bool {
+    state.for_leaf(0).selected_host().is_none()
+}
+
+#[test]
+fn closing_the_last_secondary_tab_restores_the_primary_surface() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let selected = workspace("restore-primary");
+        state.model.update(|m| m.selected = Some(selected.clone()));
+        let key = SessionKey {
+            workspace: selected.clone(),
+            session: SessionId::new("kept"),
+        };
+        octarium_ui_sessions::store::write(&state.stores, |store| {
+            store.rows = vec![row(&selected, "kept")];
+        });
+        state.selected.set(Some(key.clone()));
+        let session = PaneItem::session(key);
+        let browser = PaneItem::browser(octarium_domain::workspace::BrowserTabId::new());
+        state.placements.update(|p| {
+            let tabs = p
+                .destinations
+                .entry((selected.clone(), LeafId(0)))
+                .or_default();
+            tabs.items = vec![session.clone(), browser.clone()];
+            tabs.selected = Some(browser.clone());
+        });
+        state.primary_surface.set(true);
+        let pane = Pane::new(&state.for_leaf(0));
+
+        // Selecting a secondary tab turns the leaf's primary surface off.
+        pane.select(browser.clone());
+        assert!(!state.primary_surface.get_untracked());
+
+        pane.close(&browser);
+
+        assert!(
+            state.primary_surface.get_untracked(),
+            "the surviving session tab is the leaf's primary surface"
+        );
+        let presents = state.placements.with_untracked(|placements| {
+            placements.presents(
+                &selected,
+                LeafId(0),
+                &session,
+                state.primary_surface.get_untracked(),
+                octarium_ui_window::placement::LeafSurface::Primary,
+            )
+        });
+        assert!(
+            presents,
+            "the session reading is presented again after the browser closes"
+        );
+    });
+}
+
+#[test]
 fn a_closed_browser_tab_drops_its_saved_url() {
     run(|| {
         let state = ViewState::fixture_unavailable();

@@ -171,26 +171,6 @@ pub struct MenuOps {
         std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, octarium_domain::workspace::TerminalAgentKind)>,
 }
 
-/// A kind's close policy as the window asks it.
-pub trait TabCloseHost {
-    fn requirement(&self, kind: &KindId, item: &PaneItem) -> CloseKind;
-    fn summary(&self, kind: &KindId, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem>;
-    fn admit(
-        &self,
-        kind: &KindId,
-        id: u64,
-        workspace: &WorkspaceKey,
-        identity: &ResourceIdentity,
-    ) -> Result<Option<CloseHandle>, String>;
-    fn confirms(&self, kind: &KindId, identity: &ResourceIdentity) -> bool;
-    /// Closing a tab whose resource was never opened.
-    fn unopened(&self, _kind: &KindId, _item: &PaneItem) -> bool {
-        false
-    }
-    /// Settling a completed close, per phase.
-    fn settle(&self, _kind: &KindId, _resource: &ResourcePlacementId, _phase: SettlePhase) {}
-}
-
 /// What a kind writes into a saved layout for one of its tabs.
 ///
 /// A compiled-in kind writes the payload this host models. A plugin outside the

@@ -18,8 +18,8 @@ use super::pane::{item::PaneItem, projection::Pane};
 use octarium_ui_window::window::{
     kinds::TabRegistry,
     tab::{
-        MenuOps, PersistenceOps, ResourceOps, TabCloseHost, TabDragHost, TabHost, TabOps,
-        TabPresentationHost, TabSelectionHost,
+        MenuOps, PersistenceOps, PresentationOps, ResourceOps, TabCloseHost, TabDragHost, TabHost,
+        TabOps, TabSelectionHost,
     },
 };
 
@@ -75,10 +75,6 @@ impl TabHost for ViewState {
         (key == CLIENT).then_some(self as &dyn Any)
     }
 
-    fn presentation_host(&self) -> Option<&dyn TabPresentationHost> {
-        Some(self)
-    }
-
     fn selection_host(&self) -> Option<&dyn TabSelectionHost> {
         Some(self)
     }
@@ -103,8 +99,8 @@ impl TabHost for ViewState {
     }
 }
 
-impl TabPresentationHost for ViewState {
-    fn presentation(
+impl ViewState {
+    pub(crate) fn presentation(
         &self,
         kind: &KindId,
         item: &octarium_ui_window::pane::PaneItem,
@@ -171,6 +167,22 @@ impl TabPresentationHost for ViewState {
     }
 }
 
+/// The presentation table: each kind's facts, built by the window.
+pub(crate) fn presentation_ops() -> PresentationOps {
+    PresentationOps {
+        presentation: std::rc::Rc::new(
+            |host: &dyn TabHost,
+             kind: &KindId,
+             item: &PaneItem,
+             status: Option<nsh_core::prelude::Memo<octarium_ui_theme::style::StatusLight>>,
+             copy: Option<DockCopy>| {
+                let state = client(host)?;
+                state.presentation(kind, item, status, copy)
+            },
+        ),
+    }
+}
+
 /// What the add menu creates for a kind.
 ///
 /// Every kind whose menu offers a creation entry must appear here; a kind that
@@ -205,6 +217,7 @@ pub(crate) fn ops() -> TabOps {
                 state.resource(kind, item)
             }),
         },
+        presentation: presentation_ops(),
         persistence: PersistenceOps {
             save: std::rc::Rc::new(|host: &dyn TabHost, kind: &KindId, item: &PaneItem| {
                 client(host)?.persistence_save(kind, item)

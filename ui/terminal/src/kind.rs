@@ -49,13 +49,12 @@ impl TabKind for TerminalKind {
     fn tab<'a>(
         &self,
         host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
         item: &'a PaneItem,
         status: Option<Memo<StatusLight>>,
         copy: Option<DockCopy>,
     ) -> Option<Box<dyn Tab + 'a>> {
-        let facts = host
-            .presentation_host()?
-            .presentation(&KIND_ID, item, status, copy)?;
+        let facts = (ops.presentation.presentation)(host, &KIND_ID, item, status, copy)?;
         build_tab(item.identity(), Some(facts))
     }
 
@@ -263,6 +262,9 @@ mod tests {
                 restore: std::rc::Rc::new(|_, _, _, _| {
                     Err("no window persistence in this test".to_owned())
                 }),
+            },
+            presentation: octarium_ui_window::window::tab::PresentationOps {
+                presentation: std::rc::Rc::new(|_, _, _, _, _| None),
             },
         }
     }

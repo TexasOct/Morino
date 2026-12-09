@@ -50,12 +50,6 @@ pub trait TabHost {
     /// unknown extension as absent rather than as an error.
     fn extension(&self, key: &str) -> Option<&dyn Any>;
 
-    /// The window's presentation facts for a kind. Object-safe on purpose:
-    /// kinds only ever hold `&dyn TabHost`.
-    fn presentation_host(&self) -> Option<&dyn TabPresentationHost> {
-        None
-    }
-
     /// The window's selection actions for a kind.
     fn selection_host(&self) -> Option<&dyn TabSelectionHost> {
         None
@@ -78,17 +72,6 @@ pub trait TabHost {
     }
 }
 
-/// Facts a kind renders, produced by the window and left opaque to it.
-pub trait TabPresentationHost {
-    fn presentation(
-        &self,
-        kind: &KindId,
-        item: &PaneItem,
-        status: Option<Memo<octarium_ui_theme::style::StatusLight>>,
-        copy: Option<DockCopy>,
-    ) -> Option<Box<dyn Any>>;
-}
-
 /// The commands a kind may call on the window that hosts it.
 ///
 /// One table per capability, built once per window. A callback takes the host it
@@ -98,6 +81,21 @@ pub struct TabOps {
     pub menu: MenuOps,
     pub resource: ResourceOps,
     pub persistence: PersistenceOps,
+    pub presentation: PresentationOps,
+}
+
+/// The facts a kind renders, supplied by the window that hosts it.
+#[derive(Clone)]
+pub struct PresentationOps {
+    pub presentation: std::rc::Rc<
+        dyn Fn(
+            &dyn TabHost,
+            &KindId,
+            &PaneItem,
+            Option<Memo<octarium_ui_theme::style::StatusLight>>,
+            Option<DockCopy>,
+        ) -> Option<Box<dyn Any>>,
+    >,
 }
 
 /// Saving and restoring a kind's payload, supplied by the window that hosts it.
@@ -339,6 +337,7 @@ pub trait TabKind {
     fn tab<'a>(
         &self,
         host: &dyn TabHost,
+        ops: &TabOps,
         item: &'a PaneItem,
         status: Option<Memo<octarium_ui_theme::style::StatusLight>>,
         copy: Option<crate::dock::tabs::DockCopy>,
@@ -567,6 +566,27 @@ mod tests {
         }
     }
 
+    /// No window commands: these unit tests cover a kind built from its host.
+    fn test_ops() -> TabOps {
+        TabOps {
+            menu: MenuOps {
+                blocked: std::rc::Rc::new(|_, _| false),
+                create: std::rc::Rc::new(|_, _| {}),
+                create_agent: std::rc::Rc::new(|_, _, _| {}),
+            },
+            resource: ResourceOps {
+                resource: std::rc::Rc::new(|_, _, _| None),
+            },
+            persistence: PersistenceOps {
+                save: std::rc::Rc::new(|_, _, _| None),
+                restore: std::rc::Rc::new(|_, _, _, _| Err("no persistence".to_owned())),
+            },
+            presentation: PresentationOps {
+                presentation: std::rc::Rc::new(|_, _, _, _, _| None),
+            },
+        }
+    }
+
     impl TabKind for Kind {
         fn id(&self) -> KindId {
             KindId::from_static("demo")
@@ -575,6 +595,7 @@ mod tests {
         fn tab<'a>(
             &self,
             host: &dyn TabHost,
+            _ops: &TabOps,
             _item: &'a PaneItem,
             _status: Option<Memo<octarium_ui_theme::style::StatusLight>>,
             _copy: Option<crate::dock::tabs::DockCopy>,
@@ -589,7 +610,9 @@ mod tests {
     fn kind_builds_from_its_own_host() {
         let host = Host("host");
         let item = PaneItem::terminal(1);
-        let tab = Kind.tab(&host, &item, None, None).expect("typed host");
+        let tab = Kind
+            .tab(&host, &test_ops(), &item, None, None)
+            .expect("typed host");
         assert_eq!(tab.title(), "demo");
     }
 

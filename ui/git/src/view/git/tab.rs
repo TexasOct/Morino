@@ -252,6 +252,7 @@ impl octarium_ui_window::window::tab::TabKind for GitKind {
     fn tab<'a>(
         &self,
         host: &dyn octarium_ui_window::window::tab::TabHost,
+        _ops: &octarium_ui_window::window::tab::TabOps,
         item: &'a octarium_ui_window::pane::PaneItem,
         _status: Option<nsh_core::prelude::Memo<octarium_ui_theme::style::StatusLight>>,
         _copy: Option<octarium_ui_window::dock::tabs::DockCopy>,

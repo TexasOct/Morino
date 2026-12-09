@@ -69,6 +69,7 @@ mod tests {
         fn tab<'a>(
             &self,
             _host: &dyn TabHost,
+            _ops: &crate::window::tab::TabOps,
             _item: &'a PaneItem,
             _status: Option<nsh_core::prelude::Memo<octarium_ui_theme::style::StatusLight>>,
             _copy: Option<crate::dock::tabs::DockCopy>,

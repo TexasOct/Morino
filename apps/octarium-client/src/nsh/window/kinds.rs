@@ -43,7 +43,7 @@ pub(crate) fn tab<'a>(
     copy: Option<crate::nsh::window::tabs::TabCopy>,
 ) -> Option<Box<dyn Tab + 'a>> {
     with_kind(state, &item.kind(), |kind| {
-        kind.tab(state, item, status, copy)
+        kind.tab(state, &state.ops, item, status, copy)
     })?
 }
 

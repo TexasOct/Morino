@@ -429,16 +429,21 @@ impl ViewState {
         let mut browser_urls = self.browser_window().urls.get_untracked();
         browser_urls.retain(|(key, _), _| key != workspace);
         let topology::DockRestore { mut tree, leaves } =
-            topology::restore_for_dock(layout, |payload| {
-                if let WorkspacePanelPayload::Browser { id, url: Some(url) } = &payload {
-                    browser_urls.insert((workspace.clone(), id.clone()), url.clone());
+            topology::restore_for_dock(layout, |panel| match panel {
+                topology::SavedPanel::Known(payload) => {
+                    if let WorkspacePanelPayload::Browser { id, url: Some(url) } = &payload {
+                        browser_urls.insert((workspace.clone(), id.clone()), url.clone());
+                    }
+                    super::tabs::persistence::decode(
+                        self,
+                        workspace,
+                        payload,
+                        &mut placements.unopened_files,
+                    )
                 }
-                super::tabs::persistence::decode(
-                    self,
-                    workspace,
-                    payload,
-                    &mut placements.unopened_files,
-                )
+                // A plugin's tab: the window keeps the envelope and mounts it
+                // through the kind registered for its id.
+                topology::SavedPanel::External(payload) => Ok(PaneItem::external(payload)),
             })?;
         let mut restored_terminals = Vec::new();
         for (leaf, tabs) in leaves {

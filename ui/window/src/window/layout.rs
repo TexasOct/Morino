@@ -5,6 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use octarium_ui_plugin_wire::ExternalPayload;
+
 use octarium_domain::workspace::{
     DecodedPanelPayload, DesktopLayout, FocusTarget, LayoutAxis, LayoutFocus, LayoutNode,
     MAX_LAYOUT_NODES, PanelSnapshotInfo, WorkspacePanelPayload, WorkspaceTabKey,
@@ -170,10 +172,18 @@ pub struct DockRestore<T> {
     pub leaves: Vec<(LeafId, TabOrder<T>)>,
 }
 
+/// One saved tab's payload: a kind this host models, or an envelope a plugin
+/// outside the process owns.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SavedPanel {
+    Known(WorkspacePanelPayload),
+    External(ExternalPayload),
+}
+
 struct SavedLeaf {
     id: LeafId,
     /// Indices refer to the saved leaf, including tabs from newer hosts.
-    tabs: Vec<(usize, WorkspacePanelPayload)>,
+    tabs: Vec<(usize, SavedPanel)>,
     selected: Option<usize>,
 }
 
@@ -181,11 +191,16 @@ struct SavedLeaf {
 /// original indices and reject duplicate bound tabs before publication.
 pub fn restore_for_dock<T: Clone + Eq + std::hash::Hash>(
     layout: &DesktopLayout,
-    mut bind_tab: impl FnMut(WorkspacePanelPayload) -> Result<T, String>,
+    mut bind_tab: impl FnMut(SavedPanel) -> Result<T, String>,
 ) -> Result<DockRestore<T>, String> {
     let tree = restore(layout)?;
     let mut saved = Vec::new();
-    decode_tabs(&layout.root, &mut HashSet::new(), &mut saved)?;
+    decode_tabs(
+        &layout.root,
+        &mut HashSet::new(),
+        &mut HashSet::new(),
+        &mut saved,
+    )?;
     let mut seen = HashSet::new();
     let mut leaves = Vec::with_capacity(saved.len());
     for leaf in saved {
@@ -208,12 +223,13 @@ pub fn restore_for_dock<T: Clone + Eq + std::hash::Hash>(
 fn decode_tabs(
     node: &LayoutNode,
     seen: &mut HashSet<WorkspaceTabKey>,
+    external_seen: &mut HashSet<(String, String)>,
     leaves: &mut Vec<SavedLeaf>,
 ) -> Result<(), String> {
     match node {
         LayoutNode::Split { first, second, .. } => {
-            decode_tabs(first, seen, leaves)?;
-            decode_tabs(second, seen, leaves)?;
+            decode_tabs(first, seen, external_seen, leaves)?;
+            decode_tabs(second, seen, external_seen, leaves)?;
         }
         LayoutNode::Leaf { id, tabs, selected } => {
             let mut leaf = SavedLeaf {
@@ -225,22 +241,40 @@ fn decode_tabs(
                 let PanelSnapshotInfo::Panel(value) = &tab.info else {
                     return Err("unsupported desktop tab".into());
                 };
-                let payload = match decode_panel_payload(value).map_err(|e| e.to_string())? {
-                    DecodedPanelPayload::Known(payload) => payload,
-                    // A newer host may have saved a kind this version cannot mount.
-                    DecodedPanelPayload::Unknown { .. } => continue,
+                let panel = match decode_panel_payload(value).map_err(|e| e.to_string())? {
+                    DecodedPanelPayload::Known(payload) => SavedPanel::Known(payload),
+                    // A kind this host does not model is a plugin's, so it is
+                    // kept when it is a well-formed envelope. Anything else is
+                    // a newer host's tab and stays dropped.
+                    DecodedPanelPayload::Unknown { raw, .. } => {
+                        let Ok(payload) = serde_json::from_value::<ExternalPayload>(raw) else {
+                            continue;
+                        };
+                        if payload.validate().is_err() {
+                            continue;
+                        }
+                        SavedPanel::External(payload)
+                    }
                 };
-                if let WorkspacePanelPayload::ManagedTerminal { restore, .. } = &payload
-                    && restore.kind().is_none()
-                {
-                    return Err(
-                        "Saved terminal agent is unsupported; original layout retained".into(),
-                    );
-                }
-                if !seen.insert(payload.key()) {
+                let duplicate = match &panel {
+                    SavedPanel::Known(payload) => {
+                        if let WorkspacePanelPayload::ManagedTerminal { restore, .. } = payload
+                            && restore.kind().is_none()
+                        {
+                            return Err(
+                                "Saved terminal agent is unsupported; original layout retained"
+                                    .into(),
+                            );
+                        }
+                        !seen.insert(payload.key())
+                    }
+                    SavedPanel::External(payload) => !external_seen
+                        .insert((payload.kind.as_str().to_owned(), payload.key.clone())),
+                };
+                if duplicate {
                     return Err("duplicate saved desktop tab".into());
                 }
-                leaf.tabs.push((index, payload));
+                leaf.tabs.push((index, panel));
             }
             leaves.push(leaf);
         }

@@ -297,36 +297,52 @@ impl TabDragBehavior for SessionDrag {
 struct SessionClose;
 
 impl TabCloseBehavior for SessionClose {
-    fn requirement(&self, host: &dyn TabHost, item: &PaneItem) -> CloseKind {
-        host.close_host()
-            .map_or(CloseKind::Direct, |host| host.requirement(&KIND_ID, item))
+    fn requirement(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        item: &PaneItem,
+    ) -> CloseKind {
+        (ops.close.requirement)(host, &KIND_ID, item)
     }
 
-    fn summary(&self, host: &dyn TabHost, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
-        host.close_host()?.summary(&KIND_ID, pane)
+    fn summary(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        pane: Option<&[PaneItem]>,
+    ) -> Option<ClosePromptItem> {
+        (ops.close.summary)(host, &KIND_ID, pane)
     }
 
     fn admit(
         &self,
         host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
         id: u64,
         workspace: &WorkspaceKey,
         identity: &ResourceIdentity,
     ) -> Result<Option<CloseHandle>, String> {
-        host.close_host()
-            .ok_or_else(|| "Unsupported close kind".to_owned())?
-            .admit(&KIND_ID, id, workspace, identity)
+        (ops.close.admit)(host, &KIND_ID, id, workspace, identity)
     }
 
-    fn confirms(&self, host: &dyn TabHost, identity: &ResourceIdentity) -> bool {
-        host.close_host()
-            .is_some_and(|host| host.confirms(&KIND_ID, identity))
+    fn confirms(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        identity: &ResourceIdentity,
+    ) -> bool {
+        (ops.close.confirms)(host, &KIND_ID, identity)
     }
 
-    fn settle(&self, host: &dyn TabHost, resource: &ResourcePlacementId, phase: SettlePhase) {
-        if let Some(host) = host.close_host() {
-            host.settle(&KIND_ID, resource, phase);
-        }
+    fn settle(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        resource: &ResourcePlacementId,
+        phase: SettlePhase,
+    ) {
+        (ops.close.settle)(host, &KIND_ID, resource, phase);
     }
 }
 
@@ -368,6 +384,16 @@ mod tests {
             },
             presentation: octarium_ui_window::window::tab::PresentationOps {
                 presentation: std::rc::Rc::new(|_, _, _, _, _| None),
+            },
+            close: octarium_ui_window::window::tab::CloseOps {
+                requirement: std::rc::Rc::new(|_, _, _| {
+                    octarium_ui_window::window::close::CloseKind::Direct
+                }),
+                summary: std::rc::Rc::new(|_, _, _| None),
+                admit: std::rc::Rc::new(|_, _, _, _, _| Ok(None)),
+                confirms: std::rc::Rc::new(|_, _, _| false),
+                unopened: std::rc::Rc::new(|_, _, _| false),
+                settle: std::rc::Rc::new(|_, _, _, _| {}),
             },
             selection: octarium_ui_window::window::tab::SelectionOps {
                 select: std::rc::Rc::new(|_, _, _| {}),

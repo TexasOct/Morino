@@ -94,9 +94,13 @@ impl TabKind for FileKind {
         (ops.selection.restore_host)(host, &KIND_ID, item, workspace);
     }
 
-    fn pre_close(&self, host: &dyn TabHost, item: &PaneItem) -> bool {
-        host.close_host()
-            .is_some_and(|host| host.unopened(&KIND_ID, item))
+    fn pre_close(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        item: &PaneItem,
+    ) -> bool {
+        (ops.close.unopened)(host, &KIND_ID, item)
     }
 
     fn blocks_navigation(
@@ -209,30 +213,42 @@ impl TabDragBehavior for FileDrag {
 struct FileClose;
 
 impl TabCloseBehavior for FileClose {
-    fn requirement(&self, host: &dyn TabHost, item: &PaneItem) -> CloseKind {
-        host.close_host()
-            .map_or(CloseKind::Direct, |host| host.requirement(&KIND_ID, item))
+    fn requirement(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        item: &PaneItem,
+    ) -> CloseKind {
+        (ops.close.requirement)(host, &KIND_ID, item)
     }
 
-    fn summary(&self, host: &dyn TabHost, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
-        host.close_host()?.summary(&KIND_ID, pane)
+    fn summary(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        pane: Option<&[PaneItem]>,
+    ) -> Option<ClosePromptItem> {
+        (ops.close.summary)(host, &KIND_ID, pane)
     }
 
     fn admit(
         &self,
         host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
         id: u64,
         workspace: &WorkspaceKey,
         identity: &ResourceIdentity,
     ) -> Result<Option<CloseHandle>, String> {
-        host.close_host()
-            .ok_or_else(|| "Unsupported close kind".to_owned())?
-            .admit(&KIND_ID, id, workspace, identity)
+        (ops.close.admit)(host, &KIND_ID, id, workspace, identity)
     }
 
-    fn confirms(&self, host: &dyn TabHost, identity: &ResourceIdentity) -> bool {
-        host.close_host()
-            .is_some_and(|host| host.confirms(&KIND_ID, identity))
+    fn confirms(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        identity: &ResourceIdentity,
+    ) -> bool {
+        (ops.close.confirms)(host, &KIND_ID, identity)
     }
 
     fn order(&self) -> CloseOrder {

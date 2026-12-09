@@ -111,7 +111,10 @@ pub(crate) fn restore_host(state: &ViewState, item: &PaneItem, workspace: &Works
 }
 
 pub(crate) fn pre_close(state: &ViewState, item: &PaneItem) -> bool {
-    with_kind(state, &item.kind(), |kind| kind.pre_close(state, item)).unwrap_or(false)
+    with_kind(state, &item.kind(), |kind| {
+        kind.pre_close(state, &state.ops, item)
+    })
+    .unwrap_or(false)
 }
 
 pub(crate) fn after_drop(state: &ViewState, item: &PaneItem) {
@@ -206,7 +209,8 @@ pub(crate) fn poll(state: &ViewState, activation: &Activation) -> PollResult {
 /// What closing `item` asks before the user is involved.
 pub(crate) fn close_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
     with_kind(state, &item.kind(), |kind| {
-        kind.close().map(|close| close.requirement(state, item))
+        kind.close()
+            .map(|close| close.requirement(state, &state.ops, item))
     })
     .flatten()
     .unwrap_or(CloseKind::Direct)
@@ -217,7 +221,10 @@ pub(crate) fn close_rows(state: &ViewState, pane: Option<&[PaneItem]>) -> Vec<Cl
     state
         .tab_registry
         .iter()
-        .filter_map(|kind| kind.close().and_then(|close| close.summary(state, pane)))
+        .filter_map(|kind| {
+            kind.close()
+                .and_then(|close| close.summary(state, &state.ops, pane))
+        })
         .collect()
 }
 
@@ -354,7 +361,7 @@ pub(crate) fn checkpoints(state: &ViewState, identity: &ResourceIdentity) -> boo
 pub(crate) fn confirms(state: &ViewState, identity: &ResourceIdentity) -> bool {
     with_kind(state, &identity.kind(), |kind| {
         kind.close()
-            .is_some_and(|close| close.confirms(state, identity))
+            .is_some_and(|close| close.confirms(state, &state.ops, identity))
     })
     .unwrap_or(false)
 }
@@ -362,7 +369,7 @@ pub(crate) fn confirms(state: &ViewState, identity: &ResourceIdentity) -> bool {
 pub(crate) fn settle_close(state: &ViewState, resource: &ResourcePlacementId, phase: SettlePhase) {
     let _ = with_kind(state, &resource.identity.kind(), |kind| {
         if let Some(close) = kind.close() {
-            close.settle(state, resource, phase);
+            close.settle(state, &state.ops, resource, phase);
         }
     });
 }
@@ -375,7 +382,7 @@ pub(crate) fn admit(
 ) -> Result<Option<CloseHandle>, String> {
     let admitted = with_kind(state, &identity.kind(), |kind| {
         kind.close()
-            .map(|close| close.admit(state, id, workspace, identity))
+            .map(|close| close.admit(state, &state.ops, id, workspace, identity))
     });
     match admitted {
         Some(Some(admitted)) => admitted,

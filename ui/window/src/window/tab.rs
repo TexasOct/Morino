@@ -50,11 +50,6 @@ pub trait TabHost {
     /// unknown extension as absent rather than as an error.
     fn extension(&self, key: &str) -> Option<&dyn Any>;
 
-    /// The window's close policy for a kind.
-    fn close_host(&self) -> Option<&dyn TabCloseHost> {
-        None
-    }
-
     /// The window's drag actions for a kind.
     fn drag_host(&self) -> Option<&dyn TabDragHost> {
         None
@@ -78,6 +73,27 @@ pub struct TabOps {
     pub persistence: PersistenceOps,
     pub presentation: PresentationOps,
     pub selection: SelectionOps,
+    pub close: CloseOps,
+}
+
+/// A kind's close policy, supplied by the window that hosts it.
+#[derive(Clone)]
+pub struct CloseOps {
+    pub requirement: std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, &PaneItem) -> CloseKind>,
+    pub summary:
+        std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, Option<&[PaneItem]>) -> Option<ClosePromptItem>>,
+    pub admit: std::rc::Rc<
+        dyn Fn(
+            &dyn TabHost,
+            &KindId,
+            u64,
+            &WorkspaceKey,
+            &ResourceIdentity,
+        ) -> Result<Option<CloseHandle>, String>,
+    >,
+    pub confirms: std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, &ResourceIdentity) -> bool>,
+    pub unopened: std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, &PaneItem) -> bool>,
+    pub settle: std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, &ResourcePlacementId, SettlePhase)>,
 }
 
 /// A kind's selection actions, supplied by the window that hosts it.
@@ -288,13 +304,18 @@ pub enum SettlePhase {
 /// host then closes the tab directly, in process order, without a summary.
 pub trait TabCloseBehavior {
     /// What closing one tab means before the user has been asked.
-    fn requirement(&self, _host: &dyn TabHost, _item: &PaneItem) -> CloseKind {
+    fn requirement(&self, _host: &dyn TabHost, _ops: &TabOps, _item: &PaneItem) -> CloseKind {
         CloseKind::Direct
     }
 
     /// One structured row for a window or pane close summary, when this kind
     /// has something to report.
-    fn summary(&self, _host: &dyn TabHost, _pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
+    fn summary(
+        &self,
+        _host: &dyn TabHost,
+        _ops: &TabOps,
+        _pane: Option<&[PaneItem]>,
+    ) -> Option<ClosePromptItem> {
         None
     }
 
@@ -302,15 +323,23 @@ pub trait TabCloseBehavior {
     fn admit(
         &self,
         host: &dyn TabHost,
+        _ops: &TabOps,
         id: u64,
         workspace: &WorkspaceKey,
         identity: &ResourceIdentity,
     ) -> Result<Option<CloseHandle>, String>;
 
     /// Re-checks that the captured resource is still the one to close.
-    fn confirms(&self, host: &dyn TabHost, identity: &ResourceIdentity) -> bool;
+    fn confirms(&self, host: &dyn TabHost, _ops: &TabOps, identity: &ResourceIdentity) -> bool;
 
-    fn settle(&self, _host: &dyn TabHost, _resource: &ResourcePlacementId, _phase: SettlePhase) {}
+    fn settle(
+        &self,
+        _host: &dyn TabHost,
+        _ops: &TabOps,
+        _resource: &ResourcePlacementId,
+        _phase: SettlePhase,
+    ) {
+    }
 
     /// Files are asked about before processes are stopped.
     fn order(&self) -> CloseOrder {
@@ -397,7 +426,7 @@ pub trait TabKind {
     }
 
     /// Whether the kind closed the tab itself; `true` stops the host.
-    fn pre_close(&self, _host: &dyn TabHost, _item: &PaneItem) -> bool {
+    fn pre_close(&self, _host: &dyn TabHost, _ops: &TabOps, _item: &PaneItem) -> bool {
         false
     }
 
@@ -588,6 +617,14 @@ mod tests {
             presentation: PresentationOps {
                 presentation: std::rc::Rc::new(|_, _, _, _, _| None),
             },
+            close: CloseOps {
+                requirement: std::rc::Rc::new(|_, _, _| CloseKind::Direct),
+                summary: std::rc::Rc::new(|_, _, _| None),
+                admit: std::rc::Rc::new(|_, _, _, _, _| Ok(None)),
+                confirms: std::rc::Rc::new(|_, _, _| false),
+                unopened: std::rc::Rc::new(|_, _, _| false),
+                settle: std::rc::Rc::new(|_, _, _, _| {}),
+            },
             selection: SelectionOps {
                 select: std::rc::Rc::new(|_, _, _| {}),
                 restore_host: std::rc::Rc::new(|_, _, _, _| {}),
@@ -634,7 +671,7 @@ mod tests {
         assert!(!Kind.owns_primary());
         assert!(Kind.primary(&host, None).is_none());
         assert!(!Kind.restore_selection(&host, &item));
-        assert!(!Kind.pre_close(&host, &item));
+        assert!(!Kind.pre_close(&host, &test_ops(), &item));
         assert!(!Kind.blocks_navigation(&host, &test_ops()));
         assert!(Kind.drag().is_none());
         assert!(Kind.close().is_none());

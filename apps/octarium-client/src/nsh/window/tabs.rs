@@ -12,14 +12,15 @@ use nsh_core::prelude::ReadSignal;
 use octarium_api::WorkspaceKey;
 use octarium_ui_plugin_wire::KindId;
 use octarium_ui_window::dock::tabs::DockCopy;
+use octarium_ui_window::window::close::CloseKind;
 use octarium_ui_workspace::window::WorkspaceWindowMount;
 
 use super::pane::{item::PaneItem, projection::Pane};
 use octarium_ui_window::window::{
     kinds::TabRegistry,
     tab::{
-        MenuOps, PersistenceOps, PresentationOps, ResourceOps, SelectionOps, TabCloseHost,
-        TabDragHost, TabHost, TabOps,
+        CloseOps, MenuOps, PersistenceOps, PresentationOps, ResourceOps, SelectionOps, TabDragHost,
+        TabHost, TabOps,
     },
 };
 
@@ -73,10 +74,6 @@ pub(super) fn unsupported_close() -> String {
 impl TabHost for ViewState {
     fn extension(&self, key: &str) -> Option<&dyn Any> {
         (key == CLIENT).then_some(self as &dyn Any)
-    }
-
-    fn close_host(&self) -> Option<&dyn TabCloseHost> {
-        Some(self)
     }
 
     fn drag_host(&self) -> Option<&dyn TabDragHost> {
@@ -179,6 +176,52 @@ pub(crate) fn presentation_ops() -> PresentationOps {
     }
 }
 
+/// The close table: each kind's close policy, built by the window.
+pub(crate) fn close_ops() -> CloseOps {
+    CloseOps {
+        requirement: std::rc::Rc::new(|host: &dyn TabHost, kind: &KindId, item: &PaneItem| {
+            client(host).map_or(CloseKind::Direct, |state| {
+                state.close_requirement(kind, item)
+            })
+        }),
+        summary: std::rc::Rc::new(
+            |host: &dyn TabHost, kind: &KindId, pane: Option<&[PaneItem]>| {
+                client(host).and_then(|state| state.close_summary(kind, pane))
+            },
+        ),
+        admit: std::rc::Rc::new(
+            |host: &dyn TabHost,
+             kind: &KindId,
+             id: u64,
+             workspace: &WorkspaceKey,
+             identity: &octarium_ui_window::placement::ResourceIdentity| {
+                let state = client(host).ok_or_else(|| "no window for this kind".to_owned())?;
+                state.close_admit(kind, id, workspace, identity)
+            },
+        ),
+        confirms: std::rc::Rc::new(
+            |host: &dyn TabHost,
+             kind: &KindId,
+             identity: &octarium_ui_window::placement::ResourceIdentity| {
+                client(host).is_some_and(|state| state.close_confirms(kind, identity))
+            },
+        ),
+        unopened: std::rc::Rc::new(|host: &dyn TabHost, kind: &KindId, item: &PaneItem| {
+            client(host).is_some_and(|state| state.close_unopened(kind, item))
+        }),
+        settle: std::rc::Rc::new(
+            |host: &dyn TabHost,
+             kind: &KindId,
+             resource: &octarium_ui_window::placement::ResourcePlacementId,
+             phase: octarium_ui_window::window::tab::SettlePhase| {
+                if let Some(state) = client(host) {
+                    state.close_settle(kind, resource, phase);
+                }
+            },
+        ),
+    }
+}
+
 /// The selection table: each kind's selection actions, built by the window.
 pub(crate) fn selection_ops() -> SelectionOps {
     SelectionOps {
@@ -240,6 +283,7 @@ pub(crate) fn ops() -> TabOps {
             }),
         },
         presentation: presentation_ops(),
+        close: close_ops(),
         selection: selection_ops(),
         persistence: PersistenceOps {
             save: std::rc::Rc::new(|host: &dyn TabHost, kind: &KindId, item: &PaneItem| {

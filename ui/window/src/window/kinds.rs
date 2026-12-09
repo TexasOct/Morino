@@ -81,7 +81,12 @@ mod tests {
             self.0 != "local"
         }
 
-        fn pre_close(&self, _host: &dyn TabHost, _item: &PaneItem) -> bool {
+        fn pre_close(
+            &self,
+            _host: &dyn TabHost,
+            _ops: &crate::window::tab::TabOps,
+            _item: &PaneItem,
+        ) -> bool {
             self.0 == "local"
         }
     }

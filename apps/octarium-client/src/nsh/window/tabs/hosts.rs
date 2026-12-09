@@ -11,7 +11,7 @@ use octarium_ui_plugin_wire::KindId;
 use octarium_ui_sessions::reading::row::SessionRow;
 use octarium_ui_sessions::window::tab::SessionTabFacts;
 use octarium_ui_sessions::window::tab::{SessionRowFacts, SessionTabHost};
-use octarium_ui_window::window::tab::{TabCloseHost, TabDragHost};
+use octarium_ui_window::window::tab::TabDragHost;
 use octarium_ui_window::{
     dock::tiling::{Edge, LeafId},
     pane::PaneItem,
@@ -348,8 +348,13 @@ impl ViewState {
     }
 }
 
-impl TabCloseHost for ViewState {
-    fn settle(&self, kind: &KindId, resource: &ResourcePlacementId, phase: SettlePhase) {
+impl ViewState {
+    pub(crate) fn close_settle(
+        &self,
+        kind: &KindId,
+        resource: &ResourcePlacementId,
+        phase: SettlePhase,
+    ) {
         if kind != &octarium_ui_sessions::window::tab::KIND_ID {
             return;
         }
@@ -386,7 +391,7 @@ impl TabCloseHost for ViewState {
             }
         }
     }
-    fn requirement(&self, kind: &KindId, item: &PaneItem) -> CloseKind {
+    pub(crate) fn close_requirement(&self, kind: &KindId, item: &PaneItem) -> CloseKind {
         if kind == &octarium_ui_sessions::window::tab::KIND_ID {
             return session_requirement(self, item);
         }
@@ -407,7 +412,11 @@ impl TabCloseHost for ViewState {
         self.terminal_window.close_requirement(item, terminal)
     }
 
-    fn summary(&self, kind: &KindId, pane: Option<&[PaneItem]>) -> Option<ClosePromptItem> {
+    pub(crate) fn close_summary(
+        &self,
+        kind: &KindId,
+        pane: Option<&[PaneItem]>,
+    ) -> Option<ClosePromptItem> {
         if kind == &octarium_ui_sessions::window::tab::KIND_ID {
             let rows = octarium_ui_sessions::store::rows(&self.stores);
             return octarium_ui_sessions::window::session_close_summary(pane, &rows);
@@ -440,7 +449,7 @@ impl TabCloseHost for ViewState {
         self.terminal_window.close_summary(pane, terminal)
     }
 
-    fn admit(
+    pub(crate) fn close_admit(
         &self,
         kind: &KindId,
         id: u64,
@@ -473,7 +482,7 @@ impl TabCloseHost for ViewState {
         octarium_ui_terminal::window::admit_terminal_close(terminal, id, identity)
     }
 
-    fn unopened(&self, kind: &KindId, item: &PaneItem) -> bool {
+    pub(crate) fn close_unopened(&self, kind: &KindId, item: &PaneItem) -> bool {
         if kind != &octarium_ui_files::view::files::KIND_ID {
             return false;
         }
@@ -487,7 +496,7 @@ impl TabCloseHost for ViewState {
         )
     }
 
-    fn confirms(&self, kind: &KindId, identity: &ResourceIdentity) -> bool {
+    pub(crate) fn close_confirms(&self, kind: &KindId, identity: &ResourceIdentity) -> bool {
         if kind == &octarium_ui_sessions::window::tab::KIND_ID {
             let rows = octarium_ui_sessions::store::rows(&self.stores);
             return self.model.with_untracked(|model: &Model| {

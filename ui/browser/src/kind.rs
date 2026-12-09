@@ -167,6 +167,16 @@ mod tests {
             presentation: octarium_ui_window::window::tab::PresentationOps {
                 presentation: std::rc::Rc::new(|_, _, _, _, _| None),
             },
+            close: octarium_ui_window::window::tab::CloseOps {
+                requirement: std::rc::Rc::new(|_, _, _| {
+                    octarium_ui_window::window::close::CloseKind::Direct
+                }),
+                summary: std::rc::Rc::new(|_, _, _| None),
+                admit: std::rc::Rc::new(|_, _, _, _, _| Ok(None)),
+                confirms: std::rc::Rc::new(|_, _, _| false),
+                unopened: std::rc::Rc::new(|_, _, _| false),
+                settle: std::rc::Rc::new(|_, _, _, _| {}),
+            },
             selection: octarium_ui_window::window::tab::SelectionOps {
                 select: std::rc::Rc::new(|_, _, _| {}),
                 restore_host: std::rc::Rc::new(|_, _, _, _| {}),

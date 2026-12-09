@@ -5648,6 +5648,7 @@ dependencies = [
 name = "octarium-ui-plugin-wire"
 version = "0.1.0"
 dependencies = [
+ "octarium-api",
  "serde",
  "serde_json",
 ]

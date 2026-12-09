@@ -324,7 +324,7 @@ pub(crate) fn observed(
     state
         .tab_registry
         .iter()
-        .flat_map(|kind| kind.observed(state, workspace))
+        .flat_map(|kind| kind.observed(state, &state.ops, workspace))
         .collect()
 }
 

@@ -274,6 +274,8 @@ mod tests {
     /// No window commands: a terminal's identity needs none.
     fn ops() -> octarium_ui_window::window::tab::TabOps {
         octarium_ui_window::window::tab::TabOps {
+            stores: std::rc::Rc::new(Default::default()),
+            bus: std::rc::Rc::new(Default::default()),
             menu: octarium_ui_window::window::tab::MenuOps {
                 blocked: std::rc::Rc::new(|_, _| false),
                 create: std::rc::Rc::new(|_, _| {}),

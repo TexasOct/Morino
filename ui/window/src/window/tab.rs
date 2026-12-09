@@ -63,6 +63,11 @@ pub trait TabHost {
 /// is called with, so the table captures nothing and serves every kind.
 #[derive(Clone)]
 pub struct TabOps {
+    /// The window's store table. A kind reads its own slot through it, so the
+    /// window never forwards feature store reads.
+    pub stores: std::rc::Rc<crate::slot::StoreSlots>,
+    /// The window's event bus, for questions the table has no answer to.
+    pub bus: std::rc::Rc<crate::window::EventBus>,
     pub menu: MenuOps,
     pub resource: ResourceOps,
     pub persistence: PersistenceOps,
@@ -509,6 +514,7 @@ pub trait TabKind {
     fn observed(
         &self,
         _host: &dyn TabHost,
+        _ops: &TabOps,
         _workspace: &WorkspaceKey,
     ) -> Vec<crate::window::reconcile::Observed> {
         Vec::new()
@@ -593,6 +599,8 @@ mod tests {
     /// No window commands: these unit tests cover a kind built from its host.
     fn test_ops() -> TabOps {
         TabOps {
+            stores: std::rc::Rc::new(Default::default()),
+            bus: std::rc::Rc::new(Default::default()),
             menu: MenuOps {
                 blocked: std::rc::Rc::new(|_, _| false),
                 create: std::rc::Rc::new(|_, _| {}),

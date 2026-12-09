@@ -132,6 +132,7 @@ impl ViewState {
         let tab_registry = Rc::new(assembly.registry);
         let bodies = Rc::new(assembly.bodies);
         super::tabs::assert_declared(&tab_registry, &workspace_mount);
+        let bus = Rc::new(octarium_ui_window::window::EventBus::new());
         let stores = Rc::new(octarium_ui_window::slot::create_stores(
             workspace_mount.store_factories(),
             &owner,
@@ -182,14 +183,14 @@ impl ViewState {
             files_window: windows.files,
             sessions_window: windows.sessions,
             terminal_window: windows.terminal,
-            ops: windows.ops,
+            ops: super::tabs::ops(stores.clone(), bus.clone()),
             workspace_mount,
             stores,
             focused_content: signal(None),
             presentation: Default::default(),
             layout_checkpoint: Default::default(),
             restore_observed_layout: Default::default(),
-            bus: Rc::new(octarium_ui_window::window::EventBus::new()),
+            bus,
             navigation_overlay: Rc::default(),
             layout_preferences_error: signal(None),
             project_registration: Rc::default(),

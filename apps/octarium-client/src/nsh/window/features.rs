@@ -43,8 +43,6 @@ pub(crate) struct WindowStates {
     pub(crate) files: FilesWindow,
     pub(crate) sessions: SessionsWindow,
     pub(crate) terminal: TerminalWindow,
-    /// The window commands every kind may call.
-    pub(crate) ops: octarium_ui_window::window::tab::TabOps,
 }
 
 /// Everything one feature contributes to a window.
@@ -146,7 +144,6 @@ pub(crate) fn assemble(
         files: FilesWindow::new(scope.owner),
         sessions: SessionsWindow::new(scope.sessions.as_ref()),
         terminal: TerminalWindow::default(),
-        ops: tabs::ops(),
     };
     let mut registry = TabRegistry::new();
     let mut bodies = Vec::new();

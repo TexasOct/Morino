@@ -89,6 +89,7 @@ pub fn restore_host<H: SessionTabHost + ?Sized>(host: &H, item: &PaneItem, _: &W
 
 pub fn drag_identity<H: SessionTabHost + ?Sized>(
     host: &H,
+    ops: &octarium_ui_window::window::tab::TabOps,
     item: &PaneItem,
     workspace: &WorkspaceKey,
 ) -> Option<ResourceIdentity> {
@@ -96,7 +97,7 @@ pub fn drag_identity<H: SessionTabHost + ?Sized>(
     if &key.workspace != workspace {
         return None;
     }
-    let row = host.session_row(key)?;
+    let row = crate::store::row(&ops.stores, key)?;
     Some(ResourceIdentity::Session {
         authority_request: host.authority_request(),
         key: key.clone(),

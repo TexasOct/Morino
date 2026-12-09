@@ -185,7 +185,7 @@ impl TabKind for SessionKind {
     fn save(
         &self,
         host: &dyn TabHost,
-        _ops: &octarium_ui_window::window::tab::TabOps,
+        ops: &octarium_ui_window::window::tab::TabOps,
         workspace: &WorkspaceKey,
         item: &PaneItem,
         labels: &mut SessionTabLabels,
@@ -194,7 +194,7 @@ impl TabKind for SessionKind {
         let key = item.as_session()?;
         let saved = host.saved_session_labels(workspace);
         let cached = saved.as_ref().and_then(|labels| labels.get(&key.session.0));
-        host.session_tab_facts(key, cached)
+        crate::store::tab_facts(&ops.stores, key, cached)?
             .saved_tab(key, workspace, labels)
             .map(SavedPayload::Known)
     }
@@ -226,12 +226,17 @@ impl TabKind for SessionKind {
         row_identity(&*host, item.as_session()?)
     }
 
-    fn observed(&self, host: &dyn TabHost, workspace: &WorkspaceKey) -> Vec<Observed> {
+    fn observed(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        workspace: &WorkspaceKey,
+    ) -> Vec<Observed> {
         let Some(host) = self.host(host) else {
             return Vec::new();
         };
         let mut observed = Vec::new();
-        for row in host.session_rows() {
+        for row in crate::store::rows(&ops.stores) {
             let closed = host.dock_session_closed(workspace, &row.key);
             let identity = row_identity(&*host, &row.key);
             let retire = SavedTabRestore::should_retire(
@@ -292,13 +297,13 @@ impl TabDragBehavior for SessionDrag {
     fn identity(
         &self,
         host: &dyn TabHost,
-        _ops: &octarium_ui_window::window::tab::TabOps,
+        ops: &octarium_ui_window::window::tab::TabOps,
         item: &PaneItem,
         workspace: &WorkspaceKey,
     ) -> Option<ResourceIdentity> {
         // A session that cannot be observed now cannot be captured; the drop
         // must not move another resource instead.
-        session_drag_identity(&*(self.0)(host)?, item, workspace)
+        session_drag_identity(&*(self.0)(host)?, ops, item, workspace)
     }
 }
 
@@ -376,6 +381,8 @@ mod tests {
     /// No window commands: the restore path this test covers needs none.
     fn ops() -> octarium_ui_window::window::tab::TabOps {
         octarium_ui_window::window::tab::TabOps {
+            stores: std::rc::Rc::new(Default::default()),
+            bus: std::rc::Rc::new(Default::default()),
             menu: octarium_ui_window::window::tab::MenuOps {
                 blocked: std::rc::Rc::new(|_, _| false),
                 create: std::rc::Rc::new(|_, _| {}),

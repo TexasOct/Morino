@@ -315,8 +315,13 @@ fn creation(kind: &KindId) -> Option<Creation> {
 }
 
 /// The window commands a kind may call, built once with the window.
-pub(crate) fn ops() -> TabOps {
+pub(crate) fn ops(
+    stores: std::rc::Rc<octarium_ui_window::slot::StoreSlots>,
+    bus: std::rc::Rc<octarium_ui_window::window::EventBus>,
+) -> TabOps {
     TabOps {
+        stores,
+        bus,
         menu: menu_ops(),
         resource: ResourceOps {
             resource: std::rc::Rc::new(|host: &dyn TabHost, kind: &KindId, item: &PaneItem| {

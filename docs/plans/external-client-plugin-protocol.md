@@ -12,13 +12,16 @@ P8a/P8b 之后 `KindId` 与清单已经落地，边界问题只剩「谁需要�
 
 1. 跨边界只有 owned 数据。照 `crates/wire` 的规则：不带 `Arc`、`AnyElement`、`Signal`、
    `Owner`、`Rc<dyn Fn>`、`&'static str` 形式的运行时身份。
-2. 协议只有外部插件一端。第一方功能直接使用窗口类型；把它们也塞进协议，只会让共享状态
-   多绕一圈，并多出一层需要两边同步的校验。
-3. 宿主侧虚表保留：`Box<dyn TabKind>` 由一个协议 adapter 实现，客户端仍然只认它。
-4. 外部插件不持有窗口状态；宿主只持有投影（`StoreSlots`）。
-5. 帧顺序只约束第一方功能：`pre_frame → snapshot → publish(Before/After) → frame → cleanup`。
+2. UI 层只有一份契约。所有 kind，含内置，都通过 `TabKind` 与能力 trait 回答窗口，窗口里
+   没有「某个功能的特例」。内置用 Rust 原生正文，外部用 `Document` 与 `ExternalPayload`，
+   差别在载荷形状，不在分发路径。
+3. 业务耦合不进入契约。sessions 与 workspace 可以共享叶、选择修订号、发布相位，经由业务
+   宿主 trait 传递；它不是 UI 能力，也不由 transport 承载。
+4. 宿主侧虚表保留：`Box<dyn TabKind>` 由一个协议 adapter 实现，客户端仍然只认它。
+5. 外部插件不持有窗口状态；宿主只持有投影（`StoreSlots`）。
+6. 帧顺序只约束第一方功能：`pre_frame → snapshot → publish(Before/After) → frame → cleanup`。
    外部插件没有帧回调，它的数据只在被提问时给出。
-6. schema 版本随清单协商，超出区间拒绝，与 `octarium-wire` 同规则。
+7. schema 版本随清单协商，超出区间拒绝，与 `octarium-wire` 同规则。
 
 ## 1. 非目标（v1）
 
@@ -110,12 +113,15 @@ impl KindId {
 还要把同一件事校验一遍。多出来的往返不产生任何隔离，因为两边本来就在同一个进程、同一个
 owner 里。
 
-新的边界：
+边界分三层：
 
-- **第一方功能属于窗口**。sessions、files、git、terminal、browser 的宿主 trait 只服务
-  进程内第一方实现，可以按需要加访问器，不再承诺可跨进程。sessions 允许直接依赖窗口的
-  叶与选择语义，这是设计选择，不是待还的技术债。
-- **外部插件只有能力，没有生命周期**。它不实现 `WorkspaceWindowPlugin`，不接 `on_frame`，
+- **业务层：允许耦合。** sessions 与 workspace 共享叶、选择修订号、发布相位，通过
+  `SessionsWindowHost` 这类业务宿主 trait 传递。这一层不为跨进程做任何准备。
+- **UI 层：只有一份契约。** sessions 的标签、正文、菜单、关闭、拖拽，与 browser、git、
+  files、terminal 走同一条 `TabKind` 加能力 trait 的路径。`SessionKind` 不享有特权，
+  窗口代码里不出现 kind 判断。内置与外部插件的差别只在正文形状：内置是 Rust 元素，
+  外部是 `Document`。
+- **外部插件：只有能力，没有生命周期。**它不实现 `WorkspaceWindowPlugin`，不接 `on_frame`，
   不发命令。它声明 `Capabilities`，宿主只按声明的能力提问：
 
   | 能力 | 宿主的问题 |

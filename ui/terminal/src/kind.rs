@@ -90,14 +90,15 @@ impl TabKind for TerminalKind {
             .is_some_and(|host| host.blocks_navigation(&KIND_ID))
     }
 
-    fn add_menu(&self, host: &dyn TabHost) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
+    fn add_menu(
+        &self,
+        host: &dyn TabHost,
+        menu: &octarium_ui_window::window::tab::MenuOps,
+    ) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
         use octarium_domain::workspace::TerminalAgentKind;
         use octarium_i18n::message::{MessageId, UiText};
         use octarium_ui_window::dock::menu::{DockMenuEntry, DockMenuIcon, DockMenuSection};
-        let Some(menu) = host.menu_host() else {
-            return Vec::new();
-        };
-        let blocked = menu.menu_blocked(&KIND_ID);
+        let blocked = (menu.blocked)(host, &KIND_ID);
         let mut entries = vec![
             DockMenuEntry {
                 kind: KIND_ID,
@@ -127,17 +128,19 @@ impl TabKind for TerminalKind {
         entries
     }
 
-    fn menu_action(&self, host: &dyn TabHost, id: &str) {
+    fn menu_action(
+        &self,
+        host: &dyn TabHost,
+        menu: &octarium_ui_window::window::tab::MenuOps,
+        id: &str,
+    ) {
         use octarium_domain::workspace::TerminalAgentKind;
-        let Some(menu) = host.menu_host() else {
-            return;
-        };
         match id {
-            "open-terminal" => menu.create(&KIND_ID),
+            "open-terminal" => (menu.create)(host, &KIND_ID),
             "terminal-profiles" => {}
             id => {
                 if let Some(kind) = TerminalAgentKind::ALL.iter().find(|kind| kind.name() == id) {
-                    menu.create_agent(&KIND_ID, *kind);
+                    (menu.create_agent)(host, &KIND_ID, *kind);
                 }
             }
         }

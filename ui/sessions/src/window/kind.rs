@@ -128,11 +128,12 @@ impl TabKind for SessionKind {
         true
     }
 
-    fn add_menu(&self, host: &dyn TabHost) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
+    fn add_menu(
+        &self,
+        host: &dyn TabHost,
+        menu: &octarium_ui_window::window::tab::MenuOps,
+    ) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
         use octarium_ui_window::dock::menu::{DockMenuEntry, DockMenuIcon, DockMenuSection};
-        let Some(menu) = host.menu_host() else {
-            return Vec::new();
-        };
         vec![DockMenuEntry {
             kind: KIND_ID,
             id: "create-session",
@@ -141,15 +142,18 @@ impl TabKind for SessionKind {
             label: octarium_i18n::message::UiText::message(
                 octarium_i18n::message::MessageId::ShellCreateSession,
             ),
-            disabled: menu.menu_blocked(&KIND_ID),
+            disabled: (menu.blocked)(host, &KIND_ID),
         }]
     }
 
-    fn menu_action(&self, host: &dyn TabHost, id: &str) {
-        if id == "create-session"
-            && let Some(menu) = host.menu_host()
-        {
-            menu.create(&KIND_ID);
+    fn menu_action(
+        &self,
+        host: &dyn TabHost,
+        menu: &octarium_ui_window::window::tab::MenuOps,
+        id: &str,
+    ) {
+        if id == "create-session" {
+            (menu.create)(host, &KIND_ID);
         }
     }
 

@@ -181,6 +181,8 @@ pub(crate) struct ViewState {
     pub(crate) files_window: FilesWindow,
     pub(crate) sessions_window: SessionsWindow,
     pub(crate) terminal_window: TerminalWindow,
+    /// The commands a kind's add menu activates, built once with the window.
+    pub(crate) menu_ops: octarium_ui_window::window::tab::MenuOps,
     workspace_mount: Rc<octarium_ui_workspace::window::WorkspaceWindowMount>,
     /// Feature-owned stores, created under this window's owner. The client
     /// moves them and never names a feature store type.

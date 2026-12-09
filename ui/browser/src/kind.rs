@@ -56,27 +56,31 @@ impl TabKind for BrowserKind {
         tab::merge_key(identity)
     }
 
-    fn add_menu(&self, host: &dyn TabHost) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
+    fn add_menu(
+        &self,
+        host: &dyn TabHost,
+        menu: &octarium_ui_window::window::tab::MenuOps,
+    ) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
         use octarium_i18n::message::{MessageId, UiText};
         use octarium_ui_window::dock::menu::{DockMenuEntry, DockMenuIcon, DockMenuSection};
-        let Some(menu) = host.menu_host() else {
-            return Vec::new();
-        };
         vec![DockMenuEntry {
             kind: tab::KIND_ID,
             id: "open-browser",
             section: DockMenuSection::Primary,
             icon: DockMenuIcon::Named("globe"),
             label: UiText::message(MessageId::ShellOpenBrowser),
-            disabled: menu.menu_blocked(&tab::KIND_ID),
+            disabled: (menu.blocked)(host, &tab::KIND_ID),
         }]
     }
 
-    fn menu_action(&self, host: &dyn TabHost, id: &str) {
-        if id == "open-browser"
-            && let Some(menu) = host.menu_host()
-        {
-            menu.create(&tab::KIND_ID);
+    fn menu_action(
+        &self,
+        host: &dyn TabHost,
+        menu: &octarium_ui_window::window::tab::MenuOps,
+        id: &str,
+    ) {
+        if id == "open-browser" {
+            (menu.create)(host, &tab::KIND_ID);
         }
     }
 

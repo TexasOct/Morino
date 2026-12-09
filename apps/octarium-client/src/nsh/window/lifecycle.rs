@@ -198,6 +198,7 @@ impl ViewState {
             files_window: windows.files,
             sessions_window: windows.sessions,
             terminal_window: windows.terminal,
+            menu_ops: windows.menu,
             workspace_mount,
             stores,
             focused_content: signal(None),

@@ -17,7 +17,7 @@ use super::pane::projection::Pane;
 use octarium_ui_window::window::{
     kinds::TabRegistry,
     tab::{
-        TabCloseHost, TabDragHost, TabHost, TabMenuHost, TabPersistenceHost, TabPresentationHost,
+        MenuOps, TabCloseHost, TabDragHost, TabHost, TabPersistenceHost, TabPresentationHost,
         TabResourceHost, TabSelectionHost,
     },
 };
@@ -75,10 +75,6 @@ impl TabHost for ViewState {
     }
 
     fn presentation_host(&self) -> Option<&dyn TabPresentationHost> {
-        Some(self)
-    }
-
-    fn menu_host(&self) -> Option<&dyn TabMenuHost> {
         Some(self)
     }
 
@@ -206,26 +202,42 @@ fn creation(kind: &KindId) -> Option<Creation> {
     }
 }
 
-impl TabMenuHost for ViewState {
-    fn menu_blocked(&self, kind: &KindId) -> bool {
-        // Nothing can be created before a workspace is observed.
-        kind == &octarium_ui_browser::tab::KIND_ID
-            && self.model.with_untracked(|model| model.selected.is_none())
-    }
-
-    fn create(&self, kind: &KindId) {
-        match creation(kind) {
-            Some(Creation::Session) => self.create_session(),
-            Some(Creation::Terminal) => Pane::new(self).open_terminal(),
-            Some(Creation::Browser) => Pane::new(self).open_browser(),
-            None => {}
-        }
-    }
-
-    fn create_agent(&self, kind: &KindId, agent: octarium_domain::workspace::TerminalAgentKind) {
-        if kind == &octarium_ui_terminal::view::KIND_ID {
-            Pane::new(self).open_agent(agent);
-        }
+/// The add menu's commands: what can be created now, and what creating means.
+///
+/// The window supplies this table; kinds name their entries and activation
+/// returns here.
+pub(crate) fn menu_ops() -> MenuOps {
+    MenuOps {
+        blocked: std::rc::Rc::new(|host: &dyn TabHost, kind: &KindId| {
+            let Some(state) = client(host) else {
+                return true;
+            };
+            kind == &octarium_ui_browser::tab::KIND_ID
+                && state.model.with_untracked(|model| model.selected.is_none())
+        }),
+        create: std::rc::Rc::new(|host: &dyn TabHost, kind: &KindId| {
+            let Some(state) = client(host) else {
+                return;
+            };
+            match creation(kind) {
+                Some(Creation::Session) => state.create_session(),
+                Some(Creation::Terminal) => Pane::new(state).open_terminal(),
+                Some(Creation::Browser) => Pane::new(state).open_browser(),
+                None => {}
+            }
+        }),
+        create_agent: std::rc::Rc::new(
+            |host: &dyn TabHost,
+             kind: &KindId,
+             agent: octarium_domain::workspace::TerminalAgentKind| {
+                let Some(state) = client(host) else {
+                    return;
+                };
+                if kind == &octarium_ui_terminal::view::KIND_ID {
+                    Pane::new(state).open_agent(agent);
+                }
+            },
+        ),
     }
 }
 

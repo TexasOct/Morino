@@ -270,16 +270,19 @@ pub(crate) fn owns_resource(
 
 /// Every registered kind's add-menu contributions, in kind order.
 pub(crate) fn add_menu(state: &ViewState) -> Vec<octarium_ui_window::dock::menu::DockMenuEntry> {
+    let menu = &state.menu_ops;
     state
         .tab_registry
         .iter()
-        .flat_map(|kind| kind.add_menu(state))
+        .flat_map(|kind| kind.add_menu(state, menu))
         .collect()
 }
 
 /// Act on one contribution, back through the kind that made it.
 pub(crate) fn menu_action(state: &ViewState, kind: &KindId, id: &str) {
-    let _ = with_kind(state, kind, |kind| kind.menu_action(state, id));
+    let _ = with_kind(state, kind, |kind| {
+        kind.menu_action(state, &state.menu_ops, id)
+    });
 }
 
 /// Whether `kind` closes only through a captured resource identity.

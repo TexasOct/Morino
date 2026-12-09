@@ -56,11 +56,6 @@ pub trait TabHost {
         None
     }
 
-    /// The window's create command for a kind.
-    fn menu_host(&self) -> Option<&dyn TabMenuHost> {
-        None
-    }
-
     /// The window's selection actions for a kind.
     fn selection_host(&self) -> Option<&dyn TabSelectionHost> {
         None
@@ -104,14 +99,18 @@ pub trait TabPresentationHost {
     ) -> Option<Box<dyn Any>>;
 }
 
-/// The window's create command and its availability, per registered kind.
-pub trait TabMenuHost {
-    fn menu_blocked(&self, kind: &KindId) -> bool;
-    fn create(&self, kind: &KindId);
-    /// Creating a specific agent terminal for a kind that offers profiles.
-    fn create_agent(&self, kind: &KindId, agent: octarium_domain::workspace::TerminalAgentKind) {
-        let _ = (kind, agent);
-    }
+/// A kind's add-menu commands, supplied by the window that hosts it.
+///
+/// The window keeps the policy: which kinds can be created now, and what creating
+/// one means. A kind only names the entries it offers, and activation returns
+/// through this table. Each callback receives the host it is called with, so one
+/// table serves every kind and is built once per window.
+#[derive(Clone)]
+pub struct MenuOps {
+    pub blocked: std::rc::Rc<dyn Fn(&dyn TabHost, &KindId) -> bool>,
+    pub create: std::rc::Rc<dyn Fn(&dyn TabHost, &KindId)>,
+    pub create_agent:
+        std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, octarium_domain::workspace::TerminalAgentKind)>,
 }
 
 /// Dragging a kind's tab: preparation, polling and the captured authority.
@@ -414,12 +413,16 @@ pub trait TabKind {
 
     /// This kind's contributions to the Dock add menu, as data. The window
     /// renders them; activation returns to [`TabKind::menu_action`].
-    fn add_menu(&self, _host: &dyn TabHost) -> Vec<crate::dock::menu::DockMenuEntry> {
+    fn add_menu(
+        &self,
+        _host: &dyn TabHost,
+        _menu: &MenuOps,
+    ) -> Vec<crate::dock::menu::DockMenuEntry> {
         Vec::new()
     }
 
     /// Act on one of this kind's contributed menu entries.
-    fn menu_action(&self, _host: &dyn TabHost, _id: &str) {}
+    fn menu_action(&self, _host: &dyn TabHost, _menu: &MenuOps, _id: &str) {}
 
     /// Whether closing one of this kind's tabs needs a captured resource
     /// identity. A tab whose identity cannot be captured then cannot close.

@@ -4,33 +4,38 @@ use octarium_api::WorkspaceKey;
 use super::*;
 use crate::browser::FilesView;
 
-pub struct Observation<'a> {
+/// One frame's creation facts, owned.
+///
+/// A window builds this snapshot instead of lending itself out, so a caller may
+/// hold it across a callback or an await without keeping the window borrowed.
+#[derive(Clone)]
+pub struct Observation {
     pub connected: bool,
     pub composing: bool,
     pub request: u64,
-    pub workspace: Option<&'a WorkspaceKey>,
-    pub service: Option<&'a ServiceId>,
-    pub files: &'a FilesView,
+    pub workspace: Option<WorkspaceKey>,
+    pub service: Option<ServiceId>,
+    pub files: FilesView,
 }
 
-impl Observation<'_> {
+impl Observation {
     fn accepts(&self, service: &ServiceId, target: &CreateTarget) -> bool {
         self.connected
             && !self.composing
             && self.request == target.scope.request
-            && self.workspace == Some(&target.scope.workspace)
-            && self.service == Some(service)
-            && target.current_in(self.files)
+            && self.workspace.as_ref() == Some(&target.scope.workspace)
+            && self.service.as_ref() == Some(service)
+            && target.current_in(&self.files)
     }
 }
 
-pub struct Start<'a> {
+pub struct Start {
     pub scope: FilesScope,
     pub service: ServiceId,
     pub target: CreateTarget,
     pub blocked: bool,
     pub connection_available: bool,
-    pub observation: Observation<'a>,
+    pub observation: Observation,
 }
 
 pub struct AdmittedStart {
@@ -60,9 +65,9 @@ type CurrentAction = dyn Fn(&Rc<()>) -> bool;
 #[derive(Clone)]
 pub struct Registration {
     active: ReadSignal<Option<Naming>>,
-    pub admit: fn(Start<'_>) -> Result<AdmittedStart, BackendError>,
+    pub admit: fn(Start) -> Result<AdmittedStart, BackendError>,
     pub start: Rc<StartAction>,
-    pub accepts: fn(Observation<'_>, &ServiceId, &CreateTarget) -> bool,
+    pub accepts: fn(Observation, &ServiceId, &CreateTarget) -> bool,
     pub is_current: Rc<CurrentAction>,
     pub submit: Rc<SubmitAction>,
     pub dismiss: Rc<DismissAction>,

@@ -249,7 +249,7 @@ impl octarium_ui_files::window::FilesWindowHost for ViewState {
 
     fn with_create_observation<R>(
         &self,
-        f: impl FnOnce(octarium_ui_files::create::window::Observation<'_>) -> R,
+        f: impl FnOnce(octarium_ui_files::create::window::Observation) -> R,
     ) -> R {
         octarium_ui_files::store::with_store(&self.stores, |store| {
             self.model.with(|model| {
@@ -257,9 +257,9 @@ impl octarium_ui_files::window::FilesWindowHost for ViewState {
                     connected: model.connected,
                     composing: store.composing,
                     request: model.request,
-                    workspace: model.selected.as_ref(),
-                    service: model.service.as_ref(),
-                    files: &store.view,
+                    workspace: model.selected.clone(),
+                    service: model.service.clone(),
+                    files: store.view.clone(),
                 })
             })
         })

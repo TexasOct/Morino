@@ -93,7 +93,7 @@ pub trait FilesWindowHost {
     fn connection_available(&self) -> bool;
     fn with_create_observation<R>(
         &self,
-        f: impl FnOnce(crate::create::window::Observation<'_>) -> R,
+        f: impl FnOnce(crate::create::window::Observation) -> R,
     ) -> R;
     fn prepare_file_directory(
         &self,

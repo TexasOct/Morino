@@ -1,20 +1,23 @@
 # 外部客户端插件协议（P8）
 
-目标：客户端只持一份注册表、按 `KindId` 分发；内置功能与外部插件（动态库 / 子进程 / WASM）
-实现同一份契约。外部插件不需要客户端重新编译。
+目标：客户端只持一份注册表、按 `KindId` 分发。外部插件（动态库 / 子进程 / WASM）按它声明的
+能力回答宿主的提问，不需要客户端重新编译。内置功能属于窗口本身，与窗口的叶、选择修订号和
+发布相位共享状态，不经过协议。
 
 前置：[plugin-trait-migration.md](plugin-trait-migration.md) 的 P0–P7 已完成，功能状态、store、
 焦点策略都不在客户端。剩下的耦合是**窗口 seam 的形状**：它现在是 Rust 虚表，不是数据。
+P8a/P8b 之后 `KindId` 与清单已经落地，边界问题只剩「谁需要跨进程」。
 
 ## 0. 不变量
 
 1. 跨边界只有 owned 数据。照 `crates/wire` 的规则：不带 `Arc`、`AnyElement`、`Signal`、
    `Owner`、`Rc<dyn Fn>`、`&'static str` 形式的运行时身份。
-2. 内置功能也实现协议，transport 是进程内直连。只有一份契约，两份 transport，没有两套语义。
+2. 协议只有外部插件一端。第一方功能直接使用窗口类型；把它们也塞进协议，只会让共享状态
+   多绕一圈，并多出一层需要两边同步的校验。
 3. 宿主侧虚表保留：`Box<dyn TabKind>` 由一个协议 adapter 实现，客户端仍然只认它。
 4. 外部插件不持有窗口状态；宿主只持有投影（`StoreSlots`）。
-5. 帧顺序不变：`pre_frame → snapshot → publish(Before/After) → frame → cleanup`。
-   插件不得同步回调宿主；一切回写走 `HostCommand`。
+5. 帧顺序只约束第一方功能：`pre_frame → snapshot → publish(Before/After) → frame → cleanup`。
+   外部插件没有帧回调，它的数据只在被提问时给出。
 6. schema 版本随清单协商，超出区间拒绝，与 `octarium-wire` 同规则。
 
 ## 1. 非目标（v1）
@@ -96,73 +99,45 @@ impl KindId {
 
 规模：约 8 个文件，**约 250 行**。
 
-### P8c `HostCommand`
+### P8c 边界重划：第一方耦合，外部只做能力
 
-P8a/P8b 之后，`WorkspaceWindowPlugin::on_frame(&self, cx, facts)` 返回 `()`，两个实现
-（`SessionsPlugin`、`FilesPlugin`）在帧内直接调宿主方法改窗口：
+原来的 P8c 要引入 `HostCommand`，让插件只能「请求」窗口动作。这一步不做，因为它解决的
+是一个我们并不存在的问题。
 
-| 宿主方法 | 调用点 | 窗口效果 |
-| --- | --- | --- |
-| `apply_session_selection()` | `on_publish(After)` | 清掉指向已消失行的 leaf 选择 |
-| `dispatch_created_sessions(created)` | `on_frame` | 每个 leaf 选出新建 session |
-| `poll_creation()` | `on_frame` | 创建确认落到选择 |
-| `drain_composer_acknowledgements()`、`reconcile_composers()` | `on_frame`、`on_publish` | 草稿与编辑器 ack 对齐到 leaf |
-| `on_model_published()` | `on_frame` | 重跑快照发布（恢复布局） |
-| `poll_file_name()`、`poll_file_navigation()` | `on_frame` | 改名与跳转落到 leaf |
+`SessionsWindowHost` 上那十个方法之所以存在，是因为 sessions 与 workspace window 共享
+同一个叶集合、同一份选择修订号和同一条发布相位。把这种关系降成六条命令，只会让
+`dispatch_created_sessions` 先在插件里读一遍 leaf、再算一遍、再发命令，而窗口在应用时
+还要把同一件事校验一遍。多出来的往返不产生任何隔离，因为两边本来就在同一个进程、同一个
+owner 里。
 
-两条已经成立的事实决定了这一步的形状：
+新的边界：
 
-1. 决定「哪个 leaf 显示什么」的循环已经在功能 crate 里
-   （`sessions::dispatch_created_sessions`、`files::FilesWindow::poll_navigation`），
-   客户端只提供宿主，所以不需要搬家。
-2. 这些循环要**读**每个 leaf 的选择与修订号。读的是事实，不是模型。
+- **第一方功能属于窗口**。sessions、files、git、terminal、browser 的宿主 trait 只服务
+  进程内第一方实现，可以按需要加访问器，不再承诺可跨进程。sessions 允许直接依赖窗口的
+  叶与选择语义，这是设计选择，不是待还的技术债。
+- **外部插件只有能力，没有生命周期**。它不实现 `WorkspaceWindowPlugin`，不接 `on_frame`，
+  不发命令。它声明 `Capabilities`，宿主只按声明的能力提问：
 
-于是这一步分两半：
-
-- **读**：功能宿主 trait 增加一个只读事实访问器，例如
-  `fn session_leaves(&self) -> Vec<SessionLeaf>`，
-  `SessionLeaf { leaf: u32, selected: Option<SessionKey>, primary_surface: bool, revision: u64 }`。
-  纯 owned 数据，外部 transport 直接序列化。
-- **写**：`on_frame` 返回 `Vec<HostCommand>`，命令只带 owned 数据：
-
-  | 命令 | 载荷 |
+  | 能力 | 宿主的问题 |
   | --- | --- |
-  | `SelectWorkspace` | `WorkspaceKey` |
-  | `SelectSession` | `leaf: u32`、`session: Option<SessionKey>` |
-  | `FocusLeaf` | `leaf: u32` |
-  | `SetPrimarySurface` | `leaf: u32`、`primary: bool` |
-  | `OpenResource`、`CloseResource` | `KindId`、`key: String` |
-  | `Republish` | 无，`on_model_published` 的等价物 |
+  | `presentation` | 标题、图标、无障碍文本 |
+  | `body` | 给定 `BodyRequest`，回一个 `Document`（P8e） |
+  | `menu` | 菜单条目 |
+  | `persistence` | 资源身份对应的 `ExternalPayload`（P8d） |
+  | `close`、`drag`、`resource` | 策略性回答 |
 
-  `OpenResource` 只带 `(KindId, String)`：内置面板的载荷是 Rust 类型，属于 P8d，
-  这里只覆盖「按已存在的资源身份选中或关闭」。
+  外部插件因此不需要知道「leaf 几号」「当前 workspace 是哪个」。`HostFacts` 仍随
+  `BodyRequest` 发出，作为渲染输入，不再是帧回调参数。
 
-客户端应用规则，集中在 `nsh/window/lifecycle.rs` 一处：
+- `WorkspaceWindowPlugin<C>` 保留，文档改成「第一方窗口功能」。`PluginManifest` 的
+  `Capabilities` 从元数据变成唯一的能力契约，字段要与 P8e 的原语对齐。
 
-- 命令在 `poll_frame` 返回后统一应用，不在插件回调中途应用，帧内顺序因此固定。
-- 每条命令先用该帧的 `HostFacts` 校验：`SelectWorkspace` 必须是本帧观察的 workspace，
-  `SelectSession` 的 leaf 必须存在。整条校验失败即丢弃并计数，不 panic。
-- 一轮最多 64 条，超出即丢弃并记一次诊断。
-- `Republish` 最多应用一次，且只在本帧 `accepted_snapshot` 为真时。
+后果：
 
-| 文件 | 改动 |
-| --- | --- |
-| `ui/plugin-wire/src/facts.rs`（新） | `HostFacts` 从 `ui/plugin` 迁入；`MAX_COMMANDS` |
-| `ui/plugin-wire/src/command.rs`（新） | 六个命令与校验辅助 |
-| `ui/plugin/src/api/workspace_window.rs` | `on_frame(…) -> Vec<HostCommand>`；`HostFacts` 改为 re-export |
-| `ui/plugin/src/host/workspace_window.rs` | 收集、截断、按注册顺序合并 |
-| `ui/sessions/src/plugin/workspace_window.rs` | `apply_session_selection`、`dispatch_created_sessions` 改发命令 |
-| `ui/files/src/plugin/workspace_window.rs` | `poll_file_navigation` 的跳转改发命令 |
-| 客户端 `nsh/window/lifecycle.rs` | 校验并应用 |
-| 客户端 `nsh/window/tabs/hosts.rs` | 删掉被命令替代的宿主方法 |
-| `ui/sessions/src/plugin/tests.rs`、`ui/files/src/plugin/tests.rs` | 命令断言 |
-
-规模：约 9 个文件，**约 350 行**。`on_frame` 的返回类型一变，两个内置实现当场编译失败，
-这是有意为之：没有插件能继续绕过命令。
-
-不属于这一步：`reconcile_composers`、`drain_composer_acknowledgements`、`poll_creation`、
-`poll_file_name`。它们的窗口效果是功能专属的写作与改名状态，要等 P8e 的 `Document` 才能
-表达成数据；在此之前留在宿主 trait 上，并在注释里写明原因。
+- `HostCommand`、`SessionLeaf`、`MAX_COMMANDS` 都不进入 wire crate。
+- `HostFacts` 留在 wire：外部正文请求仍要用。`writable()` 保留。
+- 客户端不需要命令应用循环，`lifecycle.rs` 的帧驱动不变。
+- 节省约 350 行实现，换成约 120 行的边界说明与 trait 注释整理。
 
 ### P8d 外部载荷
 
@@ -227,15 +202,15 @@ P8a 已把 `ResourceKey.kind`、`ResourceIdentity::Dock { kind, key }`、`PaneIt
 | --- | --- | --- | --- |
 | P8a | 22 | ~400 | 无（机械） |
 | P8b | 8 | ~250 | 插件入口签名变化，4 个 crate 同步 |
-| P8c | 9 | ~350 | 帧内回写改为命令，顺序与去重 |
+| ~~P8c~~ | 0 | 取消 | 第一方耦合，外部只做能力 |
 | P8d | 7 | ~450 | 磁盘布局兼容 |
 | P8e | 8 | ~500 | 渲染 product 决策 |
 | P8f | 4 | ~900 | 不信任输入、超时、降级 |
 
 合计约 **58 文件次 / 2,850 行**，两个新 crate（`ui/plugin-wire`、`ui/plugin-transport`）。
 
-建议顺序 P8a → P8b → P8c 连续做（都是结构收敛，可保持全绿），再单独评审 P8d/P8e，
-最后 P8f。P8e 没有定下原语清单之前，P8f 无法端到端验证外部插件的 UI。
+P8a、P8b 已完成，P8c 取消。接下来 P8d（载荷）→ P8e（声明式正文）→ P8f（transport）。
+P8e 没有定下原语清单之前，P8f 无法端到端验证外部插件的 UI。
 
 ## 5. 哪些东西不进入协议
 
@@ -278,9 +253,7 @@ cargo test -p octarium-client --lib nsh::window        # 160/9 基线
 - **新增守卫**：`ui_plugin_wire_stays_plain_data_on_foundation_contracts`（依赖白名单 +
   源码不得出现 `Rc<`/`Arc<`/`AnyElement`/`Signal<`/`Memo<`/`Owner`/`PanePayload`），
   architecture 由 64 项增至 65 项。
-- **P8c/P8d 计划已按落地后的代码重写**：P8c 拆成「读 leaf 事实 + 返回命令」，
-  `on_frame` 签名变化即编译期守卫；原计划里没有落点的 `ResourceIdentity::External` 删掉，
-  P8a 的 `Dock { kind, key }` 已经覆盖。P8d 只处理载荷，`OpenResource` 的载荷留到这一步。
-- **P8c 第一步已落地**：`HostFacts` 迁入 `ui/plugin-wire/src/facts.rs`，`ui/plugin` 改为
-  re-export；`writable()` 把「连接且可观察」的判据收到一处。
-- **未开始**：`HostCommand`、`ExternalPayload`、P8e（声明式正文）、P8f。
+- **P8c 取消**：`HostCommand` 不做了。第一方功能允许与窗口高度耦合，外部插件只按
+  `Capabilities` 回答，不需要命令通道。`HostFacts` 保留在 wire，改作 `BodyRequest` 的输入。
+- **下一步**：P8d（`ExternalPayload` 与磁盘往返）。原计划里没有落点的
+  `ResourceIdentity::External` 已删掉，P8a 的 `Dock { kind, key }` 覆盖身份。

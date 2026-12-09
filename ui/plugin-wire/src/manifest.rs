@@ -45,6 +45,8 @@ impl PluginManifest {
 /// that leaves one off never sees the corresponding message.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Capabilities {
+    /// Participates in the frame lifecycle ([`crate::FramePhase`]).
+    pub frame: bool,
     pub presentation: bool,
     pub menu: bool,
     pub selection: bool,
@@ -60,6 +62,7 @@ impl Capabilities {
     /// A compiled-in feature: every window capability and a native body.
     pub const fn builtin() -> Self {
         Self {
+            frame: true,
             presentation: true,
             menu: true,
             selection: true,
@@ -98,6 +101,7 @@ mod tests {
         assert_eq!(manifest.kinds, [KindId::from_static("git")]);
         assert_eq!(manifest.capabilities.body, BodyKind::Native);
         assert!(manifest.capabilities.close);
+        assert!(manifest.capabilities.frame);
     }
 
     #[test]
@@ -116,6 +120,7 @@ mod tests {
                 .unwrap();
         assert_eq!(decoded.capabilities, Capabilities::default());
         assert_eq!(decoded.capabilities.body, BodyKind::None);
+        assert!(!decoded.capabilities.frame);
         assert!(
             serde_json::from_str::<PluginManifest>(
                 r#"{"plugin":"external.demo","schema":1,"kinds":[],"capabilities":{"body":"pixel"}}"#

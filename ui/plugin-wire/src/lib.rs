@@ -6,11 +6,13 @@
 //! this crate is what an external implementation is translated into.
 
 pub mod facts;
+pub mod frame;
 pub mod ids;
 pub mod manifest;
 pub mod payload;
 
 pub use facts::HostFacts;
+pub use frame::{FrameFacts, FramePhase};
 pub use ids::KindId;
 pub use manifest::{BodyKind, Capabilities, PluginManifest};
 pub use payload::{ExternalPayload, PayloadError};

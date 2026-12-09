@@ -1,7 +1,26 @@
 //! Window view model: an accepted worker publication plus local presentation.
 //! Local navigation, editor state and errors do not mutate worker facts.
 use octarium_api::{ServiceId, WorkspaceKey};
-pub(in crate::nsh) use octarium_ui_git::reader::WorkspaceGitSummary;
+/// What the shell shows about one workspace's Git state.
+///
+/// The window owns this shape; the Git feature fills it. A shell view reads the
+/// summary and never names a Git reader type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::nsh) struct WorkspaceGitSummary {
+    pub branch: Option<String>,
+    pub worktree: std::path::PathBuf,
+    pub linked_worktree: bool,
+}
+
+impl From<octarium_ui_git::reader::WorkspaceGitSummary> for WorkspaceGitSummary {
+    fn from(summary: octarium_ui_git::reader::WorkspaceGitSummary) -> Self {
+        Self {
+            branch: summary.branch,
+            worktree: summary.worktree,
+            linked_worktree: summary.linked_worktree,
+        }
+    }
+}
 // Registry row contract for the existing draft and sidebar views.
 use crate::runtime::snapshot::Status as ObservedStatus;
 pub(in crate::nsh) use crate::runtime::snapshot::{

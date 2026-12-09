@@ -193,7 +193,12 @@ pub(crate) fn titlebar(
                     })
                 })
                 .flatten();
-                live.or_else(|| git.summaries.get(&workspace).cloned())
+                live.or_else(|| {
+                    git.summaries
+                        .get(&workspace)
+                        .cloned()
+                        .map(crate::nsh::window::model::WorkspaceGitSummary::from)
+                })
             })
             .flatten()
         })

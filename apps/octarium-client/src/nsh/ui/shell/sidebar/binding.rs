@@ -141,13 +141,13 @@ impl Binding {
             model.selected.as_ref(),
             model.registry_service.as_ref(),
         ) {
-            self.git.insert(key, summary);
+            self.git.insert(key, summary.into());
         }
         let published = octarium_ui_git::store::with_store(stores, |store| {
             store
                 .summaries
                 .iter()
-                .map(|(key, summary)| (key.clone(), summary.clone()))
+                .map(|(key, summary)| (key.clone(), summary.clone().into()))
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();

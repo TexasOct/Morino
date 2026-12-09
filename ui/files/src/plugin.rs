@@ -106,11 +106,11 @@ pub fn install<O, H>(
     registry.register(feature);
 }
 
-pub fn plugin<C, S, O, H>(env: Option<&RuntimeEnv>, host: H) -> Plugin<C, S, FilesHandle<O>>
+pub fn plugin<C, O, H>(env: Option<&RuntimeEnv>, host: H) -> Plugin<C, FilesHandle<O>>
 where
     O: FilesWorkspaceOwner,
     H: DraftPersistenceHost<O>,
-    FilesPlugin: WorkspaceWindowPlugin<C, S>,
+    FilesPlugin: WorkspaceWindowPlugin<C>,
 {
     let (handle, gate, feature) = match env {
         Some(env) => {

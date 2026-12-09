@@ -86,7 +86,18 @@ pub struct SessionsWindowState {
 }
 
 impl SessionsWindowState {
-    pub fn new(port: Option<Rc<dyn SessionPort>>) -> Self {
+    /// Build from the runtime handle this window drives.
+    ///
+    /// The window owns the connection, so it hands over the handle; turning its
+    /// mailbox into the composer's port is this crate's adapter.
+    pub fn new(handle: Option<&SessionsHandle>) -> Self {
+        Self::with_port(
+            handle.map(|sessions| Rc::new(sessions.mailbox().clone()) as Rc<dyn SessionPort>),
+        )
+    }
+
+    /// Build around an already-admitted port, for fixtures and scripted peers.
+    pub fn with_port(port: Option<Rc<dyn SessionPort>>) -> Self {
         Self {
             port: Rc::new(RefCell::new(port)),
             hosts: signal(Vec::new()),

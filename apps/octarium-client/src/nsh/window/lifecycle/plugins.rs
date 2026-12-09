@@ -493,7 +493,7 @@ impl ViewState {
     }
 }
 
-pub(super) fn install_workspace_window_plugins() -> WorkspaceWindowMount<ViewState, Model> {
+pub(super) fn install_workspace_window_plugins() -> WorkspaceWindowMount<ViewState> {
     let mut mount = WorkspaceWindowMount::default();
     for plugin in
         super::client_plugins(None).expect("window plugin registration without runtime cannot fail")

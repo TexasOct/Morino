@@ -8,6 +8,7 @@ use octarium_domain::{
     workspace::{ProjectId, WorkspaceId},
 };
 use octarium_ui_sessions::{
+    composer::port::SessionPort,
     controller::{AgentTarget, CreatedSession},
     reading::row::{RowRecord, SessionRow},
 };

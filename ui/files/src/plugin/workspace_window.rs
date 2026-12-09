@@ -49,12 +49,12 @@ fn compute_active_file<O: FilesWorkspaceOwner>(
     })
 }
 
-impl<H: FilesPluginHost, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for FilesPlugin {
+impl<H: FilesPluginHost> WorkspaceWindowPlugin<H> for FilesPlugin {
     fn store_factories(&self) -> Vec<Box<dyn StoreSlotFactory>> {
         vec![Box::new(FilesSlotFactory)]
     }
 
-    fn on_snapshot(&self, host: &H, _model: &mut M, facts: &HostFacts<'_>) {
+    fn on_snapshot(&self, host: &H, facts: &HostFacts<'_>) {
         if !host.files_connection_present() {
             return;
         }
@@ -75,7 +75,7 @@ impl<H: FilesPluginHost, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for Fil
         }
     }
 
-    fn on_publish(&self, host: &H, _model: &mut M, phase: PublishPhase) {
+    fn on_publish(&self, host: &H, phase: PublishPhase) {
         if phase == PublishPhase::Before
             && let Some(slot) = store::slot(host.files_stores())
         {

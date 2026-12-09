@@ -32,7 +32,7 @@ pub trait SessionsWindowHost: 'static {
 
 pub struct SessionsPlugin;
 
-impl<H: SessionsWindowHost, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for SessionsPlugin {
+impl<H: SessionsWindowHost> WorkspaceWindowPlugin<H> for SessionsPlugin {
     fn store_factories(&self) -> Vec<Box<dyn StoreSlotFactory>> {
         vec![Box::new(SessionsSlotFactory)]
     }
@@ -45,7 +45,7 @@ impl<H: SessionsWindowHost, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for 
         host.sessions_state().submit_composers();
     }
 
-    fn on_snapshot(&self, host: &H, _model: &mut M, facts: &HostFacts<'_>) {
+    fn on_snapshot(&self, host: &H, facts: &HostFacts<'_>) {
         let Some(sessions) = host.sessions_handle() else {
             return;
         };
@@ -58,7 +58,7 @@ impl<H: SessionsWindowHost, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for 
         }
     }
 
-    fn on_publish(&self, host: &H, _model: &mut M, phase: PublishPhase) {
+    fn on_publish(&self, host: &H, phase: PublishPhase) {
         if phase == PublishPhase::After {
             host.reconcile_composers();
             let watermarks = store::watermarks(host.sessions_stores());

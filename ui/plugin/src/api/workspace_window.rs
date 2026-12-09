@@ -31,7 +31,12 @@ pub struct HostFacts<'a> {
     pub accepted_snapshot: bool,
 }
 
-pub trait WorkspaceWindowPlugin<C, S> {
+/// One built-in window plugin.
+///
+/// The only thing a plugin receives besides the window itself is the frame's
+/// [`HostFacts`]; feature data lives in the plugin's own store, so there is no
+/// model type parameter here to write through.
+pub trait WorkspaceWindowPlugin<C> {
     fn id(&self) -> &'static str {
         std::any::type_name::<Self>()
     }
@@ -46,9 +51,9 @@ pub trait WorkspaceWindowPlugin<C, S> {
 
     fn on_before_snapshot(&self, _cx: &C) {}
 
-    fn on_snapshot(&self, _cx: &C, _snapshot: &mut S, _facts: &HostFacts<'_>) {}
+    fn on_snapshot(&self, _cx: &C, _facts: &HostFacts<'_>) {}
 
-    fn on_publish(&self, _cx: &C, _model: &mut S, _phase: PublishPhase) {}
+    fn on_publish(&self, _cx: &C, _phase: PublishPhase) {}
 
     fn on_frame(&self, _cx: &C, _facts: &HostFacts<'_>) {}
 

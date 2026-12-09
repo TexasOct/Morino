@@ -7,17 +7,15 @@ mod tests;
 
 pub(super) fn client_plugins(
     env: Option<&octarium_ui_runtime::feature::RuntimeEnv>,
-) -> std::io::Result<Vec<octarium_ui_workspace::window::Registration<ViewState, Model>>> {
+) -> std::io::Result<Vec<octarium_ui_workspace::window::Registration<ViewState>>> {
     use octarium_ui_workspace::window::registration;
     Ok(vec![
         registration(octarium_ui_git::plugin::plugin(env)?),
         registration(octarium_ui_terminal::plugin::plugin::<
             _,
-            _,
             crate::RemoteWorkspace,
         >(env)),
         registration(octarium_ui_files::plugin::plugin::<
-            _,
             _,
             crate::RemoteWorkspace,
             _,
@@ -25,7 +23,6 @@ pub(super) fn client_plugins(
             env, crate::preferences::ClientDraftPersistenceHost
         )),
         registration(octarium_ui_sessions::plugin::plugin::<
-            _,
             _,
             crate::RemoteWorkspace,
         >(
@@ -169,11 +166,6 @@ impl ViewState {
                 None
             }
         };
-        let port = connection.as_ref().and_then(|connection| {
-            connection
-                .feature::<SessionsHandle>()
-                .map(|sessions| Rc::new(sessions.mailbox().clone()) as Rc<dyn SessionPort>)
-        });
         let (leaf_owner, ()) = create_root(|| ());
         // create_root is detached from parent disposal in NSH 0.5.0.
         cleanup(move || leaf_owner.dispose());
@@ -184,7 +176,11 @@ impl ViewState {
         window_features.insert(browser_window);
         let files_window = FilesWindow::new(owner);
         window_features.insert(files_window);
-        let sessions_window = SessionsWindow::new(port);
+        let sessions_window = SessionsWindow::new(
+            connection
+                .as_ref()
+                .and_then(|connection| connection.feature::<SessionsHandle>()),
+        );
         window_features.insert(sessions_window);
         let terminal_window = TerminalWindow::default();
         window_features.insert(terminal_window);
@@ -316,10 +312,10 @@ impl ViewState {
             // Publish the rebased worker bytes before releasing overlays.
             // Old observation models may be discarded, but their local
             // edit success proofs travel independently of observation.
-            let mut next = Model::from(next);
+            let next = Model::from(next);
             let snapshot_facts = super::model::Facts::of(&next);
             self.workspace_mount
-                .apply_snapshot(self, &mut next, &snapshot_facts.host(false));
+                .apply_snapshot(self, &snapshot_facts.host(false));
             let observed = next.status == Status::Observing
                 && model.with_untracked(|current| current.status == Status::OpeningWorkspace);
             let request = next.request;
@@ -351,12 +347,9 @@ impl ViewState {
 
     /// Accepted worker publication, shared with in-memory lifecycle regressions.
     /// The poller performs the workspace/request acceptance check before entry.
-    pub(super) fn publish_accepted_model(&self, mut next: Model) {
-        self.workspace_mount.publish(
-            self,
-            &mut next,
-            octarium_ui_workspace::window::PublishPhase::Before,
-        );
+    pub(super) fn publish_accepted_model(&self, next: Model) {
+        self.workspace_mount
+            .publish(self, octarium_ui_workspace::window::PublishPhase::Before);
         self.model.set(next);
         self.on_model_published();
     }
@@ -365,12 +358,10 @@ impl ViewState {
         if let Some(restore) = self.restore_observed_layout.borrow().as_ref() {
             restore(self);
         }
-        let mut model = self.model.get_untracked();
-        self.workspace_mount.publish(
-            self,
-            &mut model,
-            octarium_ui_workspace::window::PublishPhase::After,
-        );
+        // Plugins read their own stores, so the after-publish phase needs no
+        // copy of the model.
+        self.workspace_mount
+            .publish(self, octarium_ui_workspace::window::PublishPhase::After);
     }
 
     pub(in crate::nsh) fn mark_preview_mounted(

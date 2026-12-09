@@ -27,9 +27,9 @@ pub fn install<O: BindingOwner + Send + Sync + 'static>(
     (handle, feature)
 }
 
-pub fn plugin<C, S, O: BindingOwner + Send + Sync + 'static>(
+pub fn plugin<C, O: BindingOwner + Send + Sync + 'static>(
     env: Option<&RuntimeEnv>,
-) -> Plugin<C, S, TerminalHandle<O>> {
+) -> Plugin<C, TerminalHandle<O>> {
     let (handle, feature) = env.map(install::<O>).unzip();
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     let kinds: &'static [&'static str] = &[crate::view::KIND_ID];

@@ -21,12 +21,12 @@ pub trait GitWindowHost {
 
 pub struct GitPlugin;
 
-impl<H: GitWindowHost, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for GitPlugin {
+impl<H: GitWindowHost> WorkspaceWindowPlugin<H> for GitPlugin {
     fn store_factories(&self) -> Vec<Box<dyn StoreSlotFactory>> {
         vec![Box::new(GitSlotFactory)]
     }
 
-    fn on_snapshot(&self, host: &H, _model: &mut M, _facts: &HostFacts<'_>) {
+    fn on_snapshot(&self, host: &H, _facts: &HostFacts<'_>) {
         if !host.git_connection_present() {
             return;
         }

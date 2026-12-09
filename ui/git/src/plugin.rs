@@ -40,9 +40,9 @@ pub fn install(env: &RuntimeEnv) -> std::io::Result<(GitHandle, Box<dyn FeatureR
     Ok((handle, feature))
 }
 
-pub fn plugin<C, S>(env: Option<&RuntimeEnv>) -> std::io::Result<Plugin<C, S, GitHandle>>
+pub fn plugin<C>(env: Option<&RuntimeEnv>) -> std::io::Result<Plugin<C, GitHandle>>
 where
-    GitPlugin: WorkspaceWindowPlugin<C, S>,
+    GitPlugin: WorkspaceWindowPlugin<C>,
 {
     let (handle, feature) = match env {
         Some(env) => {

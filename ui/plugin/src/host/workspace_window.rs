@@ -5,13 +5,13 @@ use std::collections::HashSet;
 use crate::api::workspace_window::{HostFacts, PublishPhase, WorkspaceWindowPlugin};
 use crate::slot::StoreSlotFactory;
 
-pub struct WorkspaceWindowMount<C, S> {
-    plugins: Vec<Box<dyn WorkspaceWindowPlugin<C, S>>>,
+pub struct WorkspaceWindowMount<C> {
+    plugins: Vec<Box<dyn WorkspaceWindowPlugin<C>>>,
     ids: HashSet<&'static str>,
     stores: Vec<Box<dyn StoreSlotFactory>>,
 }
 
-impl<C, S> Default for WorkspaceWindowMount<C, S> {
+impl<C> Default for WorkspaceWindowMount<C> {
     fn default() -> Self {
         Self {
             plugins: Vec::new(),
@@ -21,8 +21,8 @@ impl<C, S> Default for WorkspaceWindowMount<C, S> {
     }
 }
 
-impl<C, S> WorkspaceWindowMount<C, S> {
-    pub fn register(&mut self, plugin: Box<dyn WorkspaceWindowPlugin<C, S>>) {
+impl<C> WorkspaceWindowMount<C> {
+    pub fn register(&mut self, plugin: Box<dyn WorkspaceWindowPlugin<C>>) {
         let id = plugin.id();
         assert!(
             self.ids.insert(id),
@@ -49,15 +49,15 @@ impl<C, S> WorkspaceWindowMount<C, S> {
         }
     }
 
-    pub fn apply_snapshot(&self, cx: &C, snapshot: &mut S, facts: &HostFacts<'_>) {
+    pub fn apply_snapshot(&self, cx: &C, facts: &HostFacts<'_>) {
         for plugin in &self.plugins {
-            plugin.on_snapshot(cx, snapshot, facts);
+            plugin.on_snapshot(cx, facts);
         }
     }
 
-    pub fn publish(&self, cx: &C, model: &mut S, phase: PublishPhase) {
+    pub fn publish(&self, cx: &C, phase: PublishPhase) {
         for plugin in &self.plugins {
-            plugin.on_publish(cx, model, phase);
+            plugin.on_publish(cx, phase);
         }
     }
 
@@ -85,7 +85,7 @@ mod tests {
         events: Rc<RefCell<Vec<&'static str>>>,
     }
 
-    impl WorkspaceWindowPlugin<(), Vec<&'static str>> for LogPlugin {
+    impl WorkspaceWindowPlugin<()> for LogPlugin {
         fn id(&self) -> &'static str {
             self.id
         }
@@ -98,20 +98,14 @@ mod tests {
             self.events.borrow_mut().push("before_snapshot");
         }
 
-        fn on_snapshot(&self, _: &(), snapshot: &mut Vec<&'static str>, _: &HostFacts<'_>) {
+        fn on_snapshot(&self, _: &(), _: &HostFacts<'_>) {
             self.events.borrow_mut().push("snapshot");
-            snapshot.push(self.id);
         }
 
-        fn on_publish(&self, _: &(), model: &mut Vec<&'static str>, phase: PublishPhase) {
+        fn on_publish(&self, _: &(), phase: PublishPhase) {
             match phase {
-                PublishPhase::Before => {
-                    self.events.borrow_mut().push("publish_before");
-                    model.push("published");
-                }
-                PublishPhase::After => {
-                    self.events.borrow_mut().push("publish_after");
-                }
+                PublishPhase::Before => self.events.borrow_mut().push("publish_before"),
+                PublishPhase::After => self.events.borrow_mut().push("publish_after"),
             }
         }
 
@@ -140,7 +134,6 @@ mod tests {
             id: "second",
             events: events.clone(),
         }));
-        let mut snapshot = Vec::new();
         let accepted = HostFacts {
             request: 1,
             service: None,
@@ -151,9 +144,9 @@ mod tests {
         };
         mount.pre_frame(&());
         mount.before_snapshot(&());
-        mount.apply_snapshot(&(), &mut snapshot, &accepted);
-        mount.publish(&(), &mut snapshot, PublishPhase::Before);
-        mount.publish(&(), &mut snapshot, PublishPhase::After);
+        mount.apply_snapshot(&(), &accepted);
+        mount.publish(&(), PublishPhase::Before);
+        mount.publish(&(), PublishPhase::After);
         mount.poll_frame(&(), &accepted);
         mount.poll_frame(
             &(),
@@ -163,7 +156,6 @@ mod tests {
             },
         );
         mount.cleanup(&());
-        assert_eq!(snapshot, vec!["first", "second", "published", "published"]);
         assert_eq!(
             *events.borrow(),
             vec![
@@ -191,7 +183,7 @@ mod tests {
     #[should_panic(expected = "duplicate workspace window plugin registration")]
     fn workspace_window_mount_rejects_duplicate_ids() {
         let events = Rc::new(RefCell::new(Vec::new()));
-        let mut mount = WorkspaceWindowMount::<(), Vec<&'static str>>::default();
+        let mut mount = WorkspaceWindowMount::<()>::default();
         mount.register(Box::new(LogPlugin {
             id: "dup",
             events: events.clone(),

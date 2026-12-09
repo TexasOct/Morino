@@ -14,10 +14,10 @@ use crate::{
 };
 
 /// Everything one built-in plugin contributes to the runtime worker and window host.
-pub struct Plugin<C, S, H> {
+pub struct Plugin<C, H> {
     pub feature: Option<Box<dyn FeatureRuntime>>,
     pub gate: Option<Box<dyn RequestGate>>,
-    pub window: Option<Box<dyn WorkspaceWindowPlugin<C, S>>>,
+    pub window: Option<Box<dyn WorkspaceWindowPlugin<C>>>,
     pub kinds: &'static [&'static str],
     pub handle: Option<H>,
 }
@@ -25,18 +25,16 @@ pub struct Plugin<C, S, H> {
 type HandleInsert = Box<dyn FnOnce(&mut FeatureHandles)>;
 
 /// Type-erased registration record produced from [`Plugin`] via [`registration`].
-pub struct Registration<C, S> {
+pub struct Registration<C> {
     pub feature: Option<Box<dyn FeatureRuntime>>,
     pub gate: Option<Box<dyn RequestGate>>,
-    pub window: Option<Box<dyn WorkspaceWindowPlugin<C, S>>>,
+    pub window: Option<Box<dyn WorkspaceWindowPlugin<C>>>,
     pub kinds: &'static [&'static str],
     insert_handle: Option<HandleInsert>,
 }
 
 /// Converts a typed [`Plugin`] into a homogeneous [`Registration`] for host lists.
-pub fn registration<C, S, H: Any + Send + Sync + 'static>(
-    plugin: Plugin<C, S, H>,
-) -> Registration<C, S> {
+pub fn registration<C, H: Any + Send + Sync + 'static>(plugin: Plugin<C, H>) -> Registration<C> {
     Registration {
         feature: plugin.feature,
         gate: plugin.gate,
@@ -48,7 +46,7 @@ pub fn registration<C, S, H: Any + Send + Sync + 'static>(
     }
 }
 
-impl<C, S> Registration<C, S> {
+impl<C> Registration<C> {
     pub fn install_runtime(self, handles: &mut FeatureHandles, registry: &mut FeatureRegistry) {
         if let Some(insert) = self.insert_handle {
             insert(handles);
@@ -61,7 +59,7 @@ impl<C, S> Registration<C, S> {
         }
     }
 
-    pub fn install_window(self, mount: &mut WorkspaceWindowMount<C, S>) {
+    pub fn install_window(self, mount: &mut WorkspaceWindowMount<C>) {
         if let Some(window) = self.window {
             mount.register(window);
         }

@@ -135,13 +135,13 @@ pub fn install<O: SessionsWorkspaceOwner>(
     registry.register(feature);
 }
 
-pub fn plugin<C, S, O: SessionsWorkspaceOwner>(
+pub fn plugin<C, O: SessionsWorkspaceOwner>(
     env: Option<&RuntimeEnv>,
     runtime: Option<tokio::runtime::Handle>,
     logger: Option<Logger>,
-) -> Plugin<C, S, SessionsHandle>
+) -> Plugin<C, SessionsHandle>
 where
-    SessionsPlugin: WorkspaceWindowPlugin<C, S>,
+    SessionsPlugin: WorkspaceWindowPlugin<C>,
 {
     let (handle, gate, feature) = match env {
         Some(env) => {

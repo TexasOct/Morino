@@ -262,6 +262,16 @@ P0–P5 与 P7 已落地，P6 未做（理由见下）。每步单独提交，�
   `StoreSlots`，13 处读点改走 `store::with_store` / `scope` / `observed_summary`。
 - **P3**：`HostFacts` 已接入 `on_snapshot`（发布中的快照）与 `on_frame`（当前帧）；
   三个 `*PluginHost` 删掉了 `request(model)`。
+- **P3 收尾（后补）**：`WorkspaceWindowPlugin` 的窗口模型类型参数已删除。P3 之后
+  `on_snapshot` / `on_publish` 没有任何插件读写 `&mut S`（三者都写成 `_model`），
+  于是 `WorkspaceWindowPlugin<C, S>` → `<C>`，`WorkspaceWindowMount` / `Plugin` /
+  `Registration` 各少一个参数，四个 `plugin()` 入口与客户端 `client_plugins` 的 turbofish
+  一并收敛。窗口模型不再出现在窗口插件契约里：`publish_accepted_model` 不需要 `mut`，
+  `on_model_published` 也不再为 After 阶段克隆整份 `Model`（那是旧写入口的唯一用途）。
+  同一次改动把 sessions 的 `SessionPort` 适配搬进
+  `SessionsWindow::new(Option<&SessionsHandle>)`：邮箱到 port 的转换属于 sessions，
+  客户端只交出手柄。
+
 - **P4**：`FilesStore { view, active_file, composing, error }` 在 `ui/files/src/store.rs`。
   `FilesModel` 仍返回 `&FilesView`，所以客户端每帧构造一个 `FilesSnapshot`（`Prop::bind`）
   作为渲染主体，`FilesModel` 因此要求 `PartialEq`，Files 面板参数由 `Signal<M>` 改为 `Prop<M>`。

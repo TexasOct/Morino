@@ -271,5 +271,15 @@ cargo test -p octarium-client --lib nsh::window        # 160/9 基线
 - **P8d 第一步已落地**：`ui/plugin-wire/src/payload.rs` 的 `ExternalPayload`，key 上限
   512 字节、body 上限 16 KiB、整帧上限，`decode` 在解析前先看长度。`ResourceIdentity::External`
   不再需要，P8a 的 `Dock { kind, key }` 已覆盖身份。
+- **P8c 的依赖剥离已完成三步**：帧钩子先拿到窗口的 `StoreSlots`（`d1f99d5c`），
+  再拿到运行时句柄表 `&dyn Any`（`65f503ff`），宿主 trait 上的 `*_stores`/`*_handle`
+  访问器随之删除；Files 的 `poll_file_name`/`poll_file_navigation` 回到窗口自己的帧驱动
+  （`f161897c`），因为那两个轮询改的是窗口而不是插件 store。
+- **`&C` 仍是最后一块**：钩子签名还是 `(cx: &C, …)`，因为 sessions 的
+  `sessions_state()`、`apply_session_selection`、`dispatch_created_sessions` 等十个方法
+  还在宿主 trait 上。要拆掉 `C`，得先给钩子一个窗口特性表（`WindowFeatureHandles`），
+  让 `sessions_state()`/`files_state()` 由插件自查，连接存在性由句柄存在性推断；
+  然后把 `WorkspaceWindowPlugin<C>` 去泛型，`Plugin<C, H>`/`Registration<C>`/
+  `WorkspaceWindowMount<C>` 与四个功能 crate 的 `plugin()` 入口一起收敛。
 - **下一步**：`Payload::External`、`PanelPayloadWire::External` 与 store 编解码往返；
   之后是 P8e 的 `Document`、P8f 的 transport。

@@ -18,8 +18,8 @@ use super::pane::{item::PaneItem, projection::Pane};
 use octarium_ui_window::window::{
     kinds::TabRegistry,
     tab::{
-        MenuOps, PersistenceOps, PresentationOps, ResourceOps, TabCloseHost, TabDragHost, TabHost,
-        TabOps, TabSelectionHost,
+        MenuOps, PersistenceOps, PresentationOps, ResourceOps, SelectionOps, TabCloseHost,
+        TabDragHost, TabHost, TabOps,
     },
 };
 
@@ -73,10 +73,6 @@ pub(super) fn unsupported_close() -> String {
 impl TabHost for ViewState {
     fn extension(&self, key: &str) -> Option<&dyn Any> {
         (key == CLIENT).then_some(self as &dyn Any)
-    }
-
-    fn selection_host(&self) -> Option<&dyn TabSelectionHost> {
-        Some(self)
     }
 
     fn close_host(&self) -> Option<&dyn TabCloseHost> {
@@ -183,6 +179,32 @@ pub(crate) fn presentation_ops() -> PresentationOps {
     }
 }
 
+/// The selection table: each kind's selection actions, built by the window.
+pub(crate) fn selection_ops() -> SelectionOps {
+    SelectionOps {
+        select: std::rc::Rc::new(|host: &dyn TabHost, kind: &KindId, item: &PaneItem| {
+            if let Some(state) = client(host) {
+                state.select(kind, item);
+            }
+        }),
+        restore_host: std::rc::Rc::new(
+            |host: &dyn TabHost, kind: &KindId, item: &PaneItem, workspace: &WorkspaceKey| {
+                if let Some(state) = client(host) {
+                    state.restore_host(kind, item, workspace);
+                }
+            },
+        ),
+        after_drop: std::rc::Rc::new(|host: &dyn TabHost, kind: &KindId, item: &PaneItem| {
+            if let Some(state) = client(host) {
+                state.after_drop(kind, item);
+            }
+        }),
+        blocks_navigation: std::rc::Rc::new(|host: &dyn TabHost, kind: &KindId| {
+            client(host).is_some_and(|state| state.blocks_navigation(kind))
+        }),
+    }
+}
+
 /// What the add menu creates for a kind.
 ///
 /// Every kind whose menu offers a creation entry must appear here; a kind that
@@ -218,6 +240,7 @@ pub(crate) fn ops() -> TabOps {
             }),
         },
         presentation: presentation_ops(),
+        selection: selection_ops(),
         persistence: PersistenceOps {
             save: std::rc::Rc::new(|host: &dyn TabHost, kind: &KindId, item: &PaneItem| {
                 client(host)?.persistence_save(kind, item)

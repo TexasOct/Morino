@@ -167,6 +167,12 @@ mod tests {
             presentation: octarium_ui_window::window::tab::PresentationOps {
                 presentation: std::rc::Rc::new(|_, _, _, _, _| None),
             },
+            selection: octarium_ui_window::window::tab::SelectionOps {
+                select: std::rc::Rc::new(|_, _, _| {}),
+                restore_host: std::rc::Rc::new(|_, _, _, _| {}),
+                after_drop: std::rc::Rc::new(|_, _, _| {}),
+                blocks_navigation: std::rc::Rc::new(|_, _| false),
+            },
         }
     }
 

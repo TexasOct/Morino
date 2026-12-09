@@ -50,11 +50,6 @@ pub trait TabHost {
     /// unknown extension as absent rather than as an error.
     fn extension(&self, key: &str) -> Option<&dyn Any>;
 
-    /// The window's selection actions for a kind.
-    fn selection_host(&self) -> Option<&dyn TabSelectionHost> {
-        None
-    }
-
     /// The window's close policy for a kind.
     fn close_host(&self) -> Option<&dyn TabCloseHost> {
         None
@@ -82,6 +77,16 @@ pub struct TabOps {
     pub resource: ResourceOps,
     pub persistence: PersistenceOps,
     pub presentation: PresentationOps,
+    pub selection: SelectionOps,
+}
+
+/// A kind's selection actions, supplied by the window that hosts it.
+#[derive(Clone)]
+pub struct SelectionOps {
+    pub select: std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, &PaneItem)>,
+    pub restore_host: std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, &PaneItem, &WorkspaceKey)>,
+    pub after_drop: std::rc::Rc<dyn Fn(&dyn TabHost, &KindId, &PaneItem)>,
+    pub blocks_navigation: std::rc::Rc<dyn Fn(&dyn TabHost, &KindId) -> bool>,
 }
 
 /// The facts a kind renders, supplied by the window that hosts it.
@@ -200,14 +205,6 @@ impl From<WorkspacePanelPayload> for SavedPayload {
     fn from(payload: WorkspacePanelPayload) -> Self {
         Self::Known(payload)
     }
-}
-
-/// Moving and selecting a kind's tab in the window.
-pub trait TabSelectionHost {
-    fn select(&self, kind: &KindId, item: &PaneItem);
-    fn restore_host(&self, kind: &KindId, item: &PaneItem, workspace: &WorkspaceKey);
-    fn after_drop(&self, kind: &KindId, item: &PaneItem);
-    fn blocks_navigation(&self, kind: &KindId) -> bool;
 }
 
 /// How far a drop got before the host commits it.
@@ -364,7 +361,7 @@ pub trait TabKind {
     }
 
     /// Selects this tab. Only reached when [`TabKind::owns_selection`] is true.
-    fn select(&self, _host: &dyn TabHost, _item: &PaneItem) {}
+    fn select(&self, _host: &dyn TabHost, _ops: &TabOps, _item: &PaneItem) {}
 
     /// Whether this kind supplies [`TabKind::select`]. An absent hook means the
     /// host plans its own navigation instead of calling one.
@@ -390,7 +387,14 @@ pub trait TabKind {
     }
 
     /// Admits the native host one restored tab needs after a cold start.
-    fn restore_host(&self, _host: &dyn TabHost, _item: &PaneItem, _workspace: &WorkspaceKey) {}
+    fn restore_host(
+        &self,
+        _host: &dyn TabHost,
+        _ops: &TabOps,
+        _item: &PaneItem,
+        _workspace: &WorkspaceKey,
+    ) {
+    }
 
     /// Whether the kind closed the tab itself; `true` stops the host.
     fn pre_close(&self, _host: &dyn TabHost, _item: &PaneItem) -> bool {
@@ -398,13 +402,13 @@ pub trait TabKind {
     }
 
     /// Runs after a drop placed this kind's tab.
-    fn after_drop(&self, _host: &dyn TabHost, _item: &PaneItem) {}
+    fn after_drop(&self, _host: &dyn TabHost, _ops: &TabOps, _item: &PaneItem) {}
 
     /// Cleanup after a tab with no backend job leaves its placement.
     fn local_close(&self, _host: &dyn TabHost, _item: &PaneItem, _workspace: &WorkspaceKey) {}
 
     /// Whether active input in this kind's window state blocks navigation.
-    fn blocks_navigation(&self, _host: &dyn TabHost) -> bool {
+    fn blocks_navigation(&self, _host: &dyn TabHost, _ops: &TabOps) -> bool {
         false
     }
 
@@ -584,6 +588,12 @@ mod tests {
             presentation: PresentationOps {
                 presentation: std::rc::Rc::new(|_, _, _, _, _| None),
             },
+            selection: SelectionOps {
+                select: std::rc::Rc::new(|_, _, _| {}),
+                restore_host: std::rc::Rc::new(|_, _, _, _| {}),
+                after_drop: std::rc::Rc::new(|_, _, _| {}),
+                blocks_navigation: std::rc::Rc::new(|_, _| false),
+            },
         }
     }
 
@@ -625,12 +635,13 @@ mod tests {
         assert!(Kind.primary(&host, None).is_none());
         assert!(!Kind.restore_selection(&host, &item));
         assert!(!Kind.pre_close(&host, &item));
-        assert!(!Kind.blocks_navigation(&host));
+        assert!(!Kind.blocks_navigation(&host, &test_ops()));
         assert!(Kind.drag().is_none());
         assert!(Kind.close().is_none());
-        Kind.select(&host, &item);
+        Kind.select(&host, &test_ops(), &item);
         Kind.restore_host(
             &host,
+            &test_ops(),
             &item,
             &WorkspaceKey {
                 backend: octarium_api::BackendId::parse("kind").expect("backend"),
@@ -638,7 +649,7 @@ mod tests {
                     .expect("workspace"),
             },
         );
-        Kind.after_drop(&host, &item);
+        Kind.after_drop(&host, &test_ops(), &item);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use octarium_ui_plugin_wire::KindId;
 use octarium_ui_sessions::reading::row::SessionRow;
 use octarium_ui_sessions::window::tab::SessionTabFacts;
 use octarium_ui_sessions::window::tab::{SessionRowFacts, SessionTabHost};
-use octarium_ui_window::window::tab::{TabCloseHost, TabDragHost, TabSelectionHost};
+use octarium_ui_window::window::tab::{TabCloseHost, TabDragHost};
 use octarium_ui_window::{
     dock::tiling::{Edge, LeafId},
     pane::PaneItem,
@@ -232,8 +232,8 @@ impl ViewState {
     }
 }
 
-impl TabSelectionHost for ViewState {
-    fn select(&self, kind: &KindId, item: &PaneItem) {
+impl ViewState {
+    pub(crate) fn select(&self, kind: &KindId, item: &PaneItem) {
         if kind == &octarium_ui_files::view::files::KIND_ID {
             if let Some(file) = item.as_file() {
                 self.select_file(file.clone());
@@ -254,7 +254,7 @@ impl TabSelectionHost for ViewState {
         }
     }
 
-    fn restore_host(&self, kind: &KindId, item: &PaneItem, workspace: &WorkspaceKey) {
+    pub(crate) fn restore_host(&self, kind: &KindId, item: &PaneItem, workspace: &WorkspaceKey) {
         if kind == &octarium_ui_files::view::files::KIND_ID {
             self.placements.with_untracked(|placements| {
                 octarium_ui_files::window::restore_file_host(
@@ -285,7 +285,7 @@ impl TabSelectionHost for ViewState {
         });
     }
 
-    fn after_drop(&self, kind: &KindId, item: &PaneItem) {
+    pub(crate) fn after_drop(&self, kind: &KindId, item: &PaneItem) {
         if kind != &octarium_ui_terminal::view::KIND_ID {
             return;
         }
@@ -294,7 +294,7 @@ impl TabSelectionHost for ViewState {
         Pane::new(self).select(item.clone());
     }
 
-    fn blocks_navigation(&self, kind: &KindId) -> bool {
+    pub(crate) fn blocks_navigation(&self, kind: &KindId) -> bool {
         if kind == &octarium_ui_sessions::window::tab::KIND_ID {
             return self.sessions_window.blocks_navigation();
         }

@@ -79,7 +79,9 @@ pub(crate) fn owns_selection(state: &ViewState, kind: &KindId) -> bool {
 }
 
 pub(crate) fn select(state: &ViewState, item: &PaneItem) {
-    let _ = with_kind(state, &item.kind(), |kind| kind.select(state, item));
+    let _ = with_kind(state, &item.kind(), |kind| {
+        kind.select(state, &state.ops, item)
+    });
 }
 
 pub(crate) fn primary(state: &ViewState, workspace: Option<&WorkspaceKey>) -> Option<PaneItem> {
@@ -104,7 +106,7 @@ pub(crate) fn restore_selection(state: &ViewState, item: &PaneItem) -> bool {
 
 pub(crate) fn restore_host(state: &ViewState, item: &PaneItem, workspace: &WorkspaceKey) {
     let _ = with_kind(state, &item.kind(), |kind| {
-        kind.restore_host(state, item, workspace)
+        kind.restore_host(state, &state.ops, item, workspace)
     });
 }
 
@@ -113,7 +115,9 @@ pub(crate) fn pre_close(state: &ViewState, item: &PaneItem) -> bool {
 }
 
 pub(crate) fn after_drop(state: &ViewState, item: &PaneItem) {
-    let _ = with_kind(state, &item.kind(), |kind| kind.after_drop(state, item));
+    let _ = with_kind(state, &item.kind(), |kind| {
+        kind.after_drop(state, &state.ops, item)
+    });
 }
 
 /// Runs the kind's cleanup after a tab with no backend job left its placement.
@@ -127,7 +131,7 @@ pub(crate) fn any_blocks_navigation(state: &ViewState) -> bool {
     state
         .tab_registry
         .iter()
-        .any(|kind| kind.blocks_navigation(state))
+        .any(|kind| kind.blocks_navigation(state, &state.ops))
 }
 
 /// The exact resource `item` moves, from its kind or from the window's own

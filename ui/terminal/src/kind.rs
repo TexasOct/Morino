@@ -62,31 +62,44 @@ impl TabKind for TerminalKind {
         NATIVE_BODY
     }
 
-    fn select(&self, host: &dyn TabHost, item: &PaneItem) {
-        if let Some(host) = host.selection_host() {
-            host.select(&KIND_ID, item);
-        }
+    fn select(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        item: &PaneItem,
+    ) {
+        (ops.selection.select)(host, &KIND_ID, item);
     }
 
     fn owns_selection(&self) -> bool {
         true
     }
 
-    fn restore_host(&self, host: &dyn TabHost, item: &PaneItem, workspace: &WorkspaceKey) {
-        if let Some(host) = host.selection_host() {
-            host.restore_host(&KIND_ID, item, workspace);
-        }
+    fn restore_host(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        item: &PaneItem,
+        workspace: &WorkspaceKey,
+    ) {
+        (ops.selection.restore_host)(host, &KIND_ID, item, workspace);
     }
 
-    fn after_drop(&self, host: &dyn TabHost, item: &PaneItem) {
-        if let Some(host) = host.selection_host() {
-            host.after_drop(&KIND_ID, item);
-        }
+    fn after_drop(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        item: &PaneItem,
+    ) {
+        (ops.selection.after_drop)(host, &KIND_ID, item);
     }
 
-    fn blocks_navigation(&self, host: &dyn TabHost) -> bool {
-        host.selection_host()
-            .is_some_and(|host| host.blocks_navigation(&KIND_ID))
+    fn blocks_navigation(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+    ) -> bool {
+        (ops.selection.blocks_navigation)(host, &KIND_ID)
     }
 
     fn add_menu(
@@ -265,6 +278,12 @@ mod tests {
             },
             presentation: octarium_ui_window::window::tab::PresentationOps {
                 presentation: std::rc::Rc::new(|_, _, _, _, _| None),
+            },
+            selection: octarium_ui_window::window::tab::SelectionOps {
+                select: std::rc::Rc::new(|_, _, _| {}),
+                restore_host: std::rc::Rc::new(|_, _, _, _| {}),
+                after_drop: std::rc::Rc::new(|_, _, _| {}),
+                blocks_navigation: std::rc::Rc::new(|_, _| false),
             },
         }
     }

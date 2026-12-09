@@ -89,7 +89,12 @@ impl TabKind for SessionKind {
         build_tab(item.identity(), Some(facts))
     }
 
-    fn select(&self, host: &dyn TabHost, item: &PaneItem) {
+    fn select(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        item: &PaneItem,
+    ) {
         if let Some(host) = self.host(host) {
             session_select(&*host, item);
         }
@@ -112,15 +117,24 @@ impl TabKind for SessionKind {
             .is_some_and(|host| session_restore_selection(&*host, item))
     }
 
-    fn restore_host(&self, host: &dyn TabHost, item: &PaneItem, workspace: &WorkspaceKey) {
+    fn restore_host(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+        item: &PaneItem,
+        workspace: &WorkspaceKey,
+    ) {
         if let Some(host) = self.host(host) {
             session_restore_host(&*host, item, workspace);
         }
     }
 
-    fn blocks_navigation(&self, host: &dyn TabHost) -> bool {
-        host.selection_host()
-            .is_some_and(|host| host.blocks_navigation(&KIND_ID))
+    fn blocks_navigation(
+        &self,
+        host: &dyn TabHost,
+        ops: &octarium_ui_window::window::tab::TabOps,
+    ) -> bool {
+        (ops.selection.blocks_navigation)(host, &KIND_ID)
     }
 
     fn closes_with_captured_identity(&self) -> bool {
@@ -354,6 +368,12 @@ mod tests {
             },
             presentation: octarium_ui_window::window::tab::PresentationOps {
                 presentation: std::rc::Rc::new(|_, _, _, _, _| None),
+            },
+            selection: octarium_ui_window::window::tab::SelectionOps {
+                select: std::rc::Rc::new(|_, _, _| {}),
+                restore_host: std::rc::Rc::new(|_, _, _, _| {}),
+                after_drop: std::rc::Rc::new(|_, _, _| {}),
+                blocks_navigation: std::rc::Rc::new(|_, _| false),
             },
         }
     }

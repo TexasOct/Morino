@@ -50,28 +50,33 @@ fn render_composer_workspace(with_sidebar: bool) -> impl IntoElement {
         row.composer.removable = true;
         row.composer.text = "draft".into();
         m.status = crate::nsh::window::model::Status::Observing;
-        let workspace = m.selected.clone().unwrap();
-        let mut tree =
-            octarium_ui_files::FilesTreeModel::new(workspace.workspace.clone(), "root", []);
-        let load = tree.begin_root_load().unwrap();
-        tree.apply_loaded(
-            &load,
-            vec![octarium_ui_files::WorkspaceNode {
-                name: "src".into(),
-                relative_path: "src".into(),
-                is_directory: true,
-                is_symlink: false,
-                size: None,
-                modified: None,
-            }],
-        )
-        .unwrap();
-        m.files.scope = Some(octarium_ui_files::browser::FilesScope {
-            workspace,
-            request: m.request,
-            incarnation: 1,
-        });
-        m.files.tree = tree.projection();
+    });
+    let workspace = state
+        .model
+        .with_untracked(|m| m.selected.clone())
+        .expect("a selected workspace");
+    let mut tree = octarium_ui_files::FilesTreeModel::new(workspace.workspace.clone(), "root", []);
+    let load = tree.begin_root_load().unwrap();
+    tree.apply_loaded(
+        &load,
+        vec![octarium_ui_files::WorkspaceNode {
+            name: "src".into(),
+            relative_path: "src".into(),
+            is_directory: true,
+            is_symlink: false,
+            size: None,
+            modified: None,
+        }],
+    )
+    .unwrap();
+    let scope = octarium_ui_files::browser::FilesScope {
+        workspace,
+        request: state.model.with_untracked(|m| m.request),
+        incarnation: 1,
+    };
+    octarium_ui_files::store::write(&state.stores, |files| {
+        files.view.scope = Some(scope);
+        files.view.tree = tree.projection();
     });
     let pane = Pane::new(&state);
     let layout = Layout::new(&state, &pane);
@@ -384,7 +389,7 @@ fn marked_text_and_selection_updates_do_not_repaint_unchanged_sibling_controls()
                 let slot = s.borrow();
                 let state = &slot.as_ref().unwrap().0;
                 publish_fixture_model(state, state.model.get_untracked());
-                assert!(!state.model.get_untracked().files_composing);
+                assert!(!octarium_ui_files::store::composing(&state.stores));
             })
         });
         assert_eq!(app.styles[&tree], baseline_style);

@@ -56,7 +56,7 @@ fn field_id(field: Field) -> MessageId {
 }
 
 pub(super) fn toolbar<M: FilesModel>(
-    model: Signal<M>,
+    model: Prop<M>,
     tree: Memo<Option<TreeSource>>,
     submit: Submit,
     create: Create,

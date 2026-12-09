@@ -14,8 +14,8 @@ pub const FILES_DRAWER: PageDescriptor = PageDescriptor {
     icon: "file-text",
 };
 
-pub struct FilesDrawerPage<M> {
-    pub model: Signal<M>,
+pub struct FilesDrawerPage<M: 'static> {
+    pub model: Prop<M>,
     pub submit: Submit,
     pub open: Open,
     pub create: Create,

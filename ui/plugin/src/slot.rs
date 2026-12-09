@@ -36,10 +36,13 @@ impl StoreSlots {
 
     /// The owning crate asks for its own type; a miss means the slot is absent
     /// rather than that another feature was consulted.
+    ///
+    /// The box is dereferenced first: [`StoreSlot`] is blanket-implemented for
+    /// every `Any`, so `Box<dyn StoreSlot>` would otherwise answer as itself.
     pub fn get<T: Any>(&self) -> Option<&T> {
         self.0
             .iter()
-            .find_map(|slot| slot.as_any().downcast_ref::<T>())
+            .find_map(|slot| (**slot).as_any().downcast_ref::<T>())
     }
 }
 

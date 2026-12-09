@@ -47,7 +47,7 @@ fn observe_error(read: impl Fn() -> Option<String> + 'static) {
 
 /// What the Files panes read from the App's published model. Pane geometry
 /// and surface belong to the App's inspector card: these bodies only fill it.
-pub trait FilesModel: Clone + 'static {
+pub trait FilesModel: Clone + PartialEq + 'static {
     /// The connection request this model was published under.
     fn request(&self) -> u64;
     fn connected(&self) -> bool;

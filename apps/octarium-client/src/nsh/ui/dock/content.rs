@@ -88,7 +88,7 @@ pub(in crate::nsh::ui) fn mount(
             let state = state.clone();
             Rc::new(move |workspace| {
                 let editor = state.file_editor(workspace)?;
-                let scope = state.model.with(|model| model.files.scope.clone())?;
+                let scope = octarium_ui_files::store::scope(&state.stores)?;
                 Some((editor, scope))
             })
         },

@@ -40,7 +40,15 @@ pub(super) fn install(state: &ViewState) -> Notifications {
     notifications.observe_error(move || layout_preferences_error.get());
     // Retained browser failures belong to the one window-level notification
     // owner, not to a file pane that may remount or exist in multiple leaves.
-    notifications.observe_error(move || errors.with(|m| m.files.error.clone()));
-    notifications.observe_error(move || errors.with(|m| m.files.preferences_error.clone()));
+    let stores = state.stores.clone();
+    let error_stores = stores.clone();
+    notifications.observe_error(move || {
+        octarium_ui_files::store::with_store(&error_stores, |store| store.view.error.clone())
+            .flatten()
+    });
+    notifications.observe_error(move || {
+        octarium_ui_files::store::with_store(&stores, |store| store.view.preferences_error.clone())
+            .flatten()
+    });
     notifications
 }

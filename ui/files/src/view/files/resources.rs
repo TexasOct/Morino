@@ -253,7 +253,7 @@ pub(super) struct Menus {
     popup: Popup,
 }
 impl Menus {
-    pub(super) fn new<M: FilesModel>(model: Signal<M>) -> Self {
+    pub(super) fn new<M: FilesModel>(model: Prop<M>) -> Self {
         let menus = Self {
             captured: signal(None),
             open: signal(false),
@@ -271,7 +271,7 @@ impl Menus {
 /// witness, then retain its acquisition fence rather than recapturing after a
 /// competing overlay has appeared and disappeared in one reactive batch.
 fn watch_opening<M: FilesModel>(
-    model: Signal<M>,
+    model: Prop<M>,
     open: Signal<bool>,
     armed: Signal<bool>,
     witness: Signal<Option<PopupExit>>,
@@ -300,7 +300,7 @@ fn watch_opening<M: FilesModel>(
 }
 
 fn inventory<M: FilesModel>(
-    model: Signal<M>,
+    model: Prop<M>,
     target: Option<ResourceTarget>,
     actions: Actions,
     menu: &Menus,
@@ -431,7 +431,7 @@ pub(super) fn context<M: FilesModel>(
     menus: Menus,
     row: ReadSignal<TreeRow>,
     trigger: impl IntoElement,
-    model: Signal<M>,
+    model: Prop<M>,
     actions: Actions,
     refused: impl Fn(Result<(), UiText>) + Copy + 'static,
     copy: CopySignal,

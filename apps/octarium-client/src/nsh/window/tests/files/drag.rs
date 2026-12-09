@@ -75,9 +75,9 @@ fn drag_rejects_same_request_but_replaced_full_file_scope() {
         // Reattach the actual actor, not just the cached client projection.
         editor.attach(scope.clone(), source).unwrap();
         wait(|| editor.view().scope.as_ref() == Some(&scope));
-        state
-            .model
-            .update(|model| model.files.scope = Some(scope.clone()));
+        octarium_ui_files::store::write(&state.stores, |files| {
+            files.view.scope = Some(scope.clone());
+        });
         assert!(
             !state.drag_fresh(&capture),
             "old full-scope capture must be stale"
@@ -106,9 +106,9 @@ fn completed_old_activation_ack_cannot_publish_after_full_scope_replacement() {
         scope.incarnation += 1;
         editor.attach(scope.clone(), source).unwrap();
         wait(|| editor.view().scope.as_ref() == Some(&scope));
-        state
-            .model
-            .update(|model| model.files.scope = Some(scope.clone()));
+        octarium_ui_files::store::write(&state.stores, |files| {
+            files.view.scope = Some(scope.clone());
+        });
         state.poll_drag_activation();
         assert!(state.drag_activation.borrow().is_none());
         assert!(!state.files_window().activating.get());

@@ -126,9 +126,10 @@ fn fixture() -> (ViewState, Editor, FilesScope, Arc<Source>) {
     s.fixture_editors
         .borrow_mut()
         .insert(scope.workspace.clone(), e.clone());
-    s.model.update(|m| {
-        m.selected = Some(scope.workspace.clone());
-        m.files.scope = Some(scope.clone());
+    s.model
+        .update(|m| m.selected = Some(scope.workspace.clone()));
+    octarium_ui_files::store::write(&s.stores, |files| {
+        files.view.scope = Some(scope.clone());
     });
     wait(|| e.view().scope.as_ref() == Some(&scope));
     (s, e, scope, source)

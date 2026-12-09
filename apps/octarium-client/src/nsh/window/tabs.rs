@@ -151,9 +151,7 @@ impl TabPresentationHost for ViewState {
         if kind == octarium_ui_files::view::files::KIND_ID {
             let file = item.as_file()?;
             let workspace = self.model.with(|model| model.selected.clone())?;
-            let active = self
-                .model
-                .with(|model| model.active_file.as_ref() == Some(file));
+            let active = octarium_ui_files::store::active_file(&self.stores).as_ref() == Some(file);
             let label = if active {
                 self.file_editor(&workspace).and_then(|editor| {
                     let view = editor.view();

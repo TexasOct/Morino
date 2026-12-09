@@ -64,9 +64,9 @@ impl Target {
             .as_ref()
             .filter(|_| row.item.as_file().is_some())
             .and_then(|resource| {
-                state.model.with_untracked(|model| {
-                    model
-                        .files
+                octarium_ui_files::store::with_store_untracked(&state.stores, |store| {
+                    store
+                        .view
                         .scope
                         .as_ref()
                         .filter(|scope| {
@@ -75,6 +75,7 @@ impl Target {
                         })
                         .cloned()
                 })
+                .flatten()
             });
         Self {
             rename,
@@ -93,9 +94,8 @@ impl Target {
 
     fn file_rename_current(&self, state: &ViewState, pane: &Pane) -> bool {
         self.file_rename_scope.as_ref().is_some_and(|scope| {
-            state
-                .model
-                .with(|model| model.connected && model.files.scope.as_ref() == Some(scope))
+            state.model.with(|model| model.connected)
+                && octarium_ui_files::store::scope_is_current(&state.stores, scope)
         }) && self.present(state, pane)
     }
 

@@ -6,7 +6,7 @@ use octarium_ui_workspace::window::WorkspaceWindowMount;
 
 use super::*;
 
-impl FilesPluginHost<Model> for ViewState {
+impl FilesPluginHost for ViewState {
     type Owner = crate::RemoteWorkspace;
 
     fn files_state(&self) -> &FilesWindow {
@@ -21,68 +21,8 @@ impl FilesPluginHost<Model> for ViewState {
         self.connection.as_ref()?.feature::<FilesHandle>()
     }
 
-    fn published_model(&self) -> Signal<Model> {
-        self.model
-    }
-
-    fn selected_workspace(model: &Model) -> Option<&octarium_api::WorkspaceKey> {
-        model.selected.as_ref()
-    }
-
-    fn files_view(model: &Model) -> &octarium_ui_files::browser::FilesView {
-        &model.files
-    }
-
-    fn active_file(model: &Model) -> Option<&octarium_domain::workspace::WorkspaceFileId> {
-        model.active_file.as_ref()
-    }
-
-    fn files_composing(model: &Model) -> bool {
-        model.files_composing
-    }
-
-    fn set_active_file(
-        model: &mut Model,
-        active_file: Option<octarium_domain::workspace::WorkspaceFileId>,
-    ) {
-        model.active_file = active_file;
-    }
-
-    fn set_files_composing(model: &mut Model, composing: bool) {
-        model.files_composing = composing;
-    }
-
-    fn apply_files_snapshot(
-        model: &mut Model,
-        publication: octarium_ui_files::plugin::FilesPublication,
-    ) {
-        model.files = publication.view;
-        if model.error.is_none() {
-            model.error = publication.editor_error;
-        }
-    }
-
-    fn apply_files_frame(
-        model: &mut Model,
-        publication: octarium_ui_files::plugin::FilesPublication,
-    ) {
-        model.sessions_dirty.clear();
-        model.sessions_reset = false;
-        model.files = publication.view;
-        if let Some(error) = publication.editor_error {
-            model.error = Some(error);
-        }
-    }
-
-    fn apply_files_window_state(
-        model: &mut Model,
-        active_file: Option<octarium_domain::workspace::WorkspaceFileId>,
-        composing: bool,
-    ) {
-        model.sessions_dirty.clear();
-        model.sessions_reset = false;
-        model.active_file = active_file;
-        model.files_composing = composing;
+    fn files_stores(&self) -> &octarium_ui_window::slot::StoreSlots {
+        &self.stores
     }
 
     fn poll_file_name(&self) {
@@ -117,8 +57,8 @@ impl octarium_ui_git::view::git::GitDockHost for ViewState {
     }
 
     fn git_composing(&self) -> Memo<bool> {
-        let model = self.model;
-        computed(move || model.with(|m| m.files_composing))
+        let stores = self.stores.clone();
+        computed(move || octarium_ui_files::store::composing(&stores))
     }
 
     fn git_submit(&self) -> octarium_ui_git::view::git::Submit {
@@ -343,16 +283,19 @@ impl octarium_ui_files::window::FilesWindowHost for ViewState {
         &self,
         f: impl FnOnce(octarium_ui_files::create::window::Observation<'_>) -> R,
     ) -> R {
-        self.model.with(|model| {
-            f(octarium_ui_files::create::window::Observation {
-                connected: model.connected,
-                composing: model.files_composing,
-                request: model.request,
-                workspace: model.selected.as_ref(),
-                service: model.service.as_ref(),
-                files: &model.files,
+        octarium_ui_files::store::with_store(&self.stores, |store| {
+            self.model.with(|model| {
+                f(octarium_ui_files::create::window::Observation {
+                    connected: model.connected,
+                    composing: store.composing,
+                    request: model.request,
+                    workspace: model.selected.as_ref(),
+                    service: model.service.as_ref(),
+                    files: &store.view,
+                })
             })
         })
+        .expect("the Files window owns a store")
     }
 
     fn prepare_file_directory(
@@ -377,8 +320,7 @@ impl octarium_ui_files::window::FilesWindowHost for ViewState {
             m.connected
                 && m.request == scope.request
                 && m.selected.as_ref() == Some(&scope.workspace)
-                && m.files.scope.as_ref() == Some(scope)
-        })
+        }) && octarium_ui_files::store::scope_is_current(&self.stores, scope)
     }
 
     fn refresh_files(&self, intent: octarium_ui_files::browser::FilesIntent) {
@@ -392,12 +334,13 @@ impl octarium_ui_files::window::FilesWindowHost for ViewState {
     }
 
     fn mutation_observation(&self) -> octarium_ui_files::view::files::form::MutationObservation {
+        let scope = octarium_ui_files::store::scope(&self.stores);
         self.model.with_untracked(|model| {
             octarium_ui_files::view::files::form::MutationObservation {
                 connected: model.connected,
                 request: model.request,
                 workspace: model.selected.clone(),
-                scope: model.files.scope.clone(),
+                scope,
             }
         })
     }

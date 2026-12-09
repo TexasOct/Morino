@@ -13,9 +13,9 @@ thread_local! {
 fn FilesWakeFixture() -> impl IntoElement {
     let state = ViewState::fixture(FILES_CONNECTION.with(|slot| slot.borrow_mut().take().unwrap()));
     text(move || {
-        state
-            .model
-            .with(|m| m.files.error.clone().unwrap_or_default())
+        octarium_ui_files::store::with_store(&state.stores, |files| files.view.error.clone())
+            .flatten()
+            .unwrap_or_default()
     })
 }
 

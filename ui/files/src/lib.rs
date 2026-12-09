@@ -23,6 +23,7 @@ pub mod navigator;
 pub mod plugin;
 pub mod ports;
 pub mod runtime;
+pub mod store;
 pub mod view;
 pub mod window;
 

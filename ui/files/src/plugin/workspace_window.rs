@@ -1,73 +1,87 @@
-//! Workspace window plugin bridging Files publications and editor lifecycle.
+//! Workspace window plugin bridging Files publications into the window's store.
 
-use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::WorkspaceFileId;
-use octarium_ui_plugin::api::workspace_window::{HostFacts, PublishPhase, WorkspaceWindowPlugin};
+use octarium_ui_plugin::{
+    api::workspace_window::{HostFacts, PublishPhase, WorkspaceWindowPlugin},
+    slot::{StoreSlotFactory, StoreSlots},
+};
 
 use super::{FilesHandle, FilesPublication};
-use crate::{browser::FilesView, runtime::FilesWorkspaceOwner, window::FilesWindowState};
+use crate::{
+    runtime::FilesWorkspaceOwner,
+    store::{self, FilesSlot, FilesSlotFactory},
+    window::FilesWindowState,
+};
 
-pub trait FilesPluginHost<M: 'static> {
+/// The window facts and the store table the Files plugin needs.
+///
+/// Files keeps no field on the client's model: it writes its own store, which
+/// the window created from [`FilesPluginHost::files_stores`].
+pub trait FilesPluginHost: 'static {
     type Owner: FilesWorkspaceOwner;
 
     fn files_state(&self) -> &FilesWindowState;
     fn files_connection_present(&self) -> bool;
     fn files_handle(&self) -> Option<&FilesHandle<Self::Owner>>;
-    fn published_model(&self) -> Signal<M>;
-    fn selected_workspace(model: &M) -> Option<&WorkspaceKey>;
-    fn files_view(model: &M) -> &FilesView;
-    fn active_file(model: &M) -> Option<&WorkspaceFileId>;
-    fn files_composing(model: &M) -> bool;
-    fn set_active_file(model: &mut M, active_file: Option<WorkspaceFileId>);
-    fn set_files_composing(model: &mut M, composing: bool);
-    fn apply_files_snapshot(model: &mut M, publication: FilesPublication);
-    fn apply_files_frame(model: &mut M, publication: FilesPublication);
-    fn apply_files_window_state(
-        model: &mut M,
-        active_file: Option<WorkspaceFileId>,
-        composing: bool,
-    );
+    /// The window's opaque store table; Files finds its own slot inside it.
+    fn files_stores(&self) -> &StoreSlots;
     fn poll_file_name(&self);
     fn poll_file_navigation(&self);
 }
 
 pub struct FilesPlugin;
 
-fn compute_active_file<H: FilesPluginHost<M>, M: 'static>(
-    model: &M,
+/// The selected workspace's active canonical file, from the observation the
+/// window's store holds. A view published for another scope answers nothing.
+fn compute_active_file<O: FilesWorkspaceOwner>(
+    slot: FilesSlot,
     facts: &HostFacts<'_>,
-    files: Option<&FilesHandle<H::Owner>>,
+    files: Option<&FilesHandle<O>>,
 ) -> Option<WorkspaceFileId> {
-    let workspace = facts.selected?;
-    let scope = H::files_view(model).scope.as_ref()?;
-    if &scope.workspace != workspace || scope.request != facts.request {
-        return None;
-    }
-    files?.editor(workspace)?.active_file(scope)
+    let workspace: &WorkspaceKey = facts.selected?;
+    slot.with(|store| {
+        let scope = store.view.scope.as_ref()?;
+        if &scope.workspace != workspace || scope.request != facts.request {
+            return None;
+        }
+        files?.editor(workspace)?.active_file(scope)
+    })
 }
 
-impl<H: FilesPluginHost<M>, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for FilesPlugin {
-    fn on_snapshot(&self, host: &H, model: &mut M, facts: &HostFacts<'_>) {
+impl<H: FilesPluginHost, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for FilesPlugin {
+    fn store_factories(&self) -> Vec<Box<dyn StoreSlotFactory>> {
+        vec![Box::new(FilesSlotFactory)]
+    }
+
+    fn on_snapshot(&self, host: &H, _model: &mut M, facts: &HostFacts<'_>) {
         if !host.files_connection_present() {
             return;
         }
+        let Some(slot) = store::slot(host.files_stores()) else {
+            return;
+        };
         let files = host.files_handle();
-        let active = compute_active_file::<H, M>(model, facts, files);
-        H::set_active_file(model, active);
+        let active = compute_active_file(slot, facts, files);
+        slot.write(|store| {
+            store.apply_window_state(active, host.files_state().composing.get_untracked());
+        });
         if let Some(files) = files {
             let _ = files.try_take();
-            let pub_files = files.snapshot();
-            if pub_files.scope.request == 0 || pub_files.scope.request == facts.request {
-                H::apply_files_snapshot(model, pub_files.value);
+            let publication = files.snapshot();
+            if publication.scope.request == 0 || publication.scope.request == facts.request {
+                slot.write(|store| store.apply_snapshot(publication.value));
             }
         }
     }
 
-    fn on_publish(&self, host: &H, model: &mut M, phase: PublishPhase) {
-        if phase == PublishPhase::Before {
+    fn on_publish(&self, host: &H, _model: &mut M, phase: PublishPhase) {
+        if phase == PublishPhase::Before
+            && let Some(slot) = store::slot(host.files_stores())
+        {
             // Only the file editor can change Files Tree's composition state.
-            H::set_files_composing(model, host.files_state().composing.get_untracked());
+            let composing = host.files_state().composing.get_untracked();
+            slot.write(|store| store.set_composing(composing));
         }
     }
 
@@ -75,24 +89,21 @@ impl<H: FilesPluginHost<M>, M: Clone + 'static> WorkspaceWindowPlugin<H, M> for 
         if !host.files_connection_present() {
             return;
         }
-        let model = host.published_model();
+        let Some(slot) = store::slot(host.files_stores()) else {
+            return;
+        };
         let files_handle = host.files_handle();
         if !facts.accepted_snapshot
             && let Some(files) = files_handle
             && let Some(scoped) = files.try_take()
+            && (scoped.scope.request == 0 || scoped.scope.request == facts.request)
         {
-            if scoped.scope.request == 0 || scoped.scope.request == facts.request {
-                model.update(|m| H::apply_files_frame(m, scoped.value));
-            }
+            slot.write(|store| store.apply_frame(scoped.value));
         }
         host.poll_file_name();
         host.poll_file_navigation();
-        let active = model.with_untracked(|m| compute_active_file::<H, M>(m, facts, files_handle));
+        let active = compute_active_file(slot, facts, files_handle);
         let composing = host.files_state().composing.get_untracked();
-        if model.with_untracked(|m| {
-            H::active_file(m) != active.as_ref() || H::files_composing(m) != composing
-        }) {
-            model.update(|m| H::apply_files_window_state(m, active, composing));
-        }
+        slot.write(|store| store.apply_window_state(active, composing));
     }
 }

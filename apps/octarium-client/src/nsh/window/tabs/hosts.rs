@@ -170,14 +170,15 @@ impl TabDragHost for ViewState {
         if kind != octarium_ui_files::view::files::KIND_ID {
             return None;
         }
-        self.model.with(|model| {
+        octarium_ui_files::store::with_store(&self.stores, |store| {
             octarium_ui_files::window::file_drag_identity(
                 self,
                 item,
                 workspace,
-                model.files.scope.as_ref(),
+                store.view.scope.as_ref(),
             )
         })
+        .flatten()
     }
 
     fn authority(
@@ -208,8 +209,10 @@ impl TabDragHost for ViewState {
             .connection
             .as_ref()
             .and_then(|connection| connection.feature::<super::super::FilesHandle>());
-        self.model
-            .with(|model| model.files.drag_authority_is_current(handle, capture))
+        octarium_ui_files::store::with_store(&self.stores, |store| {
+            store.view.drag_authority_is_current(handle, capture)
+        })
+        .unwrap_or(true)
     }
 }
 
@@ -413,7 +416,11 @@ impl TabCloseHost for ViewState {
             });
         }
         if kind == octarium_ui_files::view::files::KIND_ID {
-            let active_file = self.model.with_untracked(|model| model.active_file.clone());
+            let active_file =
+                octarium_ui_files::store::with_store_untracked(&self.stores, |store| {
+                    store.active_file.clone()
+                })
+                .flatten();
             let retained_editors = if pane.is_none() {
                 window_documents(self)
             } else {

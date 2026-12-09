@@ -1,7 +1,6 @@
 //! Window view model: an accepted worker publication plus local presentation.
 //! Local navigation, editor state and errors do not mutate worker facts.
 use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_ui_files::{browser::FilesView, view::FilesModel};
 pub(in crate::nsh) use octarium_ui_git::reader::WorkspaceGitSummary;
 use octarium_ui_sessions::{
     composer::state::ComposerModel, controller::mailbox::Watermarks, reading::row::SessionRow,
@@ -58,9 +57,6 @@ pub(crate) struct Model {
     pub(crate) projects: Vec<ProjectRow>,
     pub(crate) workspaces: Vec<WorkspaceRow>,
     pub(crate) selected: Option<WorkspaceKey>,
-    pub(crate) files: FilesView,
-    pub(crate) active_file: Option<octarium_domain::workspace::WorkspaceFileId>,
-    pub(crate) files_composing: bool,
     pub(crate) sessions: Vec<SessionRow>,
     /// Native session facts changed since the last publication. Only these
     /// rows rebuild their row and tab views; unchanged rows share their Arc.
@@ -293,7 +289,6 @@ impl From<Snapshot> for Model {
             projects,
             workspaces,
             selected,
-            files: FilesView::default(),
             sessions: Default::default(),
             sessions_dirty: Default::default(),
             sessions_reset: false,
@@ -304,8 +299,6 @@ impl From<Snapshot> for Model {
             creating: None,
             created: None,
             creation_settled: 0,
-            active_file: None,
-            files_composing: false,
         }
     }
 }
@@ -356,30 +349,5 @@ impl ComposerModel for Model {
 
     fn set_error(&mut self, error: String) {
         self.error = Some(error);
-    }
-}
-
-/// The Files panes read the same published model the app does.
-impl FilesModel for Model {
-    fn active_file(&self) -> Option<&octarium_domain::workspace::WorkspaceFileId> {
-        self.active_file.as_ref()
-    }
-    fn files_composing(&self) -> bool {
-        self.files_composing
-    }
-    fn request(&self) -> u64 {
-        self.request
-    }
-
-    fn connected(&self) -> bool {
-        self.connected
-    }
-
-    fn selected(&self) -> Option<&WorkspaceKey> {
-        self.selected.as_ref()
-    }
-
-    fn files(&self) -> &FilesView {
-        &self.files
     }
 }

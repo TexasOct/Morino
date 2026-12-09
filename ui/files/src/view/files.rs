@@ -45,7 +45,7 @@ use crate::{
 /// navigates there, both owned by the App. The body fills the App's inspector
 /// card, which owns the pane's geometry, surface and segment heading.
 pub fn files_panel<M: FilesModel>(
-    model: Signal<M>,
+    model: Prop<M>,
     submit: Submit,
     open: Open,
     create: Create,
@@ -129,7 +129,7 @@ pub type InlineRenameActive = dyn Fn(&FilesScope, &crate::TreeProjectionKey) -> 
 pub type InlineRenameSlot = dyn Fn(FilesScope, crate::TreeProjectionKey, usize) -> AnyElement;
 
 fn contents<M: FilesModel>(
-    model: Signal<M>,
+    model: Prop<M>,
     submit: Submit,
     open: Open,
     create: Create,
@@ -284,7 +284,7 @@ fn contents<M: FilesModel>(
 
 type TreeSource = (FilesScope, Rc<TreeProjectionItem>);
 
-fn tree_source<M: FilesModel>(model: Signal<M>) -> Memo<Option<TreeSource>> {
+fn tree_source<M: FilesModel>(model: Prop<M>) -> Memo<Option<TreeSource>> {
     let previous = std::cell::RefCell::new(None::<TreeSource>);
     computed(move || {
         model.with(|model| {
@@ -418,7 +418,7 @@ fn row_copy(item: &TreeProjectionItem) -> (UiText, ColorRole) {
 
 fn tree_row<M: FilesModel>(
     row: ReadSignal<TreeRow>,
-    model: Signal<M>,
+    model: Prop<M>,
     submit: Submit,
     open: Open,
     selected_target: Signal<Option<ResourceTarget>>,

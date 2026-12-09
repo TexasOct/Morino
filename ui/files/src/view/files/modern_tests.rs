@@ -4,7 +4,7 @@ use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 use super::*;
 use crate::{FilesTreePath, browser::FilesView, navigator::projection::TreeProjectionKey};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Model {
     scope: FilesScope,
     files: FilesView,
@@ -90,7 +90,7 @@ fn root_basename_is_presentation_only_and_filesystem_root_keeps_a_label() {
 
 #[component]
 fn RowFixture() -> impl IntoElement {
-    let model = signal_with(fixture(), SignalEquals::Never);
+    let model: Prop<Model> = signal_with(fixture(), SignalEquals::Never).into();
     let copy = signal_with(
         std::rc::Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
             octarium_domain::settings::locale::SupportedLocale::EnUs,
@@ -210,7 +210,7 @@ fn PanelFixture() -> impl IntoElement {
     let mut src = node("src", "src", true);
     src.children = vec![view_dir, node("src/sibling", "sibling", false)];
     root.children = vec![src];
-    let model = signal_with(value, SignalEquals::Never);
+    let model: Prop<Model> = signal_with(value, SignalEquals::Never).into();
     let copy = signal_with(
         Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
             octarium_domain::settings::locale::SupportedLocale::EnUs,

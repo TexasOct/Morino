@@ -352,6 +352,16 @@ fn register_files(
             .submit(intent)
             .map_err(UiText::verbatim)
     });
+    // One Files render subject per frame: host facts plus the window's store.
+    let files_model = {
+        let state = state.clone();
+        Prop::bind(move || {
+            let (request, connected, selected) = state
+                .model
+                .with(|model| (model.request, model.connected, model.selected.clone()));
+            octarium_ui_files::store::snapshot(&state.stores, request, connected, selected.as_ref())
+        })
+    };
     let open = state.files_open_callback();
     let create = state.files_create_callback();
     let mutate = state.files_mutate_callbacks();
@@ -359,7 +369,7 @@ fn register_files(
     let inline_rename = state.files_window().inline_rename(&state, copy);
     pages
         .register(Surface::Drawer, move || FilesDrawerPage {
-            model: state.model,
+            model: files_model,
             submit: submit.clone(),
             open: open.clone(),
             create: create.clone(),

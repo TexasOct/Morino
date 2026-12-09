@@ -120,7 +120,10 @@ fn Fixture() -> impl IntoElement {
         .w_full()
         .h_full()
         .child(contents(
-            model,
+            {
+                let model: Prop<Model> = model.into();
+                model
+            },
             submit,
             open,
             Rc::new(|target, _| {

@@ -401,7 +401,7 @@ fn register_git(
         .and_then(|connection| connection.feature::<octarium_ui_git::runtime::GitHandle>())
         .map(|git| git.submit_callback())
         .unwrap_or_else(unavailable_submit);
-    let open = octarium_ui_git::view::git::GitWorkspaceOpen(Rc::new({
+    let open = octarium_ui_window::window::workspace::WorkspaceOpen(Rc::new({
         let state = state.clone();
         let drawer = layout.navigation_overlay_open;
         move |path| {

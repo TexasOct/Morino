@@ -18,6 +18,7 @@ pub mod rename;
 pub mod resize;
 pub mod resource;
 pub mod tab;
+pub mod workspace;
 
 /// In-window backdrop for a retained overlay; its owner handles focus and dismissal.
 pub fn overlay_scrim(

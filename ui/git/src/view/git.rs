@@ -122,8 +122,7 @@ use crate::{
 /// Opens a linked worktree the pane just created as an application workspace.
 /// Registration and navigation belong to the host; the pane knows only the
 /// exact path it asked Git to create.
-#[derive(Clone)]
-pub struct GitWorkspaceOpen(pub Rc<dyn Fn(std::path::PathBuf) -> Result<(), String>>);
+pub use octarium_ui_window::window::workspace::WorkspaceOpen as GitWorkspaceOpen;
 
 /// Admits one exact Git intent into the reader; `Err` is shown as refusal.
 pub type Submit = Rc<dyn Fn(GitIntent) -> Result<(), String>>;

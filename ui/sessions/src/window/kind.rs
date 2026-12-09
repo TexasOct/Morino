@@ -11,6 +11,7 @@ use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
 use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::style::StatusLight;
 use octarium_ui_window::dock::tabs::DockCopy;
+use octarium_ui_window::window::tab::SavedPayload;
 use octarium_ui_window::{
     pane::PaneItem,
     placement::{ResourceIdentity, ResourcePlacementId},
@@ -170,13 +171,14 @@ impl TabKind for SessionKind {
         workspace: &WorkspaceKey,
         item: &PaneItem,
         labels: &mut SessionTabLabels,
-    ) -> Option<WorkspacePanelPayload> {
+    ) -> Option<SavedPayload> {
         let host = self.host(host)?;
         let key = item.as_session()?;
         let saved = host.saved_session_labels(workspace);
         let cached = saved.as_ref().and_then(|labels| labels.get(&key.session.0));
         host.session_tab_facts(key, cached)
             .saved_tab(key, workspace, labels)
+            .map(SavedPayload::Known)
     }
 
     fn accepts(&self, payload: &WorkspacePanelPayload) -> bool {

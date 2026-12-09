@@ -7,6 +7,7 @@ use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
 use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::style::StatusLight;
 use octarium_ui_window::dock::tabs::DockCopy;
+use octarium_ui_window::window::tab::SavedPayload;
 use octarium_ui_window::{
     pane::PaneItem,
     window::tab::{Tab, TabHost, TabKind, UNSUPPORTED_TAB, UnopenedFiles},
@@ -98,10 +99,10 @@ impl TabKind for BrowserKind {
         workspace: &WorkspaceKey,
         item: &PaneItem,
         _labels: &mut SessionTabLabels,
-    ) -> Option<WorkspacePanelPayload> {
+    ) -> Option<SavedPayload> {
         let state = host.state(&tab::KIND_ID)?;
         let state = state.downcast_ref::<BrowserWindowState>()?;
-        state.save_tab(workspace, item)
+        state.save_tab(workspace, item).map(SavedPayload::Known)
     }
 
     fn accepts(&self, payload: &WorkspacePanelPayload) -> bool {

@@ -18,7 +18,7 @@ pub(crate) fn encode(
     workspace: &WorkspaceKey,
     item: &PaneItem,
     labels: &mut SessionTabLabels,
-) -> Option<WorkspacePanelPayload> {
+) -> Option<octarium_ui_window::window::tab::SavedPayload> {
     super::super::kinds::save(state, workspace, item, labels)
 }
 

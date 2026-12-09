@@ -8,6 +8,7 @@ use octarium_domain::workspace::WorkspacePanelPayload;
 use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::style::{self, ColorRole, dimension};
 use octarium_ui_window::pane::{PaneItem, PanePayload, hash_payload};
+use octarium_ui_window::window::tab::SavedPayload;
 use octarium_ui_window::window::{resource::ResourceKey, tab::Tab};
 
 use super::tiled::{GitTile, Open};
@@ -277,8 +278,8 @@ impl octarium_ui_window::window::tab::TabKind for GitKind {
         workspace: &WorkspaceKey,
         item: &PaneItem,
         _labels: &mut octarium_domain::workspace::SessionTabLabels,
-    ) -> Option<WorkspacePanelPayload> {
-        GitTab::save_item(item, workspace)
+    ) -> Option<SavedPayload> {
+        GitTab::save_item(item, workspace).map(SavedPayload::Known)
     }
 
     fn accepts(&self, payload: &WorkspacePanelPayload) -> bool {

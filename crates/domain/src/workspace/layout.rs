@@ -82,6 +82,19 @@ pub fn encode_open_panel(
     })
 }
 
+/// A saved panel this host does not model.
+///
+/// The payload is written verbatim, so a plugin's own schema round-trips through
+/// a host that never read it. `kind` becomes the panel name, which is what the
+/// layout file indexes panels by.
+pub fn encode_panel_snapshot_raw(kind: &str, payload: serde_json::Value) -> PanelSnapshot {
+    PanelSnapshot {
+        panel_name: kind.to_owned(),
+        children: Vec::new(),
+        info: PanelSnapshotInfo::Panel(payload),
+    }
+}
+
 pub fn encode_panel_snapshot(payload: &super::WorkspacePanelPayload) -> PanelSnapshot {
     PanelSnapshot {
         panel_name: payload.panel_name().to_owned(),

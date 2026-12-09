@@ -30,7 +30,7 @@ pub use identity::{
 };
 pub use layout::{
     DOCK_STATE_VERSION, DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo,
-    SideDockSnapshot, encode_open_panel, encode_panel_snapshot,
+    SideDockSnapshot, encode_open_panel, encode_panel_snapshot, encode_panel_snapshot_raw,
 };
 pub use registry::{
     ProjectMetadata, WorkspaceDefinition, WorkspaceNameProvenance, WorkspaceNaming,

@@ -12,8 +12,10 @@ use nsh_core::prelude::*;
 use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{
     DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels, WorkspacePanelPayload,
-    encode_panel_snapshot,
+    encode_panel_snapshot, encode_panel_snapshot_raw,
 };
+use octarium_ui_plugin_wire::ExternalPayload;
+use octarium_ui_window::window::tab::SavedPayload;
 
 use octarium_ui_sessions::{
     reading::row::SessionRow,
@@ -380,9 +382,20 @@ impl ViewState {
                     *tabs = items
                         .iter()
                         .map(|item| {
-                            Some(encode_panel_snapshot(&super::tabs::persistence::encode(
-                                state, workspace, item, labels,
-                            )?))
+                            match super::tabs::persistence::encode(state, workspace, item, labels)?
+                            {
+                                SavedPayload::Known(payload) => {
+                                    Some(encode_panel_snapshot(&payload))
+                                }
+                                SavedPayload::Raw { kind, payload } => {
+                                    // Refuse an envelope the restore path would reject,
+                                    // so a plugin cannot grow the layout file.
+                                    serde_json::from_value::<ExternalPayload>(payload.clone())
+                                        .ok()
+                                        .filter(|envelope| envelope.validate().is_ok())
+                                        .map(|_| encode_panel_snapshot_raw(&kind, payload))
+                                }
+                            }
                         })
                         .collect::<Option<Vec<_>>>()?;
                 }

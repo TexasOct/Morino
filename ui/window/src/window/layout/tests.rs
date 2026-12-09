@@ -153,6 +153,36 @@ fn dock_restore_keeps_an_external_envelope_and_drops_bare_unknown_kinds() {
 }
 
 #[test]
+fn a_saved_external_tab_restores_from_the_snapshot_a_save_writes() {
+    use octarium_domain::workspace::encode_panel_snapshot_raw;
+
+    let envelope = serde_json::json!({
+        "kind": "demo",
+        "key": "demo-1",
+        "body": {"title": "one"},
+    });
+    let mut layout = snapshot(&Tiling::default());
+    let LayoutNode::Leaf { tabs, selected, .. } = &mut layout.root else {
+        unreachable!();
+    };
+    tabs.push(encode_panel_snapshot_raw("demo", envelope.clone()));
+    *selected = Some(0);
+
+    let restored = restore_for_dock(&layout, |panel| {
+        let SavedPanel::External(payload) = panel else {
+            panic!("a raw panel restores as an envelope");
+        };
+        Ok(payload.key)
+    })
+    .unwrap();
+    let [(_, tabs)] = restored.leaves.as_slice() else {
+        panic!("expected one saved leaf");
+    };
+    assert_eq!(tabs.items, ["demo-1"]);
+    assert_eq!(tabs.selected.as_deref(), Some("demo-1"));
+}
+
+#[test]
 fn dock_restore_rejects_two_saved_tabs_that_bind_the_same_item() {
     use octarium_domain::workspace::{BrowserTabId, encode_panel_snapshot};
 

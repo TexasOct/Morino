@@ -10,6 +10,7 @@ use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
 use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::style::StatusLight;
 use octarium_ui_window::dock::tabs::DockCopy;
+use octarium_ui_window::window::tab::SavedPayload;
 use octarium_ui_window::{
     dock::tiling::{Edge, LeafId},
     pane::PaneItem,
@@ -111,8 +112,8 @@ impl TabKind for FileKind {
         _workspace: &WorkspaceKey,
         item: &PaneItem,
         _labels: &mut SessionTabLabels,
-    ) -> Option<WorkspacePanelPayload> {
-        save_file_tab(item)
+    ) -> Option<SavedPayload> {
+        save_file_tab(item).map(SavedPayload::Known)
     }
 
     fn accepts(&self, payload: &WorkspacePanelPayload) -> bool {

@@ -10,6 +10,7 @@ use octarium_domain::workspace::{SessionTabLabels, WorkspacePanelPayload};
 use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::style::StatusLight;
 use octarium_ui_window::dock::tabs::DockCopy;
+use octarium_ui_window::window::tab::SavedPayload;
 use octarium_ui_window::{
     pane::PaneItem,
     placement::ResourceIdentity,
@@ -152,7 +153,7 @@ impl TabKind for TerminalKind {
         _workspace: &WorkspaceKey,
         item: &PaneItem,
         _labels: &mut SessionTabLabels,
-    ) -> Option<WorkspacePanelPayload> {
+    ) -> Option<SavedPayload> {
         host.persistence_host()?.save(&KIND_ID, item)
     }
 

@@ -169,9 +169,28 @@ pub trait TabCloseHost {
     fn settle(&self, _kind: &KindId, _resource: &ResourcePlacementId, _phase: SettlePhase) {}
 }
 
+/// What a kind writes into a saved layout for one of its tabs.
+///
+/// A compiled-in kind writes the payload this host models. A plugin outside the
+/// process writes its own envelope, which the host stores without reading it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SavedPayload {
+    Known(WorkspacePanelPayload),
+    Raw {
+        kind: String,
+        payload: serde_json::Value,
+    },
+}
+
+impl From<WorkspacePanelPayload> for SavedPayload {
+    fn from(payload: WorkspacePanelPayload) -> Self {
+        Self::Known(payload)
+    }
+}
+
 /// Saving and restoring a kind's tab payload.
 pub trait TabPersistenceHost {
-    fn save(&self, kind: &KindId, item: &PaneItem) -> Option<WorkspacePanelPayload>;
+    fn save(&self, kind: &KindId, item: &PaneItem) -> Option<SavedPayload>;
     fn restore(
         &self,
         kind: &KindId,
@@ -468,10 +487,15 @@ pub trait TabKind {
         &self,
         _host: &dyn TabHost,
         _workspace: &WorkspaceKey,
-        _item: &PaneItem,
+        item: &PaneItem,
         _labels: &mut SessionTabLabels,
-    ) -> Option<WorkspacePanelPayload> {
-        None
+    ) -> Option<SavedPayload> {
+        // A tab this host did not create carries the envelope its plugin wrote,
+        // so saving needs no kind of its own.
+        item.as_external().map(|payload| SavedPayload::Raw {
+            kind: payload.kind.as_str().to_owned(),
+            payload: serde_json::to_value(payload).expect("an envelope is JSON"),
+        })
     }
 
     /// Whether this kind owns one saved payload. Restore walks the registry in

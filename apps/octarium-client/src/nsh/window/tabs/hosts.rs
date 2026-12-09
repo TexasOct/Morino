@@ -312,7 +312,7 @@ impl TabPersistenceHost for ViewState {
         &self,
         kind: &KindId,
         item: &PaneItem,
-    ) -> Option<octarium_domain::workspace::WorkspacePanelPayload> {
+    ) -> Option<octarium_ui_window::window::tab::SavedPayload> {
         if kind != &octarium_ui_terminal::view::KIND_ID {
             return None;
         }
@@ -321,6 +321,7 @@ impl TabPersistenceHost for ViewState {
             .as_ref()?
             .feature::<crate::nsh::window::TerminalHandle>();
         octarium_ui_terminal::window::save_terminal_tab(terminal, item)
+            .map(octarium_ui_window::window::tab::SavedPayload::Known)
     }
 
     fn restore(

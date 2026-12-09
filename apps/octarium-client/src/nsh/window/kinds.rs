@@ -314,7 +314,7 @@ pub(crate) fn save(
     workspace: &WorkspaceKey,
     item: &PaneItem,
     labels: &mut octarium_domain::workspace::SessionTabLabels,
-) -> Option<octarium_domain::workspace::WorkspacePanelPayload> {
+) -> Option<octarium_ui_window::window::tab::SavedPayload> {
     with_kind(state, &item.kind(), |kind| {
         kind.save(state, workspace, item, labels)
     })

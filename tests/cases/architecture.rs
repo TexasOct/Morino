@@ -43,6 +43,8 @@ mod features;
 mod modules;
 #[path = "architecture/palette.rs"]
 mod palette;
+#[path = "architecture/plugin_traits.rs"]
+mod plugin_traits;
 #[path = "architecture/resources.rs"]
 mod resources;
 #[path = "architecture/scanner.rs"]

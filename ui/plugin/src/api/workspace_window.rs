@@ -14,10 +14,6 @@ use crate::slot::{StoreSlotFactory, StoreSlots};
 /// [`HostFacts`]; feature data lives in the plugin's own store, so there is no
 /// model type parameter here to write through.
 pub trait WorkspaceWindowPlugin<C> {
-    fn id(&self) -> &'static str {
-        std::any::type_name::<Self>()
-    }
-
     /// Feature stores this plugin renders from. The client creates each one
     /// under the window's owner before the first callback.
     fn store_factories(&self) -> Vec<Box<dyn StoreSlotFactory>> {

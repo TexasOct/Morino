@@ -122,15 +122,10 @@ mod tests {
     use super::*;
 
     struct LogPlugin {
-        id: &'static str,
         events: Rc<RefCell<Vec<&'static str>>>,
     }
 
     impl WorkspaceWindowPlugin<()> for LogPlugin {
-        fn id(&self) -> &'static str {
-            self.id
-        }
-
         fn on_pre_frame(&self, _: &(), _: &StoreSlots, _: &dyn std::any::Any) {
             self.events.borrow_mut().push("pre_frame");
         }
@@ -168,12 +163,12 @@ mod tests {
     fn workspace_window_mount_dispatches_all_phases_in_registration_order() {
         let events = Rc::new(RefCell::new(Vec::new()));
         let mut mount = WorkspaceWindowMount::default();
+        mount.declare(PluginManifest::builtin("first", []));
         mount.register(Box::new(LogPlugin {
-            id: "first",
             events: events.clone(),
         }));
+        mount.declare(PluginManifest::builtin("second", []));
         mount.register(Box::new(LogPlugin {
-            id: "second",
             events: events.clone(),
         }));
         let accepted = HostFacts {

@@ -124,13 +124,10 @@ pub(crate) fn settle_local_close(state: &ViewState, item: &PaneItem, workspace: 
 }
 
 pub(crate) fn any_blocks_navigation(state: &ViewState) -> bool {
-    state.tab_registry.iter().any(|kind| {
-        let blocked = kind.blocks_navigation(state);
-        if blocked {
-            eprintln!("DEBUG blocks_navigation kind={}", kind.id());
-        }
-        blocked
-    })
+    state
+        .tab_registry
+        .iter()
+        .any(|kind| kind.blocks_navigation(state))
 }
 
 /// The exact resource `item` moves, from its kind or from the window's own

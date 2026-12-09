@@ -190,3 +190,19 @@ cargo test -p octarium-client --lib nsh::window        # 160/9 基线
 
 外加一条架构测试：`ui/plugin-wire` 不得依赖 `ui/*` 之外的 UI crate，也不得出现
 `Rc`、`Arc`、`AnyElement`、`Signal` 这些词。
+
+## 7. 进度
+
+- **P8a 已完成**：`ui/plugin-wire` 建立，`KindId` 贯穿 `TabKind`、7 个能力 trait、
+  `ResourceKey`、`ResourceIdentity`、`DockMenuEntry`、`DragActivation`、`DockBodies`、
+  `TabRegistry`、`Plugin.kinds` 与客户端 `kinds`/`tabs` 门面。`TabHost::extension` 仍是
+  `&str`，因为扩展名不是 kind。验收 grep `kind: &'static str` 为 0。
+- **P8b 已完成**：`PluginManifest` 进 `ui/plugin-wire`；`Plugin`/`Registration` 带清单，
+  安装前校验 schema 区间；`WorkspaceWindowMount::declare` 以清单名去重（原来按
+  `type_name` 去重），并保留清单供宿主核对；客户端启动时校验「已声明的 kind 必须有
+  `TabKind`」。清单挂在 `Plugin`/`Registration` 而非 `WorkspaceWindowPlugin` trait 上。
+  客户端 `client_plugins()` 改成「内置清单 + 外部清单 → transport」留给 P8f。
+- **新增守卫**：`ui_plugin_wire_stays_plain_data_on_foundation_contracts`（依赖白名单 +
+  源码不得出现 `Rc<`/`Arc<`/`AnyElement`/`Signal<`/`Memo<`/`Owner`/`PanePayload`），
+  architecture 由 64 项增至 65 项。
+- **未开始**：P8c（`HostCommand`）、P8d（`ExternalPayload`）、P8e（声明式正文）、P8f。

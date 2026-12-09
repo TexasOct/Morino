@@ -1394,3 +1394,42 @@ fn platform_bindings_stay_in_the_client_root() {
         }
     }
 }
+
+/// The wire crate is the boundary an external plugin is compiled against: a
+/// foundation dependency set and plain data only.
+#[test]
+fn ui_plugin_wire_stays_plain_data_on_foundation_contracts() {
+    let root = workspace_root();
+    let manifest = root.join("ui/plugin-wire/Cargo.toml");
+    let allowed = ["octarium-api", "octarium-domain", "serde", "serde_json"];
+    for dependency in production_dependencies(&source(&manifest)) {
+        assert!(
+            allowed.contains(&dependency.as_str()),
+            "UI Plugin Wire must not depend on {dependency}"
+        );
+    }
+    let forbidden = [
+        "Rc<",
+        "Arc<",
+        "AnyElement",
+        "Signal<",
+        "Memo<",
+        "Owner",
+        "PanePayload",
+    ];
+    for path in rust_files(&root.join("ui/plugin-wire/src")) {
+        let text = fs::read_to_string(&path).unwrap();
+        let code: String = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .flat_map(|line| line.split("//").next())
+            .collect();
+        for word in forbidden {
+            assert!(
+                !code.contains(word),
+                "{} must not name {word}: the wire crosses into another process",
+                path.display()
+            );
+        }
+    }
+}

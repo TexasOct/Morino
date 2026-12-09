@@ -123,7 +123,10 @@ where
         feature,
         gate,
         window: Some(Box::new(FilesPlugin)),
-        kinds: vec![crate::view::files::KIND_ID],
+        manifest: octarium_ui_plugin_wire::PluginManifest::builtin(
+            "octarium.files",
+            vec![crate::view::files::KIND_ID],
+        ),
         handle,
     }
 }

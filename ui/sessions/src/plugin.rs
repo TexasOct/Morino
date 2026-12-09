@@ -156,7 +156,10 @@ where
         feature,
         gate,
         window: Some(Box::new(SessionsPlugin)),
-        kinds: vec![crate::window::tab::KIND_ID],
+        manifest: octarium_ui_plugin_wire::PluginManifest::builtin(
+            "octarium.sessions",
+            vec![crate::window::tab::KIND_ID],
+        ),
         handle,
     }
 }

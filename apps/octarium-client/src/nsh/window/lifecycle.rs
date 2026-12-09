@@ -170,7 +170,7 @@ impl ViewState {
         // create_root is detached from parent disposal in NSH 0.5.0.
         cleanup(move || leaf_owner.dispose());
         let owner = Owner::current();
-        let tab_registry = Rc::new(super::tabs::registry());
+        let workspace_mount = Rc::new(plugins::install_workspace_window_plugins());
         let mut window_features = octarium_ui_window::feature::WindowFeatureHandles::default();
         let browser_window = BrowserWindow::default();
         window_features.insert(browser_window);
@@ -184,7 +184,8 @@ impl ViewState {
         window_features.insert(sessions_window);
         let terminal_window = TerminalWindow::default();
         window_features.insert(terminal_window);
-        let workspace_mount = Rc::new(plugins::install_workspace_window_plugins());
+        let tab_registry = Rc::new(super::tabs::registry());
+        super::tabs::assert_declared(&tab_registry, &workspace_mount);
         let stores = Rc::new(octarium_ui_window::slot::create_stores(
             workspace_mount.store_factories(),
             &owner,

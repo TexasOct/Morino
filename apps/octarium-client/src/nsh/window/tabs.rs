@@ -11,6 +11,7 @@ use std::{any::Any, cell::RefCell, rc::Rc};
 use nsh_core::prelude::ReadSignal;
 use octarium_ui_plugin_wire::KindId;
 use octarium_ui_window::dock::tabs::DockCopy;
+use octarium_ui_workspace::window::WorkspaceWindowMount;
 
 use super::pane::projection::Pane;
 use octarium_ui_window::window::{
@@ -51,6 +52,19 @@ pub(crate) fn registry() -> TabRegistry {
     registry.register(Box::new(octarium_ui_browser::kind::BrowserKind::new()));
     registry.register(Box::new(octarium_ui_git::view::git::tab::GitKind::new()));
     registry
+}
+
+/// Refuse a start where a plugin publishes a kind no `TabKind` answers.
+///
+/// Without this a missing registration renders every tab of that kind as
+/// unsupported, long after the plugin declared it.
+pub(crate) fn assert_declared(registry: &TabRegistry, mount: &WorkspaceWindowMount<ViewState>) {
+    for kind in mount.declared_kinds() {
+        assert!(
+            registry.get(kind).is_some(),
+            "plugin declares kind '{kind}' but no TabKind is registered for it"
+        );
+    }
 }
 
 /// The client window a kind reads through [`CLIENT`], when the host is ours.

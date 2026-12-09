@@ -35,11 +35,12 @@ pub fn plugin<C, O: BindingOwner + Send + Sync + 'static>(
     let kinds = vec![crate::view::KIND_ID];
     #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     let kinds = Vec::new();
+    let manifest = octarium_ui_plugin_wire::PluginManifest::builtin("octarium.terminal", kinds);
     Plugin {
         feature,
         gate: None,
         window: None,
-        kinds,
+        manifest,
         handle,
     }
 }

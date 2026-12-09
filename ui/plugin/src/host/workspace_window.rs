@@ -2,13 +2,16 @@
 
 use std::collections::HashSet;
 
+use octarium_ui_plugin_wire::{KindId, PluginManifest};
+
 use crate::api::workspace_window::{HostFacts, PublishPhase, WorkspaceWindowPlugin};
 use crate::slot::StoreSlotFactory;
 
 pub struct WorkspaceWindowMount<C> {
     plugins: Vec<Box<dyn WorkspaceWindowPlugin<C>>>,
-    ids: HashSet<&'static str>,
+    ids: HashSet<String>,
     stores: Vec<Box<dyn StoreSlotFactory>>,
+    manifests: Vec<PluginManifest>,
 }
 
 impl<C> Default for WorkspaceWindowMount<C> {
@@ -17,21 +20,41 @@ impl<C> Default for WorkspaceWindowMount<C> {
             plugins: Vec::new(),
             ids: HashSet::new(),
             stores: Vec::new(),
+            manifests: Vec::new(),
         }
     }
 }
 
 impl<C> WorkspaceWindowMount<C> {
-    pub fn register(&mut self, plugin: Box<dyn WorkspaceWindowPlugin<C>>) {
-        let id = plugin.id();
+    /// Record what a plugin declared.
+    ///
+    /// This is the one place a plugin is deduplicated: the manifest names the
+    /// plugin, so registering the same plugin twice is refused before any
+    /// callback runs. It also keeps the declaration of a plugin that
+    /// contributes no window callbacks.
+    pub fn declare(&mut self, manifest: PluginManifest) {
         assert!(
-            self.ids.insert(id),
-            "duplicate workspace window plugin registration for id '{id}'"
+            self.ids.insert(manifest.plugin.clone()),
+            "duplicate workspace window plugin registration for '{}'",
+            manifest.plugin
         );
+        self.manifests.push(manifest);
+    }
+
+    /// Register a plugin's callbacks. Its manifest must be declared first.
+    pub fn register(&mut self, plugin: Box<dyn WorkspaceWindowPlugin<C>>) {
         self.stores.extend(plugin.store_factories());
         self.plugins.push(plugin);
     }
 
+    /// Every kind the registered plugins declared, in registration order.
+    pub fn declared_kinds(&self) -> impl Iterator<Item = &KindId> {
+        self.manifests.iter().flat_map(|manifest| &manifest.kinds)
+    }
+    /// Every registered manifest, in registration order.
+    pub fn manifests(&self) -> &[PluginManifest] {
+        &self.manifests
+    }
     /// Every registered feature store factory, in registration order.
     pub fn store_factories(&self) -> &[Box<dyn StoreSlotFactory>] {
         &self.stores
@@ -180,14 +203,24 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "duplicate workspace window plugin registration")]
-    fn workspace_window_mount_rejects_duplicate_ids() {
-        let events = Rc::new(RefCell::new(Vec::new()));
+    #[should_panic(expected = "duplicate workspace window plugin registration for 'dup'")]
+    fn workspace_window_mount_rejects_duplicate_manifests() {
         let mut mount = WorkspaceWindowMount::<()>::default();
-        mount.register(Box::new(LogPlugin {
-            id: "dup",
-            events: events.clone(),
-        }));
-        mount.register(Box::new(LogPlugin { id: "dup", events }));
+        mount.declare(PluginManifest::builtin("dup", []));
+        mount.declare(PluginManifest::builtin("dup", []));
+    }
+
+    #[test]
+    fn declaring_a_manifest_keeps_the_plugin_name_and_its_kinds() {
+        let mut mount = WorkspaceWindowMount::<()>::default();
+        mount.declare(PluginManifest::builtin(
+            "test.plugin",
+            [KindId::from_static("demo")],
+        ));
+        assert_eq!(mount.manifests().len(), 1);
+        assert_eq!(
+            mount.declared_kinds().collect::<Vec<_>>(),
+            [&KindId::from_static("demo")]
+        );
     }
 }

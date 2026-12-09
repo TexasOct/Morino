@@ -6,8 +6,10 @@
 //! this crate is what an external implementation is translated into.
 
 pub mod ids;
+pub mod manifest;
 
 pub use ids::KindId;
+pub use manifest::{BodyKind, Capabilities, PluginManifest};
 
 /// The contract revision a plugin manifest must fall inside.
 ///

@@ -2,7 +2,7 @@
 
 use std::any::Any;
 
-use octarium_ui_plugin_wire::KindId;
+use octarium_ui_plugin_wire::PluginManifest;
 
 use crate::{
     api::{
@@ -20,7 +20,7 @@ pub struct Plugin<C, H> {
     pub feature: Option<Box<dyn FeatureRuntime>>,
     pub gate: Option<Box<dyn RequestGate>>,
     pub window: Option<Box<dyn WorkspaceWindowPlugin<C>>>,
-    pub kinds: Vec<KindId>,
+    pub manifest: PluginManifest,
     pub handle: Option<H>,
 }
 
@@ -31,7 +31,7 @@ pub struct Registration<C> {
     pub feature: Option<Box<dyn FeatureRuntime>>,
     pub gate: Option<Box<dyn RequestGate>>,
     pub window: Option<Box<dyn WorkspaceWindowPlugin<C>>>,
-    pub kinds: Vec<KindId>,
+    pub manifest: PluginManifest,
     insert_handle: Option<HandleInsert>,
 }
 
@@ -41,7 +41,7 @@ pub fn registration<C, H: Any + Send + Sync + 'static>(plugin: Plugin<C, H>) -> 
         feature: plugin.feature,
         gate: plugin.gate,
         window: plugin.window,
-        kinds: plugin.kinds,
+        manifest: plugin.manifest,
         insert_handle: plugin.handle.map(|handle| {
             Box::new(move |handles: &mut FeatureHandles| handles.insert(handle)) as _
         }),
@@ -50,6 +50,7 @@ pub fn registration<C, H: Any + Send + Sync + 'static>(plugin: Plugin<C, H>) -> 
 
 impl<C> Registration<C> {
     pub fn install_runtime(self, handles: &mut FeatureHandles, registry: &mut FeatureRegistry) {
+        self.check_schema();
         if let Some(insert) = self.insert_handle {
             insert(handles);
         }
@@ -62,8 +63,25 @@ impl<C> Registration<C> {
     }
 
     pub fn install_window(self, mount: &mut WorkspaceWindowMount<C>) {
-        if let Some(window) = self.window {
+        self.check_schema();
+        let Self {
+            window, manifest, ..
+        } = self;
+        mount.declare(manifest);
+        if let Some(window) = window {
             mount.register(window);
         }
+    }
+
+    /// A peer speaking a revision the host cannot read is refused, not guessed at.
+    fn check_schema(&self) {
+        assert!(
+            self.manifest.accepts_schema(),
+            "plugin '{}' speaks schema {}, this host reads {}..={}",
+            self.manifest.plugin,
+            self.manifest.schema,
+            octarium_ui_plugin_wire::MIN_PLUGIN_SCHEMA_VERSION,
+            octarium_ui_plugin_wire::PLUGIN_SCHEMA_VERSION,
+        );
     }
 }

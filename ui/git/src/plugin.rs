@@ -55,7 +55,10 @@ where
         feature,
         gate: None,
         window: Some(Box::new(GitPlugin)),
-        kinds: vec![crate::view::git::tab::KIND_ID],
+        manifest: octarium_ui_plugin_wire::PluginManifest::builtin(
+            "octarium.git",
+            vec![crate::view::git::tab::KIND_ID],
+        ),
         handle,
     })
 }

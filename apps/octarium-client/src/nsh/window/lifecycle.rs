@@ -5,13 +5,6 @@ mod plugins;
 #[cfg(test)]
 mod tests;
 
-/// The runtime plugins, from the one feature list.
-pub(super) fn client_plugins(
-    env: Option<&octarium_ui_runtime::feature::RuntimeEnv>,
-) -> std::io::Result<Vec<octarium_ui_workspace::window::Registration>> {
-    super::features::plugins(env)
-}
-
 pub(crate) fn install_client_features() -> octarium_ui_runtime::feature::FeatureInstaller {
     Box::new(|env, handles, registry| {
         for plugin in super::features::plugins(Some(env))? {
@@ -148,7 +141,7 @@ impl ViewState {
         // create_root is detached from parent disposal in NSH 0.5.0.
         cleanup(move || leaf_owner.dispose());
         let owner = Owner::current();
-        let assembly = super::features::assemble(
+        let (assembly, registrations) = super::features::assemble(
             super::features::features(None).expect("the window builds without a runtime"),
             &super::features::WindowScope {
                 owner,
@@ -158,7 +151,7 @@ impl ViewState {
                     .cloned(),
             },
         );
-        let workspace_mount = Rc::new(plugins::install_workspace_window_plugins());
+        let workspace_mount = Rc::new(plugins::mount(registrations));
         let window_features = assembly.windows;
         let tab_registry = Rc::new(assembly.registry);
         let bodies = Rc::new(assembly.bodies);

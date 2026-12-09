@@ -133,13 +133,24 @@ pub(crate) fn plugins(env: Option<&RuntimeEnv>) -> io::Result<Vec<Registration>>
         .collect())
 }
 
-/// The window side of the same list: feature handles, kind registry and the
-/// bodies the pane card mounts.
-pub(crate) fn assemble(features: Vec<Feature>, scope: &WindowScope) -> Assembly {
+/// Everything one evaluation of the feature list produces.
+///
+/// The list is built once per window and consumed here: the runtime plugins, the
+/// feature handles, the kind registry and the bodies the pane card mounts all
+/// come out of the same pass, so no feature is constructed for one consumer and
+/// dropped by another.
+pub(crate) fn assemble(
+    features: Vec<Feature>,
+    scope: &WindowScope,
+) -> (Assembly, Vec<Registration>) {
     let mut windows = WindowFeatureHandles::default();
     let mut registry = TabRegistry::new();
     let mut bodies = Vec::new();
+    let mut plugins = Vec::new();
     for feature in features {
+        if let Some(plugin) = feature.plugin {
+            plugins.push(plugin);
+        }
         if let Some(install) = feature.window {
             install(scope, &mut windows);
         }
@@ -148,11 +159,14 @@ pub(crate) fn assemble(features: Vec<Feature>, scope: &WindowScope) -> Assembly 
         }
         bodies.extend(feature.bodies);
     }
-    Assembly {
-        windows,
-        registry,
-        bodies: DockBodies::new(bodies),
-    }
+    (
+        Assembly {
+            windows,
+            registry,
+            bodies: DockBodies::new(bodies),
+        },
+        plugins,
+    )
 }
 
 /// The parts of a feature list a window keeps.
@@ -191,7 +205,8 @@ mod tests {
             owner: Owner::current(),
             sessions: None,
         };
-        let assembly = assemble(features, &scope);
+        let (assembly, plugins) = assemble(features, &scope);
+        assert_eq!(plugins.len(), 4, "only the browser ships no runtime plugin");
         assert_eq!(assembly.registry.len(), 5);
         assert!(
             assembly

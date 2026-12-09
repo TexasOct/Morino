@@ -447,11 +447,12 @@ impl ViewState {
     }
 }
 
-pub(super) fn install_workspace_window_plugins() -> WorkspaceWindowMount {
+/// Mount the window callbacks of the plugin list the window assembled.
+pub(super) fn mount(
+    plugins: Vec<octarium_ui_workspace::window::Registration>,
+) -> WorkspaceWindowMount {
     let mut mount = WorkspaceWindowMount::default();
-    for plugin in
-        super::client_plugins(None).expect("window plugin registration without runtime cannot fail")
-    {
+    for plugin in plugins {
         plugin.install_window(&mut mount);
     }
     mount

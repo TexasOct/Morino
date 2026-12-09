@@ -240,14 +240,14 @@ mod creation_tests {
     fn every_kind_that_offers_a_creation_entry_can_create_it() {
         let runtime = nsh_core::element::reactive::Runtime::default();
         let _entered = runtime.enter();
-        let registry = crate::nsh::window::features::assemble(
+        let (assembly, _) = crate::nsh::window::features::assemble(
             crate::nsh::window::features::features(None).expect("no runtime needed"),
             &crate::nsh::window::features::WindowScope {
                 owner: nsh_core::prelude::Owner::current(),
                 sessions: None,
             },
-        )
-        .registry;
+        );
+        let registry = assembly.registry;
         for kind in registry.iter() {
             let id = kind.id();
             if !CREATING.iter().any(|name| id.as_str() == *name) {

@@ -295,5 +295,15 @@ cargo test -p octarium-client --lib nsh::window        # 160/9 基线
   `encode_panel_snapshot_raw` 把 JSON 写进以 kind 命名的面板；客户端在写入前
   用 `ExternalPayload::validate` 复核，超限的信封不会进布局文件。
   P8d 因此完成，读写对称。
-- **下一步**：P8d 写入侧（`TabContent`/`encode_panel_snapshot` 带原始 JSON），
-  之后 P8e 的 `Document`、P8f 的 transport。
+- **P8e 已完成**（`16ebe74e`）：`ui/plugin-wire/src/document.rs` 的
+  `Document`/`Node`/`Primitive`（text、icon、button、row、column、separator）+
+  `Tone`；上限 64 节点、6 层、512 字节文本、128 字节动作名；`BodyRequest` 带 kind/key/
+  request/workspace/宽高；`BodyKind::external()` 限定外部插件只能是 `None` 或
+  `Declarative`。渲染器在 `ui/window/src/dock/schema.rs`，把文档画成本窗口自己的元素，
+  拒绝时画一句占位而不是半个面板。
+- **P8f 已落地一半**（`ddcb3b15`）：新 crate `ui/plugin-transport`，含 `Peer` trait
+  （manifest/presentation/body/restore/frame，全部 owned 数据）、`Registry`
+  （schema 区间、不得声明 `Native` body、同名或同 kind 去重拒绝）、连续 3 次失败即停问、
+  超限文档在进渲染器之前拒绝、`view::body` 用宿主原语绘制。**未做**：真正的进程边界
+  （dylib 或子进程加载器）、客户端把外部 kind 并入注册表与 `DockBodies`、
+  `ExternalKind` 的 `TabKind` 适配器、超时。

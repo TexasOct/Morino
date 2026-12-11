@@ -1,4 +1,5 @@
 //! Retained binding identity and live eligibility, without starting a PTY.
+use crate::nsh::window::feature_states;
 use std::cell::Cell;
 
 use octarium_ui_terminal::view::{TerminalActions, TerminalTabState};
@@ -23,9 +24,9 @@ pub(super) fn install(state: &ViewState) {
             CALLS.with(|calls| calls.set(calls.get() + 1));
         }
     });
-    state
-        .terminal_window
-        .mounts
+    feature_states()
+        .terminal()
+        .mounts()
         .projections_for_test()
         .update(|p| {
             p.insert(
@@ -58,7 +59,10 @@ pub(super) fn install(state: &ViewState) {
 fn prepare(ui: &mut MenuHarness) {
     run(ui, |state| {
         Pane::new(&state).open_terminal_binding(10);
-        let b = octarium_ui_sessions::store::rows(&state.stores)[1]
+        let b = feature_states()
+            .sessions_store()
+            .map(octarium_ui_sessions::store::rows)
+            .unwrap_or_default()[1]
             .key
             .clone();
         state.select_session(b);
@@ -127,12 +131,12 @@ fn eligible_terminal_action_activates_only_its_captured_binding_once() {
             assert!(!state.primary_surface.get_untracked());
             assert_eq!(
                 Pane::new(&state).selected().get_untracked(),
-                Some(PaneItem::terminal(10))
+                Some(octarium_ui_terminal::kernel::TerminalTabs::item(10, None))
             );
             assert_eq!(
-                state
-                    .terminal_window
-                    .mounts
+                feature_states()
+                    .terminal()
+                    .mounts()
                     .projections_for_test()
                     .with_untracked(|p| p[&10].request),
                 10
@@ -159,13 +163,13 @@ fn explicit_terminal_command_hands_focus_over_only_after_its_popup_exits() {
                 let w = workspace.clone();
                 state.register_content_focus(
                     workspace,
-                    PaneItem::terminal(10),
+                    octarium_ui_terminal::kernel::TerminalTabs::item(10, None),
                     octarium_domain::workspace::FocusTarget::Terminal,
                     Rc::new(move || {
                         count.set(count.get() + 1);
                         observed.observe_content_focus(
                             &w,
-                            &PaneItem::terminal(10),
+                            &octarium_ui_terminal::kernel::TerminalTabs::item(10, None),
                             octarium_domain::workspace::FocusTarget::Terminal,
                         );
                     }),
@@ -212,9 +216,9 @@ fn retired_terminal_projection_or_binding_cannot_inherit_an_old_menu() {
         let start = ui.labels[&start_or_attach(&ui, false)];
         run(&mut ui, move |state| {
             if remove_projection {
-                state
-                    .terminal_window
-                    .mounts
+                feature_states()
+                    .terminal()
+                    .mounts()
                     .projections_for_test()
                     .update(|p| {
                         p.remove(&10);
@@ -222,9 +226,9 @@ fn retired_terminal_projection_or_binding_cannot_inherit_an_old_menu() {
             } else {
                 state.placements.update(|p| {
                     for destination in p.destinations.values_mut() {
-                        destination
-                            .items
-                            .retain(|item| item != &PaneItem::terminal(10));
+                        destination.items.retain(|item| {
+                            item != &octarium_ui_terminal::kernel::TerminalTabs::item(10, None)
+                        });
                     }
                 });
             }
@@ -247,13 +251,13 @@ fn retired_terminal_projection_or_binding_cannot_inherit_an_old_menu() {
 fn valid_terminal_move_keeps_binding_and_never_launches_another_process() {
     let mut ui = ui();
     prepare(&mut ui);
-    run(&mut ui, |state| {
+    run(&mut ui, |_state| {
         // Moving an existing process must not launch another. Main also supports
         // activating an unstarted terminal on move; owner_lifetime covers that.
         let running = computed(|| TerminalTabState::Running);
-        state
-            .terminal_window
-            .mounts
+        feature_states()
+            .terminal()
+            .mounts()
             .projections_for_test()
             .update(|projections| {
                 projections.get_mut(&10).unwrap().state = running;
@@ -273,15 +277,18 @@ fn valid_terminal_move_keeps_binding_and_never_launches_another_process() {
             .find(|id| *id != LeafId(0))
             .unwrap();
         let pane = Pane::new(&state.for_leaf(target.0));
-        assert_eq!(pane.items().get_untracked(), vec![PaneItem::terminal(10)]);
         assert_eq!(
-            pane.selected().get_untracked(),
-            Some(PaneItem::terminal(10))
+            pane.items().get_untracked(),
+            vec![octarium_ui_terminal::kernel::TerminalTabs::item(10, None)]
         );
         assert_eq!(
-            state
-                .terminal_window
-                .mounts
+            pane.selected().get_untracked(),
+            Some(octarium_ui_terminal::kernel::TerminalTabs::item(10, None))
+        );
+        assert_eq!(
+            feature_states()
+                .terminal()
+                .mounts()
                 .projections_for_test()
                 .with_untracked(|p| p[&10].request),
             10

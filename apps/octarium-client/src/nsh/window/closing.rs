@@ -1,5 +1,6 @@
 //! Window-retained close operations, independent of the mounted pane body.
 use super::kinds as tab_kinds;
+use crate::nsh::window::feature_states;
 
 impl super::ViewState {
     pub(crate) fn close_confirmation_open(&self) -> bool {
@@ -8,9 +9,9 @@ impl super::ViewState {
                 self.closes
                     .with(|q| q.unavailable || q.foreground(ids).is_some())
             })
-            || self
-                .terminal_window
-                .mounts
+            || feature_states()
+                .terminal()
+                .mounts()
                 .projections()
                 .with(|projections| {
                     projections
@@ -33,12 +34,12 @@ use octarium_ui_window::window::{
 use super::{
     ViewState,
     pane::{
-        placement::{ResourceIdentity, ResourcePlacementId},
+        placement::{ResourceId, ResourcePlacementId},
         projection::Pane,
     },
 };
 
-fn close_order(state: &ViewState, identity: &ResourceIdentity) -> CloseOrder {
+fn close_order(state: &ViewState, identity: &ResourceId) -> CloseOrder {
     tab_kinds::close_order(state, identity)
 }
 
@@ -56,7 +57,7 @@ fn captured_resources(
                 .iter()
                 .map(|(_, identity)| ResourcePlacementId {
                     workspace: workspace.clone(),
-                    identity: identity.clone(),
+                    resource: identity.clone(),
                 }),
         );
     }
@@ -67,7 +68,7 @@ fn captured_resources(
     }
     resources
         .into_iter()
-        .map(|resource| (close_order(state, &resource.identity), resource))
+        .map(|resource| (close_order(state, &resource.resource), resource))
         .collect()
 }
 
@@ -175,7 +176,7 @@ impl CloseHost<ResourcePlacementId> for CapturedCloseHost<'_> {
     }
 
     fn admit(&self, resource: &ResourcePlacementId) -> Result<Option<CloseHandle>, String> {
-        tab_kinds::admit(self.view, self.id, &resource.workspace, &resource.identity)
+        tab_kinds::admit(self.view, self.id, &resource.workspace, &resource.resource)
     }
 
     fn settle(&self, resource: &ResourcePlacementId) -> bool {
@@ -204,7 +205,7 @@ impl CloseHost<ResourcePlacementId> for CapturedCloseHost<'_> {
         if resolved
             && completed
                 .iter()
-                .any(|resource| tab_kinds::checkpoints(self.view, &resource.identity))
+                .any(|resource| tab_kinds::checkpoints(self.view, &resource.resource))
         {
             self.view.checkpoint_layout();
         }
@@ -225,18 +226,30 @@ mod order_tests {
         let _entered = runtime.enter();
         let (owner, ()) = create_root(|| {
             let state = ViewState::fixture_unavailable();
-            let file = ResourceIdentity::File {
-                file: WorkspaceFileId::new("notes.md").unwrap(),
-                incarnation: 0,
-            };
+            crate::nsh::window::states::mount_test_window(&state);
+            let file = octarium_ui_files::plugin::kernel::FileResource::new(
+                octarium_api::WorkspaceKey {
+                    backend: octarium_api::BackendId::parse("closing-test").unwrap(),
+                    workspace: octarium_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
+                },
+                WorkspaceFileId::new("notes.md").unwrap(),
+                0,
+            )
+            .id();
             assert_eq!(close_order(&state, &file), CloseOrder::Decision);
             assert_eq!(
-                close_order(&state, &ResourceIdentity::Terminal { binding_request: 1 }),
+                close_order(
+                    &state,
+                    &octarium_ui_terminal::kernel::TerminalTabs::resource(1)
+                ),
                 CloseOrder::Process
             );
             assert!(
                 close_order(&state, &file)
-                    < close_order(&state, &ResourceIdentity::Terminal { binding_request: 1 })
+                    < close_order(
+                        &state,
+                        &octarium_ui_terminal::kernel::TerminalTabs::resource(1)
+                    )
             );
         });
         owner.dispose();

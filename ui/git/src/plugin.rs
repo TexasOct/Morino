@@ -1,9 +1,6 @@
-//! Git's runtime plugin, installation entry point, and installed handle.
+//! Git's runtime installation entry point and installed handle.
 
-use octarium_ui_plugin::{
-    api::runtime::{FeatureRuntime, RuntimeEnv},
-    plugin::Plugin,
-};
+use octarium_ui_runtime::worker::{RuntimeEnv, WorkerPlugin};
 use tokio::sync::mpsc;
 
 use crate::runtime::Runtime;
@@ -11,14 +8,14 @@ use crate::runtime::Runtime;
 mod handle;
 mod publication;
 mod runtime;
-mod workspace_window;
 
 #[cfg(test)]
 mod tests;
 
-pub use self::{handle::GitHandle, publication::GitPublication, workspace_window::GitPlugin};
+pub use self::{handle::GitHandle, publication::GitPublication};
 
-pub fn install(env: &RuntimeEnv) -> std::io::Result<(GitHandle, Box<dyn FeatureRuntime>)> {
+/// Build the Git runtime half and the handle the window half reads.
+pub fn install(env: &RuntimeEnv) -> std::io::Result<(GitHandle, Box<dyn WorkerPlugin>)> {
     let runtime = Runtime::start()?;
     let demand = runtime.demand();
     let (tx, intents) = mpsc::channel(16);
@@ -29,27 +26,11 @@ pub fn install(env: &RuntimeEnv) -> std::io::Result<(GitHandle, Box<dyn FeatureR
         intents: tx,
         publisher: publisher.clone(),
     };
-    let feature = Box::new(runtime::GitFeature::new(runtime, intents, publisher));
+    let feature = Box::new(runtime::GitFeature::new(
+        runtime,
+        intents,
+        publisher,
+        env.request.clone(),
+    ));
     Ok((handle, feature))
-}
-
-pub fn plugin(env: Option<&RuntimeEnv>) -> std::io::Result<Plugin<GitHandle>> {
-    let (handle, feature) = match env {
-        Some(env) => {
-            let (handle, feature) = install(env)?;
-            (Some(handle), Some(feature))
-        }
-        None => (None, None),
-    };
-    Ok(Plugin {
-        feature,
-        extra_handles: Vec::new(),
-        gate: None,
-        window: Some(Box::new(GitPlugin)),
-        manifest: octarium_ui_plugin_wire::PluginManifest::builtin(
-            "octarium.git",
-            vec![crate::view::git::tab::KIND_ID],
-        ),
-        handle,
-    })
 }

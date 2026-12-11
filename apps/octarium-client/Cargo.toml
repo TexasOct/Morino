@@ -54,6 +54,7 @@ octarium-ui-files.workspace     = true
 octarium-ui-git.workspace       = true
 octarium-ui-ipc.workspace       = true
 octarium-ui-message.workspace   = true
+octarium-ui-plugin.workspace    = true
 octarium-ui-runtime.workspace   = true
 octarium-ui-sessions.workspace  = true
 octarium-ui-settings.workspace  = true
@@ -191,6 +192,7 @@ required-features = ["gpui-probes"]
 
 [dev-dependencies]
 octarium-ui-files    = { workspace = true, features = ["test-support"] }
+octarium-ui-git      = { workspace = true, features = ["test-support"] }
 octarium-ui-message  = { workspace = true, features = ["test-support"] }
 octarium-ui-sessions = { workspace = true, features = ["test-support"] }
 octarium-ui-terminal = { workspace = true, features = ["test-support"] }

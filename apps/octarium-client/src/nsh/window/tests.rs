@@ -44,6 +44,9 @@ fn SessionRoundTrip() -> impl IntoElement {
     .unwrap();
     state.install_local_topology(Some(preferences.local_state()), store);
     cleanup(move || drop(preferences));
+    // The app mounts its window plugins at the root; the harness does not run
+    // the app root, so mount them here for the frame observers to exist.
+    crate::nsh::window::states::mount_test_window(&state);
     STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     let reader = state.clone();
     effect(move || {
@@ -344,11 +347,19 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
                 let session = s.current()?;
                 assert_eq!(&session.key.workspace, selected);
                 assert_eq!(s.page.get(), Page::Workspace);
-                assert_eq!(octarium_ui_sessions::store::len(&s.stores), 1);
+                assert_eq!(
+                    feature_states()
+                        .sessions_store()
+                        .map(octarium_ui_sessions::store::len)
+                        .unwrap_or_default(),
+                    1
+                );
                 let pane = Pane::new(&s.active());
                 assert_eq!(
                     pane.items().get(),
-                    vec![PaneItem::session(session.key.clone())]
+                    vec![octarium_ui_sessions::window::identity::item(
+                        &session.key.clone()
+                    )]
                 );
                 assert_eq!(session.title, first_title);
                 assert_eq!(
@@ -393,7 +404,10 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
                     "status={:?}; registered={}; sessions={}; error={:?}; row={:?}; proposal={:?}; source={:?}",
                     model.status,
                     model.workspaces.len(),
-                    octarium_ui_sessions::store::len(&s.stores),
+                    feature_states()
+                        .sessions_store()
+                        .map(octarium_ui_sessions::store::len)
+                        .unwrap_or_default(),
                     model.error,
                     s.current().map(|r| (
                         r.composer.status.clone(),
@@ -412,7 +426,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
     // Drive the production queue/worker receipts. Never inject resolve_close.
     use octarium_domain::workspace::WorkspaceFileId;
 
-    use crate::nsh::window::pane::{item::PaneItem, projection::Pane};
+    use crate::nsh::window::pane::projection::Pane;
     macro_rules! wait_close {
         ($check:expr) => {{
             let until = Instant::now() + Duration::from_secs(30);
@@ -431,7 +445,10 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
                     stringify!($check),
                     run(&mut core, driver, |s| (
                         s.closes.get().requests,
-                        octarium_ui_sessions::store::rows(&s.stores)
+                        feature_states()
+                            .sessions_store()
+                            .map(octarium_ui_sessions::store::rows)
+                            .unwrap_or_default()
                             .iter()
                             .map(|r| (r.key.clone(), r.incarnation, r.generation))
                             .collect::<Vec<_>>(),
@@ -452,34 +469,41 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
             "a retained composition or activation still blocks close admission"
         );
         assert!(
-            pane.items().get().contains(&PaneItem::session(key.clone())),
+            pane.items()
+                .get()
+                .contains(&octarium_ui_sessions::window::identity::item(&key.clone())),
             "the close action must use the actual owning pane"
         );
         let expected = {
             let model = s.model.get_untracked();
-            let row = octarium_ui_sessions::store::rows(&s.stores)
+            let row = feature_states()
+                .sessions_store()
+                .map(octarium_ui_sessions::store::rows)
+                .unwrap_or_default()
                 .into_iter()
                 .find(|row| row.key == key)
                 .unwrap();
             crate::nsh::window::pane::placement::ResourcePlacementId {
                 workspace: key.workspace.clone(),
-                identity: crate::nsh::window::pane::placement::ResourceIdentity::Session {
-                    key: key.clone(),
-                    authority_request: model.request,
-                    service: model.service.clone(),
-                    incarnation: row.incarnation,
-                    generation: row.generation,
-                    revision: row.revision,
-                },
+                resource: octarium_ui_sessions::window::identity::resource(
+                    &octarium_ui_sessions::window::identity::SessionIdentity {
+                        key: key.clone(),
+                        authority_request: model.request,
+                        service: model.service.clone(),
+                        incarnation: row.incarnation,
+                        generation: row.generation,
+                        revision: row.revision,
+                    },
+                ),
             }
         };
         assert_eq!(
             s.placements.with(|p| p.resources.get(&expected).copied()),
             Some(active.leaf_id()),
-            "the admitted tab must track the current observed close identity: expected={expected:?}, stored={:?}",
+            "the admitted tab must track the current observed close resource: expected={expected:?}, stored={:?}",
             s.placements.with(|p| p.resources.clone())
         );
-        pane.close(&PaneItem::session(key));
+        pane.close(&octarium_ui_sessions::window::identity::item(&key));
         let queue = s.closes.get();
         assert!(
             !queue.requests.is_empty(),
@@ -493,7 +517,10 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
         );
     });
     wait_close!(|s| s.closes.get().requests.is_empty());
-    wait_close!(move |s| !octarium_ui_sessions::store::rows(&s.stores)
+    wait_close!(move |_| !feature_states()
+        .sessions_store()
+        .map(octarium_ui_sessions::store::rows)
+        .unwrap_or_default()
         .iter()
         .any(|row| row.key == closed_key));
 
@@ -521,7 +548,11 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
     wait_close!(move |_| ready.view().documents.iter().any(|d| d.editable));
     run(&mut core, driver, move |s| {
         let pane = Pane::new(&s.active());
-        let item = PaneItem::file(file);
+        let workspace = s
+            .model
+            .with_untracked(|model| model.selected.clone())
+            .expect("fixture selects a workspace");
+        let item = octarium_ui_files::plugin::kernel::item(workspace, file.clone());
         pane.open_file(item.clone());
         pane.close(&item);
         assert_eq!(
@@ -540,7 +571,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
             .selected()
             .get()
             .as_ref()
-            .and_then(PaneItem::as_terminal)
+            .and_then(octarium_ui_terminal::kernel::TerminalTabs::request)
         else {
             panic!("new terminal selected");
         };
@@ -646,12 +677,17 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
     );
     let request = binding.request;
     run(&mut core, driver, move |s| {
-        Pane::new(&s.active()).select(PaneItem::terminal(request));
+        Pane::new(&s.active()).select(octarium_ui_terminal::kernel::TerminalTabs::item(
+            request, None,
+        ));
     });
     let closing_request = binding.request;
     run(&mut core, driver, move |s| {
         let pane = Pane::new(&s.active());
-        pane.close(&PaneItem::terminal(closing_request));
+        pane.close(&octarium_ui_terminal::kernel::TerminalTabs::item(
+            closing_request,
+            None,
+        ));
         let id = s.closes.get().requests.last().unwrap().id;
         assert!(pane.confirm_close(id).is_some());
     });
@@ -667,7 +703,7 @@ fn daemon_new_workspace_composer_creates_and_sends_in_the_first_session() {
             .selected()
             .get()
             .as_ref()
-            .and_then(PaneItem::as_terminal)
+            .and_then(octarium_ui_terminal::kernel::TerminalTabs::request)
         else {
             panic!("new terminal selected");
         };

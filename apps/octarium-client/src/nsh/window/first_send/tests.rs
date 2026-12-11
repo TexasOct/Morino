@@ -1,3 +1,4 @@
+use crate::nsh::window::feature_states;
 use std::sync::Arc;
 
 use nsh_core::element::reactive::Runtime;
@@ -109,9 +110,11 @@ fn assert_first_send_visibility(animate: bool) {
 
     // Publish the new tab, but no detail, in an independent batch.
     batch(|| {
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            store.rows.push(row(key.clone(), 1));
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.rows.push(row(key.clone(), 1));
+            });
+        }
         state.selected.set(Some(key.clone()));
         state.primary_surface.set(true);
         state.first_send_followed(1, key.clone(), Some(1));
@@ -124,32 +127,40 @@ fn assert_first_send_visibility(animate: bool) {
     state.selected.set(Some(other.clone()));
     assert_eq!(state.first_send_header_leaf(), None);
     state.selected.set(Some(key.clone()));
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        store.rows[0].incarnation = Some(2);
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            store.rows[0].incarnation = Some(2);
+        });
+    }
     assert_eq!(state.first_send_header_leaf(), None);
     assert!(state.first_send_reading().is_none());
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        store.rows[0].incarnation = Some(1);
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            store.rows[0].incarnation = Some(1);
+        });
+    }
 
     // Delivery and a user row for another session do not make this tab ready.
     *receipt.lock_or_recover() = Some(true);
     batch(|| {
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            let mut other_row = row(other.clone(), 1);
-            other_row.transcript = user_transcript();
-            store.rows.push(other_row);
-            store.history.insert(other.clone(), baseline());
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                let mut other_row = row(other.clone(), 1);
+                other_row.transcript = user_transcript();
+                store.rows.push(other_row);
+                store.history.insert(other.clone(), baseline());
+            });
+        }
         state.poll_first_send();
     });
     assert!(!visible.get());
 
     batch(|| {
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            store.history.insert(key.clone(), baseline());
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.history.insert(key.clone(), baseline());
+            });
+        }
         state.poll_first_send();
     });
     assert!(
@@ -161,9 +172,11 @@ fn assert_first_send_visibility(animate: bool) {
     // target transcript becomes ready.
     state.draft_composing.set(true);
     batch(|| {
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            store.rows[0].transcript = user_transcript();
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.rows[0].transcript = user_transcript();
+            });
+        }
         state.poll_first_send();
     });
     assert!(!visible.get());
@@ -214,10 +227,12 @@ fn choosing_the_destination_workspace_releases_the_handoff_without_following_a_l
     assert_eq!(state.model.with(|model| model.request), 7);
 
     let next = state.model.get();
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        store.created = Some((3, key.clone()));
-        store.rows.push(row(key, 1));
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            store.created = Some((3, key.clone()));
+            store.rows.push(row(key, 1));
+        });
+    }
     batch(|| {
         state.publish_accepted_model(next);
         state.poll_first_send();

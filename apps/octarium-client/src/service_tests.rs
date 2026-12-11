@@ -23,6 +23,7 @@ pub use crate::preferences::{
     ClientDraftPersistenceHost, LocalFileTreePreferences, load_local_preferences,
     open_profile_preferences, open_remote_preferences,
 };
+pub use crate::runtime::{ClientInstaller, Feature, FeatureOwner};
 
 /// Run the mounted-sidebar row binding against a published runtime snapshot.
 pub fn assert_background_activity_row(
@@ -124,7 +125,7 @@ impl Connection {
     pub fn start_isolated_with(
         socket: PathBuf,
         client_directory: PathBuf,
-        installer: octarium_ui_runtime::feature::FeatureInstaller,
+        installer: crate::runtime::ClientInstaller,
     ) -> std::io::Result<Self> {
         crate::runtime::Connection::start_isolated_with(socket, client_directory, installer)
             .map(Self)
@@ -136,7 +137,7 @@ impl Connection {
         client_directory: PathBuf,
         startup_profile: Option<crate::daemon::ProfileId>,
         local_ready: Arc<AtomicBool>,
-        installer: octarium_ui_runtime::feature::FeatureInstaller,
+        installer: crate::runtime::ClientInstaller,
     ) -> std::io::Result<Self> {
         crate::runtime::Connection::start_with_profile(
             profile,
@@ -162,7 +163,7 @@ impl Connection {
         profile: crate::management::LocalProfile,
         client_directory: PathBuf,
         local_ready: Arc<AtomicBool>,
-        installer: octarium_ui_runtime::feature::FeatureInstaller,
+        installer: crate::runtime::ClientInstaller,
     ) -> std::io::Result<Self> {
         crate::runtime::Connection::start_in_with(profile, client_directory, local_ready, installer)
             .map(Self)
@@ -198,7 +199,7 @@ impl Connection {
     }
 
     /// A feature handle installed by the feature installer.
-    pub fn feature<H: std::any::Any + Send + Sync + 'static>(&self) -> Option<&H> {
+    pub fn feature<H: crate::runtime::Feature>(&self) -> Option<&H> {
         self.0.feature::<H>()
     }
 

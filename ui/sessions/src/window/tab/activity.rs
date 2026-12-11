@@ -1,15 +1,10 @@
 //! Session facts for tabs, derived from the same admitted snapshot as the row.
 use std::collections::{HashMap, HashSet};
 
+use octarium_api::identity::ResourceKey;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
 use octarium_domain::RuntimeState;
-use octarium_ui_window::{
-    pane::PaneItem,
-    window::{
-        resource::ResourceKey,
-        tab::activity::{Observation, Outcome},
-    },
-};
+use octarium_ui_window::window::tab::activity::{Observation, Outcome};
 
 use crate::reading::row::SessionRow;
 
@@ -124,7 +119,7 @@ impl SessionActivityTracker {
             present.insert(row.key.clone());
             let key = (
                 row.key.workspace.clone(),
-                PaneItem::session(row.key.clone()).resource_key(),
+                ResourceKey::Session(row.key.clone()),
             );
             let fallback = SessionTabSnapshot::default();
             let facts = snapshots.get(&row.key).unwrap_or(&fallback);
@@ -146,10 +141,7 @@ impl SessionActivityTracker {
         self.publications.retain(|key, _| {
             let retained = present.contains(key);
             if !retained {
-                on_retired((
-                    key.workspace.clone(),
-                    PaneItem::session(key.clone()).resource_key(),
-                ));
+                on_retired((key.workspace.clone(), ResourceKey::Session(key.clone())));
             }
             retained
         });

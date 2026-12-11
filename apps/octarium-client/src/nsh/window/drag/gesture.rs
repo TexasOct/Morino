@@ -11,10 +11,8 @@ use octarium_ui_window::dock::{
 };
 pub(super) use octarium_ui_window::drag::{DragPreview as Preview, Geometry};
 
-use crate::nsh::window::{
-    drag::{Capture, ViewState},
-    pane::item::PaneItem,
-};
+use crate::nsh::window::drag::{Capture, ViewState};
+use octarium_ui_window::plugin::TabItem;
 
 #[derive(Clone, Copy)]
 struct Surface {
@@ -27,7 +25,7 @@ struct Surface {
 #[derive(Clone)]
 pub(crate) struct Coordinator {
     surface: Rc<RefCell<Option<Surface>>>,
-    gesture: TabDrag<LeafId, PaneItem, Preview>,
+    gesture: TabDrag<LeafId, TabItem, Preview>,
 }
 
 impl Coordinator {
@@ -40,10 +38,10 @@ impl Coordinator {
 
     /// The mounted tab may be absent while an animated menu or a close
     /// transaction still refers to it; callers must not assume a focus target.
-    pub(crate) fn tab_ref(&self, leaf: LeafId, item: Option<&PaneItem>) -> Option<ElementRef> {
+    pub(crate) fn tab_ref(&self, leaf: LeafId, item: Option<&TabItem>) -> Option<ElementRef> {
         self.gesture.tab_ref(&leaf, item?)
     }
-    pub(crate) fn register_tab(&self, leaf: LeafId, item: PaneItem, element: ElementRef) {
+    pub(crate) fn register_tab(&self, leaf: LeafId, item: TabItem, element: ElementRef) {
         self.gesture.register_tab(leaf, item, element);
     }
 
@@ -63,13 +61,21 @@ impl Coordinator {
     fn begin(
         &self,
         state: &ViewState,
-        item: Option<PaneItem>,
-    ) -> Option<(ElementRef, DragSession<LeafId, PaneItem, Preview>)> {
+        item: Option<TabItem>,
+    ) -> Option<(ElementRef, DragSession<LeafId, TabItem, Preview>)> {
+        let probe = std::env::var_os("OCTARIUM_DROP_PROBE").is_some();
         let capture = match item {
             Some(item) => state.capture_tab_drag(item),
             None => state.capture_pane_drag(),
-        }?;
+        };
+        if probe {
+            eprintln!("gesture begin: capture={}", capture.is_some());
+        }
+        let capture = capture?;
         let surface = (*self.surface.borrow())?;
+        if probe {
+            eprintln!("gesture begin: geometry={}", capture.geometry.is_some());
+        }
         if !capture
             .geometry
             .as_ref()?
@@ -103,7 +109,7 @@ impl Coordinator {
 fn target_at(
     capture: &Capture,
     at: (f32, f32),
-    bounds: &MeasuredTabs<LeafId, PaneItem>,
+    bounds: &MeasuredTabs<LeafId, TabItem>,
 ) -> Option<Preview> {
     let geometry = capture.geometry.as_ref()?;
     for (target, rect) in &geometry.projection.leaves {
@@ -173,7 +179,7 @@ fn target_at(
 pub(crate) fn tab(
     state: ViewState,
     interactive: Memo<bool>,
-    item: impl Fn() -> PaneItem + 'static,
+    item: impl Fn() -> TabItem + 'static,
     button: nsh_base::ButtonElement,
 ) -> impl IntoElement {
     claimed(
@@ -193,7 +199,7 @@ pub(crate) fn pane_grip(state: ViewState, button: nsh_base::ButtonElement) -> im
 fn claimed(
     state: ViewState,
     interactive: impl Fn() -> bool + 'static,
-    item: impl Fn() -> Option<PaneItem> + 'static,
+    item: impl Fn() -> Option<TabItem> + 'static,
     button: nsh_base::ButtonElement,
 ) -> nsh_core::element::View {
     let claim = state.clone();

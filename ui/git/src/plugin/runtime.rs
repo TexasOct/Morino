@@ -1,21 +1,23 @@
-//! Worker-side `FeatureRuntime` implementation for Git.
+//! Worker-side Git reader, overview cache, and sidebar scan coordination.
 
 use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
 };
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
 use octarium_ui_ipc::request::Requests;
-use octarium_ui_plugin::api::{
-    runtime::{FeatureRuntime, PollContext, PrewarmEvent, TaskKey},
-    scope::{DetachReason, ScopeAttachment, WorkspaceCatalog},
-};
 use octarium_ui_runtime::{
     prewarm::{PrewarmEntry, Prewarms},
-    scope::ScopeStamp,
+    scope::{PrewarmTarget, ScopeAttachment, WorkspaceCatalog},
+    tasks::TaskKey,
+    worker::{WorkerEvent, WorkerHost, WorkerPlugin},
 };
 use tokio::sync::mpsc::{self, error::TryRecvError};
 
@@ -47,6 +49,7 @@ pub(super) struct GitFeature {
     published_view: GitView,
     summaries: HashMap<WorkspaceKey, WorkspaceGitSummary>,
     publisher: Publisher,
+    request: Arc<AtomicU64>,
 }
 
 impl PrewarmEntry for Prewarm {
@@ -64,6 +67,7 @@ impl GitFeature {
         runtime: Runtime,
         intents: mpsc::Receiver<GitIntent>,
         publisher: Publisher,
+        request: Arc<AtomicU64>,
     ) -> Self {
         Self {
             runtime,
@@ -75,17 +79,18 @@ impl GitFeature {
             published_view: GitView::default(),
             summaries: HashMap::new(),
             publisher,
+            request,
         }
     }
 
-    fn current_scope(&self, active_request: u64) -> ScopeStamp {
+    fn current_scope(&self, active_request: u64) -> octarium_ui_runtime::scope::ScopeStamp {
         match &self.foreground {
-            Some(fg) => ScopeStamp {
+            Some(fg) => octarium_ui_runtime::scope::ScopeStamp {
                 request: fg.request,
                 service: Some(fg.service.clone()),
                 workspace: Some(fg.workspace.clone()),
             },
-            None => ScopeStamp {
+            None => octarium_ui_runtime::scope::ScopeStamp {
                 request: active_request,
                 service: None,
                 workspace: None,
@@ -115,18 +120,19 @@ impl GitFeature {
         self.published_view = GitView::default();
     }
 
-    fn maybe_refresh_summaries(&mut self, ctx: &mut PollContext<'_>) {
+    fn maybe_refresh_summaries(&mut self, host: &mut dyn WorkerHost, now: Instant) {
         let workspaces = self.catalog.workspaces.iter().map(|row| WorkspaceLocation {
             key: &row.key,
             root: &row.root,
             local: row.local,
         });
         let pending = self.pending_sweeps.clone();
+        let tasks = host.tasks();
         self.runtime
-            .refresh_summaries(self.catalog.connected, workspaces, ctx.now, |scan| {
-                ctx.tasks.cancel_owner("git:summary");
+            .refresh_summaries(self.catalog.connected, workspaces, now, |scan| {
+                tasks.cancel_owner("git:summary");
                 if let Some(scan) = scan {
-                    ctx.tasks.spawn(TaskKey::new("git:summary", 0), async move {
+                    tasks.spawn(TaskKey::new("git:summary", 0), async move {
                         if let Some(sweep) = scan.run().await {
                             pending.lock_or_recover().push_back(sweep);
                         }
@@ -134,14 +140,8 @@ impl GitFeature {
                 }
             });
     }
-}
 
-impl FeatureRuntime for GitFeature {
-    fn on_scope_attached(
-        &mut self,
-        scope: &ScopeAttachment<'_>,
-        _ctx: &mut PollContext<'_>,
-    ) -> Result<(), String> {
+    fn on_scope_attached(&mut self, scope: &ScopeAttachment<'_>) {
         if self.foreground.is_some() {
             self.withdraw_foreground(scope.request);
         }
@@ -171,10 +171,9 @@ impl FeatureRuntime for GitFeature {
             observation: Observation::default(),
         });
         self.publish(scope.request);
-        Ok(())
     }
 
-    fn on_scope_revealed(&mut self, scope: &ScopeAttachment<'_>, _ctx: &mut PollContext<'_>) {
+    fn on_scope_revealed(&mut self, scope: &ScopeAttachment<'_>) {
         self.runtime.reveal(&OverviewKey {
             service: scope.service.clone(),
             workspace: scope.workspace.clone(),
@@ -183,56 +182,44 @@ impl FeatureRuntime for GitFeature {
         self.publish(scope.request);
     }
 
-    fn on_scope_detached(
+    fn on_scope_detached(&mut self, active_request: u64) {
+        self.withdraw_foreground(active_request);
+        self.publish(active_request);
+    }
+
+    fn on_prewarm_start(&mut self, target: &PrewarmTarget<'_>) {
+        let key = OverviewKey {
+            service: target.service.clone(),
+            workspace: target.workspace.clone(),
+            root: target.root.to_path_buf(),
+        };
+        let prewarm = register_workspace(
+            target.requests,
+            target.requests.lane(),
+            target.service.clone(),
+            target.workspace,
+        )
+        .prewarm(key);
+        self.prewarms
+            .insert(target.workspace.clone(), target.service.clone(), prewarm);
+    }
+
+    fn on_prewarm_poll(
         &mut self,
-        _reason: DetachReason,
-        ctx: &mut PollContext<'_>,
-    ) -> Result<(), String> {
-        self.withdraw_foreground(ctx.active_request);
-        self.publish(ctx.active_request);
-        Ok(())
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        host: &mut dyn WorkerHost,
+    ) {
+        let Some(mut prewarm) = self.prewarms.take(workspace, service) else {
+            return;
+        };
+        self.runtime
+            .poll_prewarm(&mut prewarm, host.tasks().waker());
+        self.prewarms
+            .put(workspace.clone(), service.clone(), prewarm);
     }
 
-    fn on_prewarm(&mut self, event: PrewarmEvent<'_>, ctx: &mut PollContext<'_>) -> bool {
-        match event {
-            PrewarmEvent::Start(target) => {
-                let key = OverviewKey {
-                    service: target.service.clone(),
-                    workspace: target.workspace.clone(),
-                    root: target.root.to_path_buf(),
-                };
-                let prewarm = register_workspace(
-                    target.requests,
-                    target.requests.lane(),
-                    target.service.clone(),
-                    target.workspace,
-                )
-                .prewarm(key);
-                self.prewarms
-                    .insert(target.workspace.clone(), target.service.clone(), prewarm);
-                true
-            }
-            PrewarmEvent::Poll { workspace, service } => {
-                let Some(mut prewarm) = self.prewarms.take(workspace, service) else {
-                    return true;
-                };
-                self.runtime.poll_prewarm(&mut prewarm, ctx.tasks.waker());
-                self.prewarms
-                    .put(workspace.clone(), service.clone(), prewarm)
-            }
-            PrewarmEvent::Cancel { workspace, service } => {
-                self.prewarms.cancel(workspace, service);
-                true
-            }
-        }
-    }
-
-    fn on_catalog_updated(&mut self, catalog: &WorkspaceCatalog, ctx: &mut PollContext<'_>) {
-        self.catalog = catalog.clone();
-        self.maybe_refresh_summaries(ctx);
-    }
-
-    fn on_workspace_archived(&mut self, key: &WorkspaceKey, ctx: &mut PollContext<'_>) {
+    fn on_workspace_archived(&mut self, key: &WorkspaceKey, active_request: u64) {
         self.summaries.remove(key);
         self.prewarms.retain_workspace(key);
         if self
@@ -240,18 +227,59 @@ impl FeatureRuntime for GitFeature {
             .as_ref()
             .is_some_and(|fg| &fg.workspace == key)
         {
-            self.withdraw_foreground(ctx.active_request);
+            self.withdraw_foreground(active_request);
         }
-        self.publish(ctx.active_request);
+        self.publish(active_request);
     }
 
-    fn poll(&mut self, ctx: &mut PollContext<'_>) -> bool {
+    fn on_shutdown(&mut self, active_request: u64, host: &mut dyn WorkerHost) {
+        host.tasks().cancel_owner("git:summary");
+        while self.intents.try_recv().is_ok() {}
+        self.prewarms.drain_cancel();
+        self.withdraw_foreground(active_request);
+        self.publish(active_request);
+    }
+}
+
+impl WorkerPlugin for GitFeature {
+    fn id(&self) -> &'static str {
+        "octarium.git"
+    }
+
+    fn event(&mut self, event: WorkerEvent<'_>, host: &mut dyn WorkerHost) {
+        match event {
+            WorkerEvent::ScopeAttached { scope } => self.on_scope_attached(scope),
+            WorkerEvent::ScopeRevealed { scope } => self.on_scope_revealed(scope),
+            WorkerEvent::ScopeDetached { .. } => self.on_scope_detached(host.request()),
+            WorkerEvent::PrewarmStart { target } => self.on_prewarm_start(target),
+            WorkerEvent::PrewarmPoll { workspace, service } => {
+                self.on_prewarm_poll(workspace, service, host);
+            }
+            WorkerEvent::PrewarmCancel { workspace, service } => {
+                self.prewarms.cancel(workspace, service);
+            }
+            WorkerEvent::CatalogUpdated { catalog } => {
+                self.catalog = catalog.clone();
+                self.maybe_refresh_summaries(host, Instant::now());
+            }
+            WorkerEvent::Archived { key } => self.on_workspace_archived(key, host.request()),
+            WorkerEvent::Shutdown => self.on_shutdown(host.request(), host),
+            WorkerEvent::Connected
+            | WorkerEvent::SelectStarted { .. }
+            | WorkerEvent::LocaleChanged(_) => {}
+        }
+    }
+
+    fn poll(&mut self, host: &mut dyn WorkerHost) -> bool {
+        let active_request = host.request();
+        let current_request = self.request.load(Ordering::Acquire);
         let sweeps: Vec<_> = self.pending_sweeps.lock_or_recover().drain(..).collect();
+        let catalog = &self.catalog;
         for sweep in sweeps {
             self.runtime.apply_summaries(
                 sweep,
                 |key, root| {
-                    self.catalog
+                    catalog
                         .workspaces
                         .iter()
                         .any(|row| &row.key == key && row.root == root)
@@ -259,7 +287,7 @@ impl FeatureRuntime for GitFeature {
                 &mut self.summaries,
             );
         }
-        if !ctx.stopping {
+        if !host.stopping() {
             if let Some(fg) = &mut self.foreground {
                 let key = OverviewKey {
                     service: fg.service.clone(),
@@ -270,9 +298,9 @@ impl FeatureRuntime for GitFeature {
                     &mut fg.observation,
                     ObservationTurn {
                         key,
-                        request: ctx.active_request,
-                        current_request: &|| ctx.current_request.load(Ordering::Acquire),
-                        waker: ctx.tasks.waker(),
+                        request: active_request,
+                        current_request: &|| current_request,
+                        waker: host.tasks().waker(),
                     },
                     register_workspace(
                         &fg.requests,
@@ -283,14 +311,14 @@ impl FeatureRuntime for GitFeature {
                     &mut self.summaries,
                 );
             }
-            self.maybe_refresh_summaries(ctx);
+            self.maybe_refresh_summaries(host, Instant::now());
             for _ in 0..16 {
                 match self.intents.try_recv() {
                     Ok(intent) => {
                         let writes = self
                             .runtime
                             .register(
-                                &|| ctx.current_request.load(Ordering::Acquire),
+                                &|| current_request,
                                 self.foreground.as_mut().map(|fg| Foreground {
                                     service: &fg.service,
                                     observation: &mut fg.observation,
@@ -299,7 +327,7 @@ impl FeatureRuntime for GitFeature {
                             )
                             .submit(intent);
                         if writes {
-                            self.maybe_refresh_summaries(ctx);
+                            self.maybe_refresh_summaries(host, Instant::now());
                         }
                     }
                     Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
@@ -308,22 +336,23 @@ impl FeatureRuntime for GitFeature {
         }
         self.runtime
             .register(
-                &|| ctx.current_request.load(Ordering::Acquire),
+                &|| current_request,
                 self.foreground.as_mut().map(|fg| Foreground {
                     service: &fg.service,
                     observation: &mut fg.observation,
                 }),
                 &mut self.published_view,
             )
-            .tick(ctx.active_request);
-        self.publish(ctx.active_request)
+            .tick(active_request);
+        self.publish(active_request)
     }
 
-    fn on_shutdown(&mut self, ctx: &mut PollContext<'_>) {
-        ctx.tasks.cancel_owner("git:summary");
+    fn settled(&self) -> bool {
+        self.foreground.is_none()
+    }
+
+    fn finished(&mut self) {
         while self.intents.try_recv().is_ok() {}
         self.prewarms.drain_cancel();
-        self.withdraw_foreground(ctx.active_request);
-        self.publish(ctx.active_request);
     }
 }

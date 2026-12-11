@@ -1,4 +1,5 @@
 //! Mounted production tab text; AppKit scroll/paint behavior is a separate gate.
+use crate::nsh::window::feature_states;
 use nsh_core::{ApproxTextEngine, Core, EllipsizeMode, MountItem, Points, Size, element::Root};
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_ui_sessions::reading::row::{RowRecord, SessionRow};
@@ -12,33 +13,36 @@ const LONG_TITLE: &str =
 
 fn long_title_state() -> ViewState {
     let state = ViewState::fixture_unavailable();
+    crate::nsh::window::states::mount_test_window(&state);
     let key = key("long-title");
     state
         .model
         .update(|model| model.selected = Some(key.workspace.clone()));
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        store.rows = vec![SessionRow::from_record(RowRecord {
-            reading_namespace: 0,
-            key: key.clone(),
-            title: LONG_TITLE.into(),
-            state: octarium_domain::RuntimeState::Dormant,
-            revision: 1,
-            generation: Some(1),
-            incarnation: Some(1),
-            transcript: Default::default(),
-            composer: Default::default(),
-            completion: Default::default(),
-            agent: Default::default(),
-            session_settings: Default::default(),
-            subagents: Default::default(),
-            stop: Default::default(),
-            queue: Default::default(),
-            recovery_status: String::new(),
-            permissions: Vec::new(),
-            permission_timeout: None,
-            history_error: None,
-        })];
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            store.rows = vec![SessionRow::from_record(RowRecord {
+                reading_namespace: 0,
+                key: key.clone(),
+                title: LONG_TITLE.into(),
+                state: octarium_domain::RuntimeState::Dormant,
+                revision: 1,
+                generation: Some(1),
+                incarnation: Some(1),
+                transcript: Default::default(),
+                composer: Default::default(),
+                completion: Default::default(),
+                agent: Default::default(),
+                session_settings: Default::default(),
+                subagents: Default::default(),
+                stop: Default::default(),
+                queue: Default::default(),
+                recovery_status: String::new(),
+                permissions: Vec::new(),
+                permission_timeout: None,
+                history_error: None,
+            })];
+        });
+    }
     state.selected.set(Some(key));
     state.primary_surface.set(true);
     state
@@ -137,6 +141,9 @@ fn BrowserDockFixture() -> impl IntoElement {
     let links = Links::install();
     let notifications = Notifications::new();
     provide_context(notifications);
+    state.set_link_feedback(Rc::new(move |message, level| {
+        notifications.publish_at(message, level);
+    }));
     provide_context(BrowserFeedback(Rc::new(move |message, level| {
         notifications.publish_at(message, level);
     })));

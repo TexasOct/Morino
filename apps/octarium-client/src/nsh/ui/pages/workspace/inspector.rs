@@ -1,4 +1,6 @@
 //! Files, Subagents and Git panels mounted inside the workspace inspector.
+use crate::nsh::window::FilesHandle;
+use crate::nsh::window::feature_states;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
@@ -292,18 +294,19 @@ fn register_subagents(
     use octarium_ui_sessions::subagents::view::{Inspect, Scope, Source, SubagentsDrawerPage};
 
     let model = state.model;
-    let stores = state.stores.clone();
+    let stores = feature_states().sessions_store();
     let selected = state.active_session();
     let source = computed(move || {
         let selected = selected.get();
-        let row = octarium_ui_sessions::store::with_store(&stores, |store| {
-            store
-                .rows
-                .iter()
-                .find(|row| Some(&row.key) == selected.as_ref())
-                .cloned()
-        })
-        .flatten()?;
+        let row = stores.and_then(|signal| {
+            signal.with(|store| {
+                store
+                    .rows
+                    .iter()
+                    .find(|row| Some(&row.key) == selected.as_ref())
+                    .cloned()
+            })
+        })?;
         model.with(|model| {
             Some(Source {
                 scope: Scope {
@@ -357,24 +360,38 @@ fn register_files(
             .submit(intent)
             .map_err(UiText::verbatim)
     });
-    // One Files render subject per frame: host facts plus the window's store.
+    // One Files render subject per frame, read from the plugin's publication.
     let files_model = {
-        let state = state.clone();
+        let _handle = state
+            .connection
+            .as_ref()
+            .and_then(|connection| connection.feature::<FilesHandle>())
+            .cloned();
+        let facts = state.clone();
         Prop::bind(move || {
-            let (request, connected, selected) = state
+            let (request, connected, selected) = facts
                 .model
                 .with(|model| (model.request, model.connected, model.selected.clone()));
-            octarium_ui_files::store::snapshot(&state.stores, request, connected, selected.as_ref())
+            FilesDrawerModel {
+                request,
+                connected,
+                selected,
+                files: feature_states()
+                    .files
+                    .as_ref()
+                    .map(|files| files.publication().view)
+                    .unwrap_or_default(),
+            }
         })
     };
     let open = state.files_open_callback();
     let create = state.files_create_callback();
     let mutate = state.files_mutate_callbacks();
-    let inline = state
-        .files_window
+    let inline = feature_states()
+        .files()
         .inline_create(&state.files_window_api(), copy);
-    let inline_rename = state
-        .files_window
+    let inline_rename = feature_states()
+        .files()
         .inline_rename(&state.files_window_api(), copy);
     pages
         .register(Surface::Drawer, move || FilesDrawerPage {
@@ -389,6 +406,33 @@ fn register_files(
             copy,
         })
         .expect("the Files drawer is registered once");
+}
+
+/// The window facts the Files drawer renders one frame for.
+#[derive(Clone, PartialEq)]
+struct FilesDrawerModel {
+    request: u64,
+    connected: bool,
+    selected: Option<octarium_api::WorkspaceKey>,
+    files: octarium_ui_files::browser::FilesView,
+}
+
+impl octarium_ui_files::view::FilesModel for FilesDrawerModel {
+    fn request(&self) -> u64 {
+        self.request
+    }
+
+    fn connected(&self) -> bool {
+        self.connected
+    }
+
+    fn selected(&self) -> Option<&octarium_api::WorkspaceKey> {
+        self.selected.as_ref()
+    }
+
+    fn files(&self) -> &octarium_ui_files::browser::FilesView {
+        &self.files
+    }
 }
 
 fn register_git(
@@ -415,14 +459,23 @@ fn register_git(
     }));
     pages
         .register(Surface::Drawer, move || {
-            let stores = state.stores.clone();
-            let opener_state = state.clone();
+            let git_state = feature_states().git();
             provide_context(open.clone());
-            provide_context(octarium_ui_git::view::git::tiled::OpenGitTile(
-                octarium_ui_git::view::git::tile_opener(&opener_state.git_window()),
-            ));
+            if let Some(git) = git_state.clone() {
+                provide_context(octarium_ui_git::view::git::tiled::OpenGitTile(
+                    octarium_ui_git::kernel::opener(
+                        std::rc::Rc::new(git),
+                        crate::nsh::plugins::git_services(&state),
+                    ),
+                ));
+            }
             GitDrawerPage {
-                model: Prop::bind(move || octarium_ui_git::store::view(&stores)),
+                model: Prop::bind(move || {
+                    git_state
+                        .as_ref()
+                        .map(octarium_ui_git::kernel::GitState::view)
+                        .unwrap_or_default()
+                }),
                 submit: admit.clone(),
                 blocked: computed(|| false),
                 visible: computed(|| true),

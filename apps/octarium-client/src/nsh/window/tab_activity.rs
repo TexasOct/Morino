@@ -1,19 +1,42 @@
 //! One observer for the window, not one read receipt per mounted header.
+use super::*;
+use crate::nsh::window::feature_states;
+pub(in crate::nsh) use activity::Indicator;
 use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_ui_window::window::{
-    resource::ResourceKey,
-    tab::activity::{self, ClosedActivity},
-};
-
-use super::{pane::item::PaneItem, *};
 use octarium_ui_sessions::window::tab::SessionActivityTracker;
+use octarium_ui_window::{
+    plugin::{ResourceId, TabItem},
+    window::tab::activity::{self, ClosedActivity},
+};
 
 #[cfg(test)]
 mod tests;
 
-pub(in crate::nsh) use activity::Indicator;
-type TabKey = (WorkspaceKey, ResourceKey);
+type TabKey = (WorkspaceKey, ResourceId);
 pub(super) type Ledger = activity::Ledger<TabKey, Scope>;
+
+/// The kernel resource one backend identity stands for.
+fn activity_resource(
+    key: &octarium_api::identity::ResourceKey,
+) -> octarium_ui_window::plugin::ResourceId {
+    use octarium_api::identity::ResourceKey;
+    match key {
+        ResourceKey::Session(session) => octarium_ui_sessions::window::identity::item(session)
+            .key
+            .resource(),
+        ResourceKey::File(file) => {
+            octarium_ui_files::plugin::kernel::tab_key(&file.workspace, &file.file).resource()
+        }
+        ResourceKey::Workspace(workspace) => octarium_ui_window::plugin::ResourceId::new(
+            octarium_ui_plugin_wire::KindId::from_static("workspace"),
+            serde_json::to_string(workspace).unwrap_or_default(),
+        ),
+        ResourceKey::Backend(backend) => octarium_ui_window::plugin::ResourceId::new(
+            octarium_ui_plugin_wire::KindId::from_static("backend"),
+            serde_json::to_string(backend).unwrap_or_default(),
+        ),
+    }
+}
 
 fn group(key: &TabKey) -> &WorkspaceKey {
     &key.0
@@ -37,10 +60,10 @@ impl ViewState {
     pub(in crate::nsh) fn tab_indicator(
         &self,
         workspace: &WorkspaceKey,
-        item: &PaneItem,
+        item: &TabItem,
     ) -> Indicator {
         self.tab_activity
-            .with(|ledger| ledger.indicator(&(workspace.clone(), item.resource_key())))
+            .with(|ledger| ledger.indicator(&(workspace.clone(), item.key.resource())))
     }
 
     pub(super) fn observe_tab_activity(&self) {
@@ -50,7 +73,10 @@ impl ViewState {
             let active = state.active();
             let workspace = state.model.with(|m| m.selected.clone());
             let item = if active.primary_surface.get() {
-                active.selected.get().map(PaneItem::session)
+                active
+                    .selected
+                    .get()
+                    .map(|key| octarium_ui_sessions::window::identity::item(&key))
             } else {
                 workspace.as_ref().and_then(|workspace| {
                     state.placements.with(|p| {
@@ -67,34 +93,47 @@ impl ViewState {
             });
             let reading = workspace
                 .zip(item)
-                .map(|(workspace, item)| (workspace, item.resource_key()))
+                .map(|(workspace, item)| (workspace, item.key.resource()))
                 .filter(|_| available && state.tab_foreground.get());
             let closed: std::collections::HashSet<_> = state
                 .closed_tabs
                 .get()
                 .into_iter()
-                .map(|(workspace, item)| (workspace, item.resource_key()))
+                .map(|(workspace, item)| (workspace, item.key.resource()))
                 .collect();
             let mut observations = Vec::new();
             let mut retired = Vec::new();
-            octarium_ui_sessions::store::with_store(&state.stores, |sessions| {
-                state.model.with(|model| {
-                    tracker.borrow_mut().collect(
-                        model.connected,
-                        model.request,
-                        model.service.as_ref(),
-                        model.selected.as_ref(),
-                        &sessions.rows,
-                        &sessions.session_tabs,
-                        |key| reading.as_ref() == Some(key) || closed.contains(key),
-                        Scope::Native,
-                        |key, observed| observations.push((key, observed)),
-                        |key| retired.push(key),
-                    );
+            if let Some(signal) = feature_states().sessions_store() {
+                signal.with(|sessions| {
+                    state.model.with(|model| {
+                        tracker.borrow_mut().collect(
+                            model.connected,
+                            model.request,
+                            model.service.as_ref(),
+                            model.selected.as_ref(),
+                            &sessions.rows,
+                            &sessions.session_tabs,
+                            |key| {
+                                let resource = activity_resource(&key.1);
+                                let key = (key.0.clone(), resource);
+                                reading.as_ref() == Some(&key) || closed.contains(&key)
+                            },
+                            Scope::Native,
+                            |key, observed| {
+                                let resource = activity_resource(&key.1);
+                                observations.push(((key.0, resource), observed))
+                            },
+                            |key| {
+                                let resource = activity_resource(&key.1);
+                                retired.push((key.0.clone(), resource))
+                            },
+                        );
+                    });
                 });
-            });
+            }
             let mut released = Vec::new();
-            state.terminal_window.collect_activity(
+            octarium_ui_terminal::window::collect_activity(
+                &feature_states().terminal().mounts(),
                 Scope::Terminal,
                 |key, observed| observations.push((key, observed)),
                 |key| released.push(key),
@@ -113,7 +152,7 @@ impl ViewState {
                 next.close(&key);
             }
             for key in closed {
-                match super::kinds::closed_activity(&state, &key.1.kind()) {
+                match super::kinds::closed_activity(&state, &key.1.kind) {
                     ClosedActivity::Release => next.close(&key),
                     ClosedActivity::Read => next.read(&key),
                 }

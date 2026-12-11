@@ -9,10 +9,12 @@ use octarium_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::style::dimension;
-use octarium_ui_window::window::{
-    close::{CloseKind, ClosePrompt},
-    rename::RenameError,
-    tab::Tab,
+use octarium_ui_window::{
+    plugin::TabParts,
+    window::{
+        close::{CloseKind, ClosePrompt},
+        rename::RenameError,
+    },
 };
 
 use super::icons::file_source;
@@ -31,6 +33,38 @@ pub struct FileTab<'a> {
 }
 
 impl FileTab<'_> {
+    /// This tab's appearance as data.
+    pub fn parts(&self) -> TabParts {
+        let name = self.entry_name();
+        let mut parts = TabParts::new(
+            self.title(),
+            nsh_core::element::svg(move || file_source(&name))
+                .size(px(dimension::FILE_TREE_ICON))
+                .flex_none()
+                .into_element(),
+        );
+        parts.close_title = self.title();
+        parts.accessibility = self.accessibility();
+        parts.dirty = self.dirty();
+        parts
+    }
+
+    fn accessibility(&self) -> String {
+        let (message, argument) = if self.dirty() {
+            (MessageId::FileTabDirty, "name")
+        } else {
+            (MessageId::ShellSelectFile, "title")
+        };
+        let qualified = self.qualified();
+        match self.copy {
+            Some(copy) => copy.with(|i18n| {
+                i18n.borrow_mut()
+                    .tr(message, &[(argument, UiValue::Text(qualified))])
+            }),
+            None => qualified,
+        }
+    }
+
     pub fn entry_name(&self) -> String {
         file_entry_name(self.file)
     }
@@ -39,6 +73,11 @@ impl FileTab<'_> {
         self.label
             .as_ref()
             .map_or_else(|| self.entry_name(), |label| label.name.clone())
+    }
+
+    /// The label close menus and confirmations use.
+    pub fn close_title(&self) -> String {
+        self.title()
     }
 
     fn qualified(&self) -> String {
@@ -65,45 +104,6 @@ impl FileTab<'_> {
         } else {
             CloseKind::Direct
         }
-    }
-}
-
-impl Tab for FileTab<'_> {
-    fn title(&self) -> String {
-        Self::title(self)
-    }
-
-    fn close_title(&self) -> String {
-        self.title()
-    }
-
-    fn accessibility(&self) -> String {
-        let (message, argument) = if self.dirty() {
-            (MessageId::FileTabDirty, "name")
-        } else {
-            (MessageId::ShellSelectFile, "title")
-        };
-        let qualified = self.qualified();
-        match self.copy {
-            Some(copy) => copy.with(|i18n| {
-                i18n.borrow_mut()
-                    .tr(message, &[(argument, UiValue::Text(qualified))])
-            }),
-            None => qualified,
-        }
-    }
-
-    fn dirty(&self) -> bool {
-        Self::dirty(self)
-    }
-
-    /// The Files tree's own artwork, at the tree's size.
-    fn decoration(&self) -> AnyElement {
-        let name = self.entry_name();
-        nsh_core::element::svg(move || file_source(&name))
-            .size(px(dimension::FILE_TREE_ICON))
-            .flex_none()
-            .into_element()
     }
 }
 
@@ -226,30 +226,7 @@ pub fn unsaved_documents(view: &crate::editor::EditorView) -> usize {
         .count()
 }
 
-/// Facts the window publishes to build a file tab.
-pub struct TabHost {
-    pub label: Option<FileTabLabel>,
-    pub connected: bool,
-    pub copy: Option<Copy>,
-}
-
 pub const KIND_ID: KindId = KindId::from_static("file");
-pub const NATIVE_BODY: Option<&'static str> = Some("editor");
-
-/// Builds a file tab from its identity and published host facts.
-pub fn build_tab<'a>(
-    identity: &'a dyn std::any::Any,
-    host: Option<Box<dyn std::any::Any>>,
-) -> Option<Box<dyn Tab + 'a>> {
-    let file = identity.downcast_ref::<WorkspaceFileId>()?;
-    let host = *host?.downcast::<TabHost>().ok()?;
-    Some(Box::new(FileTab {
-        file,
-        label: host.label,
-        connected: host.connected,
-        copy: host.copy,
-    }))
-}
 
 /// The confirmation copy for closing one file. A connected editor asks for a
 /// decision; an unsaved buffer of a disconnected lane asks to confirm.

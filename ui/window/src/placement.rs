@@ -1,16 +1,15 @@
 //! Canonical resource identity and placement; navigation is not resource close.
 
-use std::collections::{HashMap, HashSet};
+pub use crate::plugin::ResourceId;
 
-use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
-use octarium_domain::workspace::{BrowserTabId, BrowserUrl, WorkspaceFileId};
-use octarium_ui_plugin_wire::KindId;
+use std::collections::HashMap;
+
+use octarium_api::WorkspaceKey;
 
 use crate::{
     closing::CloseCapture,
     dock::tiling::{LeafId, Projection, Rect},
-    pane::PaneItem,
-    window::resource::ResourceKey,
+    plugin::TabItem,
 };
 
 impl Placements {
@@ -24,20 +23,19 @@ impl Placements {
                 capture.workspace.as_ref().is_some_and(|workspace| {
                     self.resources.get(&ResourcePlacementId {
                         workspace: workspace.clone(),
-                        identity: identity.clone(),
+                        resource: identity.clone(),
                     }) == Some(&capture.leaf)
                 })
             })
     }
 }
 
-pub type Destinations = crate::window::drag::TabOrder<PaneItem>;
+pub type Destinations = crate::window::drag::TabOrder<TabItem>;
 
 #[derive(Clone, Default)]
 pub struct Placements {
     pub destinations: HashMap<(WorkspaceKey, LeafId), Destinations>,
     /// Explicit restore provenance, never inferred from a missing native owner.
-    pub unopened_files: HashSet<(WorkspaceKey, WorkspaceFileId)>,
     /// Native body id to its canonical resource and owning leaf. The window
     /// never names a body kind: the tab kind registers its body id.
     pub bodies: HashMap<&'static str, LeafId>,
@@ -46,32 +44,33 @@ pub struct Placements {
     pub resources: HashMap<ResourcePlacementId, LeafId>,
     pub canonical: HashMap<&'static str, ResourcePlacementId>,
     /// Kind-owned logical identity. The app installs its tab-kind registry here;
-    /// the window never matches resource kinds itself.
-    pub logical: Option<fn(&ResourceIdentity) -> Option<ResourceKey>>,
+    /// the window never matches resource kinds itself. A closure, not a bare
+    /// function, so it can reach the installed plugin host.
+    pub logical: Option<std::rc::Rc<dyn Fn(&ResourceId) -> Option<ResourceId>>>,
 }
 
 impl PartialEq for Placements {
     fn eq(&self, other: &Self) -> bool {
         self.destinations == other.destinations
-            && self.unopened_files == other.unopened_files
             && self.bodies == other.bodies
             && self.resources == other.resources
             && self.canonical == other.canonical
     }
 }
 
-pub type BrowserUrls = HashMap<(WorkspaceKey, BrowserTabId), BrowserUrl>;
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ResourcePlacementId {
     pub workspace: WorkspaceKey,
-    pub identity: ResourceIdentity,
+    pub resource: ResourceId,
 }
 
 impl Placements {
     /// Install the app's kind registry as the source of logical identity.
-    pub fn with_logical(mut self, logical: fn(&ResourceIdentity) -> Option<ResourceKey>) -> Self {
-        self.logical = Some(logical);
+    pub fn with_logical(
+        mut self,
+        logical: impl Fn(&ResourceId) -> Option<ResourceId> + 'static,
+    ) -> Self {
+        self.logical = Some(std::rc::Rc::new(logical));
         self
     }
 
@@ -84,10 +83,10 @@ impl Placements {
         if resource.workspace != known.workspace {
             return false;
         }
-        let Some(logical) = self.logical else {
+        let Some(logical) = &self.logical else {
             return false;
         };
-        match (logical(&resource.identity), logical(&known.identity)) {
+        match (logical(&resource.resource), logical(&known.resource)) {
             (Some(a), Some(b)) => a == b,
             _ => false,
         }
@@ -100,7 +99,7 @@ impl Placements {
         &self,
         workspace: &WorkspaceKey,
         leaf: LeafId,
-        item: &PaneItem,
+        item: &TabItem,
         primary_surface: bool,
         surface: LeafSurface,
     ) -> bool {
@@ -118,7 +117,7 @@ impl Placements {
 
     /// Make `item` the selected destination of `leaf` and drop duplicate tabs of
     /// the same item from other leaves in this workspace.
-    pub fn place_item(&mut self, workspace: &WorkspaceKey, item: &PaneItem, leaf: LeafId) {
+    pub fn place_item(&mut self, workspace: &WorkspaceKey, item: &TabItem, leaf: LeafId) {
         for ((owning, other), tabs) in &mut self.destinations {
             if owning == workspace && *other != leaf {
                 tabs.items.retain(|known| known != item);
@@ -138,10 +137,6 @@ impl Placements {
     }
 
     pub fn place_resource(&mut self, resource: ResourcePlacementId, leaf: LeafId) {
-        if let ResourceIdentity::File { file, .. } = &resource.identity {
-            self.unopened_files
-                .remove(&(resource.workspace.clone(), file.clone()));
-        }
         // Admission must guard this SAME complete set before any mutation.
         let replaced: Vec<_> = self
             .resources
@@ -187,50 +182,11 @@ pub enum LeafSurface {
     Secondary,
 }
 
-impl ResourceIdentity {
-    /// The registered close kind for this identity.
-    pub fn kind(&self) -> KindId {
-        match self {
-            Self::Session { .. } => KindId::from_static("session"),
-            Self::File { .. } => KindId::from_static("file"),
-            Self::Terminal { .. } => KindId::from_static("terminal"),
-            Self::Dock { kind, .. } => kind.clone(),
-        }
-    }
-}
-
 impl ResourcePlacementId {
     /// Exact identity: the window compares only what the kind put in the record.
     pub fn same_identity(&self, other: &Self) -> bool {
         self == other
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum ResourceIdentity {
-    Session {
-        /// Immutable workspace acquisition request, never the active selection.
-        authority_request: u64,
-        key: SessionKey,
-        service: Option<ServiceId>,
-        incarnation: Option<u64>,
-        generation: Option<u64>,
-        revision: u64,
-    },
-    File {
-        file: WorkspaceFileId,
-        incarnation: u64,
-    },
-    Terminal {
-        binding_request: u64,
-    },
-    /// A kind that renders entirely inside the Dock and owns no backend
-    /// resource of the window's own. Its registered merge key is the whole
-    /// placement identity: every tab of that kind with one key is one window.
-    Dock {
-        kind: KindId,
-        key: String,
-    },
 }
 
 #[cfg(test)]
@@ -242,17 +198,18 @@ mod tests {
         use crate::dock::tiling::{Axis, Tiling};
         use octarium_api::BackendId;
         use octarium_domain::workspace::WorkspaceId;
+        use octarium_ui_plugin_wire::KindId;
         let workspace = WorkspaceKey {
             backend: BackendId::parse("backend").unwrap(),
             workspace: WorkspaceId::parse("project").unwrap(),
         };
         let first = ResourcePlacementId {
             workspace: workspace.clone(),
-            identity: ResourceIdentity::Terminal { binding_request: 1 },
+            resource: ResourceId::new(KindId::from_static("demo"), "1"),
         };
         let second = ResourcePlacementId {
             workspace,
-            identity: ResourceIdentity::Terminal { binding_request: 2 },
+            resource: ResourceId::new(KindId::from_static("demo"), "2"),
         };
         let mut tree = Tiling::default();
         let right = tree.split(LeafId(0), Axis::Horizontal, usize::MAX).unwrap();

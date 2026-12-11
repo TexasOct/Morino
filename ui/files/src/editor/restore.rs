@@ -1,11 +1,7 @@
 //! Editor admission for a selected, persisted file tab.
-use octarium_domain::workspace::{WorkspaceFileId, WorkspacePanelPayload};
+use octarium_domain::workspace::WorkspaceFileId;
 
 use super::{Editor, FileNavigation};
-
-pub fn saved_tab(file: &WorkspaceFileId) -> WorkspacePanelPayload {
-    WorkspacePanelPayload::File(file.clone())
-}
 
 pub fn selected_navigation(
     editor: Editor,

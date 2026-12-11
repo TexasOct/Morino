@@ -1,9 +1,10 @@
 //! Terminal runtime and window plugin installation, handle, and lifecycle callbacks.
+//!
+//! [`build`] creates the worker half ([`TerminalFeature`]) and the UI handle
+//! that shares its retained registry. The window half is
+//! [`crate::kernel::plugin`], built on the window plugin kernel.
 
-use octarium_ui_plugin::{
-    api::runtime::{FeatureRuntime, RuntimeEnv},
-    plugin::Plugin,
-};
+use octarium_ui_runtime::worker::RuntimeEnv;
 
 use crate::binding::{BindingOwner, Retained};
 
@@ -14,34 +15,20 @@ mod runtime;
 mod tests;
 
 pub use self::handle::TerminalHandle;
+pub use self::runtime::TerminalFeature;
 
-pub fn install<O: BindingOwner + Send + Sync + 'static>(
+/// Build the Terminal worker and the UI handle that share one retained registry.
+pub fn build<O: BindingOwner + Send + Sync + 'static>(
     env: &RuntimeEnv,
-) -> (TerminalHandle<O>, Box<dyn FeatureRuntime>) {
+) -> (TerminalHandle<O>, TerminalFeature<O>) {
     let retained = Retained::<O>::default();
     let handle = TerminalHandle {
         retained: retained.clone(),
         request: env.request.clone(),
     };
-    let feature = Box::new(runtime::TerminalFeature { retained });
+    let feature = TerminalFeature {
+        retained,
+        request: env.request.clone(),
+    };
     (handle, feature)
-}
-
-pub fn plugin<O: BindingOwner + Send + Sync + 'static>(
-    env: Option<&RuntimeEnv>,
-) -> Plugin<TerminalHandle<O>> {
-    let (handle, feature) = env.map(install::<O>).unzip();
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    let kinds = vec![crate::view::KIND_ID];
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-    let kinds = Vec::new();
-    let manifest = octarium_ui_plugin_wire::PluginManifest::builtin("octarium.terminal", kinds);
-    Plugin {
-        extra_handles: Vec::new(),
-        feature,
-        gate: None,
-        window: None,
-        manifest,
-        handle,
-    }
 }

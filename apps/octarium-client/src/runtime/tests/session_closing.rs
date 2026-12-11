@@ -84,7 +84,7 @@ pub(crate) fn key() -> SessionKey {
 }
 
 pub(in crate::runtime) fn worker() -> Worker {
-    let env = octarium_ui_runtime::feature::RuntimeEnv {
+    let env = octarium_ui_runtime::worker::RuntimeEnv {
         request: Arc::new(AtomicU64::new(1)),
         stop: Arc::new(AtomicBool::new(false)),
         worker_notify: Arc::default(),
@@ -139,37 +139,29 @@ impl Harness {
         let worker_notify = Arc::new(tokio::sync::Notify::new());
         let ui_wake = worker.latest.lock().unwrap().model_wake.clone();
         worker.ui_wake = ui_wake.clone();
-        let env = octarium_ui_runtime::feature::RuntimeEnv {
+        let env = octarium_ui_runtime::worker::RuntimeEnv {
             request: worker.request.clone(),
             stop: worker.stop.clone(),
             worker_notify: worker_notify.clone(),
             ui_wake,
             client_directory: std::path::PathBuf::new(),
         };
-        let mut feature_handles = octarium_ui_runtime::feature::FeatureHandles::default();
+        let mut feature_owner = crate::runtime::FeatureOwner::default();
+        let (files, files_feature) = octarium_ui_files::plugin::build::<RemoteWorkspace, _>(
+            &env,
+            crate::preferences::ClientDraftPersistenceHost,
+        );
+        feature_owner.files = Some(files.clone());
+        let (sessions, sessions_feature) = octarium_ui_sessions::plugin::build::<RemoteWorkspace>(
+            &env,
+            crate::async_runtime::runtime().clone(),
+            None,
+        );
+        feature_owner.sessions = Some(sessions.clone());
         worker.with_workspace_runtime(|_, ws| {
-            octarium_ui_files::runtime::install::<RemoteWorkspace, _>(
-                &env,
-                &mut feature_handles,
-                ws.features_mut(),
-                crate::preferences::ClientDraftPersistenceHost,
-            );
-            octarium_ui_sessions::runtime::install::<RemoteWorkspace>(
-                &env,
-                &mut feature_handles,
-                ws.features_mut(),
-                crate::async_runtime::runtime().clone(),
-                None,
-            );
+            ws.workers_mut().register(Box::new(files_feature));
+            ws.workers_mut().register(Box::new(sessions_feature));
         });
-        let files = feature_handles
-            .get::<octarium_ui_files::runtime::FilesHandle<RemoteWorkspace>>()
-            .expect("files feature installed")
-            .clone();
-        let sessions = feature_handles
-            .get::<octarium_ui_sessions::runtime::SessionsHandle>()
-            .expect("sessions feature installed")
-            .clone();
         sessions.register_close_authority_for_test(
             1,
             CloseAuthority {
@@ -189,7 +181,7 @@ impl Harness {
             presentation: worker.presentation.clone(),
             locale: worker.locale.clone(),
             panes,
-            features: Arc::new(feature_handles),
+            features: Arc::new(feature_owner),
             registry_refreshes: Default::default(),
             projects: mpsc::sync_channel(1).0,
             workspace_lanes: worker.workspace_lanes.clone(),

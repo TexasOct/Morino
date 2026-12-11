@@ -1,4 +1,5 @@
 //! Real Editor Actor activation/placement regressions; no physical PTY evidence.
+use crate::nsh::window::feature_states;
 use octarium_ui_window::dock::tiling::{Edge, LeafId};
 
 use crate::nsh::window::tests::files::*;
@@ -10,11 +11,11 @@ fn inactive_file_drag_waits_for_actor_ack_and_moves_only_the_captured_file() {
         open(&state, &editor, &scope, "x");
         open(&state, &editor, &scope, "y");
         let before_documents = editor.view().documents;
-        let capture = state.capture_tab_drag(PaneItem::file(file("x"))).unwrap();
+        let capture = state.capture_tab_drag(item(&scope, "x")).unwrap();
         let tree = state.topology.get();
         let placements = state.placements.get();
         assert_eq!(state.drop_tab_at(&capture, LeafId(0), Edge::Right), None);
-        assert!(state.files_window.activating.get());
+        assert!(feature_states().files().window().activating.get());
         assert!(state.drag_activation.borrow().is_some());
         // Even a fast Actor reply cannot publish navigation before its poll.
         assert_eq!(state.topology.get(), tree);
@@ -23,35 +24,29 @@ fn inactive_file_drag_waits_for_actor_ack_and_moves_only_the_captured_file() {
             state.poll_drag_activation();
             state.drag_activation.borrow().is_none()
         });
-        assert!(!state.files_window.activating.get());
+        assert!(!feature_states().files().window().activating.get());
         assert_eq!(editor.view().active, Some(file("x")));
         let leaves = state.topology.get().leaves();
         assert_eq!(leaves.len(), 2);
         let target = *leaves.iter().find(|leaf| **leaf != LeafId(0)).unwrap();
-        assert_eq!(
-            Pane::new(&state).items().get(),
-            vec![PaneItem::file(file("y"))]
-        );
-        assert_eq!(
-            Pane::new(&state).selected().get(),
-            Some(PaneItem::file(file("y")))
-        );
+        assert_eq!(Pane::new(&state).items().get(), vec![item(&scope, "y")]);
+        assert_eq!(Pane::new(&state).selected().get(), Some(item(&scope, "y")));
         let destination = state.for_leaf(target.0);
         assert_eq!(
             Pane::new(&destination).items().get(),
-            vec![PaneItem::file(file("x"))]
+            vec![item(&scope, "x")]
         );
         assert_eq!(
             Pane::new(&destination).selected().get(),
-            Some(PaneItem::file(file("x")))
+            Some(item(&scope, "x"))
         );
         assert!(editor.view().documents == before_documents);
         let current = state.placements.get();
         for (identity, original) in &placements.resources {
-            let expected = match &identity.identity {
-                crate::nsh::window::pane::placement::ResourceIdentity::File {
-                    file: moved, ..
-                } if moved == &file("x") => target,
+            let expected = match octarium_ui_files::plugin::kernel::FileResource::from_id(
+                &identity.resource,
+            ) {
+                Some(known) if known.file == file("x") => target,
                 _ => *original,
             };
             assert_eq!(current.resources.get(identity), Some(&expected));
@@ -68,22 +63,19 @@ fn drag_rejects_same_request_but_replaced_full_file_scope() {
         let (state, editor, mut scope, source) = fixture();
         open(&state, &editor, &scope, "x");
         open(&state, &editor, &scope, "y");
-        let capture = state.capture_tab_drag(PaneItem::file(file("x"))).unwrap();
+        let capture = state.capture_tab_drag(item(&scope, "x")).unwrap();
         let tree = state.topology.get();
         let placements = state.placements.get();
         scope.incarnation += 1;
         // Reattach the actual actor, not just the cached client projection.
         editor.attach(scope.clone(), source).unwrap();
         wait(|| editor.view().scope.as_ref() == Some(&scope));
-        octarium_ui_files::store::write(&state.stores, |files| {
-            files.view.scope = Some(scope.clone());
-        });
         assert!(
             !state.drag_fresh(&capture),
             "old full-scope capture must be stale"
         );
         assert_eq!(state.drop_tab_at(&capture, LeafId(0), Edge::Right), None);
-        assert!(!state.files_window.activating.get());
+        assert!(!feature_states().files().window().activating.get());
         assert_eq!(state.topology.get(), tree);
         assert!(state.placements.get() == placements);
     });
@@ -95,7 +87,7 @@ fn completed_old_activation_ack_cannot_publish_after_full_scope_replacement() {
         let (state, editor, mut scope, source) = fixture();
         open(&state, &editor, &scope, "x");
         open(&state, &editor, &scope, "y");
-        let capture = state.capture_tab_drag(PaneItem::file(file("x"))).unwrap();
+        let capture = state.capture_tab_drag(item(&scope, "x")).unwrap();
         let tree = state.topology.get();
         let placements = state.placements.get();
         assert_eq!(state.drop_tab_at(&capture, LeafId(0), Edge::Right), None);
@@ -106,12 +98,9 @@ fn completed_old_activation_ack_cannot_publish_after_full_scope_replacement() {
         scope.incarnation += 1;
         editor.attach(scope.clone(), source).unwrap();
         wait(|| editor.view().scope.as_ref() == Some(&scope));
-        octarium_ui_files::store::write(&state.stores, |files| {
-            files.view.scope = Some(scope.clone());
-        });
         state.poll_drag_activation();
         assert!(state.drag_activation.borrow().is_none());
-        assert!(!state.files_window.activating.get());
+        assert!(!feature_states().files().window().activating.get());
         assert_eq!(state.topology.get(), tree);
         assert!(state.placements.get() == placements);
     });
@@ -121,9 +110,9 @@ fn terminal(state: &ViewState) {
     use octarium_ui_terminal::view::{TerminalActions, TerminalTabState};
     let no = computed(|| false);
     let noop: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(|| {});
-    state
-        .terminal_window
-        .mounts
+    feature_states()
+        .terminal()
+        .mounts()
         .projections_for_test()
         .update(|p| {
             p.insert(
@@ -162,42 +151,51 @@ fn terminal_drag_selects_the_remaining_file_without_moving_its_resource() {
         terminal(&state);
         let pane = Pane::new(&state);
         pane.open_terminal_binding(10);
-        assert_eq!(pane.selected().get(), Some(PaneItem::terminal(10)));
+        assert_eq!(
+            pane.selected().get(),
+            Some(octarium_ui_terminal::kernel::TerminalTabs::item(10, None))
+        );
         let before = state.placements.get();
-        let capture = state.capture_tab_drag(PaneItem::terminal(10)).unwrap();
+        let capture = state
+            .capture_tab_drag(octarium_ui_terminal::kernel::TerminalTabs::item(10, None))
+            .unwrap();
         let target = state.drop_tab_at(&capture, LeafId(0), Edge::Right).unwrap();
-        assert_eq!(pane.items().get(), vec![PaneItem::file(file("y"))]);
-        assert_eq!(pane.selected().get(), Some(PaneItem::file(file("y"))));
+        assert_eq!(pane.items().get(), vec![item(&scope, "y")]);
+        assert_eq!(pane.selected().get(), Some(item(&scope, "y")));
         assert_eq!(
             state
                 .placements
                 .with(|p| p.destinations[&(scope.workspace.clone(), LeafId(0))]
                     .selected
                     .clone()),
-            Some(PaneItem::file(file("y")))
+            Some(item(&scope, "y"))
         );
         assert!(!state.primary_surface.get());
         let destination = state.for_leaf(target.0);
         assert_eq!(
             Pane::new(&destination).items().get(),
-            vec![PaneItem::terminal(10)]
+            vec![octarium_ui_terminal::kernel::TerminalTabs::item(10, None)]
         );
         assert_eq!(
             Pane::new(&destination).selected().get(),
-            Some(PaneItem::terminal(10))
+            Some(octarium_ui_terminal::kernel::TerminalTabs::item(10, None))
         );
         assert_eq!(editor.view().active, Some(file("y")));
         let after = state.placements.get();
         for (resource, leaf) in &before.resources {
-            if matches!(
-                resource.identity,
-                crate::nsh::window::pane::placement::ResourceIdentity::File { .. }
-            ) {
+            if octarium_ui_files::plugin::kernel::FileResource::from_id(&resource.resource)
+                .is_some()
+            {
                 assert_eq!(after.resources.get(resource), Some(leaf));
             }
         }
         assert_eq!(
-            state.terminal_window.mounts.projections_for_test().get()[&10].request,
+            feature_states()
+                .terminal()
+                .mounts()
+                .projections_for_test()
+                .get()[&10]
+                .request,
             10
         );
         assert!(state.closes.get().requests.is_empty());

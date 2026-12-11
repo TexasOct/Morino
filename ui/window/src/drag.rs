@@ -12,8 +12,8 @@ use octarium_ui_theme::style::dimension;
 
 use crate::{
     closing::CloseQueue,
-    pane::PaneItem,
     placement::{Placements, ResourcePlacementId},
+    plugin::TabItem,
 };
 
 #[derive(Clone, PartialEq)]
@@ -88,7 +88,7 @@ pub struct DragPreview {
 #[derive(Clone)]
 pub struct DragCapture {
     pub source: LeafId,
-    pub item: Option<PaneItem>,
+    pub item: Option<TabItem>,
     pub resource: Option<ResourcePlacementId>,
     pub workspace: WorkspaceKey,
     pub request: u64,
@@ -97,7 +97,7 @@ pub struct DragCapture {
     pub placements: Placements,
     pub closes: CloseQueue,
     pub selections: Vec<(Option<SessionKey>, bool, u64)>,
-    pub observed: Vec<(PaneItem, ResourcePlacementId)>,
+    pub observed: Vec<(TabItem, ResourcePlacementId)>,
     pub authority: Option<Arc<dyn Any>>,
     pub geometry: Option<Geometry>,
 }
@@ -178,8 +178,8 @@ pub struct DragActivation {
 
 #[cfg(test)]
 mod tests {
-    use octarium_api::{BackendId, SessionKey};
-    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use octarium_api::BackendId;
+    use octarium_domain::workspace::WorkspaceId;
 
     use super::*;
 
@@ -190,14 +190,8 @@ mod tests {
             workspace: WorkspaceId::parse("one").unwrap(),
         };
         let mut placements = Placements::default();
-        let tab_a = PaneItem::session(SessionKey {
-            workspace: workspace.clone(),
-            session: SessionId::new("a"),
-        });
-        let tab_b = PaneItem::session(SessionKey {
-            workspace: workspace.clone(),
-            session: SessionId::new("b"),
-        });
+        let tab_a = TabItem::bare(crate::plugin::TabKey::new(KindId::from_static("demo"), "a"));
+        let tab_b = TabItem::bare(crate::plugin::TabKey::new(KindId::from_static("demo"), "b"));
         placements.destinations.insert(
             (workspace.clone(), LeafId(0)),
             crate::placement::Destinations {

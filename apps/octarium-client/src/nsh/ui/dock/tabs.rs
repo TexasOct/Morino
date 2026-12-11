@@ -3,6 +3,7 @@
 //! This module answers what a tab *is*: its captured identity, its label, its
 //! command inventory and its drag admission. The strip, the rows, the close
 //! target and the panel menus live in `octarium_ui_window::dock::tabs`.
+use crate::nsh::window::feature_states;
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_base::ButtonElement;
@@ -12,20 +13,17 @@ use octarium_i18n::message::MessageId;
 use octarium_ui_sessions::reading::row::SessionRow;
 use octarium_ui_theme::style::StatusLight;
 use octarium_ui_window::{
-    dock::tabs::{DockTabHost, DockTabRow, DockTabs},
+    dock::tabs::{DockStripHost, DockTabRow, DockTabs},
     window::tab::activity::Outcome,
 };
 
 use crate::nsh::{
     ui::shell::layout::Layout,
     window::{
-        ViewState,
-        model::Model,
-        pane::{item::PaneItem, projection::Pane},
-        tab_activity::Indicator,
-        tabs::TabCopy,
+        ViewState, model::Model, pane::projection::Pane, tab_activity::Indicator, tabs::TabCopy,
     },
 };
+use octarium_ui_window::plugin::TabItem;
 
 #[derive(Clone, PartialEq)]
 struct Identity {
@@ -35,8 +33,8 @@ struct Identity {
     incarnation: Option<u64>,
 }
 impl Identity {
-    fn capture(item: &PaneItem, model: &Model, rows: &[SessionRow]) -> Option<Self> {
-        let key = item.as_session()?;
+    fn capture(item: &TabItem, model: &Model, rows: &[SessionRow]) -> Option<Self> {
+        let key = octarium_ui_sessions::window::identity::key(item)?;
         let mut matches = rows.iter().filter(|row| &row.key == key);
         let row = matches.next()?;
         matches.next().is_none().then(|| Self {
@@ -90,7 +88,7 @@ impl MenuScope {
 }
 #[derive(Clone, PartialEq)]
 struct TabRow {
-    item: PaneItem,
+    item: TabItem,
     scope: MenuScope,
     title: String,
     close_title: String,
@@ -103,7 +101,7 @@ struct TabRow {
 impl TabRow {
     /// A row whose item already left the pane. It renders disabled so a
     /// delayed menu event cannot act on it.
-    fn gone(item: PaneItem) -> Self {
+    fn gone(item: TabItem) -> Self {
         Self {
             item,
             scope: MenuScope {
@@ -123,7 +121,7 @@ impl TabRow {
 
 #[cfg(test)]
 pub(in crate::nsh) fn session_tab_presentation(
-    state: &ViewState,
+    _state: &ViewState,
     key: &SessionKey,
 ) -> (
     String,
@@ -136,24 +134,27 @@ pub(in crate::nsh) fn session_tab_presentation(
         ))),
         SignalEquals::Never,
     );
-    let saved = state
-        .sessions_window
+    let saved = feature_states()
+        .sessions()
         .saved_session_tab_labels
         .get_untracked();
-    use octarium_ui_window::window::tab::Tab;
     let cached = saved
         .as_ref()
         .filter(|(workspace, _)| workspace == &key.workspace)
         .and_then(|(_, labels)| labels.get(&key.session.0));
-    let row = octarium_ui_sessions::store::row(&state.stores, key);
-    let facts = octarium_ui_sessions::store::tab_facts(&state.stores, key, cached);
+    let row = feature_states()
+        .sessions_store()
+        .and_then(|store| octarium_ui_sessions::store::row(store, key));
+    let facts = feature_states()
+        .sessions_store()
+        .map(|store| octarium_ui_sessions::store::tab_facts(store, key, cached));
     let tab = octarium_ui_sessions::window::tab::SessionTab {
         facts: facts.unwrap_or_default(),
         state: row.as_ref().map(|row| row.state.clone()),
         status: None,
         copy: Some(copy.read_only()),
     };
-    (tab.title(), tab.agent(), row.is_some())
+    (tab.parts().title, tab.agent(), row.is_some())
 }
 
 /// One leaf's registered tab strip.
@@ -168,7 +169,7 @@ struct Strip {
 }
 
 impl Strip {
-    fn status(&self, key: PaneItem) -> Memo<StatusLight> {
+    fn status(&self, key: TabItem) -> Memo<StatusLight> {
         let rows = self.rows;
         computed(move || {
             rows.with(|rows| {
@@ -180,15 +181,15 @@ impl Strip {
     }
 }
 
-impl DockTabHost for Strip {
-    type Key = PaneItem;
+impl DockStripHost for Strip {
+    type Key = TabItem;
 
-    fn keys(&self) -> Memo<Vec<PaneItem>> {
+    fn keys(&self) -> Memo<Vec<TabItem>> {
         let rows = self.rows;
         computed(move || rows.with(|rows| rows.iter().map(|row| row.item.clone()).collect()))
     }
 
-    fn row(&self, key: PaneItem) -> Memo<DockTabRow> {
+    fn row(&self, key: TabItem) -> Memo<DockTabRow> {
         let rows = self.rows;
         let selected = self.pane.selected();
         let active = self.state.is_active();
@@ -198,7 +199,10 @@ impl DockTabHost for Strip {
             else {
                 return DockTabRow::unavailable(String::new());
             };
-            let rows = octarium_ui_sessions::store::rows(&state.stores);
+            let rows = feature_states()
+                .sessions_store()
+                .map(octarium_ui_sessions::store::rows)
+                .unwrap_or_default();
             let unavailable = !state.model.with(|model| row.scope.present(model))
                 || row.identity.as_ref().is_some_and(|identity| {
                     !state.model.with(|model| identity.present(model, &rows))
@@ -220,24 +224,24 @@ impl DockTabHost for Strip {
         })
     }
 
-    fn decoration(&self, key: PaneItem) -> AnyElement {
+    fn decoration(&self, key: TabItem) -> AnyElement {
         let state = self.state.clone();
         let copy = self.copy;
         let status = self.status(key.clone());
         dynamic(move || {
             crate::nsh::window::kinds::tab(&state, &key, Some(status), Some(copy))
-                .map_or_else(|| view().into_element(), |tab| tab.decoration())
+                .map_or_else(|| view().into_element(), |tab| tab.decoration)
         })
         .into_element()
     }
 
-    fn register_tab(&self, key: PaneItem, element: ElementRef) {
+    fn register_tab(&self, key: TabItem, element: ElementRef) {
         self.state
             .dock_drag
             .register_tab(self.state.leaf_id(), key, element);
     }
 
-    fn reveal(&self, key: PaneItem) {
+    fn reveal(&self, key: TabItem) {
         if let Some(element) = self
             .state
             .dock_drag
@@ -247,15 +251,15 @@ impl DockTabHost for Strip {
         }
     }
 
-    fn select(&self, key: PaneItem) {
+    fn select(&self, key: TabItem) {
         self.pane.select(key);
     }
 
-    fn close(&self, key: PaneItem) {
+    fn close(&self, key: TabItem) {
         self.pane.close(&key);
     }
 
-    fn wrap(&self, key: PaneItem, element: ElementRef, button: ButtonElement) -> AnyElement {
+    fn wrap(&self, key: TabItem, element: ElementRef, button: ButtonElement) -> AnyElement {
         let state = self.state.clone();
         let rows = self.rows;
         let row_key = key.clone();
@@ -330,23 +334,20 @@ pub(crate) fn tabs(
     let model = state.model;
     let items = pane.items();
     let activity = state.clone();
-    let stores = state.stores.clone();
+    let stores = feature_states().sessions_store();
     let rows = computed(move || {
         items.with(|items| {
             model.with(|model| {
-                let session_rows = octarium_ui_sessions::store::rows(&stores);
+                let session_rows = stores
+                    .map(octarium_ui_sessions::store::rows)
+                    .unwrap_or_default();
                 items
                     .iter()
                     .map(|item| {
                         let (title, close_title, accessibility, dirty) =
                             crate::nsh::window::kinds::tab(&activity, item, None, Some(copy))
                                 .map(|tab| {
-                                    (
-                                        tab.title(),
-                                        tab.close_title(),
-                                        tab.accessibility(),
-                                        tab.dirty(),
-                                    )
+                                    (tab.title, tab.close_title, tab.accessibility, tab.dirty)
                                 })
                                 .unwrap_or_default();
                         let indicator = model

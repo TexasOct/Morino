@@ -12,7 +12,10 @@ use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 use super::*;
 use crate::{
     RemoteWorkspace,
-    nsh::{ui::pages::workspace::opening_inspector_space, window::model::Status},
+    nsh::{
+        ui::pages::workspace::opening_inspector_space,
+        window::{feature_states, model::Status},
+    },
     runtime::Connection,
 };
 
@@ -106,11 +109,15 @@ fn wait_for(
         let (done, details, rows, error) = run(app, move |state, _, _| {
             batch(|| state.poll_connection());
             let done = ready(&state);
-            let details = octarium_ui_sessions::store::history(&state.stores)
-                .keys()
-                .cloned()
-                .collect::<Vec<_>>();
-            let rows = octarium_ui_sessions::store::len(&state.stores);
+            let details = octarium_ui_sessions::store::history(
+                feature_states().sessions_store().expect("sessions store"),
+            )
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+            let rows = octarium_ui_sessions::store::len(
+                feature_states().sessions_store().expect("sessions store"),
+            );
             let error = state.model.with(|model| model.error.clone());
             (done, details, rows, error)
         });
@@ -324,8 +331,9 @@ fn visible_tiles_park_readings_without_releasing_sessions() {
     let mut app = MenuHarness::new(&Root::new::<DetailTiles>(|| ()), 1100.0, 760.0);
     wait_for(&mut app, "connected", |s| s.model.with(|m| m.connected));
     run(&mut app, move |s, _, _| s.select_workspace(key));
-    wait_for(&mut app, "membership", |s| {
-        octarium_ui_sessions::store::len(&s.stores) == 2
+    wait_for(&mut app, "membership", |_s| {
+        octarium_ui_sessions::store::len(feature_states().sessions_store().expect("sessions store"))
+            == 2
     });
     run(&mut app, {
         let (a, b) = (a.clone(), b.clone());
@@ -337,26 +345,35 @@ fn visible_tiles_park_readings_without_releasing_sessions() {
     });
     let both = {
         let (a, b) = (a.clone(), b.clone());
-        move |s: &ViewState| {
-            let history = octarium_ui_sessions::store::history(&s.stores);
+        move |_s: &ViewState| {
+            let history = octarium_ui_sessions::store::history(
+                feature_states().sessions_store().expect("sessions store"),
+            );
             history.contains_key(&a) && history.contains_key(&b)
         }
     };
     wait_for(&mut app, "both visible", both.clone());
     let namespaces = |app: &mut MenuHarness| {
-        run(app, |s, _, _| {
-            octarium_ui_sessions::store::rows(&s.stores)
-                .into_iter()
-                .map(|row| (row.key.clone(), row.reading_namespace))
-                .collect::<std::collections::HashMap<_, _>>()
+        run(app, |_s, _, _| {
+            octarium_ui_sessions::store::rows(
+                feature_states().sessions_store().expect("sessions store"),
+            )
+            .into_iter()
+            .map(|row| (row.key.clone(), row.reading_namespace))
+            .collect::<std::collections::HashMap<_, _>>()
         })
     };
     let initial = namespaces(&mut app);
     assert!(initial.values().all(|namespace| *namespace != 0));
     run(&mut app, |_, settings, _| settings.set(true));
-    wait_for(&mut app, "settings parks both", |s| {
-        octarium_ui_sessions::store::history(&s.stores).is_empty()
-            && octarium_ui_sessions::store::len(&s.stores) == 2
+    wait_for(&mut app, "settings parks both", |_s| {
+        octarium_ui_sessions::store::history(
+            feature_states().sessions_store().expect("sessions store"),
+        )
+        .is_empty()
+            && octarium_ui_sessions::store::len(
+                feature_states().sessions_store().expect("sessions store"),
+            ) == 2
     });
     assert_eq!(namespaces(&mut app), initial);
     run(&mut app, |_, settings, _| settings.set(false));
@@ -366,9 +383,15 @@ fn visible_tiles_park_readings_without_releasing_sessions() {
     app.core
         .set_viewport(nsh_core::Size::new(px(260.0), px(760.0)));
     app.settle();
-    wait_for(&mut app, "compact keeps only displayed tile", |s| {
-        octarium_ui_sessions::store::history(&s.stores).len() == 1
-            && octarium_ui_sessions::store::len(&s.stores) == 2
+    wait_for(&mut app, "compact keeps only displayed tile", |_s| {
+        octarium_ui_sessions::store::history(
+            feature_states().sessions_store().expect("sessions store"),
+        )
+        .len()
+            == 1
+            && octarium_ui_sessions::store::len(
+                feature_states().sessions_store().expect("sessions store"),
+            ) == 2
     });
     assert_eq!(namespaces(&mut app), initial);
     app.core
@@ -383,8 +406,11 @@ fn visible_tiles_park_readings_without_releasing_sessions() {
             s.for_leaf(id.0).primary_surface.set(false);
         }
     });
-    wait_for(&mut app, "no session surfaces", |s| {
-        octarium_ui_sessions::store::history(&s.stores).is_empty()
+    wait_for(&mut app, "no session surfaces", |_s| {
+        octarium_ui_sessions::store::history(
+            feature_states().sessions_store().expect("sessions store"),
+        )
+        .is_empty()
     });
     let expected = run(&mut app, |s, _, layout| {
         use crate::nsh::ui::shell::layout::AuxiliaryPage;
@@ -398,14 +424,19 @@ fn visible_tiles_park_readings_without_releasing_sessions() {
     wait_for(
         &mut app,
         "Inspector alone requests its selected session",
-        move |s| {
-            let history = octarium_ui_sessions::store::history(&s.stores);
+        move |_s| {
+            let history = octarium_ui_sessions::store::history(
+                feature_states().sessions_store().expect("sessions store"),
+            );
             history.len() == 1 && history.contains_key(&expected)
         },
     );
     run(&mut app, |s, _, layout| layout.close_auxiliary(&s));
-    wait_for(&mut app, "closing Inspector releases its detail", |s| {
-        octarium_ui_sessions::store::history(&s.stores).is_empty()
+    wait_for(&mut app, "closing Inspector releases its detail", |_s| {
+        octarium_ui_sessions::store::history(
+            feature_states().sessions_store().expect("sessions store"),
+        )
+        .is_empty()
     });
     WINDOW.with(|slot| slot.borrow_mut().take());
     drop(app);
@@ -908,9 +939,13 @@ fn cold_restore_split_panes(message_count: usize, message_bytes: usize, check_wa
     let expected = keys.clone();
     let expected_len = message_count
         .min(octarium_ui_sessions::controller::details::INITIAL_DETAIL_TIMELINE_LIMIT as usize);
-    wait_for(&mut app, "all 3 split panes loaded", move |s| {
-        let history = octarium_ui_sessions::store::history(&s.stores);
-        let rows = octarium_ui_sessions::store::rows(&s.stores);
+    wait_for(&mut app, "all 3 split panes loaded", move |_s| {
+        let history = octarium_ui_sessions::store::history(
+            feature_states().sessions_store().expect("sessions store"),
+        );
+        let rows = octarium_ui_sessions::store::rows(
+            feature_states().sessions_store().expect("sessions store"),
+        );
         expected.iter().all(|sk| {
             history
                 .get(sk)

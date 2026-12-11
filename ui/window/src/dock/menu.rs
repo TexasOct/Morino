@@ -56,7 +56,7 @@ pub struct DockMenuEntry {
 pub fn render(
     entries: Vec<DockMenuEntry>,
     copy: DockCopy,
-    activate: impl Fn(&KindId, &str) + 'static,
+    activate: impl Fn(&KindId, &'static str) + 'static,
 ) -> Vec<AnyElement> {
     let mut buckets: [Vec<DockMenuEntry>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     for entry in entries {

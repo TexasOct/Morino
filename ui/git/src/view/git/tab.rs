@@ -1,21 +1,16 @@
-//! The Git dock tab: a Git window is a registered tab kind, not a leaf-owned
-//! overlay. A graph tab belongs to a workspace and uses its current scope.
-use std::{any::Any, hash::Hasher, rc::Rc};
+//! The Git tab payload and its presentation.
+//!
+//! A Git tab is a [`GitTab`] the window carries as an opaque payload. The
+//! placement identity is the serialized workspace, built by the kernel; this
+//! module only decides what the tab means and how it looks.
 
 use nsh_core::prelude::*;
-use octarium_api::{WorkspaceKey, git::GitCommitTarget};
-use octarium_domain::workspace::WorkspacePanelPayload;
-use octarium_ui_plugin_wire::KindId;
+use octarium_api::WorkspaceKey;
 use octarium_ui_theme::style::{self, ColorRole, dimension};
-use octarium_ui_window::pane::{PaneItem, PanePayload, hash_payload};
-use octarium_ui_window::window::tab::SavedPayload;
-use octarium_ui_window::window::{resource::ResourceKey, tab::Tab};
+use octarium_ui_window::plugin::TabParts;
 
-use super::tiled::{GitTile, Open};
-use crate::reader::{GitScope, GitView};
-
-pub const KIND_ID: KindId = KindId::from_static("git");
-pub const REQUIRES_BACKEND: bool = false;
+use super::tiled::GitTile;
+use crate::reader::GitScope;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum GitTab {
@@ -34,41 +29,6 @@ impl From<GitTile> for GitTab {
 }
 
 impl GitTab {
-    pub(super) fn admit(
-        view: &GitView,
-        scope: GitScope,
-        target: Option<GitCommitTarget>,
-    ) -> Option<Self> {
-        if view.scope.as_ref() != Some(&scope)
-            || target
-                .as_ref()
-                .is_some_and(|target| !view.knows_commit(target))
-        {
-            return None;
-        }
-        Some(GitTile { scope, target }.into())
-    }
-
-    /// Persist one graph tab per workspace. Commit selections are scope-bound.
-    pub fn save(&self, workspace: &WorkspaceKey) -> Option<WorkspacePanelPayload> {
-        (self.workspace() == workspace).then_some(WorkspacePanelPayload::Git)
-    }
-
-    pub fn restore(workspace: &WorkspaceKey, payload: WorkspacePanelPayload) -> Option<Self> {
-        matches!(payload, WorkspacePanelPayload::Git).then(|| Self::Graph(workspace.clone()))
-    }
-
-    pub fn save_item(item: &PaneItem, workspace: &WorkspaceKey) -> Option<WorkspacePanelPayload> {
-        item.as_git()?.save(workspace)
-    }
-
-    pub fn restore_item(
-        workspace: &WorkspaceKey,
-        payload: WorkspacePanelPayload,
-    ) -> Option<PaneItem> {
-        Self::restore(workspace, payload).map(PaneItem::git_tab)
-    }
-
     pub fn workspace(&self) -> &WorkspaceKey {
         match self {
             Self::Graph(workspace) => workspace,
@@ -94,209 +54,24 @@ impl GitTab {
     }
 }
 
-impl PanePayload for GitTab {
-    fn kind(&self) -> KindId {
-        KindId::from_static("git")
-    }
-
-    fn resource_key(&self) -> ResourceKey {
-        ResourceKey::new(
-            KindId::from_static("git"),
-            serde_json::to_string(self.workspace()).expect("workspace identity is serializable"),
-        )
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
-    fn dyn_eq(&self, other: &dyn PanePayload) -> bool {
-        other
-            .as_any()
-            .downcast_ref::<Self>()
-            .is_some_and(|rhs| self == rhs)
-    }
-
-    fn dyn_hash(&self, state: &mut dyn Hasher) {
-        hash_payload(self, state);
-    }
-}
-
-pub trait GitPaneItem {
-    fn git_tab(tab: GitTab) -> Self;
-    fn git(window: GitTile) -> Self;
-    fn git_graph(workspace: WorkspaceKey) -> Self;
-    fn as_git(&self) -> Option<&GitTab>;
-}
-
-impl GitPaneItem for PaneItem {
-    fn git_tab(tab: GitTab) -> Self {
-        Self::custom(tab)
-    }
-
-    fn git(window: GitTile) -> Self {
-        Self::git_tab(window.into())
-    }
-
-    fn git_graph(workspace: WorkspaceKey) -> Self {
-        Self::git_tab(GitTab::Graph(workspace))
-    }
-
-    fn as_git(&self) -> Option<&GitTab> {
-        self.downcast::<GitTab>()
-    }
-}
-
-pub fn register_tile_opener<M: 'static>(
-    model: ReadSignal<M>,
-    view: fn(&M) -> &GitView,
-    connected: impl Fn() -> bool + 'static,
-    place: impl Fn(GitTab) + 'static,
-) -> Open {
-    Rc::new(move |scope, target| {
-        if connected()
-            && let Some(tab) =
-                model.with_untracked(|model| GitTab::admit(view(model), scope, target))
-        {
-            place(tab);
-        }
-    })
-}
-
-pub fn register_tile_projection(
-    selected: impl Fn() -> Option<GitTab> + 'static,
-    scope: impl Fn() -> Option<GitScope> + 'static,
-) -> Memo<Option<GitTile>> {
-    computed(move || selected()?.tile(&scope()?))
-}
-
-pub fn build_tab<'a>(
-    identity: &'a dyn Any,
-    host: Option<Box<dyn Any>>,
-) -> Option<Box<dyn Tab + 'a>> {
-    let tab = identity.downcast_ref::<GitTab>()?;
-    let live = host.and_then(|host| host.downcast::<GitScope>().ok());
-    Some(Box::new(GitTabLabel { tab, live }))
-}
-
-pub fn merge_key(identity: &dyn Any) -> Option<String> {
-    let tab = identity.downcast_ref::<GitTab>()?;
-    Some(serde_json::to_string(tab.workspace()).expect("workspace identity is serializable"))
-}
-
-struct GitTabLabel<'a> {
-    tab: &'a GitTab,
-    live: Option<Box<GitScope>>,
-}
-
-impl GitTabLabel<'_> {
-    fn label(&self) -> String {
-        if let GitTab::Detail(tile) = self.tab
-            && self.live.as_deref() == Some(&tile.scope)
-            && let Some(target) = &tile.target
-        {
-            return format!("Git · {}", super::head::short_oid(&target.commit.oid));
-        }
-        "Git".to_owned()
-    }
-}
-
-impl Tab for GitTabLabel<'_> {
-    fn title(&self) -> String {
-        self.label()
-    }
-
-    fn close_title(&self) -> String {
-        self.label()
-    }
-
-    fn accessibility(&self) -> String {
-        self.label()
-    }
-
-    fn dirty(&self) -> bool {
-        false
-    }
-
-    fn decoration(&self) -> AnyElement {
+/// One Git tab's appearance, from its identity and the live scope.
+pub fn tab_parts(tab: &GitTab, live: Option<&GitScope>) -> TabParts {
+    TabParts::new(
+        label(tab, live),
         style::icon("git-branch")
             .size(px(dimension::FILE_TREE_ICON))
             .flex_none()
             .text_color(style::color(ColorRole::Accent))
-            .into_element()
-    }
+            .into_element(),
+    )
 }
 
-/// Window facts the Git kind needs: the live scope its tab renders against.
-/// The Git Dock kind. It renders entirely inside the Dock and owns no backend
-/// resource; the window still supplies the live scope its label reads.
-pub struct GitKind;
-
-impl Default for GitKind {
-    fn default() -> Self {
-        Self
+fn label(tab: &GitTab, live: Option<&GitScope>) -> String {
+    if let GitTab::Detail(tile) = tab
+        && live == Some(&tile.scope)
+        && let Some(target) = &tile.target
+    {
+        return format!("Git · {}", super::head::short_oid(&target.commit.oid));
     }
-}
-
-impl GitKind {
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-impl octarium_ui_window::window::tab::TabKind for GitKind {
-    fn id(&self) -> KindId {
-        KIND_ID
-    }
-
-    fn tab<'a>(
-        &self,
-        host: &dyn octarium_ui_window::window::tab::TabHost,
-        _ops: &octarium_ui_window::window::tab::TabOps,
-        item: &'a octarium_ui_window::pane::PaneItem,
-        _status: Option<nsh_core::prelude::Memo<octarium_ui_theme::style::StatusLight>>,
-        _copy: Option<octarium_ui_window::dock::tabs::DockCopy>,
-    ) -> Option<Box<dyn Tab + 'a>> {
-        let state = host.state(&KIND_ID)?;
-        let scope = state.downcast_ref::<GitScope>().cloned();
-        build_tab(
-            item.identity(),
-            scope.map(|scope| Box::new(scope) as Box<dyn Any>),
-        )
-    }
-
-    fn requires_backend(&self) -> bool {
-        REQUIRES_BACKEND
-    }
-
-    fn merge_key(&self, identity: &dyn Any) -> Option<String> {
-        merge_key(identity)
-    }
-
-    fn save(
-        &self,
-        _host: &dyn octarium_ui_window::window::tab::TabHost,
-        _ops: &octarium_ui_window::window::tab::TabOps,
-        workspace: &WorkspaceKey,
-        item: &PaneItem,
-        _labels: &mut octarium_domain::workspace::SessionTabLabels,
-    ) -> Option<SavedPayload> {
-        GitTab::save_item(item, workspace).map(SavedPayload::Known)
-    }
-
-    fn accepts(&self, payload: &WorkspacePanelPayload) -> bool {
-        matches!(payload, WorkspacePanelPayload::Git)
-    }
-
-    fn restore(
-        &self,
-        _host: &dyn octarium_ui_window::window::tab::TabHost,
-        _ops: &octarium_ui_window::window::tab::TabOps,
-        workspace: &WorkspaceKey,
-        payload: WorkspacePanelPayload,
-        _unopened: &mut octarium_ui_window::window::tab::UnopenedFiles,
-    ) -> Result<PaneItem, String> {
-        GitTab::restore_item(workspace, payload)
-            .ok_or_else(|| octarium_ui_window::window::tab::UNSUPPORTED_TAB.to_owned())
-    }
+    "Git".to_owned()
 }

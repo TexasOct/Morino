@@ -86,6 +86,17 @@ pub enum DecodedPanelPayload {
     Unknown { kind: String, raw: Value },
 }
 
+/// A feature-owned panel envelope: kind, schema and the feature's own payload.
+///
+/// The host carries it verbatim; only the owning feature interprets `payload`.
+pub fn decode_panel_envelope(value: &Value) -> Option<(String, u32, Value)> {
+    let object = value.as_object()?;
+    let kind = object.get("kind")?.as_str()?.to_owned();
+    let schema = u32::try_from(object.get("schema")?.as_u64()?).ok()?;
+    let payload = object.get("payload")?.clone();
+    Some((kind, schema, payload))
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PanelPayloadError {
     TooLarge,

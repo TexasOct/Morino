@@ -7,9 +7,21 @@
     reason = "category controls exist before every external owner mounts its side"
 )]
 
+mod fonts;
+mod locale;
+mod material;
+mod navigation;
+mod preset;
+mod shortcuts;
+
+pub mod copy;
+pub mod panel;
+pub mod syntax;
+pub mod updates;
+
 use nsh_core::prelude::{AnyElement, IntoElement};
 use octarium_i18n::message::MessageId;
-use octarium_ui_window::{Page, PageDescriptor, PageId};
+use octarium_ui_window::{PageDescriptor, PageId, Surface, plugin::PageContribution};
 
 /// Window-owned toast delivery; settings never reserve layout for feedback.
 #[derive(Clone)]
@@ -53,25 +65,24 @@ fn observe_feedback<K: PartialEq + 'static>(
 /// Settings content mounted in the shell's retained window destination.
 pub struct SettingsPage(pub panel::SettingsPanel);
 
-impl Page for SettingsPage {
-    const DESCRIPTOR: PageDescriptor = PageDescriptor {
+impl SettingsPage {
+    /// Descriptor of the Settings window page.
+    pub const DESCRIPTOR: PageDescriptor = PageDescriptor {
         id: PageId("octarium.settings/preferences"),
         title: MessageId::SettingsTitle,
         icon: "settings",
     };
 
+    /// Build the page element under the host's current NSH owner.
     fn mount(self) -> AnyElement {
         self.0.page().into_element()
     }
 }
 
-pub mod copy;
-mod fonts;
-mod locale;
-mod material;
-mod navigation;
-pub mod panel;
-mod preset;
-mod shortcuts;
-pub mod syntax;
-pub mod updates;
+/// The Settings page as a plugin contribution, for the window kernel's page
+/// list. This is the crate's single page entry.
+pub fn page(panel: panel::SettingsPanel) -> PageContribution {
+    PageContribution::new(Surface::Window, SettingsPage::DESCRIPTOR, move || {
+        SettingsPage(panel.clone()).mount()
+    })
+}

@@ -1,34 +1,12 @@
 //! Workspace window mount plugins bridging Runtime feature handles into `ViewState`.
-
-use octarium_ui_workspace::window::WorkspaceWindowMount;
+use crate::nsh::window::feature_states;
 
 use super::*;
 
 mod files_api;
 
 impl ViewState {
-    /// What a Git body reads, and the bus it asks through.
-    pub(crate) fn git_window(&self) -> octarium_ui_git::window::GitWindow {
-        let stores = self.stores.clone();
-        let composing_stores = self.stores.clone();
-        octarium_ui_git::window::GitWindow {
-            model: Prop::bind(move || octarium_ui_git::store::view(&stores)),
-            composing: computed(move || octarium_ui_files::store::composing(&composing_stores)),
-            submit: self.git_submit(),
-            active: self.is_active(),
-            maximized: {
-                let state = self.clone();
-                let leaf = self.leaf_id();
-                computed(move || state.maximized_leaf.get() == Some(leaf))
-            },
-            selected: crate::nsh::window::pane::projection::Pane::new(self).selected(),
-            leaf: self.leaf_id(),
-            connected: self.connection.is_some(),
-            bus: self.bus.clone(),
-        }
-    }
-
-    fn git_submit(&self) -> octarium_ui_git::view::git::Submit {
+    pub(crate) fn git_submit(&self) -> octarium_ui_git::view::git::Submit {
         self.connection
             .as_ref()
             .and_then(|connection| connection.feature::<octarium_ui_git::runtime::GitHandle>())
@@ -38,61 +16,62 @@ impl ViewState {
 
     /// The three commands a Git body asks for, answered by this window.
     pub(crate) fn register_feature_events(&self) {
-        self.register_git_events();
         self.register_session_placement_events();
+        self.register_window_queries();
     }
 
-    fn register_git_events(&self) {
-        let toggle = self.clone();
+    /// Generic window questions a feature asks through the bus.
+    fn register_window_queries(&self) {
+        use octarium_ui_window::plugin::{SelectedTab, TabOpen, TabPlacement, TabSelected};
+
+        let selected = self.clone();
         self.bus
-            .register::<octarium_ui_git::window::ToggleMaximized, ()>(std::rc::Rc::new(
-                move |_: &octarium_ui_git::window::ToggleMaximized| {
-                    if toggle.navigation_blocked() {
-                        return;
-                    }
-                    toggle.activate();
-                    let leaf = toggle.leaf_id();
-                    toggle.maximized_leaf.update(|current| {
-                        *current = if *current == Some(leaf) {
-                            None
-                        } else {
-                            Some(leaf)
-                        };
-                    });
+            .request::<SelectedTab, Option<octarium_ui_window::plugin::TabItem>>(Rc::new(
+                move |ask: &SelectedTab| {
+                    crate::nsh::window::pane::projection::Pane::new(&selected.for_leaf(ask.leaf.0))
+                        .selected()
+                        .get_untracked()
                 },
             ));
-        let open_worktree = self.clone();
+        let placement = self.clone();
+        self.bus.request::<TabPlacement, Option<(
+            octarium_api::WorkspaceKey,
+            octarium_ui_window::dock::tiling::LeafId,
+        )>>(Rc::new(move |ask: &TabPlacement| {
+            placement.placements.with_untracked(|placements| {
+                placements
+                    .destinations
+                    .iter()
+                    .find_map(|((workspace, leaf), tabs)| {
+                        tabs.items
+                            .contains(&ask.item)
+                            .then(|| (workspace.clone(), *leaf))
+                    })
+            })
+        }));
+        let tab_selected = self.clone();
         self.bus
-            .register::<octarium_ui_git::window::OpenWorktree, ()>(std::rc::Rc::new(
-                move |event: &octarium_ui_git::window::OpenWorktree| {
-                    let path = event.0.as_path();
-                    let existing = open_worktree.model.with_untracked(|model| {
-                        let backend = model
-                            .selected
-                            .as_ref()
-                            .map(|key| key.backend.clone())
-                            .or_else(|| {
-                                model.workspaces.first().map(|row| row.key.backend.clone())
-                            })?;
-                        let mut rows = model.workspaces.iter().filter(|row| {
-                            row.key.backend == backend && row.project_id.as_path() == path
-                        });
-                        let row = rows.next()?;
-                        rows.next().is_none().then(|| row.key.clone())
-                    });
-                    match existing {
-                        Some(key) => open_worktree.select_workspace(key),
-                        None => open_worktree.register_project_at(event.0.clone()),
-                    }
-                },
-            ));
-        let open_tab = self.clone();
+            .request::<TabSelected, bool>(Rc::new(move |ask: &TabSelected| {
+                tab_selected.placements.with_untracked(|placements| {
+                    placements
+                        .destinations
+                        .values()
+                        .any(|tabs| tabs.selected.as_ref() == Some(&ask.item))
+                })
+            }));
+        let open = self.clone();
         self.bus
-            .register::<octarium_ui_git::window::OpenTab, ()>(std::rc::Rc::new(
-                move |event: &octarium_ui_git::window::OpenTab| {
-                    open_tab.open_tab(event.0.clone());
-                },
-            ));
+            .request::<TabOpen, bool>(Rc::new(move |ask: &TabOpen| {
+                open.placements.with_untracked(|placements| {
+                    placements
+                        .destinations
+                        .iter()
+                        .any(|((workspace, _), tabs)| {
+                            workspace == &ask.workspace
+                                && tabs.items.iter().any(|item| item.kind() == ask.kind)
+                        })
+                })
+            }));
     }
 }
 
@@ -127,7 +106,7 @@ impl ViewState {
         }
         self.connection
             .as_ref()?
-            .feature::<FilesHandle>()?
+            .feature::<octarium_ui_files::runtime::FilesHandle<crate::RemoteWorkspace>>()?
             .editor(workspace)
     }
 
@@ -135,11 +114,9 @@ impl ViewState {
         &self,
         local: octarium_ui_settings::preferences::LocalStateHandle,
     ) {
-        if let Some(files) = self
-            .connection
-            .as_ref()
-            .and_then(|connection| connection.feature::<FilesHandle>())
-        {
+        if let Some(files) = self.connection.as_ref().and_then(|connection| {
+            connection.feature::<octarium_ui_files::runtime::FilesHandle<crate::RemoteWorkspace>>()
+        }) {
             files.install_preferences(std::sync::Arc::new(
                 crate::preferences::LocalFileTreePreferences(local),
             ));
@@ -147,12 +124,16 @@ impl ViewState {
     }
 
     pub(crate) fn cancel_file_preparation(&self) {
-        self.files_window
+        feature_states()
+            .files()
             .cancel_preparation(&self.files_window_api());
     }
 
     pub(crate) fn files_open_callback(&self) -> octarium_ui_files::view::files::Open {
-        self.files_window.open_callback(&self.files_window_api())
+        feature_states()
+            .files()
+            .window()
+            .open_callback(&self.files_window_api())
     }
 
     pub(crate) fn open_file_link(
@@ -161,12 +142,17 @@ impl ViewState {
         target: &octarium_ui_text::markdown::FileTarget,
         feedback: Option<LinkFeedback>,
     ) -> bool {
-        self.files_window
-            .open_file_link(&self.files_window_api(), workspace, target, feedback)
+        feature_states().files().open_file_link(
+            &self.files_window_api(),
+            workspace,
+            target,
+            feedback,
+        )
     }
 
     pub(crate) fn select_file(&self, file: octarium_domain::workspace::WorkspaceFileId) {
-        self.files_window
+        feature_states()
+            .files()
             .select_file(&self.files_window_api(), file);
     }
 
@@ -175,16 +161,19 @@ impl ViewState {
         navigation: octarium_ui_files::editor::FileNavigation,
         file: octarium_domain::workspace::WorkspaceFileId,
     ) {
-        self.files_window
+        feature_states()
+            .files()
             .restore_selected_file(&self.files_window_api(), navigation, file);
     }
 
     pub(in crate::nsh::window) fn poll_file_navigation(&self) {
-        self.files_window.poll_navigation(&self.files_window_api());
+        feature_states()
+            .files()
+            .poll_navigation(&self.files_window_api());
     }
 
     pub(crate) fn file_name_visible(&self) -> bool {
-        self.files_window.create_name_visible()
+        feature_states().files().window().create_name_visible()
     }
 
     #[cfg(test)]
@@ -194,26 +183,33 @@ impl ViewState {
         key: octarium_ui_files::TreeProjectionKey,
         trigger: ElementRef,
     ) -> Result<(), octarium_api::BackendError> {
-        self.files_window
+        feature_states()
+            .files()
             .prepare_file_name(&self.files_window_api(), capture, key, trigger)
     }
 
     pub(crate) fn files_create_callback(&self) -> octarium_ui_files::view::files::Create {
-        self.files_window.create_callback(&self.files_window_api())
+        feature_states()
+            .files()
+            .create_callback(&self.files_window_api())
     }
 
     pub(in crate::nsh::window) fn poll_file_name(&self) {
-        self.files_window.poll_create_name(&self.files_window_api());
+        feature_states()
+            .files()
+            .poll_create_name(&self.files_window_api());
     }
 
     pub(crate) fn file_mutation_visible(&self) -> bool {
-        self.files_window.mutation_visible()
+        feature_states().files().window().mutation_visible()
     }
 
     pub(crate) fn files_mutate_callbacks(
         &self,
     ) -> octarium_ui_files::view::files::ResourceMutators {
-        self.files_window.mutate_callbacks(&self.files_window_api())
+        feature_states()
+            .files()
+            .mutate_callbacks(&self.files_window_api())
     }
 
     pub(crate) fn begin_tab_file_rename(
@@ -223,18 +219,12 @@ impl ViewState {
         trigger: ElementRef,
         guard: Rc<dyn Fn() -> bool>,
     ) -> Result<(), octarium_i18n::message::UiText> {
-        self.files_window
-            .begin_tab_rename(&self.files_window_api(), scope, file, trigger, guard)
+        feature_states().files().begin_tab_rename(
+            &self.files_window_api(),
+            scope,
+            file,
+            trigger,
+            guard,
+        )
     }
-}
-
-/// Mount the window callbacks of the plugin list the window assembled.
-pub(super) fn mount(
-    plugins: Vec<octarium_ui_workspace::window::Registration>,
-) -> WorkspaceWindowMount {
-    let mut mount = WorkspaceWindowMount::default();
-    for plugin in plugins {
-        plugin.install_window(&mut mount);
-    }
-    mount
 }

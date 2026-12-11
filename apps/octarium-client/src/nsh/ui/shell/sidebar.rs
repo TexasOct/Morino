@@ -1,4 +1,5 @@
 //! Retained, Backend-scoped workspace navigation over the shared disclosure owner.
+use crate::nsh::window::feature_states;
 pub(crate) mod archive;
 mod binding;
 pub(crate) mod hosts;
@@ -21,7 +22,7 @@ pub(crate) fn assert_background_activity_row(
     let model = snapshot.into();
     let mut binding = binding::Binding::default();
     for mode in [binding::Mode::Projects, binding::Mode::Activity] {
-        let rows = binding.rows(&model, &Default::default(), mode, &Default::default());
+        let rows = binding.rows(&model, None, None, mode, &Default::default());
         let row = rows
             .iter()
             .find(|row| matches!(&row.target, binding::Target::Workspace(_, k) if k == key))
@@ -82,14 +83,14 @@ pub(crate) fn navigation(
     let cleanup_targets = targets.clone();
     cleanup(move || cleanup_targets.cancel());
     let store = state.presentation.clone();
-    let stores = state.stores.clone();
     let rows = computed(move || {
         disclosure_revision.get();
         let selection = host_filter.get();
         model.with(|model| {
             projection.borrow_mut().ordered_rows_for_host(
                 model,
-                &stores,
+                feature_states().git().as_ref(),
+                feature_states().sessions.as_ref(),
                 mode.get(),
                 &state.workspace_status.get(),
                 store.get(),
@@ -291,7 +292,6 @@ pub(crate) fn navigation(
                         let placeholder = matches!(captured.target, Target::NewWorkspace(_));
                         let select = state.clone();
                         let guarded = state.clone();
-                        let stores = state.stores.clone();
                         let workspace_layout = layout.clone();
                         let binding = binding.clone();
                         let trigger = element_ref();
@@ -397,7 +397,9 @@ pub(crate) fn navigation(
                                             .borrow_mut()
                                             .rows(
                                                 model,
-                                                &stores,
+                                                feature_states().git().as_ref(),
+
+                                                feature_states().sessions.as_ref(),
                                                 mode.get_untracked(),
                                                 &state.workspace_status.get(),
                                             )

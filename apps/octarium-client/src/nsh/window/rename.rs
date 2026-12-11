@@ -1,5 +1,6 @@
 //! Window-owned naming interaction; effects and original receipts stay runtime-owned.
 use super::*;
+use crate::nsh::window::feature_states;
 
 pub(crate) use octarium_ui_sessions::controller::naming::SessionCapture;
 use octarium_ui_sessions::reading::row::SessionRow;
@@ -160,7 +161,10 @@ impl ViewState {
                 {
                     return Some(Err(error.to_string()));
                 }
-                let rows = octarium_ui_sessions::store::rows(&self.stores);
+                let rows = feature_states()
+                    .sessions_store()
+                    .map(octarium_ui_sessions::store::rows)
+                    .unwrap_or_default();
                 if !self
                     .model
                     .with_untracked(|model| capture.current(model, &rows))
@@ -268,7 +272,10 @@ impl ViewState {
             && !self.file_name_visible()
             && self.connection.is_some()
             && {
-                let rows = octarium_ui_sessions::store::rows(&self.stores);
+                let rows = feature_states()
+                    .sessions_store()
+                    .map(octarium_ui_sessions::store::rows)
+                    .unwrap_or_default();
                 self.model
                     .with(|model| session_current(capture, model, &rows))
             }
@@ -278,10 +285,9 @@ impl ViewState {
         if !self.can_rename_session(&capture) {
             return;
         }
-        let value = octarium_ui_sessions::store::with_store_untracked(&self.stores, |store| {
-            store.row(&capture.session).map(|row| row.title.clone())
-        })
-        .flatten();
+        let value = feature_states().sessions_store().and_then(|signal| {
+            signal.with_untracked(|store| store.row(&capture.session).map(|row| row.title.clone()))
+        });
         if let Some(value) = value {
             self.naming.set(Some(self.naming_fields.open(
                 Target::Session(capture),

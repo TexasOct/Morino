@@ -89,28 +89,31 @@ impl Binding {
     pub(super) fn rows(
         &mut self,
         model: &Model,
-        stores: &octarium_ui_window::slot::StoreSlots,
+        git: Option<&octarium_ui_git::kernel::GitState>,
+        sessions: Option<&std::rc::Rc<octarium_ui_sessions::window::SessionsWindowState>>,
         mode: Mode,
         lights: &HashMap<octarium_api::WorkspaceKey, octarium_ui_theme::style::StatusLight>,
     ) -> Vec<Row> {
-        self.ordered_rows(model, stores, mode, lights, None)
+        self.ordered_rows(model, git, sessions, mode, lights, None)
     }
 
     pub(super) fn ordered_rows(
         &mut self,
         model: &Model,
-        stores: &octarium_ui_window::slot::StoreSlots,
+        git: Option<&octarium_ui_git::kernel::GitState>,
+        sessions: Option<&std::rc::Rc<octarium_ui_sessions::window::SessionsWindowState>>,
         mode: Mode,
         lights: &HashMap<octarium_api::WorkspaceKey, octarium_ui_theme::style::StatusLight>,
         store: Option<&crate::nsh::window::presentation_contract::ClientStore>,
     ) -> Vec<Row> {
-        self.ordered_rows_for_host(model, stores, mode, lights, store, None)
+        self.ordered_rows_for_host(model, git, sessions, mode, lights, store, None)
     }
 
     pub(super) fn ordered_rows_for_host(
         &mut self,
         model: &Model,
-        stores: &octarium_ui_window::slot::StoreSlots,
+        git: Option<&octarium_ui_git::kernel::GitState>,
+        sessions: Option<&std::rc::Rc<octarium_ui_sessions::window::SessionsWindowState>>,
         mode: Mode,
         lights: &HashMap<octarium_api::WorkspaceKey, octarium_ui_theme::style::StatusLight>,
         store: Option<&crate::nsh::window::presentation_contract::ClientStore>,
@@ -133,26 +136,19 @@ impl Binding {
             self.git.clear();
             self.agents.clear();
         }
-        if let Some((key, summary)) = octarium_ui_git::store::observed_summary(
-            stores,
-            model.connected,
-            model.request,
-            model.registry_request,
-            model.selected.as_ref(),
-            model.registry_service.as_ref(),
-        ) {
-            self.git.insert(key, summary.into());
-        }
-        let published = octarium_ui_git::store::with_store(stores, |store| {
-            store
-                .summaries
-                .iter()
-                .map(|(key, summary)| (key.clone(), summary.clone().into()))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-        for (key, summary) in published {
-            self.git.entry(key).or_insert(summary);
+        if let Some(git) = git {
+            if let Some((key, summary)) = git.observed_summary(
+                model.connected,
+                model.request,
+                model.registry_request,
+                model.selected.as_ref(),
+                model.registry_service.as_ref(),
+            ) {
+                self.git.insert(key, summary.into());
+            }
+            for (key, summary) in git.summaries() {
+                self.git.entry(key).or_insert(summary.into());
+            }
         }
         let has_workspace = |key: &WorkspaceKey| {
             model.workspaces.iter().any(|row| &row.key == key)
@@ -170,17 +166,19 @@ impl Binding {
                 .is_some_and(|service| service.backend == selected_key.backend)
         {
             let mut marks: Vec<&'static octarium_ui_theme::brand::AgentMark> = Vec::new();
-            let rows = octarium_ui_sessions::store::rows(stores);
-            let tabs = octarium_ui_sessions::store::session_tabs(stores);
-            for row in &rows {
-                if row.key.workspace == *selected_key
-                    && let Some(mark) = tabs
-                        .get(&row.key)
-                        .and_then(|tab| tab.settings_agent.as_deref())
-                        .and_then(octarium_ui_theme::brand::agent_mark)
-                    && !marks.contains(&mark)
-                {
-                    marks.push(mark);
+            if let Some(sessions) = sessions {
+                let rows = octarium_ui_sessions::store::rows(sessions.store);
+                let tabs = octarium_ui_sessions::store::session_tabs(sessions.store);
+                for row in &rows {
+                    if row.key.workspace == *selected_key
+                        && let Some(mark) = tabs
+                            .get(&row.key)
+                            .and_then(|tab| tab.settings_agent.as_deref())
+                            .and_then(octarium_ui_theme::brand::agent_mark)
+                        && !marks.contains(&mark)
+                    {
+                        marks.push(mark);
+                    }
                 }
             }
             if !marks.is_empty() {

@@ -1,11 +1,7 @@
 //! Daemon-control and client-store host bridge for `octarium_ui_workspace::runtime::WorkspaceRuntime`.
 
-use std::{
-    future::Future,
-    pin::Pin,
-    sync::atomic::Ordering,
-    time::{Duration, Instant},
-};
+use crate::runtime::lifecycle::WorkerTurn;
+use std::{future::Future, pin::Pin, sync::atomic::Ordering, time::Duration};
 
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
@@ -131,7 +127,7 @@ impl Worker {
         service: &ServiceId,
         project: &ProjectId,
         version: RegistryVersion,
-        features: &mut octarium_ui_runtime::feature::FeatureRegistry,
+        workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
     ) -> Result<(), String> {
         use octarium_ui_store::{FlushOutcome, Patch, Selector};
         let control = self.daemons.control_for_service(&self.backend, service)?;
@@ -146,7 +142,18 @@ impl Worker {
         )?;
         let mut guards = Vec::new();
         for key in removal.keys() {
-            guards.extend(features.prepare_workspace_archive(key)?);
+            // Borrow the turn's fields directly: `control` keeps a shared
+            // borrow of `self.daemons` for this scope.
+            let scope_healthy = self.scope_healthy();
+            let mut turn = WorkerTurn {
+                stop: &self.stop,
+                request: &self.request,
+                active_request: self.model.request,
+                scope_healthy,
+                tasks: &mut self.tasks,
+                ui_wake: &self.ui_wake,
+            };
+            guards.extend(workers.prepare_archive(key, &mut turn)?);
         }
         if let Some(store) = self.presentation.get()
             && !matches!(
@@ -166,20 +173,14 @@ impl Worker {
         }
         for key in &keys {
             self.workspace_lanes.forget(key);
-            let scope_healthy = self.scope_healthy();
-            let mut ctx = octarium_ui_runtime::feature::PollContext {
-                now: Instant::now(),
-                stopping: self.stop.load(Ordering::Acquire),
-                active_request: self.model.request,
-                current_request: &self.request,
-                scope_healthy,
-                tasks: &mut self.tasks,
-                ui_wake: &self.ui_wake,
-            };
-            features.notify_workspace_archived(key, &mut ctx);
+            let mut turn = self.worker_turn();
+            workers.event(
+                octarium_ui_runtime::worker::WorkerEvent::Archived { key },
+                &mut turn,
+            );
         }
         if let Some(key) = selected {
-            self.clear_archived_selection(&key, features);
+            self.clear_archived_selection(&key, workers);
         }
         if let Some(store) = self.presentation.get() {
             for key in keys {
@@ -216,12 +217,21 @@ impl Worker {
         key: &WorkspaceKey,
         version: RegistryVersion,
         archived: bool,
-        features: &mut octarium_ui_runtime::feature::FeatureRegistry,
+        workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
     ) -> Result<(), String> {
         let control = self.daemons.control_for_service(&self.backend, service)?;
         let lane = control.registry_client_at(service).map_err(detail)?;
         let archive_guards = if archived {
-            features.prepare_workspace_archive(key)?
+            let scope_healthy = self.scope_healthy();
+            let mut turn = WorkerTurn {
+                stop: &self.stop,
+                request: &self.request,
+                active_request: self.model.request,
+                scope_healthy,
+                tasks: &mut self.tasks,
+                ui_wake: &self.ui_wake,
+            };
+            workers.prepare_archive(key, &mut turn)?
         } else {
             Vec::new()
         };
@@ -238,20 +248,14 @@ impl Worker {
         }
         if archived {
             self.workspace_lanes.forget(key);
-            let scope_healthy = self.scope_healthy();
-            let mut ctx = octarium_ui_runtime::feature::PollContext {
-                now: Instant::now(),
-                stopping: self.stop.load(Ordering::Acquire),
-                active_request: self.model.request,
-                current_request: &self.request,
-                scope_healthy,
-                tasks: &mut self.tasks,
-                ui_wake: &self.ui_wake,
-            };
-            features.notify_workspace_archived(key, &mut ctx);
+            let mut turn = self.worker_turn();
+            workers.event(
+                octarium_ui_runtime::worker::WorkerEvent::Archived { key },
+                &mut turn,
+            );
         }
         if archived && self.model.selected.as_ref() == Some(key) {
-            self.clear_archived_selection(key, features);
+            self.clear_archived_selection(key, workers);
         }
         if let Some(store) = self.presentation.get() {
             use octarium_ui_store::{Patch, Selector};
@@ -278,10 +282,10 @@ impl Worker {
     fn clear_archived_selection(
         &mut self,
         key: &WorkspaceKey,
-        features: &mut octarium_ui_runtime::feature::FeatureRegistry,
+        workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
     ) {
         let _ = self.withdraw_workspace_bindings_with(
-            features,
+            workers,
             octarium_ui_runtime::scope::DetachReason::Navigate,
         );
         if let Some(mut observation) = self.observation.take() {
@@ -292,17 +296,11 @@ impl Worker {
         self.model.selected = None;
         self.model.service = None;
         self.model.status = Status::SelectWorkspace;
-        let scope_healthy = self.scope_healthy();
-        let mut ctx = octarium_ui_runtime::feature::PollContext {
-            now: Instant::now(),
-            stopping: self.stop.load(Ordering::Acquire),
-            active_request: self.model.request,
-            current_request: &self.request,
-            scope_healthy,
-            tasks: &mut self.tasks,
-            ui_wake: &self.ui_wake,
-        };
-        features.notify_workspace_archived(key, &mut ctx);
+        let mut turn = self.worker_turn();
+        workers.event(
+            octarium_ui_runtime::worker::WorkerEvent::Archived { key },
+            &mut turn,
+        );
     }
 }
 
@@ -348,7 +346,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
     fn remove_project(
         &mut self,
         action: RemoveProject,
-        features: &mut octarium_ui_runtime::feature::FeatureRegistry,
+        workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
     ) {
         let RemoveProject {
             request,
@@ -359,7 +357,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
         if !self.current_registry(request, &service) {
             return;
         }
-        let result = self.remove_project_inner(&service, &project, version, features);
+        let result = self.remove_project_inner(&service, &project, version, workers);
         self.model.error = result.err();
         self.refresh_registry(request, &service);
         if self
@@ -375,7 +373,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
                     service,
                     change: None,
                 },
-                features,
+                workers,
             );
         }
         self.publish();
@@ -475,7 +473,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
     fn workspace_archive(
         &mut self,
         action: ArchiveAction,
-        features: &mut octarium_ui_runtime::feature::FeatureRegistry,
+        workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
     ) {
         let ArchiveAction {
             request,
@@ -489,7 +487,7 @@ impl WorkspaceRuntimeHost<RegistryCommandObservation> for Worker {
         self.model.archive.error = None;
         if let Some((key, version, archived)) = change
             && let Err(error) =
-                self.change_workspace_archive(&service, &key, version, archived, features)
+                self.change_workspace_archive(&service, &key, version, archived, workers)
         {
             self.model.error = Some(error.clone());
             self.model.archive.error = Some(error);

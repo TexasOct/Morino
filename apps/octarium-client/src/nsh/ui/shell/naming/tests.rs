@@ -1,4 +1,5 @@
 //! The production dialog receives native input events; OS readback is a separate gate.
+use crate::nsh::window::feature_states;
 // mod arbitration;
 // mod file_create;
 // mod file_mutate;
@@ -37,10 +38,12 @@ fn naming_content() -> impl IntoElement {
     let fixture = session_model();
     model.service = fixture.snapshot.service;
     let mut win_model: crate::nsh::window::model::Model = model.into();
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        store.rows = fixture.sessions;
-        store.session_tabs = fixture.session_tabs;
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            store.rows = fixture.sessions;
+            store.session_tabs = fixture.session_tabs;
+        });
+    }
     let session = fixture.capture;
     win_model.workspaces[0].title = "Old name 🐙".into();
     let mut duplicate = win_model.workspaces[0].clone();
@@ -471,7 +474,11 @@ fn session_form_keeps_composed_text_and_a_late_native_ack_hidden_without_optimis
         };
         assert_eq!(capture.session, expected_session);
         assert_eq!(
-            octarium_ui_sessions::store::rows(&state.stores)[0].title,
+            feature_states()
+                .sessions_store()
+                .map(octarium_ui_sessions::store::rows)
+                .unwrap_or_default()[0]
+                .title,
             "Session A"
         );
     });
@@ -493,7 +500,11 @@ fn session_form_keeps_composed_text_and_a_late_native_ack_hidden_without_optimis
             Some(Phase::Pending)
         );
         assert_eq!(
-            octarium_ui_sessions::store::rows(&state.stores)[0].title,
+            feature_states()
+                .sessions_store()
+                .map(octarium_ui_sessions::store::rows)
+                .unwrap_or_default()[0]
+                .title,
             "Session A",
             "no title changes before the native acknowledgement"
         );
@@ -528,7 +539,11 @@ fn session_form_keeps_composed_text_and_a_late_native_ack_hidden_without_optimis
             "a hidden late completion releases custody without reopening"
         );
         assert_eq!(
-            octarium_ui_sessions::store::rows(&state.stores)[0].title,
+            feature_states()
+                .sessions_store()
+                .map(octarium_ui_sessions::store::rows)
+                .unwrap_or_default()[0]
+                .title,
             "Session A"
         );
     });

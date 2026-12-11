@@ -1,10 +1,9 @@
 //! Accepted-publication regressions: never reselect/ensure after publication.
+use crate::nsh::window::feature_states;
 
 use super::*;
 use nsh_core::element::reactive::{Runtime, create_root};
 use octarium_ui_window::dock::tiling::Axis;
-
-use crate::nsh::window::pane::item::PaneItem;
 
 #[test]
 fn same_host_publication_refreshes_exact_close_identity_without_reopening() {
@@ -19,21 +18,20 @@ fn same_host_publication_refreshes_exact_close_identity_without_reopening() {
                 .placements
                 .with(|p| p.resources.keys().next().unwrap().clone());
             let next = state.model.get_untracked();
-            octarium_ui_sessions::store::write(&state.stores, |store| {
-                store.rows[0].generation = generation;
-                store.rows[0].revision = revision;
-            });
+            if let Some(signal) = feature_states().sessions_store() {
+                signal.update(|store| {
+                    store.rows[0].generation = generation;
+                    store.rows[0].revision = revision;
+                });
+            }
             state.publish_accepted_model(next);
             let mut expected = old_resource.clone();
-            if let ResourceIdentity::Session {
-                generation: known_generation,
-                revision: known_revision,
-                ..
-            } = &mut expected.identity
-            {
-                *known_generation = generation;
-                *known_revision = revision;
-            }
+            let mut identity =
+                octarium_ui_sessions::window::identity::decode_resource(&expected.resource)
+                    .unwrap();
+            identity.generation = generation;
+            identity.revision = revision;
+            expected.resource = octarium_ui_sessions::window::identity::resource(&identity);
             assert_eq!(
                 state
                     .placements
@@ -55,7 +53,7 @@ fn same_host_publication_refreshes_exact_close_identity_without_reopening() {
                 "an observation refresh cannot remount the native host"
             );
             Pane::new(&state).close_with(
-                &PaneItem::session(old.id.key),
+                &octarium_ui_sessions::window::identity::item(&old.id.key),
                 crate::nsh::window::closing::CloseKind::Confirm(Default::default()),
             );
             let queue = state.closes.get();
@@ -68,7 +66,7 @@ fn same_host_publication_refreshes_exact_close_identity_without_reopening() {
                 queue.requests[0].phase,
                 crate::nsh::window::closing::ClosePhase::Confirming
             );
-            assert_eq!(queue.requests[0].capture.resources[0].1, expected.identity);
+            assert_eq!(queue.requests[0].capture.resources[0].1, expected.resource);
         });
     }
 }
@@ -85,14 +83,18 @@ fn same_host_observation_refresh_preserves_every_original_close_capture() {
     ] {
         reactive(|state| {
             let old = fixture_session(&state, LeafId(0));
-            Pane::new(&state).close(&PaneItem::session(old.id.key.clone()));
+            Pane::new(&state).close(&octarium_ui_sessions::window::identity::item(
+                &old.id.key.clone(),
+            ));
             state.closes.update(|q| q.requests[0].phase = phase);
             let captured = state.closes.get();
             let placed = state.placements.get();
             let next = state.model.get_untracked();
-            octarium_ui_sessions::store::write(&state.stores, |store| {
-                store.rows[0].revision = 11;
-            });
+            if let Some(signal) = feature_states().sessions_store() {
+                signal.update(|store| {
+                    store.rows[0].revision = 11;
+                });
+            }
             state.publish_accepted_model(next);
             assert!(
                 state.closes.get() == captured,
@@ -115,17 +117,19 @@ fn same_host_observation_refresh_preserves_every_original_close_capture() {
             }
             Pane::new(&state).cancel_close(request.id);
             state.poll_connection();
-            Pane::new(&state).close(&PaneItem::session(old.id.key));
+            Pane::new(&state).close(&octarium_ui_sessions::window::identity::item(&old.id.key));
             let next = state.closes.get();
             assert_eq!(
                 next.requests.len(),
                 1,
                 "releasing the old capture permits a freshly observed confirmation"
             );
-            assert!(matches!(
-                next.requests[0].capture.resources[0].1,
-                ResourceIdentity::Session { revision: 11, .. }
-            ));
+            assert!(
+                octarium_ui_sessions::window::identity::decode_resource(
+                    &next.requests[0].capture.resources[0].1
+                )
+                .is_some_and(|identity| identity.revision == 11)
+            );
         });
     }
 }
@@ -152,9 +156,11 @@ fn accepted_publication_reclaims_inactive_bodies_at_the_soft_limit() {
     run(&mut core, move || {
         let state = probe().state;
         let next = state.model.get_untracked();
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            store.rows[0] = row(key, 8);
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.rows[0] = row(key, 8);
+            });
+        }
         state.publish_accepted_model(next);
         assert!(state.session_transition().is_none());
     });
@@ -177,14 +183,16 @@ fn accepted_publication_reclaims_inactive_bodies_at_the_soft_limit() {
         );
         let exact = ResourcePlacementId {
             workspace: old_key.workspace.clone(),
-            identity: ResourceIdentity::Session {
-                key: old_key.clone(),
-                authority_request: state.model.with(|model| model.request),
-                service: state.model.with(|model| model.service.clone()),
-                incarnation: Some(8),
-                generation: Some(1),
-                revision: 1,
-            },
+            resource: octarium_ui_sessions::window::identity::resource(
+                &octarium_ui_sessions::window::identity::SessionIdentity {
+                    key: old_key.clone(),
+                    authority_request: state.model.with(|model| model.request),
+                    service: state.model.with(|model| model.service.clone()),
+                    incarnation: Some(8),
+                    generation: Some(1),
+                    revision: 1,
+                },
+            ),
         };
         assert_eq!(
             state
@@ -202,7 +210,11 @@ fn accepted_publication_reclaims_inactive_bodies_at_the_soft_limit() {
 fn reactive(test: impl FnOnce(ViewState)) {
     let runtime = Runtime::default();
     let _entered = runtime.enter();
-    let (owner, state) = create_root(ViewState::fixture_unavailable);
+    let (owner, state) = create_root(|| {
+        let state = ViewState::fixture_unavailable();
+        crate::nsh::window::states::mount_test_window(&state);
+        state
+    });
     // Accepted publications run after construction, not inside create_root's
     // initial batch. The real poll is independently batched by its caller.
     test(state);
@@ -213,15 +225,19 @@ fn reactive(test: impl FnOnce(ViewState)) {
 fn accepted_publication_replaces_selected_incarnation_without_reopening() {
     reactive(|state| {
         let initial = fixture_session(&state, LeafId(0));
+        // The leaf state must exist before the topology names it: effects
+        // observe the topology synchronously.
+        state.append_leaf(LeafId(1));
         state.topology.update(|tree| {
             tree.split(LeafId(0), Axis::Horizontal, usize::MAX);
         });
-        state.append_leaf(LeafId(1));
         let key = initial.id.key.clone();
         // Establish a normally admitted cold row, then use ONLY production publication.
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            store.rows[0].incarnation = None;
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.rows[0].incarnation = None;
+            });
+        }
         let old_placement = state
             .placements
             .with(|p| p.resources.keys().next().unwrap().clone());
@@ -237,9 +253,11 @@ fn accepted_publication_replaces_selected_incarnation_without_reopening() {
         let tabs = state.placements.with(|p| p.destinations.clone());
         for incarnation in [7, 8] {
             let next = state.model.get_untracked();
-            octarium_ui_sessions::store::write(&state.stores, |store| {
-                store.rows[0] = row(key.clone(), incarnation);
-            });
+            if let Some(signal) = feature_states().sessions_store() {
+                signal.update(|store| {
+                    store.rows[0] = row(key.clone(), incarnation);
+                });
+            }
             batch(|| state.publish_accepted_model(next));
             let host = owner
                 .selected_host()
@@ -252,27 +270,41 @@ fn accepted_publication_replaces_selected_incarnation_without_reopening() {
             );
             let exact = ResourcePlacementId {
                 workspace: key.workspace.clone(),
-                identity: ResourceIdentity::Session {
-                    key: key.clone(),
-                    authority_request: state.model.with(|model| model.request),
-                    service: state.model.with(|model| model.service.clone()),
-                    incarnation: Some(incarnation),
-                    generation: Some(1),
-                    revision: 1,
-                },
+                resource: octarium_ui_sessions::window::identity::resource(
+                    &octarium_ui_sessions::window::identity::SessionIdentity {
+                        key: key.clone(),
+                        authority_request: state.model.with(|model| model.request),
+                        service: state.model.with(|model| model.service.clone()),
+                        incarnation: Some(incarnation),
+                        generation: Some(1),
+                        revision: 1,
+                    },
+                ),
             };
             assert_eq!(
                 state.placements.with(|p| p.resources.get(&exact).copied()),
                 Some(LeafId(1))
             );
-            assert_eq!(state.placements.with(|p| p.resources.iter().filter(|(r, _)| matches!(&r.identity, ResourceIdentity::Session { key: k, .. } if k == &key)).count()), 1);
+            assert_eq!(
+                state.placements.with(|p| p
+                    .resources
+                    .iter()
+                    .filter(
+                        |(r, _)| octarium_ui_sessions::window::identity::decode_resource(
+                            &r.resource
+                        )
+                        .is_some_and(|identity| identity.key == key)
+                    )
+                    .count()),
+                1
+            );
             assert_eq!(state.topology.with(|tree| tree.active()), active);
             assert_eq!(owner.selection_revision.get(), revision);
             assert!(state.placements.with(|p| p.destinations == tabs));
             assert!(state.placements.with(|p| {
                 p.destinations[&(key.workspace.clone(), LeafId(1))]
                     .items
-                    .contains(&PaneItem::session(key.clone()))
+                    .contains(&octarium_ui_sessions::window::identity::item(&key.clone()))
             }));
         }
     });
@@ -291,15 +323,19 @@ fn accepted_publication_defers_every_close_phase_and_recovers_on_poll() {
     ] {
         reactive(|state| {
             let old = fixture_session(&state, LeafId(0));
-            Pane::new(&state).close(&PaneItem::session(old.id.key.clone()));
+            Pane::new(&state).close(&octarium_ui_sessions::window::identity::item(
+                &old.id.key.clone(),
+            ));
             assert_eq!(state.closes.with(|q| q.requests.len()), 1);
             state.closes.update(|q| q.requests[0].phase = phase);
             let capture = state.closes.get();
             let placement = state.placements.get();
             let next = state.model.get_untracked();
-            octarium_ui_sessions::store::write(&state.stores, |store| {
-                store.rows[0] = row(old.id.key.clone(), 8);
-            });
+            if let Some(signal) = feature_states().sessions_store() {
+                signal.update(|store| {
+                    store.rows[0] = row(old.id.key.clone(), 8);
+                });
+            }
             state.publish_accepted_model(next);
             assert!(state.selected_host().is_none());
             assert_eq!(
@@ -357,7 +393,9 @@ fn accepted_publication_respects_duplicate_tab_and_selection_close_reservations(
                 state.append_leaf(LeafId(1));
                 let other = state.for_leaf(1);
                 let unrelated = fixture_session(&state, LeafId(1));
-                Pane::new(&other).close(&PaneItem::session(unrelated.id.key));
+                Pane::new(&other).close(&octarium_ui_sessions::window::identity::item(
+                    &unrelated.id.key,
+                ));
                 assert_eq!(state.closes.with(|q| q.requests.len()), 1);
                 state.closes.update(|q| q.requests[0].phase = phase);
                 // An already retained duplicate reservation must participate in
@@ -370,15 +408,19 @@ fn accepted_publication_respects_duplicate_tab_and_selection_close_reservations(
                             .get_mut(&(old.id.key.workspace.clone(), LeafId(1)))
                             .unwrap()
                             .items
-                            .push(PaneItem::session(old.id.key.clone()))
+                            .push(octarium_ui_sessions::window::identity::item(
+                                &old.id.key.clone(),
+                            ))
                     });
                 }
                 let capture = state.closes.get();
                 let placement = state.placements.get();
                 let next = state.model.get_untracked();
-                octarium_ui_sessions::store::write(&state.stores, |store| {
-                    store.rows[0] = row(old.id.key.clone(), 8);
-                });
+                if let Some(signal) = feature_states().sessions_store() {
+                    signal.update(|store| {
+                        store.rows[0] = row(old.id.key.clone(), 8);
+                    });
+                }
                 state.publish_accepted_model(next);
                 assert!(state.selected_host().is_none());
                 assert_eq!(

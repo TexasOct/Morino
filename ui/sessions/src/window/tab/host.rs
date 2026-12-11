@@ -1,12 +1,24 @@
-//! Tab behavior for the Sessions kind: selection, primary substitution, cold
-//! restore and drag identity. The window supplies facts and actions; the
-//! feature owns the rules.
+//! The narrow host port for the Sessions tab: selection, primary substitution,
+//! cold restore, drag identity and close admission. The window supplies facts
+//! and actions; the feature owns the rules.
+//!
+//! This is the client boundary. It speaks the plugin identity types
+//! ([`TabItem`], [`ResourceId`]) and never a window type of its own.
 
 use std::rc::Rc;
 
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{SessionTabLabel, SessionTabLabels};
-use octarium_ui_window::{pane::PaneItem, placement::ResourceIdentity};
+use octarium_ui_window::{
+    dock::tiling::LeafId,
+    placement::ResourcePlacementId,
+    plugin::{ResourceId, TabItem},
+    window::{
+        EventBus,
+        close::{CloseHandle, CloseKind, ClosePromptItem},
+        tab::SettlePhase,
+    },
+};
 
 use crate::reading::row::SessionRow;
 
@@ -50,10 +62,42 @@ pub trait SessionTabHost {
     fn session_host_retention_pending(&self, key: &SessionKey) -> bool;
     /// Close the native session host for `key` at `incarnation`.
     fn close_session_host(&self, key: &SessionKey, incarnation: Option<u64>);
+    /// Active session-window state blocks navigation right now.
+    fn blocks_navigation(&self) -> bool;
+    /// What closing one session tab asks before the user is involved.
+    fn close_requirement(&self, item: &TabItem) -> CloseKind;
+    /// One structured row for a window or pane close summary.
+    fn close_summary(&self, items: Option<&[TabItem]>) -> Option<ClosePromptItem>;
+    /// Admit the backend close operation for one exact session resource.
+    fn close_admit(
+        &self,
+        id: u64,
+        workspace: &WorkspaceKey,
+        resource: &ResourceId,
+    ) -> Result<Option<CloseHandle>, String>;
+    /// Re-check that the captured resource is still the one to close.
+    fn close_confirms(&self, resource: &ResourceId) -> bool;
+    /// Settle one stage of a session close.
+    fn close_settle(&self, resource: &ResourcePlacementId, phase: SettlePhase);
+    /// Create a new session from the add menu.
+    fn create_session(&self);
 }
 
-pub fn select<H: SessionTabHost + ?Sized>(host: &H, item: &PaneItem) {
-    if let Some(key) = item.as_session() {
+/// Asks the window for its Sessions host.
+pub struct HostAsk {
+    /// The leaf the caller acts in; the host is scoped to it.
+    pub leaf: LeafId,
+}
+
+/// The window's Sessions host, answered on the event bus.
+pub fn window(bus: &EventBus, leaf: Option<LeafId>) -> Option<Rc<dyn SessionTabHost>> {
+    bus.ask::<HostAsk, Rc<dyn SessionTabHost>>(&HostAsk {
+        leaf: leaf.unwrap_or(LeafId(0)),
+    })
+}
+
+pub fn select<H: SessionTabHost + ?Sized>(host: &H, item: &TabItem) {
+    if let Some(key) = crate::window::identity::key(item) {
         host.select_session_tab(key);
     }
 }
@@ -61,24 +105,24 @@ pub fn select<H: SessionTabHost + ?Sized>(host: &H, item: &PaneItem) {
 pub fn primary<H: SessionTabHost + ?Sized>(
     host: &H,
     workspace: Option<&WorkspaceKey>,
-) -> Option<PaneItem> {
+) -> Option<TabItem> {
     let key = host.primary_session()?;
     if workspace.is_some_and(|workspace| &key.workspace != workspace) {
         return None;
     }
-    Some(PaneItem::session(key))
+    Some(crate::window::identity::item(&key))
 }
 
-pub fn restore_selection<H: SessionTabHost + ?Sized>(host: &H, item: &PaneItem) -> bool {
-    let Some(key) = item.as_session() else {
+pub fn restore_selection<H: SessionTabHost + ?Sized>(host: &H, item: &TabItem) -> bool {
+    let Some(key) = crate::window::identity::key(item) else {
         return false;
     };
     host.set_primary_session(host.session_known(key).then_some(key));
     true
 }
 
-pub fn restore_host<H: SessionTabHost + ?Sized>(host: &H, item: &PaneItem, _: &WorkspaceKey) {
-    let Some(key) = item.as_session() else {
+pub fn restore_host<H: SessionTabHost + ?Sized>(host: &H, item: &TabItem, _: &WorkspaceKey) {
+    let Some(key) = crate::window::identity::key(item) else {
         return;
     };
     if !host.session_known(key) || host.selected_host_present() {
@@ -87,23 +131,32 @@ pub fn restore_host<H: SessionTabHost + ?Sized>(host: &H, item: &PaneItem, _: &W
     host.admit_preserving_active(key);
 }
 
+/// The exact resource identity of one observed session row.
+pub fn resource_identity<H: SessionTabHost + ?Sized>(
+    host: &H,
+    key: &SessionKey,
+) -> Option<ResourceId> {
+    let row = host.session_row(key)?;
+    Some(crate::window::identity::resource(
+        &crate::window::identity::SessionIdentity {
+            key: key.clone(),
+            authority_request: host.authority_request(),
+            service: host.authority_service(),
+            incarnation: row.incarnation,
+            generation: row.generation,
+            revision: row.revision,
+        },
+    ))
+}
+
 pub fn drag_identity<H: SessionTabHost + ?Sized>(
     host: &H,
-    ops: &octarium_ui_window::window::tab::TabOps,
-    item: &PaneItem,
+    item: &TabItem,
     workspace: &WorkspaceKey,
-) -> Option<ResourceIdentity> {
-    let key = item.as_session()?;
+) -> Option<ResourceId> {
+    let key = crate::window::identity::key(item)?;
     if &key.workspace != workspace {
         return None;
     }
-    let row = crate::store::row(&ops.stores, key)?;
-    Some(ResourceIdentity::Session {
-        authority_request: host.authority_request(),
-        key: key.clone(),
-        service: host.authority_service(),
-        incarnation: row.incarnation,
-        generation: row.generation,
-        revision: row.revision,
-    })
+    resource_identity(host, key)
 }

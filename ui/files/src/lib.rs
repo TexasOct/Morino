@@ -15,7 +15,6 @@ pub mod copy;
 pub mod create;
 pub mod editor;
 mod file_access;
-pub mod kind;
 #[cfg(feature = "test-support")]
 pub use file_access::FileAccess;
 pub mod mutate;
@@ -23,7 +22,6 @@ pub mod navigator;
 pub mod plugin;
 pub mod ports;
 pub mod runtime;
-pub mod store;
 pub mod view;
 pub mod window;
 

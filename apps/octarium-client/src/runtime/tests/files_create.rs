@@ -213,34 +213,30 @@ fn install_files(
 ) -> FilesHandle<RemoteWorkspace> {
     let ui_wake = worker.latest.lock().unwrap().model_wake.clone();
     worker.ui_wake = ui_wake.clone();
-    let env = octarium_ui_runtime::feature::RuntimeEnv {
+    let env = octarium_ui_runtime::worker::RuntimeEnv {
         request: worker.request.clone(),
         stop: worker.stop.clone(),
         worker_notify: connection.worker_notify.clone(),
         ui_wake,
         client_directory,
     };
-    let mut handles = octarium_ui_runtime::feature::FeatureHandles::default();
+    let mut feature_owner = FeatureOwner::default();
+    let (files, files_feature) = octarium_ui_files::plugin::build::<RemoteWorkspace, _>(
+        &env,
+        crate::preferences::ClientDraftPersistenceHost,
+    );
+    feature_owner.files = Some(files.clone());
+    let (sessions, sessions_feature) = octarium_ui_sessions::plugin::build::<RemoteWorkspace>(
+        &env,
+        crate::async_runtime::runtime().clone(),
+        None,
+    );
+    feature_owner.sessions = Some(sessions);
     worker.with_workspace_runtime(|_, ws| {
-        octarium_ui_files::runtime::install::<RemoteWorkspace, _>(
-            &env,
-            &mut handles,
-            ws.features_mut(),
-            crate::preferences::ClientDraftPersistenceHost,
-        );
-        octarium_ui_sessions::runtime::install::<RemoteWorkspace>(
-            &env,
-            &mut handles,
-            ws.features_mut(),
-            crate::async_runtime::runtime().clone(),
-            None,
-        );
+        ws.workers_mut().register(Box::new(files_feature));
+        ws.workers_mut().register(Box::new(sessions_feature));
     });
-    let files = handles
-        .get::<FilesHandle<RemoteWorkspace>>()
-        .expect("files feature installed")
-        .clone();
-    connection.features = Arc::new(handles);
+    connection.features = Arc::new(feature_owner);
     files
 }
 

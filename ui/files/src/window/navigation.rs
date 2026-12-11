@@ -12,7 +12,7 @@ use super::{FilesWindowApi, FilesWindowState, LinkFeedback, Navigation};
 use crate::{
     browser::FilesScope,
     editor::{
-        FileNavigation, NavigationOrigin, OpenedFile, OriginObservation, WindowActivation,
+        FileNavigation, Intent, NavigationOrigin, OpenedFile, OriginObservation, WindowActivation,
         WindowNavigationEffect, WindowTick,
     },
     view::{
@@ -146,6 +146,7 @@ impl FilesWindowState {
         let leaf_present = api.topology_contains(origin.leaf);
         let active_leaf = api.active_leaf();
         let selected_workspace = api.selected_workspace();
+        let service = api.model_service();
         (self.navigation_registration.origin_is_current)(
             navigation,
             origin,
@@ -153,6 +154,7 @@ impl FilesWindowState {
                 navigation_blocked: api.navigation_blocked(),
                 request: api.current_request(),
                 workspace: selected_workspace.as_ref(),
+                service: service.as_ref(),
                 leaf_present,
                 active_leaf,
                 leaf_selection: &|| {
@@ -207,11 +209,18 @@ impl FilesWindowState {
         restoring: bool,
     ) -> Navigation {
         Navigation {
-            origin: NavigationOrigin {
-                leaf: api.leaf_id(),
-                restoring,
-                revision: api.selection_revision(),
-            },
+            origin: NavigationOrigin::capture(
+                api.leaf_id(),
+                if restoring {
+                    Intent::Restore
+                } else {
+                    Intent::Select
+                },
+                api.selected_workspace(),
+                api.current_request(),
+                api.model_service(),
+                api.selection_revision(),
+            ),
             navigation,
             link_feedback: None,
             line: None,
@@ -338,7 +347,7 @@ impl FilesWindowState {
     }
 
     fn publish_file_activation(&self, api: &FilesWindowApi, nav: Navigation, opened: OpenedFile) {
-        if nav.origin.restoring {
+        if nav.origin.intent == Intent::Restore {
             nsh_core::prelude::batch(|| {
                 let _ = api.publish_file_placement(nav.target, &opened.file, true);
             });

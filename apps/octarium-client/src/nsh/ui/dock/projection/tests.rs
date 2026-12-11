@@ -51,6 +51,7 @@ fn Driver() -> impl IntoElement {
 #[component]
 fn TilesFixture() -> impl IntoElement {
     let state = ViewState::fixture_unavailable();
+    crate::nsh::window::states::mount_test_window(&state);
     let size = signal((1600.0, 1000.0));
     let projection = octarium_ui_window::dock::projection::projection(
         state.clone(),
@@ -116,6 +117,7 @@ fn keyboard_handles(axis: Axis) -> impl IntoElement {
     use octarium_i18n::I18n;
 
     let state = ViewState::fixture_unavailable();
+    crate::nsh::window::states::mount_test_window(&state);
     state.split_leaf(axis).unwrap();
     let gap = computed(|| dimension::BORDER);
     let projection = projection(state.clone(), signal((1600.0, 1000.0)), gap, 240.0);
@@ -255,6 +257,10 @@ fn flat_native_inputs_keep_ids_drafts_and_window_owned_signals_through_topology_
             crate::nsh::window::tests::session_hosts::fixture_session(&probe.state, second)
                 .composer;
         composer.composing().set(true);
+        assert!(
+            probe.state.navigation_blocked(),
+            "a composing host blocks navigation"
+        );
         probe.size.set((400.0, 400.0));
         assert_eq!(
             probe.projection.get(),

@@ -55,7 +55,9 @@ fn key(name: &str) -> TabKey {
     let session = session(name);
     (
         session.workspace.clone(),
-        crate::nsh::window::pane::item::PaneItem::session(session).resource_key(),
+        octarium_ui_sessions::window::identity::item(&session)
+            .key()
+            .resource(),
     )
 }
 fn service() -> ServiceId {

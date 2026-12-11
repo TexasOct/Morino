@@ -3,13 +3,13 @@
 use std::sync::Arc;
 
 use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_ui_plugin::api::{
-    runtime::{PollContext, PrewarmEvent},
+use octarium_ui_runtime::{
+    prewarm::{PrewarmEntry, Prewarms},
     scope::PrewarmTarget,
 };
-use octarium_ui_runtime::prewarm::{PrewarmEntry, Prewarms};
 use octarium_ui_store::Selector;
 
+use super::runtime::WorkerCx;
 use crate::{
     controller::{
         SessionController,
@@ -17,6 +17,19 @@ use crate::{
     },
     runtime::SessionsWorkspaceOwner,
 };
+
+/// The prewarm lifecycle, as the worker sees it.
+pub(super) enum PrewarmEvent<'a> {
+    Start(&'a PrewarmTarget<'a>),
+    Poll {
+        workspace: &'a WorkspaceKey,
+        service: &'a ServiceId,
+    },
+    Cancel {
+        workspace: &'a WorkspaceKey,
+        service: &'a ServiceId,
+    },
+}
 
 struct PrewarmedScope<O> {
     owner: Arc<O>,
@@ -83,7 +96,7 @@ impl<O: SessionsWorkspaceOwner> SessionsPrewarms<O> {
         self.entries.retain_workspace(key);
     }
 
-    pub(super) fn handle(&mut self, event: PrewarmEvent<'_>, ctx: &mut PollContext<'_>) -> bool {
+    pub(super) fn handle(&mut self, event: PrewarmEvent<'_>, ctx: &mut WorkerCx<'_>) -> bool {
         match event {
             PrewarmEvent::Start(target) => self.start(target, ctx),
             PrewarmEvent::Poll { workspace, service } => self.poll(workspace, service, ctx),
@@ -91,7 +104,7 @@ impl<O: SessionsWorkspaceOwner> SessionsPrewarms<O> {
         }
     }
 
-    fn start(&mut self, target: &PrewarmTarget<'_>, ctx: &mut PollContext<'_>) -> bool {
+    fn start(&mut self, target: &PrewarmTarget<'_>, ctx: &mut WorkerCx<'_>) -> bool {
         let Some(owner) = target.owner.clone().downcast::<O>().ok() else {
             return true;
         };
@@ -130,7 +143,7 @@ impl<O: SessionsWorkspaceOwner> SessionsPrewarms<O> {
         &mut self,
         workspace: &WorkspaceKey,
         service: &ServiceId,
-        ctx: &mut PollContext<'_>,
+        ctx: &mut WorkerCx<'_>,
     ) -> bool {
         let Some(mut entry) = self.entries.take(workspace, service) else {
             return true;

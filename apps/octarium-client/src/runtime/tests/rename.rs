@@ -260,29 +260,25 @@ impl Harness {
         let worker_notify = Arc::new(tokio::sync::Notify::new());
         let ui_wake = worker.latest.lock().unwrap().model_wake.clone();
         worker.ui_wake = ui_wake.clone();
-        let env = octarium_ui_runtime::feature::RuntimeEnv {
+        let env = octarium_ui_runtime::worker::RuntimeEnv {
             request: worker.request.clone(),
             stop: worker.stop.clone(),
             worker_notify: worker_notify.clone(),
             ui_wake,
             client_directory: std::path::PathBuf::new(),
         };
-        let mut handles = octarium_ui_runtime::feature::FeatureHandles::default();
-        let mut features = octarium_ui_runtime::feature::FeatureRegistry::default();
-        octarium_ui_sessions::runtime::install::<RemoteWorkspace>(
+        let mut feature_owner = FeatureOwner::default();
+        let (sessions, sessions_feature) = octarium_ui_sessions::plugin::build::<RemoteWorkspace>(
             &env,
-            &mut handles,
-            &mut features,
             crate::async_runtime::runtime().clone(),
             None,
         );
-        let (ws_handle, ws_runtime) = WorkspaceRuntime::install(&env, features);
-        handles.insert(ws_handle);
+        let mut workers = octarium_ui_workspace::workers::WorkspaceWorkers::default();
+        workers.register(Box::new(sessions_feature));
+        let (ws_handle, ws_runtime) = WorkspaceRuntime::install(&env, workers);
+        feature_owner.workspace = Some(ws_handle);
         worker.workspace_runtime = Some(ws_runtime);
-        let sessions = handles
-            .get::<SessionsHandle>()
-            .expect("sessions feature installed")
-            .clone();
+        feature_owner.sessions = Some(sessions.clone());
         let connection = Connection {
             prewarm_window_ready: Arc::default(),
             worker_notify,
@@ -293,7 +289,7 @@ impl Harness {
             presentation: worker.presentation.clone(),
             locale: worker.locale.clone(),
             panes,
-            features: Arc::new(handles),
+            features: Arc::new(feature_owner),
             registry_refreshes: Default::default(),
             projects: mpsc::sync_channel(1).0,
             workspace_lanes: worker.workspace_lanes.clone(),
@@ -336,18 +332,18 @@ impl Harness {
             map_request_error: crate::ipc::backend::map_request_error,
         };
         self.worker.with_workspace_runtime(|worker, ws| {
-            let mut ctx = octarium_ui_runtime::feature::PollContext {
-                now: Instant::now(),
-                stopping: false,
+            let mut turn = crate::runtime::lifecycle::WorkerTurn {
+                stop: &worker.stop,
+                request: &worker.request,
                 active_request: fixture.snapshot.request,
-                current_request: &worker.request,
                 scope_healthy: true,
                 tasks: &mut worker.tasks,
                 ui_wake: &worker.ui_wake,
             };
-            ws.features_mut()
-                .notify_scope_attached(&attachment, &mut ctx)
-                .unwrap();
+            ws.workers_mut().event(
+                octarium_ui_runtime::worker::WorkerEvent::ScopeAttached { scope: &attachment },
+                &mut turn,
+            );
         });
         self.sessions.seed_sessions_for_test(
             octarium_ui_runtime::scope::ScopeStamp {

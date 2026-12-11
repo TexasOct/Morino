@@ -109,7 +109,7 @@ pub(super) async fn apply(
         }
         Command::Text(text) => operations.write(text.into_bytes()).await,
         Command::Paste(text) => {
-            let bytes = input_protocol::encode_paste(mode, &text);
+            let bytes = crate::input::encode_paste(mode, &text);
             operations.write(bytes).await
         }
         Command::Key {
@@ -144,7 +144,7 @@ pub(super) async fn apply(
                 _ => Key::Text(&key),
             };
             let modifiers = Modifiers::new(shift, alt, control, platform);
-            match input_protocol::encode_key(mode, key, modifiers, character.as_deref()) {
+            match crate::input::encode_key(mode, key, modifiers, character.as_deref()) {
                 Some(bytes) => operations.write(bytes).await,
                 // Unmapped keys are not an IO failure and must not cancel input.
                 None => Ok(()),
@@ -279,7 +279,7 @@ async fn pointer(
             MouseReport::Motion(captured)
         }
     };
-    match input_protocol::encode_mouse(mode, cell, report, modifiers) {
+    match crate::input::encode_mouse(mode, cell, report, modifiers) {
         Some(bytes) => {
             // Synchronous controller rejection is known not sent. Once admitted,
             // an Err/disconnect is conservatively Unknown, not remotely Released.
@@ -325,7 +325,7 @@ async fn wheel(
         return operations.completed(controller.scroll(id, steps[1])?).await;
     }
     if mode.intersects(TermMode::MOUSE_MODE) {
-        let bytes = input_protocol::encode_mouse_wheel(mode, cell, steps, modifiers);
+        let bytes = crate::input::encode_mouse_wheel(mode, cell, steps, modifiers);
         return operations.write(bytes).await;
     }
     if mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL) {
@@ -335,7 +335,7 @@ async fn wheel(
             return Ok(());
         }
         let key = if steps[1] > 0 { Key::Up } else { Key::Down };
-        let Some(bytes) = input_protocol::encode_key(mode, key, modifiers, None) else {
+        let Some(bytes) = crate::input::encode_key(mode, key, modifiers, None) else {
             return Err("Alternate scroll cannot be encoded for this terminal".into());
         };
         // One bounded payload and original receipt, not a synchronous transport

@@ -1,3 +1,4 @@
+use crate::nsh::window::feature_states;
 use nsh_core::{
     ApproxTextEngine, Core, Points, Size,
     element::{IntoElement, Root, component},
@@ -39,6 +40,7 @@ fn run_checked(test: impl FnOnce() + 'static) {
 
 fn fixture(width: f32) -> (crate::nsh::ui::shell::layout::ViewState, Layout) {
     let state = crate::nsh::ui::shell::layout::ViewState::fixture_unavailable();
+    crate::nsh::window::states::mount_test_window(&state);
     state.split_leaf(octarium_ui_window::dock::tiling::Axis::Horizontal);
     let pane = crate::nsh::ui::shell::layout::Pane::new(&state.for_leaf(0));
     let layout = Layout::at_size(&state, &pane, width, 900.0);
@@ -214,8 +216,8 @@ fn third_leaf_and_all_native_pins_block_drawers_and_settings_guard() {
             crate::nsh::window::tests::session_hosts::fixture_session(&state, third)
                 .composer
                 .composing(),
-            state.files_window.composing,
-            state.terminal_window.mounts.composing_for_test(),
+            feature_states().files().window().composing,
+            feature_states().terminal().mounts().composing_for_test(),
         ] {
             pin.set(true);
             // Titlebar settings/theme entry uses this exact shared admission guard.
@@ -440,10 +442,10 @@ fn CompactEditorFixture() -> impl IntoElement {
         session: octarium_domain::SessionId::new("session"),
     };
     let file = WorkspaceFileId::new("src/main.rs").unwrap();
-    state.model.update(|m| m.selected = Some(workspace));
+    state.model.update(|m| m.selected = Some(workspace.clone()));
     state.active().selected.set(Some(session.clone()));
     crate::nsh::window::pane::projection::Pane::new(&state.active())
-        .open(crate::nsh::window::pane::item::PaneItem::session(session));
+        .open(octarium_ui_sessions::window::identity::item(&session));
 
     let detail = layout.compact_detail();
     let editor = layout.compact_editor();
@@ -482,9 +484,14 @@ fn CompactEditorFixture() -> impl IntoElement {
                 .accessibility_label("Open file")
                 .on_press(move || {
                     let active = open_file_state.active();
-                    crate::nsh::window::pane::projection::Pane::new(&active)
-                        .open_file(crate::nsh::window::pane::item::PaneItem::file(file.clone()));
-                    open_file_state.files_window.opened.update(|seq| *seq += 1);
+                    crate::nsh::window::pane::projection::Pane::new(&active).open_file(
+                        octarium_ui_files::plugin::kernel::item(workspace.clone(), file.clone()),
+                    );
+                    feature_states()
+                        .files()
+                        .window()
+                        .opened
+                        .update(|seq| *seq += 1);
                 }),
         )
         .child(

@@ -1,4 +1,5 @@
 //! One native drag region, quiet breadcrumb and single-Pane inspector action.
+use crate::nsh::window::feature_states;
 use nsh_core::{
     AccessibilityState,
     desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes},
@@ -124,14 +125,14 @@ pub(crate) fn titlebar(
     // Compact has no dock header, so the selected session names itself under
     // the workspace instead.
     let session_title = {
-        let stores = state.stores.clone();
+        let stores = feature_states().sessions_store();
         computed(move || {
             let key = selected_session.get()?;
-            octarium_ui_sessions::store::with_store(&stores, |store| {
-                store.row(&key).map(|row| row.title.clone())
-            })
-            .flatten()
-            .filter(|title| !title.trim().is_empty())
+            stores
+                .and_then(|signal| {
+                    signal.with(|store| store.row(&key).map(|row| row.title.clone()))
+                })
+                .filter(|title| !title.trim().is_empty())
         })
     };
     let compact = layout.compact;
@@ -167,40 +168,36 @@ pub(crate) fn titlebar(
     // The repository fact lives with the workspace it belongs to, not in each
     // session's header: one title bar, one branch.
     let facts = {
-        let stores = state.stores.clone();
         let selected = workspace;
         computed(move || {
             let workspace = selected.get()?.key.clone();
-            octarium_ui_git::store::with_store(&stores, |git| {
-                let live = (matches!(
-                    git.view.presence,
-                    octarium_ui_git::reader::GitPresence::Repository
-                ) && git
-                    .view
-                    .scope
-                    .as_ref()
-                    .is_some_and(|scope| scope.workspace == workspace))
-                .then(|| {
-                    git.view.overview.as_ref().and_then(|overview| {
-                        let repository = overview.repository()?;
-                        let status = overview.status()?;
-                        Some(crate::nsh::window::model::WorkspaceGitSummary {
-                            branch: status.head.branch.clone(),
-                            worktree: repository.worktree_root.clone(),
-                            linked_worktree: repository.git_directory
-                                != repository.common_directory,
-                        })
+            let git = feature_states().git()?;
+            let view = git.view();
+            let live = (matches!(
+                view.presence,
+                octarium_ui_git::reader::GitPresence::Repository
+            ) && view
+                .scope
+                .as_ref()
+                .is_some_and(|scope| scope.workspace == workspace))
+            .then(|| {
+                view.overview.as_ref().and_then(|overview| {
+                    let repository = overview.repository()?;
+                    let status = overview.status()?;
+                    Some(crate::nsh::window::model::WorkspaceGitSummary {
+                        branch: status.head.branch.clone(),
+                        worktree: repository.worktree_root.clone(),
+                        linked_worktree: repository.git_directory != repository.common_directory,
                     })
                 })
-                .flatten();
-                live.or_else(|| {
-                    git.summaries
-                        .get(&workspace)
-                        .cloned()
-                        .map(crate::nsh::window::model::WorkspaceGitSummary::from)
-                })
             })
-            .flatten()
+            .flatten();
+            live.or_else(|| {
+                git.summaries()
+                    .get(&workspace)
+                    .cloned()
+                    .map(crate::nsh::window::model::WorkspaceGitSummary::from)
+            })
         })
     };
     let branch = move || facts.get().and_then(|facts| facts.branch);

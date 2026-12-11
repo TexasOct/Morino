@@ -1,3 +1,4 @@
+use crate::nsh::window::feature_states;
 use nsh_core::element::reactive::{Runtime, create_root};
 use octarium_api::{
     BackendId, RequestId, ServiceId,
@@ -14,11 +15,7 @@ use octarium_ui_sessions::{
 };
 use octarium_ui_window::dock::tiling::Axis;
 
-use crate::nsh::window::{
-    closing::ClosePhase,
-    pane::{item::PaneItem, projection::Pane},
-    tests::*,
-};
+use crate::nsh::window::{closing::ClosePhase, pane::projection::Pane, tests::*};
 
 fn run(test: impl FnOnce()) {
     let runtime = Runtime::default();
@@ -90,8 +87,9 @@ impl SessionPort for BindingMailbox {
 fn receipt_fixture() -> (ViewState, CreatedSession, SessionKey) {
     let (owner, state) = create_root(|| {
         let state = ViewState::fixture_unavailable().for_leaf(0);
-        state
-            .sessions_window
+        crate::nsh::window::states::mount_test_window(&state);
+        feature_states()
+            .sessions()
             .set_port(Some(Rc::new(BindingMailbox)));
         state
     });
@@ -163,9 +161,11 @@ fn receipt_fixture() -> (ViewState, CreatedSession, SessionKey) {
             project_id: project.clone(),
         }];
     });
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        store.rows = vec![s, row(destination.clone())];
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            store.rows = vec![s, row(destination.clone())];
+        });
+    }
     state.select_session(source.clone());
     let composer = state.selected_host().unwrap().composer;
     let proposal = composer.editor_proposal().expect("composer proposal");
@@ -224,7 +224,10 @@ fn production_receipt_dispatch_registers_destination_before_later_navigation() {
         state.select_session(source.clone());
         assert_eq!(
             Pane::new(&state).items().get(),
-            vec![PaneItem::session(source), PaneItem::session(destination)]
+            vec![
+                octarium_ui_sessions::window::identity::item(&source),
+                octarium_ui_sessions::window::identity::item(&destination)
+            ]
         );
         assert!(state.agent_selection.get().pending.is_none());
     });
@@ -284,7 +287,7 @@ fn production_receipt_dispatch_focuses_existing_owner_instead_of_duplicating() {
             state.for_leaf(right.0).selected.get(),
             Some(receipt.session.clone())
         );
-        let item = PaneItem::session(receipt.session);
+        let item = octarium_ui_sessions::window::identity::item(&receipt.session);
         assert_eq!(
             state.placements.with(|p| p
                 .destinations

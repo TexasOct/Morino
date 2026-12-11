@@ -16,16 +16,15 @@ use octarium_i18n::message::UiText;
 use octarium_ui_theme::design::FeedbackLevel;
 use octarium_ui_window::{
     dock::tiling::LeafId,
+    plugin::{ResourceId, TabItem},
     window::close::{CloseHandle, CloseKind, ClosePromptItem},
 };
-use octarium_ui_window::{pane::PaneItem, placement::ResourceIdentity};
 
 pub use self::drag::{file_drag_authority, file_drag_identity, poll_file_drag, prepare_file_drag};
 pub use self::navigation::{image_source_host, image_source_host_dynamic};
 pub use self::tab::{
-    close_unopened_file, confirms_workspace_file_close, editor_close_decision, restore_file_host,
-    restore_file_tab, save_file_tab, workspace_file_close_requirement,
-    workspace_file_close_summary,
+    close_unopened, close_unopened_file, confirms_workspace_file_close, editor_close_decision,
+    restore_file_host, workspace_file_close_requirement, workspace_file_close_summary,
 };
 use crate::{
     editor::{
@@ -54,7 +53,7 @@ pub struct Navigation {
 
 pub use self::api::FilesWindowApi;
 
-/// Window-scoped Files state registered in `WindowFeatureHandles`.
+/// Window-scoped Files state owned by the Files plugin.
 #[derive(Clone)]
 pub struct FilesWindowState {
     pub composing: Signal<bool>,
@@ -87,31 +86,33 @@ impl FilesWindowState {
     }
 }
 
-pub fn confirms_file_close(editor: &Editor, identity: &ResourceIdentity) -> bool {
-    let ResourceIdentity::File { file, incarnation } = identity else {
+pub fn confirms_file_close(editor: &Editor, resource: &ResourceId) -> bool {
+    let Some(key) = crate::plugin::kernel::FileResource::from_id(resource) else {
         return false;
     };
-    confirms_close(editor, file, *incarnation)
+    confirms_close(editor, &key.file, key.incarnation)
 }
 
 pub fn admit_file_close<O: FilesWorkspaceOwner>(
     files: &FilesHandle<O>,
     workspace: &WorkspaceKey,
-    identity: &ResourceIdentity,
+    resource: &ResourceId,
 ) -> Result<Option<CloseHandle>, String> {
-    let ResourceIdentity::File { file, incarnation } = identity else {
-        return Err("File close identity mismatch".into());
-    };
+    let key = crate::plugin::kernel::FileResource::from_id(resource)
+        .ok_or("File close identity mismatch")?;
     let editor = files.editor(workspace).ok_or("File owner is unavailable")?;
-    register_close(editor, file.to_owned(), *incarnation).map(Some)
+    register_close(editor, key.file, key.incarnation).map(Some)
 }
 
 pub fn file_close_requirement(
-    item: &PaneItem,
+    item: &TabItem,
     label: Option<FileTabLabel>,
     connected: bool,
 ) -> CloseKind {
-    let Some(file) = item.as_file() else {
+    let Some(file) = item
+        .payload::<crate::plugin::kernel::FileTabData>()
+        .map(|data| &data.file)
+    else {
         return CloseKind::Direct;
     };
     FileTab {
@@ -124,7 +125,7 @@ pub fn file_close_requirement(
 }
 
 pub fn file_close_summary(
-    pane: Option<&[PaneItem]>,
+    pane: Option<&[TabItem]>,
     active_file: Option<&WorkspaceFileId>,
     label: Option<FileTabLabel>,
     retained_editors: &[Editor],
@@ -134,7 +135,12 @@ pub fn file_close_summary(
             let dirty = label.is_some_and(|label| label.dirty);
             items
                 .iter()
-                .map(|item| dirty && item.as_file().is_some_and(|file| active_file == Some(file)))
+                .map(|item| {
+                    dirty
+                        && item
+                            .payload::<crate::plugin::kernel::FileTabData>()
+                            .is_some_and(|data| active_file == Some(&data.file))
+                })
                 .collect()
         }
         None => retained_editors

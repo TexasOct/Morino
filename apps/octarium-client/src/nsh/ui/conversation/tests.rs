@@ -1,3 +1,4 @@
+use crate::nsh::window::feature_states;
 use std::{cell::Cell, rc::Rc};
 
 use octarium_api::{BackendId, SessionKey, WorkspaceKey};
@@ -89,8 +90,8 @@ fn ColdReading() -> impl IntoElement {
         },
     };
     let state = ViewState::fixture_unavailable();
-    state
-        .sessions_window
+    feature_states()
+        .sessions()
         .set_port(Some(Rc::new(Mailbox::default())));
     provide_context(crate::nsh::ui::notifications::Notifications::new());
     let copy = signal_with(
@@ -101,9 +102,11 @@ fn ColdReading() -> impl IntoElement {
     );
     state.attach_copy(copy.read_only());
     let host = fixture_session(&state, octarium_ui_window::dock::tiling::LeafId(0));
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        store.rows[0].transcript = std::sync::Arc::new(projected(rows::next_namespace()));
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            store.rows[0].transcript = std::sync::Arc::new(projected(rows::next_namespace()));
+        });
+    }
     state
         .model
         .update(|model| model.status = crate::nsh::window::model::Status::Observing);
@@ -242,8 +245,8 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
     };
     use octarium_ui_sessions::reading::history::projection::HistoryView;
     let mut state = ViewState::fixture_unavailable();
-    state
-        .sessions_window
+    feature_states()
+        .sessions()
         .set_port(Some(Rc::new(Mailbox::default())));
     let copy = signal_with(
         Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
@@ -269,9 +272,11 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
         }
     });
     if let Some((key, preview)) = preview {
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            store.viewport_previews.insert(key, preview);
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.viewport_previews.insert(key, preview);
+            });
+        }
     }
     state.connection = Some(Rc::new(connection));
     let layout = Layout::new(&state, &Pane::new(&state));
@@ -292,8 +297,8 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
         navigation: Default::default(),
     };
     let pending_key = key.clone();
-    let stores = state.stores.clone();
-    let pending_stores = state.stores.clone();
+    let stores = feature_states().sessions_store().expect("sessions store");
+    let pending_stores = feature_states().sessions_store().expect("sessions store");
     view()
         .flex_col()
         .w_full()
@@ -302,7 +307,7 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
             view()
                 .optional_label(Some("Publish detail baseline".into()))
                 .on_press(move || {
-                    octarium_ui_sessions::store::write(&stores, |store| {
+                    octarium_ui_sessions::store::write(stores, |store| {
                         store.history.insert(key.clone(), baseline(false));
                     });
                 }),
@@ -311,9 +316,9 @@ fn waiting_fixture(cached: bool) -> impl IntoElement {
             view()
                 .optional_label(Some("Begin detail history load".into()))
                 .on_press(move || {
-                    octarium_ui_sessions::store::write(&pending_stores, |store| {
+                    pending_stores.update(|store| {
                         store.history.insert(pending_key.clone(), baseline(true));
-                    })
+                    });
                 }),
         )
         .child(conversation(

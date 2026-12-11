@@ -1,4 +1,5 @@
 //! The titlebar status action resumes the original rename.
+use crate::nsh::window::feature_states;
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::{AccessibilityRole, element::Root};
@@ -185,9 +186,18 @@ fn CompactDetailFixture() -> impl IntoElement {
                     let file =
                         octarium_domain::workspace::WorkspaceFileId::new("src/main.rs").unwrap();
                     let active = file_state.active();
+                    let workspace = active
+                        .selected_workspace
+                        .get_untracked()
+                        .or_else(|| active.model.with_untracked(|m| m.selected.clone()))
+                        .expect("fixture selects a workspace");
                     let pane = crate::nsh::window::pane::projection::Pane::new(&active);
-                    pane.open_file(crate::nsh::window::pane::item::PaneItem::file(file));
-                    file_state.files_window.opened.update(|seq| *seq += 1);
+                    pane.open_file(octarium_ui_files::plugin::kernel::item(workspace, file));
+                    feature_states()
+                        .files()
+                        .window()
+                        .opened
+                        .update(|seq| *seq += 1);
                 }),
         )
         .child(titlebar(state, layout, settings, copy.read_only()))
@@ -229,7 +239,11 @@ fn compact_editor_shows_file_name_and_returns_to_files() {
     assert!(ui.labels.contains_key("detail:true editor:false"));
     assert!(ui.labels.contains_key("Back to conversation"));
     ui.press("Back to conversation");
-    assert!(ui.labels.contains_key("detail:false editor:false"));
+    assert!(
+        ui.labels.contains_key("detail:false editor:false"),
+        "labels={:?}",
+        ui.labels.keys().collect::<Vec<_>>()
+    );
     assert!(ui.labels.contains_key("Show sidebar"));
 }
 
@@ -315,16 +329,16 @@ fn BranchFactsFixture(props: BranchFactsProps) -> impl IntoElement {
     facts.selected = Some(capture.workspace.clone());
     let model: crate::nsh::window::model::Model = facts.into();
     state.model.set(model);
-    octarium_ui_git::store::write(&state.stores, |git| {
-        git.summaries.insert(
-            capture.workspace,
-            octarium_ui_git::reader::WorkspaceGitSummary {
-                branch: Some(BRANCH.into()),
-                worktree: std::path::Path::new("/tmp").join(WORKTREE),
-                linked_worktree: true,
-            },
-        );
-    });
+    let git = octarium_ui_git::kernel::GitState::detached_for_test();
+    git.seed_summary_for_test(
+        capture.workspace,
+        octarium_ui_git::reader::WorkspaceGitSummary {
+            branch: Some(BRANCH.into()),
+            worktree: std::path::Path::new("/tmp").join(WORKTREE),
+            linked_worktree: true,
+        },
+    );
+    crate::nsh::window::states::replace_test_git(git);
     let layout = Layout::new(
         &state,
         &crate::nsh::window::pane::projection::Pane::new(&state),

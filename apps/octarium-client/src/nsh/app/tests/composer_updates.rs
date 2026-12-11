@@ -1,4 +1,5 @@
 //! Drive the real retained composer and inspector, observing actual mount work.
+use crate::nsh::window::feature_states;
 use std::collections::HashSet;
 
 use nsh_core::{EventKind, EventPayload, NodeId};
@@ -29,10 +30,11 @@ fn ComposerWorkspaceWithSidebar() -> impl IntoElement {
 
 fn render_composer_workspace(with_sidebar: bool) -> impl IntoElement {
     let state = ViewState::fixture_unavailable();
+    crate::nsh::window::states::mount_test_window(&state);
     let mailbox = Rc::new(Mailbox::default());
     MAILBOX.with(|slot| *slot.borrow_mut() = Some(mailbox.clone()));
-    state
-        .sessions_window
+    feature_states()
+        .sessions()
         .set_port(Some(mailbox as Rc<dyn SessionPort>));
     provide_context(crate::nsh::ui::notifications::Notifications::new());
     let copy = signal_with(
@@ -43,13 +45,15 @@ fn render_composer_workspace(with_sidebar: bool) -> impl IntoElement {
     );
     state.attach_copy(copy.read_only());
     let host = fixture_session(&state, octarium_ui_window::dock::tiling::LeafId(0));
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        let row = &mut store.rows[0];
-        row.composer.sendable = true;
-        row.composer.send_context_ready = true;
-        row.composer.removable = true;
-        row.composer.text = "draft".into();
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            let row = &mut store.rows[0];
+            row.composer.sendable = true;
+            row.composer.send_context_ready = true;
+            row.composer.removable = true;
+            row.composer.text = "draft".into();
+        });
+    }
     state
         .model
         .update(|m| m.status = crate::nsh::window::model::Status::Observing);
@@ -76,10 +80,16 @@ fn render_composer_workspace(with_sidebar: bool) -> impl IntoElement {
         request: state.model.with_untracked(|m| m.request),
         incarnation: 1,
     };
-    octarium_ui_files::store::write(&state.stores, |files| {
-        files.view.scope = Some(scope);
-        files.view.tree = tree.projection();
-    });
+    feature_states().files().set_publication_for_test(
+        octarium_ui_files::runtime::FilesPublication {
+            view: octarium_ui_files::browser::FilesView {
+                scope: Some(scope),
+                tree: tree.projection(),
+                ..Default::default()
+            },
+            editor_error: None,
+        },
+    );
     let pane = Pane::new(&state);
     let layout = Layout::new(&state, &pane);
     STATE.with(|s| *s.borrow_mut() = Some((state.clone(), host)));
@@ -254,11 +264,13 @@ fn send_replaces_native_composer_without_replacing_the_reading_scroll() {
                 let borrowed = slot.borrow();
                 let state = &borrowed.as_ref().unwrap().0;
                 let next = state.model.get_untracked();
-                octarium_ui_sessions::store::write(&state.stores, |store| {
-                    store.rows[0].incarnation = Some(incarnation);
-                    store.rows[0].composer.binding = incarnation;
-                    store.rows[0].composer.restoration = incarnation;
-                });
+                if let Some(signal) = feature_states().sessions_store() {
+                    signal.update(|store| {
+                        store.rows[0].incarnation = Some(incarnation);
+                        store.rows[0].composer.binding = incarnation;
+                        store.rows[0].composer.restoration = incarnation;
+                    });
+                }
                 batch(|| {
                     crate::nsh::window::tests::session_hosts::publish_fixture_model(state, next)
                 });
@@ -291,19 +303,21 @@ fn sending_from_history_scrolls_to_the_latest_message() {
             let borrowed = slot.borrow();
             let state = &borrowed.as_ref().unwrap().0;
             let next = state.model.get_untracked();
-            octarium_ui_sessions::store::write(&state.stores, |store| {
-                let row = &mut store.rows[0];
-                row.transcript =
-                    std::sync::Arc::new(crate::nsh::ui::conversation::projected_with_roles(
-                        rows::next_namespace(),
-                        std::iter::repeat_n(
-                            octarium_domain::session::message::MessageRole::User,
-                            36,
-                        ),
-                    ));
-                row.composer.mode = Some(octarium_api::commands::PromptMode::Prompt);
-                row.composer.durable_revision = Some(1);
-            });
+            if let Some(signal) = feature_states().sessions_store() {
+                signal.update(|store| {
+                    let row = &mut store.rows[0];
+                    row.transcript =
+                        std::sync::Arc::new(crate::nsh::ui::conversation::projected_with_roles(
+                            rows::next_namespace(),
+                            std::iter::repeat_n(
+                                octarium_domain::session::message::MessageRole::User,
+                                36,
+                            ),
+                        ));
+                    row.composer.mode = Some(octarium_api::commands::PromptMode::Prompt);
+                    row.composer.durable_revision = Some(1);
+                });
+            }
             publish_fixture_model(state, next);
         });
     });
@@ -398,7 +412,11 @@ fn marked_text_and_selection_updates_do_not_repaint_unchanged_sibling_controls()
                 let slot = s.borrow();
                 let state = &slot.as_ref().unwrap().0;
                 publish_fixture_model(state, state.model.get_untracked());
-                assert!(!octarium_ui_files::store::composing(&state.stores));
+                assert!(
+                    feature_states()
+                        .files
+                        .is_none_or(|files| !files.window().composing.get())
+                );
             })
         });
         assert_eq!(app.styles[&tree], baseline_style);
@@ -489,14 +507,14 @@ fn ordinary_edit_skin_does_not_hide_revoked_or_unavailable_controls() {
         run(&mut app, move || {
             STATE.with(|s| {
                 let state = s.borrow().as_ref().unwrap().0.clone();
-                let stores = state.stores.clone();
+                let stores = feature_states().sessions_store().expect("sessions store");
                 state.model.update(|model| match fence {
                     1 => model.connected = false,
                     2 => model.request += 1,
                     _ => {}
                 });
                 if fence == 0 || fence >= 3 {
-                    octarium_ui_sessions::store::write(&stores, |store| {
+                    octarium_ui_sessions::store::write(stores, |store| {
                         if fence == 0 {
                             let composer = &mut store.rows[0].composer;
                             composer.sendable = false;
@@ -543,10 +561,13 @@ fn empty_draft_changes_send_appearance_once_instead_of_per_edit() {
     settle_editor(&mut app);
     // Sendability is worker authority, not guessed from the editor's text.
     run(&mut app, || {
-        STATE.with(|s| {
-            octarium_ui_sessions::store::write(&s.borrow().as_ref().unwrap().0.stores, |store| {
-                store.rows[0].composer.sendable = false;
-            })
+        STATE.with(|_s| {
+            octarium_ui_sessions::store::write(
+                feature_states().sessions_store().expect("sessions store"),
+                |store| {
+                    store.rows[0].composer.sendable = false;
+                },
+            )
         })
     });
     assert!(app.accessibility[&send].state.disabled);
@@ -562,10 +583,13 @@ fn empty_draft_changes_send_appearance_once_instead_of_per_edit() {
     settle_editor(&mut app);
     assert_eq!(app.styles[&send].opacity, 1.0);
     run(&mut app, || {
-        STATE.with(|s| {
-            octarium_ui_sessions::store::write(&s.borrow().as_ref().unwrap().0.stores, |store| {
-                store.rows[0].composer.sendable = true;
-            })
+        STATE.with(|_s| {
+            octarium_ui_sessions::store::write(
+                feature_states().sessions_store().expect("sessions store"),
+                |store| {
+                    store.rows[0].composer.sendable = true;
+                },
+            )
         })
     });
     assert!(!app.accessibility[&send].state.disabled);

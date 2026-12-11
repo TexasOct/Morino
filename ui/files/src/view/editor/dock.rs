@@ -9,11 +9,15 @@ use octarium_ui_window::dock::{
     tiling::{LeafId, Projection},
 };
 use octarium_ui_window::{
-    pane::PaneItem,
-    placement::{LeafSurface, Placements, ResourceIdentity, ResourcePlacementId},
+    placement::{LeafSurface, Placements, ResourcePlacementId},
+    plugin::TabItem,
 };
 
-use crate::{browser::FilesScope, editor::Editor};
+use crate::{
+    browser::FilesScope,
+    editor::Editor,
+    plugin::kernel::{FileResource, FileTabData, tab_key},
+};
 
 use super::{DocumentHost, DocumentKey, RetainedEditors, document_hosts};
 
@@ -79,10 +83,8 @@ impl FileDock {
     fn owner(&self, key: &DocumentKey) -> Option<LeafId> {
         let resource = ResourcePlacementId {
             workspace: key.workspace.clone(),
-            identity: ResourceIdentity::File {
-                file: key.file.clone(),
-                incarnation: key.incarnation,
-            },
+            resource: FileResource::new(key.workspace.clone(), key.file.clone(), key.incarnation)
+                .id(),
         };
         self.placements
             .with(|p| p.resources.get(&resource).copied())
@@ -93,7 +95,10 @@ impl FileDock {
         if (self.selected_workspace)().as_ref() != Some(&key.workspace) {
             return None;
         }
-        let item = PaneItem::file(key.file.clone());
+        let item = TabItem::new(
+            tab_key(&key.workspace, &key.file),
+            FileTabData::new(key.workspace.clone(), key.file.clone()),
+        );
         self.placements.with(|placements| {
             placements
                 .presents(

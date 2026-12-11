@@ -10,7 +10,6 @@ use std::collections::HashMap;
 use nsh_core::prelude::*;
 use octarium_api::SessionKey;
 use octarium_domain::workspace::SessionTabLabel;
-use octarium_ui_plugin::slot::{StoreSlot, StoreSlotFactory, StoreSlots};
 
 use crate::{
     controller::mailbox::Watermarks,
@@ -103,159 +102,119 @@ impl SessionsStore {
     }
 }
 
-/// The window's session slot: the store's own signal, created under the
-/// window's owner so no reactively owned value crosses into a `Send + Sync`
-/// handle.
-#[derive(Clone, Copy)]
-pub(crate) struct SessionsSlot {
-    store: Signal<SessionsStore>,
-}
-
-impl SessionsSlot {
-    fn with<R>(&self, read: impl FnOnce(&SessionsStore) -> R) -> R {
-        self.store.with(read)
-    }
-
-    fn with_untracked<R>(&self, read: impl FnOnce(&SessionsStore) -> R) -> R {
-        self.store.with_untracked(read)
-    }
-
-    pub(crate) fn write(&self, update: impl FnOnce(&mut SessionsStore)) {
-        self.store.update(update);
-    }
-}
-
-/// Supplies the session slot to the window that registers the Sessions plugin.
-pub(crate) struct SessionsSlotFactory;
-
-impl StoreSlotFactory for SessionsSlotFactory {
-    fn create(&self) -> Box<dyn StoreSlot> {
-        Box::new(SessionsSlot {
-            store: signal(SessionsStore::default()),
-        })
-    }
-}
-
-pub(crate) fn slot(slots: &StoreSlots) -> Option<SessionsSlot> {
-    slots.get::<SessionsSlot>().copied()
-}
-
 /// Reads the window's session projection, tracked, so a renderer recomputes
 /// when a publication lands.
-pub fn with_store<R>(slots: &StoreSlots, read: impl FnOnce(&SessionsStore) -> R) -> Option<R> {
-    slot(slots).map(|slot| slot.with(read))
+pub fn with_store<R>(store: Signal<SessionsStore>, read: impl FnOnce(&SessionsStore) -> R) -> R {
+    store.with(read)
 }
 
 /// Reads the session projection without subscribing the caller.
 pub fn with_store_untracked<R>(
-    slots: &StoreSlots,
+    store: Signal<SessionsStore>,
     read: impl FnOnce(&SessionsStore) -> R,
-) -> Option<R> {
-    slot(slots).map(|slot| slot.with_untracked(read))
+) -> R {
+    store.with_untracked(read)
 }
 
 /// Writes the session projection without a publication.
 ///
 /// Restore, fixture and test paths use this to stage rows; a frame never does,
 /// because only the plugin owns a publication's landing rules.
-pub fn write(slots: &StoreSlots, update: impl FnOnce(&mut SessionsStore)) {
-    if let Some(slot) = slot(slots) {
-        slot.write(update);
-    }
+pub fn write(store: Signal<SessionsStore>, update: impl FnOnce(&mut SessionsStore)) {
+    store.update(update);
 }
 
 /// The published rows, tracked.
-pub fn rows(slots: &StoreSlots) -> Vec<SessionRow> {
-    with_store(slots, |store| store.rows.clone()).unwrap_or_default()
+pub fn rows(store: Signal<SessionsStore>) -> Vec<SessionRow> {
+    with_store(store, |store| store.rows.clone())
 }
 
 /// One row, tracked.
-pub fn row(slots: &StoreSlots, key: &SessionKey) -> Option<SessionRow> {
-    with_store(slots, |store| store.row(key).cloned()).flatten()
+pub fn row(store: Signal<SessionsStore>, key: &SessionKey) -> Option<SessionRow> {
+    with_store(store, |store| store.row(key).cloned())
 }
 
 /// Whether `key` is still published, tracked.
-pub fn contains(slots: &StoreSlots, key: &SessionKey) -> bool {
-    with_store(slots, |store| store.row(key).is_some()).unwrap_or(false)
+pub fn contains(store: Signal<SessionsStore>, key: &SessionKey) -> bool {
+    with_store(store, |store| store.row(key).is_some())
 }
 
 /// The published row count, tracked.
-pub fn len(slots: &StoreSlots) -> usize {
-    with_store(slots, |store| store.rows.len()).unwrap_or(0)
+pub fn len(store: Signal<SessionsStore>) -> usize {
+    with_store(store, |store| store.rows.len())
 }
 
 /// Whether no rows are published, tracked.
-pub fn is_empty(slots: &StoreSlots) -> bool {
-    with_store(slots, |store| store.rows.is_empty()).unwrap_or(true)
+pub fn is_empty(store: Signal<SessionsStore>) -> bool {
+    with_store(store, |store| store.rows.is_empty())
 }
 
 /// The processing watermarks, tracked.
-pub fn watermarks(slots: &StoreSlots) -> Watermarks {
-    with_store(slots, |store| store.watermarks).unwrap_or_default()
+pub fn watermarks(store: Signal<SessionsStore>) -> Watermarks {
+    with_store(store, |store| store.watermarks)
 }
 
 /// The retained history views, tracked.
-pub fn history(slots: &StoreSlots) -> HashMap<SessionKey, HistoryView> {
-    with_store(slots, |store| store.history.clone()).unwrap_or_default()
+pub fn history(store: Signal<SessionsStore>) -> HashMap<SessionKey, HistoryView> {
+    with_store(store, |store| store.history.clone())
 }
 
 /// One retained history view, tracked.
-pub fn history_view(slots: &StoreSlots, key: &SessionKey) -> Option<HistoryView> {
-    with_store(slots, |store| store.history.get(key).cloned()).flatten()
+pub fn history_view(store: Signal<SessionsStore>, key: &SessionKey) -> Option<HistoryView> {
+    with_store(store, |store| store.history.get(key).cloned())
 }
 
 /// The per-key tab facts, tracked.
-pub fn session_tabs(slots: &StoreSlots) -> HashMap<SessionKey, SessionTabSnapshot> {
-    with_store(slots, |store| store.session_tabs.clone()).unwrap_or_default()
+pub fn session_tabs(store: Signal<SessionsStore>) -> HashMap<SessionKey, SessionTabSnapshot> {
+    with_store(store, |store| store.session_tabs.clone())
 }
 
 /// The viewport preview cache, tracked.
-pub fn previews(slots: &StoreSlots) -> viewport_cache::Previews {
-    with_store(slots, |store| store.viewport_previews.clone()).unwrap_or_default()
+pub fn previews(store: Signal<SessionsStore>) -> viewport_cache::Previews {
+    with_store(store, |store| store.viewport_previews.clone())
 }
 
 /// The viewport handoff cache, tracked.
-pub fn handoffs(slots: &StoreSlots) -> viewport_cache::Handoffs {
-    with_store(slots, |store| store.viewport_handoffs.clone()).unwrap_or_default()
+pub fn handoffs(store: Signal<SessionsStore>) -> viewport_cache::Handoffs {
+    with_store(store, |store| store.viewport_handoffs.clone())
 }
 
 /// The open creation submission, tracked.
-pub fn creating(slots: &StoreSlots) -> Option<u64> {
-    with_store(slots, |store| store.creating).flatten()
+pub fn creating(store: Signal<SessionsStore>) -> Option<u64> {
+    with_store(store, |store| store.creating)
 }
 
 /// The latest created session, tracked.
-pub fn created(slots: &StoreSlots) -> Option<(u64, SessionKey)> {
-    with_store(slots, |store| store.created.clone()).flatten()
+pub fn created(store: Signal<SessionsStore>) -> Option<(u64, SessionKey)> {
+    with_store(store, |store| store.created.clone())
 }
 
 /// The latest settled creation submission, tracked.
-pub fn creation_settled(slots: &StoreSlots) -> u64 {
-    with_store(slots, |store| store.creation_settled).unwrap_or(0)
+pub fn creation_settled(store: Signal<SessionsStore>) -> u64 {
+    with_store(store, |store| store.creation_settled)
 }
 
 /// The facts one session tab merges, tracked.
 pub fn tab_facts(
-    slots: &StoreSlots,
+    store: Signal<SessionsStore>,
     key: &SessionKey,
     cached: Option<&SessionTabLabel>,
-) -> Option<SessionTabFacts> {
-    with_store(slots, |store| store.tab_facts(key, cached))
+) -> SessionTabFacts {
+    with_store(store, |store| store.tab_facts(key, cached))
 }
 
 /// The merged title and agent mark one session tab shows, tracked.
 pub fn tab_label(
-    slots: &StoreSlots,
+    store: Signal<SessionsStore>,
     key: &SessionKey,
     cached: Option<&SessionTabLabel>,
-) -> Option<(String, Option<&'static octarium_ui_theme::brand::AgentMark>)> {
-    tab_facts(slots, key, cached).map(|facts| facts.merged())
+) -> (String, Option<&'static octarium_ui_theme::brand::AgentMark>) {
+    tab_facts(store, key, cached).merged()
 }
 
 /// Takes a publication's diagnostic, so the window shows it once.
-pub fn take_error(slots: &StoreSlots) -> Option<String> {
-    let slot = slot(slots)?;
+pub fn take_error(store: Signal<SessionsStore>) -> Option<String> {
     let mut error = None;
-    slot.write(|store| error = store.error.take());
+    store.update(|store| error = store.error.take());
     error
 }

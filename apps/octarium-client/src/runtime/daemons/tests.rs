@@ -17,11 +17,11 @@ impl Drop for DaemonGuard {
     }
 }
 
-fn install_git() -> octarium_ui_runtime::feature::FeatureInstaller {
-    Box::new(|env, handles, registry| {
-        let (handle, feature) = octarium_ui_git::runtime::install(env)?;
-        handles.insert(handle);
-        registry.register(feature);
+fn install_git() -> crate::runtime::ClientInstaller {
+    Box::new(|env, owner, workers| {
+        let (handle, feature) = octarium_ui_git::plugin::install(env)?;
+        owner.git = Some(handle);
+        workers.register(feature);
         Ok(())
     })
 }

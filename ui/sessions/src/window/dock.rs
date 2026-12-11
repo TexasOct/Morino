@@ -8,10 +8,7 @@ use octarium_ui_window::dock::{
     retained_tile_body,
     tiling::{LeafId, Projection},
 };
-use octarium_ui_window::{
-    pane::PaneItem,
-    placement::{LeafSurface, Placements},
-};
+use octarium_ui_window::placement::{LeafSurface, Placements};
 
 use super::{HostId, SessionComposerHost, SessionInstance};
 
@@ -76,7 +73,7 @@ impl RetainedContent for SessionDock {
                                 placements.presents(
                                     &key.workspace,
                                     leaf,
-                                    &PaneItem::session(key.clone()),
+                                    &super::identity::item(&key),
                                     primary_surface(leaf),
                                     LeafSurface::Primary,
                                 )

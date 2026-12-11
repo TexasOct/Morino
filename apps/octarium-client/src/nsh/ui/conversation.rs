@@ -2,6 +2,7 @@
 //!
 //! The retained native composer is mounted once below the reading column;
 //! model and layout updates change its proposal, not its native identity.
+use crate::nsh::window::feature_states;
 
 mod flight;
 #[cfg(test)]
@@ -82,7 +83,7 @@ pub(crate) fn conversation_reading(
     let available_height = signal(0.0_f32);
     let conversation_visible = layout.conversation_visible;
     let model = state.model;
-    let stores = state.stores.clone();
+    let stores = feature_states().sessions_store();
     let mount_hosts = instance.is_some();
     let session_key = computed(move || {
         instance
@@ -90,10 +91,11 @@ pub(crate) fn conversation_reading(
             .or_else(|| hosts.with(|hosts| hosts.first().map(|host| host.id.key.clone())))
     });
     let session = {
-        let state = state.clone();
         computed(move || {
             let key = session_key.get()?;
-            octarium_ui_sessions::store::row(&state.stores, &key)
+            feature_states()
+                .sessions_store()
+                .and_then(|store| octarium_ui_sessions::store::row(store, &key))
         })
     };
     let rows = computed(move || {
@@ -125,29 +127,33 @@ pub(crate) fn conversation_reading(
                 return None;
             }
             let key = session_key.get()?;
-            octarium_ui_sessions::store::with_store(&state.stores, |store| {
-                store
-                    .viewport_previews
-                    .get(&key)
-                    .filter(|preview| {
-                        state.model.with_untracked(|model| {
-                            model.service.as_ref() == Some(&preview.entry.source.service)
-                        }) && preview_connection
-                            .as_ref()
-                            .and_then(|connection| {
-                                connection.feature::<crate::nsh::window::SessionsHandle>()
+            feature_states()
+                .sessions_store()
+                .map(|signal| {
+                    signal.with(|store| {
+                        store
+                            .viewport_previews
+                            .get(&key)
+                            .filter(|preview| {
+                                state.model.with_untracked(|model| {
+                                    model.service.as_ref() == Some(&preview.entry.source.service)
+                                }) && preview_connection
+                                    .as_ref()
+                                    .and_then(|connection| {
+                                        connection.feature::<crate::nsh::window::SessionsHandle>()
+                                    })
+                                    .is_some_and(|sessions| {
+                                        sessions.preview_is_current(
+                                            state.model.with_untracked(|model| model.request),
+                                            &key,
+                                            preview,
+                                        )
+                                    })
                             })
-                            .is_some_and(|sessions| {
-                                sessions.preview_is_current(
-                                    state.model.with_untracked(|model| model.request),
-                                    &key,
-                                    preview,
-                                )
-                            })
+                            .cloned()
                     })
-                    .cloned()
-            })
-            .flatten()
+                })
+                .flatten()
         })
     };
     let reading_active = {
@@ -157,14 +163,18 @@ pub(crate) fn conversation_reading(
                 && (!live
                     || session.get().is_some_and(|row| {
                         state.model.with_untracked(|model| model.service.is_some())
-                            && octarium_ui_sessions::store::with_store(&state.stores, |store| {
-                                store.history.get(&row.key).is_some_and(|history| {
-                                    !history.initial_loading
-                                        || (!row.transcript.is_empty()
-                                            && verified_preview.get().is_none())
+                            && feature_states()
+                                .sessions_store()
+                                .map(|signal| {
+                                    signal.with(|store| {
+                                        store.history.get(&row.key).is_some_and(|history| {
+                                            !history.initial_loading
+                                                || (!row.transcript.is_empty()
+                                                    && verified_preview.get().is_none())
+                                        })
+                                    })
                                 })
-                            })
-                            .unwrap_or(false)
+                                .unwrap_or(false)
                     }))
         })
     };
@@ -205,68 +215,82 @@ pub(crate) fn conversation_reading(
     });
     let history_key = source;
     let history_status = {
-        let state = state.clone();
         computed(move || {
             history_key.get().and_then(|source| {
-                octarium_ui_sessions::store::with_store(&state.stores, |store| {
-                    store.history.get(&source.0).map(|view| view.status.clone())
-                })
-                .flatten()
+                feature_states()
+                    .sessions_store()
+                    .map(|signal| {
+                        signal.with(|store| {
+                            store.history.get(&source.0).map(|view| view.status.clone())
+                        })
+                    })
+                    .flatten()
             })
         })
     };
     let history_has_earlier = {
-        let state = state.clone();
         computed(move || {
             history_key.get().is_some_and(|source| {
-                octarium_ui_sessions::store::with_store(&state.stores, |store| {
-                    store
-                        .history
-                        .get(&source.0)
-                        .is_some_and(|view| view.has_earlier)
-                })
-                .unwrap_or(false)
+                feature_states()
+                    .sessions_store()
+                    .map(|signal| {
+                        signal.with(|store| {
+                            store
+                                .history
+                                .get(&source.0)
+                                .is_some_and(|view| view.has_earlier)
+                        })
+                    })
+                    .unwrap_or(false)
             })
         })
     };
     let history_has_newer = {
-        let state = state.clone();
         computed(move || {
             history_key.get().is_some_and(|source| {
-                octarium_ui_sessions::store::with_store(&state.stores, |store| {
-                    store
-                        .history
-                        .get(&source.0)
-                        .is_some_and(|view| view.status.has_newer)
-                })
-                .unwrap_or(false)
+                feature_states()
+                    .sessions_store()
+                    .map(|signal| {
+                        signal.with(|store| {
+                            store
+                                .history
+                                .get(&source.0)
+                                .is_some_and(|view| view.status.has_newer)
+                        })
+                    })
+                    .unwrap_or(false)
             })
         })
     };
     let history_detached = {
-        let state = state.clone();
         computed(move || {
             history_key.get().is_some_and(|source| {
-                octarium_ui_sessions::store::with_store(&state.stores, |store| {
-                    store.history.get(&source.0).is_some_and(|view| {
-                        matches!(
-                            view.join,
-                            octarium_ui_message::transcripts::HistoryJoin::Invalid
-                        )
+                feature_states()
+                    .sessions_store()
+                    .map(|signal| {
+                        signal.with(|store| {
+                            store.history.get(&source.0).is_some_and(|view| {
+                                matches!(
+                                    view.join,
+                                    octarium_ui_message::transcripts::HistoryJoin::Invalid
+                                )
+                            })
+                        })
                     })
-                })
-                .unwrap_or(false)
+                    .unwrap_or(false)
             })
         })
     };
     let navigation_view = {
-        let state = state.clone();
         computed(move || {
             history_key.get().and_then(|source| {
-                octarium_ui_sessions::store::with_store(&state.stores, |store| {
-                    store.history.get(&source.0).map(|view| view.navigation)
-                })
-                .flatten()
+                feature_states()
+                    .sessions_store()
+                    .map(|signal| {
+                        signal
+                            .with(|store| store.history.get(&source.0).map(|view| view.navigation))
+                    })
+                    .flatten()
             })
         })
     };
@@ -342,7 +366,7 @@ pub(crate) fn conversation_reading(
         let focus_key = key.clone();
         registering.register_content_focus(
             key.workspace.clone(),
-            crate::nsh::window::pane::item::PaneItem::session(key),
+            octarium_ui_sessions::window::identity::item(&key),
             crate::nsh::window::FocusTarget::Reading,
             std::rc::Rc::new(move || {
                 if hosts.with_untracked(|hosts| {
@@ -365,7 +389,7 @@ pub(crate) fn conversation_reading(
         }) {
             observing.observe_content_focus(
                 &host.id.key.workspace,
-                &crate::nsh::window::pane::item::PaneItem::session(host.id.key.clone()),
+                &octarium_ui_sessions::window::identity::item(&host.id.key.clone()),
                 crate::nsh::window::FocusTarget::Reading,
             );
         }
@@ -386,10 +410,11 @@ pub(crate) fn conversation_reading(
         conversation_transition(&transition_state, host.as_ref())
     });
     let empty_reason = {
-        let state = state.clone();
         computed(move || {
             let selected = model.with(|model| model.selected.is_some());
-            let empty = octarium_ui_sessions::store::is_empty(&state.stores);
+            let empty = feature_states()
+                .sessions_store()
+                .is_none_or(octarium_ui_sessions::store::is_empty);
             if !selected {
                 (
                     MessageId::ShellNoWorkspace,
@@ -413,7 +438,7 @@ pub(crate) fn conversation_reading(
                 as crate::nsh::window::LinkFeedback
         });
     let transcript_navigation = message_navigation.clone();
-    let sessions_window = state.sessions_window.clone();
+    let sessions_window = feature_states().sessions().clone();
     let flight = sessions_window.send_flight;
     // Each retained reading observes its own composer once, not per commit.
     let reading_key = session_key.get_untracked();
@@ -625,11 +650,11 @@ pub(crate) fn conversation_reading(
                         .get_untracked()
                         .filter(|_| !preview_moved.get_untracked())
                         .and_then(|(key, since)| {
-                            let handoff = octarium_ui_sessions::store::with_store_untracked(
-                                &stores,
-                                |store| store.viewport_handoffs.get(&captured.0).cloned(),
-                            )
-                            .flatten()?;
+                            let handoff = stores.and_then(|signal| {
+                                signal.with_untracked(|store| {
+                                    store.viewport_handoffs.get(&captured.0).cloned()
+                                })
+                            })?;
                             (key == captured.0
                                 && handoff.since == since
                                 && Some(handoff.anchor.row.namespace()) == captured.2)
@@ -696,7 +721,7 @@ pub(crate) fn conversation_reading(
                     let host = registering_host.clone();
                     registration.register_content_focus(
                         key.workspace.clone(),
-                        crate::nsh::window::pane::item::PaneItem::session(key.clone()),
+                        octarium_ui_sessions::window::identity::item(&key.clone()),
                         crate::nsh::window::FocusTarget::Composer,
                         std::rc::Rc::new(move || {
                             if state.can_focus_host(&host) {
@@ -709,9 +734,7 @@ pub(crate) fn conversation_reading(
                     if observation.can_focus_host(&observing_host) {
                         observation.observe_content_focus(
                             &observed_key.workspace,
-                            &crate::nsh::window::pane::item::PaneItem::session(
-                                observed_key.clone(),
-                            ),
+                            &octarium_ui_sessions::window::identity::item(&observed_key.clone()),
                             crate::nsh::window::FocusTarget::Composer,
                         );
                     }

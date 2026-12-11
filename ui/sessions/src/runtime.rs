@@ -1,13 +1,13 @@
 //! Host contract for the Sessions runtime plugin and compatible re-exports.
 //!
-//! The plugin installation entry point, handle, publication slot, shutdown gate,
-//! and `FeatureRuntime` implementation live in [`crate::plugin`].
+//! The plugin entry point, handle, publication slot and `WorkerPlugin`
+//! implementation live in [`crate::plugin`].
 
 use octarium_api::{BackendHandle, WorkspaceKey};
 
 use crate::controller::details::DetailWorkspace;
 pub use crate::plugin::{
-    SessionsFeature, SessionsHandle, SessionsPublication, SessionsSlot, install,
+    SessionsFeature, SessionsHandle, SessionsPublication, SessionsSlot, plugin,
 };
 
 pub(crate) mod projection;

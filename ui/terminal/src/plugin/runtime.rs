@@ -1,59 +1,51 @@
-//! Worker-side `FeatureRuntime` implementation for Terminal bindings.
+//! Worker-side [`WorkerPlugin`] implementation for Terminal bindings.
 
-use octarium_api::WorkspaceKey;
-use octarium_ui_plugin::api::{
-    runtime::{FeatureRuntime, PollContext},
-    scope::{DetachReason, ScopeAttachment},
-};
+use std::sync::{Arc, atomic::AtomicU64};
+
+use octarium_ui_runtime::worker::{DetachReason, WorkerEvent, WorkerHost, WorkerPlugin};
 
 use crate::binding::{BindingOwner, Retained};
 
-pub(super) struct TerminalFeature<O> {
+pub struct TerminalFeature<O> {
     pub(super) retained: Retained<O>,
+    pub(super) request: Arc<AtomicU64>,
 }
 
-impl<O: BindingOwner + Send + Sync + 'static> FeatureRuntime for TerminalFeature<O> {
-    fn on_scope_attached(
-        &mut self,
-        scope: &ScopeAttachment<'_>,
-        ctx: &mut PollContext<'_>,
-    ) -> Result<(), String> {
-        let owner = scope
-            .owner
-            .clone()
-            .downcast::<O>()
-            .map_err(|_| "Terminal workspace owner mismatch".to_owned())?;
-        self.retained
-            .admission(ctx.current_request)
-            .publish_observation(
-                scope.request,
-                scope.workspace,
-                scope.root,
-                scope.daemon_service.clone(),
-                &owner,
-            )
+impl<O: BindingOwner + Send + Sync + 'static> WorkerPlugin for TerminalFeature<O> {
+    fn id(&self) -> &'static str {
+        "octarium.terminal"
     }
 
-    fn on_scope_detached(
-        &mut self,
-        reason: DetachReason,
-        _ctx: &mut PollContext<'_>,
-    ) -> Result<(), String> {
-        if matches!(
-            reason,
-            DetachReason::LinkLost | DetachReason::Released | DetachReason::Reset
-        ) {
-            self.retained.clear_current().map_err(str::to_owned)?;
+    fn event(&mut self, event: WorkerEvent<'_>, _host: &mut dyn WorkerHost) {
+        match event {
+            WorkerEvent::ScopeAttached { scope } => {
+                let Ok(owner) = scope.owner.clone().downcast::<O>() else {
+                    return;
+                };
+                let _ = self.retained.admission(&self.request).publish_observation(
+                    scope.request,
+                    scope.workspace,
+                    scope.root,
+                    scope.daemon_service.clone(),
+                    &owner,
+                );
+            }
+            WorkerEvent::ScopeDetached { scope, reason } => {
+                match reason {
+                    DetachReason::Archived => self.retained.withdraw_current(scope.workspace),
+                    DetachReason::Unselected if scope.reconnecting => {
+                        let _ = self.retained.clear_current();
+                    }
+                    DetachReason::Stopped => {
+                        let _ = self.retained.clear_current();
+                    }
+                    _ => {}
+                }
+                self.retained.park_current();
+            }
+            WorkerEvent::Archived { key } => self.retained.withdraw_current(key),
+            WorkerEvent::Shutdown => self.retained.park_current(),
+            _ => {}
         }
-        self.retained.park_current();
-        Ok(())
-    }
-
-    fn on_workspace_archived(&mut self, key: &WorkspaceKey, _ctx: &mut PollContext<'_>) {
-        self.retained.withdraw_current(key);
-    }
-
-    fn on_shutdown(&mut self, _ctx: &mut PollContext<'_>) {
-        self.retained.park_current();
     }
 }

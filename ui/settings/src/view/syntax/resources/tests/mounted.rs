@@ -1,6 +1,11 @@
 //! Mounted Settings over the shared parser and preference store.
 use std::{collections::HashMap, path::PathBuf, time::SystemTime};
 
+use super::*;
+use crate::{
+    preferences::Preferences,
+    view::{SettingsFeedback, SettingsPage, page},
+};
 use nsh_core::{
     ApproxTextEngine, AttributedText, Command, Core, EventKind, EventPayload, MountItem, NodeId,
     ROOT_ID, Size, element::Root, time::Clock,
@@ -9,13 +14,6 @@ use octarium_api::{BackendId, snapshots::RegistrySnapshot};
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_i18n::I18n;
 use octarium_store::persistence::ClientPreferenceStore;
-use octarium_ui_window::{Page, Registry, Surface};
-
-use super::*;
-use crate::{
-    preferences::Preferences,
-    view::{SettingsFeedback, SettingsPage},
-};
 
 thread_local! {
     static TOASTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -43,14 +41,9 @@ fn Fixture() -> impl IntoElement {
             })
         }),
     );
-    let mut pages = Registry::default();
-    let settings = panel.clone();
-    pages
-        .register(Surface::Window, move || SettingsPage(settings.clone()))
-        .unwrap();
-    let page = pages
-        .mount(Surface::Window, SettingsPage::DESCRIPTOR.id)
-        .unwrap();
+    let contribution = page(panel.clone());
+    assert_eq!(contribution.descriptor.id, SettingsPage::DESCRIPTOR.id);
+    let page = (contribution.mount)();
     view()
         .flex_col()
         .w_full()

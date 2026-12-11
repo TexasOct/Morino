@@ -94,22 +94,10 @@ pub(super) fn mount(
     let ui_family = settings.font_family(FontTarget::Ui);
     let native_ui_family = settings.resolved_ui_font_family();
     use octarium_i18n::message::MessageId;
-    use octarium_ui_window::{Page, PageDescriptor, PageId, Registry, Surface};
+    use octarium_ui_window::{PageDescriptor, PageId, Registry, Surface};
     const WORKSPACE: PageId = PageId("octarium.workspace/main");
     let pages = std::rc::Rc::new(std::cell::RefCell::new(Registry::default()));
-    let settings_page = settings.clone();
-    pages
-        .borrow_mut()
-        .register(Surface::Window, move || SettingsPage(settings_page.clone()))
-        .expect("unique settings page");
-    // Git is a Dock page: the card mounts it through the registry and only
-    // provides the window identity it needs.
-    pages
-        .borrow_mut()
-        .register(Surface::Dock, move || {
-            octarium_ui_git::view::git::GitDockPage::from_context()
-        })
-        .expect("unique git dock page");
+    // Settings and Git pages come from the window's plugin host, not this registry.
     let file_family = settings.font_family(FontTarget::File);
     let terminal_family = settings.font_family(FontTarget::Terminal);
     let typography = settings.terminal_typography();
@@ -145,9 +133,14 @@ pub(super) fn mount(
     let workspace_state = state.clone();
     let workspace_layout = layout.clone();
     let workspace_pages = pages.clone();
-    let dock_pages = octarium_ui_window::DockPages(std::rc::Rc::new({
-        let pages = workspace_pages.clone();
-        move |id| pages.borrow().mount(Surface::Dock, id)
+    let dock_state = state.clone();
+    let dock_pages = octarium_ui_window::DockPages(std::rc::Rc::new(move |id| {
+        dock_state
+            .window
+            .get()
+            .and_then(|window| window.page(id))
+            .filter(|page| page.surface == Surface::Dock)
+            .map(|page| (page.mount)())
     }));
     pages
         .borrow_mut()
@@ -350,10 +343,14 @@ pub(super) fn mount(
                                         compact,
                                     )
                                     .child(
-                                        workspace_pages
-                                            .borrow()
-                                            .mount(Surface::Window, SettingsPage::DESCRIPTOR.id)
-                                            .expect("registered settings page"),
+                                        panel_state
+                                            .window
+                                            .get()
+                                            .and_then(|window| {
+                                                window.page(SettingsPage::DESCRIPTOR.id)
+                                            })
+                                            .map(|page| (page.mount)())
+                                            .unwrap_or_else(|| view().into_element()),
                                     )
                                     .child(navigation_edge(settings_edge, settings_edge_state)),
                                 ),

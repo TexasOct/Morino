@@ -1,3 +1,4 @@
+use crate::nsh::window::feature_states;
 use std::collections::HashMap;
 
 use nsh_core::{
@@ -189,20 +190,23 @@ fn mounted_queue_presents_one_native_dialog_and_pending_unknown_cannot_cancel() 
 #[component]
 fn SilentCloseFixture() -> impl IntoElement {
     use crate::nsh::window::{
-        pane::{item::PaneItem, projection::Pane},
+        pane::projection::Pane,
         tests::session_hosts::{add_fixture_row, fixture_key},
     };
 
     let state = ViewState::fixture_unavailable();
+    crate::nsh::window::states::mount_test_window(&state);
     let key = fixture_key("idle-session");
     add_fixture_row(&state, &key);
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        store.rows[0].state = octarium_domain::RuntimeState::Idle;
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            store.rows[0].state = octarium_domain::RuntimeState::Idle;
+        });
+    }
     let leaf = state.for_leaf(0);
     leaf.select_session(key.clone());
     let pane = Pane::new(&leaf);
-    let tab = PaneItem::session(key);
+    let tab = octarium_ui_sessions::window::identity::item(&key);
     let copy = signal_with(
         Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
         SignalEquals::Never,
@@ -406,9 +410,9 @@ fn terminal_fixture_content() -> impl IntoElement {
     let actions = terminal_actions(leaf.clone(), None, terminal_copy.clone());
     let ready = actions.can_close;
     effect(move || TERMINAL_READY.with(|value| value.set(ready.get())));
-    state
-        .terminal_window
-        .mounts
+    feature_states()
+        .terminal()
+        .mounts()
         .projections_for_test()
         .update(|p| {
             p.insert(

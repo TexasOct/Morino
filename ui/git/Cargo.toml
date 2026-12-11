@@ -21,6 +21,9 @@ octarium-wire.workspace           = true
 serde_json.workspace              = true
 tokio.workspace                   = true
 
+[features]
+test-support = []
+
 [dev-dependencies]
 octarium-protocol.workspace  = true
 octarium-transport.workspace = true

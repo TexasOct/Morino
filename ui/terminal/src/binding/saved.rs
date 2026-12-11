@@ -3,6 +3,7 @@ use octarium_domain::workspace::TerminalAgentRestore;
 use octarium_domain::workspace::{WorkspacePanelPayload, WorkspaceTabKey, WorkspaceTerminalId};
 use octarium_ui_store::{PaneTree, TabContent};
 
+#[derive(Clone)]
 pub enum SavedTerminal {
     Shell(WorkspaceTerminalId),
     Managed {
@@ -47,6 +48,22 @@ impl SavedTerminal {
     pub(super) fn id(&self) -> &WorkspaceTerminalId {
         match self {
             Self::Shell(id) | Self::Managed { id, .. } => id,
+        }
+    }
+
+    /// Split the identity from the optional agent intent for a saved tab.
+    pub fn into_parts(self) -> (WorkspaceTerminalId, Option<TerminalAgentRestore>) {
+        match self {
+            Self::Shell(id) => (id, None),
+            Self::Managed { id, restore } => (id, Some(restore)),
+        }
+    }
+
+    /// Rebuild the identity a saved tab carried.
+    pub fn from_parts(id: WorkspaceTerminalId, restore: Option<TerminalAgentRestore>) -> Self {
+        match restore {
+            Some(restore) => Self::Managed { id, restore },
+            None => Self::Shell(id),
         }
     }
 }

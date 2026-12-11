@@ -66,7 +66,17 @@ impl Connection {
         key: WorkspaceKey,
         hints: Vec<SessionKey>,
     ) -> Result<u64, String> {
-        self.submit(None, |request| Action::Select(request, key, None, hints))
+        let next = self.submit(None, |request| Action::Select(request, key, None, hints))?;
+        // Navigation invalidates queued file creations before the worker runs.
+        self.withdraw_file_create();
+        Ok(next)
+    }
+
+    /// Invalidate waiting file-create admissions; dispatched originals live on.
+    fn withdraw_file_create(&self) {
+        if let Some(files) = self.features.files.as_ref() {
+            files.withdraw_file_create();
+        }
     }
 
     pub(crate) fn select_provisioned(
@@ -102,10 +112,12 @@ impl Connection {
         let next = current
             .checked_add(1)
             .ok_or("Connection request sequence exhausted")?;
-        // Gate registration against the new request before the background worker
-        // processes navigation. Lock order is action slot -> admission gate only.
-        self.features
-            .advance_request(&self.request, &self.stop, next)?;
+        // Publish the new request before the background worker processes
+        // navigation. A stopping worker refuses the advance.
+        if self.stop.load(Ordering::Acquire) {
+            return Err("The connection worker has stopped".into());
+        }
+        self.request.store(next, Ordering::Release);
         // A single latest-intent slot coalesces rapid selections. Publish the fence
         // under the same lock, so rejection cannot roll back an already seen intent.
         *pending = Some(action(next));
@@ -347,7 +359,21 @@ impl Worker {
         let primary_hostname = self.backend.server_hostname().flatten();
         self.daemons
             .set_primary_connected(registry_service.clone(), &registry, primary_hostname);
-        self.with_workspace_runtime(|_, ws| ws.features_mut().notify_primary_connected());
+        self.with_workspace_runtime(|worker, ws| {
+            let scope_healthy = worker.scope_healthy();
+            let mut turn = crate::runtime::lifecycle::WorkerTurn {
+                stop: &worker.stop,
+                request: &worker.request,
+                active_request: worker.model.request,
+                scope_healthy,
+                tasks: &mut worker.tasks,
+                ui_wake: &worker.ui_wake,
+            };
+            ws.workers_mut().event(
+                octarium_ui_runtime::worker::WorkerEvent::Connected,
+                &mut turn,
+            );
+        });
         if selected_on_secondary {
             self.reconnect.clear();
             self.model.reconnect = self.reconnect.snapshot();
@@ -495,17 +521,21 @@ impl Worker {
         {
             let scope_healthy = self.scope_healthy();
             self.with_workspace_runtime(|worker, ws| {
-                let mut ctx = octarium_ui_runtime::feature::PollContext {
-                    now: Instant::now(),
-                    stopping: worker.stop.load(Ordering::Acquire),
+                let mut turn = crate::runtime::lifecycle::WorkerTurn {
+                    stop: &worker.stop,
+                    request: &worker.request,
                     active_request: worker.model.request,
-                    current_request: &worker.request,
                     scope_healthy,
                     tasks: &mut worker.tasks,
                     ui_wake: &worker.ui_wake,
                 };
-                ws.features_mut()
-                    .notify_select_started(request, &key, &control, &mut ctx);
+                ws.workers_mut().event(
+                    octarium_ui_runtime::worker::WorkerEvent::SelectStarted {
+                        request,
+                        workspace: &key,
+                    },
+                    &mut turn,
+                );
             });
         }
         let started = Instant::now();
@@ -718,17 +748,19 @@ impl Worker {
                     hints: &hints,
                     map_request_error: crate::ipc::backend::map_request_error,
                 };
-                let mut ctx = octarium_ui_runtime::feature::PollContext {
-                    now: Instant::now(),
-                    stopping: worker.stop.load(Ordering::Acquire),
+                let mut turn = crate::runtime::lifecycle::WorkerTurn {
+                    stop: &worker.stop,
+                    request: &worker.request,
                     active_request: worker.model.request,
-                    current_request: &worker.request,
                     scope_healthy,
                     tasks: &mut worker.tasks,
                     ui_wake: &worker.ui_wake,
                 };
-                ws.features_mut()
-                    .notify_scope_attached(&attachment, &mut ctx)
+                ws.workers_mut().event(
+                    octarium_ui_runtime::worker::WorkerEvent::ScopeAttached { scope: &attachment },
+                    &mut turn,
+                );
+                Ok::<(), String>(())
             })
             .map_err(Failure::from)?;
         }
@@ -790,17 +822,18 @@ impl Worker {
                     hints: &hints,
                     map_request_error: crate::ipc::backend::map_request_error,
                 };
-                let mut ctx = octarium_ui_runtime::feature::PollContext {
-                    now: Instant::now(),
-                    stopping: worker.stop.load(Ordering::Acquire),
+                let mut turn = crate::runtime::lifecycle::WorkerTurn {
+                    stop: &worker.stop,
+                    request: &worker.request,
                     active_request: worker.model.request,
-                    current_request: &worker.request,
                     scope_healthy,
                     tasks: &mut worker.tasks,
                     ui_wake: &worker.ui_wake,
                 };
-                ws.features_mut()
-                    .notify_scope_revealed(&attachment, &mut ctx);
+                ws.workers_mut().event(
+                    octarium_ui_runtime::worker::WorkerEvent::ScopeRevealed { scope: &attachment },
+                    &mut turn,
+                );
             });
         }
         self.model.status = Status::Observing;

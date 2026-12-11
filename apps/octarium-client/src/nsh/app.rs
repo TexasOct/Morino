@@ -157,6 +157,8 @@ fn mount_window(
     bindings::install(&state, &layout, &settings, occlusion);
     let overlays = state.clone();
     let browser_links = octarium_ui_browser::view::links::Links::install();
+    state.install_plugins(settings.clone());
+    provide_context(crate::nsh::window::FeatureStates::collect(&state.bus));
     surfaces::mount(state, layout, settings, copy, syntax, material_host)
         .child(crate::nsh::ui::dock::confirmation::close(
             overlays.clone(),
@@ -166,11 +168,6 @@ fn mount_window(
             overlays.clone(),
             copy,
         ))
-        .child(
-            overlays
-                .files_window
-                .mutation_dialogs(&overlays.files_window_api(), copy),
-        )
         .child(browser_links.modal(overlays.browser_api(), copy))
         .child(notifications.host(copy))
         .child(close_choice)

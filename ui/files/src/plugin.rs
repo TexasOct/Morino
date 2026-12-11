@@ -5,11 +5,7 @@ use std::{
     sync::{Arc, Mutex, mpsc},
 };
 
-use octarium_ui_plugin::{
-    api::runtime::{FeatureRuntime, RequestGate, RuntimeEnv},
-    host::runtime::{FeatureHandles, FeatureRegistry},
-    plugin::Plugin,
-};
+use octarium_ui_runtime::worker::RuntimeEnv;
 
 use crate::{
     create::coordinator::Coordinator,
@@ -18,10 +14,9 @@ use crate::{
 
 mod archive;
 mod handle;
+pub mod kernel;
 mod publication;
-mod request_gate;
-mod runtime;
-mod workspace_window;
+pub mod runtime;
 
 #[cfg(test)]
 mod tests;
@@ -32,17 +27,13 @@ pub use self::{
     handle::{FilesHandle, FilesPublications},
     publication::FilesPublication,
     runtime::FilesFeature,
-    workspace_window::FilesPlugin,
 };
 
-fn build<O, H>(
-    env: &RuntimeEnv,
-    host: H,
-) -> (
-    FilesHandle<O>,
-    Box<dyn RequestGate>,
-    Box<dyn FeatureRuntime>,
-)
+/// Build the Files worker and the UI handle that shares its mailbox.
+///
+/// The caller installs the worker in the runtime and hands the handle to the
+/// window half, so both sides speak to the same `FilesFeature`.
+pub fn build<O, H>(env: &RuntimeEnv, host: H) -> (FilesHandle<O>, FilesFeature<O, H>)
 where
     O: FilesWorkspaceOwner,
     H: DraftPersistenceHost<O>,
@@ -70,7 +61,7 @@ where
         #[cfg(feature = "test-support")]
         submitted_intents: Arc::new(Mutex::new(Vec::new())),
     };
-    let feature = Box::new(FilesFeature::new(
+    let feature = FilesFeature::new(
         env.clone(),
         host,
         rx,
@@ -78,63 +69,6 @@ where
         editors,
         preferences,
         publisher,
-    ));
-    (
-        handle,
-        Box::new(request_gate::FileCreateGate(file_create_ingress)),
-        feature,
-    )
-}
-
-/// Install the Files runtime plugin, request gate, and UI handle into the
-/// shared `octarium-ui-runtime` containers.
-pub fn install<O, H>(
-    env: &RuntimeEnv,
-    handles: &mut FeatureHandles,
-    registry: &mut FeatureRegistry,
-    host: H,
-) where
-    O: FilesWorkspaceOwner,
-    H: DraftPersistenceHost<O>,
-{
-    let (handle, gate, feature) = build(env, host);
-    // The window plugin reads publications through the owner-free view.
-    handles.insert(handle.publications());
-    handles.insert(handle);
-    handles.register_gate(gate);
-    registry.register(feature);
-}
-
-pub fn plugin<O, H>(env: Option<&RuntimeEnv>, host: H) -> Plugin<FilesHandle<O>>
-where
-    O: FilesWorkspaceOwner,
-    H: DraftPersistenceHost<O>,
-{
-    let (handle, gate, feature) = match env {
-        Some(env) => {
-            let (handle, gate, feature) = build(env, host);
-            (Some(handle), Some(gate), Some(feature))
-        }
-        None => (None, None, None),
-    };
-    let extra_handles = handle
-        .as_ref()
-        .map(|handle| {
-            let publications = handle.publications();
-            Box::new(move |handles: &mut FeatureHandles| handles.insert(publications))
-                as Box<dyn FnOnce(&mut FeatureHandles)>
-        })
-        .into_iter()
-        .collect();
-    Plugin {
-        feature,
-        gate,
-        window: Some(Box::new(FilesPlugin)),
-        extra_handles,
-        manifest: octarium_ui_plugin_wire::PluginManifest::builtin(
-            "octarium.files",
-            vec![crate::view::files::KIND_ID],
-        ),
-        handle,
-    }
+    );
+    (handle, feature)
 }

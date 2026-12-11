@@ -34,9 +34,7 @@ use crate::{
         AppliedResult, OperationId, PointerClaimError, TerminalController, TerminalReceipt,
         TerminalState, TerminalView,
     },
-    input_protocol::{
-        self, Button as PointerButton, Cell as PointerCell, Key, Modifiers, MouseReport,
-    },
+    input::{Button as PointerButton, Cell as PointerCell, Key, Modifiers, MouseReport},
     runtime::TerminalSize,
 };
 

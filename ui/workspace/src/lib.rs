@@ -18,7 +18,7 @@ pub mod selection;
 pub mod shared_observation;
 pub mod snapshot;
 pub mod transport;
-pub mod window;
+pub mod workers;
 pub mod workspace;
 
 /// Identity and liveness reported by an actual acquired lease.

@@ -4,14 +4,12 @@
 //! merely constructed `ensure_session_host` body has not adopted its editor
 //! binding yet, so retention pins it until the frame runs; the mounted fixture
 //! is the honest way to exercise ordinary inactive bodies.
+use crate::nsh::window::feature_states;
 
 use super::*;
 use octarium_ui_window::dock::tiling::Axis;
 
-use crate::nsh::window::{
-    closing::ClosePhase,
-    pane::{item::PaneItem, projection::Pane},
-};
+use crate::nsh::window::{closing::ClosePhase, pane::projection::Pane};
 
 fn split_leaf(core: &mut nsh_core::Core<nsh_core::ApproxTextEngine>) -> LeafId {
     let leaf = run(core, || {
@@ -50,7 +48,8 @@ fn soft_limit_reclaims_least_recent_inactive_body_and_keeps_logical_tab() {
             state
                 .placements
                 .with(|p| p.resources.keys().any(|resource| {
-                    matches!(&resource.identity, ResourceIdentity::Session { key, .. } if key == &keys[0])
+                    octarium_ui_sessions::window::identity::decode_resource(&resource.resource)
+                        .is_some_and(|identity| identity.key == keys[0])
                 })),
             "eviction cannot remove the logical placement"
         );
@@ -58,7 +57,9 @@ fn soft_limit_reclaims_least_recent_inactive_body_and_keeps_logical_tab() {
             state.placements.with(|p| {
                 p.destinations[&(keys[0].workspace.clone(), LeafId(0))]
                     .items
-                    .contains(&PaneItem::session(keys[0].clone()))
+                    .contains(&octarium_ui_sessions::window::identity::item(
+                        &keys[0].clone(),
+                    ))
             }),
             "eviction cannot remove the retained tab"
         );
@@ -403,14 +404,16 @@ fn inactive_revision_advances_placement_without_resurrecting_its_body() {
     run(&mut core, move || {
         let state = probe().state;
         let next = state.model.get_untracked();
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            store
-                .rows
-                .iter_mut()
-                .find(|row| row.key == target)
-                .expect("the retained logical row")
-                .revision = 2;
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store
+                    .rows
+                    .iter_mut()
+                    .find(|row| row.key == target)
+                    .expect("the retained logical row")
+                    .revision = 2;
+            });
+        }
         state.publish_accepted_model(next);
         state.reconcile_session_hosts();
     });
@@ -427,7 +430,8 @@ fn inactive_revision_advances_placement_without_resurrecting_its_body() {
         );
         assert!(state.placements.with(|placements| {
             placements.resources.keys().any(|resource| {
-                matches!(&resource.identity, ResourceIdentity::Session { key, revision: 2, .. } if key == &captured)
+                octarium_ui_sessions::window::identity::decode_resource(&resource.resource)
+                    .is_some_and(|identity| identity.key == captured && identity.revision == 2)
             })
         }));
     });
@@ -444,7 +448,7 @@ fn selected_body_is_recreated_even_when_the_placement_resource_is_unchanged() {
     let selected = mounted_fixture_session(&mut core, LeafId(0));
     run(&mut core, move || {
         let state = probe().state;
-        state.sessions_window.reclaim_composers(0, |_| false);
+        feature_states().sessions().reclaim_composers(0, |_| false);
         assert!(state.session_hosts().is_empty());
         state.reconcile_session_hosts();
     });
@@ -476,17 +480,19 @@ fn pending_submission_pins_a_body_until_its_processing_watermark() {
     run(&mut core, move || {
         let state = probe().state;
         let next = state.model.get_untracked();
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            let row = store
-                .rows
-                .iter_mut()
-                .find(|row| row.key == key)
-                .expect("the selected session row");
-            row.composer.sendable = true;
-            row.composer.mode = Some(octarium_api::commands::PromptMode::Prompt);
-            row.composer.durable_revision = Some(1);
-            row.composer.text = "send this draft".into();
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                let row = store
+                    .rows
+                    .iter_mut()
+                    .find(|row| row.key == key)
+                    .expect("the selected session row");
+                row.composer.sendable = true;
+                row.composer.mode = Some(octarium_api::commands::PromptMode::Prompt);
+                row.composer.durable_revision = Some(1);
+                row.composer.text = "send this draft".into();
+            });
+        }
         state.publish_accepted_model(next);
     });
     core.commit();

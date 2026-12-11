@@ -665,7 +665,7 @@ fn alternate_scroll_batches_encoded_arrows_in_one_original_write() {
     use alacritty_terminal::term::TermMode;
 
     use super::super::protocol::{Command, Event};
-    use crate::input_protocol::{self, Key, Modifiers};
+    use crate::input::{self, Key, Modifiers};
 
     let (leaf, gate) = running_leaf();
     *gate.output.lock().unwrap() = b"\x1b[?1049h\x1b[?1007h\x1b[?1h".to_vec();
@@ -703,7 +703,7 @@ fn alternate_scroll_batches_encoded_arrows_in_one_original_write() {
                 },
             })
             .unwrap();
-        let expected = input_protocol::encode_key(
+        let expected = input::encode_key(
             TermMode::from_bits_retain(frame.mode),
             key,
             Modifiers::new(false, false, false, false),

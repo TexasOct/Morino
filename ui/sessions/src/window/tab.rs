@@ -22,22 +22,20 @@ use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_api::SessionKey;
-use octarium_api::WorkspaceKey;
+use octarium_domain::RuntimeState;
 use octarium_domain::workspace::TerminalAgentKind;
-use octarium_domain::{
-    RuntimeState,
-    workspace::{SessionTabLabel, SessionTabLabels, WorkspacePanelPayload},
-};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::{
     brand::{self, AgentMark},
     style::{self, StatusLight},
 };
-use octarium_ui_window::window::{
-    close::{CloseKind, ClosePrompt},
-    rename::RenameError,
-    tab::Tab,
+use octarium_ui_window::{
+    plugin::{SavedTab, TabParts},
+    window::{
+        close::{CloseKind, ClosePrompt},
+        rename::RenameError,
+    },
 };
 
 pub type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
@@ -77,21 +75,15 @@ impl SessionTabFacts {
         }
     }
 
-    /// Persist the same label the tab shows. Saved labels only carry adapted agents.
-    pub fn saved_tab(
-        &self,
-        key: &SessionKey,
-        workspace: &WorkspaceKey,
-        labels: &mut SessionTabLabels,
-    ) -> Option<WorkspacePanelPayload> {
-        if &key.workspace != workspace {
-            return None;
-        }
-        let (title, agent) = self.merged();
-        if let Some(label) = SessionTabLabel::new(&title, agent.and_then(|mark| mark.adapted)) {
-            labels.insert(key.session.0.clone(), label);
-        }
-        Some(WorkspacePanelPayload::Session(key.session.clone()))
+    /// Persist the same label the tab shows as this feature's own envelope.
+    pub fn saved(&self, key: &SessionKey) -> SavedTab {
+        // Identity only: display metadata travels in the layout's shared tab
+        // labels, so a title or agent change does not rewrite the tab payload.
+        SavedTab::new(
+            super::identity::KIND_ID,
+            SAVED_SCHEMA,
+            serde_json::json!({ "session": key }),
+        )
     }
 
     /// The close title and identity mark this session shows: an observed row
@@ -175,13 +167,13 @@ impl SessionTab {
     }
 }
 
-impl Tab for SessionTab {
-    fn title(&self) -> String {
-        Self::title(self)
-    }
-
-    fn close_title(&self) -> String {
-        Self::close_title(self)
+impl SessionTab {
+    /// This tab's appearance as data.
+    pub fn parts(&self) -> TabParts {
+        let mut parts = TabParts::new(self.title(), self.decoration());
+        parts.close_title = self.close_title();
+        parts.accessibility = self.accessibility();
+        parts
     }
 
     fn accessibility(&self) -> String {
@@ -212,12 +204,6 @@ impl Tab for SessionTab {
         }
     }
 
-    fn dirty(&self) -> bool {
-        false
-    }
-
-    /// The status light sits on the agent brand: nothing is drawn while the
-    /// session is normal, and the brand keeps its authored fills.
     fn decoration(&self) -> AnyElement {
         let agent = self.agent();
         let brand = |agent: Option<&'static AgentMark>| match agent {
@@ -249,7 +235,6 @@ pub fn validate_session_title(name: &str) -> Result<(), RenameError> {
 pub struct CloseSnapshot {
     pub states: Vec<RuntimeState>,
 }
-
 pub fn close_summary(
     snapshot: &CloseSnapshot,
 ) -> Option<octarium_ui_window::window::close::ClosePromptItem> {
@@ -266,30 +251,10 @@ pub fn close_summary(
     })
 }
 
-/// Facts the window publishes to build a session tab.
-pub struct TabHost {
-    pub facts: SessionTabFacts,
-    pub state: Option<RuntimeState>,
-    pub status: Option<nsh_core::prelude::Memo<StatusLight>>,
-    pub copy: Option<Copy>,
-}
+/// The schema of one saved Sessions tab payload.
+pub const SAVED_SCHEMA: u32 = 1;
 
-pub const KIND_ID: KindId = KindId::from_static("session");
-
-/// Builds a session tab from its identity and published host facts.
-pub fn build_tab<'a>(
-    identity: &'a dyn std::any::Any,
-    host: Option<Box<dyn std::any::Any>>,
-) -> Option<Box<dyn Tab + 'a>> {
-    identity.downcast_ref::<octarium_api::SessionKey>()?;
-    let host = *host?.downcast::<TabHost>().ok()?;
-    Some(Box::new(SessionTab {
-        facts: host.facts,
-        state: host.state,
-        status: host.status,
-        copy: host.copy,
-    }))
-}
+pub const KIND_ID: KindId = super::identity::KIND_ID;
 
 /// A captured session rename: the admission facts the window must still see.
 #[derive(Clone)]

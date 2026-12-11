@@ -3,24 +3,22 @@
 use nsh_core::prelude::*;
 use octarium_ui_theme::style;
 
-/// Window plugin contracts, re-exported so a window does not depend on the
-/// plugin crate directly.
-pub use octarium_ui_plugin::api::workspace_window::{
-    FramePhase, FrameServices, HostFacts, WindowFacts,
-};
-/// The window's event bus, re-exported so a shell does not depend on the plugin
-/// contract directly.
-pub use octarium_ui_plugin::bus::EventBus;
+/// Frame facts and phases shared with the plugin contract.
+pub use octarium_ui_plugin_wire::{FramePhase, HostFacts};
+
+pub mod bus;
+pub use bus::EventBus;
+
+pub mod activation;
 
 pub mod close;
 pub mod drag;
-pub mod kinds;
 pub mod layout;
 pub mod reconcile;
 pub mod rename;
 pub mod resize;
-pub mod resource;
 pub mod tab;
+pub mod task;
 pub mod workspace;
 
 /// In-window backdrop for a retained overlay; its owner handles focus and dismissal.

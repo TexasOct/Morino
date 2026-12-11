@@ -27,8 +27,8 @@ pub(in crate::nsh) use crate::runtime::snapshot::{
     ATTACHED_DAEMON_ROW, DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState,
     ProjectRow, Snapshot, WorkspaceRow,
 };
+use octarium_ui_plugin_wire::HostFacts;
 use octarium_ui_runtime::reconnect::ReconnectSnapshot;
-use octarium_ui_workspace::window::HostFacts;
 
 /// The connection fact the host pill states. The UI renders it in the current
 /// locale; the session count is read live from the model.

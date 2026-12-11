@@ -12,8 +12,10 @@
     reason = "view-state helpers consumed once the composer is wired"
 )]
 pub(crate) mod closing;
+pub(crate) mod states;
+pub(crate) mod tab_ext;
+pub(crate) use states::{FeatureStates, feature_states};
 pub(crate) mod drag;
-mod features;
 pub(in crate::nsh) mod first_send;
 pub(crate) mod focus;
 pub(in crate::nsh) mod host_settings;
@@ -54,18 +56,6 @@ pub(crate) use workspace::DraftProjectAdd;
 
 use self::{closing::CloseQueue, pane::placement::Placements};
 use crate::runtime::{Connection, snapshot::WorkspaceRow};
-pub(in crate::nsh) type FilesHandle =
-    octarium_ui_files::runtime::FilesHandle<crate::RemoteWorkspace>;
-pub(in crate::nsh) type SessionsHandle = octarium_ui_sessions::runtime::SessionsHandle;
-pub(in crate::nsh) type TerminalHandle =
-    octarium_ui_terminal::binding::TerminalHandle<crate::RemoteWorkspace>;
-pub(crate) type TerminalBinding =
-    octarium_ui_terminal::binding::Binding<std::sync::Arc<crate::RemoteWorkspace>>;
-pub(crate) type BrowserWindow = octarium_ui_browser::window::BrowserWindowState;
-pub(crate) type FilesWindow = octarium_ui_files::window::FilesWindowState;
-pub(crate) type SessionsWindow = octarium_ui_sessions::window::SessionsWindowState;
-pub(crate) type TerminalWindow = octarium_ui_terminal::window::TerminalWindowState;
-pub(in crate::nsh) use crate::runtime::{DAEMON_DISCONNECTED, ProfileChange, WorkspaceHandle};
 pub(in crate::nsh) use octarium_ui_workspace::runtime::{
     DraftSettingsReceipt, DraftSettingsResult,
 };
@@ -78,6 +68,16 @@ pub(in crate::nsh) use octarium_ui_sessions::controller::creation::{
     FirstPromptReceipt, FirstSession,
 };
 pub(in crate::nsh) use octarium_ui_workspace::controller as workspace_order;
+
+pub(in crate::nsh) type FilesHandle =
+    octarium_ui_files::runtime::FilesHandle<crate::RemoteWorkspace>;
+pub(in crate::nsh) type SessionsHandle = octarium_ui_sessions::runtime::SessionsHandle;
+pub(in crate::nsh) type TerminalHandle =
+    octarium_ui_terminal::binding::TerminalHandle<crate::RemoteWorkspace>;
+pub(crate) type TerminalBinding =
+    octarium_ui_terminal::binding::Binding<std::sync::Arc<crate::RemoteWorkspace>>;
+
+pub(in crate::nsh) use crate::runtime::{DAEMON_DISCONNECTED, ProfileChange, WorkspaceHandle};
 
 /// Window-owned feedback sink; the UI host supplies the concrete toast.
 pub(crate) type LinkFeedback =
@@ -99,12 +99,37 @@ pub(crate) enum Page {
 #[derive(Clone)]
 pub(crate) struct ViewState {
     owner: Owner,
-    /// The table handed to plugins while there is no connection.
-    no_features: std::rc::Rc<octarium_ui_runtime::feature::FeatureHandles>,
+    draft_visit: Signal<u64>,
+    tab_activity: Signal<tab_activity::Ledger>,
+    explicit_workspace_navigation: Signal<bool>,
+    /// The app's shell copy, set before any session host exists so authored
+    /// composer status reaches the native editor in the locale in effect.
+    copy: Rc<Cell<Option<ShellCopy>>>,
+    drag_activation: Rc<std::cell::RefCell<Option<drag::Activation>>>,
+    /// The window-level feedback sink, installed by the app's notification
+    /// host so plugins can report failures without naming the shell.
+    feedback: Rc<std::cell::RefCell<Option<LinkFeedback>>>,
+    workspace_selection: Signal<WorkspaceSelection>,
+    agent_selection: Signal<agent::Selection>,
+    selection_revision: Signal<u64>,
+    agent_awaiting: Signal<Option<u64>>,
+    /// Explicit "new session" submissions and the one the App awaits.
+    session_awaiting: Signal<Option<u64>>,
+    leaves: Signal<Vec<LeafState>>,
+    layout_checkpoint: LayoutCheckpoint,
+    restore_observed_layout: RestoreObservedLayout,
+    /// The window's one event bus: features ask, this window answers.
+    /// The shell's navigation overlay, handed over when the layout is built.
+    navigation_overlay: Rc<std::cell::RefCell<Option<Signal<bool>>>>,
+    project_registration: Rc<std::cell::RefCell<Option<workspace::ProjectRegistration>>>,
+    leaf_owner: Owner,
+    leaf_index: usize,
+    routed: bool,
+    close_jobs: closing::Jobs,
+    naming_fields: rename::Fields,
     pub(crate) model: Signal<Model>,
     pub(crate) selected_workspace: Memo<Option<octarium_api::WorkspaceKey>>,
     pub(crate) page: Signal<Page>,
-    explicit_workspace_navigation: Signal<bool>,
     pub(crate) draft_project: Signal<
         Option<(
             u64,
@@ -114,8 +139,6 @@ pub(crate) struct ViewState {
     >,
     /// The local draft composer is the only other navigation-blocking owner.
     pub(crate) draft_composing: Signal<bool>,
-    draft_visit: Signal<u64>,
-    tab_activity: Signal<tab_activity::Ledger>,
     /// Workspace lights from the same ledger, so done and error decay on read.
     pub(crate) workspace_status: Signal<
         std::collections::HashMap<
@@ -126,31 +149,16 @@ pub(crate) struct ViewState {
     pub(crate) tab_foreground: Signal<bool>,
     pub(crate) tab_foreground_revision: Signal<u64>,
     pub(crate) selected: Signal<Option<SessionKey>>,
+    /// A file activation was reserved and is waiting for its placement ack.
+    pub(crate) files_activating: Signal<bool>,
     /// Presentation pin: the leaf shows its primary reading, not a native-body
     /// tab. The Pane derives the primary item from the registered kind.
     pub(crate) primary_surface: Signal<bool>,
-    drag_activation: Rc<std::cell::RefCell<Option<drag::Activation>>>,
     pub(crate) dock_drag: drag::Coordinator,
-    /// The app's shell copy, set before any session host exists so authored
-    /// composer status reaches the native editor in the locale in effect.
-    copy: Rc<Cell<Option<ShellCopy>>>,
+    /// The plugin kernel installed into this window, filled once the window
+    /// value exists. Empty means no plugin has mounted yet.
+    pub(crate) window: Rc<std::cell::OnceCell<octarium_ui_window::plugin::WindowHost>>,
     pub(crate) connection: Option<Rc<Connection>>,
-    #[cfg(test)]
-    pub(in crate::nsh) fixture_editors: Rc<
-        std::cell::RefCell<
-            std::collections::HashMap<
-                octarium_api::WorkspaceKey,
-                octarium_ui_files::editor::Editor,
-            >,
-        >,
-    >,
-    workspace_selection: Signal<WorkspaceSelection>,
-    agent_selection: Signal<agent::Selection>,
-    selection_revision: Signal<u64>,
-    agent_awaiting: Signal<Option<u64>>,
-    /// Explicit "new session" submissions and the one the App awaits.
-    session_awaiting: Signal<Option<u64>>,
-    leaves: Signal<Vec<LeafState>>,
     pub(crate) topology: Signal<Tiling>,
     /// The leaf currently maximized over the dock, if any. A client mechanism:
     /// no kind is named here.
@@ -160,33 +168,16 @@ pub(crate) struct ViewState {
     pub(in crate::nsh) closed_tabs: Signal<
         Vec<(
             octarium_api::WorkspaceKey,
-            crate::nsh::window::pane::item::PaneItem,
+            octarium_ui_window::plugin::TabItem,
         )>,
     >,
     pub(crate) naming: Signal<Option<rename::Naming>>,
-    naming_fields: rename::Fields,
     pub(crate) closes: Signal<CloseQueue>,
-    close_jobs: closing::Jobs,
     pub(crate) close_decisions: Signal<Vec<u64>>,
     pub(crate) window_close: octarium_ui_window::window::close::WindowClose,
     /// Retained focus-return targets; populated once by each flat pane card.
     pub(crate) leaf_focus: Signal<std::collections::HashMap<LeafId, ElementRef>>,
     pub(crate) content_focus: focus::Registry,
-    pub(super) tab_registry: Rc<octarium_ui_window::window::kinds::TabRegistry>,
-    /// The native bodies the pane card mounts, assembled from the same feature
-    /// list as the registry.
-    pub(super) bodies: Rc<octarium_ui_window::dock::body::DockBodies<ViewState>>,
-    /// Feature window state, typed: a feature's views read its own field.
-    pub(crate) browser_window: BrowserWindow,
-    pub(crate) files_window: FilesWindow,
-    pub(crate) sessions_window: SessionsWindow,
-    pub(crate) terminal_window: TerminalWindow,
-    /// The commands a kind may call, built once with the window.
-    pub(crate) ops: octarium_ui_window::window::tab::TabOps,
-    workspace_mount: Rc<octarium_ui_workspace::window::WorkspaceWindowMount>,
-    /// Feature-owned stores, created under this window's owner. The client
-    /// moves them and never names a feature store type.
-    pub(super) stores: Rc<octarium_ui_window::slot::StoreSlots>,
     pub(crate) focused_content: Signal<
         Option<(
             octarium_api::WorkspaceKey,
@@ -194,17 +185,35 @@ pub(crate) struct ViewState {
         )>,
     >,
     pub(in crate::nsh) presentation: Rc<std::cell::OnceCell<octarium_ui_store::ClientStore>>,
-    layout_checkpoint: LayoutCheckpoint,
-    restore_observed_layout: RestoreObservedLayout,
-    /// The window's one event bus: features ask, this window answers.
-    pub(crate) bus: std::rc::Rc<octarium_ui_window::window::EventBus>,
-    /// The shell's navigation overlay, handed over when the layout is built.
-    navigation_overlay: Rc<std::cell::RefCell<Option<Signal<bool>>>>,
     pub(in crate::nsh) layout_preferences_error: Signal<Option<String>>,
-    project_registration: Rc<std::cell::RefCell<Option<workspace::ProjectRegistration>>>,
-    leaf_owner: Owner,
-    leaf_index: usize,
-    routed: bool,
+    pub(crate) bus: std::rc::Rc<octarium_ui_window::window::EventBus>,
+    #[cfg(test)]
+    pub(in crate::nsh) fixture_editors: Rc<
+        std::cell::RefCell<
+            std::collections::HashMap<
+                octarium_api::WorkspaceKey,
+                octarium_ui_files::editor::Editor,
+            >,
+        >,
+    >,
+}
+
+impl ViewState {
+    /// Install the sink plugins report user-visible failures through.
+    pub(crate) fn set_link_feedback(&self, feedback: LinkFeedback) {
+        *self.feedback.borrow_mut() = Some(feedback);
+    }
+
+    /// Report one user-visible failure through the installed sink.
+    pub(crate) fn report_feedback(
+        &self,
+        message: octarium_i18n::message::UiText,
+        level: octarium_ui_theme::design::FeedbackLevel,
+    ) {
+        if let Some(feedback) = self.feedback.borrow().as_ref() {
+            feedback(message, level);
+        }
+    }
 }
 
 /// Only leaf-local handles live in this registry: no connection, poller or

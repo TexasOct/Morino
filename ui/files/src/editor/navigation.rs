@@ -7,29 +7,9 @@ use octarium_ui_window::dock::tiling::LeafId;
 use super::*;
 
 /// Window selection captured when the editor open was prepared.
-pub struct NavigationOrigin {
-    pub leaf: LeafId,
-    pub restoring: bool,
-    pub revision: u64,
-}
-
-impl NavigationOrigin {
-    fn accepts_leaf(&self, present: bool, active: LeafId) -> bool {
-        present && (self.restoring || active == self.leaf)
-    }
-
-    fn accepts_selection(&self, close_locked: bool, revision: u64) -> bool {
-        !close_locked && self.revision == revision
-    }
-
-    fn destination(&self, focus_owner: bool, owner: impl FnOnce() -> Option<LeafId>) -> LeafId {
-        if focus_owner && !self.restoring {
-            owner().unwrap_or(self.leaf)
-        } else {
-            self.leaf
-        }
-    }
-}
+///
+/// The shared activation vocabulary owns the shape; Files only names it.
+pub use octarium_ui_window::window::activation::{Intent, Origin as NavigationOrigin};
 
 /// Owns the receipts for one captured editor observation.
 pub struct FileNavigation {
@@ -68,6 +48,7 @@ pub struct OriginObservation<'a> {
     pub navigation_blocked: bool,
     pub request: u64,
     pub workspace: Option<&'a octarium_api::WorkspaceKey>,
+    pub service: Option<&'a octarium_api::ServiceId>,
     pub leaf_present: bool,
     pub active_leaf: LeafId,
     pub leaf_selection: &'a dyn Fn() -> (bool, u64),
@@ -106,13 +87,19 @@ pub fn register_window_navigation() -> WindowNavigationRegistration {
             navigation.prepare(file).map_err(UiText::verbatim)
         },
         origin_is_current: |navigation, origin, host| {
+            let (close_locked, revision) = (host.leaf_selection)();
+            let facts = octarium_ui_window::window::activation::OriginFacts {
+                present: host.leaf_present,
+                active: host.active_leaf,
+                close_locked,
+                revision,
+                request: host.request,
+                workspace: host.workspace,
+                service: host.service,
+            };
             !host.navigation_blocked
                 && navigation.matches_workspace(host.request, host.workspace)
-                && origin.accepts_leaf(host.leaf_present, host.active_leaf)
-                && {
-                    let (close_locked, revision) = (host.leaf_selection)();
-                    origin.accepts_selection(close_locked, revision)
-                }
+                && origin.is_current(&facts)
                 && navigation.is_current()
         },
         activate: |navigation, opened, host| {

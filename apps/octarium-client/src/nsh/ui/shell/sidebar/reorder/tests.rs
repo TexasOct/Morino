@@ -4,6 +4,7 @@ use nsh_core::{ApproxTextEngine, Core, element::Root};
 use octarium_ui_store::ClientStore;
 
 use super::*;
+use crate::nsh::window::feature_states;
 use crate::nsh::window::model::{Model, ProjectRow as RegistryProject};
 
 fn project_id(path: &str) -> ProjectId {
@@ -245,10 +246,13 @@ fn project_drag_displaces_siblings_animates_them_and_persists_drop() {
 
         // Next Binding projection reflects the persisted order [B, A, C].
         let mut binding = crate::nsh::ui::shell::sidebar::binding::Binding::default();
+        let git = feature_states().git();
+        let sessions = feature_states().sessions;
         let reordered_rows = state.model.with_untracked(|m| {
             binding.ordered_rows(
                 m,
-                &state.stores,
+                git.as_ref(),
+                sessions.as_ref(),
                 Mode::Projects,
                 &Default::default(),
                 state.presentation.get(),

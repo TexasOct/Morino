@@ -28,7 +28,6 @@ pub struct NamingForm {
     pub cancellable: Memo<bool>,
     pub check_visible: Memo<bool>,
     pub check_enabled: Memo<bool>,
-    /// False once this presentation is replaced, even by another naming dialog.
     pub current: Rc<dyn Fn() -> bool>,
     pub changed: Rc<dyn Fn(String)>,
     pub confirm: Rc<dyn Fn()>,

@@ -1,4 +1,5 @@
 //! Window-owned workspace layouts. Disk contains logical tabs, never runtime receipts.
+use crate::nsh::window::feature_states;
 #[cfg(test)]
 mod tests;
 use std::{
@@ -11,17 +12,16 @@ use std::{
 use nsh_core::prelude::*;
 use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{
-    DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels, WorkspacePanelPayload,
-    encode_panel_snapshot, encode_panel_snapshot_raw,
+    DesktopLayout, FocusTarget, LayoutFocus, LayoutNode, SessionTabLabels, encode_panel_snapshot,
+    encode_panel_snapshot_raw,
 };
-use octarium_ui_plugin_wire::ExternalPayload;
-use octarium_ui_window::window::tab::SavedPayload;
 
 use octarium_ui_sessions::{
     reading::row::SessionRow,
     window::tab::saved::{RestoreAction, SavedTabRestore},
 };
 
+use super::tabs::persistence::SavedPayload;
 use octarium_ui_settings::preferences::LocalStateHandle;
 use octarium_ui_store::ClientStore;
 use octarium_ui_window::window::layout as topology;
@@ -29,11 +29,7 @@ use octarium_ui_window::window::layout as topology;
 use super::{
     LeafId, Status, Tiling, ViewState,
     model::Model,
-    pane::{
-        item::PaneItem,
-        placement::{Placements, ResourceIdentity, ResourcePlacementId},
-        projection::Pane,
-    },
+    pane::{placement::Placements, projection::Pane},
 };
 use octarium_ui_workspace::controller::{WorkspaceController, content::ContentLayout};
 
@@ -77,6 +73,7 @@ impl Retained {
         let content = ContentLayout::read(store, workspace);
         let layout = content.desktop()?;
         state.restore_dock(workspace, &layout)?;
+        state.reconcile_dock_tabs();
         state.focused_content.set(None);
         self.publication.applied(workspace, request, &layout);
         self.saves.restored(layout);
@@ -363,6 +360,15 @@ impl ViewState {
             tree.retire(id);
         }
         let mut layout = topology::snapshot(&tree);
+        // Keep the labels already remembered for this workspace: a tab whose
+        // row is absent from the store must not lose its title or agent.
+        if let Some((saved_workspace, saved)) = crate::nsh::window::feature_states()
+            .sessions
+            .and_then(|sessions| sessions.saved_session_tab_labels.get_untracked())
+            && &saved_workspace == workspace
+        {
+            layout.session_tab_labels = (*saved).clone();
+        }
         fn fill(
             state: &ViewState,
             node: &mut LayoutNode,
@@ -382,19 +388,41 @@ impl ViewState {
                     *tabs = items
                         .iter()
                         .map(|item| {
+                            // Keep the visible title and agent for a cold
+                            // restore: the saved envelope restores identity only.
+                            if let Some(key) = octarium_ui_sessions::window::identity::key(item)
+                                && let Some(store) = feature_states().sessions_store()
+                            {
+                                let cached = labels.get(&key.session.0);
+                                let facts =
+                                    octarium_ui_sessions::store::tab_facts(store, key, cached);
+                                let (title, agent) = facts.merged();
+                                if let Some(label) =
+                                    octarium_domain::workspace::SessionTabLabel::new(
+                                        &title,
+                                        agent.and_then(|mark| mark.adapted),
+                                    )
+                                {
+                                    labels.insert(key.session.0.clone(), label);
+                                }
+                            }
                             match super::tabs::persistence::encode(state, workspace, item, labels)?
                             {
                                 SavedPayload::Known(payload) => {
                                     Some(encode_panel_snapshot(&payload))
                                 }
-                                SavedPayload::Raw { kind, payload } => {
-                                    // Refuse an envelope the restore path would reject,
-                                    // so a plugin cannot grow the layout file.
-                                    serde_json::from_value::<ExternalPayload>(payload.clone())
-                                        .ok()
-                                        .filter(|envelope| envelope.validate().is_ok())
-                                        .map(|_| encode_panel_snapshot_raw(&kind, payload))
-                                }
+                                SavedPayload::Raw {
+                                    kind,
+                                    schema,
+                                    payload,
+                                } => Some(encode_panel_snapshot_raw(
+                                    &kind,
+                                    serde_json::json!({
+                                        "kind": kind,
+                                        "schema": schema,
+                                        "payload": payload,
+                                    }),
+                                )),
                             }
                         })
                         .collect::<Option<Vec<_>>>()?;
@@ -427,6 +455,19 @@ impl ViewState {
         Some(layout)
     }
 
+    /// The feature-owned envelope a saved panel carries, when it has one.
+    fn saved_envelope(value: &serde_json::Value) -> Option<octarium_ui_window::plugin::SavedTab> {
+        let object = value.as_object()?;
+        let kind = object.get("kind")?.as_str()?;
+        let schema = object.get("schema")?.as_u64()?;
+        let payload = object.get("payload")?.clone();
+        Some(octarium_ui_window::plugin::SavedTab::new(
+            octarium_ui_plugin_wire::KindId::from_plugin(kind),
+            schema as u32,
+            payload,
+        ))
+    }
+
     pub(super) fn restore_dock(
         &self,
         workspace: &WorkspaceKey,
@@ -436,42 +477,26 @@ impl ViewState {
         placements
             .destinations
             .retain(|(key, _), _| key != workspace);
-        placements
-            .unopened_files
-            .retain(|(key, _)| key != workspace);
-        let mut browser_urls = self.browser_window.urls.get_untracked();
-        browser_urls.retain(|(key, _), _| key != workspace);
         let topology::DockRestore { mut tree, leaves } =
-            topology::restore_for_dock(layout, |panel| match panel {
-                topology::SavedPanel::Known(payload) => {
-                    if let WorkspacePanelPayload::Browser { id, url: Some(url) } = &payload {
-                        browser_urls.insert((workspace.clone(), id.clone()), url.clone());
-                    }
-                    super::tabs::persistence::decode(
-                        self,
-                        workspace,
-                        payload,
-                        &mut placements.unopened_files,
-                    )
+            topology::restore_for_dock(layout, |panel| {
+                // A feature's own envelope carries kind, schema and payload; the
+                // host never decodes it. Domain payloads have no `payload` field.
+                if let Some(saved) = Self::saved_envelope(&panel.0) {
+                    return super::tabs::persistence::decode_saved(self, workspace, saved)
+                        .map(Some);
                 }
-                // A plugin's tab: the window keeps the envelope and mounts it
-                // through the kind registered for its id.
-                topology::SavedPanel::External(payload) => Ok(PaneItem::external(payload)),
+                match octarium_domain::workspace::decode_panel_payload(&panel.0)
+                    .map_err(|error| error.to_string())?
+                {
+                    octarium_domain::workspace::DecodedPanelPayload::Known(payload) => {
+                        super::tabs::persistence::decode(self, workspace, payload).map(Some)
+                    }
+                    // A tab from a host this build does not have is dropped;
+                    // the remaining tabs still restore.
+                    octarium_domain::workspace::DecodedPanelPayload::Unknown { .. } => Ok(None),
+                }
             })?;
-        let mut restored_terminals = Vec::new();
         for (leaf, tabs) in leaves {
-            for request in tabs.items.iter().filter_map(PaneItem::as_terminal) {
-                placements.resources.insert(
-                    ResourcePlacementId {
-                        workspace: workspace.clone(),
-                        identity: ResourceIdentity::Terminal {
-                            binding_request: request,
-                        },
-                    },
-                    leaf,
-                );
-                restored_terminals.push(request);
-            }
             placements
                 .destinations
                 .insert((workspace.clone(), leaf), tabs);
@@ -480,92 +505,25 @@ impl ViewState {
         while self.leaves.with_untracked(Vec::len) < count {
             self.append_leaf(LeafId(self.leaves.with_untracked(Vec::len)));
         }
-        // Rebind observed identities to the restored logical owners. Keep parked
-        // workspace custody intact; never synthesize runtime identities from disk.
-        let destinations = placements.destinations.clone();
-        placements.resources.retain(|resource, leaf| {
-            if &resource.workspace != workspace {
-                return true;
-            }
-            let Some(item) = super::tabs::pane::item(&resource.identity) else {
-                // Dock-local placement is rebuilt from the decoded tabs below.
-                return false;
-            };
-            if let Some(((_, owner), _)) = destinations
-                .iter()
-                .find(|((key, _), tabs)| key == workspace && tabs.items.contains(&item))
-            {
-                *leaf = *owner;
-                true
-            } else {
-                false
-            }
-        });
-        for ((key, leaf), tabs) in &destinations {
-            if key == workspace {
-                for id in tabs.items.iter().filter_map(PaneItem::as_browser) {
-                    placements.resources.insert(
-                        ResourcePlacementId {
-                            workspace: workspace.clone(),
-                            identity: ResourceIdentity::Dock {
-                                kind: octarium_ui_plugin_wire::KindId::from_static("browser"),
-                                key: id.as_str().to_owned(),
-                            },
-                        },
-                        *leaf,
-                    );
-                }
-            }
-        }
-        placements
-            .canonical
-            .retain(|_, resource| placements.resources.contains_key(resource));
-        placements.bodies = placements
-            .canonical
-            .iter()
-            .filter_map(|(body, resource)| {
-                placements
-                    .resources
-                    .get(resource)
-                    .map(|leaf| (*body, *leaf))
-            })
-            .collect();
-        // Never recycle retired registry indices when restoring a smaller tree.
         tree.reserve_leaf_ids(self.leaves.with_untracked(Vec::len));
         batch(|| {
-            self.browser_window.urls.set(browser_urls);
-            super::tabs::persistence::restore_closed_tabs(
-                self,
-                workspace,
-                &layout.closed_session_tab_ids,
-            );
-            super::tabs::persistence::remember_labels(self, workspace, &layout.session_tab_labels);
-            self.placements.set(placements);
             self.topology.set(tree);
+            self.placements.set(placements);
             self.restore_leaf_selections(workspace);
         });
-        // Restore is an explicit logical open, not a native mount. Admit only
-        // after the complete validated layout has been published. The controller
-        // retains original launch/attach custody across hydration/reconciliation.
-        for request in restored_terminals {
-            if let Some(binding) = self
-                .connection
-                .as_ref()
-                .and_then(|c| c.feature::<crate::nsh::window::TerminalHandle>())
-                .and_then(|t| t.retained(request))
-                && let Err(error) =
-                    binding
-                        .controller
-                        .launch_once(binding.request, binding.scope, binding.opener)
-            {
-                // The logical dock has already been restored. A terminal
-                // launch failure must not replay it or delay session demand.
-                self.model.update(|m| m.error = Some(error));
-            }
-        }
+        // Saved labels keep cold tab titles readable before any row arrives;
+        // explicit closes must survive a restart too.
+        super::tabs::persistence::remember_labels(self, workspace, &layout.session_tab_labels);
+        super::tabs::persistence::restore_closed_tabs(
+            self,
+            workspace,
+            &layout.closed_session_tab_ids,
+        );
         Ok(())
     }
 
+    /// Restore before reconciling defaults. A separate workspace tree keeps parked
+    /// resources out of another workspace's split/collapse transaction.
     pub(crate) fn collapse_empty_panes(&self, only: Option<LeafId>) {
         let Some(workspace) = self.model.with_untracked(|m| m.selected.clone()) else {
             return;
@@ -594,6 +552,10 @@ impl ViewState {
             self.placements.set(placements);
             self.restore_leaf_selections(&workspace);
         });
+        eprintln!(
+            "restore_dock end destinations={}",
+            self.placements.with_untracked(|p| p.destinations.len())
+        );
     }
 
     fn restore_leaf_selections(&self, workspace: &WorkspaceKey) {
@@ -620,8 +582,11 @@ impl ViewState {
     pub(super) fn select_unobserved_session_tab(&self, key: &SessionKey) -> bool {
         let leaf = self.leaf_id();
         let workspace = &key.workspace;
-        let item = PaneItem::session(key.clone());
-        let rows = octarium_ui_sessions::store::rows(&self.stores);
+        let item = octarium_ui_sessions::window::identity::item(&key.clone());
+        let rows = feature_states()
+            .sessions_store()
+            .map(octarium_ui_sessions::store::rows)
+            .unwrap_or_default();
         if self.navigation_blocked()
             || self.leaf_close_locked()
             || !self.topology.with_untracked(|tree| tree.contains(leaf))
@@ -663,7 +628,10 @@ impl ViewState {
         if self.navigation_blocked() || !self.closes.with_untracked(|q| q.requests.is_empty()) {
             return;
         }
-        let rows = octarium_ui_sessions::store::rows(&self.stores);
+        let rows = feature_states()
+            .sessions_store()
+            .map(octarium_ui_sessions::store::rows)
+            .unwrap_or_default();
         self.model.with_untracked(|model| {
             if matches!(model.status, Status::Observing)
                 && let Some(workspace) = model.selected.as_ref()
@@ -741,7 +709,10 @@ impl ViewState {
         for ((owner, leaf), tabs) in &placements.destinations {
             if owner == workspace
                 && leaves.contains(leaf)
-                && let Some(key) = tabs.selected.as_ref().and_then(PaneItem::as_session)
+                && let Some(key) = tabs
+                    .selected
+                    .as_ref()
+                    .and_then(octarium_ui_sessions::window::identity::key)
                 && let Some(action) =
                     restore.selected(key, || self.dock_session_closed(workspace, key))
             {
@@ -785,9 +756,10 @@ impl ViewState {
         session: &SessionKey,
     ) -> bool {
         self.closed_tabs.with_untracked(|closed| {
-            closed
-                .iter()
-                .any(|(key, item)| key == workspace && item.as_session() == Some(session))
+            closed.iter().any(|(key, item)| {
+                key == workspace
+                    && octarium_ui_sessions::window::identity::key(item) == Some(session)
+            })
         })
     }
 
@@ -797,6 +769,26 @@ impl ViewState {
             let owner = self.for_leaf(id.0);
             if let Some(item) = Pane::snapshot_selection(&owner) {
                 super::kinds::restore_host(&owner, &item, workspace);
+                // A restored tab must be movable at once, but only once the
+                // feature reports a real resource: a pending open owns none yet.
+                let Some(resource) = super::kinds::resource(&owner, &item) else {
+                    continue;
+                };
+                let exact = octarium_ui_window::placement::ResourcePlacementId {
+                    workspace: workspace.clone(),
+                    resource,
+                };
+                // Reconciliation repeats until a receipt changes: an already
+                // exact placement must not rewrite the placements value.
+                if self
+                    .placements
+                    .with_untracked(|placements| placements.resources.get(&exact).copied())
+                    != Some(id)
+                {
+                    self.placements.update(|placements| {
+                        placements.place_resource(exact, id);
+                    });
+                }
             }
         }
     }

@@ -1,5 +1,6 @@
 //! A popup may yield its one explicit command; it cannot yield later navigation.
 use super::*;
+use crate::nsh::window::feature_states;
 
 #[test]
 fn pending_popup_focus_is_revoked_by_navigation_ime_other_overlay_or_retirement() {
@@ -16,7 +17,7 @@ fn pending_popup_focus_is_revoked_by_navigation_ime_other_overlay_or_retirement(
                 let workspace = state.model.with_untracked(|m| m.selected.clone()).unwrap();
                 state.register_content_focus(
                     workspace,
-                    PaneItem::terminal(10),
+                    octarium_ui_terminal::kernel::TerminalTabs::item(10, None),
                     octarium_domain::workspace::FocusTarget::Terminal,
                     Rc::new(move || count.set(count.get() + 1)),
                 );
@@ -33,19 +34,30 @@ fn pending_popup_focus_is_revoked_by_navigation_ime_other_overlay_or_retirement(
             ui.press(&caption);
             run(&mut ui, move |state| match mode {
                 0 => {
-                    let b = octarium_ui_sessions::store::rows(&state.stores)[1]
+                    let b = feature_states()
+                        .sessions_store()
+                        .map(octarium_ui_sessions::store::rows)
+                        .unwrap_or_default()[1]
                         .key
                         .clone();
                     state.select_session(b);
                     Pane::new(&state).open_terminal_binding(10);
                 }
                 1 => {
-                    state.files_window.composing.set(true);
-                    state.files_window.composing.set(false);
+                    feature_states().files().window().composing.set(true);
+                    feature_states().files().window().composing.set(false);
                 }
                 2 => {
-                    state.terminal_window.mounts.composing_for_test().set(true);
-                    state.terminal_window.mounts.composing_for_test().set(false);
+                    feature_states()
+                        .terminal()
+                        .mounts()
+                        .composing_for_test()
+                        .set(true);
+                    feature_states()
+                        .terminal()
+                        .mounts()
+                        .composing_for_test()
+                        .set(false);
                 }
                 3 => {
                     let overlay = octarium_ui_theme::occlusion::Lease::new();
@@ -54,9 +66,9 @@ fn pending_popup_focus_is_revoked_by_navigation_ime_other_overlay_or_retirement(
                         overlay.set(false);
                     });
                 }
-                4 => state
-                    .terminal_window
-                    .mounts
+                4 => feature_states()
+                    .terminal()
+                    .mounts()
                     .projections_for_test()
                     .update(|p| {
                         p.remove(&10);
@@ -69,7 +81,7 @@ fn pending_popup_focus_is_revoked_by_navigation_ime_other_overlay_or_retirement(
             ui.settle();
             run(&mut ui, |state| {
                 state.try_terminal_focus(10, true);
-                assert!(!state.terminal_window.focus.pending_for_test());
+                assert!(!feature_states().terminal().focus.pending_for_test());
             });
             assert_eq!(calls.get(), 0, "header={header}, cancellation={mode}");
             assert_eq!(
@@ -95,18 +107,18 @@ fn released_popup_focus_still_requires_its_projected_terminal() {
     clock.advance_to(clock.now() + Duration::from_secs(1));
     ui.settle();
     run(&mut ui, |state| {
-        assert!(!state.terminal_window.focus.blocked_for_test());
+        assert!(!feature_states().terminal().focus.blocked_for_test());
         state.try_terminal_focus(10, true);
-        assert!(state.terminal_window.focus.pending_for_test());
-        state
-            .terminal_window
-            .mounts
+        assert!(feature_states().terminal().focus.pending_for_test());
+        feature_states()
+            .terminal()
+            .mounts()
             .projections_for_test()
             .update(|p| {
                 p.remove(&10);
             });
         state.try_terminal_focus(10, true);
-        assert!(!state.terminal_window.focus.pending_for_test());
+        assert!(!feature_states().terminal().focus.pending_for_test());
     });
     assert_eq!(CALLS.with(Cell::get), 1);
 }

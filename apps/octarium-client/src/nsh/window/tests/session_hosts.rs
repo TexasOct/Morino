@@ -1,4 +1,5 @@
 //! Headless native protocol probes: no AppKit, daemon or PTY claim.
+use crate::nsh::window::feature_states;
 
 mod custody;
 mod publication;
@@ -9,13 +10,7 @@ use std::{
     rc::Rc,
 };
 
-use crate::nsh::window::{
-    ViewState,
-    pane::{
-        item::PaneItem,
-        placement::{ResourceIdentity, ResourcePlacementId},
-    },
-};
+use crate::nsh::window::{ViewState, pane::placement::ResourcePlacementId};
 use nsh_core::prelude::*;
 use nsh_core::{
     ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, Points, Size,
@@ -23,6 +18,7 @@ use nsh_core::{
 };
 use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::{SessionId, session::DraftMode, workspace::WorkspaceId};
+use octarium_ui_sessions::window::retained_composers;
 use octarium_ui_sessions::{
     composer::{
         edits::EditAck,
@@ -33,8 +29,6 @@ use octarium_ui_sessions::{
     reading::row::{RowRecord, SessionRow},
 };
 use octarium_ui_window::dock::tiling::LeafId;
-
-use octarium_ui_sessions::window::retained_composers;
 
 use octarium_ui_sessions::window::{HOST_SOFT_LIMIT, HostId, SessionComposerHost as SessionHost};
 
@@ -58,24 +52,26 @@ impl Mailbox {
                 return;
             };
             let next = state.model.get_untracked();
-            octarium_ui_sessions::store::write(&state.stores, |store| {
-                let row = store
-                    .rows
-                    .iter_mut()
-                    .find(|row| row.key == ack.key)
-                    .unwrap();
-                row.composer.text = text;
-                row.composer.edit_version = ack.version;
-                if let Some(sendable) = self.pending_sendable.take() {
-                    store
+            if let Some(signal) = feature_states().sessions_store() {
+                signal.update(|store| {
+                    let row = store
                         .rows
                         .iter_mut()
                         .find(|row| row.key == ack.key)
-                        .unwrap()
-                        .composer
-                        .sendable = sendable;
-                }
-            });
+                        .unwrap();
+                    row.composer.text = text;
+                    row.composer.edit_version = ack.version;
+                    if let Some(sendable) = self.pending_sendable.take() {
+                        store
+                            .rows
+                            .iter_mut()
+                            .find(|row| row.key == ack.key)
+                            .unwrap()
+                            .composer
+                            .sendable = sendable;
+                    }
+                });
+            }
             state.publish_accepted_model(next);
             self.acks.borrow_mut().push(ack);
             state.drain_session_acknowledgements();
@@ -97,24 +93,26 @@ impl Mailbox {
                 return;
             };
             let next = state.model.get_untracked();
-            octarium_ui_sessions::store::write(&state.stores, |store| {
-                let row = store
-                    .rows
-                    .iter_mut()
-                    .find(|row| row.key == ack.key)
-                    .unwrap();
-                row.composer.text = text;
-                row.composer.edit_version = ack.version;
-                if let Some(sendable) = self.pending_sendable.take() {
-                    store
+            if let Some(signal) = feature_states().sessions_store() {
+                signal.update(|store| {
+                    let row = store
                         .rows
                         .iter_mut()
                         .find(|row| row.key == ack.key)
-                        .unwrap()
-                        .composer
-                        .sendable = sendable;
-                }
-            });
+                        .unwrap();
+                    row.composer.text = text;
+                    row.composer.edit_version = ack.version;
+                    if let Some(sendable) = self.pending_sendable.take() {
+                        store
+                            .rows
+                            .iter_mut()
+                            .find(|row| row.key == ack.key)
+                            .unwrap()
+                            .composer
+                            .sendable = sendable;
+                    }
+                });
+            }
             state.publish_accepted_model(next);
             self.acks.borrow_mut().push(ack);
         });
@@ -130,17 +128,19 @@ impl Mailbox {
                 return;
             };
             let next = state.model.get_untracked();
-            octarium_ui_sessions::store::write(&state.stores, |store| {
-                let row = store
-                    .rows
-                    .iter_mut()
-                    .find(|row| row.key == ack.key)
-                    .unwrap();
-                row.composer.text = text;
-                row.composer.edit_version = ack.version;
-                self.pending_sendable.set(Some(row.composer.sendable));
-                row.composer.sendable = false;
-            });
+            if let Some(signal) = feature_states().sessions_store() {
+                signal.update(|store| {
+                    let row = store
+                        .rows
+                        .iter_mut()
+                        .find(|row| row.key == ack.key)
+                        .unwrap();
+                    row.composer.text = text;
+                    row.composer.edit_version = ack.version;
+                    self.pending_sendable.set(Some(row.composer.sendable));
+                    row.composer.sendable = false;
+                });
+            }
             state.publish_accepted_model(next);
         });
     }
@@ -251,11 +251,13 @@ pub(crate) fn add_fixture_row(state: &ViewState, key: &SessionKey) {
             epoch: 1,
         });
     });
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        if !store.rows.iter().any(|r| &r.key == key) {
-            store.rows.push(row(key.clone(), 1));
-        }
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            if !store.rows.iter().any(|r| &r.key == key) {
+                store.rows.push(row(key.clone(), 1));
+            }
+        });
+    }
 }
 
 pub(crate) fn fixture_session(state: &ViewState, leaf: LeafId) -> SessionHost {
@@ -376,8 +378,9 @@ fn Driver() -> impl IntoElement {
 #[component]
 fn Fixture() -> impl IntoElement {
     let state = ViewState::fixture_unavailable();
+    crate::nsh::window::states::mount_test_window(&state);
     let mailbox = Rc::new(Mailbox::default());
-    state.sessions_window.set_port(Some(mailbox.clone()));
+    feature_states().sessions().set_port(Some(mailbox.clone()));
     let size = signal((1600., 1000.));
     let projection = octarium_ui_window::dock::projection::projection(
         state.clone(),
@@ -661,9 +664,10 @@ fn retained_host_round_trip(reverse: bool) {
         let resource = p.state.placements.with(|p| {
             p.resources
                 .keys()
-                .find(
-                    |r| matches!(&r.identity,ResourceIdentity::Session{key,..} if key==&ac.id.key),
-                )
+                .find(|r| {
+                    octarium_ui_sessions::window::identity::decode_resource(&r.resource)
+                        .is_some_and(|identity| identity.key == ac.id.key)
+                })
                 .unwrap()
                 .clone()
         });
@@ -697,7 +701,10 @@ fn retained_host_round_trip(reverse: bool) {
         let resource = before
             .resources
             .keys()
-            .find(|r| matches!(&r.identity,ResourceIdentity::Session{key,..} if key==&ac.id.key))
+            .find(|r| {
+                octarium_ui_sessions::window::identity::decode_resource(&r.resource)
+                    .is_some_and(|identity| identity.key == ac.id.key)
+            })
             .unwrap()
             .clone();
         assert!(!p.state.place_resource(resource, LeafId(0)));
@@ -708,9 +715,11 @@ fn retained_host_round_trip(reverse: bool) {
                 .split_leaf(octarium_ui_window::dock::tiling::Axis::Vertical),
             None
         );
-        octarium_ui_sessions::store::write(&p.state.stores, |store| {
-            store.rows.retain(|r| r.key != ac.id.key);
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.rows.retain(|r| r.key != ac.id.key);
+            });
+        }
         event(
             &ac,
             EditorKind::Changed,
@@ -736,7 +745,9 @@ fn retained_host_round_trip(reverse: bool) {
     run(&mut core, move || {
         let p = probe();
         p.state.model.update(|m| m.selected = None);
-        octarium_ui_sessions::store::write(&p.state.stores, |store| store.rows.clear());
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| store.rows.clear());
+        }
         p.size.set((400., 400.));
         let mut wrong = p.mailbox.edits.borrow()[0].0.clone();
         wrong.restoration += 99;
@@ -824,12 +835,14 @@ fn close_and_incarnation_cleanup_wait_for_exact_ack_and_native_revocation() {
         );
         p.state.submit_session_hosts();
         let next = p.state.model.get_untracked();
-        octarium_ui_sessions::store::write(&p.state.stores, |store| {
-            store.rows = vec![row(h.id.key.clone(), 2)];
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.rows = vec![row(h.id.key.clone(), 2)];
+            });
+        }
         p.state.publish_accepted_model(next);
         assert_eq!(p.state.selected_host().unwrap().id.incarnation, Some(2));
-        assert_eq!(p.state.sessions_window.hosts.get().len(), 2);
+        assert_eq!(feature_states().sessions().hosts.get().len(), 2);
         assert!(h.live());
     });
     core.commit();
@@ -881,7 +894,9 @@ fn close_and_incarnation_cleanup_wait_for_exact_ack_and_native_revocation() {
             h.live(),
             "stale published row prevents same-incarnation resurrection"
         );
-        octarium_ui_sessions::store::write(&p.state.stores, |store| store.rows.clear());
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| store.rows.clear());
+        }
     });
     core.commit();
     run(&mut core, || probe().state.collect_session_hosts());
@@ -928,9 +943,11 @@ fn publication_during_native_composition_defers_then_poll_recovers_with_old_cust
         p.state.submit_session_hosts();
         let before = p.state.placements.get();
         let next = p.state.model.get_untracked();
-        octarium_ui_sessions::store::write(&p.state.stores, |store| {
-            store.rows[0] = row(h.id.key.clone(), 7);
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.rows[0] = row(h.id.key.clone(), 7);
+            });
+        }
         p.state.publish_accepted_model(next);
         assert_eq!(
             p.state.session_transition(),
@@ -1031,9 +1048,11 @@ fn conversation_preparing_copy_is_scoped_to_current_owner_and_logical_session() 
             };
             let mut other = a.id.key.clone();
             other.session = SessionId::new("parked-at-same-owner");
-            octarium_ui_sessions::store::write(&p.state.stores, |store| {
-                store.rows.push(row(other.clone(), 1));
-            });
+            if let Some(signal) = feature_states().sessions_store() {
+                signal.update(|store| {
+                    store.rows.push(row(other.clone(), 1));
+                });
+            }
             let leaf = p.state.for_leaf(owner.0);
             leaf.select_session(other);
             let parked = leaf.selected_host().unwrap();
@@ -1055,17 +1074,19 @@ fn conversation_preparing_copy_is_scoped_to_current_owner_and_logical_session() 
             );
             let leaf = p.state.for_leaf(owner.0);
             Pane::new(&leaf).close_with(
-                &PaneItem::session(ac.id.key.clone()),
+                &octarium_ui_sessions::window::identity::item(&ac.id.key.clone()),
                 crate::nsh::window::closing::CloseKind::Confirm(Default::default()),
             );
             let next = p.state.model.get_untracked();
-            octarium_ui_sessions::store::write(&p.state.stores, |store| {
-                *store
-                    .rows
-                    .iter_mut()
-                    .find(|row| row.key == ac.id.key)
-                    .unwrap() = row(ac.id.key.clone(), 7);
-            });
+            if let Some(signal) = feature_states().sessions_store() {
+                signal.update(|store| {
+                    *store
+                        .rows
+                        .iter_mut()
+                        .find(|row| row.key == ac.id.key)
+                        .unwrap() = row(ac.id.key.clone(), 7);
+                });
+            }
             p.state.publish_accepted_model(next);
             assert_eq!(
                 conversation_transition(&leaf, None),
@@ -1162,8 +1183,26 @@ fn conversation_preparing_copy_follows_moved_host_and_real_composition() {
     let bc = b.clone();
     let nodes = run(&mut core, move || {
         let p = probe();
-        let a_resource = p.state.placements.with(|p| p.resources.keys().find(|r| matches!(&r.identity, ResourceIdentity::Session { key, .. } if key == &ac.id.key)).unwrap().clone());
-        let b_resource = p.state.placements.with(|p| p.resources.keys().find(|r| matches!(&r.identity, ResourceIdentity::Session { key, .. } if key == &bc.id.key)).unwrap().clone());
+        let a_resource = p.state.placements.with(|p| {
+            p.resources
+                .keys()
+                .find(|r| {
+                    octarium_ui_sessions::window::identity::decode_resource(&r.resource)
+                        .is_some_and(|identity| identity.key == ac.id.key)
+                })
+                .unwrap()
+                .clone()
+        });
+        let b_resource = p.state.placements.with(|p| {
+            p.resources
+                .keys()
+                .find(|r| {
+                    octarium_ui_sessions::window::identity::decode_resource(&r.resource)
+                        .is_some_and(|identity| identity.key == bc.id.key)
+                })
+                .unwrap()
+                .clone()
+        });
         assert!(p.state.place_resource(a_resource, right));
         assert!(p.state.place_resource(b_resource, LeafId(0)));
         p.state
@@ -1194,13 +1233,15 @@ fn conversation_preparing_copy_follows_moved_host_and_real_composition() {
             p.state.for_leaf(right.0).selection_revision.get(),
         ];
         let next = p.state.model.get_untracked();
-        octarium_ui_sessions::store::write(&p.state.stores, |store| {
-            *store
-                .rows
-                .iter_mut()
-                .find(|row| row.key == ac.id.key)
-                .unwrap() = row(ac.id.key.clone(), 7);
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                *store
+                    .rows
+                    .iter_mut()
+                    .find(|row| row.key == ac.id.key)
+                    .unwrap() = row(ac.id.key.clone(), 7);
+            });
+        }
         p.state.publish_accepted_model(next);
         revisions
     });
@@ -1273,11 +1314,13 @@ fn retained_projection_tracks_publication_retirement_and_error_bridge() {
     let _entered = runtime.enter();
     let (owner, state) = create_root(ViewState::fixture_unavailable);
     let host = fixture_session(&state, LeafId(0));
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        store.watermarks.permission = 31;
-        store.rows[0].revision = 12;
-        store.rows[0].composer.text = "new draft".into();
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            store.watermarks.permission = 31;
+            store.rows[0].revision = 12;
+            store.rows[0].composer.text = "new draft".into();
+        });
+    }
     state.model.update(|model| {
         model.request = 53;
         model.service.as_mut().unwrap().epoch = 9;
@@ -1298,11 +1341,19 @@ fn retained_projection_tracks_publication_retirement_and_error_bridge() {
     );
 
     // Empty publications must not unsubscribe the retirement dependency.
-    let saved = octarium_ui_sessions::store::rows(&state.stores)[0].clone();
-    octarium_ui_sessions::store::write(&state.stores, |store| store.rows.clear());
+    let saved = feature_states()
+        .sessions_store()
+        .map(octarium_ui_sessions::store::rows)
+        .unwrap_or_default()[0]
+        .clone();
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| store.rows.clear());
+    }
     assert!(host.model.with(|projection| projection.sessions.is_empty()));
     host.retired.set(true);
-    octarium_ui_sessions::store::write(&state.stores, |store| store.rows.push(saved));
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| store.rows.push(saved));
+    }
     assert!(host.model.with(|projection| projection.sessions.is_empty()));
     assert!(host.composer.current().get().is_none());
     owner.dispose();

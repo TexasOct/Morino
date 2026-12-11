@@ -5,16 +5,93 @@ mod plugins;
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn install_client_features() -> octarium_ui_runtime::feature::FeatureInstaller {
-    Box::new(|env, handles, registry| {
-        for plugin in super::features::plugins(Some(env))? {
-            plugin.install_runtime(handles, registry);
-        }
+pub(crate) fn install_client_features() -> crate::runtime::ClientInstaller {
+    Box::new(|env, owner, workers| {
+        let (git, git_worker) = octarium_ui_git::plugin::install(env)?;
+        owner.git = Some(git);
+        workers.register(git_worker);
+
+        let (terminal, terminal_worker) =
+            octarium_ui_terminal::plugin::build::<crate::RemoteWorkspace>(env);
+        owner.terminal = Some(terminal);
+        workers.register(Box::new(terminal_worker));
+
+        let (files, files_worker) = octarium_ui_files::plugin::build::<crate::RemoteWorkspace, _>(
+            env,
+            crate::preferences::ClientDraftPersistenceHost,
+        );
+        owner.files = Some(files);
+        workers.register(Box::new(files_worker));
+
+        let (sessions, sessions_worker) =
+            octarium_ui_sessions::plugin::build::<crate::RemoteWorkspace>(
+                env,
+                crate::async_runtime::runtime().clone(),
+                crate::logging::logger(),
+            );
+        owner.sessions = Some(sessions);
+        workers.register(Box::new(sessions_worker));
         Ok(())
     })
 }
 
 impl ViewState {
+    /// Install the client's plugin list into this window's kernel host.
+    ///
+    /// Runs once the shell has its settings panel; a refused install is a
+    /// startup diagnostic, not a panic, so the window keeps running with the
+    /// refused feature absent.
+    pub(crate) fn install_plugins(
+        &self,
+        settings: octarium_ui_settings::view::panel::SettingsPanel,
+    ) {
+        let git = self.connection.as_ref().and_then(|connection| {
+            connection
+                .feature::<octarium_ui_git::plugin::GitHandle>()
+                .cloned()
+        });
+        let deps = super::super::plugins::ClientDeps {
+            window: self.clone(),
+            settings: Some(settings),
+            git,
+        };
+        let list = super::super::plugins::plugins(&deps);
+        let mut host = octarium_ui_plugin::compose::PluginHost::new();
+        for plugin in list {
+            if let Err(error) = host.install(plugin) {
+                self.layout_preferences_error.set(Some(error.to_string()));
+                return;
+            }
+        }
+        let commands: Rc<dyn octarium_ui_window::plugin::WindowCommands> = Rc::new(self.clone());
+        let install = octarium_ui_plugin::compose::WindowInstall {
+            owner: &self.owner,
+            bus: &self.bus,
+            commands: &commands,
+        };
+        match host.mount(&install) {
+            Ok(window) => {
+                let _ = self.window.set(window);
+                self.install_logical_identity();
+            }
+            Err(error) => self.layout_preferences_error.set(Some(error.to_string())),
+        }
+    }
+
+    /// Install the kind-owned logical identity once the window plugins are
+    /// mounted. The resolver reaches the host through a weak reference so the
+    /// placements do not keep the window alive.
+    pub(crate) fn install_logical_identity(&self) {
+        let window = Rc::downgrade(&self.window);
+        self.placements.update(|placements| {
+            let next = std::mem::take(placements).with_logical(move |resource| {
+                let window = window.upgrade()?;
+                let host = window.get()?;
+                host.tab(&resource.kind)?.logical(resource)
+            });
+            *placements = next;
+        });
+    }
     /// The app hands its one shell copy over before any session host exists.
     pub(crate) fn attach_copy(
         &self,
@@ -117,29 +194,9 @@ impl ViewState {
         // create_root is detached from parent disposal in NSH 0.5.0.
         cleanup(move || leaf_owner.dispose());
         let owner = Owner::current();
-        let (assembly, registrations) = super::features::assemble(
-            super::features::features(None).expect("the window builds without a runtime"),
-            &super::features::WindowScope {
-                owner,
-                sessions: connection
-                    .as_ref()
-                    .and_then(|connection| connection.feature::<SessionsHandle>())
-                    .cloned(),
-            },
-        );
-        let workspace_mount = Rc::new(plugins::mount(registrations));
-        let windows = assembly.windows;
-        let tab_registry = Rc::new(assembly.registry);
-        let bodies = Rc::new(assembly.bodies);
-        super::tabs::assert_declared(&tab_registry, &workspace_mount);
         let bus = Rc::new(octarium_ui_window::window::EventBus::new());
-        let stores = Rc::new(octarium_ui_window::slot::create_stores(
-            workspace_mount.store_factories(),
-            &owner,
-        ));
         let state = Self {
             owner,
-            no_features: Default::default(),
             model,
             selected_workspace,
             page: signal(Page::Workspace),
@@ -152,10 +209,13 @@ impl ViewState {
             tab_foreground: signal(true),
             tab_foreground_revision: signal(0),
             selected,
+            files_activating: signal(false),
             primary_surface,
             drag_activation: Rc::default(),
             dock_drag: drag::Coordinator::new(),
             copy: Rc::default(),
+            window: Rc::new(std::cell::OnceCell::new()),
+            feedback: Rc::default(),
             connection,
             #[cfg(test)]
             fixture_editors: Rc::default(),
@@ -167,7 +227,7 @@ impl ViewState {
             leaves: signal_with(Vec::new(), SignalEquals::Never),
             topology: signal(Tiling::default()),
             maximized_leaf: signal(None),
-            placements: signal(Placements::default().with_logical(super::tabs::pane::logical_key)),
+            placements: signal(Placements::default()),
             closed_tabs: signal(Vec::new()),
             naming: signal_with(None, SignalEquals::Never),
             naming_fields: rename::Fields::default(),
@@ -177,15 +237,6 @@ impl ViewState {
             window_close: Default::default(),
             leaf_focus: signal(std::collections::HashMap::new()),
             content_focus: Default::default(),
-            tab_registry,
-            bodies,
-            browser_window: windows.browser,
-            files_window: windows.files,
-            sessions_window: windows.sessions,
-            terminal_window: windows.terminal,
-            ops: super::tabs::ops(stores.clone(), bus.clone()),
-            workspace_mount,
-            stores,
             focused_content: signal(None),
             presentation: Default::default(),
             layout_checkpoint: Default::default(),
@@ -198,6 +249,8 @@ impl ViewState {
             leaf_index: 0,
             routed: true,
         };
+        #[cfg(test)]
+        super::states::install_test_states_for(&state);
         state.register_feature_events();
         state.leaves.set(vec![state.leaf()]);
         state.observe_tab_activity();
@@ -233,10 +286,12 @@ impl ViewState {
         });
         let releasing = state.clone();
         cleanup(move || {
-            releasing
-                .workspace_mount
-                .cleanup(&releasing.frame_services(&releasing.window_facts()));
-            releasing.sessions_cleanup()
+            // Owner disposal may already have released the signals the frame
+            // reads; there is nothing left to clean then.
+            if releasing.owner.is_live() {
+                releasing.frame_window(false, octarium_ui_window::plugin::FramePhase::Cleanup);
+                releasing.sessions_cleanup();
+            }
         });
         state
     }
@@ -248,15 +303,13 @@ impl ViewState {
         self.poll_drag_activation();
         self.poll_close_jobs();
         self.poll_name();
-        self.workspace_mount
-            .pre_frame(&self.frame_services(&self.window_facts()));
+        self.frame_window(false, octarium_ui_window::plugin::FramePhase::Pre);
         self.sessions_pre_frame();
         let Some(poller) = &self.connection else {
             return;
         };
         let model = self.model;
-        self.workspace_mount
-            .before_snapshot(&self.frame_services(&self.window_facts()));
+        self.frame_window(false, octarium_ui_window::plugin::FramePhase::Snapshot);
         self.sessions_before_snapshot();
         let mut accepted_snapshot = false;
         if let Some(next) = poller.take().filter(|next| {
@@ -279,11 +332,6 @@ impl ViewState {
             // Old observation models may be discarded, but their local
             // edit success proofs travel independently of observation.
             let next = Model::from(next);
-            let snapshot_facts = super::model::Facts::of(&next);
-            self.workspace_mount.apply_snapshot(
-                &self.frame_services(&self.window_facts()),
-                &snapshot_facts.host(false),
-            );
             let observed = next.status == Status::Observing
                 && model.with_untracked(|current| current.status == Status::OpeningWorkspace);
             let request = next.request;
@@ -306,55 +354,51 @@ impl ViewState {
             self.poll_file_name();
             self.poll_file_navigation();
         }
-        let facts = model.with_untracked(super::model::Facts::of);
-        let facts = facts.host(accepted_snapshot);
-        let published = self
-            .workspace_mount
-            .poll_frame(&self.frame_services(&self.window_facts()), &facts);
+        let _facts = model.with_untracked(super::model::Facts::of);
+        let published = self.frame_window(
+            accepted_snapshot,
+            octarium_ui_window::plugin::FramePhase::Poll,
+        );
         self.sessions_after_frame(published);
-        // The Files and Sessions stores each own their publication's diagnostic;
-        // the window shows them once and keeps one error slot.
-        if let Some(error) = octarium_ui_files::store::take_error(&self.stores) {
-            model.update(|model| model.error = Some(error));
-        }
-        if let Some(error) = octarium_ui_sessions::store::take_error(&self.stores) {
-            model.update(|model| model.error = Some(error));
-        }
     }
 
-    /// The tables a plugin reads while the window calls it.
-    /// What a feature may read from the window this frame.
-    fn window_facts(&self) -> octarium_ui_window::window::WindowFacts {
-        octarium_ui_window::window::WindowFacts {
-            files_composing: self.files_window.composing.get_untracked(),
-        }
-    }
-
-    fn frame_services<'a>(
-        &'a self,
-        facts: &'a octarium_ui_window::window::WindowFacts,
-    ) -> octarium_ui_window::window::FrameServices<'a> {
-        octarium_ui_window::window::FrameServices {
-            stores: &self.stores,
-            features: self.feature_handles(),
-            facts,
-        }
-    }
-
-    /// The feature handle table for this frame, empty while disconnected.
-    fn feature_handles(&self) -> &octarium_ui_runtime::feature::FeatureHandles {
-        self.connection
-            .as_ref()
-            .map_or(&self.no_features, |connection| connection.feature_handles())
+    /// Run one frame phase through the installed window plugins.
+    fn frame_window(
+        &self,
+        accepted_snapshot: bool,
+        phase: octarium_ui_window::plugin::FramePhase,
+    ) -> bool {
+        let Some(window) = self.window.get() else {
+            return false;
+        };
+        self.model.with_untracked(|model| {
+            let host = octarium_ui_plugin_wire::HostFacts {
+                request: model.request,
+                service: model.service.as_ref(),
+                selected: model.selected.as_ref(),
+                connected: model.connected,
+                observing: matches!(model.status, Status::Observing),
+                accepted_snapshot,
+            };
+            let commands: Rc<dyn octarium_ui_window::plugin::WindowCommands> =
+                Rc::new(self.clone());
+            let cx = octarium_ui_window::plugin::FrameCx {
+                host,
+                bus: &self.bus,
+                commands: &commands,
+            };
+            let published = window.frame(&cx, phase).published();
+            // Facts published by handlers run at the phase boundary, never on
+            // the handler's own stack.
+            self.bus.drain();
+            published
+        })
     }
 
     /// Accepted worker publication, shared with in-memory lifecycle regressions.
     /// The poller performs the workspace/request acceptance check before entry.
     pub(super) fn publish_accepted_model(&self, next: Model) {
-        self.workspace_mount.publish(
-            &self.frame_services(&self.window_facts()),
-            octarium_ui_workspace::window::FramePhase::PublishBefore,
-        );
+        self.frame_window(true, octarium_ui_window::plugin::FramePhase::PublishBefore);
         self.model.set(next);
         self.on_model_published();
     }
@@ -363,12 +407,9 @@ impl ViewState {
         if let Some(restore) = self.restore_observed_layout.borrow().as_ref() {
             restore(self);
         }
-        // Plugins read their own stores, so the after-publish phase needs no
+        // Plugins read their own state, so the after-publish phase needs no
         // copy of the model.
-        self.workspace_mount.publish(
-            &self.frame_services(&self.window_facts()),
-            octarium_ui_workspace::window::FramePhase::PublishAfter,
-        );
+        self.frame_window(true, octarium_ui_window::plugin::FramePhase::PublishAfter);
         self.sessions_publish_after();
     }
 

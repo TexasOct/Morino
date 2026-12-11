@@ -1,80 +1,84 @@
-//! Native Dock bodies, looked up on the window the card draws.
+//! Plugin-owned Dock bodies.
 //!
-//! The table itself is assembled from the feature list the window was built
-//! from, so a kind that mounts a native body declares it once, next to its
-//! plugin and its tab kind.
+//! A kind that grows a native body answers through `TabKind::body`; the
+//! window only runs the closure the plugin installed.
 
-use octarium_ui_plugin_wire::KindId;
+use nsh_core::prelude::{AnyElement, Memo};
+use octarium_ui_plugin_wire::{FrameFacts, FramePhase, KindId};
+use octarium_ui_window::{
+    dock::tabs::DockCopy,
+    plugin::{Body as PluginBody, BodyCx},
+};
 
-use crate::nsh::window::ViewState;
+use crate::nsh::window::{ViewState, kinds};
+use octarium_ui_window::plugin::TabItem;
 
-pub(crate) type Body = octarium_ui_window::dock::body::DockBody<ViewState>;
+/// Whether `kind` can draw a body from the plugin kernel.
+pub(crate) fn has_body(state: &ViewState, kind: &KindId) -> bool {
+    kinds::plugin_tab(state, kind).is_some_and(|plugin| !matches!(plugin.body(), PluginBody::None))
+}
 
-/// The body factory registered for `kind`, when the feature list has one.
-pub(crate) fn mount_for(state: &ViewState, kind: &KindId) -> Option<Body> {
-    state.bodies.mount_for(kind)
+/// Mount one tab's plugin body.
+pub(crate) fn mount(
+    state: &ViewState,
+    item: TabItem,
+    copy: DockCopy,
+    interactive: Memo<bool>,
+) -> Option<AnyElement> {
+    let plugin = kinds::plugin_tab(state, &item.kind())?;
+    let plugin_item = kinds::plugin_item(state, &item)?;
+    match plugin.body() {
+        PluginBody::Native(build) => {
+            Some(kinds::with_plugin_tab_cx(state, None, Some(copy), |tab| {
+                build(&BodyCx {
+                    tab: *tab,
+                    item: &plugin_item,
+                    leaf: Some(state.leaf_id()),
+                    copy,
+                    interactive: interactive.get(),
+                    facts: FrameFacts {
+                        host: tab.host,
+                        phase: FramePhase::Frame,
+                    },
+                    projection: None,
+                    placements: None,
+                    workspace_visible: None,
+                    header_visible: None,
+                    family: None,
+                    primary_surface: false,
+                    compact: false,
+                })
+            }))
+        }
+        PluginBody::Declarative(_) | PluginBody::None => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use octarium_ui_window::pane::PaneItem;
-
     use super::*;
-    use crate::nsh::window::tabs::TabCopy;
 
     #[test]
-    fn dock_mounts_only_kinds_with_local_factories() {
+    fn only_plugin_kinds_have_a_body() {
         let runtime = nsh_core::element::reactive::Runtime::default();
         let _entered = runtime.enter();
         let state = ViewState::fixture_unavailable();
-        assert!(
-            mount_for(
-                &state,
-                &octarium_ui_plugin_wire::KindId::from_static("browser")
-            )
-            .is_some()
-        );
-        assert!(mount_for(&state, &octarium_ui_plugin_wire::KindId::from_static("git")).is_some());
-        assert!(
-            mount_for(
-                &state,
-                &octarium_ui_plugin_wire::KindId::from_static("unknown")
-            )
-            .is_none()
-        );
+        crate::nsh::window::states::mount_test_window(&state);
+        assert!(has_body(&state, &octarium_ui_browser::tab::KIND_ID));
+        assert!(!has_body(
+            &state,
+            &octarium_ui_plugin_wire::KindId::from_static("unknown")
+        ));
     }
 
     #[test]
-    fn registered_bodies_are_the_ones_the_kinds_publish() {
+    fn a_plugin_body_is_a_closure_not_a_table_entry() {
         let runtime = nsh_core::element::reactive::Runtime::default();
         let _entered = runtime.enter();
         let state = ViewState::fixture_unavailable();
-        let _: fn(
-            ViewState,
-            PaneItem,
-            TabCopy,
-            nsh_core::prelude::Memo<bool>,
-        ) -> nsh_core::prelude::AnyElement =
-            mount_for(&state, &octarium_ui_browser::tab::KIND_ID).expect("browser body");
+        crate::nsh::window::states::mount_test_window(&state);
+        let tab = kinds::plugin_tab(&state, &octarium_ui_browser::tab::KIND_ID)
+            .expect("the browser plugin is installed");
+        assert!(matches!(tab.body(), PluginBody::Native(_)));
     }
-}
-
-/// Browser bodies receive the window's browser facts, not the window.
-pub(crate) fn browser_body(
-    state: ViewState,
-    item: octarium_ui_window::pane::PaneItem,
-    copy: octarium_ui_window::dock::tabs::DockCopy,
-    interactive: nsh_core::prelude::Memo<bool>,
-) -> nsh_core::prelude::AnyElement {
-    octarium_ui_browser::view::browser::mount(state.browser_api(), item, copy, interactive)
-}
-
-/// Git bodies receive the window's Git facts and its event bus, not the window.
-pub(crate) fn git_body(
-    state: ViewState,
-    item: octarium_ui_window::pane::PaneItem,
-    copy: octarium_ui_window::dock::tabs::DockCopy,
-    interactive: nsh_core::prelude::Memo<bool>,
-) -> nsh_core::prelude::AnyElement {
-    octarium_ui_git::view::git::mount_dock(state.git_window(), item, copy, interactive)
 }

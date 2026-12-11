@@ -170,6 +170,14 @@ impl LayoutNode {
                     let PanelSnapshotInfo::Panel(payload) = &item.info else {
                         return Err("desktop layout tab is not a resource panel".into());
                     };
+                    // A feature-owned envelope is opaque to this host.
+                    if super::dock::decode_panel_envelope(payload).is_some() {
+                        *tabs += 1;
+                        if *tabs > MAX_OPEN_TABS {
+                            return Err("invalid desktop layout leaf".into());
+                        }
+                        continue;
+                    }
                     let decoded =
                         decode_panel_payload(payload).map_err(|error| error.to_string())?;
                     if !matches!(

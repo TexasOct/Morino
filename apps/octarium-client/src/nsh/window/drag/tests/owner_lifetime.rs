@@ -1,5 +1,6 @@
 //! A tab may dispose its own keyed row while its drag-release callback is running.
 //! Use production responders; native hit-testing/PTY delivery remain separate gates.
+use crate::nsh::window::feature_states;
 use std::{cell::Cell, rc::Rc};
 
 use nsh_core::{
@@ -22,12 +23,14 @@ thread_local! {
 
 #[component]
 fn TerminalDragFixture() -> impl IntoElement {
-    let (state, _, _) = populate(ViewState::fixture_unavailable());
+    let state = ViewState::fixture_unavailable();
+    crate::nsh::window::states::mount_test_window(&state);
+    let (state, _, _) = populate(state);
     let no = computed(|| false);
     let noop: Rc<dyn Fn()> = Rc::new(|| {});
-    state
-        .terminal_window
-        .mounts
+    feature_states()
+        .terminal()
+        .mounts()
         .projections_for_test()
         .update(|p| {
             p.insert(
@@ -64,13 +67,13 @@ fn TerminalDragFixture() -> impl IntoElement {
     let focused_workspace = workspace.clone();
     state.register_content_focus(
         workspace,
-        PaneItem::terminal(10),
+        octarium_ui_terminal::kernel::TerminalTabs::item(10, None),
         FocusTarget::Terminal,
         Rc::new(move || {
             FOCUSES.set(FOCUSES.get() + 1);
             focused_state.observe_content_focus(
                 &focused_workspace,
-                &PaneItem::terminal(10),
+                &octarium_ui_terminal::kernel::TerminalTabs::item(10, None),
                 FocusTarget::Terminal,
             );
         }),
@@ -100,7 +103,9 @@ fn TerminalDragFixture() -> impl IntoElement {
                     move || items.get(),
                     Clone::clone,
                     move |item, _| {
-                        if item.get_untracked() == PaneItem::terminal(10) {
+                        if item.get_untracked()
+                            == octarium_ui_terminal::kernel::TerminalTabs::item(10, None)
+                        {
                             ROW_OWNER.set(Some(Owner::current()));
                         }
                         gesture::tab(
@@ -130,23 +135,26 @@ fn TerminalDragFixture() -> impl IntoElement {
             assert!(tree.contains(LeafId(0)) && tree.contains(LeafId(1)));
             assert_eq!(tree.active(), LeafId(1));
             let destination = Pane::new(&state.for_leaf(1));
-            assert_eq!(destination.items().get(), vec![PaneItem::terminal(10)]);
-            assert_eq!(destination.selected().get(), Some(PaneItem::terminal(10)));
+            assert_eq!(
+                destination.items().get(),
+                vec![octarium_ui_terminal::kernel::TerminalTabs::item(10, None)]
+            );
+            assert_eq!(
+                destination.selected().get(),
+                Some(octarium_ui_terminal::kernel::TerminalTabs::item(10, None))
+            );
             let source = Pane::new(state);
             assert_eq!(source.items().get().len(), 2);
-            assert!(
-                source
-                    .selected()
-                    .get()
-                    .is_some_and(|item| item.is_session())
-            );
+            assert!(source.selected().get().is_some_and(|item| {
+                octarium_ui_sessions::window::identity::key(&item).is_some()
+            }));
             assert!(state.closes.get().requests.is_empty());
             assert_eq!(LAUNCHES.get(), 1, "drop must finish terminal activation");
-            assert!(state.terminal_window.focus.pending_for_test());
+            assert!(feature_states().terminal().focus.pending_for_test());
             state.try_terminal_focus(10, true);
             state.try_terminal_focus(10, true);
             assert_eq!(FOCUSES.get(), 1);
-            assert!(!state.terminal_window.focus.pending_for_test());
+            assert!(!feature_states().terminal().focus.pending_for_test());
             assert_eq!(
                 state.focused_content.get(),
                 Some((
@@ -166,7 +174,8 @@ fn TerminalDragFixture() -> impl IntoElement {
 }
 
 fn touch(app: &mut MenuHarness, phase: TouchPhase, page: (f32, f32), timestamp: f64) {
-    let target = app.labels["drag Terminal(10)"];
+    let item = octarium_ui_terminal::kernel::TerminalTabs::item(10, None);
+    let target = app.labels[&format!("drag {item:?}")];
     let wrapper = app.parents[&target];
     app.core.component_event(
         ROOT_ID,

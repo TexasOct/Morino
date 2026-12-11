@@ -3,6 +3,8 @@
 //! A feature crate owns its kind and the typed host trait that kind needs.
 //! This one file answers those traits from the window's state, so no per-kind
 //! client module or constructor survives.
+use crate::nsh::window::feature_states;
+use crate::nsh::window::tab_ext::TabExt;
 use std::any::Any;
 
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
@@ -13,8 +15,8 @@ use octarium_ui_sessions::window::tab::SessionTabFacts;
 use octarium_ui_sessions::window::tab::{SessionRowFacts, SessionTabHost};
 use octarium_ui_window::{
     dock::tiling::{Edge, LeafId},
-    pane::PaneItem,
-    placement::{ResourceIdentity, ResourcePlacementId},
+    placement::{ResourceId, ResourcePlacementId},
+    plugin::TabItem,
     window::{
         close::{CloseHandle, CloseKind, ClosePromptItem},
         tab::{PollResult, Preparation, SettlePhase},
@@ -31,22 +33,25 @@ use crate::nsh::window::{
 
 impl SessionTabHost for ViewState {
     fn session_known(&self, key: &SessionKey) -> bool {
-        octarium_ui_sessions::store::contains(&self.stores, key)
+        feature_states()
+            .sessions
+            .is_some_and(|state| octarium_ui_sessions::store::contains(state.store, key))
     }
 
     fn session_row(&self, key: &SessionKey) -> Option<SessionRowFacts> {
-        octarium_ui_sessions::store::with_store_untracked(&self.stores, |store| {
-            store
-                .rows
-                .iter()
-                .find(|row| &row.key == key)
-                .map(|row| SessionRowFacts {
-                    incarnation: row.incarnation,
-                    generation: row.generation,
-                    revision: row.revision,
-                })
+        feature_states().sessions.and_then(|state| {
+            state.store.with_untracked(|store| {
+                store
+                    .rows
+                    .iter()
+                    .find(|row| &row.key == key)
+                    .map(|row| SessionRowFacts {
+                        incarnation: row.incarnation,
+                        generation: row.generation,
+                        revision: row.revision,
+                    })
+            })
         })
-        .flatten()
     }
 
     fn authority_request(&self) -> u64 {
@@ -87,7 +92,7 @@ impl SessionTabHost for ViewState {
         &self,
         workspace: &WorkspaceKey,
     ) -> Option<std::rc::Rc<SessionTabLabels>> {
-        self.sessions_window.saved_tab_labels(workspace)
+        feature_states().sessions().saved_tab_labels(workspace)
     }
 
     fn session_tab_facts(
@@ -95,12 +100,17 @@ impl SessionTabHost for ViewState {
         key: &SessionKey,
         cached: Option<&SessionTabLabel>,
     ) -> SessionTabFacts {
-        octarium_ui_sessions::store::tab_facts(&self.stores, key, cached)
+        feature_states()
+            .sessions
+            .map(|state| octarium_ui_sessions::store::tab_facts(state.store, key, cached))
             .expect("the Sessions window owns a store")
     }
 
     fn session_rows(&self) -> Vec<SessionRow> {
-        octarium_ui_sessions::store::rows(&self.stores)
+        feature_states()
+            .sessions
+            .map(|state| octarium_ui_sessions::store::rows(state.store))
+            .unwrap_or_default()
     }
 
     fn dock_session_closed(&self, workspace: &WorkspaceKey, key: &SessionKey) -> bool {
@@ -115,6 +125,63 @@ impl SessionTabHost for ViewState {
 
     fn close_session_host(&self, key: &SessionKey, incarnation: Option<u64>) {
         ViewState::close_session_host(self, key, incarnation);
+    }
+
+    fn blocks_navigation(&self) -> bool {
+        feature_states().sessions().blocks_navigation()
+    }
+
+    fn close_requirement(&self, item: &TabItem) -> CloseKind {
+        session_requirement(self, item)
+    }
+
+    fn close_summary(&self, pane: Option<&[TabItem]>) -> Option<ClosePromptItem> {
+        let rows = feature_states()
+            .sessions
+            .map(|state| octarium_ui_sessions::store::rows(state.store))
+            .unwrap_or_default();
+        octarium_ui_sessions::window::session_close_summary(pane, &rows)
+    }
+
+    fn close_admit(
+        &self,
+        _id: u64,
+        workspace: &WorkspaceKey,
+        identity: &ResourceId,
+    ) -> Result<Option<CloseHandle>, String> {
+        let connection = self.connection.as_ref().ok_or_else(unsupported_close)?;
+        let sessions = connection
+            .feature::<crate::nsh::window::SessionsHandle>()
+            .ok_or("Session owner is unavailable")?;
+        octarium_ui_sessions::window::admit_session_close(sessions, workspace, identity)
+    }
+
+    fn close_confirms(&self, identity: &ResourceId) -> bool {
+        let rows = feature_states()
+            .sessions
+            .map(|state| octarium_ui_sessions::store::rows(state.store))
+            .unwrap_or_default();
+        self.model.with_untracked(|model: &Model| {
+            octarium_ui_sessions::window::confirms_session_close(
+                identity,
+                model.request,
+                model.service.as_ref(),
+                &rows,
+            )
+        })
+    }
+
+    fn close_settle(&self, resource: &ResourcePlacementId, phase: SettlePhase) {
+        ViewState::close_settle(
+            self,
+            &octarium_ui_sessions::window::tab::KIND_ID,
+            resource,
+            phase,
+        );
+    }
+
+    fn create_session(&self) {
+        ViewState::create_session(self);
     }
 }
 
@@ -134,7 +201,7 @@ impl ViewState {
             return Preparation::Refused;
         };
         octarium_ui_files::window::prepare_file_drag(
-            &self.files_window,
+            self.files_activating,
             capture,
             target,
             edge,
@@ -161,30 +228,10 @@ impl ViewState {
         octarium_ui_files::window::poll_file_drag(pending, capture)
     }
 
-    pub(crate) fn drag_identity(
-        &self,
-        kind: &KindId,
-        item: &PaneItem,
-        workspace: &WorkspaceKey,
-    ) -> Option<ResourceIdentity> {
-        if kind != &octarium_ui_files::view::files::KIND_ID {
-            return None;
-        }
-        octarium_ui_files::store::with_store(&self.stores, |store| {
-            octarium_ui_files::window::file_drag_identity(
-                &self.files_window_api(),
-                item,
-                workspace,
-                store.view.scope.as_ref(),
-            )
-        })
-        .flatten()
-    }
-
     pub(crate) fn drag_authority(
         &self,
         kind: &KindId,
-        _item: &PaneItem,
+        _item: &TabItem,
         workspace: &WorkspaceKey,
     ) -> Option<std::sync::Arc<dyn Any>> {
         if kind != &octarium_ui_files::view::files::KIND_ID {
@@ -197,27 +244,10 @@ impl ViewState {
         let authority = octarium_ui_files::window::file_drag_authority(Some(handle), workspace)?;
         Some(std::sync::Arc::new(authority))
     }
-
-    pub(crate) fn drag_authority_is_current(&self, kind: &KindId, capture: &dyn Any) -> bool {
-        if kind != &octarium_ui_files::view::files::KIND_ID {
-            return true;
-        }
-        let Some(capture) = capture.downcast_ref::<Capture>() else {
-            return false;
-        };
-        let handle = self
-            .connection
-            .as_ref()
-            .and_then(|connection| connection.feature::<super::super::FilesHandle>());
-        octarium_ui_files::store::with_store(&self.stores, |store| {
-            store.view.drag_authority_is_current(handle, capture)
-        })
-        .unwrap_or(true)
-    }
 }
 
 impl ViewState {
-    pub(crate) fn resource(&self, kind: &KindId, item: &PaneItem) -> Option<ResourceIdentity> {
+    pub(crate) fn resource(&self, kind: &KindId, item: &TabItem) -> Option<ResourceId> {
         if kind != &octarium_ui_files::view::files::KIND_ID {
             return None;
         }
@@ -229,15 +259,19 @@ impl ViewState {
             .documents
             .iter()
             .find(|document| &document.file == file)?;
-        Some(ResourceIdentity::File {
-            file: file.clone(),
-            incarnation: document.incarnation,
-        })
+        Some(
+            octarium_ui_files::plugin::kernel::FileResource::new(
+                workspace,
+                file.clone(),
+                document.incarnation,
+            )
+            .id(),
+        )
     }
 }
 
 impl ViewState {
-    pub(crate) fn select(&self, kind: &KindId, item: &PaneItem) {
+    pub(crate) fn select(&self, kind: &KindId, item: &TabItem) {
         if kind == &octarium_ui_files::view::files::KIND_ID {
             if let Some(file) = item.as_file() {
                 self.select_file(file.clone());
@@ -247,7 +281,7 @@ impl ViewState {
         if kind != &octarium_ui_terminal::view::KIND_ID {
             return;
         }
-        let Some(request) = item.as_terminal() else {
+        let Some(request) = octarium_ui_terminal::kernel::TerminalTabs::request(item) else {
             return;
         };
         let pane = Pane::new(self);
@@ -258,11 +292,11 @@ impl ViewState {
         }
     }
 
-    pub(crate) fn restore_host(&self, kind: &KindId, item: &PaneItem, workspace: &WorkspaceKey) {
+    pub(crate) fn restore_host(&self, kind: &KindId, item: &TabItem, workspace: &WorkspaceKey) {
         if kind == &octarium_ui_files::view::files::KIND_ID {
             self.placements.with_untracked(|placements| {
                 octarium_ui_files::window::restore_file_host(
-                    &self.files_window,
+                    &feature_states().files(),
                     &self.files_window_api(),
                     item,
                     workspace,
@@ -289,7 +323,7 @@ impl ViewState {
         });
     }
 
-    pub(crate) fn after_drop(&self, kind: &KindId, item: &PaneItem) {
+    pub(crate) fn after_drop(&self, kind: &KindId, item: &TabItem) {
         if kind != &octarium_ui_terminal::view::KIND_ID {
             return;
         }
@@ -300,57 +334,16 @@ impl ViewState {
 
     pub(crate) fn blocks_navigation(&self, kind: &KindId) -> bool {
         if kind == &octarium_ui_sessions::window::tab::KIND_ID {
-            return self.sessions_window.blocks_navigation();
+            return feature_states().sessions().blocks_navigation();
         }
         if kind == &octarium_ui_files::view::files::KIND_ID {
-            return self.files_window.blocks_navigation();
+            return feature_states().files().host().navigation_blocked();
         }
-        kind == &octarium_ui_terminal::view::KIND_ID && self.terminal_window.blocks_navigation()
+        kind == &octarium_ui_terminal::view::KIND_ID && feature_states().terminal().composing()
     }
 }
 
-impl ViewState {
-    pub(crate) fn persistence_save(
-        &self,
-        kind: &KindId,
-        item: &PaneItem,
-    ) -> Option<octarium_ui_window::window::tab::SavedPayload> {
-        if kind != &octarium_ui_terminal::view::KIND_ID {
-            return None;
-        }
-        let terminal = self
-            .connection
-            .as_ref()?
-            .feature::<crate::nsh::window::TerminalHandle>();
-        octarium_ui_terminal::window::save_terminal_tab(terminal, item)
-            .map(octarium_ui_window::window::tab::SavedPayload::Known)
-    }
-
-    pub(crate) fn persistence_restore(
-        &self,
-        kind: &KindId,
-        workspace: &WorkspaceKey,
-        payload: octarium_domain::workspace::WorkspacePanelPayload,
-    ) -> Result<PaneItem, String> {
-        if kind != &octarium_ui_terminal::view::KIND_ID {
-            return Err(octarium_ui_window::window::tab::UNSUPPORTED_TAB.to_owned());
-        }
-        let terminal = self
-            .connection
-            .as_ref()
-            .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
-        self.model.with_untracked(|model| {
-            let (request, _, service) = model
-                .workspace_observation()
-                .filter(|(_, selected, _)| *selected == workspace)
-                .ok_or("Terminal workspace observation unavailable")?;
-            octarium_ui_terminal::window::restore_terminal_tab(
-                terminal, request, workspace, service, payload,
-            )?
-            .ok_or_else(|| octarium_ui_window::window::tab::UNSUPPORTED_TAB.to_owned())
-        })
-    }
-}
+impl ViewState {}
 
 impl ViewState {
     pub(crate) fn close_settle(
@@ -365,11 +358,14 @@ impl ViewState {
         match phase {
             SettlePhase::Selection => {
                 let Some(session) =
-                    octarium_ui_sessions::window::closed_session(&resource.identity)
+                    octarium_ui_sessions::window::closed_session(&resource.resource)
                 else {
                     return;
                 };
-                let rows = octarium_ui_sessions::store::rows(&self.stores);
+                let rows = feature_states()
+                    .sessions
+                    .map(|state| octarium_ui_sessions::store::rows(state.store))
+                    .unwrap_or_default();
                 let clear = self.model.with_untracked(|model| {
                     session.clears_selection(
                         model.selected.as_ref(),
@@ -395,7 +391,7 @@ impl ViewState {
             }
         }
     }
-    pub(crate) fn close_requirement(&self, kind: &KindId, item: &PaneItem) -> CloseKind {
+    pub(crate) fn close_requirement(&self, kind: &KindId, item: &TabItem) -> CloseKind {
         if kind == &octarium_ui_sessions::window::tab::KIND_ID {
             return session_requirement(self, item);
         }
@@ -413,44 +409,12 @@ impl ViewState {
             .connection
             .as_ref()
             .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
-        self.terminal_window.close_requirement(item, terminal)
-    }
-
-    pub(crate) fn close_summary(
-        &self,
-        kind: &KindId,
-        pane: Option<&[PaneItem]>,
-    ) -> Option<ClosePromptItem> {
-        if kind == &octarium_ui_sessions::window::tab::KIND_ID {
-            let rows = octarium_ui_sessions::store::rows(&self.stores);
-            return octarium_ui_sessions::window::session_close_summary(pane, &rows);
-        }
-        if kind == &octarium_ui_files::view::files::KIND_ID {
-            let active_file =
-                octarium_ui_files::store::with_store_untracked(&self.stores, |store| {
-                    store.active_file.clone()
-                })
-                .flatten();
-            let retained_editors = if pane.is_none() {
-                window_documents(self)
-            } else {
-                Vec::new()
-            };
-            return octarium_ui_files::window::workspace_file_close_summary(
-                &self.files_window_api(),
-                pane,
-                active_file.as_ref(),
-                &retained_editors,
-            );
-        }
-        if kind != &octarium_ui_terminal::view::KIND_ID {
-            return None;
-        }
-        let terminal = self
-            .connection
-            .as_ref()
-            .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
-        self.terminal_window.close_summary(pane, terminal)
+        let projections = feature_states()
+            .terminal()
+            .mounts()
+            .projections()
+            .with(|projections| projections.clone());
+        octarium_ui_terminal::window::terminal_close_requirement(item, terminal, &projections)
     }
 
     pub(crate) fn close_admit(
@@ -458,7 +422,7 @@ impl ViewState {
         kind: &KindId,
         id: u64,
         workspace: &WorkspaceKey,
-        identity: &ResourceIdentity,
+        identity: &ResourceId,
     ) -> Result<Option<CloseHandle>, String> {
         if kind == &octarium_ui_sessions::window::tab::KIND_ID {
             let connection = self.connection.as_ref().ok_or_else(unsupported_close)?;
@@ -486,23 +450,34 @@ impl ViewState {
         octarium_ui_terminal::window::admit_terminal_close(terminal, id, identity)
     }
 
-    pub(crate) fn close_unopened(&self, kind: &KindId, item: &PaneItem) -> bool {
+    pub(crate) fn close_unopened(&self, kind: &KindId, item: &TabItem) -> bool {
         if kind != &octarium_ui_files::view::files::KIND_ID {
             return false;
         }
+        let unopened = item
+            .payload::<octarium_ui_files::plugin::kernel::FileTabData>()
+            .is_some_and(|data| {
+                feature_states()
+                    .files()
+                    .is_unopened(&data.workspace, &data.file)
+            });
         octarium_ui_files::window::close_unopened_file(
-            &self.files_window,
+            feature_states().files().window(),
             &self.files_window_api(),
             item,
+            unopened,
             self.placements,
             self.closed_tabs,
             || self.collapse_empty_panes(None),
         )
     }
 
-    pub(crate) fn close_confirms(&self, kind: &KindId, identity: &ResourceIdentity) -> bool {
+    pub(crate) fn close_confirms(&self, kind: &KindId, identity: &ResourceId) -> bool {
         if kind == &octarium_ui_sessions::window::tab::KIND_ID {
-            let rows = octarium_ui_sessions::store::rows(&self.stores);
+            let rows = feature_states()
+                .sessions
+                .map(|state| octarium_ui_sessions::store::rows(state.store))
+                .unwrap_or_default();
             return self.model.with_untracked(|model: &Model| {
                 octarium_ui_sessions::window::confirms_session_close(
                     identity,
@@ -518,39 +493,49 @@ impl ViewState {
                 identity,
             );
         }
-        kind == &octarium_ui_terminal::view::KIND_ID
-            && self.terminal_window.confirms_close(
-                self.connection.as_ref().and_then(|connection| {
-                    connection.feature::<crate::nsh::window::TerminalHandle>()
-                }),
-                identity,
-            )
+        kind == &octarium_ui_terminal::view::KIND_ID && {
+            let terminal = self
+                .connection
+                .as_ref()
+                .and_then(|connection| connection.feature::<crate::nsh::window::TerminalHandle>());
+            let projections = feature_states()
+                .terminal()
+                .mounts()
+                .projections()
+                .with(|projections| projections.clone());
+            octarium_ui_terminal::window::confirms_terminal_close(terminal, &projections, identity)
+        }
     }
 }
 
 /// One session tab's close kind, before the user is asked.
-fn session_requirement(state: &ViewState, item: &PaneItem) -> CloseKind {
-    let Some(key) = item.as_session() else {
+fn session_requirement(_state: &ViewState, item: &TabItem) -> CloseKind {
+    let Some(key) = octarium_ui_sessions::window::identity::key(item) else {
         return CloseKind::Direct;
     };
-    let saved = state.sessions_window.saved_tab_labels(&key.workspace);
+    let saved = feature_states().sessions().saved_tab_labels(&key.workspace);
     let cached = saved
         .as_ref()
         .and_then(|labels| labels.get(&key.session.0))
         .cloned();
-    let title = octarium_ui_sessions::store::tab_label(&state.stores, key, cached.as_ref())
+    let title = feature_states()
+        .sessions_store()
+        .map(|store| octarium_ui_sessions::store::tab_label(store, key, cached.as_ref()))
         .map(|label| label.0)
         .unwrap_or_default();
-    octarium_ui_sessions::store::with_store_untracked(&state.stores, |store| {
-        store.row(key).map(|row| row.state.clone())
-    })
-    .flatten()
-    .map_or_else(
-        || octarium_ui_sessions::window::tab::SessionTab::close_kind_for(None, &title),
-        |runtime| {
-            octarium_ui_sessions::window::tab::SessionTab::close_kind_for(Some(&runtime), &title)
-        },
-    )
+    feature_states()
+        .sessions_store()
+        .map(|signal| signal.with_untracked(|store| store.row(key).map(|row| row.state.clone())))
+        .flatten()
+        .map_or_else(
+            || octarium_ui_sessions::window::tab::SessionTab::close_kind_for(None, &title),
+            |runtime| {
+                octarium_ui_sessions::window::tab::SessionTab::close_kind_for(
+                    Some(&runtime),
+                    &title,
+                )
+            },
+        )
 }
 
 fn window_documents(state: &ViewState) -> Vec<octarium_ui_files::editor::Editor> {

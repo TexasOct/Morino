@@ -4,7 +4,7 @@ use octarium_ui_window::closing::ClosePrompt;
 use octarium_ui_window::dock::tiling::LeafId;
 
 use super::*;
-use crate::nsh::window::pane::{item::PaneItem, placement::*};
+use crate::nsh::window::pane::placement::*;
 fn capture() -> CloseCapture {
     CloseCapture {
         leaf: LeafId(0),
@@ -116,25 +116,24 @@ fn file_and_terminal_capture_fences_require_exact_leaf_workspace_and_identity() 
     let file = WorkspaceFileId::new("src/main.rs").unwrap();
     for (item, identity, replacement) in [
         (
-            PaneItem::file(file.clone()),
-            ResourceIdentity::File {
-                file: file.clone(),
-                incarnation: 1,
-            },
-            ResourceIdentity::File {
-                file,
-                incarnation: 2,
-            },
+            octarium_ui_files::plugin::kernel::item(workspace.clone(), file.clone()),
+            octarium_ui_files::plugin::kernel::FileResource::new(
+                workspace.clone(),
+                file.clone(),
+                1,
+            )
+            .id(),
+            octarium_ui_files::plugin::kernel::FileResource::new(workspace.clone(), file, 2).id(),
         ),
         (
-            PaneItem::terminal(10),
-            ResourceIdentity::Terminal { binding_request: 1 },
-            ResourceIdentity::Terminal { binding_request: 2 },
+            octarium_ui_terminal::kernel::TerminalTabs::item(10, None),
+            octarium_ui_terminal::kernel::TerminalTabs::resource(1),
+            octarium_ui_terminal::kernel::TerminalTabs::resource(2),
         ),
     ] {
         let resource = ResourcePlacementId {
             workspace: workspace.clone(),
-            identity: identity.clone(),
+            resource: identity.clone(),
         };
         let mut placements = Placements::default();
         placements.place_resource(resource.clone(), LeafId(1));

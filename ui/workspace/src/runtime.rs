@@ -16,8 +16,8 @@ use octarium_api::{BackendId, ServiceId, WorkspaceKey, snapshots::RegistryVersio
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
 use octarium_ui_runtime::{
-    feature::{FeatureRegistry, PollContext, RuntimeEnv},
     scope::WorkspaceCatalog,
+    worker::{RuntimeEnv, WorkerEvent, WorkerHost},
 };
 use tokio::sync::Notify;
 
@@ -27,7 +27,10 @@ pub use self::rename::{
     WorkspaceCapture, WorkspaceRenames, validate_name, validate_registry_name,
 };
 pub use crate::registry::{DraftSettings, DraftSettingsReceipt, WorktreeBranch, WorktreeSource};
-use crate::snapshot::{HostChange, RemoveProject, Snapshot};
+use crate::{
+    snapshot::{HostChange, RemoveProject, Snapshot},
+    workers::WorkspaceWorkers,
+};
 
 pub mod rename;
 
@@ -271,10 +274,10 @@ pub trait WorkspaceRuntimeHost<Obs: OriginalObservation + 'static> {
     fn snapshot_mut(&mut self) -> &mut Snapshot;
     fn current_registry(&self, request: u64, service: &ServiceId) -> bool;
     fn refresh_registry(&mut self, request: u64, service: &ServiceId);
-    fn remove_project(&mut self, action: RemoveProject, features: &mut FeatureRegistry);
+    fn remove_project(&mut self, action: RemoveProject, workers: &mut WorkspaceWorkers);
     fn change_host(&mut self, action: HostAction);
     fn local_tls(&self, action: LocalTlsAction);
-    fn workspace_archive(&mut self, action: ArchiveAction, features: &mut FeatureRegistry);
+    fn workspace_archive(&mut self, action: ArchiveAction, workers: &mut WorkspaceWorkers);
     fn create_workspace(
         &mut self,
         action: &CreateWorkspaceAction,
@@ -292,11 +295,11 @@ pub trait WorkspaceRuntimeHost<Obs: OriginalObservation + 'static> {
 pub struct WorkspaceRuntime<Obs: OriginalObservation + 'static> {
     commands: Receiver<WorkspaceCommand<Obs>>,
     renames: WorkspaceRenames<Obs>,
-    features: FeatureRegistry,
+    workers: WorkspaceWorkers,
 }
 
 impl<Obs: OriginalObservation + Send + 'static> WorkspaceRuntime<Obs> {
-    pub fn install(env: &RuntimeEnv, features: FeatureRegistry) -> (WorkspaceHandle<Obs>, Self) {
+    pub fn install(env: &RuntimeEnv, workers: WorkspaceWorkers) -> (WorkspaceHandle<Obs>, Self) {
         let (commands_tx, commands_rx) = mpsc::sync_channel(32);
         let handle = WorkspaceHandle {
             request: env.request.clone(),
@@ -307,44 +310,46 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceRuntime<Obs> {
         let runtime = Self {
             commands: commands_rx,
             renames: WorkspaceRenames::default(),
-            features,
+            workers,
         };
         (handle, runtime)
     }
 
-    pub fn features(&self) -> &FeatureRegistry {
-        &self.features
+    pub fn workers(&self) -> &WorkspaceWorkers {
+        &self.workers
     }
 
-    pub fn features_mut(&mut self) -> &mut FeatureRegistry {
-        &mut self.features
+    pub fn workers_mut(&mut self) -> &mut WorkspaceWorkers {
+        &mut self.workers
     }
 
-    pub fn tick_features(
+    /// Deliver the catalog change, then poll every worker.
+    pub fn tick_workers(
         &mut self,
         catalog: Option<&WorkspaceCatalog>,
-        ctx: &mut PollContext<'_>,
+        host: &mut dyn WorkerHost,
     ) -> bool {
         if let Some(catalog) = catalog {
-            self.features.notify_catalog_updated(catalog, ctx);
+            self.workers
+                .event(WorkerEvent::CatalogUpdated { catalog }, host);
         }
-        self.features.poll_all(ctx)
+        self.workers.poll(host)
     }
 
-    pub fn shutdown(&mut self, ctx: &mut PollContext<'_>) {
-        self.features.notify_shutdown(ctx);
+    pub fn shutdown(&mut self, host: &mut dyn WorkerHost) {
+        self.workers.event(WorkerEvent::Shutdown, host);
     }
 
     pub fn finish(&mut self) {
-        self.features.notify_finished();
+        self.workers.finish();
     }
 
     pub fn all_settled(&self) -> bool {
-        self.features.all_settled()
+        self.workers.all_settled()
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.features.next_deadline()
+        self.workers.next_deadline()
     }
 
     pub fn drain(&mut self, host: &mut impl WorkspaceRuntimeHost<Obs>) -> bool {
@@ -356,12 +361,12 @@ impl<Obs: OriginalObservation + Send + 'static> WorkspaceRuntime<Obs> {
             changed = true;
             match command {
                 WorkspaceCommand::RemoveProject(action) => {
-                    host.remove_project(action, &mut self.features);
+                    host.remove_project(action, &mut self.workers);
                 }
                 WorkspaceCommand::ChangeHost(action) => host.change_host(action),
                 WorkspaceCommand::LocalTls(action) => host.local_tls(action),
                 WorkspaceCommand::Archive(action) => {
-                    host.workspace_archive(action, &mut self.features);
+                    host.workspace_archive(action, &mut self.workers);
                 }
                 WorkspaceCommand::Rename(queued) => self.begin_rename(queued, host),
                 WorkspaceCommand::CreateWorkspace(action) => {
@@ -513,7 +518,7 @@ mod tests {
     fn enqueue_and_refuse_all_settles_pending_draft_and_rename() {
         let env = test_env();
         let (handle, mut runtime) =
-            WorkspaceRuntime::<DummyObs>::install(&env, FeatureRegistry::default());
+            WorkspaceRuntime::<DummyObs>::install(&env, WorkspaceWorkers::default());
         let service = ServiceId {
             backend: BackendId::parse("ws-runtime-test").unwrap(),
             epoch: 1,

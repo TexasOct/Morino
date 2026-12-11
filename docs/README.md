@@ -34,7 +34,7 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | [engineering.md](engineering.md) | 怎么改、怎么编译、怎么验证、怎么发布 |
 | [agent-adapters.md](agent-adapters.md) | 会话 Agent 与 Terminal Agent 的能力定义、接入验证与逐维报表要求 |
 | [plans/](plans/) | 尚有待办或仍需决策的计划；不是当前契约 |
-| [功能契约最简化](plans/feature-contract.md) | 窗口怎么用一个功能、功能之间怎么互相请求 |
+| [UI 插件内核重写](plans/ui-plugin-kernel.md) | 窗口怎么安装功能插件、能力边界与迁移顺序 |
 | [previews/](previews/README.md) | 浏览器里的视觉参考；不替代行为契约 |
 
 每个 package 的 `README.md` 只写它自己的入口、边界与测试目标，不重复本文档集的

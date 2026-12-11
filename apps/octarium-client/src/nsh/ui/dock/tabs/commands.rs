@@ -1,5 +1,7 @@
 //! One captured command inventory for tab context menus and the pane header.
 //! Opening it never activates a tab. Splits reuse the existing move transaction.
+use crate::nsh::window::feature_states;
+use crate::nsh::window::tab_ext::TabExt;
 use octarium_ui_theme::style::dimension;
 use octarium_ui_window::menu;
 
@@ -14,15 +16,19 @@ struct Target {
     rename: Option<crate::nsh::window::rename::SessionCapture>,
     file_rename_scope: Option<octarium_ui_files::browser::FilesScope>,
 }
+
 #[cfg(test)]
 #[test]
 fn rename_inventory_does_not_rebind_a_stale_tab() {
     use super::tests::commands::{run, ui};
 
     run(&mut ui(), |state| {
-        let rows = octarium_ui_sessions::store::rows(&state.stores);
+        let rows = feature_states()
+            .sessions_store()
+            .map(octarium_ui_sessions::store::rows)
+            .unwrap_or_default();
         let (item, scope, identity) = state.model.with_untracked(|model| {
-            let item = PaneItem::session(rows[0].key.clone());
+            let item = octarium_ui_sessions::window::identity::item(&rows[0].key.clone());
             let scope = MenuScope::capture(model);
             let identity = Identity::capture(&item, model, &rows);
             (item, scope, identity)
@@ -38,16 +44,21 @@ fn rename_inventory_does_not_rebind_a_stale_tab() {
             indicator: Indicator::default(),
         };
         assert!(Target::capture(&state, row.clone()).rename.is_some());
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            store.rows[0].incarnation = Some(2);
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.rows[0].incarnation = Some(2);
+            });
+        }
         assert!(Target::capture(&state, row).rename.is_none());
     });
 }
 
 impl Target {
     fn capture(state: &ViewState, row: TabRow) -> Self {
-        let rows = octarium_ui_sessions::store::rows(&state.stores);
+        let rows = feature_states()
+            .sessions_store()
+            .map(octarium_ui_sessions::store::rows)
+            .unwrap_or_default();
         let rename = state.model.with_untracked(|model| {
             let id = Identity::capture(&row.item, model, &rows)?;
             // A delayed menu event must not grant the old tab a new identity.
@@ -66,30 +77,25 @@ impl Target {
             .as_ref()
             .filter(|_| row.item.as_file().is_some())
             .and_then(|resource| {
-                octarium_ui_files::store::with_store_untracked(&state.stores, |store| {
-                    store
-                        .view
-                        .scope
-                        .as_ref()
-                        .filter(|scope| {
-                            scope.workspace == resource.workspace
-                                && scope.request == row.scope.request
-                        })
-                        .cloned()
-                })
-                .flatten()
+                feature_states()
+                    .files()
+                    .host()
+                    .active_editor(&resource.workspace)
+                    .map(|(_, scope)| scope)
+                    .filter(|scope| scope.request == row.scope.request)
             });
         Self {
             rename,
             file_rename_scope,
             resource,
-            terminal_projected: row.item.as_terminal().is_some_and(|id| {
-                state
-                    .terminal_window
-                    .mounts
-                    .projections()
-                    .with_untracked(|p| p.contains_key(&id))
-            }),
+            terminal_projected: octarium_ui_terminal::kernel::TerminalTabs::request(&row.item)
+                .is_some_and(|id| {
+                    feature_states()
+                        .terminal()
+                        .mounts()
+                        .projections()
+                        .with_untracked(|p| p.contains_key(&id))
+                }),
             row,
         }
     }
@@ -97,7 +103,11 @@ impl Target {
     fn file_rename_current(&self, state: &ViewState, pane: &Pane) -> bool {
         self.file_rename_scope.as_ref().is_some_and(|scope| {
             state.model.with(|model| model.connected)
-                && octarium_ui_files::store::scope_is_current(&state.stores, scope)
+                && feature_states()
+                    .files()
+                    .host()
+                    .active_editor(&scope.workspace)
+                    .is_some_and(|(_, current)| &current == scope)
         }) && self.present(state, pane)
     }
 
@@ -110,13 +120,16 @@ impl Target {
         {
             return false;
         }
-        if self.row.item.as_session().is_some()
-            && !self.row.identity.as_ref().is_some_and(|id| {
-                let rows = octarium_ui_sessions::store::rows(&state.stores);
-                state.model.with(|m| id.present(m, &rows))
-            })
-        {
-            return false;
+        // Only rows with a backend identity (sessions) are fenced by it; a
+        // terminal row has none and stays targetable.
+        if let Some(identity) = &self.row.identity {
+            let rows = feature_states()
+                .sessions_store()
+                .map(octarium_ui_sessions::store::rows)
+                .unwrap_or_default();
+            if !state.model.with(|m| identity.present(m, &rows)) {
+                return false;
+            }
         }
         if let Some(resource) = &self.resource {
             if !state
@@ -133,28 +146,33 @@ impl Target {
             {
                 return false;
             }
-        } else {
+        } else if let Some(file) = self.row.item.as_file() {
             // Logical restored files can close without mounting an editor, but
             // must not acquire the authority of a subsequently opened document.
-            let Some(file) = self.row.item.as_file() else {
-                return false;
-            };
-            if !state.placements.with(|p| {
-                self.row.scope.workspace.as_ref().is_some_and(|workspace| {
-                    p.unopened_files
-                        .contains(&(workspace.clone(), file.clone()))
-                })
-            }) {
+            if self
+                .row
+                .scope
+                .workspace
+                .as_ref()
+                .is_some_and(|workspace| feature_states().files().is_unopened(workspace, file))
+            {
                 return false;
             }
         }
-        !self.terminal_projected
-            || self.row.item.as_terminal().is_some_and(|id| {
-                state.terminal_window.mounts.projections().with(|p| {
-                    p.get(&id)
-                        .is_some_and(|projection| projection.request == id)
-                })
-            })
+        let projected = !self.terminal_projected
+            || octarium_ui_terminal::kernel::TerminalTabs::request(&self.row.item).is_some_and(
+                |id| {
+                    feature_states()
+                        .terminal()
+                        .mounts()
+                        .projections()
+                        .with(|p| {
+                            p.get(&id)
+                                .is_some_and(|projection| projection.request == id)
+                        })
+                },
+            );
+        projected
     }
 }
 
@@ -270,9 +288,9 @@ pub(super) fn inventory(
         })
         .into_element(),
     ];
-    if target.row.item.as_session().is_some()
-        || target.row.item.as_terminal().is_some()
+    if octarium_ui_terminal::kernel::TerminalTabs::request(&target.row.item).is_some()
         || target.row.item.as_file().is_some()
+        || octarium_ui_sessions::window::identity::key(&target.row.item).is_some()
     {
         let available = state.clone();
         let available_pane = pane.clone();
@@ -359,10 +377,10 @@ pub(super) fn inventory(
                 .into_element(),
         );
     }
-    if let Some(id) = target.row.item.as_terminal()
-        && let Some(projection) = state
-            .terminal_window
-            .mounts
+    if let Some(id) = octarium_ui_terminal::kernel::TerminalTabs::request(&target.row.item)
+        && let Some(projection) = feature_states()
+            .terminal()
+            .mounts()
             .projections()
             .with_untracked(|p| p.get(&id).cloned())
     {
@@ -395,7 +413,9 @@ pub(super) fn inventory(
                     .on_select(move || {
                         if enabled.get()
                             && target.present(&origin, &pane)
-                            && let Some(next) = pane.plan_navigation(PaneItem::terminal(id))
+                            && let Some(next) = pane.plan_navigation(
+                                octarium_ui_terminal::kernel::TerminalTabs::item(id, None),
+                            )
                         {
                             pane.publish_navigation(next);
                             if let Some(exit) = popup.exit()

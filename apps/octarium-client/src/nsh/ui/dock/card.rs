@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
 use octarium_ui_window::dock::card::{DockCardHost, card};
 
-use super::body::mount_for;
+use super::body::{has_body, mount};
 use crate::nsh::{
     ui::{
         conversation::conversation,
@@ -74,7 +74,7 @@ impl Card {
             selected.with(|selected| {
                 selected
                     .as_ref()
-                    .is_some_and(|item| mount_for(&state, &item.kind()).is_some())
+                    .is_some_and(|item| has_body(&state, &item.kind()))
             })
         })
     }
@@ -154,7 +154,7 @@ impl DockCardHost for Card {
         let bodies = self.state.clone();
         let pane = self.pane.clone();
         let copy = self.copy;
-        let has_body = self.has_body();
+        let draws_body = self.has_body();
         let interactive = computed({
             let layout = self.layout.clone();
             let interactive = self.interactive;
@@ -166,18 +166,15 @@ impl DockCardHost for Card {
                 workspace
                     .get()
                     .zip(pane.selected().get())
-                    .filter(|(_, item)| {
-                        has_body.get() && mount_for(&bodies, &item.kind()).is_some()
-                    })
+                    .filter(|(_, item)| draws_body.get() && has_body(&bodies, &item.kind()))
                     .into_iter()
                     .collect::<Vec<_>>()
             },
             |(workspace, item)| (workspace.clone(), item.clone()),
             move |row, _| {
                 let (_, item) = row.get_untracked();
-                let body =
-                    mount_for(&state, &item.kind()).expect("the registered body for this kind");
-                body(state.clone(), item, copy, interactive)
+                mount(&state, item, copy, interactive)
+                    .unwrap_or_else(|| nsh_core::element::view().into_element())
             },
         )
         .into_element()

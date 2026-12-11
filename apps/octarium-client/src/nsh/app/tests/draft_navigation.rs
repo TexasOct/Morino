@@ -1,5 +1,6 @@
 //! Actual retained shell wrappers and sidebar action after the compact-drawer merge.
 use super::*;
+use crate::nsh::window::feature_states;
 
 #[component]
 fn DraftNavigationFixture() -> impl IntoElement {
@@ -23,7 +24,7 @@ fn DraftNavigationFixture() -> impl IntoElement {
     );
     let settings_open = signal(false);
     let page = state.page;
-    let composing = state.files_window.composing;
+    let composing = feature_states().files().window().composing;
     let inspector = signal(0.0);
     view()
         .w_full()

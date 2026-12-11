@@ -1,29 +1,32 @@
 # Octarium UI plugin
 
-`api/` 定义内置插件可以实现的接口和回调参数。`host/` 供 Octarium 的工作区运行时和窗口使用，负责注册插件、存取句柄和分发回调。
+The plugin composition root. It defines one descriptor per feature and
+installs the client's single plugin list; it owns no window or worker behavior.
 
-| 扩展点 | 插件定义 | 宿主实现 |
-| --- | --- | --- |
-| 工作区运行时 | [`FeatureRuntime` 与任务接口](src/api/runtime.rs)、[工作区上下文](src/api/scope.rs) | [`FeatureRegistry` 与 `FeatureHandles`](src/host/runtime.rs) |
-| 窗口句柄 | 类型化窗口状态 | [`WindowFeatureHandles`](src/host/window.rs) |
-| 工作区窗口 | [`WorkspaceWindowPlugin`](src/api/workspace_window.rs) | [`WorkspaceWindowMount`](src/host/workspace_window.rs) |
-| 统一注册 | [`Plugin` 与 `registration`](src/plugin.rs) | [`Registration`](src/plugin.rs) |
+| Type | Owns |
+| --- | --- |
+| `compose::Plugin` | a manifest plus an optional worker factory and window factory |
+| `compose::WindowFactory` | builds a `WindowPlugin` from `WindowInstall { owner, bus, commands }` |
+| `compose::WorkerFactory` | builds a `WorkerPlugin` from `WorkerInstall { env }` |
+| `compose::PluginHost` | the installed descriptors: `install`, `mount`, `workers`, `manifests` |
 
-Git、Terminal、Files 和 Sessions 的插件实现在各自的 `ui/` crate。客户端在 `install_client_features` 注册运行时插件，并在窗口初始化时装配窗口插件。[客户端装配入口](../../apps/octarium-client/src/nsh/window/lifecycle.rs)
+The contracts themselves live in the kernels: [`octarium-ui-window`](../window/README.md)
+(`TabKind`/`TabClose`/`TabDrag`/`TabPersistence`, `TabItem`, `WindowHost`) and
+[`octarium-ui-runtime`](../runtime/README.md) (`WorkerPlugin`, `WorkerEvent`,
+`WorkerHost`, `RuntimeEnv`).
 
-`ui/runtime` 的 `TaskRunner` 提供插件轮询所用的任务操作。[任务实现](../runtime/src/tasks.rs)
+## Conventions
 
-## 内置插件的实现约定
+- A feature crate exposes one plugin entry, usually `plugin(...)` or
+  `kernel::plugin(...)`, returning `Plugin`. Its dependencies are captured by
+  the factory closures; it reads no global table.
+- The client keeps one list of `Plugin` values and installs it in
+  `PluginHost`. Adding a feature changes its own crate and one line of that
+  list.
+- Install validation belongs to `WindowHost`/`PluginHost`: duplicate plugin,
+  kind, page or menu ids, schema mismatch, competing primary claims and frame
+  cycles are refused with a structured error at startup.
 
-- 功能 crate 用 `src/plugin.rs` 提供安装入口和插件句柄。插件在这里实现 `octarium_ui_plugin::api` 中的生命周期 trait，回调再调用同 crate 的业务模块。涉及多个扩展点时，可在 `plugin/` 下按扩展点拆文件。
-- 客户端决定插件的安装顺序。安装流程向宿主注册插件实例、句柄和该插件需要的请求门控。
-
-### Git 的修改入口
-
-- 改工作区挂载、预热或轮询回调，找 `GitFeature`。[Git 插件](../git/src/plugin.rs)
-- 改 Git 读取、缓存或扫描，找 `Runtime`。[Git 运行时](../git/src/runtime.rs)
-- 改安装顺序，找 `install_client_features`。[客户端装配](../../apps/octarium-client/src/nsh/window/lifecycle.rs)
-
-Git 从 `runtime` 兼容导出原有的安装入口和句柄类型。
-
-运行 `cargo nextest run -p octarium-ui-git --lib` 验证 Git 的安装和生命周期。运行 `cargo nextest run -p octarium-ui-plugin --lib` 验证宿主的注册、请求门控和回调顺序。
+```sh
+cargo nextest run -p octarium-ui-plugin --lib --locked --offline
+```

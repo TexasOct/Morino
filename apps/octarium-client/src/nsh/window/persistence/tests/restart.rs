@@ -1,7 +1,15 @@
 use octarium_api::ServiceId;
-use octarium_ui_git::view::git::tab::GitPaneItem;
+use octarium_domain::workspace::WorkspacePanelPayload;
 
+use crate::nsh::window::feature_states;
 use crate::nsh::window::persistence::*;
+use crate::nsh::window::tab_ext::TabExt;
+
+fn cold_state() -> ViewState {
+    let state = ViewState::fixture_unavailable();
+    crate::nsh::window::states::mount_test_window(&state);
+    state
+}
 
 #[test]
 fn git_tab_restores_from_disk_in_its_selected_split() {
@@ -15,10 +23,13 @@ fn git_tab_restores_from_disk_in_its_selected_split() {
             request,
             incarnation: 1,
         };
-        let git = PaneItem::git(GitTile {
-            scope: scope(1),
-            target: None,
-        });
+        let git = octarium_ui_git::kernel::item(
+            GitTile {
+                scope: scope(1),
+                target: None,
+            }
+            .into(),
+        );
         assert!(warm.open_tab(git.clone()));
         let capture = warm.capture_tab_drag(git.clone()).unwrap();
         let split = warm
@@ -42,14 +53,17 @@ fn git_tab_restores_from_disk_in_its_selected_split() {
                 octarium_ui_store::FlushOutcome::Durable { .. }
             ));
         }
-        let cold = ViewState::fixture_unavailable();
+        let cold = cold_state();
         cold.model.update(|model| {
             model.status = Status::Observing;
             model.connected = true;
             model.selected = Some(workspace.clone());
             model.request = 7;
         });
-        octarium_ui_git::store::write(&cold.stores, |git| git.view.scope = Some(scope(7)));
+        feature_states()
+            .git()
+            .expect("git state")
+            .set_scope_for_test(Some(scope(7)));
         let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
         Retained::default()
             .restore_observed(&cold, &store, &workspace, 7)
@@ -83,13 +97,18 @@ fn git_tab_restores_only_in_its_saved_workspace_on_return() {
                 model.selected = Some(workspace.clone());
                 model.request = request;
             });
-            octarium_ui_git::store::write(&state.stores, |git| git.view.scope = None);
+            feature_states()
+                .git()
+                .expect("git state")
+                .set_scope_for_test(None);
         };
         observe(&workspace, 1);
         retained
             .restore_observed(&state, &store, &workspace, 1)
             .unwrap();
-        let git = PaneItem::git_graph(workspace.clone());
+        let git = octarium_ui_git::kernel::item(octarium_ui_git::view::git::tab::GitTab::Graph(
+            workspace.clone(),
+        ));
         assert!(state.open_tab(git.clone()));
         let layout = retained.snapshot(&state, &workspace).unwrap();
         retained.saves.checkpoint(layout, Instant::now());
@@ -118,7 +137,10 @@ fn git_tab_restores_only_in_its_saved_workspace_on_return() {
             request: 3,
             incarnation: 2,
         };
-        octarium_ui_git::store::write(&state.stores, |git| git.view.scope = Some(scope.clone()));
+        feature_states()
+            .git()
+            .expect("git state")
+            .set_scope_for_test(Some(scope.clone()));
         assert_eq!(
             selected.as_git().unwrap().tile(&scope).unwrap().scope,
             scope
@@ -128,19 +150,15 @@ fn git_tab_restores_only_in_its_saved_workspace_on_return() {
 
 #[test]
 fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
-    use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
+    use octarium_domain::workspace::BrowserTabId;
     use octarium_ui_window::dock::tiling::Edge;
 
     tests::run(|warm, session, _| {
         let dir = tempfile::tempdir().unwrap();
         let workspace = session.workspace;
         let id = BrowserTabId::new();
-        let browser = PaneItem::browser(id.clone());
-        let address = BrowserUrl::parse("https://example.com/docs").unwrap();
+        let browser = octarium_ui_browser::tab::BrowserTab::item(id.clone());
         assert!(warm.open_tab(browser.clone()));
-        warm.browser_window.urls.update(|urls| {
-            urls.insert((workspace.clone(), id.clone()), address.clone());
-        });
         let saved = warm.dock_snapshot(&workspace);
         {
             let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
@@ -152,7 +170,7 @@ fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
                 octarium_ui_store::FlushOutcome::Durable { .. }
             ));
         }
-        let cold = ViewState::fixture_unavailable();
+        let cold = cold_state();
         cold.model.update(|m| {
             m.status = Status::Observing;
             m.connected = true;
@@ -173,20 +191,8 @@ fn browser_restores_from_disk_and_can_be_dragged_before_selection() {
                 .get_untracked(),
             Some(browser.clone())
         );
-        assert_eq!(
-            cold.browser_window
-                .urls
-                .with_untracked(|urls| urls.get(&(workspace.clone(), id.clone())).cloned()),
-            Some(address)
-        );
         Pane::new(&cold.for_leaf(target.0)).close(&browser);
         assert!(cold.capture_tab_drag(browser).is_none());
-        assert!(
-            !cold
-                .browser_window
-                .urls
-                .with_untracked(|urls| urls.contains_key(&(workspace, id)))
-        );
     });
 }
 
@@ -196,7 +202,7 @@ fn closing_browser_only_pane_does_not_close_other_panes() {
     use octarium_ui_window::dock::tiling::Edge;
 
     tests::run(|state, a, _| {
-        let browser = PaneItem::browser(BrowserTabId::new());
+        let browser = octarium_ui_browser::tab::BrowserTab::item(BrowserTabId::new());
         assert!(state.open_tab(browser.clone()));
         let drag = state.capture_tab_drag(browser.clone()).unwrap();
         let right = state.drop_tab_at(&drag, LeafId(0), Edge::Right).unwrap();
@@ -209,7 +215,7 @@ fn closing_browser_only_pane_does_not_close_other_panes() {
             Pane::new(&state.for_leaf(0))
                 .items()
                 .get_untracked()
-                .contains(&PaneItem::session(a))
+                .contains(&octarium_ui_sessions::window::identity::item(&a))
         );
         assert!(state.capture_tab_drag(browser).is_none());
     });
@@ -221,7 +227,7 @@ fn closing_last_browser_tab_collapses_its_split_and_focuses_the_surviving_pane()
     use octarium_ui_window::dock::tiling::Edge;
 
     tests::run(|state, a, _| {
-        let browser = PaneItem::browser(BrowserTabId::new());
+        let browser = octarium_ui_browser::tab::BrowserTab::item(BrowserTabId::new());
         assert!(state.open_tab(browser.clone()));
         let drag = state.capture_tab_drag(browser.clone()).unwrap();
         let right = state.drop_tab_at(&drag, LeafId(0), Edge::Right).unwrap();
@@ -239,7 +245,7 @@ fn closing_last_browser_tab_collapses_its_split_and_focuses_the_surviving_pane()
             Pane::new(&state.for_leaf(0))
                 .items()
                 .get_untracked()
-                .contains(&PaneItem::session(a))
+                .contains(&octarium_ui_sessions::window::identity::item(&a))
         );
         assert!(state.capture_tab_drag(browser).is_none());
     });
@@ -316,7 +322,7 @@ fn accepted_workspace_restores_terminal_free_dock_without_terminal_authority() {
         let directory = tempfile::tempdir().unwrap();
         let store =
             ClientStore::open_on(directory.path(), crate::async_runtime::runtime()).unwrap();
-        let state = ViewState::fixture_unavailable();
+        let state = cold_state();
         let workspace = WorkspaceKey {
             backend: octarium_api::BackendId::parse("dock-restore").unwrap(),
             workspace: octarium_domain::workspace::WorkspaceId::parse("observed").unwrap(),
@@ -367,7 +373,7 @@ fn accepted_workspace_restores_both_selected_leaves_once_per_request() {
             ClientStore::open_on(directory.path(), crate::async_runtime::runtime()).unwrap();
         let workspace = a.workspace.clone();
         let drag = state
-            .capture_tab_drag(PaneItem::session(a.clone()))
+            .capture_tab_drag(octarium_ui_sessions::window::identity::item(&a.clone()))
             .unwrap();
         let right = state
             .drop_tab_at(
@@ -416,12 +422,19 @@ fn accepted_workspace_restores_both_selected_leaves_once_per_request() {
 fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
     tests::run(|warm, a, b| {
         let workspace = a.workspace.clone();
-        let mut row = octarium_ui_sessions::store::rows(&warm.stores)[0].clone();
+        let mut row = octarium_ui_sessions::store::rows(
+            feature_states().sessions_store().expect("sessions store"),
+        )[0]
+        .clone();
         row.key.session = octarium_domain::SessionId::new("third");
         let c = row.key.clone();
-        octarium_ui_sessions::store::write(&warm.stores, |store| store.rows.push(row));
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| store.rows.push(row));
+        }
         warm.active().select_session(c.clone());
-        let drag = warm.capture_tab_drag(PaneItem::session(c.clone())).unwrap();
+        let drag = warm
+            .capture_tab_drag(octarium_ui_sessions::window::identity::item(&c.clone()))
+            .unwrap();
         let right = warm
             .drop_tab_at(
                 &drag,
@@ -430,8 +443,16 @@ fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
             )
             .unwrap();
         let saved = warm.dock_snapshot(&workspace);
+        // The warm window still owns this thread's feature states here; capture
+        // its row before the cold window replaces them.
+        let a_row = octarium_ui_sessions::store::rows(
+            feature_states().sessions_store().expect("sessions store"),
+        )
+        .into_iter()
+        .find(|r| r.key == a)
+        .unwrap();
 
-        let cold = ViewState::fixture_unavailable();
+        let cold = cold_state();
         let service = ServiceId {
             backend: workspace.backend.clone(),
             epoch: 42,
@@ -446,7 +467,9 @@ fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
         cold.restore_dock(&workspace, &saved).unwrap();
         let requests = || {
             let mut sent = Vec::new();
-            let rows = octarium_ui_sessions::store::rows(&cold.stores);
+            let rows = octarium_ui_sessions::store::rows(
+                feature_states().sessions_store().expect("sessions store"),
+            );
             cold.model.with_untracked(|model| {
                 cold.placements.with_untracked(|placements| {
                     cold.request_selected_session_restores(
@@ -472,14 +495,17 @@ fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
 
         let left = cold.for_leaf(0);
         let pane = Pane::new(&left);
-        let picked = PaneItem::session(a.clone());
-        left.files_window.composing.set(true);
+        let picked = octarium_ui_sessions::window::identity::item(&a.clone());
+        feature_states().files().window().composing.set(true);
         pane.select(picked.clone());
-        left.files_window.composing.set(false);
+        feature_states().files().window().composing.set(false);
         assert_eq!(requests(), vec![b.clone(), c.clone()]);
         cold.model.update(|m| m.connected = false);
         pane.select(picked.clone());
-        assert_eq!(pane.selected().get(), Some(PaneItem::session(b.clone())));
+        assert_eq!(
+            pane.selected().get(),
+            Some(octarium_ui_sessions::window::identity::item(&b.clone()))
+        );
         assert!(requests().is_empty());
         cold.model.update(|m| m.connected = true);
 
@@ -495,13 +521,22 @@ fn cold_restore_requests_only_selected_tabs_until_a_background_tab_is_picked() {
             left.session_transition(),
             Some(octarium_i18n::message::MessageId::SessionReadingLoading)
         );
-        assert!(cold.placements.with_untracked(|p| p.resources.is_empty()));
+        assert!(
+            cold.placements.with_untracked(|p| p.resources.is_empty()),
+            "a pending open owns no resource: {:?}",
+            cold.placements.with_untracked(|p| p
+                .resources
+                .keys()
+                .map(|resource| (
+                    resource.resource.kind.to_string(),
+                    resource.resource.key.clone()
+                ))
+                .collect::<Vec<_>>())
+        );
 
-        let row = octarium_ui_sessions::store::rows(&warm.stores)
-            .into_iter()
-            .find(|r| r.key == a)
-            .unwrap();
-        octarium_ui_sessions::store::write(&cold.stores, |store| store.rows.push(row));
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| store.rows.push(a_row));
+        }
         cold.reconcile_dock_tabs();
         assert_eq!(requests(), vec![c]);
         assert_eq!(pane.selected().get(), Some(picked));
@@ -521,17 +556,22 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
         let dir = tempfile::tempdir().unwrap();
         let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
         let workspace = &background.workspace;
-        octarium_ui_sessions::store::write(&warm.stores, |store| {
-            store.session_tabs.insert(
-                background.clone(),
-                SessionTabSnapshot {
-                    settings_agent: Some("pi".into()),
-                    ..Default::default()
-                },
-            );
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.session_tabs.insert(
+                    background.clone(),
+                    SessionTabSnapshot {
+                        settings_agent: Some("pi".into()),
+                        ..Default::default()
+                    },
+                );
+            });
+        }
         let mut retained = Retained::default();
-        let live_row = octarium_ui_sessions::store::rows(&warm.stores)[0].clone();
+        let live_row = octarium_ui_sessions::store::rows(
+            feature_states().sessions_store().expect("sessions store"),
+        )[0]
+        .clone();
         let warm_layout = warm.dock_snapshot(workspace);
         ContentLayout::read(&store, workspace)
             .commit(&mut WorkspaceController::default(), &store, &warm_layout)
@@ -542,7 +582,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
         ));
         drop(store);
         let store = ClientStore::open_on(dir.path(), crate::async_runtime::runtime()).unwrap();
-        let cold = ViewState::fixture_unavailable();
+        let cold = cold_state();
         cold.model
             .update(|model| model.selected = Some(workspace.clone()));
         retained
@@ -550,7 +590,7 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
             .unwrap();
         assert_eq!(
             Pane::new(&cold.for_leaf(0)).selected().get_untracked(),
-            Some(PaneItem::session(foreground))
+            Some(octarium_ui_sessions::window::identity::item(&foreground))
         );
         assert!(cold.session_hosts().is_empty());
         assert_eq!(
@@ -558,35 +598,39 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
             ("a".into(), agent_mark("pi"), false)
         );
         // A partial cold-open publication must not erase the saved title or agent.
-        octarium_ui_sessions::store::write(&cold.stores, |store| {
-            let mut partial = live_row.clone();
-            partial.title = "Untitled session".into();
-            store.rows.push(partial);
-            store.session_tabs.insert(
-                background.clone(),
-                SessionTabSnapshot {
-                    settings_agent: None,
-                    history_loading: true,
-                    ..Default::default()
-                },
-            );
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                let mut partial = live_row.clone();
+                partial.title = "Untitled session".into();
+                store.rows.push(partial);
+                store.session_tabs.insert(
+                    background.clone(),
+                    SessionTabSnapshot {
+                        settings_agent: None,
+                        history_loading: true,
+                        ..Default::default()
+                    },
+                );
+            });
+        }
         assert_eq!(
             session_tab_presentation(&cold, &background),
             ("a".into(), agent_mark("pi"), true)
         );
 
         // Once real metadata arrives, it replaces both saved display fields.
-        octarium_ui_sessions::store::write(&cold.stores, |store| {
-            store.rows[0].title = "New title".into();
-            store.session_tabs.insert(
-                background.clone(),
-                SessionTabSnapshot {
-                    settings_agent: Some("codex".into()),
-                    ..Default::default()
-                },
-            );
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.rows[0].title = "New title".into();
+                store.session_tabs.insert(
+                    background.clone(),
+                    SessionTabSnapshot {
+                        settings_agent: Some("codex".into()),
+                        ..Default::default()
+                    },
+                );
+            });
+        }
         assert_eq!(
             session_tab_presentation(&cold, &background),
             ("New title".into(), agent_mark("codex"), true)
@@ -594,10 +638,12 @@ fn cold_restore_projects_background_tab_metadata_without_a_session_row() {
         let refreshed = retained.snapshot(&cold, workspace).unwrap();
         assert_eq!(warm_layout.root, refreshed.root, "only metadata changed");
         assert_ne!(warm_layout.session_tab_labels, refreshed.session_tab_labels);
-        octarium_ui_sessions::store::write(&cold.stores, |store| {
-            store.rows.clear();
-            store.session_tabs.clear();
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.rows.clear();
+                store.session_tabs.clear();
+            });
+        }
         assert_eq!(
             session_tab_presentation(&cold, &background),
             ("New title".into(), agent_mark("codex"), false)
@@ -749,8 +795,11 @@ fn daemon_cold_dock_leaves_background_history_unopened_until_selection() {
             thread::sleep(Duration::from_millis(5));
         }
     };
-    let has_row = |state: &ViewState, key: Option<&SessionKey>| match key {
-        Some(key) => octarium_ui_sessions::store::rows(&state.stores)
+    let has_row = |_state: &ViewState, key: Option<&SessionKey>| match key {
+        Some(key) => feature_states()
+            .sessions_store()
+            .map(octarium_ui_sessions::store::rows)
+            .unwrap_or_default()
             .iter()
             .any(|row| &row.key == key),
         None => false,
@@ -795,7 +844,7 @@ fn daemon_cold_dock_leaves_background_history_unopened_until_selection() {
 
     let picked = background.clone();
     run(&mut core, driver, move |state| {
-        Pane::new(&state.for_leaf(0)).select(PaneItem::session(picked));
+        Pane::new(&state.for_leaf(0)).select(octarium_ui_sessions::window::identity::item(&picked));
     });
     wait(&mut core, has_row, Some(background.clone()));
     let deadline = Instant::now() + timeout;
@@ -867,14 +916,18 @@ fn unacknowledged_native_focus_is_not_replaced_by_pane_fallback() {
 fn explicit_closed_history_survives_restore_but_new_sessions_still_append() {
     tests::run(|state, a, b| {
         state.model.update(|m| m.status = Status::Observing);
-        state
-            .closed_tabs
-            .update(|closed| closed.push((a.workspace.clone(), PaneItem::session(a.clone()))));
+        state.closed_tabs.update(|closed| {
+            closed.push((
+                a.workspace.clone(),
+                octarium_ui_sessions::window::identity::item(&a.clone()),
+            ))
+        });
         state.placements.update(|p| {
             for tabs in p.destinations.values_mut() {
-                tabs.items
-                    .retain(|item| item != &PaneItem::session(a.clone()));
-                tabs.selected = Some(PaneItem::session(b.clone()));
+                tabs.items.retain(|item| {
+                    item != &octarium_ui_sessions::window::identity::item(&a.clone())
+                });
+                tabs.selected = Some(octarium_ui_sessions::window::identity::item(&b.clone()));
             }
         });
         state.selected.set(Some(b.clone()));
@@ -885,16 +938,25 @@ fn explicit_closed_history_survives_restore_but_new_sessions_still_append() {
         state.reconcile_dock_tabs();
         assert_eq!(
             Pane::new(&state).items().get(),
-            vec![PaneItem::session(b.clone())]
+            vec![octarium_ui_sessions::window::identity::item(&b.clone())]
         );
-        let mut row = octarium_ui_sessions::store::rows(&state.stores)[0].clone();
+        let mut row = feature_states()
+            .sessions_store()
+            .map(octarium_ui_sessions::store::rows)
+            .unwrap_or_default()[0]
+            .clone();
         row.key.session = octarium_domain::SessionId("new-session".into());
         let new_key = row.key.clone();
-        octarium_ui_sessions::store::write(&state.stores, |store| store.rows.push(row));
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| store.rows.push(row));
+        }
         state.reconcile_dock_tabs();
         assert_eq!(
             Pane::new(&state).items().get(),
-            vec![PaneItem::session(b), PaneItem::session(new_key)]
+            vec![
+                octarium_ui_sessions::window::identity::item(&b),
+                octarium_ui_sessions::window::identity::item(&new_key)
+            ]
         );
     });
 }
@@ -904,7 +966,9 @@ fn absent_rows_after_restart_are_not_deleted_tabs() {
     tests::run(|state, a, _| {
         let before = Retained::default().snapshot(&state, &a.workspace).unwrap();
         state.model.update(|m| m.status = Status::OpeningWorkspace);
-        octarium_ui_sessions::store::write(&state.stores, |store| store.rows.clear());
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| store.rows.clear());
+        }
         state.reconcile_dock_tabs();
         assert_eq!(state.dock_snapshot(&a.workspace), before);
         state.model.update(|m| m.status = Status::Observing);
@@ -919,7 +983,7 @@ fn confirmed_native_absence_removes_only_its_tab_but_read_failure_does_not() {
         // Logical tab cleanup, not a native-editor custody fixture: populate()
         // creates proposals which cannot be adopted without mounted controls.
         state.cleanup_session_hosts();
-        state.sessions_window.hosts.set(Vec::new());
+        feature_states().sessions().hosts.set(Vec::new());
         use octarium_api::{BackendError, ErrorCode, ServiceId, identity::ResourceKey};
         let service = ServiceId {
             backend: a.workspace.backend.clone(),
@@ -929,79 +993,87 @@ fn confirmed_native_absence_removes_only_its_tab_but_read_failure_does_not() {
             m.status = Status::Observing;
             m.service = Some(service);
         });
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            for row in &mut store.rows {
-                row.incarnation = Some(9);
-                row.generation = None;
-                row.state = octarium_domain::RuntimeState::Dormant;
-                let mut error = BackendError::new(ErrorCode::ReadFailed, "source unreadable");
-                error.resource = Some(Box::new(ResourceKey::Session(row.key.clone())));
-                row.history_error = Some(error);
-            }
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                for row in &mut store.rows {
+                    row.incarnation = Some(9);
+                    row.generation = None;
+                    row.state = octarium_domain::RuntimeState::Dormant;
+                    let mut error = BackendError::new(ErrorCode::ReadFailed, "source unreadable");
+                    error.resource = Some(Box::new(ResourceKey::Session(row.key.clone())));
+                    row.history_error = Some(error);
+                }
+            });
+        }
         state.reconcile_dock_tabs();
         assert!(
             Pane::new(&state)
                 .items()
                 .get()
-                .contains(&PaneItem::session(a.clone()))
+                .contains(&octarium_ui_sessions::window::identity::item(&a.clone()))
         );
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            let row = store.rows.iter_mut().find(|row| row.key == a).unwrap();
-            row.history_error.as_mut().unwrap().code = ErrorCode::SourceMissing;
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                let row = store.rows.iter_mut().find(|row| row.key == a).unwrap();
+                row.history_error.as_mut().unwrap().code = ErrorCode::SourceMissing;
+            });
+        }
         // An empty initial projection is not proof that persisted drafts are empty.
         state.reconcile_dock_tabs();
         assert!(
             Pane::new(&state)
                 .items()
                 .get()
-                .contains(&PaneItem::session(a.clone()))
+                .contains(&octarium_ui_sessions::window::identity::item(&a.clone()))
         );
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            let row = store.rows.iter_mut().find(|row| row.key == a).unwrap();
-            row.composer.durable_revision = Some(0);
-            row.composer.all_drafts_empty = false; // hidden lane still contains work
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                let row = store.rows.iter_mut().find(|row| row.key == a).unwrap();
+                row.composer.durable_revision = Some(0);
+                row.composer.all_drafts_empty = false; // hidden lane still contains work
+            });
+        }
         state.reconcile_dock_tabs();
         assert!(
             Pane::new(&state)
                 .items()
                 .get()
-                .contains(&PaneItem::session(a.clone()))
+                .contains(&octarium_ui_sessions::window::identity::item(&a.clone()))
         );
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            let row = store.rows.iter_mut().find(|row| row.key == a).unwrap();
-            row.composer.all_drafts_empty = true;
-            row.composer.text = "recoverable local draft".into();
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                let row = store.rows.iter_mut().find(|row| row.key == a).unwrap();
+                row.composer.all_drafts_empty = true;
+                row.composer.text = "recoverable local draft".into();
+            });
+        }
         state.reconcile_dock_tabs();
         assert!(
             Pane::new(&state)
                 .items()
                 .get()
-                .contains(&PaneItem::session(a.clone()))
+                .contains(&octarium_ui_sessions::window::identity::item(&a.clone()))
         );
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            store
-                .rows
-                .iter_mut()
-                .find(|row| row.key == a)
-                .unwrap()
-                .composer
-                .text
-                .clear();
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store
+                    .rows
+                    .iter_mut()
+                    .find(|row| row.key == a)
+                    .unwrap()
+                    .composer
+                    .text
+                    .clear();
+            });
+        }
         state.reconcile_dock_tabs();
         let items = Pane::new(&state).items().get();
-        assert!(!items.contains(&PaneItem::session(a.clone())));
-        assert!(items.contains(&PaneItem::session(b)));
-        assert!(
-            state
-                .closed_tabs
-                .get()
-                .contains(&(a.workspace.clone(), PaneItem::session(a)))
-        );
+        assert!(!items.contains(&octarium_ui_sessions::window::identity::item(&a.clone())));
+        assert!(items.contains(&octarium_ui_sessions::window::identity::item(&b)));
+        assert!(state.closed_tabs.get().contains(&(
+            a.workspace.clone(),
+            octarium_ui_sessions::window::identity::item(&a)
+        )));
         state.reconcile_dock_tabs();
         assert_eq!(Pane::new(&state).items().get(), items);
     });

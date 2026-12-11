@@ -110,6 +110,12 @@ pub enum TabContent {
         id: octarium_domain::workspace::WorkspaceTerminalId,
         restore: octarium_domain::workspace::TerminalAgentRestore,
     },
+    /// A plugin-owned tab; the store keeps its envelope verbatim.
+    Opaque {
+        owner_kind: String,
+        schema: u32,
+        payload: serde_json::Value,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]

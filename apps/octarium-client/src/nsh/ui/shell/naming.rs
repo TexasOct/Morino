@@ -1,4 +1,5 @@
 //! Window placement for the shared naming dialog.
+use crate::nsh::window::feature_states;
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
@@ -47,9 +48,11 @@ pub(crate) fn naming(
                 Target::Session(_) => MessageId::NavigatorRenameSession,
             };
             let current_target = target.clone();
-            let stores = state.stores.clone();
+            let stores = feature_states().sessions_store();
             let available = computed(move || {
-                let rows = octarium_ui_sessions::store::rows(&stores);
+                let rows = stores
+                    .map(octarium_ui_sessions::store::rows)
+                    .unwrap_or_default();
                 model.with(|m| current_target.current(m, &rows))
             });
             let validation =

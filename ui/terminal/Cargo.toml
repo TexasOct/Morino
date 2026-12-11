@@ -25,6 +25,7 @@ octarium-ui-component.workspace   = true
 octarium-ui-ipc.workspace         = true
 octarium-ui-plugin.workspace      = true
 octarium-ui-plugin-wire.workspace = true
+octarium-ui-runtime.workspace     = true
 octarium-ui-store.workspace       = true
 octarium-ui-text.workspace        = true
 octarium-ui-theme                 = { workspace = true, default-features = false }
@@ -36,6 +37,5 @@ serde_json.workspace = true
 tokio.workspace      = true
 
 [dev-dependencies]
-octarium-ui-runtime.workspace = true
-serde_json.workspace          = true
+serde_json.workspace = true
 tempfile.workspace            = true

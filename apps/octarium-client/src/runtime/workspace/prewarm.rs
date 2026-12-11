@@ -24,8 +24,8 @@ impl Resources {
     fn start(
         observation: &Observation,
         store: Option<&octarium_ui_store::ClientStore>,
-        features: &mut octarium_ui_runtime::feature::FeatureRegistry,
-        ctx: &mut octarium_ui_runtime::feature::PollContext<'_>,
+        workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
+        turn: &mut super::super::lifecycle::WorkerTurn<'_>,
     ) -> Self {
         let owner: Arc<dyn std::any::Any + Send + Sync> = observation.workspace.clone();
         let target = octarium_ui_runtime::scope::PrewarmTarget {
@@ -36,9 +36,9 @@ impl Resources {
             owner: &owner,
             store,
         };
-        features.notify_prewarm(
-            octarium_ui_runtime::feature::PrewarmEvent::Start(&target),
-            ctx,
+        workers.event(
+            octarium_ui_runtime::worker::WorkerEvent::PrewarmStart { target: &target },
+            turn,
         );
         Self {
             features_settled: false,
@@ -72,7 +72,7 @@ impl Worker {
             task_outcomes,
             ..
         } = self;
-        let features = workspace_runtime.features_mut();
+        let workers = workspace_runtime.workers_mut();
         let candidates = octarium_ui_workspace::prewarm::candidates(
             workspace_rows(model),
             |backend_id| model.projects_for_backend(backend_id),
@@ -107,11 +107,10 @@ impl Worker {
                 {
                     return None;
                 }
-                let mut ctx = octarium_ui_runtime::feature::PollContext {
-                    now: Instant::now(),
-                    stopping: stop.load(Ordering::Acquire),
+                let mut turn = super::super::lifecycle::WorkerTurn {
+                    stop,
+                    request,
                     active_request: model.request,
-                    current_request: request,
                     scope_healthy: false,
                     tasks,
                     ui_wake,
@@ -120,31 +119,32 @@ impl Worker {
                     ready.resources = Some(Resources::start(
                         &ready.observation,
                         presentation.get(),
-                        features,
-                        &mut ctx,
+                        workers,
+                        &mut turn,
                     ));
                 }
                 let Some(resources) = ready.resources.as_mut() else {
                     return Some(ready.settled());
                 };
                 if Instant::now() >= resources.deadline {
-                    features.notify_prewarm(
-                        octarium_ui_runtime::feature::PrewarmEvent::Cancel {
+                    workers.event(
+                        octarium_ui_runtime::worker::WorkerEvent::PrewarmCancel {
                             workspace: ready.observation.workspace.key(),
                             service: &ready.observation.service,
                         },
-                        &mut ctx,
+                        &mut turn,
                     );
                     resources.features_settled = true;
                     return Some(ready.settled());
                 }
-                resources.features_settled = features.notify_prewarm(
-                    octarium_ui_runtime::feature::PrewarmEvent::Poll {
+                workers.event(
+                    octarium_ui_runtime::worker::WorkerEvent::PrewarmPoll {
                         workspace: ready.observation.workspace.key(),
                         service: &ready.observation.service,
                     },
-                    &mut ctx,
+                    &mut turn,
                 );
+                resources.features_settled = !workers.poll(&mut turn);
                 Some(ready.settled())
             },
             |key| {
@@ -155,23 +155,22 @@ impl Worker {
             },
         );
         if evicted.iter().any(|ready| ready.resources.is_some()) {
-            let mut ctx = octarium_ui_runtime::feature::PollContext {
-                now: Instant::now(),
-                stopping: stop.load(Ordering::Acquire),
+            let mut turn = super::super::lifecycle::WorkerTurn {
+                stop,
+                request,
                 active_request: model.request,
-                current_request: request,
                 scope_healthy: false,
                 tasks,
                 ui_wake,
             };
             for ready in evicted {
                 if ready.resources.is_some() {
-                    features.notify_prewarm(
-                        octarium_ui_runtime::feature::PrewarmEvent::Cancel {
+                    workers.event(
+                        octarium_ui_runtime::worker::WorkerEvent::PrewarmCancel {
                             workspace: ready.observation.workspace.key(),
                             service: &ready.observation.service,
                         },
-                        &mut ctx,
+                        &mut turn,
                     );
                 }
             }

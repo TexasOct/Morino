@@ -2,6 +2,7 @@
 //!
 //! The window owns the registry of restore callbacks and the placement lookup;
 //! the terminal crate owns when a captured handoff stops being current.
+use crate::nsh::window::feature_states;
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
@@ -12,14 +13,15 @@ use octarium_ui_theme::occlusion::{Occlusion, PopupExit};
 
 use super::{
     Page, ViewState,
-    pane::{item::PaneItem, placement::ResourcePlacementId, projection::Pane},
+    pane::{placement::ResourcePlacementId, projection::Pane},
 };
+use octarium_ui_window::plugin::TabItem;
 
 #[cfg(test)]
 mod tests;
 
 pub(crate) type Restore = Rc<dyn Fn()>;
-pub(crate) type Registry = Rc<RefCell<Vec<(WorkspaceKey, PaneItem, FocusTarget, Restore)>>>;
+pub(crate) type Registry = Rc<RefCell<Vec<(WorkspaceKey, TabItem, FocusTarget, Restore)>>>;
 
 impl ViewState {
     /// Only an explicit command can await its own popup.
@@ -29,7 +31,7 @@ impl ViewState {
         resource: ResourcePlacementId,
         exit: PopupExit,
     ) {
-        self.terminal_window.focus.request_after_popup(
+        feature_states().terminal().focus.request_after_popup(
             request,
             exit,
             self.navigation_blocked(),
@@ -57,7 +59,8 @@ impl ViewState {
     }
 
     pub(crate) fn update_terminal_focus_blockers(&self, occlusion: Occlusion, other: bool) {
-        self.terminal_window
+        feature_states()
+            .terminal()
             .focus
             .update_blockers(occlusion.blocked() || other, || {
                 other || self.navigation_blocked()
@@ -65,18 +68,38 @@ impl ViewState {
     }
 
     pub(crate) fn request_terminal_focus(&self, request: u64) {
-        self.terminal_window
+        feature_states()
+            .terminal()
             .focus
             .request(request, || self.terminal_focus_capture(None));
     }
 
     pub(crate) fn try_terminal_focus(&self, request: u64, visible: bool) {
-        self.terminal_window.focus.poll(
+        // One frame's poll of the retained intent, through the task protocol.
+        use octarium_ui_window::window::task::{Task, TaskCx};
+
+        let task = octarium_ui_terminal::focus::FocusTask::new(
+            feature_states().terminal().focus,
             request,
-            visible,
-            |capture| capture.current(&self.terminal_focus_facts(request, capture)),
-            |capture| Some(self.restore_content_focus(&capture.workspace, &capture.target())),
+            move || visible,
+            {
+                let state = self.clone();
+                move |capture: &octarium_ui_terminal::focus::Capture| {
+                    capture.current(&state.terminal_focus_facts(request, capture))
+                }
+            },
+            {
+                let state = self.clone();
+                move |capture: &octarium_ui_terminal::focus::Capture| {
+                    Some(state.restore_content_focus(&capture.workspace, &capture.target()))
+                }
+            },
         );
+        let cancelled = || false;
+        let _ = task.poll(&TaskCx {
+            phase: octarium_ui_window::window::FramePhase::Frame,
+            cancelled: &cancelled,
+        });
     }
 
     /// One handoff's facts.
@@ -87,7 +110,7 @@ impl ViewState {
     fn terminal_focus_facts(&self, request: u64, capture: &Capture) -> Facts {
         let workspace = capture.workspace.clone();
         let leaf = capture.leaf;
-        let tab = PaneItem::terminal(request);
+        let tab = octarium_ui_terminal::kernel::TerminalTabs::item(request, None);
         let (selected, observation, service) = self
             .model
             .with_untracked(|model| (model.selected.clone(), model.request, model.service.clone()));
@@ -97,8 +120,9 @@ impl ViewState {
                 .as_ref()
                 .map_or((false, false, false), |resource| {
                     (
-                        self.terminal_window
-                            .mounts
+                        feature_states()
+                            .terminal()
+                            .mounts()
                             .projections()
                             .with_untracked(|projections| {
                                 projections
@@ -156,7 +180,7 @@ impl ViewState {
     pub(crate) fn register_content_focus(
         &self,
         workspace: WorkspaceKey,
-        item: PaneItem,
+        item: TabItem,
         target: FocusTarget,
         restore: Restore,
     ) {
@@ -174,7 +198,7 @@ impl ViewState {
     pub(crate) fn observe_content_focus(
         &self,
         workspace: &WorkspaceKey,
-        item: &PaneItem,
+        item: &TabItem,
         target: FocusTarget,
     ) {
         if self

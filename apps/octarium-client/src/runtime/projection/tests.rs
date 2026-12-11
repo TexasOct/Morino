@@ -62,26 +62,21 @@ impl DirectoryReplica for EmptyReplica {
     }
 }
 fn install_files(worker: &mut Worker) -> FilesHandle<RemoteWorkspace> {
-    let env = octarium_ui_runtime::feature::RuntimeEnv {
+    let env = octarium_ui_runtime::worker::RuntimeEnv {
         request: worker.request.clone(),
         stop: worker.stop.clone(),
         worker_notify: Arc::new(tokio::sync::Notify::new()),
         ui_wake: worker.ui_wake.clone(),
         client_directory: std::path::PathBuf::new(),
     };
-    let mut handles = octarium_ui_runtime::feature::FeatureHandles::default();
+    let (files, files_feature) = octarium_ui_files::plugin::build::<RemoteWorkspace, _>(
+        &env,
+        crate::preferences::ClientDraftPersistenceHost,
+    );
     worker.with_workspace_runtime(|_, ws| {
-        octarium_ui_files::runtime::install::<RemoteWorkspace, _>(
-            &env,
-            &mut handles,
-            ws.features_mut(),
-            crate::preferences::ClientDraftPersistenceHost,
-        );
+        ws.workers_mut().register(Box::new(files_feature));
     });
-    handles
-        .get::<FilesHandle<RemoteWorkspace>>()
-        .expect("files feature installed")
-        .clone()
+    files
 }
 fn actor(worker: &mut Worker, files: &FilesHandle<RemoteWorkspace>) {
     let scope = scope();

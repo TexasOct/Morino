@@ -62,10 +62,15 @@ pub struct Admissions {
 impl Admissions {
     /// Navigation/stop and registration share this gate. Withdrawal only wins
     /// before the coordinator's final Admission CAS; dispatched originals live on.
+    ///
+    /// The fence is invalidated first, so every waiting token stops being live
+    /// even while registration holds the queue lock (`with_waiting`). Cleaning
+    /// the list is best effort and never blocks navigation.
     pub fn withdraw(&self) {
-        let mut waiting = self.waiting.lock_or_recover();
         let _ = self.fence.invalidate();
-        Self::withdraw_waiting(&mut waiting);
+        if let Ok(mut waiting) = self.waiting.try_lock() {
+            Self::withdraw_waiting(&mut waiting);
+        }
     }
 
     pub fn advance(&self, request: &AtomicU64, stop: &AtomicBool, next: u64) -> Result<(), String> {

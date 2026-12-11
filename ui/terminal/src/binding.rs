@@ -24,7 +24,7 @@ mod admission;
 mod closing;
 mod retained;
 mod saved;
-pub use crate::plugin::{TerminalHandle, install};
+pub use crate::plugin::{TerminalHandle, build};
 pub use admission::{Admission, BindingOwner};
 pub use retained::Retained;
 pub use saved::SavedTerminal;
@@ -100,6 +100,41 @@ impl<O> Binding<O> {
 }
 
 impl<O> PartialEq for Binding<O> {
+    fn eq(&self, other: &Self) -> bool {
+        self.request == other.request
+            && self.authority_request == other.authority_request
+            && self.scope == other.scope
+    }
+}
+
+/// One active binding as the retained view reads it, without the owner type.
+///
+/// The view mounts the native leaf and compares the binding set; the owner is
+/// only used for launch and admission, which stay on the client side.
+#[derive(Clone)]
+pub struct BindingView {
+    pub request: u64,
+    pub authority_request: u64,
+    pub controller: TerminalController,
+    pub scope: TerminalScope,
+    pub opener: PtyOpener,
+    pub agent_intent: Option<TerminalAgentRestore>,
+}
+
+impl<O> From<&Binding<O>> for BindingView {
+    fn from(binding: &Binding<O>) -> Self {
+        Self {
+            request: binding.request,
+            authority_request: binding.authority_request,
+            controller: binding.controller.clone(),
+            scope: binding.scope.clone(),
+            opener: binding.opener.clone(),
+            agent_intent: binding.agent_intent.clone(),
+        }
+    }
+}
+
+impl PartialEq for BindingView {
     fn eq(&self, other: &Self) -> bool {
         self.request == other.request
             && self.authority_request == other.authority_request

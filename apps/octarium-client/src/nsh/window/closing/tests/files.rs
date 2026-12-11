@@ -132,8 +132,9 @@ fn decision(action: EditorAction) {
         });
         harness.add_editor(editor.clone());
         let pane = Pane::new(&state.for_leaf(0));
-        pane.open_file(PaneItem::file(file.clone()));
-        pane.close(&PaneItem::file(file.clone()));
+        let item = octarium_ui_files::plugin::kernel::item(key().workspace, file.clone());
+        pane.open_file(item.clone());
+        pane.close(&item);
         let queue = state.closes.get();
         let id = queue.requests[0].id;
         assert_eq!(queue.requests[0].phase, ClosePhase::Pending);
@@ -153,7 +154,7 @@ fn decision(action: EditorAction) {
             Some(id),
         );
         assert!(editor.view().documents.iter().any(|d| d.file == file));
-        assert!(pane.items().get().contains(&PaneItem::file(file.clone())));
+        assert!(pane.items().get().contains(&item));
         state.decide_file_close(id, action);
         if action == EditorAction::CancelClose {
             wait(|| {
@@ -161,14 +162,14 @@ fn decision(action: EditorAction) {
                 state.closes.get().requests.is_empty()
             });
             assert!(editor.view().documents.iter().any(|d| d.file == file));
-            assert!(pane.items().get().contains(&PaneItem::file(file)));
+            assert!(pane.items().get().contains(&item));
         } else {
             wait(|| {
                 state.poll_close_jobs();
                 state.closes.get().requests.is_empty()
             });
             assert!(!editor.view().documents.iter().any(|d| d.file == file));
-            assert!(!pane.items().get().contains(&PaneItem::file(file)));
+            assert!(!pane.items().get().contains(&item));
         }
         assert_eq!(
             source.saves.load(Ordering::Relaxed),

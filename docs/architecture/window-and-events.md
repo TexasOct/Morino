@@ -80,7 +80,7 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 | 标签拖放 | `TabDrag`、`DragSession` 和命中位置是共享数据与回调；标签类型记录可提供准备与轮询钩子；没有钩子时直接进入提交流程 | [`ui/window::dock::drag`](../../ui/window/src/dock/drag.rs) 管测量与拖动状态；Shell 的 [`drag/gesture.rs`](../../apps/octarium-client/src/nsh/window/drag/gesture.rs) 管手势与预览，[`drop_tab_to`](../../apps/octarium-client/src/nsh/window/drag.rs) 提交布局变更，`kinds/drag.rs` 接入资源准备。 |
 | 标签与布局保存、恢复 | 恢复选择与宿主的钩子按标签类型注册；布局编解码单独维护；保存的 Dock 数据不是原生窗口坐标 | Shell 的 [`restore_dock`](../../apps/octarium-client/src/nsh/window/persistence.rs) 重建分栏和标签，由 `kinds/persistence.rs` 与 `kinds/restore.rs` 解释各类记录并恢复选择或宿主状态。 |
 
-新增嵌入页面只需提供页面工厂。新增标签类型时，在 [`PaneItem`](../../ui/window/src/pane.rs)（以及需要自定义载荷的 `PanePayload`）接入标签身份，再到 [`window/kinds.rs`](../../apps/octarium-client/src/nsh/window/kinds.rs) 的 `builtins()` 添加一条记录：先提供 `TabKind`，再按需指定选择、关闭、拖放与恢复钩子。需要 Dock 内容工厂的标签在 `dock/body.rs` 装配。不要为缺省行为另写空实现。[`ResourceIdentity`](../../ui/window/src/placement.rs) 与 [`Placements`](../../ui/window/src/placement.rs) 由 `ui/window` 持有通用结构。
+新增页面只需提供 [`PageContribution`](../../ui/window/src/plugin/page.rs)，由插件列表安装进 `WindowHost`。新增标签类型时，在功能自己的 crate 里构造 [`TabItem`](../../ui/window/src/plugin/ids.rs)：`TabKey` 同时是放置身份和合并键，`payload` 是功能自有数据，窗口不 downcast。实现 [`TabKind`](../../ui/window/src/plugin/tab.rs)，并按需实现 `TabClose`、`TabDrag`、`TabPersistence`；每个方法都有默认实现，缺省行为不要另写空实现。最后在客户端 `plugins()` 列表加一行。窗口不内建任何业务 kind：资源身份统一为 [`ResourceId`](../../ui/window/src/plugin/ids.rs)，由 [`Placements`](../../ui/window/src/placement.rs) 与 `ResourcePlacementId` 持有；Dock 内容来自 `TabKind::body()` 返回的闭包；跨功能请求走 [`EventBus`](../../ui/window/src/window/bus.rs)，窗口动作走 `WindowCommands`。
 
 ## 如何构建一个功能模块
 

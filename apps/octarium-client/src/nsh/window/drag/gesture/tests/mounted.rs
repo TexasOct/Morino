@@ -1,4 +1,5 @@
 //! Public Core responder negotiation; native AppKit hit-testing is a separate gate.
+use crate::nsh::window::feature_states;
 use std::{
     collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
@@ -20,6 +21,7 @@ thread_local! {
 #[component]
 fn GestureFixture() -> impl IntoElement {
     let state = ViewState::fixture_unavailable();
+    crate::nsh::window::states::mount_test_window(&state);
     let tab_state = state.clone();
     let root = element_ref();
     let topology = state.topology;
@@ -48,8 +50,11 @@ fn GestureFixture() -> impl IntoElement {
                     state.clone(),
                     computed(|| true),
                     move || {
-                        PaneItem::session(
-                            octarium_ui_sessions::store::rows(&tab_state.stores)[0]
+                        octarium_ui_sessions::window::identity::item(
+                            &feature_states()
+                                .sessions_store()
+                                .map(octarium_ui_sessions::store::rows)
+                                .unwrap_or_default()[0]
                                 .key
                                 .clone(),
                         )
@@ -74,14 +79,23 @@ fn GestureFixture() -> impl IntoElement {
                 )
                 .child(when(
                     {
-                        let stores = second.stores.clone();
-                        move || octarium_ui_sessions::store::len(&stores) > 1
+                        let stores = feature_states().sessions_store();
+                        move || {
+                            stores
+                                .map(octarium_ui_sessions::store::len)
+                                .unwrap_or_default()
+                                > 1
+                        }
                     },
                     {
-                        let stores = second.stores.clone();
+                        let stores = feature_states().sessions_store();
                         move || {
-                            let item = PaneItem::session(
-                                octarium_ui_sessions::store::rows(&stores)[1].key.clone(),
+                            let item = octarium_ui_sessions::window::identity::item(
+                                &stores
+                                    .map(octarium_ui_sessions::store::rows)
+                                    .unwrap_or_default()[1]
+                                    .key
+                                    .clone(),
                             );
                             let span = element_ref();
                             second.dock_drag.register_tab(LeafId(0), item, span);
@@ -275,8 +289,7 @@ fn native_move_claim_keeps_latest_page_position_until_async_measurement_and_rele
         let destination = Pane::new(&state.for_leaf(1)).items().get();
         assert_eq!(destination.len(), 1);
         assert!(
-            destination[0]
-                .as_session()
+            octarium_ui_sessions::window::identity::key(&destination[0])
                 .is_some_and(|key| key.session.to_string() == "a")
         );
         assert!(!state.dock_drag.gesture.active().get());
@@ -317,8 +330,8 @@ fn composition_cancels_pending_release_even_if_it_ends_before_measurement() {
     mounted.touch("drag tab", TouchPhase::Start, (150.0, 95.0));
     mounted.touch("drag tab", TouchPhase::Move, (1699.0, 680.0));
     mounted.touch("drag tab", TouchPhase::End, (1699.0, 680.0));
-    mounted.engine(|state| state.files_window.composing.set(true));
-    mounted.engine(|state| state.files_window.composing.set(false));
+    mounted.engine(|_state| feature_states().files().window().composing.set(true));
+    mounted.engine(|_state| feature_states().files().window().composing.set(false));
     mounted.settle();
     mounted.engine(|state| {
         assert_eq!(state.topology.get().leaves(), vec![LeafId(0)]);
@@ -350,8 +363,12 @@ fn measured_header_marker_and_commit_use_the_same_drop_slot() {
     mounted.settle();
     mounted.engine(|state| {
         assert_eq!(state.topology.get().leaves(), vec![LeafId(0)]);
-        let rows = octarium_ui_sessions::store::rows(&state.stores);
-        let expected = [1, 0].map(|i| PaneItem::session(rows[i].key.clone()));
+        let rows = feature_states()
+            .sessions_store()
+            .map(octarium_ui_sessions::store::rows)
+            .unwrap_or_default();
+        let expected =
+            [1, 0].map(|i| octarium_ui_sessions::window::identity::item(&rows[i].key.clone()));
         assert_eq!(Pane::new(&state).items().get(), expected);
         assert!(state.dock_drag.gesture.preview().get().is_none());
     });

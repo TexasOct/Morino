@@ -25,8 +25,7 @@ pub mod tab;
 #[cfg(test)]
 mod tests;
 pub mod tiled;
-pub use crate::window::GitWindow;
-pub use dock::{GIT_DOCK, GitDockPage, GitDockProps, mount as mount_dock, tile_opener};
+pub use dock::{GIT_DOCK, GitDockPage, GitDockProps};
 
 /// The window's resolved, reactive locale; changing it preserves Git selections.
 pub type GitCopy = ReadSignal<Rc<RefCell<I18n>>>;

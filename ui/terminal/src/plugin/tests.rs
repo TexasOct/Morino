@@ -5,7 +5,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Instant,
 };
 
 use octarium_api::{BackendError, BackendId, ServiceId, WorkspaceKey};
@@ -17,11 +16,11 @@ use octarium_ui_ipc::{
     outbound::Outbound,
     request::{RequestError, Requests},
 };
-use octarium_ui_plugin::api::{
-    runtime::{PollContext, RuntimeEnv},
-    scope::{DetachReason, ScopeAttachment},
+use octarium_ui_runtime::{
+    scope::ScopeAttachment,
+    tasks::{FeatureTasks, TaskRunner},
+    worker::{DetachReason, RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
 };
-use octarium_ui_runtime::tasks::TaskRunner;
 use tokio::sync::Notify;
 
 use super::*;
@@ -89,8 +88,40 @@ fn map_err(error: RequestError) -> BackendError {
     BackendError::new(octarium_api::ErrorCode::Closed, error.to_string())
 }
 
+#[derive(Default)]
+struct Host {
+    request: u64,
+    tasks: TaskRunner,
+}
+
+impl WorkerHost for Host {
+    fn request(&self) -> u64 {
+        self.request
+    }
+
+    fn stopping(&self) -> bool {
+        false
+    }
+
+    fn tasks(&mut self) -> &mut dyn FeatureTasks {
+        &mut self.tasks
+    }
+
+    fn wake_ui(&self) {}
+
+    fn advance(
+        &mut self,
+        next: u64,
+        commit: &mut dyn FnMut() -> Result<(), String>,
+    ) -> Result<(), String> {
+        commit()?;
+        self.request = next;
+        Ok(())
+    }
+}
+
 #[test]
-fn install_attaches_parks_on_navigate_and_clears_on_link_lost() {
+fn worker_attaches_parks_on_navigate_and_clears_on_link_lost() {
     let env = RuntimeEnv {
         request: Arc::new(AtomicU64::new(10)),
         stop: Arc::new(AtomicBool::new(false)),
@@ -98,7 +129,7 @@ fn install_attaches_parks_on_navigate_and_clears_on_link_lost() {
         ui_wake: Arc::new(Notify::new()),
         client_directory: PathBuf::new(),
     };
-    let (handle, mut feature) = install::<TestOwner>(&env);
+    let (handle, mut feature) = build::<TestOwner>(&env);
     let requests = test_requests();
     let service = ServiceId {
         backend: BackendId::parse("term-plugin").unwrap(),
@@ -117,16 +148,7 @@ fn install_attaches_parks_on_navigate_and_clears_on_link_lost() {
     let wrong_owner: Arc<dyn Any + Send + Sync> = Arc::new(123_u32);
     let good_owner: Arc<dyn Any + Send + Sync> = owner;
 
-    let mut tasks = TaskRunner::default();
-    let mut ctx = PollContext {
-        now: Instant::now(),
-        stopping: false,
-        active_request: 10,
-        current_request: &env.request,
-        scope_healthy: true,
-        tasks: &mut tasks,
-        ui_wake: &env.ui_wake,
-    };
+    let mut host = Host::default();
 
     let bad_attachment = ScopeAttachment {
         request: 10,
@@ -142,74 +164,89 @@ fn install_attaches_parks_on_navigate_and_clears_on_link_lost() {
         hints: &(),
         map_request_error: map_err,
     };
-    assert!(
-        feature
-            .on_scope_attached(&bad_attachment, &mut ctx)
-            .is_err()
+    feature.event(
+        WorkerEvent::ScopeAttached {
+            scope: &bad_attachment,
+        },
+        &mut host,
     );
+    assert!(handle.current().is_none());
 
     let attachment = ScopeAttachment {
         owner: &good_owner,
         ..bad_attachment
     };
-    feature.on_scope_attached(&attachment, &mut ctx).unwrap();
+    feature.event(WorkerEvent::ScopeAttached { scope: &attachment }, &mut host);
     let first = handle.current().expect("attached binding");
     assert_eq!(first.request, 10);
 
     // Navigate parks the active slot but preserves the current binding for adoption.
-    feature
-        .on_scope_detached(DetachReason::Navigate, &mut ctx)
-        .unwrap();
+    feature.event(
+        WorkerEvent::ScopeDetached {
+            scope: &attachment,
+            reason: DetachReason::Unselected,
+        },
+        &mut host,
+    );
     assert!(handle.current().is_none());
 
     env.request.store(11, Ordering::Release);
-    ctx.active_request = 11;
+    host.request = 11;
     let reattach = ScopeAttachment {
         request: 11,
         ..attachment
     };
-    feature.on_scope_attached(&reattach, &mut ctx).unwrap();
+    feature.event(WorkerEvent::ScopeAttached { scope: &reattach }, &mut host);
     let adopted = handle.current().expect("adopted binding");
     assert_eq!(adopted.request, 10);
     assert_eq!(adopted.authority_request, 11);
 
-    // LinkLost clears the current lookup so the next attach prepares a fresh binding.
-    feature
-        .on_scope_detached(DetachReason::LinkLost, &mut ctx)
-        .unwrap();
+    // A stop clears the current lookup so the next attach prepares a fresh binding.
+    feature.event(
+        WorkerEvent::ScopeDetached {
+            scope: &reattach,
+            reason: DetachReason::Stopped,
+        },
+        &mut host,
+    );
     assert!(handle.current().is_none());
 
     env.request.store(12, Ordering::Release);
-    ctx.active_request = 12;
+    host.request = 12;
     let fresh_attach = ScopeAttachment {
         request: 12,
         ..attachment
     };
-    feature.on_scope_attached(&fresh_attach, &mut ctx).unwrap();
+    feature.event(
+        WorkerEvent::ScopeAttached {
+            scope: &fresh_attach,
+        },
+        &mut host,
+    );
     let fresh = handle.current().expect("fresh binding");
     assert_eq!(fresh.request, 12);
 
-    feature.on_workspace_archived(&workspace, &mut ctx);
-    feature.on_shutdown(&mut ctx);
+    feature.event(WorkerEvent::Archived { key: &workspace }, &mut host);
+    feature.event(WorkerEvent::Shutdown, &mut host);
     assert!(handle.current().is_none());
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[test]
-fn terminal_window_state_tracks_composing_mounts() {
+fn window_mounts_track_composing_pins() {
     use nsh_core::element::reactive::{Runtime, create_root};
 
-    use crate::window::TerminalWindowState;
+    use crate::view::WindowMounts;
 
     let runtime = Runtime::default();
     let _entered = runtime.enter();
-    let (owner, state) = create_root(TerminalWindowState::default);
-    assert!(!state.mounts.composing().get());
-    let (mount_owner, mount) = create_root(|| state.mounts.mount(1));
+    let (owner, mounts) = create_root(WindowMounts::default);
+    assert!(!mounts.composing().get());
+    let (mount_owner, mount) = create_root(|| mounts.mount(1));
     mount.composing().set(true);
-    assert!(state.mounts.composing().get());
+    assert!(mounts.composing().get());
     mount.composing().set(false);
-    assert!(!state.mounts.composing().get());
+    assert!(!mounts.composing().get());
     mount_owner.dispose();
     owner.dispose();
 }

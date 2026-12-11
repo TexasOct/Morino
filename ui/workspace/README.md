@@ -5,11 +5,12 @@ Foundational, low-coupling workspace framework crate for the Octarium client.
 The production Worker uses `selection` to correlate foreground completions with
 an admitted request and workspace, and `prewarm` to manage background opens,
 observation retention, and promotion to the foreground. `runtime` provides
-`WorkspaceHandle` / `WorkspaceRuntime` (which also owns and ticks
-`octarium_ui_runtime::feature::FeatureRegistry` on behalf of mounted plugins)
-covering workspace archive, project/workspace rename, workspace creation, host
-settings, local TLS, and draft worktrees. `window` re-exports the workspace
-window lifecycle types from [octarium-ui-plugin](../plugin/README.md).
+`WorkspaceHandle` / `WorkspaceRuntime` covering workspace archive,
+project/workspace rename, workspace creation, host settings, local TLS, and draft
+worktrees. `workers::WorkspaceWorkers` owns the mounted
+[`octarium_ui_runtime::worker::WorkerPlugin`](../runtime/README.md) list and
+dispatches lifecycle events to it through the client's `WorkerHost`; the runtime
+never holds a feature registry or a global handle table.
 `controller`, `observation`, and `snapshot` own workspace ordering, registry
 projection, and observation state. The app supplies
 daemon routing, task scheduling, and narrow host adapters.

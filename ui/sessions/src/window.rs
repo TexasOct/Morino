@@ -21,12 +21,13 @@ pub mod first_prompt;
 mod first_send;
 mod first_workspace;
 mod hosts;
+pub mod identity;
 pub mod kind;
 mod placement;
 mod reclaim;
 pub mod tab;
 
-pub use crate::plugin::SessionsPlugin;
+pub use crate::plugin::window as sessions_window;
 pub use actions::{
     CreationStatus, create_session, dispatch_created_sessions, navigate_messages,
     reconcile_selection, request_history,
@@ -37,11 +38,9 @@ pub use first_workspace::{FirstWorkspaceApi, WorkspaceOpening};
 pub use hosts::ComposerHostContext;
 use octarium_domain::workspace::SessionTabLabels;
 use octarium_ui_message::view::SendFlightHost;
+use octarium_ui_window::placement::{Placements, ResourcePlacementId};
+use octarium_ui_window::plugin::{ResourceId, TabItem};
 use octarium_ui_window::window::close::{CloseHandle, ClosePromptItem};
-use octarium_ui_window::{
-    pane::PaneItem,
-    placement::{Placements, ResourceIdentity, ResourcePlacementId},
-};
 pub use placement::{
     CommitSessionPlacement, ComposerPlacement, DestinationAvailable, EnsureComposer,
     ReplacementAdmitted, RequestSessionFocus, SelectedSessionLeaf, SessionPublication,
@@ -61,15 +60,22 @@ use crate::{
     reading::row::SessionRow,
     runtime::SessionsHandle,
     window::first_prompt::{Handoff, workspace::Creation as WorkspaceCreation},
+    window::identity::SessionIdentity,
     window::tab::{CloseSnapshot, close_summary},
 };
 
 pub const HOST_SOFT_LIMIT: usize = 8;
 pub const FIRST_SEND_DOCK_TIME: Duration = Duration::from_millis(240);
 
-/// Window-scoped Sessions state registered in `WindowFeatureHandles`.
+/// Window-scoped Sessions state owned by the Sessions plugin.
+///
+/// The store and every signal here are created under the window's owner, so
+/// the window releases them with the plugin instead of looking them up in a
+/// global table.
 #[derive(Clone)]
 pub struct SessionsWindowState {
+    /// The session projection the window renders.
+    pub store: Signal<crate::store::SessionsStore>,
     pub port: Rc<RefCell<Option<Rc<dyn SessionPort>>>>,
     pub hosts: Signal<Vec<SessionComposerHost>>,
     pub instances: Signal<Vec<SessionInstance>>,
@@ -88,6 +94,11 @@ pub struct SessionsWindowState {
 }
 
 impl SessionsWindowState {
+    /// Build under a plugin install owner.
+    pub fn new_in(owner: &Owner, handle: Option<&SessionsHandle>) -> Self {
+        owner.run(|| Self::new(handle))
+    }
+
     /// Build from the runtime handle this window drives.
     ///
     /// The window owns the connection, so it hands over the handle; turning its
@@ -101,6 +112,7 @@ impl SessionsWindowState {
     /// Build around an already-admitted port, for fixtures and scripted peers.
     pub fn with_port(port: Option<Rc<dyn SessionPort>>) -> Self {
         Self {
+            store: signal(crate::store::SessionsStore::default()),
             port: Rc::new(RefCell::new(port)),
             hosts: signal(Vec::new()),
             instances: signal(Vec::new()),
@@ -344,9 +356,7 @@ impl SessionInstance {
                 || placements.with_untracked(|p| {
                     p.destinations.iter().any(|((w, _), tabs)| {
                         w == &instance.key.workspace
-                            && tabs
-                                .items
-                                .contains(&PaneItem::session(instance.key.clone()))
+                            && tabs.items.contains(&identity::item(&instance.key))
                     })
                 })
         };
@@ -382,58 +392,50 @@ impl FirstSend {
     }
 }
 
-pub fn closed_session(identity: &ResourceIdentity) -> Option<ClosedSession<'_>> {
-    let ResourceIdentity::Session {
+pub fn closed_session(resource: &ResourceId) -> Option<ClosedSession> {
+    let SessionIdentity {
         key,
         incarnation,
         generation,
         authority_request,
         service,
         ..
-    } = identity
-    else {
-        return None;
-    };
+    } = identity::decode_resource(resource)?;
     Some(ClosedSession {
         key,
-        incarnation: *incarnation,
-        generation: *generation,
-        request: *authority_request,
-        service: service.as_ref(),
+        incarnation,
+        generation,
+        request: authority_request,
+        service,
     })
 }
 
 pub fn confirms_session_close(
-    identity: &ResourceIdentity,
+    resource: &ResourceId,
     request: u64,
     service: Option<&ServiceId>,
     sessions: &[SessionRow],
 ) -> bool {
-    let ResourceIdentity::Session { revision, .. } = identity else {
+    let Some(identity) = identity::decode_resource(resource) else {
         return false;
     };
-    closed_session(identity)
-        .is_some_and(|session| session.confirms(*revision, request, service, sessions))
+    closed_session(resource)
+        .is_some_and(|session| session.confirms(identity.revision, request, service, sessions))
 }
 
-pub fn should_retire_session_host<'a>(
-    resource: &'a ResourcePlacementId,
+pub fn should_retire_session_host(
+    resource: &ResourcePlacementId,
     placements: &Placements,
-) -> Option<ClosedSession<'a>> {
-    let session = closed_session(&resource.identity)?;
+) -> Option<ClosedSession> {
+    let session = closed_session(&resource.resource)?;
     let retire = session.retires_host(placements.resources.keys().filter_map(|known| {
         if known.workspace != resource.workspace {
             return None;
         }
-        let ResourceIdentity::Session {
-            key, incarnation, ..
-        } = &known.identity
-        else {
-            return None;
-        };
+        let identity = identity::decode_resource(&known.resource)?;
         Some((
-            key,
-            *incarnation,
+            identity.key,
+            identity.incarnation,
             placement::same_close_owner(known, resource),
         ))
     }));
@@ -443,9 +445,9 @@ pub fn should_retire_session_host<'a>(
 pub fn admit_session_close(
     sessions: &SessionsHandle,
     workspace: &WorkspaceKey,
-    identity: &ResourceIdentity,
+    resource: &ResourceId,
 ) -> Result<Option<CloseHandle>, String> {
-    let Some(closed) = closed_session(identity) else {
+    let Some(closed) = closed_session(resource) else {
         return Err("Session close identity mismatch".into());
     };
     let (intent, handle) = CloseIntent::capture(
@@ -454,20 +456,20 @@ pub fn admit_session_close(
         closed.incarnation,
         closed.generation,
         closed.request,
-        closed.service.cloned(),
+        closed.service.clone(),
     )?;
     sessions.close_session(intent)?;
     Ok(Some(handle))
 }
 
 pub fn session_close_summary(
-    pane: Option<&[PaneItem]>,
+    items: Option<&[TabItem]>,
     sessions: &[SessionRow],
 ) -> Option<ClosePromptItem> {
-    let states = match pane {
+    let states = match items {
         Some(items) => items
             .iter()
-            .filter_map(PaneItem::as_session)
+            .filter_map(identity::key)
             .filter_map(|key| sessions.iter().find(|row| &row.key == key))
             .map(|row| row.state.clone())
             .collect(),

@@ -1,12 +1,13 @@
 //! Drives the real Pane -> window Job -> Connection intent -> Worker -> original
 //! RequestQueue completion path, without starting a connection/daemon or PTY.
+use crate::nsh::window::feature_states;
 use nsh_core::{ApproxTextEngine, Core, Points, Size, element::Root, prelude::*};
 use octarium_api::{Backend, BackendError, Command, CommandResult, ErrorCode};
 use octarium_ui_sessions::reading::row::{RowRecord, SessionRow};
 use octarium_ui_window::dock::tiling::LeafId;
 
 use crate::{
-    nsh::window::{closing::*, pane::item::PaneItem},
+    nsh::window::closing::*,
     runtime::tests::session_closing::{Harness, Transport, finish, key, prepared},
 };
 
@@ -68,14 +69,17 @@ use std::sync::Arc;
 fn setup(transport: &Arc<Transport>) -> (ViewState, Harness) {
     let mut harness = Harness::new(transport);
     let state = ViewState::fixture(harness.detach());
+    crate::nsh::window::states::mount_test_window(&state);
     state.model.update(|m| {
         m.request = 1;
         m.selected = Some(key().workspace);
         m.service = Some(transport.identity());
     });
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        store.rows = vec![row("a"), row("b")];
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            store.rows = vec![row("a"), row("b")];
+        });
+    }
     let leaf = state.for_leaf(0);
     for name in ["a", "b"] {
         leaf.select_session(row(name).key.clone());
@@ -85,26 +89,31 @@ fn setup(transport: &Arc<Transport>) -> (ViewState, Harness) {
 // Keep current exact capture/confirmation guards: revision drift occurs only
 // after confirmation, while the original owner is already closing.
 fn revision_ten(state: &ViewState) {
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        for row in &mut store.rows {
-            row.revision = 10;
-        }
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            for row in &mut store.rows {
+                row.revision = 10;
+            }
+        });
+    }
     for name in ["a", "b"] {
         state.for_leaf(0).select_session(row(name).key.clone());
     }
     assert!(state.placements.with_untracked(|p| {
         p.resources
             .keys()
-            .all(|r| matches!(r.identity, ResourceIdentity::Session { revision: 10, .. }))
+            .filter_map(|r| octarium_ui_sessions::window::identity::decode_resource(&r.resource))
+            .all(|identity| identity.revision == 10)
     }));
 }
 fn observed_revision_eleven(state: &ViewState) {
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        for row in &mut store.rows {
-            row.revision = 11;
-        }
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            for row in &mut store.rows {
+                row.revision = 11;
+            }
+        });
+    }
     // Model publication and exact placement refresh are observations of the
     // same owner. Simulate them without admitting replacement/navigation work.
     state.placements.update(|p| {
@@ -113,9 +122,11 @@ fn observed_revision_eleven(state: &ViewState) {
             .iter()
             .map(|(resource, leaf)| {
                 let mut resource = resource.clone();
-                if let ResourceIdentity::Session { revision, .. } = &mut resource.identity {
-                    *revision = 11;
-                }
+                let mut identity =
+                    octarium_ui_sessions::window::identity::decode_resource(&resource.resource)
+                        .unwrap();
+                identity.revision = 11;
+                resource.resource = octarium_ui_sessions::window::identity::resource(&identity);
                 (resource, *leaf)
             })
             .collect::<Vec<_>>();
@@ -132,13 +143,15 @@ fn revision_drift_individual_success_removes_original_tab_and_placement() {
         revision_ten(&state);
         let pane = Pane::new(&state.for_leaf(0));
         let closed = row("b").key.clone();
-        pane.close(&PaneItem::session(closed.clone()));
+        pane.close(&octarium_ui_sessions::window::identity::item(
+            &closed.clone(),
+        ));
         let id = state.closes.get().requests[0].id;
         let capture = pane.confirm_close(id).unwrap();
-        assert!(matches!(
-            capture.resources[0].1,
-            ResourceIdentity::Session { revision: 10, .. }
-        ));
+        assert!(
+            octarium_ui_sessions::window::identity::decode_resource(&capture.resources[0].1)
+                .is_some_and(|identity| identity.revision == 10)
+        );
         observed_revision_eleven(&state);
         harness.pump();
         prepared(&transport, closed.clone());
@@ -151,13 +164,16 @@ fn revision_drift_individual_success_removes_original_tab_and_placement() {
             !pane
                 .items()
                 .get()
-                .contains(&PaneItem::session(closed.clone()))
+                .contains(&octarium_ui_sessions::window::identity::item(
+                    &closed.clone()
+                ))
         );
         assert!(
             state
                 .placements
                 .with_untracked(|p| !p.resources.keys().any(|r| {
-                    matches!(&r.identity, ResourceIdentity::Session { key, .. } if key == &closed)
+                    octarium_ui_sessions::window::identity::decode_resource(&r.resource)
+                        .is_some_and(|identity| identity.key == closed)
                 }))
         );
         assert_eq!(state.for_leaf(0).selected.get(), Some(row("a").key.clone()));
@@ -229,27 +245,31 @@ fn partial_success(drift: bool) {
         harness.pump();
         finish(&transport, Ok(CommandResult::Applied { revision: 0 }));
         harness.pump();
-        state.files_window.composing.set(true);
+        feature_states().files().window().composing.set(true);
         state.poll_close_jobs();
         harness.pump();
         assert!(
             pane.items()
                 .get()
-                .contains(&PaneItem::session(closed.clone()))
+                .contains(&octarium_ui_sessions::window::identity::item(
+                    &closed.clone()
+                ))
         );
         assert_eq!(
             transport.commands.lock().unwrap().len(),
             2,
             "composition must delay settlement and the next admission without replaying success"
         );
-        state.files_window.composing.set(false);
+        feature_states().files().window().composing.set(false);
         state.poll_close_jobs();
         harness.pump();
         assert!(
             !pane
                 .items()
                 .get()
-                .contains(&PaneItem::session(closed.clone())),
+                .contains(&octarium_ui_sessions::window::identity::item(
+                    &closed.clone()
+                )),
             "successful identity must settle before another resource can fail"
         );
         let surviving = match &transport.commands.lock().unwrap()[2] {
@@ -271,7 +291,9 @@ fn partial_success(drift: bool) {
         ));
         assert_eq!(
             pane.items().get(),
-            vec![PaneItem::session(surviving.clone())]
+            vec![octarium_ui_sessions::window::identity::item(
+                &surviving.clone()
+            )]
         );
         assert!(state.topology.get().contains(LeafId(0)));
         assert!(state.close_jobs.contains(id));
@@ -295,7 +317,9 @@ fn unrelated_workspace_focus_does_not_revoke_confirmed_close_or_remove_current_t
         let transport = Transport::new(1);
         let (state, mut harness) = setup(&transport);
         let pane = Pane::new(&state.for_leaf(0));
-        pane.close(&PaneItem::session(row("b").key.clone()));
+        pane.close(&octarium_ui_sessions::window::identity::item(
+            &row("b").key.clone(),
+        ));
         let id = state.closes.get().requests[0].id;
         pane.confirm_close(id).unwrap();
         harness.pump();
@@ -305,7 +329,9 @@ fn unrelated_workspace_focus_does_not_revoke_confirmed_close_or_remove_current_t
             m.request = 2;
             m.selected = Some(other.clone());
         });
-        octarium_ui_sessions::store::write(&state.stores, |store| store.rows.clear());
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| store.rows.clear());
+        }
         prepared(&transport, row("b").key.clone());
         harness.pump();
         finish(&transport, Ok(CommandResult::Applied { revision: 0 }));
@@ -317,15 +343,19 @@ fn unrelated_workspace_focus_does_not_revoke_confirmed_close_or_remove_current_t
             m.request = 1;
             m.selected = Some(key().workspace);
         });
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            store.rows = vec![row("a")];
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.rows = vec![row("a")];
+            });
+        }
         // Returning with a real current row must not resurrect the settled tab.
         assert!(
             !pane
                 .items()
                 .get()
-                .contains(&PaneItem::session(row("b").key.clone()))
+                .contains(&octarium_ui_sessions::window::identity::item(
+                    &row("b").key.clone()
+                ))
         );
         assert_eq!(transport.commands.lock().unwrap().len(), 2);
     });
@@ -361,20 +391,24 @@ fn replacement_survives(authority: u64, incarnation: Option<u64>, generation: Op
         replacement.incarnation = incarnation;
         replacement.generation = generation;
         state.model.update(|m| m.request = authority);
-        octarium_ui_sessions::store::write(&state.stores, |store| {
-            store.rows.retain(|r| r.key != closed);
-            store.rows.push(replacement.clone());
-        });
+        if let Some(signal) = feature_states().sessions_store() {
+            signal.update(|store| {
+                store.rows.retain(|r| r.key != closed);
+                store.rows.push(replacement.clone());
+            });
+        }
         let exact = ResourcePlacementId {
             workspace: key().workspace,
-            identity: ResourceIdentity::Session {
-                authority_request: authority,
-                service: Some(transport.identity()),
-                key: closed.clone(),
-                incarnation,
-                generation,
-                revision: 0,
-            },
+            resource: octarium_ui_sessions::window::identity::resource(
+                &octarium_ui_sessions::window::identity::SessionIdentity {
+                    authority_request: authority,
+                    service: Some(transport.identity()),
+                    key: closed.clone(),
+                    incarnation,
+                    generation,
+                    revision: 0,
+                },
+            ),
         };
         state
             .placements
@@ -395,7 +429,9 @@ fn replacement_survives(authority: u64, incarnation: Option<u64>, generation: Op
         assert!(
             pane.items()
                 .get()
-                .contains(&PaneItem::session(closed.clone()))
+                .contains(&octarium_ui_sessions::window::identity::item(
+                    &closed.clone()
+                ))
         );
         assert!(
             state
@@ -413,7 +449,11 @@ fn replacement_survives(authority: u64, incarnation: Option<u64>, generation: Op
         state.poll_close_jobs();
         state.poll_close_jobs();
         assert!(state.topology.get().contains(LeafId(0)));
-        assert!(pane.items().get().contains(&PaneItem::session(closed)));
+        assert!(
+            pane.items()
+                .get()
+                .contains(&octarium_ui_sessions::window::identity::item(&closed))
+        );
     });
 }
 #[test]
@@ -430,7 +470,7 @@ fn expired_admission(commit: bool) {
         let transport = Transport::new(1);
         let (state, mut harness) = setup(&transport);
         let pane = Pane::new(&state.for_leaf(0));
-        let item = PaneItem::session(row("b").key.clone());
+        let item = octarium_ui_sessions::window::identity::item(&row("b").key.clone());
         pane.close(&item);
         let id = state.closes.get().requests[0].id;
         pane.confirm_close(id).unwrap();
@@ -506,7 +546,9 @@ fn actual_unknown_keeps_window_capture_original_operation_and_blocks_second_subm
         let transport = Transport::new(1);
         let (state, mut harness) = setup(&transport);
         let pane = Pane::new(&state.for_leaf(0));
-        pane.close(&PaneItem::session(row("b").key.clone()));
+        pane.close(&octarium_ui_sessions::window::identity::item(
+            &row("b").key.clone(),
+        ));
         let request = state.closes.get().requests[0].clone();
         let capture = pane.confirm_close(request.id).unwrap();
         harness.pump();

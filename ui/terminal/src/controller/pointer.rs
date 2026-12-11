@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use octarium_sync::PoisonExt;
 
 use super::operation::OperationId;
-use crate::input_protocol::Button;
+use crate::input::Button;
 
 /// Why an observation cannot acquire the retained pointer lane yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

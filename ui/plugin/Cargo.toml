@@ -4,9 +4,12 @@ name              = "octarium-ui-plugin"
 version.workspace = true
 
 [dependencies]
+nsh-core.workspace                = true
 octarium-api.workspace            = true
 octarium-domain.workspace         = true
 octarium-ui-ipc.workspace         = true
 octarium-ui-plugin-wire.workspace = true
+octarium-ui-runtime.workspace     = true
 octarium-ui-store.workspace       = true
+octarium-ui-window.workspace      = true
 tokio.workspace                   = true

@@ -31,9 +31,9 @@ mod drag;
 pub use drag::DragAuthority;
 use navigation::{ActivationState, PreparedOpen, TicketState};
 pub use navigation::{
-    ActivationTicket, FileNavigation, NavigationOrigin, OpenReceipt, OpenTicket, OpenedFile,
-    OriginObservation, WindowActivation, WindowNavigationEffect, WindowNavigationRegistration,
-    WindowTick, register_window_navigation,
+    ActivationTicket, FileNavigation, Intent, NavigationOrigin, OpenReceipt, OpenTicket,
+    OpenedFile, OriginObservation, WindowActivation, WindowNavigationEffect,
+    WindowNavigationRegistration, WindowTick, register_window_navigation,
 };
 pub mod draft_scope;
 pub mod restore;

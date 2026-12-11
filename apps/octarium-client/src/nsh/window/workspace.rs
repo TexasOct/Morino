@@ -1,4 +1,5 @@
 //! Window workspace selection and reconnect admission.
+use crate::nsh::window::feature_states;
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
 
@@ -85,8 +86,8 @@ impl ViewState {
                         )?;
                         selection.record_admitted(request, key.clone());
                         batch(|| {
-                            state
-                                .sessions_window
+                            feature_states()
+                                .sessions()
                                 .first_send_opening(request, key.clone());
                             state.present_workspace_selection(selection);
                         });
@@ -429,7 +430,7 @@ impl ViewState {
         let state = self.clone();
         computed(move || {
             state.connection.is_none()
-                || state.sessions_window.first_workspace_in_progress()
+                || feature_states().sessions().first_workspace_in_progress()
                 || state.navigation_blocked()
                 || state.model.with(|model| !model.connected)
         })
@@ -493,7 +494,7 @@ impl ViewState {
         };
         match workspace.create_workspace(request, service.clone(), project, title, worktree_base) {
             Ok(receipt) => {
-                self.sessions_window.start_workspace_creation(
+                feature_states().sessions().start_workspace_creation(
                     request,
                     service,
                     receipt,
@@ -511,7 +512,8 @@ impl ViewState {
     }
 
     pub(super) fn poll_workspace_creation(&self) {
-        self.sessions_window
+        feature_states()
+            .sessions()
             .poll_workspace_creation(&self.first_workspace_api());
     }
 
@@ -622,7 +624,7 @@ impl ViewState {
                         && let Some(session) = tabs
                             .selected
                             .as_ref()
-                            .and_then(crate::nsh::window::pane::item::PaneItem::as_session)
+                            .and_then(octarium_ui_sessions::window::identity::key)
                         && !hints.contains(session)
                         && !self.dock_session_closed(&key, session)
                     {
@@ -679,7 +681,9 @@ impl ViewState {
                 model.error = None;
                 model.status = Status::OpeningWorkspace;
             });
-            octarium_ui_sessions::store::write(&self.stores, |store| store.rows.clear());
+            if let Some(signal) = feature_states().sessions_store() {
+                signal.update(|store| store.rows.clear());
+            }
         });
     }
 }
@@ -693,7 +697,7 @@ mod tests {
     use octarium_domain::{SessionId, workspace::WorkspaceId};
 
     use super::*;
-    use crate::nsh::window::pane::{item::PaneItem, projection::Pane};
+    use crate::nsh::window::pane::projection::Pane;
 
     #[test]
     fn admitted_workspace_switch_publishes_only_target_pane_items() {
@@ -711,6 +715,7 @@ mod tests {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let (owner, state) = create_root(|| {
             let state = ViewState::fixture_unavailable().for_leaf(0);
+            crate::nsh::window::states::mount_test_window(&state);
             state.model.update(|model| model.selected = Some(outgoing));
             state.selected.set(Some(session.clone()));
             state.placements.update(|placements| {
@@ -718,21 +723,29 @@ mod tests {
                     .destinations
                     .entry((incoming.clone(), LeafId(0)))
                     .or_default();
-                target.items = vec![PaneItem::terminal(7)];
+                target.items = vec![octarium_ui_terminal::kernel::TerminalTabs::item(7, None)];
             });
             let items = Pane::new(&state).items();
             let seen = Rc::clone(&seen);
             effect(move || seen.borrow_mut().push(items.get()));
             state
         });
-        assert_eq!(*seen.borrow(), vec![vec![PaneItem::session(session)]]);
+        assert_eq!(
+            *seen.borrow(),
+            vec![vec![octarium_ui_sessions::window::identity::item(&session)]]
+        );
         seen.borrow_mut().clear();
 
         let mut selection = state.workspace_selection.get_untracked();
         selection.record_admitted(7, incoming.clone());
         state.present_workspace_selection(selection);
 
-        assert_eq!(*seen.borrow(), vec![vec![PaneItem::terminal(7)]]);
+        assert_eq!(
+            *seen.borrow(),
+            vec![vec![octarium_ui_terminal::kernel::TerminalTabs::item(
+                7, None
+            )]]
+        );
         assert!(state.selected.get_untracked().is_none());
         state.model.with_untracked(|model| {
             assert_eq!(model.selected.as_ref(), Some(&incoming));

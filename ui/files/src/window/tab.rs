@@ -1,13 +1,11 @@
 //! Tab lifecycle, persistence codecs, restore sequencing, and close policy for Files.
 
-use std::collections::HashSet;
-
 use nsh_core::prelude::{Signal, batch};
 use octarium_api::WorkspaceKey;
-use octarium_domain::workspace::{WorkspaceFileId, WorkspacePanelPayload};
+use octarium_domain::workspace::WorkspaceFileId;
 use octarium_ui_window::{
-    pane::PaneItem,
-    placement::{Placements, ResourceIdentity},
+    placement::Placements,
+    plugin::{ResourceId, TabItem},
     window::close::{CloseDecision, CloseKind, ClosePromptItem},
 };
 
@@ -24,33 +22,18 @@ impl FilesWindowState {
     }
 }
 
-/// Encode a retained file tab into its saved panel payload.
-pub fn save_file_tab(item: &PaneItem) -> Option<WorkspacePanelPayload> {
-    item.as_file().map(restore::saved_tab)
-}
-
-/// Decode a saved file payload and record it in the workspace's unopened-file set.
-pub fn restore_file_tab(
-    workspace: &WorkspaceKey,
-    payload: WorkspacePanelPayload,
-    unopened: &mut HashSet<(WorkspaceKey, WorkspaceFileId)>,
-) -> Option<PaneItem> {
-    let WorkspacePanelPayload::File(file) = payload else {
-        return None;
-    };
-    unopened.insert((workspace.clone(), file.clone()));
-    Some(PaneItem::file(file))
-}
-
 /// Admit a restored selected file tab into the window's active editor navigation.
 pub fn restore_file_host(
     window: &FilesWindowState,
     api: &FilesWindowApi,
-    item: &PaneItem,
+    item: &TabItem,
     workspace: &WorkspaceKey,
     placements: &Placements,
 ) {
-    let Some(file) = item.as_file() else {
+    let Some(file) = item
+        .payload::<crate::plugin::kernel::FileTabData>()
+        .map(|data| &data.file)
+    else {
         return;
     };
     let Some(editor) = api.file_editor(workspace) else {
@@ -61,13 +44,9 @@ pub fn restore_file_host(
         if &resource.workspace != workspace || *leaf != api.leaf_id() {
             return None;
         }
-        match &resource.identity {
-            ResourceIdentity::File {
-                file: known,
-                incarnation,
-            } if known == file => Some(*incarnation),
-            _ => None,
-        }
+        crate::plugin::kernel::FileResource::from_id(&resource.resource)
+            .filter(|known| &known.workspace == workspace && &known.file == file)
+            .map(|known| known.incarnation)
     });
     if let Some(navigation) = restore::selected_navigation(editor, file, placed, navigation_pending)
     {
@@ -79,12 +58,16 @@ pub fn restore_file_host(
 pub fn close_unopened_file(
     window: &FilesWindowState,
     api: &FilesWindowApi,
-    item: &PaneItem,
+    item: &TabItem,
+    unopened: bool,
     placements: Signal<Placements>,
-    closed_tabs: Signal<Vec<(WorkspaceKey, PaneItem)>>,
+    closed_tabs: Signal<Vec<(WorkspaceKey, TabItem)>>,
     collapse_empty_panes: impl FnOnce(),
 ) -> bool {
-    let Some(file) = item.as_file() else {
+    let Some(file) = item
+        .payload::<crate::plugin::kernel::FileTabData>()
+        .map(|data| &data.file)
+    else {
         return false;
     };
     if api.navigation_blocked() || api.leaf_close_locked(api.leaf_id()) {
@@ -104,9 +87,7 @@ pub fn close_unopened_file(
     }
     let id = api.leaf_id();
     let logical_only = placements.with_untracked(|placements| {
-        placements
-            .unopened_files
-            .contains(&(workspace.clone(), file.clone()))
+        unopened
             && placements
                 .destinations
                 .get(&(workspace.clone(), id))
@@ -117,10 +98,8 @@ pub fn close_unopened_file(
                 .chain(placements.canonical.values())
                 .any(|resource| {
                     resource.workspace == workspace
-                        && matches!(
-                            &resource.identity,
-                            ResourceIdentity::File { file: known, .. } if known == file
-                        )
+                        && crate::plugin::kernel::FileResource::from_id(&resource.resource)
+                            .is_some_and(|known| &known.file == file)
                 })
     });
     if !logical_only {
@@ -129,9 +108,6 @@ pub fn close_unopened_file(
     window.cancel_preparation(api);
     batch(|| {
         placements.update(|placements| {
-            placements
-                .unopened_files
-                .remove(&(workspace.clone(), file.clone()));
             if let Some(tabs) = placements.destinations.get_mut(&(workspace.clone(), id)) {
                 tabs.items.retain(|known| known != item);
                 if tabs.selected.as_ref() == Some(item) {
@@ -142,6 +118,73 @@ pub fn close_unopened_file(
         closed_tabs.update(|closed| closed.push((workspace, item.clone())));
         collapse_empty_panes();
     });
+    true
+}
+
+/// Close one restored tab that the editor never opened.
+///
+/// The plugin host supplies the window facts; nothing here names the client
+/// window. Returns whether the close was handled locally.
+pub fn close_unopened(
+    window: &FilesWindowState,
+    host: &dyn crate::plugin::kernel::FilesHost,
+    item: &TabItem,
+    unopened: bool,
+) -> bool {
+    let Some(file) = item
+        .payload::<crate::plugin::kernel::FileTabData>()
+        .map(|data| &data.file)
+    else {
+        return false;
+    };
+    if host.navigation_blocked() || host.leaf_close_locked(host.leaf()) {
+        return false;
+    }
+    let Some(workspace) = host.selected_workspace() else {
+        return false;
+    };
+    if host.active_editor(&workspace).is_some() {
+        return false;
+    }
+    let Some(placements) = host.placements() else {
+        return false;
+    };
+    let Some(closed_tabs) = host.closed_tabs() else {
+        return false;
+    };
+    let id = host.leaf();
+    let logical_only = placements.with_untracked(|placements| {
+        unopened
+            && placements
+                .destinations
+                .get(&(workspace.clone(), id))
+                .is_some_and(|tabs| tabs.items.contains(item))
+            && !placements
+                .resources
+                .keys()
+                .chain(placements.canonical.values())
+                .any(|resource| {
+                    resource.workspace == workspace
+                        && crate::plugin::kernel::FileResource::from_id(&resource.resource)
+                            .is_some_and(|known| &known.file == file)
+                })
+    });
+    if !logical_only {
+        return false;
+    }
+    batch(|| {
+        placements.update(|placements| {
+            if let Some(tabs) = placements.destinations.get_mut(&(workspace.clone(), id)) {
+                tabs.items.retain(|known| known != item);
+                if tabs.selected.as_ref() == Some(item) {
+                    tabs.selected = tabs.items.last().cloned();
+                }
+            }
+        });
+        closed_tabs.update(|closed| closed.push((workspace, item.clone())));
+        host.collapse_empty_panes();
+    });
+    let _ = window;
     true
 }
 
@@ -161,15 +204,15 @@ fn active_file_label(api: &FilesWindowApi) -> Option<crate::view::editor::FileTa
     file_tab_label(&editor.view())
 }
 
-pub fn confirms_workspace_file_close(api: &FilesWindowApi, identity: &ResourceIdentity) -> bool {
+pub fn confirms_workspace_file_close(api: &FilesWindowApi, resource: &ResourceId) -> bool {
     api.selected_workspace()
         .and_then(|workspace| api.file_editor(&workspace))
-        .is_some_and(|editor| super::confirms_file_close(&editor, identity))
+        .is_some_and(|editor| super::confirms_file_close(&editor, resource))
 }
 
 pub fn workspace_file_close_requirement(
     api: &FilesWindowApi,
-    item: &PaneItem,
+    item: &TabItem,
     connected: bool,
 ) -> CloseKind {
     super::file_close_requirement(item, active_file_label(api), connected)
@@ -177,7 +220,7 @@ pub fn workspace_file_close_requirement(
 
 pub fn workspace_file_close_summary(
     api: &FilesWindowApi,
-    pane: Option<&[PaneItem]>,
+    pane: Option<&[TabItem]>,
     active_file: Option<&WorkspaceFileId>,
     retained_editors: &[Editor],
 ) -> Option<ClosePromptItem> {

@@ -14,11 +14,13 @@ mod install_exit;
 #[cfg(any(target_os = "macos", test))]
 mod launch;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+mod plugins;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod process;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod ui;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-mod window;
+pub(crate) mod window;
 
 /// Retained native views the desktop hosts mount, plus the seam the native
 /// probes build directly. Feature crates supply the protocol these speak.

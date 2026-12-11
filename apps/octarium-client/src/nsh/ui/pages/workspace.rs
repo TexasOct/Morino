@@ -156,7 +156,7 @@ pub(in crate::nsh) fn workspace_tiles(
     syntax: Option<octarium_ui_syntax::service::SyntaxService>,
 ) -> impl IntoElement {
     use octarium_ui_window::dock::projection as tiles;
-    let (file_family, terminal_font) = content_fonts;
+    let (file_family, _terminal_font) = content_fonts;
     let (workspace_visible, early_header) = presentation;
     let model = state.model;
     let opening = computed(move || model.with(|model| model.status == Status::OpeningWorkspace));
@@ -267,7 +267,6 @@ pub(in crate::nsh) fn workspace_tiles(
         super::super::dock::content::ContentStyle {
             file_family,
             ui_family,
-            terminal_font,
             copy,
             syntax,
         },

@@ -38,6 +38,7 @@ fn observed(name: &str, kind: TerminalAgentKind) -> Arc<TerminalAgentSnapshot> {
 #[component]
 fn MetadataFixture() -> impl IntoElement {
     let state = ViewState::fixture_unavailable();
+    crate::nsh::window::states::mount_test_window(&state);
     state
         .model
         .update(|model| model.selected = Some(key("metadata").workspace));
@@ -50,9 +51,9 @@ fn MetadataFixture() -> impl IntoElement {
     let no = computed(|| false);
     let noop: Rc<dyn Fn()> = Rc::new(|| {});
     for (request, source) in [(10, first), (20, second)] {
-        state
-            .terminal_window
-            .mounts
+        feature_states()
+            .terminal()
+            .mounts()
             .projections_for_test()
             .update(|projections| {
                 projections.insert(
@@ -121,9 +122,9 @@ fn MetadataFixture() -> impl IntoElement {
         .child(view().label("configure agent profile").on_press({
             let state = state.clone();
             move || {
-                state
-                    .terminal_window
-                    .mounts
+                feature_states()
+                    .terminal()
+                    .mounts()
                     .projections_for_test()
                     .update(|projections| {
                         projections.get_mut(&10).unwrap().agent_kind = Some(TerminalAgentKind::Pi);
@@ -131,9 +132,9 @@ fn MetadataFixture() -> impl IntoElement {
             }
         }))
         .child(view().label("remove agent profile").on_press(move || {
-            state
-                .terminal_window
-                .mounts
+            feature_states()
+                .terminal()
+                .mounts()
                 .projections_for_test()
                 .update(|projections| {
                     projections.get_mut(&10).unwrap().agent_kind = None;

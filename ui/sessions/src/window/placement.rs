@@ -1,16 +1,20 @@
-//! Reconcile exact resource authority without replacing a native composer on revision changes.
+//! Reconcile exact resource authority without replacing a native composer on
+//! revision changes.
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 use octarium_i18n::message::MessageId;
 use octarium_ui_window::dock::tiling::LeafId;
 use octarium_ui_window::{
-    pane::PaneItem,
-    placement::{Placements, ResourceIdentity, ResourcePlacementId},
+    placement::{Placements, ResourcePlacementId},
+    window::EventBus,
 };
 
 use crate::reading::row::SessionRow;
 
-use super::{HostId, SessionsWindowState};
+use super::{
+    HostId, SessionsWindowState,
+    identity::{self, SessionIdentity},
+};
 
 pub struct SessionPublication<'a> {
     pub request: u64,
@@ -33,14 +37,14 @@ impl SessionPublication<'_> {
         let row = self.rows.iter().find(|row| &row.key == key)?;
         Some(ResourcePlacementId {
             workspace: key.workspace.clone(),
-            identity: ResourceIdentity::Session {
+            resource: identity::resource(&SessionIdentity {
                 key: key.clone(),
                 authority_request: self.request,
                 service: self.service.cloned(),
                 incarnation: row.incarnation,
                 generation: row.generation,
                 revision: row.revision,
-            },
+            }),
         })
     }
 }
@@ -65,7 +69,7 @@ impl SessionPublication<'_> {
                 .destinations
                 .get(&(view.window_workspace.clone(), view.leaf))
                 .and_then(|tabs| tabs.selected.as_ref())
-                .and_then(PaneItem::as_session)
+                .and_then(identity::key)
                 .is_some_and(|key| !self.rows.iter().any(|row| &row.key == key))
         {
             return Some(MessageId::SessionReadingLoading);
@@ -90,37 +94,17 @@ impl SessionPublication<'_> {
 
 /// Close identity is owned by the kind: a session's observational transcript
 /// revision is not part of its close owner, every other identity is exact.
-/// Reached through [`TabKind::same_close_owner`](octarium_ui_window::window::tab::TabKind::same_close_owner).
+/// Reached through [`TabKind::same_close_owner`](octarium_ui_window::plugin::TabKind::same_close_owner).
 pub(crate) fn same_close_owner(a: &ResourcePlacementId, b: &ResourcePlacementId) -> bool {
     if a.workspace != b.workspace {
         return false;
     }
-    match (&a.identity, &b.identity) {
-        (
-            ResourceIdentity::Session {
-                authority_request: a_request,
-                key: a_key,
-                service: a_service,
-                incarnation: a_incarnation,
-                generation: a_generation,
-                ..
-            },
-            ResourceIdentity::Session {
-                authority_request: b_request,
-                key: b_key,
-                service: b_service,
-                incarnation: b_incarnation,
-                generation: b_generation,
-                ..
-            },
-        ) => {
-            a_request == b_request
-                && a_key == b_key
-                && a_service == b_service
-                && a_incarnation == b_incarnation
-                && a_generation == b_generation
-        }
-        _ => a.same_identity(b),
+    match (
+        identity::decode_resource(&a.resource),
+        identity::decode_resource(&b.resource),
+    ) {
+        (Some(a), Some(b)) => a.same_close_owner(&b),
+        _ => a == b,
     }
 }
 
@@ -151,24 +135,33 @@ impl SessionsWindowState {
         source: LeafId,
         resource: Option<ResourcePlacementId>,
         key: SessionKey,
-        bus: &octarium_ui_plugin::bus::EventBus,
+        bus: &EventBus,
     ) -> bool {
-        let ask = |event: SourceAvailable| bus.emit::<SourceAvailable, bool>(&event);
+        let ask = |event: SourceAvailable| bus.ask::<SourceAvailable, bool>(&event);
         let Some(resource) = resource.filter(|_| ask(SourceAvailable).unwrap_or(false)) else {
             return false;
         };
-        let item = PaneItem::session(key.clone());
+        let item = identity::item(&key);
         let target = placements
             .with_untracked(|placements| {
+                // The exact owner wins over a logical sibling: two entries can
+                // share one logical identity while only one is this resource.
                 placements
                     .resources
-                    .iter()
-                    .find_map(|(known, leaf)| {
-                        (placements.replaces(&resource, known)
-                            && bus
-                                .emit::<DestinationAvailable, bool>(&DestinationAvailable(*leaf))
-                                .unwrap_or(false))
-                        .then_some(*leaf)
+                    .get(&resource)
+                    .copied()
+                    .filter(|leaf| {
+                        bus.ask::<DestinationAvailable, bool>(&DestinationAvailable(*leaf))
+                            .unwrap_or(false)
+                    })
+                    .or_else(|| {
+                        placements.resources.iter().find_map(|(known, leaf)| {
+                            (placements.replaces(&resource, known)
+                                && bus
+                                    .ask::<DestinationAvailable, bool>(&DestinationAvailable(*leaf))
+                                    .unwrap_or(false))
+                            .then_some(*leaf)
+                        })
                     })
                     .or_else(|| {
                         placements
@@ -177,7 +170,7 @@ impl SessionsWindowState {
                             .find_map(|((workspace, leaf), tabs)| {
                                 (workspace == &key.workspace
                                     && bus
-                                        .emit::<DestinationAvailable, bool>(&DestinationAvailable(
+                                        .ask::<DestinationAvailable, bool>(&DestinationAvailable(
                                             *leaf,
                                         ))
                                         .unwrap_or(false)
@@ -187,26 +180,27 @@ impl SessionsWindowState {
                     })
             })
             .or_else(|| {
-                bus.emit::<SelectedSessionLeaf, Option<LeafId>>(&SelectedSessionLeaf(key.clone()))
+                bus.ask::<SelectedSessionLeaf, Option<LeafId>>(&SelectedSessionLeaf(key.clone()))
                     .flatten()
             })
             .unwrap_or(source);
-        let admitted = bus
-            .emit::<ReplacementAdmitted, bool>(&ReplacementAdmitted {
+        let replacement = bus
+            .ask::<ReplacementAdmitted, bool>(&ReplacementAdmitted {
                 resource: resource.clone(),
                 leaf: target,
             })
-            .unwrap_or(false)
-            && bus
-                .emit::<EnsureComposer, bool>(&EnsureComposer(key.clone()))
-                .unwrap_or(false)
-            && bus
-                .emit::<RequestSessionFocus, bool>(&RequestSessionFocus(key.clone()))
-                .unwrap_or(false);
+            .unwrap_or(false);
+        let composer = bus
+            .ask::<EnsureComposer, bool>(&EnsureComposer(key.clone()))
+            .unwrap_or(false);
+        let focus = bus
+            .ask::<RequestSessionFocus, bool>(&RequestSessionFocus(key.clone()))
+            .unwrap_or(false);
+        let admitted = replacement && composer && focus;
         if !admitted {
             return false;
         }
-        bus.send(CommitSessionPlacement {
+        let _ = bus.ask::<CommitSessionPlacement, ()>(&CommitSessionPlacement {
             resource,
             key,
             leaf: target,
@@ -222,9 +216,10 @@ impl SessionsWindowState {
     ) {
         let known = placements.with_untracked(|p| p.resources.clone());
         for (old, leaf) in known {
-            let ResourceIdentity::Session { key, .. } = &old.identity else {
+            let Some(session) = identity::decode_resource(&old.resource) else {
                 continue;
             };
+            let key = &session.key;
             let Some(row) = published.rows.iter().find(|row| &row.key == key) else {
                 continue;
             };

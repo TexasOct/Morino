@@ -17,6 +17,27 @@ fn leaf(id: PaneId) -> Result<u32, String> {
         .try_into()
         .map_err(|_| "Pane ID exceeds the native range".into())
 }
+/// A feature-owned envelope: kind, schema and its own payload.
+fn envelope(value: &serde_json::Value) -> Option<(String, u32, serde_json::Value)> {
+    let object = value.as_object()?;
+    let kind = object.get("kind")?.as_str()?.to_owned();
+    let schema = object.get("schema")?.as_u64()? as u32;
+    let payload = object.get("payload")?.clone();
+    Some((kind, schema, payload))
+}
+fn identity(tab: &TabContent) -> Result<String, String> {
+    match tab {
+        TabContent::Opaque {
+            owner_kind,
+            schema,
+            payload,
+        } => Ok(format!(
+            "opaque:{owner_kind}:{schema}:{}",
+            serde_json::to_string(payload).map_err(|error| error.to_string())?
+        )),
+        _ => Ok(serde_json::to_string(&payload(tab)?.key()).map_err(|error| error.to_string())?),
+    }
+}
 fn payload(tab: &TabContent) -> Result<Payload, String> {
     Ok(match tab {
         TabContent::Workspace {
@@ -37,6 +58,9 @@ fn payload(tab: &TabContent) -> Result<Payload, String> {
             id: id.clone(),
             restore: restore.clone(),
         },
+        TabContent::Opaque { .. } => {
+            return Err("A plugin tab has no domain payload".into());
+        }
         _ => return Err("Content tab has no mounted dock owner".into()),
     })
 }
@@ -47,7 +71,21 @@ fn project_tree(node: &PaneTree) -> Result<LayoutNode, String> {
             selected: selected.and_then(|sel| tabs.iter().position(|t| t.id == sel)),
             tabs: tabs
                 .iter()
-                .map(|t| payload(&t.content).map(|p| encode_panel_snapshot(&p)))
+                .map(|t| match &t.content {
+                    TabContent::Opaque {
+                        owner_kind,
+                        schema,
+                        payload,
+                    } => Ok(octarium_domain::workspace::encode_panel_snapshot_raw(
+                        owner_kind,
+                        serde_json::json!({
+                            "kind": owner_kind,
+                            "schema": schema,
+                            "payload": payload,
+                        }),
+                    )),
+                    content => payload(content).map(|p| encode_panel_snapshot(&p)),
+                })
                 .collect::<Result<_, _>>()?,
         },
         PaneTree::Split {
@@ -86,7 +124,7 @@ pub(super) fn desktop(layout: &WorkspaceLayout) -> Result<DesktopLayout, String>
 }
 #[derive(Default)]
 struct Ids {
-    by_key: HashMap<Key, TabId>,
+    by_key: HashMap<String, TabId>,
     highest: u64,
     split: u64,
 }
@@ -95,7 +133,7 @@ impl Ids {
         match node {
             PaneTree::Pane { tabs, .. } => {
                 for t in tabs {
-                    let key = payload(&t.content)?.key();
+                    let key = identity(&t.content)?;
                     if self.by_key.insert(key, t.id).is_some() {
                         return Err("Ambiguous tab identity".into());
                     }
@@ -118,32 +156,38 @@ impl Ids {
                         let PanelSnapshotInfo::Panel(value) = &t.info else {
                             return Err("Unsupported panel shape".to_owned());
                         };
-                        let DecodedPanelPayload::Known(p) =
-                            decode_panel_payload(value).map_err(|e| e.to_string())?
-                        else {
-                            return Err("Unknown panel identity".into());
+                        let content = if let Some((owner_kind, schema, payload)) = envelope(value) {
+                            TabContent::Opaque {
+                                owner_kind,
+                                schema,
+                                payload,
+                            }
+                        } else {
+                            let DecodedPanelPayload::Known(p) =
+                                decode_panel_payload(value).map_err(|e| e.to_string())?
+                            else {
+                                return Err("Unknown panel identity".into());
+                            };
+                            match p {
+                                Payload::Git => TabContent::Git,
+                                Payload::Browser { id, url } => TabContent::Browser { id, url },
+                                Payload::ManagedTerminal { id, restore } => {
+                                    TabContent::ManagedTerminal { id, restore }
+                                }
+                                _ => TabContent::Workspace { target: p.key() },
+                            }
                         };
-                        let key = p.key();
+                        let key = identity(&content)?;
                         let id = if let Some(id) = self.by_key.get(&key) {
                             *id
                         } else {
                             self.highest =
                                 self.highest.checked_add(1).ok_or("Tab ID exhaustion")?;
                             let id = TabId(NonZeroU64::new(self.highest).unwrap());
-                            self.by_key.insert(key.clone(), id);
+                            self.by_key.insert(key, id);
                             id
                         };
-                        Ok(Tab {
-                            id,
-                            content: match p {
-                                Payload::Git => TabContent::Git,
-                                Payload::Browser { id, url } => TabContent::Browser { id, url },
-                                Payload::ManagedTerminal { id, restore } => {
-                                    TabContent::ManagedTerminal { id, restore }
-                                }
-                                _ => TabContent::Workspace { target: key },
-                            },
-                        })
+                        Ok(Tab { id, content })
                     })
                     .collect::<Result<Vec<_>, String>>()?;
                 PaneTree::Pane {

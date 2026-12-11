@@ -1,7 +1,7 @@
 //! Leaf selection, splits and retained resource placement.
 use super::*;
 
-pub(crate) use octarium_ui_window::{pane as item, placement};
+pub(crate) mod placement;
 pub(crate) mod projection;
 
 impl octarium_ui_window::dock::projection::DockProjectionHost for ViewState {
@@ -144,7 +144,7 @@ impl ViewState {
                         && r.capture.resources.iter().any(|(_, identity)| {
                             let known = crate::nsh::window::pane::placement::ResourcePlacementId {
                                 workspace: resource.workspace.clone(),
-                                identity: identity.clone(),
+                                resource: identity.clone(),
                             };
                             self.placements
                                 .with_untracked(|p| p.replaces(resource, &known))
@@ -183,7 +183,7 @@ impl ViewState {
 
     /// Generic tab open used by feature entry points. The feature owns scope
     /// admission; the window only places the tab.
-    pub(crate) fn open_tab(&self, item: super::pane::item::PaneItem) -> bool {
+    pub(crate) fn open_tab(&self, item: octarium_ui_window::plugin::TabItem) -> bool {
         if self.navigation_blocked() || self.active().leaf_close_locked() {
             return false;
         }
@@ -213,35 +213,27 @@ impl ViewState {
         Some(id)
     }
 
-    // #[allow(dead_code)]
-    // pub(crate) fn split_selected_tab(&self, axis: Axis) -> Option<LeafId> {
-    //     let item = crate::nsh::window::pane::projection::Pane::new(self)
-    //         .selected()
-    //         .get_untracked()?;
-    //     let capture = self.capture_tab_drag(item)?;
-    //     self.drop_tab_at(
-    //         &capture,
-    //         self.leaf_id(),
-    //         match axis {
-    //             Axis::Horizontal => octarium_ui_window::dock::tiling::Edge::Right,
-    //             Axis::Vertical => octarium_ui_window::dock::tiling::Edge::Bottom,
-    //         },
-    //     )
-    // }
-
     /// Structural retirement is private to successful resource-close resolution.
     pub(crate) fn retire_closed_leaf(&self, id: LeafId) {
-        if self.files_window.activating.get_untracked() {
+        // An editor activation still holds this leaf's placement reservation.
+        if crate::nsh::window::feature_states()
+            .files
+            .as_ref()
+            .is_some_and(|files| files.window().activating.get_untracked())
+        {
             return;
         }
         let mut tree = self.topology.get_untracked();
         let Some(next) = tree.retire(id) else {
             return;
         };
+
         self.cancel_file_preparation();
+
         if next.0 == self.leaves.with_untracked(Vec::len) {
             self.append_leaf(next);
         }
+
         self.topology.set(tree);
         self.placements.update(|placements| {
             for leaf in placements.bodies.values_mut() {

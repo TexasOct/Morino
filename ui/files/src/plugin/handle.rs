@@ -13,10 +13,10 @@ use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_domain::files::FileOperationError;
 #[cfg(feature = "test-support")]
 use octarium_sync::PoisonExt;
-use octarium_ui_plugin::api::runtime::RuntimeEnv;
 #[cfg(feature = "test-support")]
 use octarium_ui_runtime::scope::ScopeStamp;
 use octarium_ui_runtime::scope::Scoped;
+use octarium_ui_runtime::worker::RuntimeEnv;
 
 use super::publication::{FilesPublication, Publisher};
 #[cfg(feature = "test-support")]
@@ -343,6 +343,11 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
         probe: impl FnOnce(&FileCreateObservation) + Send + 'static,
     ) {
         self.file_create_probe.probe_execute_reply(Box::new(probe));
+    }
+
+    /// Invalidate waiting file-create admissions; navigation and stop call this.
+    pub fn withdraw_file_create(&self) {
+        self.file_create_ingress.withdraw();
     }
 
     #[cfg(feature = "test-support")]

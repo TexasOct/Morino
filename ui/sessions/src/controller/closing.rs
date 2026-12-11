@@ -15,15 +15,15 @@ use octarium_ui_window::window::close::{CloseDecision, CloseHandle, CloseJob, Cl
 
 use crate::reading::row::SessionRow;
 
-pub struct ClosedSession<'a> {
-    pub key: &'a SessionKey,
+pub struct ClosedSession {
+    pub key: SessionKey,
     pub incarnation: Option<u64>,
     pub generation: Option<u64>,
     pub request: u64,
-    pub service: Option<&'a ServiceId>,
+    pub service: Option<ServiceId>,
 }
 
-impl ClosedSession<'_> {
+impl ClosedSession {
     pub fn confirms(
         &self,
         revision: u64,
@@ -32,9 +32,9 @@ impl ClosedSession<'_> {
         rows: &[SessionRow],
     ) -> bool {
         self.request == request
-            && self.service == service
+            && self.service.as_ref() == service
             && rows.iter().any(|row| {
-                &row.key == self.key
+                row.key == self.key
                     && row.incarnation == self.incarnation
                     && row.generation == self.generation
                     && row.revision == revision
@@ -49,12 +49,12 @@ impl ClosedSession<'_> {
         rows: &[SessionRow],
         selected: Option<&SessionKey>,
     ) -> bool {
-        selected == Some(self.key)
+        selected == Some(&self.key)
             && (workspace != Some(&self.key.workspace)
                 || (request == self.request
-                    && service == self.service
+                    && service == self.service.as_ref()
                     && !rows.iter().any(|row| {
-                        &row.key == self.key
+                        row.key == self.key
                             && (row.incarnation != self.incarnation
                                 || row.generation != self.generation)
                     })))
@@ -62,9 +62,9 @@ impl ClosedSession<'_> {
 
     /// The native identity is the session key and incarnation. A replacement
     /// authority can still use that same body.
-    pub fn retires_host<'a>(
+    pub fn retires_host(
         &self,
-        placements: impl IntoIterator<Item = (&'a SessionKey, Option<u64>, bool)>,
+        placements: impl IntoIterator<Item = (SessionKey, Option<u64>, bool)>,
     ) -> bool {
         !placements
             .into_iter()

@@ -12,8 +12,8 @@ use octarium_api::{
     Command, CommandResult, ErrorCode, RequestPoll, ServiceId, SessionKey, WorkspaceKey,
 };
 use octarium_client::service_tests::{
-    ClientDraftPersistenceHost, Connection, LocalFileTreePreferences, LocalProfile,
-    load_local_preferences, open_profile_preferences, open_remote_preferences,
+    ClientDraftPersistenceHost, ClientInstaller, Connection, LocalFileTreePreferences,
+    LocalProfile, load_local_preferences, open_profile_preferences, open_remote_preferences,
 };
 use octarium_client::{ClientControl, LocalDaemon, RemoteError, RemoteWorkspace};
 
@@ -31,28 +31,26 @@ use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 #[path = "runtime/native_history_pages.rs"]
 mod native_history_pages;
 
-fn install_features() -> octarium_ui_runtime::feature::FeatureInstaller {
-    Box::new(|env, handles, registry| {
-        let (handle, feature) = octarium_ui_git::runtime::install(env)?;
-        handles.insert(handle);
-        registry.register(feature);
+fn install_features() -> ClientInstaller {
+    Box::new(|env, owner, workers| {
+        let (handle, feature) = octarium_ui_git::plugin::install(env)?;
+        owner.git = Some(handle);
+        workers.register(feature);
         let (term_handle, term_feature) =
-            octarium_ui_terminal::binding::install::<RemoteWorkspace>(env);
-        handles.insert(term_handle);
-        registry.register(term_feature);
-        octarium_ui_files::runtime::install::<RemoteWorkspace, _>(
+            octarium_ui_terminal::binding::build::<RemoteWorkspace>(env);
+        owner.terminal = Some(term_handle);
+        workers.register(Box::new(term_feature));
+        let (files, files_feature) =
+            octarium_ui_files::plugin::build::<RemoteWorkspace, _>(env, ClientDraftPersistenceHost);
+        owner.files = Some(files);
+        workers.register(Box::new(files_feature));
+        let (sessions, sessions_feature) = octarium_ui_sessions::plugin::build::<RemoteWorkspace>(
             env,
-            handles,
-            registry,
-            ClientDraftPersistenceHost,
-        );
-        octarium_ui_sessions::runtime::install::<RemoteWorkspace>(
-            env,
-            handles,
-            registry,
             async_runtime::runtime().clone(),
             None,
         );
+        owner.sessions = Some(sessions);
+        workers.register(Box::new(sessions_feature));
         Ok(())
     })
 }

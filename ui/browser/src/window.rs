@@ -1,6 +1,6 @@
 //! Window-scoped URL state and narrow host port for client-owned browser tabs.
 
-use std::{future::Future, pin::Pin};
+use std::{collections::HashMap, future::Future, pin::Pin};
 
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey, workspace::BrowserLinksAction};
@@ -8,7 +8,10 @@ use octarium_domain::workspace::{
     BrowserTabId, BrowserUrl, SharedBrowserLink, WorkspacePanelPayload,
 };
 use octarium_ui_window::dock::tiling::LeafId;
-use octarium_ui_window::{pane::PaneItem, placement::BrowserUrls};
+use octarium_ui_window::plugin::TabItem;
+
+/// The last loaded URL of each browser tab, keyed by workspace and tab id.
+pub type BrowserUrls = HashMap<(WorkspaceKey, BrowserTabId), BrowserUrl>;
 
 /// Window-scoped URL table for client-owned browser dock tabs.
 #[derive(Clone)]
@@ -42,25 +45,30 @@ impl BrowserWindowState {
         });
     }
 
+    /// The saved layout payload for one browser `item`.
     pub fn save_tab(
         &self,
         workspace: &WorkspaceKey,
-        item: &PaneItem,
+        item: &TabItem,
     ) -> Option<WorkspacePanelPayload> {
-        let id = item.as_browser()?;
-        let url = self.url(workspace, id);
-        Some(WorkspacePanelPayload::Browser {
-            id: id.clone(),
-            url,
-        })
+        let id = crate::tab::tab_id(item)?;
+        let url = self.url(workspace, &id);
+        Some(WorkspacePanelPayload::Browser { id, url })
     }
 }
 
-pub fn restore_browser_tab(payload: WorkspacePanelPayload) -> Option<PaneItem> {
+/// The browser tab for one saved layout payload.
+pub fn restore_browser_tab(payload: WorkspacePanelPayload) -> Option<TabItem> {
     let WorkspacePanelPayload::Browser { id, .. } = payload else {
         return None;
     };
-    Some(PaneItem::browser(id))
+    Some(crate::tab::BrowserTab::item(id))
+}
+
+/// Ask the window to open a Browser tab in the given leaf.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenBrowser {
+    pub leaf: LeafId,
 }
 
 /// Bound workspace/service/leaf scope for workspace shared links queries.
@@ -87,7 +95,7 @@ pub struct BrowserApi {
     pub current_scope: std::rc::Rc<dyn Fn() -> Option<BrowserScope>>,
     pub is_scope_valid: std::rc::Rc<dyn Fn(&BrowserScope) -> bool>,
     pub leaf_id: LeafId,
-    pub is_browser_selected: std::rc::Rc<dyn Fn(&WorkspaceKey, &PaneItem) -> bool>,
+    pub is_browser_selected: std::rc::Rc<dyn Fn(&WorkspaceKey, &TabItem) -> bool>,
     pub should_save_url: std::rc::Rc<dyn Fn(&WorkspaceKey, LeafId, &BrowserTabId) -> bool>,
     pub open_browser_at: std::rc::Rc<dyn Fn(LeafId, Option<BrowserUrl>)>,
     pub request_links:
@@ -115,7 +123,7 @@ impl BrowserApi {
         self.leaf_id
     }
 
-    pub fn is_browser_selected(&self, workspace: &WorkspaceKey, item: &PaneItem) -> bool {
+    pub fn is_browser_selected(&self, workspace: &WorkspaceKey, item: &TabItem) -> bool {
         (self.is_browser_selected)(workspace, item)
     }
 

@@ -4,7 +4,7 @@ use nsh_core::{
     element::{Composition, WebNavigation},
     prelude::*,
 };
-use octarium_domain::workspace::BrowserUrl;
+use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_component::{
     button::{ButtonSize, ButtonTone, button, icon_button},
@@ -16,7 +16,6 @@ use octarium_ui_theme::{
     occlusion::Occlusion,
     style::{self, ColorRole, dimension, space},
 };
-use octarium_ui_window::pane::PaneItem;
 
 use crate::{tab::TabCopy, window::BrowserApi};
 
@@ -44,19 +43,18 @@ fn tool_icon(icon: &str) -> impl IntoElement {
 
 pub fn mount(
     host: BrowserApi,
-    item: PaneItem,
+    id: BrowserTabId,
     copy: TabCopy,
     interactive: Memo<bool>,
 ) -> AnyElement {
-    let (Some(workspace), Some(id)) = (host.selected_workspace(), item.as_browser().cloned())
-    else {
+    let Some(workspace) = host.selected_workspace() else {
         return view().into_element();
     };
     let links = use_context::<links::Links>();
     let open_links = host.clone();
     let links_tab = id.clone();
     let links_trigger = element_ref();
-    let key = (workspace.clone(), id);
+    let key = (workspace.clone(), id.clone());
     let urls = host.browser_window().urls;
     let initial = urls.with_untracked(|urls| {
         urls.get(&key)
@@ -93,7 +91,7 @@ pub fn mount(
     let leaf = host.leaf_id();
     let host_current = host.clone();
     let workspace_current = workspace.clone();
-    let item_current = item.clone();
+    let item_current = crate::tab::BrowserTab::item(id.clone());
     let current = move || host_current.is_browser_selected(&workspace_current, &item_current);
     let current_for_event = current.clone();
     let current_for_error = current.clone();

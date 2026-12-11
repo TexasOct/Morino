@@ -1,58 +1,64 @@
-//! Browser tab metadata used by window policy and Dock presentation.
+//! Browser tab identity and Dock presentation.
 
-use std::{any::Any, cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_domain::workspace::BrowserTabId;
 use octarium_i18n::message::MessageId;
 use octarium_ui_plugin_wire::KindId;
 use octarium_ui_theme::style::{self, dimension};
-use octarium_ui_window::window::tab::Tab;
+use octarium_ui_window::plugin::{self, TabItem, TabKey};
 
+/// The interface copy a browser tab renders in.
 pub type TabCopy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 
 pub const KIND_ID: KindId = KindId::from_static("browser");
-pub const REQUIRES_BACKEND: bool = false;
-
-struct BrowserTab(TabCopy);
 
 fn tr(copy: TabCopy, id: MessageId) -> String {
     copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
 }
 
-pub fn build_tab<'a>(
-    identity: &'a dyn Any,
-    host: Option<Box<dyn Any>>,
-) -> Option<Box<dyn Tab + 'a>> {
-    identity.downcast_ref::<BrowserTabId>()?;
-    Some(Box::new(BrowserTab(*host?.downcast::<TabCopy>().ok()?)))
+fn globe() -> AnyElement {
+    style::icon("globe")
+        .size(px(dimension::FILE_TREE_ICON))
+        .flex_none()
+        .into_element()
 }
 
-pub fn merge_key(identity: &dyn Any) -> Option<String> {
-    Some(identity.downcast_ref::<BrowserTabId>()?.as_str().to_owned())
+/// One Browser tab's appearance: the localized title and the globe.
+pub fn tab_parts(copy: TabCopy) -> plugin::TabParts {
+    plugin::TabParts::new(tr(copy, MessageId::BrowserTab), globe())
 }
 
-impl Tab for BrowserTab {
-    fn title(&self) -> String {
-        tr(self.0, MessageId::BrowserTab)
+/// A browser tab's own payload: the logical id the URL table is keyed by.
+#[derive(Clone, Debug)]
+pub struct BrowserTab {
+    id: BrowserTabId,
+}
+
+impl BrowserTab {
+    /// The window tab for one browser id.
+    ///
+    /// Restore uses this too, so it never has to round-trip through the saved
+    /// layout just to rebuild a tab.
+    pub fn item(id: BrowserTabId) -> TabItem {
+        TabItem::new(TabKey::new(KIND_ID, id.as_str()), Self { id })
     }
 
-    fn close_title(&self) -> String {
-        self.title()
+    pub fn id(&self) -> &BrowserTabId {
+        &self.id
     }
+}
 
-    fn accessibility(&self) -> String {
-        self.title()
+/// The browser payload of `item`, when it is a browser tab.
+pub fn browser_tab(item: &TabItem) -> Option<&BrowserTab> {
+    if item.key.kind != KIND_ID {
+        return None;
     }
+    item.payload::<BrowserTab>()
+}
 
-    fn dirty(&self) -> bool {
-        false
-    }
-
-    fn decoration(&self) -> AnyElement {
-        style::icon("globe")
-            .size(px(dimension::FILE_TREE_ICON))
-            .flex_none()
-            .into_element()
-    }
+/// The logical id of a browser `item`.
+pub fn tab_id(item: &TabItem) -> Option<BrowserTabId> {
+    browser_tab(item).map(|tab| tab.id.clone())
 }

@@ -1,14 +1,15 @@
 //! Leaf-local navigation with shared canonical placement and real-close custody.
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_window::plugin::TabItem;
 use octarium_ui_window::window::close::{CloseKind, ClosePhase, ClosePrompt};
 
-use super::placement::{Destinations, Placements, ResourceIdentity, ResourcePlacementId};
-use crate::nsh::window::pane::item::PaneItem;
+use super::placement::{Destinations, Placements, ResourcePlacementId};
+use crate::nsh::window::feature_states;
 use crate::nsh::window::{ViewState, closing::CloseCapture, kinds};
 
 /// Evaluates all tabs in a pane to decide whether closing the whole pane needs confirmation.
-fn assess_leaf_close(state: &ViewState, items: &[PaneItem]) -> CloseKind {
+fn assess_leaf_close(state: &ViewState, items: &[TabItem]) -> CloseKind {
     if items.is_empty() {
         return CloseKind::Direct;
     }
@@ -30,40 +31,33 @@ fn assess_leaf_close(state: &ViewState, items: &[PaneItem]) -> CloseKind {
         .with_items(summary),
     )
 }
+
 #[derive(Clone)]
 pub(crate) struct Pane {
     state: ViewState,
-    items: Memo<Vec<PaneItem>>,
-    selected: Memo<Option<PaneItem>>,
+    items: Memo<Vec<TabItem>>,
+    selected: Memo<Option<TabItem>>,
     #[cfg(test)]
     evaluations: std::rc::Rc<std::cell::Cell<(usize, usize)>>,
 }
-#[cfg(test)]
-thread_local! {
-    static PANE_CONSTRUCTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
 
 impl Pane {
-    #[cfg(test)]
-    pub(in crate::nsh::window) fn constructions() -> usize {
-        PANE_CONSTRUCTIONS.get()
-    }
-
     pub(crate) fn new(state: &ViewState) -> Self {
-        #[cfg(test)]
-        PANE_CONSTRUCTIONS.set(PANE_CONSTRUCTIONS.get() + 1);
-        let placements = state.placements;
-        let workspace = state.selected_workspace;
-        let id = state.leaf_id();
-        let surface = state.primary_surface;
-        let primaries = state.clone();
-        let primary_selection = state.clone();
         #[cfg(test)]
         let evaluations = std::rc::Rc::new(std::cell::Cell::new((0, 0)));
         #[cfg(test)]
         let item_evaluations = evaluations.clone();
         #[cfg(test)]
         let selection_evaluations = evaluations.clone();
+        #[cfg(test)]
+        PANE_CONSTRUCTIONS.set(PANE_CONSTRUCTIONS.get() + 1);
+
+        let placements = state.placements;
+        let workspace = state.selected_workspace;
+        let id = state.leaf_id();
+        let surface = state.primary_surface;
+        let primaries = state.clone();
+        let primary_selection = state.clone();
         // Receipt revisions update resource placement without changing logical tabs.
         let destination = computed(move || {
             let workspace = workspace.get()?;
@@ -75,8 +69,11 @@ impl Pane {
                 let (items, selected) = item_evaluations.get();
                 item_evaluations.set((items + 1, selected));
             }
-            let items =
-                destination.with(|d| d.as_ref().map(|d| d.items.clone()).unwrap_or_default());
+            let items: Vec<TabItem> = destination.with(|d| {
+                d.as_ref()
+                    .map(|d| d.items.iter().filter_map(kinds::pane_item).collect())
+                    .unwrap_or_default()
+            });
             let primary = kinds::primary(&primaries, workspace.get().as_ref());
             Self::tab_items(items, primary)
         });
@@ -86,7 +83,13 @@ impl Pane {
                 let (items, selected) = selection_evaluations.get();
                 selection_evaluations.set((items, selected + 1));
             }
-            let logical = || destination.with(|d| d.as_ref().and_then(|d| d.selected.clone()));
+            let logical = || {
+                destination.with(|d| {
+                    d.as_ref()
+                        .and_then(|d| d.selected.as_ref())
+                        .and_then(kinds::pane_item)
+                })
+            };
             if surface.get() {
                 return kinds::primary(&primary_selection, None).or_else(|| {
                     logical().filter(|item| kinds::is_primary(&primary_selection, &item.kind()))
@@ -104,7 +107,7 @@ impl Pane {
     }
     /// The primary tab is always present in its leaf; which tab that is comes
     /// from the registered primary kind.
-    fn tab_items(mut items: Vec<PaneItem>, primary: Option<PaneItem>) -> Vec<PaneItem> {
+    fn tab_items(mut items: Vec<TabItem>, primary: Option<TabItem>) -> Vec<TabItem> {
         if let Some(item) = primary
             && !items.contains(&item)
         {
@@ -117,7 +120,7 @@ impl Pane {
     /// drag listener. Read retained state without allocating owner-scoped memos.
     pub(in crate::nsh::window) fn snapshot_tabs(
         state: &ViewState,
-    ) -> (Vec<PaneItem>, Option<PaneItem>) {
+    ) -> (Vec<TabItem>, Option<TabItem>) {
         let workspace = state.selected_workspace.get_untracked();
         let Destinations { items, selected } = state.placements.with_untracked(|p| {
             workspace
@@ -130,6 +133,8 @@ impl Pane {
                 .unwrap_or_default()
         });
         let primary = kinds::primary(state, workspace.as_ref());
+        let items: Vec<TabItem> = items.iter().filter_map(kinds::pane_item).collect();
+        let selected = selected.as_ref().and_then(kinds::pane_item);
         let items = Self::tab_items(items, primary.clone());
         let mut selected = if state.primary_surface.get_untracked() {
             primary
@@ -150,7 +155,7 @@ impl Pane {
     }
 
     /// Read the selection for reconciliation without creating memos or cloning the tab list.
-    pub(in crate::nsh::window) fn snapshot_selection(state: &ViewState) -> Option<PaneItem> {
+    pub(in crate::nsh::window) fn snapshot_selection(state: &ViewState) -> Option<TabItem> {
         let primary_surface = state.primary_surface.get_untracked();
         let workspace = state.selected_workspace.get_untracked()?;
         if primary_surface && let Some(item) = kinds::primary(state, Some(&workspace)) {
@@ -159,64 +164,30 @@ impl Pane {
         state.placements.with_untracked(|p| {
             p.destinations
                 .get(&(workspace, state.leaf_id()))
-                .and_then(|d| d.selected.clone())
+                .and_then(|d| d.selected.as_ref())
+                .and_then(kinds::pane_item)
                 .filter(|item| !primary_surface || kinds::is_primary(state, &item.kind()))
         })
     }
 
-    pub(crate) fn items(&self) -> Memo<Vec<PaneItem>> {
+    pub(crate) fn items(&self) -> Memo<Vec<TabItem>> {
         self.items
     }
-    pub(crate) fn selected(&self) -> Memo<Option<PaneItem>> {
+
+    pub(crate) fn selected(&self) -> Memo<Option<TabItem>> {
         self.selected
     }
-    pub(crate) fn select(&self, item: PaneItem) {
+
+    pub(crate) fn select(&self, item: TabItem) {
         if self.state.navigation_blocked() || !self.items.with(|items| items.contains(&item)) {
             return;
         }
-        // Selecting a tab runs its kind's own hook; kinds with none keep the
-        // window's generic navigation.
-        if kinds::owns_selection(&self.state, &item.kind()) {
-            kinds::select(&self.state, &item);
-        } else if let Some(next) = self.plan_navigation(item.clone()) {
+        // Selecting a tab runs its feature's own hook; features with none keep
+        // the window's generic navigation.
+        if !kinds::select(&self.state, &item)
+            && let Some(next) = self.plan_navigation(item.clone())
+        {
             self.publish_navigation(next);
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn open_file(&self, item: PaneItem) {
-        if item.kind() == "file" {
-            self.open(item);
-        }
-    }
-    #[cfg(test)]
-    pub(crate) fn open_terminal_binding(&self, request: u64) {
-        self.open(PaneItem::terminal(request));
-    }
-
-    pub(crate) fn open_browser(&self) {
-        self.open_browser_at(None);
-    }
-
-    pub(crate) fn open_browser_at(&self, url: Option<octarium_domain::workspace::BrowserUrl>) {
-        let Some(workspace) = self
-            .state
-            .selected_workspace
-            .get_untracked()
-            .filter(|key| self.state.is_current_workspace(key))
-        else {
-            return;
-        };
-        let id = octarium_domain::workspace::BrowserTabId::new();
-        if let Some(next) = self.plan_navigation(PaneItem::browser(id.clone())) {
-            batch(|| {
-                if let Some(url) = url {
-                    self.state.browser_window.urls.update(|urls| {
-                        urls.insert((workspace, id), url);
-                    });
-                }
-                self.publish_navigation(next);
-            });
         }
     }
 
@@ -224,11 +195,24 @@ impl Pane {
         self.open_terminal_kind(None);
     }
 
+    /// Bring one retained terminal tab to this leaf and focus it.
+    pub(crate) fn select_terminal_binding(&self, request: u64) {
+        let item = octarium_ui_terminal::kernel::TerminalTabs::item(request, None);
+        if let Some(next) = self.plan_navigation(item) {
+            self.publish_navigation(next);
+            self.launch_idle_terminal(request);
+            self.state.request_terminal_focus(request);
+        }
+    }
+
     pub(crate) fn open_agent(&self, kind: octarium_domain::workspace::TerminalAgentKind) {
         self.open_terminal_kind(Some(kind));
     }
 
-    fn open_terminal_kind(&self, agent: Option<octarium_domain::workspace::TerminalAgentKind>) {
+    pub(crate) fn open_terminal_kind(
+        &self,
+        agent: Option<octarium_domain::workspace::TerminalAgentKind>,
+    ) {
         if self.state.navigation_blocked() || self.state.leaf_close_locked() {
             return;
         }
@@ -251,7 +235,9 @@ impl Pane {
             terminal
                 .admission()
                 .open(model.request, model.selected.as_ref(), agent, |request| {
-                    let Some(next) = self.plan_navigation(PaneItem::terminal(request)) else {
+                    let Some(next) = self.plan_navigation(
+                        octarium_ui_terminal::kernel::TerminalTabs::item(request, None),
+                    ) else {
                         return false;
                     };
                     self.publish_navigation(next);
@@ -275,10 +261,9 @@ impl Pane {
             if let Err(error) = binding.launch_if_idle() {
                 self.state.model.update(|m| m.error = Some(error));
             }
-        } else if let Some(projection) = self
-            .state
-            .terminal_window
-            .mounts
+        } else if let Some(projection) = feature_states()
+            .terminal()
+            .mounts()
             .projections()
             .with_untracked(|p| p.get(&request).cloned())
             && projection.state.get_untracked() == TerminalTabState::NotStarted
@@ -289,21 +274,35 @@ impl Pane {
     }
 
     #[cfg(test)]
-    pub(crate) fn open(&self, item: PaneItem) {
+    pub(crate) fn open(&self, item: TabItem) {
         self.state.restore_pane_item(item);
     }
 
     pub(crate) fn publish_navigation(&self, next: Placements) {
         self.state.publish_pane_navigation(next);
     }
-    pub(crate) fn plan_navigation(&self, item: PaneItem) -> Option<Placements> {
+    pub(crate) fn plan_navigation(&self, item: TabItem) -> Option<Placements> {
         self.state.plan_pane_navigation(item)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_file(&self, item: TabItem) {
+        if item.kind() == "file" {
+            self.open(item);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_terminal_binding(&self, request: u64) {
+        self.open(octarium_ui_terminal::kernel::TerminalTabs::item(
+            request, None,
+        ));
     }
 }
 
 impl ViewState {
     /// Reconcile retained placement without launching or requesting native focus.
-    pub(in crate::nsh::window) fn restore_pane_item(&self, item: PaneItem) {
+    pub(in crate::nsh::window) fn restore_pane_item(&self, item: TabItem) {
         if let Some(next) = self.plan_pane_navigation(item) {
             self.publish_pane_navigation(next);
         }
@@ -316,10 +315,7 @@ impl ViewState {
         });
     }
     /// Pure preflight/plan. No editor command or placement mutation precedes it.
-    pub(in crate::nsh::window) fn plan_pane_navigation(
-        &self,
-        item: PaneItem,
-    ) -> Option<Placements> {
+    pub(in crate::nsh::window) fn plan_pane_navigation(&self, item: TabItem) -> Option<Placements> {
         if self.navigation_blocked() || self.leaf_close_locked() {
             return None;
         }
@@ -333,22 +329,24 @@ impl ViewState {
         let host = kinds::native_body(self, &item.kind());
         // A merge key makes an open retarget the existing window instead of
         // duplicating it (one Git window per scope).
-        let merge = kinds::merge_key(self, &item.kind(), item.identity());
+        let merge = kinds::merge_key(self, &item);
         // File bodies are independently retained. Move only this logical file,
         // including stale incarnations, rather than its workspace's other tabs.
-        let moves_item = |candidate: &PaneItem| {
+        let kernel_item = item.clone();
+        let moves_item = |candidate: &TabItem| {
+            let Some(known) = kinds::pane_item(candidate) else {
+                return false;
+            };
             if let Some(key) = &merge {
-                candidate.kind() == item.kind()
-                    && kinds::merge_key(self, &candidate.kind(), candidate.identity()).as_ref()
-                        == Some(key)
-            } else if super::tabs::pane::is_resource_tab(self, &item) {
-                candidate == &item
+                known.kind() == item.kind() && kinds::merge_key(self, &known).as_ref() == Some(key)
+            } else if super::tabs::pane::is_resource_tab(self, &kernel_item) {
+                candidate == &kernel_item
             } else {
-                host.is_some_and(|host| kinds::native_body(self, &candidate.kind()) == Some(host))
+                host.is_some_and(|host| kinds::native_body(self, &known.kind()) == Some(host))
             }
         };
-        let moves_resource = |identity: &ResourceIdentity| {
-            super::tabs::pane::item_owns_resource(self, &item, identity)
+        let moves_resource = |resource: &octarium_ui_window::plugin::ResourceId| {
+            super::tabs::pane::item_owns_resource(self, &kernel_item, resource)
         };
         // Plan the complete workspace-local transfer before changing anything.
         let mut next = self.placements.get_untracked();
@@ -359,7 +357,7 @@ impl ViewState {
             }
         }
         for (resource, leaf) in &next.resources {
-            if resource.workspace == workspace && moves_resource(&resource.identity) {
+            if resource.workspace == workspace && moves_resource(&resource.resource) {
                 origins.push(*leaf);
             }
         }
@@ -369,7 +367,7 @@ impl ViewState {
             || self.closes.with_untracked(|q| {
                 q.requests.iter().any(|r| {
                     r.capture.background.iter().any(|resource| {
-                        resource.workspace == workspace && moves_resource(&resource.identity)
+                        resource.workspace == workspace && moves_resource(&resource.resource)
                     }) || r.capture.workspace.as_ref() == Some(&workspace)
                         && r.capture
                             .resources
@@ -383,9 +381,9 @@ impl ViewState {
         let resource = self
             .model
             .with_untracked(|_| super::tabs::pane::identity(self, &item))
-            .map(|identity| ResourcePlacementId {
+            .map(|resource| ResourcePlacementId {
                 workspace: workspace.clone(),
-                identity,
+                resource,
             });
         // Move tabs/resources atomically, but never reparent the mounted native body.
         let mut moved = Vec::new();
@@ -410,7 +408,7 @@ impl ViewState {
             }
         }
         for (resource, owner) in &mut next.resources {
-            if resource.workspace == workspace && moves_resource(&resource.identity) {
+            if resource.workspace == workspace && moves_resource(&resource.resource) {
                 *owner = id;
             }
         }
@@ -428,20 +426,21 @@ impl ViewState {
         // showing another commit of the same Git window switches that window in
         // place instead of appending a second tab. A tab that is already placed
         // is never reordered by opening it again.
+        let kernel_item = item.clone();
         let retired = known
             .items
             .iter()
-            .position(|candidate| candidate != &item && moves_item(candidate));
+            .position(|candidate| candidate != &kernel_item && moves_item(candidate));
         if let Some(index) = retired {
-            known.items[index] = item.clone();
+            known.items[index] = kernel_item.clone();
         }
-        moved.push(item.clone());
+        moved.push(kernel_item.clone());
         for candidate in moved {
             if !known.items.contains(&candidate) {
                 known.items.push(candidate);
             }
         }
-        known.selected = Some(item);
+        known.selected = Some(kernel_item);
         Some(next)
     }
 }
@@ -449,7 +448,7 @@ impl ViewState {
 impl Pane {
     /// Shared ×, menu and keyboard entry. Evaluates each tab's own state to
     /// decide whether secondary confirmation is required.
-    pub(crate) fn close(&self, item: &PaneItem) {
+    pub(crate) fn close(&self, item: &TabItem) {
         if self.close_local(item) {
             return;
         }
@@ -460,7 +459,7 @@ impl Pane {
     }
 
     /// Closes a tab with caller-supplied confirmation policy and injected copy.
-    pub(crate) fn close_with(&self, item: &PaneItem, requirement: CloseKind) {
+    pub(crate) fn close_with(&self, item: &TabItem, requirement: CloseKind) {
         if self.close_local(item) {
             return;
         }
@@ -471,7 +470,7 @@ impl Pane {
     }
 
     /// A local tab owns no backend job: close it now, never through the queue.
-    fn close_local(&self, item: &PaneItem) -> bool {
+    fn close_local(&self, item: &TabItem) -> bool {
         if kinds::requires_backend(&self.state, &item.kind())
             || !self.items.with(|items| items.contains(item))
         {
@@ -484,24 +483,25 @@ impl Pane {
             return true;
         };
         let leaf = self.state.leaf_id();
+        let kernel_item = item.clone();
         batch(|| {
             self.state.placements.update(|placements| {
                 if let Some(destinations) =
                     placements.destinations.get_mut(&(workspace.clone(), leaf))
                 {
-                    destinations.items.retain(|known| known != item);
-                    if destinations.selected.as_ref() == Some(item) {
+                    destinations.items.retain(|known| known != &kernel_item);
+                    if destinations.selected.as_ref() == Some(&kernel_item) {
                         destinations.selected = destinations.items.last().cloned();
                     }
                 }
-                if let Some(identity) = self
+                if let Some(resource) = self
                     .state
                     .model
                     .with_untracked(|_| super::tabs::pane::identity(&self.state, item))
                 {
                     placements.resources.remove(&ResourcePlacementId {
                         workspace: workspace.clone(),
-                        identity,
+                        resource,
                     });
                 }
             });
@@ -559,11 +559,11 @@ impl Pane {
     ///
     /// The same capture the × queues is confirmed at once: nothing can be lost
     /// by a process that is gone, so a decision dialog would only ask again.
-    pub(crate) fn close_settled(&self, item: &PaneItem) {
+    pub(crate) fn close_settled(&self, item: &TabItem) {
         self.close_with(item, CloseKind::Direct);
     }
 
-    fn dispatch_close(&self, item: Option<&PaneItem>, requirement: CloseKind) {
+    fn dispatch_close(&self, item: Option<&TabItem>, requirement: CloseKind) {
         let (prompt, needs_consent) = match requirement {
             CloseKind::Direct => (ClosePrompt::default(), false),
             CloseKind::Decide(prompt) => (prompt, false),
@@ -580,7 +580,7 @@ impl Pane {
 
     fn request_close(
         &self,
-        item: Option<&PaneItem>,
+        item: Option<&TabItem>,
         prompt: ClosePrompt,
         show_progress: bool,
     ) -> Option<u64> {
@@ -776,11 +776,27 @@ impl Pane {
                 && capture
                     .resources
                     .iter()
-                    .any(|(_, identity)| identity == &resource.identity));
+                    .any(|(_, identity)| identity == &resource.resource));
         if !owned {
             return false;
         }
-        let item = super::tabs::pane::item(&resource.identity);
+        // A resource key is not a tab key: Files and Sessions encode more in
+        // the resource (incarnation, authority). The owning kind decides which
+        // placed tab this resource belongs to.
+        let placed = self.state.placements.with_untracked(|p| {
+            p.destinations
+                .get(&(resource.workspace.clone(), capture.leaf))
+                .map(|tabs| tabs.items.clone())
+                .unwrap_or_default()
+        });
+        let item = placed.into_iter().find(|item| {
+            kinds::owns_resource(&self.state, item, &resource.resource)
+                || item.key()
+                    == &octarium_ui_window::plugin::TabKey::new(
+                        resource.resource.kind.clone(),
+                        resource.resource.key.clone(),
+                    )
+        });
         batch(|| {
             self.state.placements.update(|p| {
                 // A transcript revision can advance after placement without
@@ -832,7 +848,7 @@ impl Pane {
                 .chain(capture.resources.iter().filter_map(|(_, identity)| {
                     Some(ResourcePlacementId {
                         workspace: capture.workspace.clone()?,
-                        identity: identity.clone(),
+                        resource: identity.clone(),
                     })
                 }))
         {
@@ -863,11 +879,30 @@ impl Pane {
                     kinds::settle_local_close(&self.state, item, workspace);
                 }
             });
+            // A whole-leaf close retires the leaf's local tabs, but real backend
+            // resources are settled one by one above; a surviving replacement
+            // must keep the leaf alive.
+            let backend_kinds: std::collections::HashSet<_> = {
+                let kinds_at_leaf = self.state.placements.with_untracked(|p| {
+                    p.resources
+                        .keys()
+                        .filter(|resource| {
+                            resource.workspace == *workspace
+                                && p.resources.get(*resource) == Some(&capture.leaf)
+                        })
+                        .map(|resource| resource.resource.kind.clone())
+                        .collect::<Vec<_>>()
+                });
+                kinds_at_leaf
+                    .into_iter()
+                    .filter(|kind| kinds::carries_resource(&self.state, kind))
+                    .collect()
+            };
             self.state.placements.update(|p| {
                 p.resources.retain(|resource, leaf| {
                     *leaf != capture.leaf
                         || &resource.workspace != workspace
-                        || !matches!(resource.identity, ResourceIdentity::Dock { .. })
+                        || backend_kinds.contains(&resource.resource.kind)
                 });
             });
         }
@@ -887,6 +922,16 @@ impl Pane {
         }
         true
     }
+
+    #[cfg(test)]
+    pub(in crate::nsh::window) fn constructions() -> usize {
+        PANE_CONSTRUCTIONS.get()
+    }
 }
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+thread_local! {
+    static PANE_CONSTRUCTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}

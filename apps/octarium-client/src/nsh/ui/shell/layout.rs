@@ -1,11 +1,11 @@
 //! Retained presentation choices and width-only geometry; never resource custody.
+use crate::nsh::window::feature_states;
+use crate::nsh::window::tab_ext::TabExt;
 use nsh_base::ResizeHandleState;
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
 use octarium_ui_theme::design::breakpoint;
 use octarium_ui_window::drawer::resize::{DrawerSide, ResizeState, resize_grip_with_edge};
-
-use octarium_ui_git::view::git::tab::GitPaneItem;
 
 use crate::nsh::framework::host;
 
@@ -23,10 +23,7 @@ fn escape_admitted(
     overlay && !composer && !file && !terminal && !decision
 }
 
-use crate::nsh::window::{
-    ViewState,
-    pane::{item::PaneItem, projection::Pane},
-};
+use crate::nsh::window::{ViewState, pane::projection::Pane};
 
 /// Compact navigation switches between the workspace drawer and the existing
 /// workspace/session surface without closing its retained bodies.
@@ -166,7 +163,7 @@ impl Layout {
                             && destinations
                                 .items
                                 .iter()
-                                .any(|item| item.as_git().is_some())
+                                .any(|item| item.kind() == octarium_ui_git::kernel::KIND)
                     })
             })
         });
@@ -187,13 +184,15 @@ impl Layout {
         });
         let selected = pane.selected();
         let composing = state.composing();
-        let file_composing = state.files_window.composing;
-        let terminal_composing = state.terminal_window.mounts.composing();
+        let file_composing = feature_states().files().window().composing;
+        let terminal_composing = feature_states().terminal().mounts().composing();
         let conversation_visible = computed(move || {
             composing.get()
                 || (!file_composing.get()
                     && !terminal_composing.get()
-                    && selected.get().as_ref().is_none_or(PaneItem::is_session))
+                    && selected.get().as_ref().is_none_or(|item| {
+                        octarium_ui_sessions::window::identity::key(item).is_some()
+                    }))
         });
         let page = state.page;
         let topology = state.topology;
@@ -212,7 +211,7 @@ impl Layout {
             placements.with(|p| {
                 p.destinations
                     .get(&(workspace, leaf))
-                    .and_then(|d| d.selected.as_ref().and_then(PaneItem::as_file).cloned())
+                    .and_then(|d| d.selected.as_ref().and_then(|item| item.as_file().cloned()))
             })
         });
         let editor_from_inspector = signal(false);
@@ -280,7 +279,7 @@ impl Layout {
         let overlay = layout.clone();
         let lease = octarium_ui_theme::occlusion::Lease::focus_only();
         effect(move || lease.set(overlay.focus_overlay_open()));
-        let file_opened = state.files_window.opened;
+        let file_opened = feature_states().files().window().opened;
         let opened_layout = layout.clone();
         let seen_file_open = std::cell::Cell::new(file_opened.get_untracked());
         effect(move || {
@@ -367,8 +366,8 @@ impl Layout {
     pub(crate) fn for_pane(&self, state: &ViewState, pane: &Pane) -> Self {
         let selected = pane.selected();
         let composing = state.composing();
-        let file = state.files_window.composing;
-        let terminal = state.terminal_window.mounts.composing();
+        let file = feature_states().files().window().composing;
+        let terminal = feature_states().terminal().mounts().composing();
         let placements = state.placements;
         let id = state.leaf_id();
         let kind_state = state.clone();
@@ -383,7 +382,7 @@ impl Layout {
             selected
                 .get()
                 .as_ref()
-                .and_then(PaneItem::as_terminal)
+                .and_then(octarium_ui_terminal::kernel::TerminalTabs::request)
                 .is_some()
         });
         Self {
@@ -391,7 +390,9 @@ impl Layout {
                 composing.get()
                     || (!(editor_here.get() && file.get())
                         && !(terminal_here.get() && terminal.get())
-                        && selected.get().as_ref().is_none_or(PaneItem::is_session))
+                        && selected.get().as_ref().is_none_or(|item| {
+                            octarium_ui_sessions::window::identity::key(item).is_some()
+                        }))
             }),
             ..self.clone()
         }
@@ -481,8 +482,8 @@ impl Layout {
 
     pub(crate) fn show_auxiliary(&self, state: &ViewState, choice: AuxiliaryPage) {
         if state.navigation_blocked()
-            || state
-                .files_window
+            || feature_states()
+                .files()
                 .creation
                 .active()
                 .with(|naming| naming.as_ref().is_some_and(|file| file.composing.get()))
@@ -616,7 +617,7 @@ impl Layout {
         }
         let pane = Pane::new(leaf);
         if let Some(session) = leaf.selected.get_untracked() {
-            pane.select(PaneItem::session(session));
+            pane.select(octarium_ui_sessions::window::identity::item(&session));
             if !leaf.primary_surface.get_untracked() {
                 leaf.primary_surface.set(true);
             }
@@ -625,8 +626,12 @@ impl Layout {
         let items = pane.items().get_untracked();
         if let Some(item) = items
             .iter()
-            .find(|item| item.is_session())
-            .or_else(|| items.iter().find(|item| item.as_terminal().is_some()))
+            .find(|item| octarium_ui_sessions::window::identity::key(item).is_some())
+            .or_else(|| {
+                items.iter().find(|item| {
+                    octarium_ui_terminal::kernel::TerminalTabs::request(item).is_some()
+                })
+            })
             .cloned()
         {
             pane.select(item);
@@ -659,11 +664,11 @@ impl Layout {
         }
         escape_admitted(
             state.navigation_blocked(),
-            state.files_window.composing.get(),
-            state.terminal_window.mounts.composing().get(),
-            state
-                .terminal_window
-                .mounts
+            feature_states().files().window().composing.get(),
+            feature_states().terminal().mounts().composing().get(),
+            feature_states()
+                .terminal()
+                .mounts()
                 .projections()
                 .with(|projection| {
                     projection

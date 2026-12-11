@@ -25,7 +25,21 @@ impl Worker {
             return;
         }
         self.locale_applied = locale;
-        self.with_workspace_runtime(|_, ws| ws.features_mut().notify_locale_changed(locale));
+        self.with_workspace_runtime(|worker, ws| {
+            let scope_healthy = worker.scope_healthy();
+            let mut turn = crate::runtime::lifecycle::WorkerTurn {
+                stop: &worker.stop,
+                request: &worker.request,
+                active_request: worker.model.request,
+                scope_healthy,
+                tasks: &mut worker.tasks,
+                ui_wake: &worker.ui_wake,
+            };
+            ws.workers_mut().event(
+                octarium_ui_runtime::worker::WorkerEvent::LocaleChanged(locale),
+                &mut turn,
+            );
+        });
     }
 
     pub(super) fn events(&mut self) -> Result<bool, Failure> {

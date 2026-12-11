@@ -1,5 +1,6 @@
 //! Menus expose the captured move's availability and revoke during IME.
 use super::*;
+use crate::nsh::window::feature_states;
 
 fn resize(ui: &mut MenuHarness, width: f32, height: f32) {
     ACTION.with(|a| *a.borrow_mut() = Some(Box::new(move |_, size| size.set((width, height)))));
@@ -12,19 +13,27 @@ fn starting_composition_closes_the_context_menu_and_ending_it_does_not_reopen() 
         let mut ui = ui();
         open(&mut ui, "a", true);
         let old_close = ui.labels["Close tab"];
-        run(&mut ui, move |state| {
+        run(&mut ui, move |_state| {
             if terminal {
-                state.terminal_window.mounts.composing_for_test().set(true);
+                feature_states()
+                    .terminal()
+                    .mounts()
+                    .composing_for_test()
+                    .set(true);
             } else {
-                state.files_window.composing.set(true);
+                feature_states().files().window().composing.set(true);
             }
         });
         assert!(ui.menu_items().is_empty());
-        run(&mut ui, move |state| {
+        run(&mut ui, move |_state| {
             if terminal {
-                state.terminal_window.mounts.composing_for_test().set(false);
+                feature_states()
+                    .terminal()
+                    .mounts()
+                    .composing_for_test()
+                    .set(false);
             } else {
-                state.files_window.composing.set(false);
+                feature_states().files().window().composing.set(false);
             }
         });
         assert!(ui.menu_items().is_empty());
@@ -55,12 +64,16 @@ fn ime_navigation_guard_does_not_dim_dock_tabs_or_panel_menus() {
         ui.labels[&copy.tr(MessageId::WorkspacePanelOptions, &[])],
     ];
     let opacity = targets.map(|id| ui.styles[&id].opacity);
-    run(&mut ui, |state| state.files_window.composing.set(true));
+    run(&mut ui, |_state| {
+        feature_states().files().window().composing.set(true)
+    });
     for (id, opacity) in targets.into_iter().zip(opacity) {
         assert!(ui.accessibility[&id].state.disabled);
         assert_eq!(ui.styles[&id].opacity, opacity, "IME dimmed {id:?}");
     }
-    run(&mut ui, |state| state.files_window.composing.set(false));
+    run(&mut ui, |_state| {
+        feature_states().files().window().composing.set(false)
+    });
     for (id, opacity) in targets.into_iter().zip(opacity) {
         assert!(!ui.accessibility[&id].state.disabled);
         assert_eq!(ui.styles[&id].opacity, opacity);
@@ -106,7 +119,10 @@ fn changed_selection_placement_or_geometry_disables_the_original_transaction_wit
         ACTION.with(|a| {
             *a.borrow_mut() = Some(Box::new(move |state, size| match mode {
                 0 => {
-                    let a = octarium_ui_sessions::store::rows(&state.stores)[0]
+                    let a = feature_states()
+                        .sessions_store()
+                        .map(octarium_ui_sessions::store::rows)
+                        .unwrap_or_default()[0]
                         .key
                         .clone();
                     state.select_session(a);

@@ -281,30 +281,31 @@ fn background_activity(streaming: bool) {
 
     // Exercise the production runtime too: switch away from A while it has a
     // live session, then raise the permission request from the separate client.
-    let window = Connection::start_isolated_with(
-        socket,
-        directory.path().join("client"),
-        Box::new(|env, handles, registry| {
-            let (handle, feature) = octarium_ui_git::runtime::install(env)?;
-            handles.insert(handle);
-            registry.register(feature);
-            octarium_ui_files::runtime::install::<RemoteWorkspace, _>(
-                env,
-                handles,
-                registry,
-                ClientDraftPersistenceHost,
-            );
-            octarium_ui_sessions::runtime::install::<RemoteWorkspace>(
-                env,
-                handles,
-                registry,
-                async_runtime::runtime().clone(),
-                None,
-            );
-            Ok(())
-        }),
-    )
-    .unwrap();
+    let window =
+        Connection::start_isolated_with(
+            socket,
+            directory.path().join("client"),
+            Box::new(|env, owner, workers| {
+                let (handle, feature) = octarium_ui_git::plugin::install(env)?;
+                owner.git = Some(handle);
+                workers.register(feature);
+                let (files, files_feature) = octarium_ui_files::plugin::build::<RemoteWorkspace, _>(
+                    env,
+                    ClientDraftPersistenceHost,
+                );
+                owner.files = Some(files);
+                workers.register(Box::new(files_feature));
+                let (sessions, sessions_feature) = octarium_ui_sessions::plugin::build::<
+                    RemoteWorkspace,
+                >(
+                    env, async_runtime::runtime().clone(), None
+                );
+                owner.sessions = Some(sessions);
+                workers.register(Box::new(sessions_feature));
+                Ok(())
+            }),
+        )
+        .unwrap();
     let wait_model = |predicate: &dyn Fn(&octarium_ui_workspace::snapshot::Snapshot) -> bool| {
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         loop {

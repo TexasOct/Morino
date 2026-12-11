@@ -1,69 +1,153 @@
-//! The Sessions plugin's contribution to a workspace window.
+//! The Sessions window plugin: one tab capability set and one frame observer.
 //!
-//! Sessions shares the leaf set, the selection revision and the publish phase
-//! with the window, so its frame loop runs in the client's window driver rather
-//! than behind a host trait. What is left here is the store the window renders
-//! from, which the window creates under its own owner.
+//! The plugin owns its state under [`WindowInstall::owner`](octarium_ui_plugin::compose::WindowInstall::owner)
+//! and receives the runtime handle by injection. It never looks state up in a
+//! window table.
 
-use octarium_ui_plugin::{
-    api::workspace_window::{FrameServices, HostFacts, WorkspaceWindowPlugin},
-    slot::StoreSlotFactory,
-};
-use octarium_ui_runtime::feature::FeatureHandles;
+use std::rc::Rc;
 
-use super::SessionsHandle;
-use crate::store::{self, SessionsSlotFactory};
+use octarium_ui_plugin::compose::{WindowFactory, WindowInstall};
+use octarium_ui_window::plugin::{FrameCx, FrameObserver, FrameOutcome, FramePhase, WindowPlugin};
 
-pub struct SessionsPlugin;
+use super::{SessionsHandle, SessionsPublication};
+use crate::window::{SessionsWindowState, kind::SessionsTabs};
 
-/// Sessions needs no window hook. Its frame work is the window's own: the
-/// publication loop reconciles leaf selection, composer hosts and the creation
-/// acknowledgements, all of which live behind the window's business driver.
-/// The plugin still owns the store slot the window renders from.
-impl WorkspaceWindowPlugin for SessionsPlugin {
-    fn store_factories(&self) -> Vec<Box<dyn StoreSlotFactory>> {
-        vec![Box::new(SessionsSlotFactory)]
+/// The Sessions frame observer: lands the worker's publication in the
+/// plugin-owned store.
+pub struct SessionsFrame {
+    pub state: Rc<SessionsWindowState>,
+    pub handle: Option<SessionsHandle>,
+}
+
+impl SessionsFrame {
+    fn land(
+        &self,
+        publication: octarium_ui_runtime::scope::Scoped<SessionsPublication>,
+        request: u64,
+        preserve_error: bool,
+    ) -> FrameOutcome {
+        if publication.scope.request != 0 && publication.scope.request != request {
+            return FrameOutcome::IDLE;
+        }
+        self.state
+            .store
+            .update(|store| store.apply(publication.value, preserve_error));
+        FrameOutcome::PUBLISHED
     }
+}
 
-    /// Write the accepted worker snapshot, which is authoritative: it may
-    /// replace what the previous publication left, including its diagnostic.
-    fn on_snapshot(&self, services: &FrameServices<'_>, facts: &HostFacts<'_>) {
-        let Some(sessions) = services
-            .table::<FeatureHandles>()
-            .and_then(|table| table.get::<SessionsHandle>())
-        else {
-            return;
+impl FrameObserver for SessionsFrame {
+    fn frame(&self, cx: &FrameCx<'_>, phase: FramePhase) -> FrameOutcome {
+        let Some(handle) = &self.handle else {
+            return FrameOutcome::IDLE;
         };
-        let publication = sessions.take_for_snapshot();
-        let accepted = publication.scope.request == 0 || publication.scope.request == facts.request;
-        if let (true, Some(slot)) = (accepted, store::slot(services.stores)) {
-            slot.write(|store| store.apply(publication.value, true));
+        match phase {
+            FramePhase::Snapshot => self.land(handle.take_for_snapshot(), cx.host.request, true),
+            FramePhase::Poll if !cx.host.accepted_snapshot => {
+                let Some(scoped) = handle.try_take() else {
+                    return FrameOutcome::IDLE;
+                };
+                self.land(scoped, cx.host.request, false)
+            }
+            FramePhase::Cleanup => {
+                self.state.cleanup_composers();
+                FrameOutcome::IDLE
+            }
+            _ => FrameOutcome::IDLE,
         }
     }
+}
 
-    /// Write this frame's scoped publication, and report whether it landed.
-    ///
-    /// Only the store is the plugin's; the window acts on the answer.
-    fn on_frame(&self, services: &FrameServices<'_>, facts: &HostFacts<'_>) -> bool {
-        if facts.accepted_snapshot {
-            return false;
+/// Build the Sessions window half around an optional runtime handle.
+///
+/// The handle is `None` when the connection failed; the plugin still builds
+/// the tab, the store and the frame observer in their offline form.
+/// Ask the Sessions plugin for its window state.
+///
+/// The plugin owns the state; the window and other features read the same
+/// `Rc` through the bus instead of keeping a second copy.
+#[derive(Clone, Copy, Debug)]
+pub struct SessionsStateRequest;
+
+pub fn window(handle: Option<SessionsHandle>) -> WindowFactory {
+    Box::new(move |install: &WindowInstall<'_>| {
+        let state = Rc::new(SessionsWindowState::new_in(install.owner, handle.as_ref()));
+        let answer = state.clone();
+        install
+            .bus
+            .request::<SessionsStateRequest, Rc<SessionsWindowState>>(Rc::new(move |_| {
+                answer.clone()
+            }));
+        Ok(WindowPlugin::new()
+            .tab(SessionsTabs {
+                state: state.clone(),
+            })
+            .frame(SessionsFrame {
+                state,
+                handle: handle.clone(),
+            }))
+    })
+}
+
+/// The manifest kind Sessions contributes.
+pub fn kinds() -> Vec<octarium_ui_plugin_wire::KindId> {
+    vec![crate::window::identity::KIND_ID]
+}
+
+#[cfg(test)]
+mod tests {
+    use nsh_core::element::reactive::{Owner, Runtime};
+    use octarium_ui_plugin_wire::HostFacts;
+    use octarium_ui_window::window::EventBus;
+
+    use super::*;
+
+    #[test]
+    fn the_window_plugin_owns_one_tab_and_one_frame_observer_offline() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let owner = Owner::current();
+        let bus = Rc::new(EventBus::default());
+        struct NoCommands;
+        impl octarium_ui_window::plugin::WindowCommands for NoCommands {
+            fn select(&self, _: &octarium_ui_window::plugin::TabItem) {}
+            fn place(
+                &self,
+                _: octarium_ui_window::plugin::TabItem,
+                _: Option<octarium_ui_window::dock::tiling::LeafId>,
+            ) {
+            }
+            fn toggle_maximized(&self, _: octarium_ui_window::dock::tiling::LeafId) {}
+            fn request_close(&self, _: &octarium_ui_window::plugin::TabItem) {}
+            fn restore_host(&self, _: &octarium_ui_window::plugin::TabItem) {}
         }
-        let Some(sessions) = services
-            .table::<FeatureHandles>()
-            .and_then(|table| table.get::<SessionsHandle>())
-        else {
-            return false;
+        let commands: std::rc::Rc<dyn octarium_ui_window::plugin::WindowCommands> =
+            std::rc::Rc::new(NoCommands);
+        let contribution = (window(None))(&WindowInstall {
+            owner: &owner,
+            bus: &bus,
+            commands: &commands,
+        })
+        .expect("window builds");
+        assert_eq!(contribution.tabs.len(), 1);
+        assert_eq!(contribution.tabs[0].id(), crate::window::identity::KIND_ID);
+        assert!(contribution.frame.is_some());
+        let frame = FrameCx {
+            host: HostFacts {
+                request: 1,
+                service: None,
+                selected: None,
+                connected: false,
+                observing: false,
+                accepted_snapshot: false,
+            },
+            bus: &bus,
+            commands: &commands,
         };
-        let Some(scoped) = sessions.try_take() else {
-            return false;
-        };
-        if scoped.scope.request != 0 && scoped.scope.request != facts.request {
-            return false;
-        }
-        let Some(slot) = store::slot(services.stores) else {
-            return false;
-        };
-        slot.write(|store| store.apply(scoped.value, false));
-        true
+        assert_eq!(
+            contribution.frame.unwrap().frame(&frame, FramePhase::Poll),
+            FrameOutcome::IDLE
+        );
+        owner.dispose();
     }
 }

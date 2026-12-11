@@ -7,15 +7,15 @@ use octarium_ui_window::dock::{
     tiling::{LeafId, Projection},
 };
 use octarium_ui_window::{
-    pane::PaneItem,
-    placement::{LeafSurface, Placements, ResourceIdentity, ResourcePlacementId},
+    placement::{LeafSurface, Placements, ResourcePlacementId},
+    plugin::{ResourceId, TabItem, TabKey},
 };
 use std::{cell::RefCell, rc::Rc};
 
 use super::{
-    KIND, RetainedTerminalHost, TerminalFocus, TerminalFont, TerminalInputRecovery, WindowMounts,
+    KIND, KIND_ID, RetainedTerminalHost, TerminalFocus, TerminalFont, TerminalInputRecovery,
+    WindowMounts,
 };
-use crate::binding::Binding;
 
 type TerminalActions = Rc<dyn Fn(&WorkspaceKey, u64) -> TerminalDockActions>;
 
@@ -32,8 +32,8 @@ pub enum Observation {
 }
 type OpenFile = Box<dyn Fn(LeafId, &FileTarget) -> bool>;
 
-pub struct TerminalDock<O> {
-    pub bindings: Box<dyn Fn() -> Option<Vec<Binding<O>>>>,
+pub struct TerminalDock {
+    pub bindings: Box<dyn Fn() -> Option<Vec<crate::binding::BindingView>>>,
     pub mounts: WindowMounts,
     pub geometry: Memo<Projection>,
     pub placements: Signal<Placements>,
@@ -57,7 +57,7 @@ pub struct TerminalDockActions {
     pub close_settled: Box<dyn Fn(LeafId)>,
 }
 
-impl<O: Clone + 'static> RetainedContent for TerminalDock<O> {
+impl RetainedContent for TerminalDock {
     type Reclaim<'a> = bool;
 
     fn can_reclaim(composing: bool) -> bool {
@@ -76,9 +76,7 @@ impl<O: Clone + 'static> RetainedContent for TerminalDock<O> {
                 let workspace = binding.scope.workspace().clone();
                 let resource = ResourcePlacementId {
                     workspace: workspace.clone(),
-                    identity: ResourceIdentity::Terminal {
-                        binding_request: request,
-                    },
+                    resource: ResourceId::new(KIND_ID, request.to_string()),
                 };
                 let placements = self.placements;
                 let owner =
@@ -107,7 +105,7 @@ impl<O: Clone + 'static> RetainedContent for TerminalDock<O> {
                         placements.presents(
                             &workspace,
                             leaf,
-                            &PaneItem::terminal(request),
+                            &TabItem::bare(TabKey::new(KIND_ID, request.to_string())),
                             primary_surface(leaf),
                             LeafSurface::Secondary,
                         )

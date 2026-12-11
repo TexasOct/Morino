@@ -87,14 +87,6 @@ fn profile_connect_allows_an_unrelated_edit_during_first_trust() {
 
 #[test]
 fn two_local_registrations_connect_disconnect_and_remove_independently() {
-    struct DaemonGuard(Option<LocalDaemon>);
-    impl Drop for DaemonGuard {
-        fn drop(&mut self) {
-            if let Some(daemon) = self.0.take() {
-                daemon.shutdown();
-            }
-        }
-    }
     let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
         .expect("run through scripts/test_client_daemon.py -- <test command>");
     let root = tempfile::Builder::new()

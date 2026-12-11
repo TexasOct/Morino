@@ -9,15 +9,15 @@ use octarium_api::WorkspaceKey;
 
 use crate::{
     dock::tiling::LeafId,
-    pane::PaneItem,
-    placement::{Placements, ResourceIdentity, ResourcePlacementId},
+    placement::{Placements, ResourcePlacementId},
+    plugin::{ResourceId, TabItem},
 };
 
 /// One observed row's effect on the open dock.
 #[derive(Clone, Debug)]
 pub struct Observed {
-    pub item: PaneItem,
-    pub identity: ResourceIdentity,
+    pub item: TabItem,
+    pub resource: ResourceId,
     /// The row retired: drop its tab and resource slot.
     pub retire: bool,
     /// Remember a retired tab as explicitly closed so it does not reopen.
@@ -26,10 +26,10 @@ pub struct Observed {
 
 impl Observed {
     /// The row is present: its tab stays open and its resource stays placed.
-    pub fn present(item: PaneItem, identity: ResourceIdentity) -> Self {
+    pub fn present(item: TabItem, resource: ResourceId) -> Self {
         Self {
             item,
-            identity,
+            resource,
             retire: false,
             remember_closed: false,
         }
@@ -37,10 +37,10 @@ impl Observed {
 
     /// The row retired. `remember_closed` also records it in the window's
     /// explicit-close memory.
-    pub fn retire(item: PaneItem, identity: ResourceIdentity, remember_closed: bool) -> Self {
+    pub fn retire(item: TabItem, resource: ResourceId, remember_closed: bool) -> Self {
         Self {
             item,
-            identity,
+            resource,
             retire: true,
             remember_closed,
         }
@@ -57,15 +57,15 @@ pub fn stage<'a>(
     leaves: &[LeafId],
     select_default: bool,
     observed: impl IntoIterator<Item = Observed>,
-    mut remember_closed: impl FnMut(PaneItem),
+    mut remember_closed: impl FnMut(TabItem),
 ) -> bool {
     let mut changed = false;
     for entry in observed {
-        let is = |item: &PaneItem| item == &entry.item;
+        let is = |item: &TabItem| item == &entry.item;
         if entry.retire {
             let target = ResourcePlacementId {
                 workspace: workspace.clone(),
-                identity: entry.identity,
+                resource: entry.resource,
             };
             let has_tab = placements.destinations.iter().any(|((key, _), tabs)| {
                 key == workspace
@@ -128,7 +128,7 @@ pub fn stage<'a>(
         }
         let resource = ResourcePlacementId {
             workspace: workspace.clone(),
-            identity: entry.identity,
+            resource: entry.resource,
         };
         if placements.resources.get(&resource) != Some(&leaf) {
             placements.to_mut().place_resource(resource, leaf);
@@ -152,25 +152,15 @@ mod tests {
         }
     }
 
-    fn session(key: &str, incarnation: u64) -> ResourceIdentity {
-        ResourceIdentity::Session {
-            authority_request: 1,
-            key: octarium_api::SessionKey {
-                workspace: workspace(),
-                session: octarium_domain::SessionId::new(key),
-            },
-            service: None,
-            incarnation: Some(incarnation),
-            generation: None,
-            revision: 1,
-        }
+    fn resource(key: &str) -> ResourceId {
+        ResourceId::new(octarium_ui_plugin_wire::KindId::from_static("demo"), key)
     }
 
-    fn item(key: &str) -> PaneItem {
-        let ResourceIdentity::Session { key, .. } = session(key, 1) else {
-            unreachable!()
-        };
-        PaneItem::session(key)
+    fn item(key: &str) -> TabItem {
+        TabItem::bare(crate::plugin::TabKey::new(
+            octarium_ui_plugin_wire::KindId::from_static("demo"),
+            key,
+        ))
     }
 
     #[test]
@@ -182,7 +172,7 @@ mod tests {
             LeafId(0),
             &[LeafId(0)],
             true,
-            [Observed::present(item("one"), session("one", 1))],
+            [Observed::present(item("one"), resource("one"))],
             |_| {},
         );
         assert!(changed);
@@ -197,13 +187,10 @@ mod tests {
 
     /// The app installs a kind-owned logical identity; a session owner is the
     /// session id, so a later incarnation replaces the earlier slot.
-    fn logical(identity: &ResourceIdentity) -> Option<crate::window::resource::ResourceKey> {
-        let ResourceIdentity::Session { key, .. } = identity else {
-            return None;
-        };
-        Some(crate::window::resource::ResourceKey::new(
-            octarium_ui_plugin_wire::KindId::from_static("session"),
-            key.session.0.as_str(),
+    fn logical(resource: &ResourceId) -> Option<crate::plugin::ResourceId> {
+        Some(crate::plugin::ResourceId::new(
+            octarium_ui_plugin_wire::KindId::from_static("demo"),
+            resource.key.clone(),
         ))
     }
 
@@ -216,7 +203,7 @@ mod tests {
             LeafId(0),
             &[LeafId(0)],
             true,
-            [Observed::present(item("one"), session("one", 7))],
+            [Observed::present(item("one"), resource("one"))],
             |_| {},
         );
         let mut remembered = Vec::new();
@@ -226,7 +213,7 @@ mod tests {
             LeafId(0),
             &[LeafId(0)],
             true,
-            [Observed::retire(item("one"), session("one", 8), true)],
+            [Observed::retire(item("one"), resource("one"), true)],
             |item| remembered.push(item),
         );
         assert!(changed);

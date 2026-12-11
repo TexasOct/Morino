@@ -6,15 +6,15 @@ use octarium_api::WorkspaceKey;
 use octarium_ui_window::{
     dock::tiling::{Edge, LeafId},
     drag::{DragActivation, DragCapture},
-    pane::PaneItem,
-    placement::ResourceIdentity,
+    plugin::{ResourceId, TabItem},
     window::tab::{PollResult, Preparation},
 };
 
-use super::{FilesWindowApi, FilesWindowState};
+use super::FilesWindowApi;
 use crate::{
     browser::{FilesScope, FilesView},
     editor::{ActivationTicket, DragAuthority},
+    plugin::kernel::{FileResource, FileTabData},
     runtime::{FilesHandle, FilesWorkspaceOwner},
 };
 
@@ -49,11 +49,11 @@ impl FilesView {
 /// Resolve the live observed document identity for a file tab being dragged.
 pub fn file_drag_identity(
     api: &FilesWindowApi,
-    item: &PaneItem,
+    item: &TabItem,
     workspace: &WorkspaceKey,
     observed_scope: Option<&FilesScope>,
-) -> Option<ResourceIdentity> {
-    let file = item.as_file()?;
+) -> Option<ResourceId> {
+    let file = item.payload::<FileTabData>().map(|data| &data.file)?;
     let view = api.file_editor(workspace)?.view();
     let incarnation = DragAuthority::observed_document(
         &view,
@@ -62,15 +62,12 @@ pub fn file_drag_identity(
         observed_scope,
         file,
     )?;
-    Some(ResourceIdentity::File {
-        file: file.clone(),
-        incarnation,
-    })
+    Some(FileResource::new(workspace.clone(), file.clone(), incarnation).id())
 }
 
 /// Prepare a file drag drop by activating the dropped file in its editor when needed.
 pub fn prepare_file_drag(
-    window: &FilesWindowState,
+    activating: nsh_core::prelude::Signal<bool>,
     capture: &DragCapture,
     target: LeafId,
     edge: Option<Edge>,
@@ -78,23 +75,30 @@ pub fn prepare_file_drag(
     kind: &octarium_ui_plugin_wire::KindId,
     record: impl FnOnce(DragActivation),
 ) -> Preparation {
-    let Some(file) = capture.item.as_ref().and_then(PaneItem::as_file) else {
+    let Some(file) = capture
+        .item
+        .as_ref()
+        .and_then(|item| item.payload::<FileTabData>())
+        .map(|data| &data.file)
+    else {
         return Preparation::Ready;
     };
-    let Some(ResourceIdentity::File { incarnation, .. }) =
-        capture.resource().map(|resource| &resource.identity)
+    let Some(incarnation) = capture
+        .resource()
+        .and_then(|resource| FileResource::from_id(&resource.resource))
+        .map(|resource| resource.incarnation)
     else {
         return Preparation::Refused;
     };
     let Some(authority) = capture.authority_as::<DragAuthority>() else {
         return Preparation::Refused;
     };
-    let ticket = match authority.prepare(file, *incarnation) {
+    let ticket = match authority.prepare(file, incarnation) {
         Ok(Some(ticket)) => ticket,
         Ok(None) => return Preparation::Ready,
         Err(_) => return Preparation::Refused,
     };
-    window.activating.set(true);
+    activating.set(true);
     record(DragActivation {
         capture: capture.clone(),
         target,
@@ -103,7 +107,8 @@ pub fn prepare_file_drag(
         kind: kind.clone(),
         pending: Box::new(ticket),
     });
-    Preparation::Waiting
+    // The pending ticket travels through the recorded activation, not this value.
+    Preparation::Waiting(Box::new(()))
 }
 
 /// Poll a pending file activation ticket before committing the tab drop.
@@ -117,7 +122,12 @@ pub fn poll_file_drag(pending: &dyn Any, capture: &DragCapture) -> PollResult {
     if let Err(error) = result {
         return PollResult::Failed(error);
     }
-    let Some(file) = capture.item.as_ref().and_then(PaneItem::as_file) else {
+    let Some(file) = capture
+        .item
+        .as_ref()
+        .and_then(|item| item.payload::<FileTabData>())
+        .map(|data| &data.file)
+    else {
         return PollResult::Cancelled;
     };
     if capture

@@ -1,4 +1,5 @@
 //! Headless production decorations and window-local read lifecycle.
+use crate::nsh::window::feature_states;
 use nsh_core::{Color, element::Root};
 use octarium_api::ServiceId;
 use octarium_domain::RuntimeState;
@@ -38,6 +39,7 @@ fn row(name: &str) -> SessionRow {
 fn ActivityFixture() -> impl IntoElement {
     use octarium_ui_window::dock::tiling::Axis;
     let state = ViewState::fixture_unavailable();
+    crate::nsh::window::states::mount_test_window(&state);
     state.observe_tab_foreground();
     state.model.update(|model| {
         model.selected = Some(key("a").workspace);
@@ -48,21 +50,23 @@ fn ActivityFixture() -> impl IntoElement {
             epoch: 1,
         });
     });
-    octarium_ui_sessions::store::write(&state.stores, |store| {
-        store.rows = vec![row("a"), row("b")];
-        for name in ["a", "b"] {
-            store.session_tabs.insert(
-                key(name),
-                SessionTabSnapshot {
-                    settings_agent: Some("pi".into()),
-                    history_loading: false,
-                    completion: None,
-                    unread: false,
-                    last_activity: None,
-                },
-            );
-        }
-    });
+    if let Some(signal) = feature_states().sessions_store() {
+        signal.update(|store| {
+            store.rows = vec![row("a"), row("b")];
+            for name in ["a", "b"] {
+                store.session_tabs.insert(
+                    key(name),
+                    SessionTabSnapshot {
+                        settings_agent: Some("pi".into()),
+                        history_loading: false,
+                        completion: None,
+                        unread: false,
+                        last_activity: None,
+                    },
+                );
+            }
+        });
+    }
     let right = state.split_leaf(Axis::Horizontal).unwrap();
     let left = state.for_leaf(0);
     let other = state.for_leaf(right.0);
@@ -78,7 +82,10 @@ fn ActivityFixture() -> impl IntoElement {
             .map(|name| {
                 (
                     name.to_owned(),
-                    activity.tab_indicator(&key(name).workspace, &PaneItem::session(key(name))),
+                    activity.tab_indicator(
+                        &key(name).workspace,
+                        &octarium_ui_sessions::window::identity::item(&key(name)),
+                    ),
                 )
             })
             .collect();
@@ -108,14 +115,16 @@ fn ActivityFixture() -> impl IntoElement {
             copy.read_only(),
         ))
         .child(view().label("finish").on_press(move || {
-            octarium_ui_sessions::store::write(&finish.stores, |store| {
-                for row in &mut store.rows {
-                    row.state = RuntimeState::Idle;
-                    store.session_tabs.get_mut(&row.key).unwrap().completion =
-                        Some(("work:1".into(), Outcome::Success));
-                    store.session_tabs.get_mut(&row.key).unwrap().unread = true;
-                }
-            })
+            if let Some(signal) = feature_states().sessions_store() {
+                signal.update(|store| {
+                    for row in &mut store.rows {
+                        row.state = RuntimeState::Idle;
+                        store.session_tabs.get_mut(&row.key).unwrap().completion =
+                            Some(("work:1".into(), Outcome::Success));
+                        store.session_tabs.get_mut(&row.key).unwrap().unread = true;
+                    }
+                });
+            }
         }))
         .child(
             view()
@@ -123,9 +132,12 @@ fn ActivityFixture() -> impl IntoElement {
                 .on_press(move || focus.activate()),
         )
         .child(view().label("close b").on_press(move || {
-            close
-                .closed_tabs
-                .update(|tabs| tabs.push((key("b").workspace, PaneItem::session(key("b")))))
+            close.closed_tabs.update(|tabs| {
+                tabs.push((
+                    key("b").workspace,
+                    octarium_ui_sessions::window::identity::item(&key("b")),
+                ))
+            })
         }))
         .child(
             view()
@@ -175,6 +187,7 @@ fn production_tab_keeps_equal_status_brand_and_title_gaps() {
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<ActivityFixture>(|| ()));
     let mut title = None;
+    let mut texts = Vec::new();
     let mut parents = std::collections::HashMap::new();
     let mut tabs = std::collections::HashSet::new();
     let mut images = std::collections::HashSet::new();
@@ -184,6 +197,7 @@ fn production_tab_keeps_equal_status_brand_and_title_gaps() {
         for item in batch.items {
             match item {
                 MountItem::Text { id, text, .. } if text.text == "a" => title = Some(id),
+                MountItem::Text { text, .. } => texts.push(text.text.to_string()),
                 MountItem::Insert { parent, child, .. } => {
                     parents.insert(child, parent);
                 }
@@ -202,7 +216,7 @@ fn production_tab_keeps_equal_status_brand_and_title_gaps() {
             }
         }
     }
-    let title_id = title.expect("production tab title");
+    let title_id = title.unwrap_or_else(|| panic!("production tab title; texts={texts:?}"));
     let mut tab = title_id;
     while !tabs.contains(&tab) {
         tab = parents[&tab];
@@ -309,7 +323,6 @@ fn background_completion_is_unread_until_the_window_regains_focus() {
 #[component]
 fn MarksFixture() -> impl IntoElement {
     use octarium_domain::workspace::TerminalAgentKind;
-    use octarium_ui_window::window::tab::Tab;
     let copy = signal_with(
         Rc::new(RefCell::new(I18n::new(
             octarium_domain::settings::locale::SupportedLocale::EnUs,
@@ -326,7 +339,8 @@ fn MarksFixture() -> impl IntoElement {
                 status: Some(status),
                 copy: Some(copy),
             }
-            .decoration()
+            .parts()
+            .decoration
         } else {
             octarium_ui_sessions::window::tab::SessionTab {
                 facts: octarium_ui_sessions::window::tab::SessionTabFacts {
@@ -340,7 +354,8 @@ fn MarksFixture() -> impl IntoElement {
                 status: Some(status),
                 copy: Some(copy),
             }
-            .decoration()
+            .parts()
+            .decoration
         };
         view().child(tab)
     };

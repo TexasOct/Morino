@@ -1,11 +1,8 @@
 //! Session restoration and reading hints from the retained Dock.
 use octarium_api::{ErrorCode, ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey};
-use octarium_domain::{
-    RuntimeState, SessionId,
-    workspace::{WorkspacePanelPayload, WorkspaceTabKey},
-};
+use octarium_domain::{RuntimeState, SessionId, workspace::WorkspaceTabKey};
 use octarium_ui_store::{LayoutRecord, PaneTree, TabContent};
-use octarium_ui_window::pane::PaneItem;
+use octarium_ui_window::plugin::{SavedTab, TabItem};
 
 use crate::{controller::mailbox::SessionMailbox, reading::row::SessionRow};
 
@@ -96,17 +93,16 @@ impl RestoreAction<'_, '_> {
     }
 }
 
-pub fn restore_saved_tab(
-    workspace: &WorkspaceKey,
-    payload: WorkspacePanelPayload,
-) -> Option<SessionKey> {
-    let WorkspacePanelPayload::Session(session) = payload else {
+/// Restore one saved Sessions tab, or `None` when it belongs to another kind.
+///
+/// The workspace comes from the saved session identity itself: a layout may be
+/// restored into a window that is still opening that workspace.
+pub fn restore_saved_tab(saved: &SavedTab) -> Option<SessionKey> {
+    if saved.kind != crate::window::identity::KIND_ID || saved.schema > super::SAVED_SCHEMA {
         return None;
-    };
-    Some(SessionKey {
-        workspace: workspace.clone(),
-        session,
-    })
+    }
+    let session = saved.payload.get("session")?;
+    serde_json::from_value(session.clone()).ok()
 }
 
 pub fn readers(
@@ -172,13 +168,15 @@ pub fn first_in_empty_dock<'a>(
 
 /// Session tabs the reader explicitly closed in `workspace`, sorted and deduplicated.
 pub fn closed_session_tab_ids(
-    closed: &[(WorkspaceKey, PaneItem)],
+    closed: &[(WorkspaceKey, TabItem)],
     workspace: &WorkspaceKey,
 ) -> Vec<SessionId> {
     let mut ids: Vec<_> = closed
         .iter()
         .filter(|(key, _)| key == workspace)
-        .filter_map(|(_, item)| item.as_session().map(|session| session.session.clone()))
+        .filter_map(|(_, item)| {
+            crate::window::identity::key(item).map(|session| session.session.clone())
+        })
         .collect();
     ids.sort_by(|a, b| a.0.cmp(&b.0));
     ids.dedup();
@@ -187,7 +185,7 @@ pub fn closed_session_tab_ids(
 
 /// Replace the explicit-close memory for `workspace` from a saved layout.
 pub fn restore_closed_session_tabs(
-    closed: &mut Vec<(WorkspaceKey, PaneItem)>,
+    closed: &mut Vec<(WorkspaceKey, TabItem)>,
     workspace: &WorkspaceKey,
     ids: &[SessionId],
 ) {
@@ -195,7 +193,7 @@ pub fn restore_closed_session_tabs(
     closed.extend(ids.iter().map(|session| {
         (
             workspace.clone(),
-            PaneItem::session(SessionKey {
+            crate::window::identity::item(&SessionKey {
                 workspace: workspace.clone(),
                 session: session.clone(),
             }),

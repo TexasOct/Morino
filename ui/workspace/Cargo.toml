@@ -9,7 +9,6 @@ octarium-domain.workspace     = true
 octarium-protocol.workspace   = true
 octarium-sync.workspace       = true
 octarium-ui-ipc.workspace     = true
-octarium-ui-plugin.workspace  = true
 octarium-ui-runtime.workspace = true
 octarium-ui-store.workspace   = true
 octarium-wire.workspace       = true

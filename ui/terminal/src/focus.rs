@@ -10,7 +10,7 @@ use octarium_ui_theme::occlusion::{ExitState, PopupExit};
 use octarium_ui_window::{dock::tiling::LeafId, placement::ResourcePlacementId};
 
 mod window;
-pub use window::WindowFocus;
+pub use window::{FocusProgress, FocusTask, WindowFocus};
 
 #[cfg(test)]
 mod tests;

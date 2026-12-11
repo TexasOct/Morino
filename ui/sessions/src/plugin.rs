@@ -1,15 +1,12 @@
 //! Sessions runtime and window plugin installation, handle, and lifecycle callbacks.
 
-use std::sync::{Arc, atomic::Ordering, mpsc};
 #[cfg(feature = "test-support")]
-use std::sync::{Mutex, atomic::AtomicUsize};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Mutex, atomic::Ordering, mpsc};
 
 use octarium_logging::Logger;
-use octarium_ui_plugin::{
-    api::runtime::{FeatureRuntime, RequestGate, RuntimeEnv},
-    host::runtime::{FeatureHandles, FeatureRegistry},
-    plugin::Plugin,
-};
+use octarium_ui_plugin::compose::{Plugin, WorkerInstall};
+use octarium_ui_runtime::worker::{RuntimeEnv, WorkerPlugin};
 
 use crate::{
     controller::{DraftFactory, SessionDraftStore, mailbox},
@@ -20,9 +17,8 @@ use crate::{
 mod handle;
 mod prewarm;
 mod publication;
-mod request_gate;
 mod runtime;
-mod workspace_window;
+pub mod workspace_window;
 
 #[cfg(test)]
 mod tests;
@@ -31,18 +27,20 @@ pub use self::{
     handle::SessionsHandle,
     publication::{SessionsPublication, SessionsSlot},
     runtime::SessionsFeature,
-    workspace_window::SessionsPlugin,
+    workspace_window::window,
 };
 
-fn build<O: SessionsWorkspaceOwner>(
+/// Build the Sessions worker and the UI handle that shares its mailbox.
+///
+/// The caller installs the worker in the runtime and hands the handle to the
+/// window half, so both sides speak to the same feature.
+/// The workspace owner arrives with the scope attachment, so the feature is
+/// built once per runtime and adopts whichever workspace is attached.
+pub fn build<O: SessionsWorkspaceOwner>(
     env: &RuntimeEnv,
     runtime: tokio::runtime::Handle,
     logger: Option<Logger>,
-) -> (
-    SessionsHandle,
-    Box<dyn RequestGate>,
-    Box<dyn FeatureRuntime>,
-) {
+) -> (SessionsHandle, SessionsFeature<O>) {
     let (mailbox, mut init) = mailbox::channel_init();
     if let Some(logger) = logger {
         init = init.with_logger(logger);
@@ -94,8 +92,9 @@ fn build<O: SessionsWorkspaceOwner>(
     let bookmarks = viewport_cache::Cache::open_bookmarks(env.client_directory.clone());
 
     let _ = env.request.load(Ordering::Acquire);
-    let feature = Box::new(SessionsFeature::<O>::new(
+    let feature = SessionsFeature::<O>::new(
         env.clone(),
+        mailbox.clone(),
         runtime,
         inbox,
         reading_demand,
@@ -110,53 +109,56 @@ fn build<O: SessionsWorkspaceOwner>(
         test_sessions_seed,
         #[cfg(feature = "test-support")]
         pending_closes,
-    ));
-    (
-        handle,
-        Box::new(request_gate::SessionsStopGate(mailbox)),
-        feature,
-    )
+    );
+    (handle, feature)
 }
 
-/// Install the Sessions runtime plugin, its non-blocking UI handle, and its shutdown gate.
-pub fn install<O: SessionsWorkspaceOwner>(
-    env: &RuntimeEnv,
-    handles: &mut FeatureHandles,
-    registry: &mut FeatureRegistry,
-    runtime: tokio::runtime::Handle,
-    logger: Option<Logger>,
-) {
-    let (handle, gate, feature) = build::<O>(env, runtime, logger);
-    handles.insert(handle);
-    handles.register_gate(gate);
-    registry.register(feature);
-}
-
+/// Build the Sessions plugin from explicit dependencies.
+///
+/// `env` and `runtime` are the runtime services, and the handle is shared with
+/// the window half. A missing `env` builds the offline window plugin with no
+/// worker. The workspace owner arrives with the scope attachment.
 pub fn plugin<O: SessionsWorkspaceOwner>(
     env: Option<&RuntimeEnv>,
     runtime: Option<tokio::runtime::Handle>,
     logger: Option<Logger>,
-) -> Plugin<SessionsHandle>
-where
-{
-    let (handle, gate, feature) = match env {
+) -> Plugin {
+    let (handle, feature) = match env {
         Some(env) => {
             let runtime =
                 runtime.expect("tokio runtime handle required when RuntimeEnv is present");
-            let (handle, gate, feature) = build::<O>(env, runtime, logger);
-            (Some(handle), Some(gate), Some(feature))
+            let (handle, feature) = build::<O>(env, runtime, logger);
+            (
+                Some(handle),
+                Some(Box::new(feature) as Box<dyn WorkerPlugin>),
+            )
         }
-        None => (None, None, None),
+        None => (None, None),
     };
-    Plugin {
-        extra_handles: Vec::new(),
-        feature,
-        gate,
-        window: Some(Box::new(SessionsPlugin)),
-        manifest: octarium_ui_plugin_wire::PluginManifest::builtin(
-            "octarium.sessions",
-            vec![crate::window::tab::KIND_ID],
-        ),
-        handle,
+    let mut plugin = Plugin::new(octarium_ui_plugin_wire::PluginManifest::builtin(
+        "octarium.sessions",
+        workspace_window::kinds(),
+    ))
+    .window(workspace_window::window(handle));
+    if let Some(feature) = feature {
+        // The composition root may mount one window and one worker; the
+        // feature is handed over exactly once.
+        let feature = Mutex::new(Some(feature));
+        plugin = plugin.worker(Box::new(move |_: &WorkerInstall<'_>| {
+            feature
+                .lock()
+                .map_err(|_| {
+                    octarium_ui_window::plugin::PluginError::DuplicatePlugin(
+                        "octarium.sessions".to_owned(),
+                    )
+                })?
+                .take()
+                .ok_or_else(|| {
+                    octarium_ui_window::plugin::PluginError::DuplicatePlugin(
+                        "octarium.sessions".to_owned(),
+                    )
+                })
+        }));
     }
+    plugin
 }

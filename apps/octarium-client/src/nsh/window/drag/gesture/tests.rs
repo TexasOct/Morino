@@ -6,7 +6,7 @@ use octarium_ui_window::dock::tiling::Axis;
 
 use crate::nsh::window::drag::{gesture::*, tests::run};
 
-fn capture_with_geometry(state: &ViewState, item: PaneItem, size: (f32, f32)) -> Capture {
+fn capture_with_geometry(state: &ViewState, item: TabItem, size: (f32, f32)) -> Capture {
     let mut capture = state.capture_tab_drag(item).unwrap();
     capture.geometry = Some(Geometry {
         projection: capture
@@ -21,7 +21,11 @@ fn capture_with_geometry(state: &ViewState, item: PaneItem, size: (f32, f32)) ->
 #[test]
 fn every_edge_preview_is_the_exact_admitted_candidate_rectangle() {
     run(|state, a, _| {
-        let capture = capture_with_geometry(&state, PaneItem::session(a), (1600.0, 1200.0));
+        let capture = capture_with_geometry(
+            &state,
+            octarium_ui_sessions::window::identity::item(&a),
+            (1600.0, 1200.0),
+        );
         for (edge, point) in [
             (Edge::Left, (1.0, 600.0)),
             (Edge::Right, (1599.0, 600.0)),
@@ -58,7 +62,11 @@ fn minimum_extent_is_enforced_in_both_axes_without_changing_the_tree() {
     for (size, edge) in [((725.0, 1200.0), Edge::Left), ((1600.0, 725.0), Edge::Top)] {
         run(|state, a, _| {
             let before = state.topology.get_untracked();
-            let capture = capture_with_geometry(&state, PaneItem::session(a), size);
+            let capture = capture_with_geometry(
+                &state,
+                octarium_ui_sessions::window::identity::item(&a),
+                size,
+            );
             assert!(!capture.can_drop(LeafId(0), edge));
             assert!(capture.proposal(LeafId(0), edge).is_none());
             assert_eq!(state.topology.get_untracked(), before);
@@ -71,8 +79,11 @@ fn collapsed_projection_and_nonfinite_extent_never_admit_a_hidden_desktop_split(
     run(|state, a, _| {
         state.split_leaf(Axis::Horizontal).unwrap();
         for size in [(500.0, 800.0), (f32::NAN, 800.0), (1600.0, f32::INFINITY)] {
-            let capture =
-                capture_with_geometry(&state.for_leaf(0), PaneItem::session(a.clone()), size);
+            let capture = capture_with_geometry(
+                &state.for_leaf(0),
+                octarium_ui_sessions::window::identity::item(&a.clone()),
+                size,
+            );
             assert!(!capture.can_drop(LeafId(0), Edge::Top));
         }
     });

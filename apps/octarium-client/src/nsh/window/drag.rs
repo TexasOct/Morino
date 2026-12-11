@@ -9,14 +9,15 @@ use octarium_ui_window::{
 
 use super::{
     ViewState, kinds,
-    pane::{item::PaneItem, placement::ResourcePlacementId, projection::Pane},
+    pane::{placement::ResourcePlacementId, projection::Pane},
 };
+use octarium_ui_window::plugin::TabItem;
 
 pub(crate) type Capture = octarium_ui_window::drag::DragCapture;
 pub(crate) type Activation = octarium_ui_window::drag::DragActivation;
 
 impl ViewState {
-    pub(crate) fn capture_tab_drag(&self, item: PaneItem) -> Option<Capture> {
+    pub(crate) fn capture_tab_drag(&self, item: TabItem) -> Option<Capture> {
         let resource = self.observed_drag_resource(&item)?;
         self.capture_drag(Some(item), Some(resource))
     }
@@ -27,33 +28,37 @@ impl ViewState {
 
     fn capture_drag(
         &self,
-        item: Option<PaneItem>,
+        item: Option<TabItem>,
         resource: Option<ResourcePlacementId>,
     ) -> Option<Capture> {
-        if self.navigation_blocked() || !self.closes.with_untracked(|q| q.requests.is_empty()) {
-            return None;
-        }
+        let navigation_free =
+            !self.navigation_blocked() && self.closes.with_untracked(|q| q.requests.is_empty());
         let topology = self.topology.get_untracked();
-        if !topology.contains(self.leaf_id()) {
-            return None;
-        }
-        let (workspace, request, service) = self
-            .model
-            .with_untracked(|m| Some((m.selected.clone()?, m.request, m.service.clone())))?;
+        let topology_has_leaf = topology.contains(self.leaf_id());
+        let selected = self.model.with_untracked(|m| {
+            m.selected
+                .clone()
+                .map(|ws| (ws, m.request, m.service.clone()))
+        });
         let placements = self.placements.get_untracked();
-        if !placements
-            .destinations
-            .get(&(workspace.clone(), self.leaf_id()))
-            .is_some_and(|tabs| !tabs.items.is_empty())
-        {
+        let destination_ready = selected.as_ref().is_some_and(|(workspace, _, _)| {
+            placements
+                .destinations
+                .get(&(workspace.clone(), self.leaf_id()))
+                .is_some_and(|tabs| !tabs.items.is_empty())
+        });
+        let item_ready = match (&item, &resource) {
+            (Some(item), Some(resource)) => {
+                Pane::new(self).items().get_untracked().contains(item)
+                    && placements.resources.get(resource) == Some(&self.leaf_id())
+            }
+            (Some(_), None) => false,
+            _ => true,
+        };
+        if !(navigation_free && topology_has_leaf && destination_ready && item_ready) {
             return None;
         }
-        if let Some(item) = &item
-            && (!Pane::new(self).items().get_untracked().contains(item)
-                || placements.resources.get(resource.as_ref()?) != Some(&self.leaf_id()))
-        {
-            return None;
-        }
+        let (workspace, request, service) = selected?;
         let observed = Pane::new(self)
             .items()
             .get_untracked()
@@ -67,9 +72,10 @@ impl ViewState {
                     .then_some((item, resource))
             })
             .collect::<Vec<_>>();
-        let authority = item
-            .as_ref()
-            .and_then(|item| super::kinds::drag_authority(self, item, &workspace));
+        let authority = item.as_ref().and_then(|item| {
+            let item = super::kinds::pane_item(item)?;
+            super::kinds::drag_authority(self, &item, &workspace)
+        });
         Some(Capture {
             source: self.leaf_id(),
             item,
@@ -134,7 +140,7 @@ impl ViewState {
             })
     }
 
-    pub(crate) fn observed_drag_resource(&self, item: &PaneItem) -> Option<ResourcePlacementId> {
+    pub(crate) fn observed_drag_resource(&self, item: &TabItem) -> Option<ResourcePlacementId> {
         kinds::drag_capture(self, item)
     }
 
@@ -167,7 +173,19 @@ impl ViewState {
 
         match kinds::prepare(self, capture, target, edge, index) {
             Preparation::Ready => {}
-            Preparation::Waiting | Preparation::Refused => return None,
+            Preparation::Waiting(pending) => {
+                let kind = capture.item.as_ref()?.kind();
+                *self.drag_activation.borrow_mut() = Some(Activation {
+                    capture: capture.clone(),
+                    target,
+                    edge,
+                    index,
+                    kind,
+                    pending,
+                });
+                return None;
+            }
+            Preparation::Refused => return None,
         }
         self.commit_drag(capture, target, edge, index)
     }
@@ -181,7 +199,7 @@ impl ViewState {
                 *self.drag_activation.borrow_mut() = Some(activation);
             }
             PollResult::Ready => {
-                self.files_window.activating.set(false);
+                self.files_activating.set(false);
                 self.commit_drag(
                     &activation.capture,
                     activation.target,
@@ -189,9 +207,9 @@ impl ViewState {
                     activation.index,
                 );
             }
-            PollResult::Cancelled => self.files_window.activating.set(false),
+            PollResult::Cancelled => self.files_activating.set(false),
             PollResult::Failed(error) => {
-                self.files_window.activating.set(false);
+                self.files_activating.set(false);
                 self.model.update(|m| m.error = Some(error));
             }
         }
@@ -248,7 +266,9 @@ impl ViewState {
             (next == capture.source).then_some(old_index),
         );
         let resource = capture.resource.clone()?;
-        placements.resources.insert(resource.clone(), next);
+        // One logical owner per resource: moving it replaces the old slot
+        // instead of leaving a stale sibling behind.
+        placements.place_resource(resource.clone(), next);
         if let Some(body) = kinds::native_body(self, &item.kind()) {
             placements.bodies.insert(body, next);
             placements.canonical.insert(body, resource);
@@ -292,19 +312,21 @@ pub(in crate::nsh) mod tests;
 pub(crate) fn publish_selection(
     origin: &ViewState,
     destination: &ViewState,
-    item: &PaneItem,
+    item: &TabItem,
     moved_selection: bool,
-    source_fallback: Option<&PaneItem>,
-    source_items: &[PaneItem],
+    source_fallback: Option<&TabItem>,
+    source_items: &[TabItem],
 ) {
-    let moved_session = item.as_session();
-    let fallback = source_fallback.and_then(PaneItem::as_session);
+    let moved_session = octarium_ui_sessions::window::identity::key(item);
+    let fallback = source_fallback.and_then(octarium_ui_sessions::window::identity::key);
     if let Some(selection) = octarium_ui_sessions::window::tab::source_selection_after_drag(
         origin.selected.get_untracked().as_ref(),
         moved_session,
         moved_selection,
         fallback,
-        source_items.iter().filter_map(PaneItem::as_session),
+        source_items
+            .iter()
+            .filter_map(octarium_ui_sessions::window::identity::key),
     ) {
         origin.selected.set(selection);
     }

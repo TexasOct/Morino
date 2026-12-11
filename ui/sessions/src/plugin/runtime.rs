@@ -19,18 +19,31 @@ use octarium_api::{
 use octarium_domain::{settings::locale::SupportedLocale, workspace::ProjectId};
 #[cfg(feature = "test-support")]
 use octarium_sync::PoisonExt;
-use octarium_ui_plugin::api::{
-    runtime::{FeatureRuntime, PollContext, PrewarmEvent, RuntimeEnv},
-    scope::{DetachReason, ScopeAttachment, WorkspaceCatalog},
+use octarium_ui_runtime::{
+    scope::{DetachReason, ScopeStamp, WorkspaceCatalog},
+    tasks::FeatureTasks,
+    worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
 };
-use octarium_ui_runtime::scope::ScopeStamp;
 use octarium_ui_store::{LayoutRecord, Selector};
+
+/// One worker turn's facts and services.
+///
+/// This is the narrow replacement for the runtime's old poll context: the
+/// plugin sees the request sequence, whether it is stopping, its task scope and
+/// the clock, never the runtime itself.
+pub(super) struct WorkerCx<'a> {
+    pub now: Instant,
+    pub stopping: bool,
+    pub active_request: u64,
+    pub current_request: Arc<AtomicU64>,
+    pub tasks: &'a mut dyn FeatureTasks,
+}
 
 #[cfg(feature = "test-support")]
 use super::handle::TestSessionsSeedSlot;
 use super::{
     handle::SessionCommand,
-    prewarm::SessionsPrewarms,
+    prewarm::{PrewarmEvent, SessionsPrewarms},
     publication::{SessionsPublication, SessionsSlot},
 };
 #[cfg(feature = "test-support")]
@@ -79,6 +92,7 @@ struct Assembly {
 
 pub struct SessionsFeature<O> {
     pub(super) env: RuntimeEnv,
+    pub(super) mailbox: Arc<mailbox::SessionMailbox>,
     pub(super) runtime: tokio::runtime::Handle,
     pub(super) inbox: SessionInbox,
     pub(super) reading_demand: crate::controller::details::DemandSlot,
@@ -118,6 +132,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         env: RuntimeEnv,
+        mailbox: Arc<mailbox::SessionMailbox>,
         runtime: tokio::runtime::Handle,
         inbox: SessionInbox,
         reading_demand: crate::controller::details::DemandSlot,
@@ -135,6 +150,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         let active_request = env.request.load(Ordering::Acquire);
         Self {
             env,
+            mailbox,
             runtime,
             inbox,
             reading_demand,
@@ -326,7 +342,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         }
     }
 
-    fn create_sessions(&mut self, ctx: &PollContext<'_>) -> bool {
+    fn create_sessions(&mut self, ctx: &WorkerCx<'_>) -> bool {
         let Some(mailbox::CreateSession {
             workspace,
             submission,
@@ -359,7 +375,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         true
     }
 
-    fn dispatch_reading(&mut self, ctx: &PollContext<'_>) -> bool {
+    fn dispatch_reading(&mut self, ctx: &WorkerCx<'_>) -> bool {
         let projects = &self.workspace_projects;
         let project = |workspace: &WorkspaceKey| projects.get(workspace).cloned();
         let (backend, owner) = match self.active.as_mut() {
@@ -424,7 +440,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             .store(self.session_closes.pending_count(), Ordering::Release);
     }
 
-    fn poll_details(&mut self, ctx: &PollContext<'_>) -> bool {
+    fn poll_details(&mut self, ctx: &WorkerCx<'_>) -> bool {
         let Some(active) = &mut self.active else {
             return false;
         };
@@ -433,7 +449,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             &active.owner.detail_workspace(),
             ctx.tasks.waker(),
             DetailProjection {
-                current_request: ctx.current_request,
+                current_request: &ctx.current_request,
                 published_request: ctx.active_request,
                 published_service: self.published_service.as_ref(),
                 demand_slot: &self.reading_demand,
@@ -573,7 +589,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         self.assembly.dirty.extend(dirty);
     }
 
-    fn poll_active_observation(&mut self, ctx: &mut PollContext<'_>) -> bool {
+    fn poll_active_observation(&mut self, ctx: &mut WorkerCx<'_>) -> bool {
         let Some(active) = &mut self.active else {
             return false;
         };
@@ -616,7 +632,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
 
     fn complete_reveal_with_snapshot(
         &mut self,
-        ctx: &mut PollContext<'_>,
+        ctx: &mut WorkerCx<'_>,
         mut hints: Vec<SessionKey>,
         layout: Option<LayoutRecord>,
     ) {
@@ -647,17 +663,17 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
             &mut self.inbox,
             self.prewarms.warm_readings_mut(),
         );
-        self.prepare_workspace_details(ctx.active_request, ctx.current_request, hints);
+        self.prepare_workspace_details(ctx.active_request, &ctx.current_request, hints);
     }
 }
 
-impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
+impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
     fn on_select_started(
         &mut self,
         request: u64,
         workspace: &WorkspaceKey,
         _control: &dyn std::any::Any,
-        _ctx: &mut PollContext<'_>,
+        _ctx: &mut WorkerCx<'_>,
     ) {
         self.active_request = request;
         self.selected = Some(workspace.clone());
@@ -665,41 +681,34 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
         self.publish(request);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn on_scope_attached(
         &mut self,
-        scope: &ScopeAttachment<'_>,
-        _ctx: &mut PollContext<'_>,
+        request: u64,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        owner: Arc<O>,
+        reconnecting: bool,
+        _ctx: &mut WorkerCx<'_>,
     ) -> Result<(), String> {
-        let owner = scope
-            .owner
-            .clone()
-            .downcast::<O>()
-            .map_err(|_| "Sessions workspace owner mismatch".to_owned())?;
         if self.active.is_some() {
             self.retire_active();
         }
         let backend = owner.backend();
-        let (mut sessions, details) = match self
-            .prewarms
-            .take_for_attach(scope.workspace, scope.service)
-        {
+        let (mut sessions, details) = match self.prewarms.take_for_attach(workspace, service) {
             Some((sessions, details)) => (sessions, details),
             None => (
-                SessionController::observe_workspace(
-                    backend.clone(),
-                    scope.workspace.clone(),
-                    None,
-                )
-                .map_err(|error| error.to_string())?,
+                SessionController::observe_workspace(backend.clone(), workspace.clone(), None)
+                    .map_err(|error| error.to_string())?,
                 Details::default(),
             ),
         };
         let keep: Arc<dyn Send + Sync> = owner.clone();
         self.session_closes.register(
-            scope.request,
+            request,
             closing::CloseAuthority {
-                workspace: scope.workspace.clone(),
-                service: scope.service.clone(),
+                workspace: workspace.clone(),
+                service: service.clone(),
                 backend: backend.clone(),
                 owner: Some(keep),
             },
@@ -707,15 +716,15 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
         self.session = sessions
             .inherit_custody(&mut self.retired_sessions, &mut self.draft_factory)
             .map_err(|error| error.to_string())?;
-        self.session.attach_recovery(&backend, scope.workspace);
+        self.session.attach_recovery(&backend, workspace);
         self.retired_sessions
             .retain(|owner| owner.has_permission_receipts() || owner.has_custody());
 
-        let retain = scope.reconnecting || std::mem::take(&mut self.retain_content);
+        let retain = reconnecting || std::mem::take(&mut self.retain_content);
         let service_changed = self
             .retained_service
             .as_ref()
-            .is_some_and(|previous| previous != scope.service);
+            .is_some_and(|previous| previous != service);
         let mut initial_cursor = None;
         let bootstrap_snapshot = sessions.workspace_observation().snapshot.cloned();
         if let Some(snapshot) = bootstrap_snapshot.as_ref() {
@@ -724,7 +733,7 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
         }
         if retain {
             if let Some(snapshot) = bootstrap_snapshot.as_ref() {
-                self.apply_snapshot(snapshot, scope.service, service_changed, true);
+                self.apply_snapshot(snapshot, service, service_changed, true);
             }
             self.assembly.reset |= service_changed;
         } else {
@@ -756,9 +765,9 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
             self.state.history.clear();
             self.assembly.reset = true;
         }
-        self.active_request = scope.request;
-        self.selected = Some(scope.workspace.clone());
-        self.published_service = Some(scope.service.clone());
+        self.active_request = request;
+        self.selected = Some(workspace.clone());
+        self.published_service = Some(service.clone());
         self.retained_service = None;
         self.connected = true;
         self.state.error = None;
@@ -768,24 +777,28 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
         self.active = Some(ActiveScope {
             owner,
             backend,
-            service: scope.service.clone(),
+            service: service.clone(),
             sessions,
             published_cursor: initial_cursor,
             details,
             pending_hints: HashSet::new(),
             deferred_reveal: None,
         });
-        self.project_sessions(scope.request);
-        self.publish(scope.request);
+        self.project_sessions(request);
+        self.publish(request);
         Ok(())
     }
 
-    fn on_scope_revealed(&mut self, scope: &ScopeAttachment<'_>, ctx: &mut PollContext<'_>) {
-        let layout = scope
-            .store
-            .map(|store| store.read(&Selector::layout(scope.workspace.clone())).value);
-        let hints = scope
-            .hints
+    fn on_scope_revealed(
+        &mut self,
+        request: u64,
+        workspace: &WorkspaceKey,
+        store: Option<&octarium_ui_store::ClientStore>,
+        hints: &dyn std::any::Any,
+        ctx: &mut WorkerCx<'_>,
+    ) {
+        let layout = store.map(|store| store.read(&Selector::layout(workspace.clone())).value);
+        let hints = hints
             .downcast_ref::<Vec<SessionKey>>()
             .cloned()
             .unwrap_or_default();
@@ -812,15 +825,15 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
                 }
             }
         }
-        self.project_sessions(scope.request);
-        self.project_history(scope.request);
-        self.publish(scope.request);
+        self.project_sessions(request);
+        self.project_history(request);
+        self.publish(request);
     }
 
     fn on_scope_detached(
         &mut self,
         reason: DetachReason,
-        ctx: &mut PollContext<'_>,
+        ctx: &mut WorkerCx<'_>,
     ) -> Result<(), String> {
         self.active_request = ctx.active_request;
         match reason {
@@ -914,11 +927,11 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
         Ok(())
     }
 
-    fn on_prewarm(&mut self, event: PrewarmEvent<'_>, ctx: &mut PollContext<'_>) -> bool {
+    fn on_prewarm(&mut self, event: PrewarmEvent<'_>, ctx: &mut WorkerCx<'_>) -> bool {
         self.prewarms.handle(event, ctx)
     }
 
-    fn on_catalog_updated(&mut self, catalog: &WorkspaceCatalog, _ctx: &mut PollContext<'_>) {
+    fn on_catalog_updated(&mut self, catalog: &WorkspaceCatalog, _ctx: &mut WorkerCx<'_>) {
         self.connected = catalog.connected;
         self.workspace_projects = catalog
             .workspaces
@@ -927,7 +940,7 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
             .collect();
     }
 
-    fn on_workspace_archived(&mut self, key: &WorkspaceKey, ctx: &mut PollContext<'_>) {
+    fn on_workspace_archived(&mut self, key: &WorkspaceKey, ctx: &mut WorkerCx<'_>) {
         self.session_closes.retire_close_workspace(key);
         self.prewarms.retain_workspace(key);
         if self.selected.as_ref() == Some(key) {
@@ -950,7 +963,7 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
         self.locale_dirty |= changed;
     }
 
-    fn poll(&mut self, ctx: &mut PollContext<'_>) -> bool {
+    fn poll_inner(&mut self, ctx: &mut WorkerCx<'_>) -> bool {
         self.active_request = ctx.active_request;
         let mut changed = self.apply_edits();
         changed |= self.poll_retired_sessions();
@@ -1032,18 +1045,19 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
         changed
     }
 
-    fn next_deadline(&self) -> Option<Instant> {
+    fn next_deadline_inner(&self) -> Option<Instant> {
         self.active
             .as_ref()
             .and_then(|active| active.details.next_deadline())
     }
 
-    fn on_shutdown(&mut self, _ctx: &mut PollContext<'_>) {
+    fn shutdown(&mut self, _ctx: &mut WorkerCx<'_>) {
+        self.mailbox.close();
         self.refuse_commands();
         self.clear_readings_only();
     }
 
-    fn is_settled(&self) -> bool {
+    fn settled_inner(&self) -> bool {
         self.inbox.settled()
             && self.session_closes.is_empty()
             && self.session.is_settled()
@@ -1057,11 +1071,148 @@ impl<O: SessionsWorkspaceOwner> FeatureRuntime for SessionsFeature<O> {
                 .is_none_or(|active| active.sessions.permission_receipts_settled())
     }
 
-    fn on_finished(&mut self) {
+    fn finished_inner(&mut self) {
+        self.mailbox.close();
         self.refuse_commands();
         self.retire_active();
         self.retired_sessions.clear();
         self.viewport_cache.finish(&self.runtime);
         self.bookmarks.finish(&self.runtime);
+    }
+}
+
+/// Build one worker turn's context from the host and the runtime's request epoch.
+fn worker_cx<'a>(
+    host: &'a mut dyn WorkerHost,
+    current_request: Arc<AtomicU64>,
+    now: Instant,
+) -> WorkerCx<'a> {
+    let stopping = host.stopping();
+    let active_request = host.request();
+    WorkerCx {
+        now,
+        stopping,
+        active_request,
+        current_request,
+        tasks: host.tasks(),
+    }
+}
+
+impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
+    fn id(&self) -> &'static str {
+        "octarium.sessions"
+    }
+
+    fn event(&mut self, event: WorkerEvent<'_>, host: &mut dyn WorkerHost) {
+        let now = Instant::now();
+        match event {
+            WorkerEvent::Connected => self.connected = true,
+            WorkerEvent::SelectStarted { request, workspace } => {
+                let mut cx = worker_cx(host, self.env.request.clone(), now);
+                self.on_select_started(request, workspace, &(), &mut cx);
+            }
+            WorkerEvent::ScopeAttached { scope } => {
+                let mut cx = worker_cx(host, self.env.request.clone(), now);
+                let owner = scope.owner.clone().downcast::<O>().map_err(|_| {
+                    "workspace owner type mismatch for the Sessions plugin".to_owned()
+                });
+                let attached = owner.and_then(|owner| {
+                    self.on_scope_attached(
+                        scope.request,
+                        scope.workspace,
+                        scope.service,
+                        owner,
+                        scope.reconnecting,
+                        &mut cx,
+                    )
+                });
+                if let Err(error) = attached {
+                    self.state.error = Some(error);
+                    self.publish(scope.request);
+                }
+            }
+            WorkerEvent::ScopeRevealed { scope } => {
+                let mut cx = worker_cx(host, self.env.request.clone(), now);
+                self.on_scope_revealed(
+                    scope.request,
+                    scope.workspace,
+                    scope.store,
+                    scope.hints,
+                    &mut cx,
+                );
+            }
+            WorkerEvent::ScopeDetached { scope, reason } => {
+                let mut cx = worker_cx(host, self.env.request.clone(), now);
+                match reason {
+                    octarium_ui_runtime::worker::DetachReason::Archived => {
+                        self.on_workspace_archived(scope.workspace, &mut cx);
+                    }
+                    octarium_ui_runtime::worker::DetachReason::Unselected => {
+                        let reason = if scope.reconnecting {
+                            DetachReason::Reconnect
+                        } else {
+                            DetachReason::Navigate
+                        };
+                        if let Err(error) = self.on_scope_detached(reason, &mut cx) {
+                            self.state.error = Some(error);
+                        }
+                    }
+                    octarium_ui_runtime::worker::DetachReason::Stopped => {
+                        if let Err(error) = self.on_scope_detached(DetachReason::Shutdown, &mut cx)
+                        {
+                            self.state.error = Some(error);
+                        }
+                    }
+                }
+            }
+            WorkerEvent::PrewarmStart { target } => {
+                let mut cx = worker_cx(host, self.env.request.clone(), now);
+                self.on_prewarm(PrewarmEvent::Start(target), &mut cx);
+            }
+            WorkerEvent::PrewarmPoll { workspace, service } => {
+                let mut cx = worker_cx(host, self.env.request.clone(), now);
+                self.on_prewarm(PrewarmEvent::Poll { workspace, service }, &mut cx);
+            }
+            WorkerEvent::PrewarmCancel { workspace, service } => {
+                let mut cx = worker_cx(host, self.env.request.clone(), now);
+                self.on_prewarm(PrewarmEvent::Cancel { workspace, service }, &mut cx);
+            }
+            WorkerEvent::CatalogUpdated { catalog } => {
+                let mut cx = worker_cx(host, self.env.request.clone(), now);
+                self.on_catalog_updated(catalog, &mut cx);
+            }
+            WorkerEvent::Archived { key } => {
+                let mut cx = worker_cx(host, self.env.request.clone(), now);
+                self.on_workspace_archived(key, &mut cx);
+            }
+            WorkerEvent::LocaleChanged(locale) => self.on_locale_changed(locale),
+            WorkerEvent::Shutdown => {
+                let mut cx = worker_cx(host, self.env.request.clone(), now);
+                self.shutdown(&mut cx);
+            }
+        }
+    }
+
+    fn poll(&mut self, host: &mut dyn WorkerHost) -> bool {
+        let changed = {
+            let mut cx = worker_cx(host, self.env.request.clone(), Instant::now());
+            self.poll_inner(&mut cx)
+        };
+        if changed {
+            host.wake_ui();
+        }
+        changed
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.next_deadline_inner()
+    }
+
+    fn settled(&self) -> bool {
+        self.settled_inner()
+    }
+
+    fn finished(&mut self) {
+        self.finished_inner();
     }
 }

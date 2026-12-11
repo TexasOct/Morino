@@ -44,7 +44,7 @@ impl DockTabRow {
 }
 
 /// What the Dock tab strip asks of the window that hosts it.
-pub trait DockTabHost: Clone + 'static {
+pub trait DockStripHost: Clone + 'static {
     /// A stable, copyable key for one tab row.
     type Key: Clone + Eq + std::hash::Hash + 'static;
 
@@ -75,7 +75,7 @@ pub trait DockTabHost: Clone + 'static {
     }
 }
 
-pub struct DockTabs<H: DockTabHost> {
+pub struct DockTabs<H: DockStripHost> {
     pub host: H,
     pub interactive: Memo<bool>,
     /// Compact shells reveal the selected row's close target without hover.
@@ -83,7 +83,7 @@ pub struct DockTabs<H: DockTabHost> {
     pub copy: DockCopy,
 }
 
-pub fn tabs<H: DockTabHost>(tabs: DockTabs<H>) -> impl IntoElement {
+pub fn tabs<H: DockStripHost>(tabs: DockTabs<H>) -> impl IntoElement {
     let host = tabs.host;
     let interactive = tabs.interactive;
     let compact = tabs.compact;
@@ -149,7 +149,7 @@ pub fn tabs<H: DockTabHost>(tabs: DockTabs<H>) -> impl IntoElement {
         ))
 }
 
-fn row<H: DockTabHost>(
+fn row<H: DockStripHost>(
     host: H,
     interactive: Memo<bool>,
     compact: Memo<bool>,

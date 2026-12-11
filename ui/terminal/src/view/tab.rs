@@ -12,10 +12,8 @@ use octarium_ui_theme::{
 };
 use octarium_ui_window::{
     dock::marks::status_glyph,
-    window::{
-        close::{CloseKind, ClosePrompt},
-        tab::Tab,
-    },
+    plugin::TabParts,
+    window::close::{CloseKind, ClosePrompt},
 };
 
 use super::{TerminalActions, TerminalPageText, TerminalTabState, localize_terminal_page_text};
@@ -134,42 +132,33 @@ pub fn close_kind(
     }
 }
 
-impl Tab for TerminalTab {
-    fn title(&self) -> String {
-        self.label().title
-    }
-
-    fn close_title(&self) -> String {
-        self.label().close_title
-    }
-
-    fn accessibility(&self) -> String {
-        self.label().accessibility
-    }
-
-    fn dirty(&self) -> bool {
-        false
-    }
-
-    /// The terminal glyph is its own light; an observed agent brand follows it.
-    fn decoration(&self) -> AnyElement {
-        let mark = self.label().agent.map(brand::adapted_mark);
-        view()
-            .flex_row()
-            .items_center()
-            .gap(px(dimension::TAB_MARK_GAP))
-            .child(match self.status {
-                Some(status) => status_glyph(status, "terminal").into_element(),
-                None => style::icon("terminal").into_element(),
-            })
-            .child(when(
-                move || mark.is_some(),
-                move || match mark {
-                    Some(mark) => brand::mark_icon(mark).into_element(),
-                    None => style::icon("message-square").into_element(),
-                },
-            ))
-            .into_element()
+impl TerminalTab {
+    /// This tab's appearance as data.
+    pub fn parts(&self) -> TabParts {
+        let label = self.label();
+        let mark = label.agent.map(brand::adapted_mark);
+        let mut parts = TabParts::new(
+            label.title,
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(dimension::TAB_MARK_GAP))
+                .child(match self.status {
+                    Some(status) => status_glyph(status, "terminal").into_element(),
+                    None => style::icon("terminal").into_element(),
+                })
+                .child(when(
+                    move || mark.is_some(),
+                    move || match mark {
+                        Some(mark) => brand::mark_icon(mark).into_element(),
+                        None => style::icon("message-square").into_element(),
+                    },
+                ))
+                .into_element(),
+        );
+        parts.close_title = label.close_title;
+        parts.accessibility = label.accessibility;
+        parts
     }
 }
 
@@ -212,31 +201,7 @@ pub fn close_summary(
     })
 }
 
-/// Facts the window publishes to build a terminal tab.
-pub struct TabHost {
-    pub projection: Option<TabProjection>,
-    pub agent_kind: Option<TerminalAgentKind>,
-    pub status: Option<Memo<StatusLight>>,
-    pub copy: Option<ReadSignal<Rc<RefCell<I18n>>>>,
-}
-
 pub const KIND_ID: KindId = KindId::from_static("terminal");
-pub const NATIVE_BODY: Option<&'static str> = Some("terminal");
-
-/// Builds a terminal tab from its identity and published host facts.
-pub fn build_tab<'a>(
-    identity: &'a dyn std::any::Any,
-    host: Option<Box<dyn std::any::Any>>,
-) -> Option<Box<dyn Tab + 'a>> {
-    identity.downcast_ref::<u64>()?;
-    let host = *host?.downcast::<TabHost>().ok()?;
-    Some(Box::new(TerminalTab {
-        projection: host.projection,
-        agent_kind: host.agent_kind,
-        status: host.status,
-        copy: host.copy,
-    }))
-}
 
 /// Retained terminal mounting helpers.
 pub struct Kind;

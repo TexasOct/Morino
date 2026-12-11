@@ -9,8 +9,8 @@ use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiText};
 
 use crate::{
-    pane::PaneItem,
-    placement::{ResourceIdentity, ResourcePlacementId},
+    placement::ResourcePlacementId,
+    plugin::{ResourceId, TabItem},
 };
 
 pub type CloseQueue = crate::window::close::CloseQueue<CloseCapture>;
@@ -21,7 +21,7 @@ pub struct CloseCapture {
     pub workspace: Option<WorkspaceKey>,
     pub request: u64,
     pub service: Option<ServiceId>,
-    pub resources: Vec<(PaneItem, ResourceIdentity)>,
+    pub resources: Vec<(TabItem, ResourceId)>,
     /// Whole-dock close also owns parked resources from other workspaces.
     /// Backend must independently prepare/revalidate these exact identities.
     pub background: Vec<ResourcePlacementId>,

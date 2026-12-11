@@ -2,6 +2,7 @@
 //!
 //! Backend owners consume Pending requests and publish exact typed results;
 //! presentation never interprets disappearance or IPC admission as success.
+use crate::nsh::window::feature_states;
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
@@ -42,11 +43,7 @@ impl CloseSource for Decisions {
     /// a close or discard its original receipt/decision custody.
     fn suspended(&self) -> Memo<bool> {
         let naming = self.state.naming;
-        let files = self.state.files_window.creation.active();
-        computed(move || {
-            naming.with(|n| n.as_ref().is_some_and(|n| n.visible.get()))
-                || files.with(|f| f.as_ref().is_some_and(|f| f.visible.get()))
-        })
+        computed(move || naming.with(|n| n.as_ref().is_some_and(|n| n.visible.get())))
     }
 
     fn blocked(&self) -> Memo<bool> {
@@ -59,7 +56,7 @@ impl CloseSource for Decisions {
         let state = &self.state;
         let queue = state.closes;
         let window_close = state.window_close.pending();
-        let projection = state.terminal_window.mounts.projections();
+        let projection = feature_states().terminal().mounts().projections();
         let decisions = state.close_decisions;
         window_close
             .with(|w| w.as_ref().map(|req| Decision::Window(req.id)))
@@ -83,7 +80,7 @@ impl CloseSource for Decisions {
         let state = self.state.clone();
         let queue = state.closes;
         let window_close = state.window_close.pending();
-        let projection = state.terminal_window.mounts.projections();
+        let projection = feature_states().terminal().mounts().projections();
         let decisions = state.close_decisions;
         let blocked = self.blocked();
         let request = computed(move || {
@@ -110,7 +107,7 @@ impl CloseSource for Decisions {
             Decision::Close(id) => decisions.with(|ids| ids.contains(&id)),
             _ => false,
         });
-        let mounts = state.terminal_window.mounts;
+        let mounts = feature_states().terminal().mounts();
         let prompt = computed(move || match decision {
             Decision::Close(_) => request.with(|r| {
                 r.as_ref().map_or_else(

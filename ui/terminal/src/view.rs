@@ -4,24 +4,9 @@
 //! `protocol`, `paint`, `copy`, `presentation`, `links` and `mailbox` are public
 //! because the client's retained AppKit grid renders and hit-tests from them.
 //! They carry no platform API: the in-tree grid reads the same modules.
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
 
-use nsh_core::prelude::*;
-
-use crate::{
-    controller::{TerminalController, TerminalScope},
-    pty::PtyOpener,
-};
-#[cfg(test)]
-mod agent;
 mod body;
-#[cfg(target_os = "macos")]
-pub mod copy;
 mod dock;
-pub use dock::{Observation, TerminalDock, TerminalDockActions};
 mod emulator;
 pub mod links;
 pub mod mailbox;
@@ -29,27 +14,41 @@ mod mounts;
 mod nsh;
 mod observation;
 mod page;
-#[cfg(target_os = "macos")]
 pub mod paint;
 pub mod presentation;
 pub mod protocol;
 mod retained;
 mod tab;
+
+#[cfg(test)]
+mod agent;
+
+pub mod copy;
+use crate::{
+    controller::{TerminalController, TerminalScope},
+    pty::PtyOpener,
+};
 pub use body::{
     TerminalActions, TerminalCloseDecision, TerminalClosePhase, TerminalInputFailure,
     TerminalInputRecovery, TerminalTabState, terminal_actions, terminal_agent, terminal_body,
     terminal_clean_exit, terminal_input_recovery, terminal_tab_state,
 };
+pub use dock::{Observation, TerminalDock, TerminalDockActions};
 pub use mounts::WindowMounts;
+use nsh_core::prelude::*;
 pub(crate) use octarium_ui_theme::brand::agent_icon;
 pub use page::{TerminalPageCopy, TerminalPageText, localize_terminal_page_text};
 pub use retained::RetainedTerminalHost;
-pub use tab::{
-    ActivityScope, CloseSnapshot, ControllerSnapshot, KIND, KIND_ID, Kind, NATIVE_BODY, TabHost,
-    TabProjection, TerminalTab, TerminalTabLabel, activity as tab_activity, agent_product_name,
-    build_tab, close_kind, close_summary, observe_terminal_tab_agent, terminal_close_prompt,
-    terminal_tab_label,
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
 };
+pub use tab::{
+    ActivityScope, CloseSnapshot, ControllerSnapshot, KIND, KIND_ID, Kind, TabProjection,
+    TerminalTab, TerminalTabLabel, activity as tab_activity, agent_product_name, close_kind,
+    close_summary, observe_terminal_tab_agent, terminal_close_prompt, terminal_tab_label,
+};
+
 /// Host-owned notification delivery for lifecycle and non-actionable failures.
 #[derive(Clone)]
 pub struct TerminalFeedback(pub Rc<dyn Fn(String, octarium_ui_theme::design::FeedbackLevel)>);
@@ -81,16 +80,15 @@ pub(crate) fn in_tree_grid() -> bool {
 /// grid never claims a scrollback surface it cannot drive.
 static TERMINI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
-#[cfg(target_os = "macos")]
 pub(crate) fn termini_enabled() -> bool {
     TERMINI.get().copied().unwrap_or(false)
 }
 
 /// Reports whether the native grid's Termini bridge loaded. First answer wins.
-#[cfg(target_os = "macos")]
 pub fn publish_termini(enabled: bool) {
     let _ = TERMINI.set(enabled);
 }
+
 /// The already resolved font; this leaf never edits preferences.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TerminalFont {
@@ -197,6 +195,7 @@ impl TerminalLeaf {
         self
     }
 }
+
 #[cfg(test)]
 fn state_label(state: crate::controller::TerminalState, exit: Option<u32>) -> String {
     use crate::controller::TerminalState;

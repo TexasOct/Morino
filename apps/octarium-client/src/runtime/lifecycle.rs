@@ -9,7 +9,7 @@ impl Connection {
         profile: crate::management::LocalProfile,
         startup_profile: Option<crate::daemon::ProfileId>,
         local_ready: Arc<AtomicBool>,
-        installer: octarium_ui_runtime::feature::FeatureInstaller,
+        installer: ClientInstaller,
     ) -> std::io::Result<Self> {
         Self::start_with_profile(
             profile,
@@ -39,7 +39,7 @@ impl Connection {
         profile: crate::management::LocalProfile,
         client_directory: std::path::PathBuf,
         local_ready: Arc<AtomicBool>,
-        installer: octarium_ui_runtime::feature::FeatureInstaller,
+        installer: ClientInstaller,
     ) -> std::io::Result<Self> {
         Self::start_with_profile(profile, client_directory, None, local_ready, installer)
     }
@@ -49,7 +49,7 @@ impl Connection {
         client_directory: std::path::PathBuf,
         startup_profile: Option<crate::daemon::ProfileId>,
         local_ready: Arc<AtomicBool>,
-        installer: octarium_ui_runtime::feature::FeatureInstaller,
+        installer: ClientInstaller,
     ) -> std::io::Result<Self> {
         let backend = BackendOwner::new(profile, client_directory.clone());
         Self::start_worker(
@@ -81,7 +81,7 @@ impl Connection {
         client_directory: std::path::PathBuf,
         startup_profile: Option<crate::daemon::ProfileId>,
         local_ready: Arc<AtomicBool>,
-        installer: octarium_ui_runtime::feature::FeatureInstaller,
+        installer: ClientInstaller,
     ) -> std::io::Result<Self> {
         let presentation = Arc::new(std::sync::OnceLock::new());
         let worker_presentation = presentation.clone();
@@ -104,22 +104,22 @@ impl Connection {
         let (projects, project_roots) = mpsc::sync_channel(2);
         let worker_notify = Arc::new(tokio::sync::Notify::new());
         let worker_task_notify = worker_notify.clone();
-        let env = octarium_ui_runtime::feature::RuntimeEnv {
+        let env = octarium_ui_runtime::worker::RuntimeEnv {
             request: request.clone(),
             stop: stop.clone(),
             worker_notify: worker_notify.clone(),
             ui_wake: ui_wake.clone(),
             client_directory,
         };
-        let mut feature_handles = octarium_ui_runtime::feature::FeatureHandles::default();
-        let mut features = octarium_ui_runtime::feature::FeatureRegistry::default();
+        let mut owner = FeatureOwner::default();
+        let mut workers = octarium_ui_workspace::workers::WorkspaceWorkers::default();
         {
             let _guard = crate::async_runtime::runtime().enter();
-            installer(&env, &mut feature_handles, &mut features)?;
+            installer(&env, &mut owner, &mut workers)?;
         }
-        let (workspace_handle, workspace_runtime) = WorkspaceRuntime::install(&env, features);
-        feature_handles.insert(workspace_handle);
-        let feature_handles = Arc::new(feature_handles);
+        let (workspace_handle, workspace_runtime) = WorkspaceRuntime::install(&env, workers);
+        owner.workspace = Some(workspace_handle);
+        let features = Arc::new(owner);
         crate::async_runtime::spawn(async move {
             // Even explicit reconnect/project intents wait for the App to
             // apply all local settings. Teardown never opens a connection.
@@ -173,7 +173,7 @@ impl Connection {
             stop,
             locale,
             panes,
-            features: feature_handles,
+            features,
             #[cfg(test)]
             registry_refreshes: Default::default(),
             projects,
@@ -192,7 +192,7 @@ impl Connection {
     pub(crate) fn start_isolated_with(
         socket: std::path::PathBuf,
         client_directory: std::path::PathBuf,
-        installer: octarium_ui_runtime::feature::FeatureInstaller,
+        installer: ClientInstaller,
     ) -> std::io::Result<Self> {
         Self::start_in_with(
             crate::management::LocalProfile::attach(socket),
@@ -211,7 +211,12 @@ impl Connection {
     }
 
     pub(crate) fn stop(&self) {
-        self.features.stop_gates(&self.stop);
+        // Stopping is navigation out of every scope: queued file creations
+        // must not execute afterwards.
+        if let Some(files) = self.features.files.as_ref() {
+            files.withdraw_file_create();
+        }
+        self.stop.store(true, Ordering::Release);
     }
 }
 
@@ -248,16 +253,15 @@ impl Worker {
     pub(super) fn poll_features(&mut self) -> bool {
         let scope_healthy = self.scope_healthy();
         self.with_workspace_runtime(|worker, ws| {
-            let mut ctx = octarium_ui_runtime::feature::PollContext {
-                now: Instant::now(),
-                stopping: worker.stop.load(Ordering::Acquire),
+            let mut turn = WorkerTurn {
+                stop: &worker.stop,
+                request: &worker.request,
                 active_request: worker.model.request,
-                current_request: &worker.request,
                 scope_healthy,
                 tasks: &mut worker.tasks,
                 ui_wake: &worker.ui_wake,
             };
-            ws.features_mut().poll_all(&mut ctx)
+            ws.workers_mut().poll(&mut turn)
         })
     }
 
@@ -265,20 +269,52 @@ impl Worker {
     /// retaining the last authoritative readings.
     pub(super) fn withdraw_workspace_bindings_with(
         &mut self,
-        features: &mut octarium_ui_runtime::feature::FeatureRegistry,
+        workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
         reason: octarium_ui_runtime::scope::DetachReason,
     ) -> Result<(), String> {
+        let Some(observation) = self.observation.as_ref() else {
+            return Ok(());
+        };
+        let owner: Arc<dyn std::any::Any + Send + Sync> = observation.workspace.clone();
+        let attachment = octarium_ui_runtime::scope::ScopeAttachment {
+            request: self.model.request,
+            incarnation: observation.incarnation,
+            service: &observation.service,
+            daemon_service: &observation.daemon_service,
+            workspace: observation.workspace.key(),
+            root: observation.workspace.workspace_root(),
+            requests: observation.workspace.requests(),
+            owner: &owner,
+            store: self.presentation.get(),
+            reconnecting: false,
+            hints: &(),
+            map_request_error: crate::ipc::backend::map_request_error,
+        };
         let scope_healthy = self.scope_healthy();
-        let mut ctx = octarium_ui_runtime::feature::PollContext {
-            now: Instant::now(),
-            stopping: self.stop.load(Ordering::Acquire),
+        let mut turn = WorkerTurn {
+            stop: &self.stop,
+            request: &self.request,
             active_request: self.model.request,
-            current_request: &self.request,
             scope_healthy,
             tasks: &mut self.tasks,
             ui_wake: &self.ui_wake,
         };
-        features.notify_scope_detached(reason, &mut ctx)
+        workers.event(
+            octarium_ui_runtime::worker::WorkerEvent::ScopeDetached {
+                scope: &attachment,
+                reason: match reason {
+                    octarium_ui_runtime::scope::DetachReason::Shutdown => {
+                        octarium_ui_runtime::worker::DetachReason::Stopped
+                    }
+                    octarium_ui_runtime::scope::DetachReason::Navigate => {
+                        octarium_ui_runtime::worker::DetachReason::Unselected
+                    }
+                    _ => octarium_ui_runtime::worker::DetachReason::Archived,
+                },
+            },
+            &mut turn,
+        );
+        Ok(())
     }
 
     pub(super) fn withdraw_workspace_bindings(
@@ -286,7 +322,7 @@ impl Worker {
         reason: octarium_ui_runtime::scope::DetachReason,
     ) -> Result<(), String> {
         self.with_workspace_runtime(|worker, ws| {
-            worker.withdraw_workspace_bindings_with(ws.features_mut(), reason)
+            worker.withdraw_workspace_bindings_with(ws.workers_mut(), reason)
         })
     }
 
@@ -550,16 +586,15 @@ impl Worker {
                         shutdown_notified = true;
                         let scope_healthy = self.scope_healthy();
                         self.with_workspace_runtime(|worker, ws| {
-                            let mut ctx = octarium_ui_runtime::feature::PollContext {
-                                now: Instant::now(),
-                                stopping: true,
+                            let mut turn = WorkerTurn {
+                                stop: &worker.stop,
+                                request: &worker.request,
                                 active_request: worker.model.request,
-                                current_request: &worker.request,
                                 scope_healthy,
                                 tasks: &mut worker.tasks,
                                 ui_wake: &worker.ui_wake,
                             };
-                            ws.shutdown(&mut ctx);
+                            ws.shutdown(&mut turn);
                         });
                     }
                     self.daemons.cancel_dials();
@@ -632,16 +667,15 @@ impl Worker {
                 {
                     let scope_healthy = self.scope_healthy();
                     self.with_workspace_runtime(|worker, ws| {
-                        let mut ctx = octarium_ui_runtime::feature::PollContext {
-                            now: Instant::now(),
-                            stopping,
+                        let mut turn = WorkerTurn {
+                            stop: &worker.stop,
+                            request: &worker.request,
                             active_request: worker.model.request,
-                            current_request: &worker.request,
                             scope_healthy,
                             tasks: &mut worker.tasks,
                             ui_wake: &worker.ui_wake,
                         };
-                        let _ = ws.tick_features(catalog.as_ref(), &mut ctx);
+                        let _ = ws.tick_workers(catalog.as_ref(), &mut turn);
                     });
                 }
                 if stopping {
@@ -682,5 +716,72 @@ impl Worker {
         self.with_workspace_runtime(|_, ws| ws.finish());
         self.daemons.disconnect_all();
         self.backend.disconnect();
+    }
+}
+
+/// One turn of the runtime thread seen as a [`WorkerHost`].
+///
+/// The runtime owns the request sequence, the task scope and the UI wake; a
+/// worker plugin only sees this narrow view for the duration of one call.
+pub(in crate::runtime) struct WorkerTurn<'a> {
+    pub stop: &'a AtomicBool,
+    pub request: &'a AtomicU64,
+    pub active_request: u64,
+    pub scope_healthy: bool,
+    pub tasks: &'a mut dyn octarium_ui_runtime::tasks::FeatureTasks,
+    pub ui_wake: &'a Arc<tokio::sync::Notify>,
+}
+
+impl octarium_ui_runtime::worker::WorkerHost for WorkerTurn<'_> {
+    fn request(&self) -> u64 {
+        self.request.load(Ordering::Acquire)
+    }
+
+    fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
+    fn tasks(&mut self) -> &mut dyn octarium_ui_runtime::tasks::FeatureTasks {
+        self.tasks
+    }
+
+    fn wake_ui(&self) {
+        self.ui_wake.notify_one();
+    }
+
+    fn advance(
+        &mut self,
+        next: u64,
+        commit: &mut dyn FnMut() -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.stopping() {
+            return Err("The connection worker has stopped".into());
+        }
+        commit()?;
+        self.request.store(next, Ordering::Release);
+        Ok(())
+    }
+
+    fn active_request(&self) -> u64 {
+        self.active_request
+    }
+
+    fn scope_healthy(&self) -> bool {
+        self.scope_healthy
+    }
+}
+
+impl Worker {
+    /// The narrow worker host for one turn.
+    pub(in crate::runtime) fn worker_turn(&mut self) -> WorkerTurn<'_> {
+        let scope_healthy = self.scope_healthy();
+        WorkerTurn {
+            stop: &self.stop,
+            request: &self.request,
+            active_request: self.model.request,
+            scope_healthy,
+            tasks: &mut self.tasks,
+            ui_wake: &self.ui_wake,
+        }
     }
 }

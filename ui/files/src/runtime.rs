@@ -1,7 +1,7 @@
 //! Host contracts for the Files runtime plugin and compatible re-exports.
 //!
-//! The plugin installation entry point, handle, publication payload, and
-//! `FeatureRuntime` implementation live in [`crate::plugin`].
+//! The worker plugin, handle, publication payload and their builder live in
+//! [`crate::plugin`].
 
 use std::{
     future::Future,
@@ -19,7 +19,7 @@ use octarium_ui_ipc::request::Requests;
 use crate::browser::FilesScope;
 #[cfg(feature = "test-support")]
 pub use crate::plugin::FileCreateTicket;
-pub use crate::plugin::{FilesFeature, FilesHandle, FilesPublication, install};
+pub use crate::plugin::{FilesFeature, FilesHandle, FilesPublication, build};
 
 /// Transport-neutral capabilities required from the host workspace owner.
 pub trait FilesWorkspaceOwner: Send + Sync + 'static {

@@ -8,10 +8,38 @@ use std::{
     time::Duration,
 };
 
-use octarium_ui_plugin::api::runtime::FeatureTasks;
 use tokio::{sync::Notify, task::JoinHandle};
 
-pub use octarium_ui_plugin::api::runtime::TaskKey;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TaskKey {
+    pub owner: &'static str,
+    pub id: u64,
+}
+
+impl TaskKey {
+    pub const fn new(owner: &'static str, id: u64) -> Self {
+        Self { owner, id }
+    }
+}
+
+/// Task operations available to a plugin while the worker polls it.
+pub trait FeatureTasks: Send + Sync {
+    fn spawn_boxed(
+        &mut self,
+        key: TaskKey,
+        future: Pin<Box<dyn Future<Output = ()> + Send + 'static>>,
+    );
+
+    fn cancel_owner(&mut self, owner: &'static str);
+
+    fn waker(&self) -> &Waker;
+}
+
+impl dyn FeatureTasks + '_ {
+    pub fn spawn(&mut self, key: TaskKey, future: impl Future<Output = ()> + Send + 'static) {
+        self.spawn_boxed(key, Box::pin(future));
+    }
+}
 
 pub async fn sleep(duration: Duration) {
     if !duration.is_zero() {
@@ -206,6 +234,28 @@ mod tests {
             tokio::task::yield_now().await;
             assert!(runner.handles.is_empty());
             assert!(!ran.load(Ordering::Relaxed));
+        });
+    }
+
+    #[test]
+    fn dropping_the_owner_aborts_background_tasks() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let ran = Arc::new(AtomicBool::new(false));
+            {
+                let mut runner = TaskRunner::default();
+                let flag = ran.clone();
+                runner.spawn(TaskKey::new("workspace:select", 1), async move {
+                    sleep(Duration::from_millis(50)).await;
+                    flag.store(true, Ordering::Relaxed);
+                });
+                // Dropping the owner is the only cancellation here.
+            }
+            sleep(Duration::from_millis(100)).await;
+            assert!(!ran.load(Ordering::Relaxed), "drop aborts the spawned task");
         });
     }
 

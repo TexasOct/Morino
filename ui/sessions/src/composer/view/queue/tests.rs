@@ -17,6 +17,7 @@ use crate::{
         edits::EditAck,
         port::SessionPort,
         protocol::{EditorEvent, EditorSnapshot, EventKind as EditorKind, Selection},
+        state::ComposerModel,
     },
     controller::{
         AgentIntent, DecisionIntent, DiscoveryIntent, QueueIntent, QueueView, RemoveAttachment,
@@ -25,37 +26,6 @@ use crate::{
     reading::row::{RowRecord, SessionRow},
 };
 
-#[derive(Clone)]
-struct Model {
-    service: ServiceId,
-    row: SessionRow,
-}
-impl ComposerModel for Model {
-    fn request(&self) -> u64 {
-        1
-    }
-    fn connected(&self) -> bool {
-        true
-    }
-    fn workspace(&self) -> Option<&WorkspaceKey> {
-        Some(&self.row.key.workspace)
-    }
-    fn service(&self) -> Option<&ServiceId> {
-        Some(&self.service)
-    }
-    fn sessions(&self) -> &[SessionRow] {
-        std::slice::from_ref(&self.row)
-    }
-    fn permission_submission(&self) -> u64 {
-        0
-    }
-    fn error(&self) -> Option<&str> {
-        None
-    }
-    fn set_error(&mut self, _: String) {
-        panic!("unexpected UI refusal")
-    }
-}
 #[derive(Default)]
 struct Port(
     RefCell<Vec<QueueIntent>>,
@@ -141,7 +111,7 @@ impl SessionPort for Port {
 }
 mod invalidation;
 
-type FixtureState = (Composer<Model>, Signal<Model>, Rc<Port>);
+type FixtureState = (Composer, Signal<ComposerModel>, Rc<Port>);
 thread_local! {
     static FIXTURE: RefCell<Option<FixtureState>> = const { RefCell::new(None) };
     static ACTION: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
@@ -230,7 +200,18 @@ fn Fixture() -> impl IntoElement {
             })
             .collect();
     }
-    let model = signal_with(Model { service, row }, SignalEquals::Never);
+    let model = signal_with(
+        ComposerModel {
+            request: 1,
+            connected: true,
+            workspace: Some(row.key.workspace.clone()),
+            service: Some(service),
+            sessions: vec![row],
+            permission_submission: 0,
+            error: None,
+        },
+        SignalEquals::Never,
+    );
     let port = Rc::new(Port::default());
     let selected = signal(Some(key));
     SELECTED.set(Some(selected));
@@ -332,10 +313,10 @@ fn mounted_permission_shows_command_and_agent_choices_without_submitting_on_disc
         });
         assert!(composer.permission_source().is_some());
         model.update(|m| {
-            let session = m.row.key.clone();
-            m.row.permissions.push(PermissionView {
+            let session = m.sessions[0].key.clone();
+            m.sessions[0].permissions.push(PermissionView {
                 target: PermissionTarget {
-                    service: m.service.clone(),
+                    service: m.service.clone().expect("service"),
                     session,
                     generation: 1,
                     incarnation: Some(1),
@@ -437,8 +418,8 @@ fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_noti
         for enabled in [true, false, true] {
             action(&mut core, mount.host, move || {
                 model.update(|m| {
-                    let session = m.row.key.clone();
-                    let settings = std::sync::Arc::make_mut(&mut m.row.session_settings);
+                    let session = m.sessions[0].key.clone();
+                    let settings = std::sync::Arc::make_mut(&mut m.sessions[0].session_settings);
                     settings.model = Some(SettingControl::new("model", enabled, vec![]));
                     settings.thinking = Some(SettingControl::new("thinking", enabled, vec![]));
                     settings.connect = Some(SettingConnection::new(
@@ -447,7 +428,8 @@ fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_noti
                         false,
                         None,
                     ));
-                    m.row.agent.control = Some(SettingControl::new("agent", enabled, vec![]));
+                    m.sessions[0].agent.control =
+                        Some(SettingControl::new("agent", enabled, vec![]));
                 })
             });
             mount.collect(&mut core);
@@ -459,7 +441,7 @@ fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_noti
     );
     action(&mut core, mount.host, move || {
         model.update(|m| {
-            let settings = std::sync::Arc::make_mut(&mut m.row.session_settings);
+            let settings = std::sync::Arc::make_mut(&mut m.sessions[0].session_settings);
             settings.model.as_mut().unwrap().error = Some("explicit model error".into());
         })
     });
@@ -472,7 +454,7 @@ fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_noti
     }));
     action(&mut core, mount.host, move || {
         model.update(|m| {
-            let settings = std::sync::Arc::make_mut(&mut m.row.session_settings);
+            let settings = std::sync::Arc::make_mut(&mut m.sessions[0].session_settings);
             settings.model.as_mut().unwrap().error = None;
             settings.thinking.as_mut().unwrap().loading = true;
             settings.connect.as_mut().unwrap().error = Some("explicit connection error".into());
@@ -487,7 +469,7 @@ fn temporary_settings_disable_is_not_a_diagnostic_but_explicit_errors_still_noti
     }));
     action(&mut core, mount.host, move || {
         model.update(|m| {
-            std::sync::Arc::make_mut(&mut m.row.session_settings).status =
+            std::sync::Arc::make_mut(&mut m.sessions[0].session_settings).status =
                 "authored receipt".into();
         })
     });
@@ -565,7 +547,10 @@ fn mounted_queue_buttons_use_exact_occurrence_and_never_abort_or_replace_native_
     );
     assert_eq!(port.0.borrow()[0].action, QueueItemAction::Priority);
     action(&mut core, host.unwrap(), move || {
-        assert_eq!(model.with(|m| m.row.composer.text.clone()), "unsent draft")
+        assert_eq!(
+            model.with(|m| m.sessions[0].composer.text.clone()),
+            "unsent draft"
+        )
     });
     core.component_event(priority[1], EventKind::Press, &EventPayload::None);
     core.commit();
@@ -583,7 +568,7 @@ fn mounted_queue_buttons_use_exact_occurrence_and_never_abort_or_replace_native_
             ..Default::default()
         });
         model.update(|m| {
-            for c in &mut m.row.queue.cards {
+            for c in &mut m.sessions[0].queue.cards {
                 c.mutable = false;
             }
         });
@@ -861,7 +846,7 @@ fn compact_queue_stack_counts_caps_and_reorders_stable_items_without_visible_act
             let before = ordered.clone();
             let (_, model, _) = FIXTURE.take().unwrap();
             ACTION.set(Some(Box::new(move || {
-                model.update(|m| m.row.queue.cards.reverse())
+                model.update(|m| m.sessions[0].queue.cards.reverse())
             })));
             core.component_event(mount.host, EventKind::Press, &EventPayload::None);
             mount.collect(&mut core);
@@ -898,8 +883,8 @@ fn normal_queue_receipt_progress_is_silent_but_delivery_problems_still_notify() 
     let (_, model, port) = FIXTURE.take().unwrap();
     action(&mut core, mount.host, move || {
         model.update(|m| {
-            m.row.queue.paused = false;
-            m.row.queue.status = UiText::verbatim("");
+            m.sessions[0].queue.paused = false;
+            m.sessions[0].queue.status = UiText::verbatim("");
         })
     });
     mount.collect(&mut core);
@@ -911,7 +896,7 @@ fn normal_queue_receipt_progress_is_silent_but_delivery_problems_still_notify() 
         ] {
             action(&mut core, mount.host, move || {
                 model.update(|m| {
-                    m.row.queue.status = UiText::message(id);
+                    m.sessions[0].queue.status = UiText::message(id);
                 })
             });
             mount.collect(&mut core);
@@ -929,7 +914,7 @@ fn normal_queue_receipt_progress_is_silent_but_delivery_problems_still_notify() 
     ] {
         action(&mut core, mount.host, move || {
             model.update(|m| {
-                m.row.queue.status = UiText::message(id);
+                m.sessions[0].queue.status = UiText::message(id);
             })
         });
         mount.collect(&mut core);
@@ -957,7 +942,7 @@ fn normal_queue_receipt_progress_is_silent_but_delivery_problems_still_notify() 
     );
     action(&mut core, mount.host, move || {
         assert_eq!(
-            model.with(|m| m.row.queue.cards.len()),
+            model.with(|m| m.sessions[0].queue.cards.len()),
             1,
             "silencing feedback must not remove queued content"
         );
@@ -981,9 +966,9 @@ fn queue_diagnostics_only_publish_toast_without_a_layout_slot_or_mutation() {
     let (_, model, port) = FIXTURE.take().unwrap();
     ACTION.set(Some(Box::new(move || {
         model.update(|m| {
-            m.row.queue.cards.clear();
-            m.row.queue.paused = false;
-            m.row.queue.status = UiText::message(MessageId::SessionQueueLegacyProof);
+            m.sessions[0].queue.cards.clear();
+            m.sessions[0].queue.paused = false;
+            m.sessions[0].queue.status = UiText::message(MessageId::SessionQueueLegacyProof);
         })
     })));
     core.component_event(mount.host, EventKind::Press, &EventPayload::None);
@@ -1003,7 +988,7 @@ fn queue_diagnostics_only_publish_toast_without_a_layout_slot_or_mutation() {
     );
     for width in [320.0, 900.0, 390.0] {
         ACTION.set(Some(Box::new(move || {
-            model.update(|m| m.row.revision += 1)
+            model.update(|m| m.sessions[0].revision += 1)
         })));
         core.component_event(mount.host, EventKind::Press, &EventPayload::None);
         core.set_viewport(Size::new(Points(width), Points(300.0)));
@@ -1017,9 +1002,10 @@ fn queue_diagnostics_only_publish_toast_without_a_layout_slot_or_mutation() {
     );
     ACTION.set(Some(Box::new(move || {
         model.update(|m| {
-            m.row.recovery_status = "recovery receipt".into();
-            m.row.stop.feedback = vec![(UiText::verbatim("Stop failed"), FeedbackLevel::Error)];
-            m.row.permission_timeout = Some("permission timed out".into());
+            m.sessions[0].recovery_status = "recovery receipt".into();
+            m.sessions[0].stop.feedback =
+                vec![(UiText::verbatim("Stop failed"), FeedbackLevel::Error)];
+            m.sessions[0].permission_timeout = Some("permission timed out".into());
         })
     })));
     core.component_event(mount.host, EventKind::Press, &EventPayload::None);
@@ -1048,13 +1034,13 @@ fn queue_diagnostics_only_publish_toast_without_a_layout_slot_or_mutation() {
     );
     assert_eq!(core.measure(viewport).unwrap().frame.size.height.0, 0.0);
     ACTION.set(Some(Box::new(move || {
-        model.update(|m| m.row.queue.status = UiText::verbatim(""))
+        model.update(|m| m.sessions[0].queue.status = UiText::verbatim(""))
     })));
     core.component_event(mount.host, EventKind::Press, &EventPayload::None);
     mount.collect(&mut core);
     ACTION.set(Some(Box::new(move || {
         model.update(|m| {
-            m.row.queue.status = UiText::message(MessageId::SessionQueueLegacyProof);
+            m.sessions[0].queue.status = UiText::message(MessageId::SessionQueueLegacyProof);
         })
     })));
     core.component_event(mount.host, EventKind::Press, &EventPayload::None);
@@ -1129,7 +1115,7 @@ fn native_attachment_paste_freezes_exact_adopted_source_snapshot_and_connection(
             "never borrow a later connection"
         );
         model.update(|m| {
-            m.row.composer.attachments.push(AttachmentView {
+            m.sessions[0].composer.attachments.push(AttachmentView {
                 occurrence: 91,
                 name: "bad.pdf".into(),
                 mime_type: String::new(),
@@ -1236,7 +1222,7 @@ fn mounted_native_paste_enters_existing_import_once_and_attachment_failures_only
     let updates = model;
     action(&mut core, host, move || {
         updates.update(|m| {
-            m.row.composer.attachments.push(AttachmentView {
+            m.sessions[0].composer.attachments.push(AttachmentView {
                 occurrence: 91,
                 name: "bad.pdf".into(),
                 mime_type: String::new(),
@@ -1252,7 +1238,7 @@ fn mounted_native_paste_enters_existing_import_once_and_attachment_failures_only
     assert_eq!(TOASTS.with(|t| t.borrow().len()), 1);
     // A fresh model publication and resize do not replay the failed occurrence.
     action(&mut core, host, move || {
-        updates.update(|m| m.row.revision += 1)
+        updates.update(|m| m.sessions[0].revision += 1)
     });
     core.set_viewport(Size::new(Points(390.0), Points(300.0)));
     let mut inline_error = false;
@@ -1272,7 +1258,7 @@ fn mounted_native_paste_enters_existing_import_once_and_attachment_failures_only
     ACTION.set(Some(Box::new(move || {
         updates.update(|m| {
             for occurrence in 92..=94 {
-                m.row.composer.attachments.push(AttachmentView {
+                m.sessions[0].composer.attachments.push(AttachmentView {
                     occurrence,
                     name: format!("very-long-filename-{occurrence}.txt"),
                     mime_type: "text/plain".into(),

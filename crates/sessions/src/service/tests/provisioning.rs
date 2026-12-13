@@ -79,6 +79,7 @@ fn reserved_with_bounded_poll(
                     draft: WorkspaceDraftId::generate().unwrap(),
                     source_revision: 1,
                     target: WorkspaceDraftTarget {
+                        worktree_base: None,
                         backend: service_id().backend,
                         project: project.id,
                         agent: WorkspaceDraftAgent::Session { agent: "pi".into() },

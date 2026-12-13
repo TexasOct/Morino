@@ -1,0 +1,169 @@
+//! Open descriptors: what a provider offers the frame, with no business enum.
+
+use std::rc::Rc;
+
+use octarium_i18n::message::MessageId;
+
+/// Where a panel may appear.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum SurfaceSlot {
+    Tiling,
+    RightDrawer,
+    MainPage,
+}
+
+/// How a panel's body is hosted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MountMode {
+    /// Rendered inside its pane card, following the tiling tree.
+    Inline,
+    /// Mounted once in the global flat retained layer, never reparented.
+    RetainedLayer,
+}
+
+/// The width a drawer asks for at this viewport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawerWidthRange {
+    pub default_width: f32,
+    pub min_width: f32,
+    pub max_width: f32,
+}
+
+impl DrawerWidthRange {
+    pub fn new(default_width: f32, min_width: f32, max_width: f32) -> Self {
+        Self {
+            default_width,
+            min_width,
+            max_width,
+        }
+    }
+
+    /// Clamp a requested width into this range.
+    pub fn clamp(&self, width: f32) -> f32 {
+        width.clamp(self.min_width, self.max_width)
+    }
+}
+
+/// What a width policy may look at. It never sees the frame itself.
+pub struct DrawerWidthContext {
+    pub viewport_width: f32,
+    pub has_maximized_leaf: bool,
+    pub has_open_kind: Rc<dyn Fn(&'static str) -> bool>,
+}
+
+impl DrawerWidthContext {
+    pub fn new(
+        viewport_width: f32,
+        has_maximized_leaf: bool,
+        has_open_kind: impl Fn(&'static str) -> bool + 'static,
+    ) -> Self {
+        Self {
+            viewport_width,
+            has_maximized_leaf,
+            has_open_kind: Rc::new(has_open_kind),
+        }
+    }
+}
+
+/// A drawer's width for one context.
+pub type WidthPolicy = Rc<dyn Fn(&DrawerWidthContext) -> DrawerWidthRange>;
+
+/// What a right-drawer panel declares.
+#[derive(Clone)]
+pub struct DrawerSpec {
+    pub id: &'static str,
+    pub title: MessageId,
+    pub icon: &'static str,
+    /// Segments and close aggregation sort by this.
+    pub order: i32,
+    pub width_policy: Option<WidthPolicy>,
+}
+
+impl DrawerSpec {
+    pub fn new(id: &'static str, title: MessageId, icon: &'static str, order: i32) -> Self {
+        Self {
+            id,
+            title,
+            icon,
+            order,
+            width_policy: None,
+        }
+    }
+
+    pub fn with_width_policy(mut self, policy: WidthPolicy) -> Self {
+        self.width_policy = Some(policy);
+        self
+    }
+
+    pub fn width(&self, context: &DrawerWidthContext) -> DrawerWidthRange {
+        match &self.width_policy {
+            Some(policy) => policy(context),
+            None => DrawerWidthRange::new(320.0, 240.0, 560.0),
+        }
+    }
+}
+
+/// Everything the frame needs to know about one provider's panels.
+#[derive(Clone)]
+pub struct PanelDescriptor {
+    pub kind: &'static str,
+    pub slot: SurfaceSlot,
+    pub mount_mode: MountMode,
+    pub persisted: bool,
+    pub requires_backend: bool,
+    /// Close aggregation order: smaller first (session 10, terminal 20, file 30, other 100).
+    pub close_order_weight: i32,
+    /// Fallback panel when a tiling leaf would otherwise be empty (session).
+    pub primary_candidate: bool,
+    pub label: Option<MessageId>,
+    pub icon: Option<&'static str>,
+    pub drawer: Option<DrawerSpec>,
+}
+
+impl PanelDescriptor {
+    pub fn new(kind: &'static str, slot: SurfaceSlot, mount_mode: MountMode) -> Self {
+        Self {
+            kind,
+            slot,
+            mount_mode,
+            persisted: false,
+            requires_backend: false,
+            close_order_weight: 100,
+            primary_candidate: false,
+            label: None,
+            icon: None,
+            drawer: None,
+        }
+    }
+
+    pub fn with_launcher(mut self, label: MessageId, icon: &'static str) -> Self {
+        self.label = Some(label);
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn persisted(mut self, persisted: bool) -> Self {
+        self.persisted = persisted;
+        self
+    }
+
+    pub fn requires_backend(mut self, requires_backend: bool) -> Self {
+        self.requires_backend = requires_backend;
+        self
+    }
+
+    pub fn close_order_weight(mut self, weight: i32) -> Self {
+        self.close_order_weight = weight;
+        self
+    }
+
+    pub fn primary_candidate(mut self, primary: bool) -> Self {
+        self.primary_candidate = primary;
+        self
+    }
+
+    pub fn with_drawer(mut self, drawer: DrawerSpec) -> Self {
+        self.drawer = Some(drawer);
+        self
+    }
+}

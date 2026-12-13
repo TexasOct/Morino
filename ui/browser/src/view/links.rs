@@ -1,12 +1,13 @@
 //! Window-owned workspace links dialog; it never navigates a WebView on refresh.
 
-use std::time::Duration;
+use std::{cell::Cell, time::Duration};
 
 use nsh_core::{keymap::When, prelude::*};
 use octarium_api::workspace::BrowserLinksAction as Action;
 use octarium_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink};
 use octarium_i18n::message::{MessageId as M, UiText};
 use octarium_ui_component::dialog::{self, DialogAction};
+use octarium_ui_surface::plugin::PendingRpc;
 use octarium_ui_theme::{
     design::FeedbackLevel,
     style::{self, ColorRole, dimension, space},
@@ -36,6 +37,19 @@ pub struct Links {
     remove: Signal<Option<SharedBrowserLink>>,
     trigger: Signal<Option<ElementRef>>,
     overlay: ElementRef,
+    pending_reply: Signal<Option<PendingReply>>,
+    reply_token: Stored<Cell<u64>>,
+}
+
+/// One in-flight links request, polled reactively instead of awaited.
+#[derive(Clone)]
+struct PendingReply {
+    token: u64,
+    generation: u64,
+    reply: PendingRpc,
+    write: bool,
+    feedback: Option<Stored<Option<BrowserFeedback>>>,
+    valid: std::rc::Rc<dyn Fn() -> bool>,
 }
 
 impl Links {
@@ -50,8 +64,61 @@ impl Links {
             remove: signal(None),
             trigger: signal(None),
             overlay: element_ref(),
+            pending_reply: signal_with(None, SignalEquals::Never),
+            reply_token: stored(Cell::new(0)),
         };
         provide_context(links);
+        let watched = links;
+        effect(move || {
+            let Some(pending) = watched.pending_reply.get() else {
+                return;
+            };
+            let Some(reply) = pending.reply.settle() else {
+                return;
+            };
+            let still_current = watched.pending_reply.with_untracked(|slot| {
+                slot.as_ref()
+                    .is_some_and(|slot| slot.token == pending.token)
+            });
+            if !still_current {
+                return;
+            }
+            if watched.generation.get_untracked() != pending.generation || !(pending.valid)() {
+                watched.pending_reply.set(None);
+                return;
+            }
+            let reply = match reply {
+                Ok(value) => serde_json::from_value::<Vec<SharedBrowserLink>>(value)
+                    .map_err(|error| error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            batch(|| {
+                watched.pending.set(false);
+                match reply {
+                    Ok(records) => {
+                        watched.records.set(records);
+                        watched.loaded.set(true);
+                        watched.error.set(false);
+                    }
+                    Err(_) => {
+                        watched.error.set(true);
+                        if pending.write
+                            && let Some(feedback) = pending.feedback
+                        {
+                            feedback.with(|feedback| {
+                                if let Some(feedback) = feedback {
+                                    (feedback.0)(
+                                        UiText::message(M::BrowserLinksWriteFailed),
+                                        FeedbackLevel::Error,
+                                    );
+                                }
+                            });
+                        }
+                    }
+                }
+            });
+            watched.pending_reply.set(None);
+        });
         links
     }
 
@@ -105,42 +172,30 @@ impl Links {
             return;
         };
         let is_write = !matches!(action, Action::List);
-        let Some(reply_fut) = host.request_links(&scope.inner.workspace, action) else {
+        let Some(reply) = host.request_links(&scope.inner.workspace, action) else {
             self.error.set(true);
             return;
         };
         let generation = self.generation.get_untracked();
         self.pending.set(true);
-        let host = host.clone();
-        spawn(async move {
-            let reply = reply_fut.await;
-            if self.generation.get_untracked() != generation || !Self::valid(&scope, &host) {
-                return;
-            }
-            batch(|| {
-                self.pending.set(false);
-                match reply {
-                    Ok(records) => {
-                        self.records.set(records);
-                        self.loaded.set(true);
-                        self.error.set(false);
-                    }
-                    Err(_) => {
-                        self.error.set(true);
-                        if is_write && let Some(feedback) = feedback {
-                            feedback.with(|feedback| {
-                                if let Some(feedback) = feedback {
-                                    (feedback.0)(
-                                        UiText::message(M::BrowserLinksWriteFailed),
-                                        FeedbackLevel::Error,
-                                    );
-                                }
-                            });
-                        }
-                    }
-                }
-            });
+        let valid = {
+            let host = host.clone();
+            let scope = scope.clone();
+            std::rc::Rc::new(move || Self::valid(&scope, &host))
+        };
+        let token = self.reply_token.with(|token| {
+            let next = token.get().wrapping_add(1);
+            token.set(next);
+            next
         });
+        self.pending_reply.set(Some(PendingReply {
+            token,
+            generation,
+            reply,
+            write: is_write,
+            feedback,
+            valid,
+        }));
     }
 
     pub fn modal(self, host: BrowserApi, copy: TabCopy) -> impl IntoElement {

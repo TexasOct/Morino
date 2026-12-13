@@ -123,6 +123,156 @@ pub fn editor_body(
         ))
 }
 
+/// One retained file tab body mounted inside a Surface tiling container.
+pub fn single_file_body(
+    target: (
+        Option<octarium_api::WorkspaceKey>,
+        Option<octarium_domain::workspace::WorkspaceFileId>,
+    ),
+    current: Current,
+    syntax: Option<SyntaxService>,
+    visible: Memo<bool>,
+    focused: Memo<bool>,
+    composing: Signal<bool>,
+    line_jump: Signal<Option<DocumentLineJump>>,
+    copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+) -> impl IntoElement {
+    let (target_workspace, target_file) = target;
+    let catalog = follow_syntax(syntax);
+    let custody = CompositionPin::new(composing);
+    let snapshot = signal(EditorView::default());
+    let owner = signal(None::<Editor>);
+    let editor_ref = component_ref::<nsh_base::editor::Editor>();
+    let editor_focused = signal(false);
+    let last = std::rc::Rc::new(std::cell::RefCell::new(None::<Option<(Editor, u64)>>));
+    let opened_scope =
+        std::rc::Rc::new(std::cell::RefCell::new(None::<crate::browser::FilesScope>));
+    let refresh_file = target_file.clone();
+    let refresh_workspace = target_workspace.clone();
+    let refresh = move || {
+        let editor = current();
+        let key = editor.as_ref().map(|e| (e.clone(), e.view_version()));
+        let mut changed = false;
+        if last.borrow().as_ref() != Some(&key) {
+            *last.borrow_mut() = Some(key);
+            let next = editor.as_ref().map(Editor::view).unwrap_or_default();
+            if snapshot.get_untracked() != next {
+                snapshot.set(next);
+            }
+            owner.set(editor.clone());
+            changed = true;
+        }
+        if let (Some(editor), Some(file)) = (editor.as_ref(), refresh_file.as_ref()) {
+            let view = snapshot.get_untracked();
+            if let Some(scope) = view.scope.clone()
+                && refresh_workspace
+                    .as_ref()
+                    .is_none_or(|ws| ws == &scope.workspace)
+                && !view.documents.iter().any(|doc| &doc.file == file)
+                && opened_scope.borrow().as_ref() != Some(&scope)
+            {
+                *opened_scope.borrow_mut() = Some(scope.clone());
+                let _ = editor.open(scope, file.clone());
+            } else if changed && view.scope.is_none() {
+                *opened_scope.borrow_mut() = None;
+            }
+        }
+    };
+    refresh();
+    set_interval(Duration::from_millis(16), refresh);
+    let activate_file = target_file.clone();
+    effect(move || {
+        let active = (visible.get() && focused.get()) || editor_focused.get();
+        if !active {
+            return;
+        }
+        let Some(file) = activate_file.as_ref() else {
+            return;
+        };
+        let Some(editor) = owner.get_untracked() else {
+            return;
+        };
+        let view = snapshot.get();
+        let Some(scope) = view.scope else {
+            return;
+        };
+        if view.active.as_ref() == Some(file) {
+            return;
+        }
+        if let Some(doc) = view.documents.iter().find(|doc| &doc.file == file) {
+            let _ = editor.submit(EditorIntent {
+                scope,
+                file: file.clone(),
+                incarnation: doc.incarnation,
+                action: EditorAction::Activate,
+            });
+        }
+    });
+    super::super::observe_error(move || snapshot.with(|view| view.error.clone()));
+    let empty_copy = computed(move || {
+        copy.with(|i18n| {
+            let mut i18n = i18n.borrow_mut();
+            (
+                i18n.tr(MessageId::FileEditorEmptyTitle, &[]),
+                i18n.tr(MessageId::FileEditorEmptyHint, &[]),
+            )
+        })
+    });
+    let matched = computed(move || {
+        let Some(file) = target_file.as_ref() else {
+            return Vec::new();
+        };
+        snapshot
+            .get()
+            .documents
+            .into_iter()
+            .filter(|doc| &doc.file == file)
+            .collect::<Vec<_>>()
+    });
+    view()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .h_full()
+        .child(when(
+            move || matched.with(Vec::is_empty),
+            move || {
+                octarium_ui_component::surface::empty_state(
+                    "file-text",
+                    move || empty_copy.get().0,
+                    move || empty_copy.get().1,
+                )
+            },
+        ))
+        .child(each(
+            move || matched.get(),
+            |document| {
+                (
+                    document.workspace.clone(),
+                    document.file.clone(),
+                    document.incarnation,
+                )
+            },
+            move |row, _| {
+                retained_document_surface(
+                    row,
+                    owner,
+                    snapshot,
+                    custody.clone(),
+                    catalog,
+                    copy,
+                    Presentation {
+                        surface: Surface::Modern,
+                        focus: Some((editor_ref, editor_focused)),
+                        line_jump: Some(line_jump),
+                        single: true,
+                    },
+                )
+            },
+        ))
+}
+
 pub(super) struct Mode {
     pub row: ReadSignal<DocumentView>,
     pub composing: Signal<bool>,

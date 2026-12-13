@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_sync::PoisonExt;
-use octarium_ui_window::window::close::{CloseDecision, CloseHandle, CloseJob, CloseProgress};
+use octarium_ui_surface::frame::close::{CloseDecision, CloseJob, CloseProgress};
 
 use super::{Editor, EditorAction};
 
@@ -17,9 +17,9 @@ pub fn register_close(
     editor: Editor,
     file: WorkspaceFileId,
     incarnation: u64,
-) -> Result<CloseHandle, String> {
+) -> Result<Box<dyn CloseJob>, String> {
     let receipt = editor.close_retained(file, incarnation)?;
-    Ok(CloseHandle::new(FileJob { editor, receipt }))
+    Ok(Box::new(FileJob { editor, receipt }))
 }
 
 struct FileJob {
@@ -31,13 +31,18 @@ impl CloseJob for FileJob {
     fn poll(&self) -> CloseProgress {
         match self.receipt.status() {
             CloseStatus::Closed => CloseProgress::Closed,
-            CloseStatus::Failed(error) => CloseProgress::Failed {
-                error,
-                unknown: false,
-            },
+            CloseStatus::Failed(error) => CloseProgress::Failed(error),
             CloseStatus::Cancelled => CloseProgress::Cancelled,
             CloseStatus::Pending | CloseStatus::DecisionRequired => CloseProgress::Pending,
         }
+    }
+
+    fn confirm(&self) -> Result<(), String> {
+        Err("a file close needs a save/discard decision".to_owned())
+    }
+
+    fn cancel(&self) -> Result<(), String> {
+        self.decide(CloseDecision::KeepOpen)
     }
 
     fn needs_decision(&self) -> bool {

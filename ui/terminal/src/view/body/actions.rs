@@ -17,16 +17,9 @@ pub enum TerminalClosePhase {
 }
 
 impl TerminalClosePhase {
-    /// Convert this terminal-specific phase into the window crate's generic close phase.
-    pub fn close_phase(&self) -> octarium_ui_window::closing::ClosePhase {
-        match self {
-            Self::Confirming => octarium_ui_window::closing::ClosePhase::Confirming,
-            Self::Pending => octarium_ui_window::closing::ClosePhase::Pending,
-            Self::Unknown(reason) => {
-                octarium_ui_window::closing::ClosePhase::Unknown(reason.clone())
-            }
-            Self::Failed(reason) => octarium_ui_window::closing::ClosePhase::Failed(reason.clone()),
-        }
+    /// Whether the remote outcome is still unknown, so another close must wait.
+    pub fn is_unknown(&self) -> bool {
+        matches!(self, Self::Unknown(_))
     }
 }
 

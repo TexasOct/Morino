@@ -15,7 +15,7 @@ pub struct DocumentKey {
     pub incarnation: u64,
 }
 impl DocumentKey {
-    pub(super) fn of(document: &DocumentView) -> Self {
+    pub(crate) fn of(document: &DocumentView) -> Self {
         Self {
             workspace: document.workspace.clone(),
             file: document.file.clone(),
@@ -182,7 +182,7 @@ pub fn document_hosts(
         let busy = pins.with_untracked(|pins| {
             pins.iter()
                 .filter(|(_, marked, pending)| {
-                    use octarium_ui_window::dock::retained::RetainedContent;
+                    use octarium_ui_surface::frame::RetainedContent;
                     !super::FileDock::can_reclaim((*marked, *pending))
                 })
                 .map(|(key, _, _)| key.clone())
@@ -297,6 +297,7 @@ pub fn document_hosts(
                     surface: Surface::Independent(binding, pending),
                     focus: Some((editor_ref, focused)),
                     line_jump: Some(line_jump),
+                    single: false,
                 },
             )
             .into_element();

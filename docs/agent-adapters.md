@@ -128,7 +128,7 @@ cargo nextest run -p octarium-codex --lib
 
 ### 接入步骤
 
-1. **连通产品身份。** 更新 [`TerminalAgentKind`](../crates/domain/src/workspace/terminal.rs) 及其 `ALL`，同步 [PTY](../crates/wire/src/pty.rs)、[身份](../crates/wire/src/ids.rs)、[工作区配置](../crates/wire/src/workspace/provisioning.rs) 三处 wire 映射。对照 [品牌映射](../ui/theme/src/brand.rs)、[终端标签](../ui/terminal/src/view/tab.rs) 和 [工作区菜单](../apps/octarium-client/src/nsh/ui/dock/tabs.rs)。已保存的稳定产品键不能跟着展示名改动；有品牌图标不等于已适配。
+1. **连通产品身份。** 更新 [`TerminalAgentKind`](../crates/domain/src/workspace/terminal.rs) 及其 `ALL`，同步 [PTY](../crates/wire/src/pty.rs)、[身份](../crates/wire/src/ids.rs)、[工作区配置](../crates/wire/src/workspace/provisioning.rs) 三处 wire 映射。对照 [品牌映射](../ui/theme/src/brand.rs)、[终端标签](../ui/terminal/src/view/tab.rs) 和 [终端面板入口](../ui/terminal/src/surface.rs)。已保存的稳定产品键不能跟着展示名改动；有品牌图标不等于已适配。
 2. **实现并注册启动。** 在 [`adapter.rs`](../crates/terminal-agents/src/adapter.rs) 注册 `TerminalAgentAdapter`，声明原生命令名、daemon 进程环境里的绝对路径覆盖变量、启动参数与工作目录约束。未配置覆盖变量时由 daemon 查找可执行文件。沿用产品已有的登录和权限配置，不改写用户或项目配置。可参考同目录的 `claude_code.rs` 查看命令名和路径覆盖的设置。
 3. **按原生证据接入观察。** 使用已验证的 TUI 插件、扩展或 hook，将原生事件经 [`hooks.rs`](../crates/terminal-agents/src/hooks.rs) 和 [`codec.rs`](../crates/terminal-agents/src/codec.rs) 转为 `TerminalAgentObservation`，由 [service](../crates/service/src/backend/terminal/agents.rs) 更新状态。只注入本次启动可用的观察配置；区分能退化为无观察启动的条件与会阻止启动的错误，例如版本探测失败或超时可能直接报错。普通终端的前台进程识别只证明产品身份；不要解析 PTY 输出或把停止尝试、连接成功当作空闲。丢失状态证据要回到未知。实现与测试都要说明哪些原生事件可作证，以及哪些状态无法判断。
 4. **单独验证精确恢复。** 没有 locator 的保存标签只能查找并重新附着到仍活着、身份一致的 PTY；查询不得启动进程。有 locator 时，重附着也要匹配当前观察到的原生会话。只有能将 locator 绑定到产品、规范化工作区与可执行文件、原生存储范围及确切会话，并通过原生预检与首次加载身份核对，才报告支持精确托管恢复。会话切换时清掉旧 locator；恢复失败就报错，不回退到最近会话、新会话或普通 shell。见 [`restore.rs`](../crates/terminal-agents/src/restore.rs)。

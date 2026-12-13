@@ -91,9 +91,14 @@ impl WorkspaceWorkers {
 fn reborrow<'a>(event: &WorkerEvent<'a>) -> WorkerEvent<'a> {
     match event {
         WorkerEvent::Connected => WorkerEvent::Connected,
-        WorkerEvent::SelectStarted { request, workspace } => WorkerEvent::SelectStarted {
+        WorkerEvent::SelectStarted {
+            request,
+            workspace,
+            control,
+        } => WorkerEvent::SelectStarted {
             request: *request,
             workspace: *workspace,
+            control: *control,
         },
         WorkerEvent::ScopeAttached { scope } => WorkerEvent::ScopeAttached { scope: *scope },
         WorkerEvent::ScopeRevealed { scope } => WorkerEvent::ScopeRevealed { scope: *scope },

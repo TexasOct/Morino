@@ -6,19 +6,24 @@
 //! connection. Connection establishment here does not read the workspace
 //! registry; the workspace directory layer fetches and accepts it on the
 //! returned connection.
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use std::path::Path;
+use std::sync::Arc;
 
 use crate::management::LocalProfile;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use crate::management::{Connector, DaemonManager, FailureKind, ManagementError};
 use octarium_api::ServiceId;
 use octarium_protocol::ClientIdentity;
-use octarium_transport::{TcpOutputConnector, TransportError, connect_tcp, connect_unix};
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use octarium_transport::TransportError;
+use octarium_transport::{TcpOutputConnector, connect_tcp};
 
 use super::target::DaemonTarget;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use crate::ipc::connect_local;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+use crate::ipc::connect_local_at;
 use crate::ipc::{
     BusinessConnection, BusinessConnector, ClientControl, RemoteClient, RemoteError, hello,
 };
@@ -27,58 +32,6 @@ use crate::ipc::{
 pub(crate) struct AdmittedConnection {
     pub(crate) control: ClientControl,
     pub(crate) service: ServiceId,
-}
-
-/// Build local authentication only at the native dialing boundary.
-pub fn hello_for_socket(
-    socket: &Path,
-    client_name: &str,
-    client_version: &str,
-) -> Result<octarium_protocol::Hello, RemoteError> {
-    let credential = octarium_bootstrap::read_token(socket).map_err(|error| {
-        RemoteError::Unauthorized(format!(
-            "cannot read the daemon token beside {}: {error}; start the daemon or remove a stale socket",
-            socket.display()
-        ))
-    })?;
-    let mut hello = hello(client_name, client_version);
-    hello.credential = Some(credential);
-    Ok(hello)
-}
-
-fn connect_local_at(
-    socket: &Path,
-    expected_backend: Option<&str>,
-    identity: &ClientIdentity,
-) -> Result<BusinessConnection, RemoteError> {
-    let transport =
-        connect_unix(socket).map_err(|e| RemoteError::Transport(TransportError::Io(e)))?;
-    let hello = hello_for_socket(socket, &identity.name, &identity.version)?;
-    let output = Arc::new(octarium_transport::UnixOutputConnector::new(
-        socket.to_path_buf(),
-        hello.credential.clone().unwrap_or_default(),
-    ));
-    let (client, bootstrap) = RemoteClient::connect_with_output(transport, &hello, Some(output))?;
-    if let Some(expected) = expected_backend
-        && client.server().backend_id != expected
-    {
-        return Err(RemoteError::Operation(octarium_api::BackendError::new(
-            octarium_api::ErrorCode::WrongBackend,
-            format!(
-                "local endpoint {} is backend {}, expected {expected}",
-                socket.display(),
-                client.server().backend_id
-            ),
-        )));
-    }
-    Ok(BusinessConnection { client, bootstrap })
-}
-
-fn connect_local(
-    socket: &Path,
-    identity: &ClientIdentity,
-) -> Result<BusinessConnection, RemoteError> {
-    connect_local_at(socket, None, identity)
 }
 
 fn connect_remote(
@@ -127,22 +80,9 @@ impl BusinessConnector for RemoteSocketConnector {
     }
 }
 
-/// Explicit local attachment, preserving the original typed connection errors.
-/// Unlike a managed profile, this factory never launches a process.
-pub(crate) struct LocalSocketConnector {
-    pub socket: PathBuf,
-    pub identity: ClientIdentity,
-}
-
-impl BusinessConnector for LocalSocketConnector {
-    fn connect(&self) -> Result<BusinessConnection, RemoteError> {
-        connect_local(&self.socket, &self.identity)
-    }
-}
-
 #[cfg(any(target_os = "ios", target_os = "android"))]
 struct PinnedLocalSocketConnector {
-    socket: PathBuf,
+    socket: std::path::PathBuf,
     expected_backend: Option<String>,
     identity: ClientIdentity,
 }
@@ -279,6 +219,32 @@ pub(crate) fn connect_remote_endpoint(
 ///
 /// Does not read or project the workspace registry; callers inspect `service`
 /// and read/validate the initial registry separately.
+impl ClientControl {
+    /// Capture local startup authority at the native composition boundary.
+    ///
+    /// A desktop client may start the bundled daemon when nothing answers; a
+    /// mobile client only attaches to the profile's socket.
+    pub fn connect_profile(
+        profile: LocalProfile,
+        client_name: impl Into<String>,
+        client_version: impl Into<String>,
+    ) -> Result<Self, RemoteError> {
+        connect_profile(profile, client_name, client_version)
+    }
+
+    /// Connect to a remote daemon endpoint (`tcp://` / `octarium://`) with an
+    /// optional pinned backend identity and empty auth stub.
+    pub fn connect_remote(
+        host: impl Into<String>,
+        port: u16,
+        expected_backend: Option<String>,
+        client_name: impl Into<String>,
+        client_version: impl Into<String>,
+    ) -> Result<Self, RemoteError> {
+        connect_remote_endpoint(host, port, expected_backend, client_name, client_version)
+    }
+}
+
 pub(crate) fn connect_target(
     target: &DaemonTarget,
     client_name: &str,

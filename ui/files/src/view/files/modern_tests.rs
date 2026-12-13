@@ -9,18 +9,16 @@ struct Model {
     scope: FilesScope,
     files: FilesView,
 }
-impl FilesModel for Model {
-    fn request(&self) -> u64 {
-        self.scope.request
-    }
-    fn connected(&self) -> bool {
-        true
-    }
-    fn selected(&self) -> Option<&WorkspaceKey> {
-        Some(&self.scope.workspace)
-    }
-    fn files(&self) -> &FilesView {
-        &self.files
+impl From<&Model> for FilesModel {
+    fn from(model: &Model) -> Self {
+        Self {
+            request: model.scope.request,
+            connected: true,
+            selected: Some(model.scope.workspace.clone()),
+            files: model.files.clone(),
+            active_file: None,
+            composing: false,
+        }
     }
 }
 fn fixture() -> Model {
@@ -59,16 +57,16 @@ fn fixture() -> Model {
 #[test]
 fn flattened_tree_preserves_depth_empty_state_and_scope_fence() {
     let mut model = fixture();
-    let rows = projection_rows(&model);
+    let rows = projection_rows(&FilesModel::from(&model));
     assert_eq!(rows.len(), 1);
     assert_eq!((rows[0].2, rows[0].3), (0, false));
     assert_eq!(rows[0].1.name, "empty");
     assert!(rows[0].1.expanded);
     assert!(rows.iter().all(|(_, item, _, _)| item.children.is_empty()));
     model.files.tree.as_mut().unwrap().expanded = false;
-    assert_eq!(projection_rows(&model).len(), 1);
+    assert_eq!(projection_rows(&FilesModel::from(&model)).len(), 1);
     model.scope.request += 1;
-    assert!(projection_rows(&model).is_empty());
+    assert!(projection_rows(&FilesModel::from(&model)).is_empty());
 }
 
 #[test]
@@ -90,14 +88,16 @@ fn root_basename_is_presentation_only_and_filesystem_root_keeps_a_label() {
 
 #[component]
 fn RowFixture() -> impl IntoElement {
-    let model: Prop<Model> = signal_with(fixture(), SignalEquals::Never).into();
+    let source = fixture();
+    let scope = source.scope.clone();
+    let model: Prop<FilesModel> =
+        signal_with(FilesModel::from(&source), SignalEquals::Never).into();
     let copy = signal_with(
         std::rc::Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
             octarium_domain::settings::locale::SupportedLocale::EnUs,
         ))),
         SignalEquals::Never,
     );
-    let scope = model.get_untracked().scope;
     let rows = (0..=2)
         .map(|depth| {
             let path = FilesTreePath::entry(format!("depth-{depth}")).unwrap();
@@ -210,7 +210,7 @@ fn PanelFixture() -> impl IntoElement {
     let mut src = node("src", "src", true);
     src.children = vec![view_dir, node("src/sibling", "sibling", false)];
     root.children = vec![src];
-    let model: Prop<Model> = signal_with(value, SignalEquals::Never).into();
+    let model: Prop<FilesModel> = signal_with(FilesModel::from(&value), SignalEquals::Never).into();
     let copy = signal_with(
         Rc::new(std::cell::RefCell::new(octarium_i18n::I18n::new(
             octarium_domain::settings::locale::SupportedLocale::EnUs,
@@ -348,8 +348,8 @@ fn whole_panel_has_one_14pt_indent_per_depth_basename_and_continuous_guides() {
 }
 
 #[test]
-fn new_model_methods_remain_optional_for_existing_adapters() {
-    let model = fixture();
+fn new_model_fields_remain_optional_for_existing_adapters() {
+    let model = FilesModel::from(&fixture());
     assert_eq!(model.active_file(), None::<&WorkspaceFileId>);
     assert!(!model.files_composing());
 }

@@ -14,12 +14,12 @@ use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistrySnapshot};
 
 use crate::ClientControl;
 
-pub use crate::adapters::SessionDetail;
+pub use crate::composition::adapters::SessionDetail;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use crate::ipc::fixtures::scripted_registry_daemon;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use crate::management::{LocalLaunch, LocalProfile, ensure_private_directory};
-pub use crate::preferences::{
+pub use crate::persistence::preferences::{
     ClientDraftPersistenceHost, LocalFileTreePreferences, load_local_preferences,
     open_profile_preferences, open_remote_preferences,
 };

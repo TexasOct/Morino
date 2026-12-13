@@ -65,8 +65,17 @@ impl SessionsSlot {
     }
 
     pub fn try_take(&self) -> Option<Scoped<SessionsPublication>> {
+        self.try_take_if(|_| true)
+    }
+
+    /// A feature wake may race ahead of the matching connection snapshot.
+    /// Leave the publication pending until that scope is accepted.
+    pub(crate) fn try_take_if(
+        &self,
+        accepts: impl FnOnce(&ScopeStamp) -> bool,
+    ) -> Option<Scoped<SessionsPublication>> {
         let mut inner = self.inner.try_lock().ok()?;
-        if !inner.pending {
+        if !inner.pending || !accepts(&inner.scope) {
             return None;
         }
         inner.pending = false;

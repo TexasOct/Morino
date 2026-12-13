@@ -5,9 +5,7 @@
 //! File activation opens
 //! the workspace editor, never a session composer.
 
-mod drawer;
 pub(crate) mod icons;
-pub use drawer::{FILES_DRAWER, FilesDrawerPage};
 mod media;
 mod resources;
 pub use media::{mime_for_image_path, register_image_loader, resolve_image_file_id};
@@ -44,8 +42,8 @@ use crate::{
 /// tree intent into the browser; `open` hands a file to the workspace editor and
 /// navigates there, both owned by the App. The body fills the App's inspector
 /// card, which owns the pane's geometry, surface and segment heading.
-pub fn files_panel<M: FilesModel>(
-    model: Prop<M>,
+pub fn files_panel(
+    model: Prop<FilesModel>,
     submit: Submit,
     open: Open,
     create: Create,
@@ -128,8 +126,8 @@ pub struct InlineRename {
 pub type InlineRenameActive = dyn Fn(&FilesScope, &crate::TreeProjectionKey) -> bool;
 pub type InlineRenameSlot = dyn Fn(FilesScope, crate::TreeProjectionKey, usize) -> AnyElement;
 
-fn contents<M: FilesModel>(
-    model: Prop<M>,
+fn contents(
+    model: Prop<FilesModel>,
     submit: Submit,
     open: Open,
     create: Create,
@@ -284,7 +282,7 @@ fn contents<M: FilesModel>(
 
 type TreeSource = (FilesScope, Rc<TreeProjectionItem>);
 
-fn tree_source<M: FilesModel>(model: Prop<M>) -> Memo<Option<TreeSource>> {
+fn tree_source(model: Prop<FilesModel>) -> Memo<Option<TreeSource>> {
     let previous = std::cell::RefCell::new(None::<TreeSource>);
     computed(move || {
         model.with(|model| {
@@ -319,7 +317,7 @@ fn tree_source<M: FilesModel>(model: Prop<M>) -> Memo<Option<TreeSource>> {
 thread_local! { static ROW_PROJECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 #[cfg(test)]
-fn projection_rows<M: FilesModel>(model: &M) -> Vec<TreeRow> {
+fn projection_rows(model: &FilesModel) -> Vec<TreeRow> {
     let Some(scope) = model.files().scope.as_ref().filter(|scope| {
         model.request() == scope.request && model.selected() == Some(&scope.workspace)
     }) else {
@@ -416,9 +414,9 @@ fn row_copy(item: &TreeProjectionItem) -> (UiText, ColorRole) {
     }
 }
 
-fn tree_row<M: FilesModel>(
+fn tree_row(
     row: ReadSignal<TreeRow>,
-    model: Prop<M>,
+    model: Prop<FilesModel>,
     submit: Submit,
     open: Open,
     selected_target: Signal<Option<ResourceTarget>>,
@@ -615,8 +613,8 @@ fn dot_entry_opacity(name: &str) -> f32 {
     }
 }
 
-fn refresh_available<M: FilesModel>(
-    model: &M,
+fn refresh_available(
+    model: &FilesModel,
     scope: &FilesScope,
     key: &crate::TreeProjectionKey,
 ) -> bool {

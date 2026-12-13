@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use octarium_api::identity::ResourceKey;
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey, snapshots::SessionSnapshot};
 use octarium_domain::RuntimeState;
-use octarium_ui_window::window::tab::activity::{Observation, Outcome};
+use octarium_ui_surface::frame::activity::{Observation, Outcome};
 
 use crate::reading::row::SessionRow;
 

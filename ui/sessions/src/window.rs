@@ -2,14 +2,13 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
     rc::Rc,
     time::{Duration, Instant},
 };
 
 use nsh_core::{
-    element::reactive::{Owner, computed},
-    prelude::{Memo, Signal, SignalEquals, batch, cleanup, signal, signal_with},
+    element::reactive::Owner,
+    prelude::{Signal, SignalEquals, cleanup, signal, signal_with},
 };
 use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
 
@@ -22,30 +21,19 @@ mod first_send;
 mod first_workspace;
 mod hosts;
 pub mod identity;
-pub mod kind;
-mod placement;
 mod reclaim;
 pub mod tab;
 
-pub use crate::plugin::window as sessions_window;
 pub use actions::{
     CreationStatus, create_session, dispatch_created_sessions, navigate_messages,
     reconcile_selection, request_history,
 };
-pub use dock::{SessionDock, retained_composers};
+pub use dock::retained_composers;
 pub use first_send::{FollowCreation, ReleasedCreation};
 pub use first_workspace::{FirstWorkspaceApi, WorkspaceOpening};
 pub use hosts::ComposerHostContext;
 use octarium_domain::workspace::SessionTabLabels;
 use octarium_ui_message::view::SendFlightHost;
-use octarium_ui_window::placement::{Placements, ResourcePlacementId};
-use octarium_ui_window::plugin::{ResourceId, TabItem};
-use octarium_ui_window::window::close::{CloseHandle, ClosePromptItem};
-pub use placement::{
-    CommitSessionPlacement, ComposerPlacement, DestinationAvailable, EnsureComposer,
-    ReplacementAdmitted, RequestSessionFocus, SelectedSessionLeaf, SessionPublication,
-    SessionTransition, SourceAvailable,
-};
 pub use reclaim::ComposerReclaim;
 
 use crate::{
@@ -53,15 +41,10 @@ use crate::{
         port::SessionPort,
         state::{Composer, ComposerModel, ComposerSequencer},
     },
-    controller::{
-        closing::{CloseIntent, ClosedSession},
-        creation::FirstPromptReceipt,
-    },
+    controller::creation::FirstPromptReceipt,
     reading::row::SessionRow,
     runtime::SessionsHandle,
     window::first_prompt::{Handoff, workspace::Creation as WorkspaceCreation},
-    window::identity::SessionIdentity,
-    window::tab::{CloseSnapshot, close_summary},
 };
 
 pub const HOST_SOFT_LIMIT: usize = 8;
@@ -78,7 +61,6 @@ pub struct SessionsWindowState {
     pub store: Signal<crate::store::SessionsStore>,
     pub port: Rc<RefCell<Option<Rc<dyn SessionPort>>>>,
     pub hosts: Signal<Vec<SessionComposerHost>>,
-    pub instances: Signal<Vec<SessionInstance>>,
     // Cleanup must not read signals: NSH may dispose their owner first.
     pub host_custody: Rc<RefCell<Vec<SessionComposerHost>>>,
     /// Last observed display-only labels for the active workspace's layout.
@@ -86,8 +68,6 @@ pub struct SessionsWindowState {
     /// Composer-to-transcript send feedback. Window-owned so every retained
     /// reading row observes the same signal across commits.
     pub send_flight: SendFlightHost,
-    /// One send observer per retained reading, registered by its first commit.
-    pub flight_observed: Rc<RefCell<HashSet<SessionKey>>>,
     pub workspace_creation: Signal<Option<WorkspaceCreation>>,
     pub first_send: Signal<Option<FirstSend>>,
     pub sequencer: ComposerSequencer,
@@ -115,13 +95,11 @@ impl SessionsWindowState {
             store: signal(crate::store::SessionsStore::default()),
             port: Rc::new(RefCell::new(port)),
             hosts: signal(Vec::new()),
-            instances: signal(Vec::new()),
             host_custody: Rc::default(),
             saved_session_tab_labels: signal(None),
             send_flight: SendFlightHost {
                 expecting_fresh_user: signal(false),
             },
-            flight_observed: Rc::default(),
             workspace_creation: signal_with(None, SignalEquals::Never),
             first_send: signal_with(None, SignalEquals::Never),
             sequencer: ComposerSequencer::default(),
@@ -173,18 +151,10 @@ pub struct HostId {
     pub incarnation: Option<u64>,
 }
 
-#[derive(Clone, PartialEq)]
-pub struct HostModel {
-    request: u64,
-    connected: bool,
-    pub selected: Option<WorkspaceKey>,
-    service: Option<ServiceId>,
-    permission_submission: u64,
-    pub error: Option<String>,
-    pub sessions: Vec<SessionRow>,
-}
+/// The composer-facing projection of the selected session host.
+pub type HostModel = ComposerModel;
 
-impl HostModel {
+impl ComposerModel {
     #[allow(clippy::too_many_arguments)]
     pub fn project(
         request: u64,
@@ -201,12 +171,10 @@ impl HostModel {
         Self {
             request,
             connected,
-            selected: selected.cloned(),
+            workspace: selected.cloned(),
             service: service.cloned(),
             permission_submission,
             error: error.map(str::to_owned),
-            // Filter while borrowing: unrelated rows, files, Git and registry
-            // payloads are never cloned or retained by this host.
             sessions: sessions
                 .iter()
                 .filter(|row| in_scope && row.key == id.key && row.incarnation == id.incarnation)
@@ -216,44 +184,10 @@ impl HostModel {
     }
 }
 
-impl ComposerModel for HostModel {
-    fn request(&self) -> u64 {
-        self.request
-    }
-
-    fn connected(&self) -> bool {
-        self.connected
-    }
-
-    fn workspace(&self) -> Option<&WorkspaceKey> {
-        self.selected.as_ref()
-    }
-
-    fn service(&self) -> Option<&ServiceId> {
-        self.service.as_ref()
-    }
-
-    fn sessions(&self) -> &[SessionRow] {
-        &self.sessions
-    }
-
-    fn permission_submission(&self) -> u64 {
-        self.permission_submission
-    }
-
-    fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-
-    fn set_error(&mut self, error: String) {
-        self.error = Some(error);
-    }
-}
-
 #[derive(Clone)]
 pub struct SessionComposerHost {
     pub id: HostId,
-    pub composer: Composer<HostModel>,
+    pub composer: Composer,
     pub model: Signal<HostModel>,
     pub owner: Owner,
     alive: Rc<Cell<bool>>,
@@ -271,7 +205,7 @@ impl PartialEq for SessionComposerHost {
 impl SessionComposerHost {
     pub fn new(
         id: HostId,
-        composer: Composer<HostModel>,
+        composer: Composer,
         model: Signal<HostModel>,
         owner: Owner,
         alive: Rc<Cell<bool>>,
@@ -327,45 +261,6 @@ impl SessionComposerHost {
     }
 }
 
-/// Logical tab ownership independent of native composer mount lifetime.
-#[derive(Clone, PartialEq, Eq)]
-pub struct SessionInstance {
-    pub key: SessionKey,
-}
-
-impl SessionInstance {
-    pub fn hosts(&self, hosts: Signal<Vec<SessionComposerHost>>) -> Memo<Vec<SessionComposerHost>> {
-        let key = self.key.clone();
-        computed(move || {
-            hosts.with(|all| {
-                all.iter()
-                    .filter(|host| host.id.key == key)
-                    .cloned()
-                    .collect()
-            })
-        })
-    }
-
-    pub fn collect(
-        instances: Signal<Vec<SessionInstance>>,
-        hosts: Signal<Vec<SessionComposerHost>>,
-        placements: Signal<Placements>,
-    ) {
-        let keep = |instance: &SessionInstance| {
-            hosts.with_untracked(|all| all.iter().any(|h| h.id.key == instance.key))
-                || placements.with_untracked(|p| {
-                    p.destinations.iter().any(|((w, _), tabs)| {
-                        w == &instance.key.workspace
-                            && tabs.items.contains(&identity::item(&instance.key))
-                    })
-                })
-        };
-        if instances.with_untracked(|all| all.iter().any(|i| !keep(i))) {
-            batch(|| instances.update(|all| all.retain(keep)));
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct FirstSend {
     pub prompt: Handoff,
@@ -390,92 +285,6 @@ impl FirstSend {
         });
         (progress, progress == 1.0)
     }
-}
-
-pub fn closed_session(resource: &ResourceId) -> Option<ClosedSession> {
-    let SessionIdentity {
-        key,
-        incarnation,
-        generation,
-        authority_request,
-        service,
-        ..
-    } = identity::decode_resource(resource)?;
-    Some(ClosedSession {
-        key,
-        incarnation,
-        generation,
-        request: authority_request,
-        service,
-    })
-}
-
-pub fn confirms_session_close(
-    resource: &ResourceId,
-    request: u64,
-    service: Option<&ServiceId>,
-    sessions: &[SessionRow],
-) -> bool {
-    let Some(identity) = identity::decode_resource(resource) else {
-        return false;
-    };
-    closed_session(resource)
-        .is_some_and(|session| session.confirms(identity.revision, request, service, sessions))
-}
-
-pub fn should_retire_session_host(
-    resource: &ResourcePlacementId,
-    placements: &Placements,
-) -> Option<ClosedSession> {
-    let session = closed_session(&resource.resource)?;
-    let retire = session.retires_host(placements.resources.keys().filter_map(|known| {
-        if known.workspace != resource.workspace {
-            return None;
-        }
-        let identity = identity::decode_resource(&known.resource)?;
-        Some((
-            identity.key,
-            identity.incarnation,
-            placement::same_close_owner(known, resource),
-        ))
-    }));
-    retire.then_some(session)
-}
-
-pub fn admit_session_close(
-    sessions: &SessionsHandle,
-    workspace: &WorkspaceKey,
-    resource: &ResourceId,
-) -> Result<Option<CloseHandle>, String> {
-    let Some(closed) = closed_session(resource) else {
-        return Err("Session close identity mismatch".into());
-    };
-    let (intent, handle) = CloseIntent::capture(
-        workspace.clone(),
-        closed.key.clone(),
-        closed.incarnation,
-        closed.generation,
-        closed.request,
-        closed.service.clone(),
-    )?;
-    sessions.close_session(intent)?;
-    Ok(Some(handle))
-}
-
-pub fn session_close_summary(
-    items: Option<&[TabItem]>,
-    sessions: &[SessionRow],
-) -> Option<ClosePromptItem> {
-    let states = match items {
-        Some(items) => items
-            .iter()
-            .filter_map(identity::key)
-            .filter_map(|key| sessions.iter().find(|row| &row.key == key))
-            .map(|row| row.state.clone())
-            .collect(),
-        None => sessions.iter().map(|row| row.state.clone()).collect(),
-    };
-    close_summary(&CloseSnapshot { states })
 }
 
 #[cfg(test)]

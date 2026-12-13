@@ -10,12 +10,12 @@ use super::{
     composer_textarea_height as textarea_height, composer_toolbar,
     source_editor::source_editor_with_ref,
 };
-use crate::composer::state::{Composer, ComposerModel};
+use crate::composer::state::Composer;
 
 /// The composer: its floating reading controls, bounded shelf, slash menu and
 /// the retained native editor with Stop/Send and the stream’s jump-to-latest action.
-pub fn panel<M: ComposerModel, R: IntoElement>(
-    state: Composer<M>,
+pub fn panel<R: IntoElement>(
+    state: Composer,
     reading_action: R,
     available_height: Signal<f32>,
     short: Memo<bool>,

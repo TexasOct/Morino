@@ -4,12 +4,9 @@ use nsh_core::prelude::*;
 use octarium_ui_theme::style::space;
 
 use super::{Translations, permissions, selectors};
-use crate::composer::state::{Composer, ComposerModel};
+use crate::composer::state::Composer;
 
-pub(super) fn controls<M: ComposerModel>(
-    state: Composer<M>,
-    copy: Translations,
-) -> impl IntoElement {
+pub(super) fn controls(state: Composer, copy: Translations) -> impl IntoElement {
     let current = state.current();
     let feedback = selectors::settings_feedback(state.clone());
     super::observe_feedback(move || {

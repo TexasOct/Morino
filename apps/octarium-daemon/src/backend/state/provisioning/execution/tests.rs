@@ -25,6 +25,7 @@ struct Trace {
     events: VecDeque<AgentEnvelope>,
     held: VecDeque<AgentEnvelope>,
     starts: usize,
+    launched_in: Option<std::path::PathBuf>,
     prompts: Vec<String>,
     prompt_images: Vec<serde_json::Value>,
     hold_prompt: bool,
@@ -80,6 +81,7 @@ impl AgentRuntimeHost for Runtime {
         assert!(request.resume.is_none());
         assert!(request.fresh_membership_epoch.is_some());
         let mut trace = self.0.lock().unwrap();
+        trace.launched_in = Some(request.workspace.clone());
         trace.starts += 1;
         let generation = trace.starts as u64;
         trace.running.insert(request.session.clone(), generation);
@@ -268,6 +270,14 @@ fn reserve_payload(
     text: &str,
     attachments: Vec<octarium_api::workspace::drafts::WorkspaceDraftAttachment>,
 ) -> WorkspaceReservationRecord {
+    reserve_at(state, text, attachments, None)
+}
+fn reserve_at(
+    state: &DaemonState,
+    text: &str,
+    attachments: Vec<octarium_api::workspace::drafts::WorkspaceDraftAttachment>,
+    base: Option<String>,
+) -> WorkspaceReservationRecord {
     let mut request = reservation::request(
         state,
         reservation::project(state),
@@ -284,6 +294,7 @@ fn reserve_payload(
     request.intent.target.settings.thinking = Some("off".into());
     request.intent.payload.text = text.into();
     request.intent.payload.attachments = attachments;
+    request.intent.target.worktree_base = base;
     state.reserve_workspace(request).unwrap()
 }
 fn execute(
@@ -885,5 +896,47 @@ fn execution_shutdown_preserves_unknown_original_and_its_internal_interest() {
         WireWorkspaceExecutionState::Unknown { .. }
     ));
     assert_eq!(trace.lock().unwrap().prompts.len(), 1);
+    state.shutdown().unwrap();
+}
+
+#[test]
+fn first_send_launches_once_in_the_managed_checkout() {
+    let (_dir, state, trace) = fixture();
+    let project = reservation::project(&state);
+    let git = |args: &[&str]| reservation::fixture_git(&project, args);
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+    let record = reserve_at(&state, "hello", vec![], Some(git(&["rev-parse", "HEAD"])));
+    let checkout = state
+        .registry_snapshot()
+        .unwrap()
+        .to_api()
+        .unwrap()
+        .workspaces
+        .into_iter()
+        .find(|w| w.id == record.original.workspace)
+        .unwrap()
+        .checkout
+        .unwrap();
+    let reply = execute(&state, &record).unwrap();
+    assert!(
+        matches!(
+            reply.execution,
+            WireWorkspaceExecutionState::AcceptedInProcess { .. }
+        ),
+        "{reply:?}"
+    );
+    assert_eq!(execute(&state, &record).unwrap(), reply);
+    assert_eq!(inspect(&state, &record), reply);
+    {
+        let trace = trace.lock().unwrap();
+        assert_eq!(trace.starts, 1);
+        assert_eq!(trace.prompts, ["hello"]);
+        assert_eq!(
+            trace.launched_in.as_ref().unwrap().canonicalize().unwrap(),
+            checkout.canonicalize().unwrap()
+        );
+    }
+    settle_task(&state, &record, &trace);
     state.shutdown().unwrap();
 }

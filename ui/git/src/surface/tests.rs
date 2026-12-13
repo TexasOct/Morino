@@ -1,0 +1,290 @@
+use std::{cell::RefCell, rc::Rc};
+
+use nsh_core::prelude::{IntoElement, ReadSignal, SignalEquals, computed, signal_with};
+use octarium_api::{BackendId, WorkspaceKey};
+use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
+use octarium_i18n::I18n;
+use octarium_ui_surface::{
+    frame::close::CloseKind,
+    plugin::{
+        FontTokens, HostBridge, HostDependencies, HostSnapshot, MountMode, PluginRegistry,
+        SurfaceSlot,
+    },
+};
+
+use super::{GIT_DRAWER_KIND, GIT_KIND, GitPlugin};
+
+fn snapshot() -> HostSnapshot {
+    let locale: ReadSignal<Rc<RefCell<I18n>>> = signal_with(
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::default()))),
+        SignalEquals::Never,
+    )
+    .read_only();
+    HostSnapshot {
+        compact: computed(|| false),
+        connected: computed(|| true),
+        visible: computed(|| true),
+        focused: computed(|| true),
+        maximized: computed(|| false),
+        bounds: computed(|| Some([0.0, 0.0, 1200.0, 800.0])),
+        header_visible: computed(|| true),
+        clip_scope: computed(|| Some([0.0, 0.0, 1200.0, 800.0])),
+        leaf_id: computed(|| Some(0)),
+        connection_epoch: computed(|| 0),
+        active_resource: computed(|| None),
+        placements: computed(Vec::new),
+        leaves: computed(Vec::new),
+        workspace_id: computed(|| Some("workspace".to_owned())),
+        locale,
+        font_tokens: computed(FontTokens::default),
+    }
+}
+
+fn host() -> HostBridge {
+    HostBridge::new(snapshot(), HostDependencies::new(Rc::new(|_command| {})))
+}
+
+#[test]
+fn the_git_plugin_registers_the_drawer_and_the_tiling_pane() {
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
+
+    let mut registry = PluginRegistry::new();
+    registry.install(&GitPlugin::new()).unwrap();
+
+    let drawer = registry.descriptor(GIT_DRAWER_KIND).unwrap();
+    assert_eq!(drawer.slot, SurfaceSlot::RightDrawer);
+    assert_eq!(drawer.mount_mode, MountMode::Inline);
+    let drawer_spec = drawer.drawer.as_ref().expect("drawer spec");
+    assert_eq!(drawer_spec.id, GIT_DRAWER_KIND);
+    assert_eq!(registry.drawers().len(), 1);
+
+    let pane = registry.descriptor(GIT_KIND).unwrap();
+    assert_eq!(pane.slot, SurfaceSlot::Tiling);
+    assert_eq!(pane.mount_mode, MountMode::Inline);
+    assert!(pane.persisted);
+
+    let workspace = WorkspaceKey {
+        backend: BackendId::parse("backend").unwrap(),
+        workspace: WorkspaceId::new(),
+    };
+    let key = serde_json::to_string(&workspace).unwrap();
+    let provider = registry.provider(GIT_KIND).unwrap();
+    assert_eq!(
+        provider.merge_key(&octarium_ui_surface::plugin::ResourceKey::new(
+            "git",
+            key.clone()
+        )),
+        Some(key.clone())
+    );
+
+    let host = host();
+    let instance = provider.instantiate(
+        octarium_ui_surface::plugin::ResourceKey::new("git", key),
+        host,
+    );
+    let presentation = instance
+        .tab_presentation()
+        .expect("tiling tab presentation");
+    assert_eq!(presentation.title.get(), "Git");
+    assert!(!presentation.dirty.get());
+    assert!(matches!(instance.close_kind(), CloseKind::Direct));
+    let _hidden = instance.hides_compact_header();
+}
+
+#[nsh_core::prelude::component]
+fn GitHarness() -> impl IntoElement {
+    let workspace = WorkspaceKey {
+        backend: BackendId::parse("backend").unwrap(),
+        workspace: WorkspaceId::new(),
+    };
+    let key = serde_json::to_string(&workspace).unwrap();
+    let mut registry = PluginRegistry::new();
+    registry.install(&GitPlugin::new()).unwrap();
+    let provider = registry.provider(GIT_KIND).unwrap();
+    let instance = provider.instantiate(
+        octarium_ui_surface::plugin::ResourceKey::new("git", key),
+        host(),
+    );
+    instance.mount()
+}
+
+#[test]
+fn the_git_pane_mounts_in_a_core_harness() {
+    let mut core = nsh_core::Core::new(
+        nsh_core::ApproxTextEngine,
+        nsh_core::Size::new(
+            nsh_core::prelude::Points(800.0),
+            nsh_core::prelude::Points(700.0),
+        ),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&nsh_core::element::Root::new::<GitHarness>(|| ()));
+    core.commit().unwrap();
+}
+
+#[test]
+fn git_state_clear_view_preserves_summaries() {
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
+
+    let workspace = WorkspaceKey {
+        backend: BackendId::parse("backend").unwrap(),
+        workspace: WorkspaceId::new(),
+    };
+    let state = super::GitState::new(&nsh_core::prelude::Owner::current());
+    let mut publication = crate::plugin::GitPublication::default();
+    publication.view.scope = Some(crate::reader::GitScope {
+        workspace: workspace.clone(),
+        request: 3,
+        incarnation: 1,
+    });
+    publication.summaries.insert(
+        workspace.clone(),
+        crate::reader::WorkspaceGitSummary {
+            branch: Some("main".to_owned()),
+            worktree: std::path::PathBuf::from("/repo"),
+            linked_worktree: false,
+        },
+    );
+    state.apply_frame(publication, true);
+    assert!(state.scope().is_some());
+    assert_eq!(state.summaries().len(), 1);
+
+    state.clear_view();
+    assert!(state.scope().is_none());
+    assert_eq!(
+        state
+            .summaries()
+            .get(&workspace)
+            .and_then(|s| s.branch.as_deref()),
+        Some("main")
+    );
+    assert_eq!(
+        state.summary_for(&workspace).and_then(|s| s.branch),
+        Some("main".to_owned())
+    );
+}
+
+#[test]
+fn summary_for_prefers_live_overview_over_cached_summary() {
+    use octarium_api::{
+        git::{GitHead, GitRepository, GitStatus},
+        observe::resources::GitOverview,
+    };
+
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
+
+    let workspace = WorkspaceKey {
+        backend: BackendId::parse("backend").unwrap(),
+        workspace: WorkspaceId::new(),
+    };
+    let state = super::GitState::new(&nsh_core::prelude::Owner::current());
+    let mut publication = crate::plugin::GitPublication::default();
+    publication.view.presence = crate::reader::GitPresence::Repository;
+    publication.view.scope = Some(crate::reader::GitScope {
+        workspace: workspace.clone(),
+        request: 4,
+        incarnation: 1,
+    });
+    publication.view.overview = Some(
+        GitOverview::Repository {
+            repository: GitRepository {
+                common_directory: std::path::PathBuf::from("/repo/.git"),
+                git_directory: std::path::PathBuf::from("/repo/.git/worktrees/w"),
+                worktree_root: std::path::PathBuf::from("/repo/worktree"),
+                workspace_root: std::path::PathBuf::from("/repo/worktree"),
+            },
+            status: GitStatus {
+                head: GitHead {
+                    branch: Some("feature/split".to_owned()),
+                    oid: None,
+                    upstream: None,
+                    ahead: None,
+                    behind: None,
+                },
+                paths: Vec::new(),
+            },
+        }
+        .into(),
+    );
+    publication.summaries.insert(
+        workspace.clone(),
+        crate::reader::WorkspaceGitSummary {
+            branch: Some("stale-cached".to_owned()),
+            worktree: std::path::PathBuf::from("/repo"),
+            linked_worktree: false,
+        },
+    );
+    state.apply_frame(publication, true);
+
+    let live = state.summary_for(&workspace).expect("live git summary");
+    assert_eq!(live.branch.as_deref(), Some("feature/split"));
+    assert_eq!(live.worktree, std::path::PathBuf::from("/repo/worktree"));
+    assert!(live.linked_worktree);
+
+    state.clear_view();
+    let fallback = state.summary_for(&workspace).expect("cached git summary");
+    assert_eq!(fallback.branch.as_deref(), Some("stale-cached"));
+    assert!(!fallback.linked_worktree);
+}
+
+#[test]
+fn git_worker_registers_state_and_tracks_overview_demand() {
+    use octarium_ui_runtime::{
+        scope::ScopeStamp,
+        surface_worker::{SurfaceUpdates, start_workers},
+        worker::RuntimeEnv,
+    };
+    use octarium_ui_surface::plugin::{DemandLedger, ServiceContainer, WorkerRegistry};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64},
+    };
+
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
+
+    let plugin = GitPlugin::new();
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+
+    let demands = DemandLedger::default();
+    let mut workers = WorkerRegistry::new();
+    plugin.register_worker(&mut workers, demands.clone());
+
+    let services = ServiceContainer::default();
+    let updates = Rc::new(SurfaceUpdates::default());
+    services.register(updates.clone());
+
+    let env = Rc::new(RuntimeEnv {
+        request: Arc::new(AtomicU64::new(1)),
+        stop: Arc::new(AtomicBool::new(false)),
+        worker_notify: Arc::new(tokio::sync::Notify::new()),
+        ui_wake: Arc::new(tokio::sync::Notify::new()),
+        client_directory: std::env::temp_dir(),
+    });
+    let (kept, started_plugins) = start_workers(workers, env.clone(), services.clone(), None);
+    assert!(services.service::<super::GitState>().is_some());
+    assert_eq!(started_plugins.len(), 1);
+
+    let mut deps = HostDependencies::new(Rc::new(|_| {}));
+    deps.demands = demands.clone();
+    let host = HostBridge::new(snapshot(), deps);
+    let _drawer = registry.provider(GIT_DRAWER_KIND).unwrap().instantiate(
+        octarium_ui_surface::plugin::ResourceKey::new(GIT_DRAWER_KIND, "drawer"),
+        host,
+    );
+    assert!(
+        demands
+            .snapshot()
+            .with(|keys| keys.iter().any(|k| k.namespace == "git_overview"))
+    );
+
+    updates.poll(&ScopeStamp::default());
+    for (_, handle) in kept {
+        handle.shutdown();
+    }
+    env.stop.store(true, std::sync::atomic::Ordering::Release);
+}

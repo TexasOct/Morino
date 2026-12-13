@@ -26,36 +26,6 @@ fn rejected_admission_cannot_reuse_an_id_and_exhaustion_never_wraps() {
     assert_eq!(sequence.next_after(u64::MAX), None);
 }
 
-#[derive(Clone, Default, PartialEq)]
-struct Model {
-    error: Option<String>,
-}
-impl ComposerModel for Model {
-    fn request(&self) -> u64 {
-        1
-    }
-    fn connected(&self) -> bool {
-        true
-    }
-    fn workspace(&self) -> Option<&WorkspaceKey> {
-        None
-    }
-    fn service(&self) -> Option<&ServiceId> {
-        None
-    }
-    fn sessions(&self) -> &[SessionRow] {
-        &[]
-    }
-    fn permission_submission(&self) -> u64 {
-        0
-    }
-    fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-    fn set_error(&mut self, error: String) {
-        self.error = Some(error);
-    }
-}
 type Test = Box<dyn FnOnce()>;
 thread_local! { static TEST: std::cell::RefCell<Option<Test>> = const { std::cell::RefCell::new(None) }; }
 #[component]
@@ -95,8 +65,13 @@ fn mounted_fixture_propagates_assertion_failures_to_the_test_harness() {
         Some(&"intentional composer fixture failure")
     );
 }
-fn make_composer() -> Composer<Model> {
-    Composer::new(signal(Model::default()), signal(None), None, Rc::new(|| {}))
+fn make_composer() -> Composer {
+    Composer::new(
+        signal(ComposerModel::default()),
+        signal(None),
+        None,
+        Rc::new(|| {}),
+    )
 }
 fn key() -> SessionKey {
     SessionKey {
@@ -419,7 +394,7 @@ fn native_measurement_is_geometry_only_and_invalid_values_cannot_replace_it() {
 }
 
 thread_local! {
-    static LAYOUT: std::cell::RefCell<Option<Composer<Model>>> = const { std::cell::RefCell::new(None) };
+    static LAYOUT: std::cell::RefCell<Option<Composer>> = const { std::cell::RefCell::new(None) };
 }
 #[component]
 fn LayoutFixture() -> impl IntoElement {

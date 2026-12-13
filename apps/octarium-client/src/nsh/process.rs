@@ -86,7 +86,7 @@ pub(crate) fn prepare_presentation_store() {
         .unwrap_or_else(|p| p.into_inner());
     if slot.is_none() && PRESENTATION.get().is_none() {
         *slot = Some(
-            PresentationStore::prepare(&crate::preferences::client_directory())
+            PresentationStore::prepare(&crate::persistence::preferences::client_directory())
                 .map_err(|e| e.to_string()),
         );
     }
@@ -103,10 +103,11 @@ pub(crate) fn presentation_store() -> Result<PresentationStore, String> {
             match prepared {
                 Some(Ok(prepared)) => prepared.start_on(runtime).map_err(|e| e.to_string()),
                 Some(Err(error)) => Err(error),
-                None => {
-                    PresentationStore::open_on(&crate::preferences::client_directory(), runtime)
-                        .map_err(|e| e.to_string())
-                }
+                None => PresentationStore::open_on(
+                    &crate::persistence::preferences::client_directory(),
+                    runtime,
+                )
+                .map_err(|e| e.to_string()),
             }
         })
         .clone()

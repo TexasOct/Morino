@@ -80,7 +80,7 @@ impl ResourceTarget {
         }
         root.children.iter().any(|item| visible(self, item))
     }
-    fn present<M: FilesModel>(&self, model: &M) -> bool {
+    fn present(&self, model: &FilesModel) -> bool {
         model.connected()
             && !model.files_composing()
             && model.request() == self.scope.request
@@ -153,10 +153,10 @@ impl Action {
     }
 }
 
-fn path_text<M: FilesModel>(
+fn path_text(
     target: &ResourceTarget,
     action: Action,
-    model: &M,
+    model: &FilesModel,
 ) -> Result<String, MessageId> {
     let path = match action {
         Action::Absolute => model
@@ -173,10 +173,10 @@ fn path_text<M: FilesModel>(
         .map(str::to_owned)
         .ok_or(MessageId::FileResourcePathEncoding)
 }
-fn reason<M: FilesModel>(
+fn reason(
     target: Option<&ResourceTarget>,
     action: Action,
-    model: &M,
+    model: &FilesModel,
     has_mutators: bool,
 ) -> Option<MessageId> {
     let unavailable = match action {
@@ -206,10 +206,10 @@ fn reason<M: FilesModel>(
     None
 }
 
-fn invoke<M: FilesModel>(
+fn invoke(
     target: Option<&ResourceTarget>,
     action: Action,
-    model: &M,
+    model: &FilesModel,
     submit: &Submit,
     open: &Open,
     clipboard: &dyn Fn(String),
@@ -253,7 +253,7 @@ pub(super) struct Menus {
     popup: Popup,
 }
 impl Menus {
-    pub(super) fn new<M: FilesModel>(model: Prop<M>) -> Self {
+    pub(super) fn new(model: Prop<FilesModel>) -> Self {
         let menus = Self {
             captured: signal(None),
             open: signal(false),
@@ -270,8 +270,8 @@ impl Menus {
 /// Open can precede the lazy guard's mount. Wait for that exact opening's
 /// witness, then retain its acquisition fence rather than recapturing after a
 /// competing overlay has appeared and disappeared in one reactive batch.
-fn watch_opening<M: FilesModel>(
-    model: Prop<M>,
+fn watch_opening(
+    model: Prop<FilesModel>,
     open: Signal<bool>,
     armed: Signal<bool>,
     witness: Signal<Option<PopupExit>>,
@@ -299,8 +299,8 @@ fn watch_opening<M: FilesModel>(
     });
 }
 
-fn inventory<M: FilesModel>(
-    model: Prop<M>,
+fn inventory(
+    model: Prop<FilesModel>,
     target: Option<ResourceTarget>,
     actions: Actions,
     menu: &Menus,
@@ -427,11 +427,11 @@ fn inventory<M: FilesModel>(
         .collect()
 }
 
-pub(super) fn context<M: FilesModel>(
+pub(super) fn context(
     menus: Menus,
     row: ReadSignal<TreeRow>,
     trigger: impl IntoElement,
-    model: Prop<M>,
+    model: Prop<FilesModel>,
     actions: Actions,
     refused: impl Fn(Result<(), UiText>) + Copy + 'static,
     copy: CopySignal,

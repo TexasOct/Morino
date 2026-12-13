@@ -18,12 +18,12 @@
 extern crate self as octarium_client;
 
 use octarium_ui_ipc::async_runtime;
-mod adapters;
+mod composition;
 pub mod daemon;
 mod ipc;
 mod logging;
 mod management;
-mod preferences;
+mod persistence;
 /// Headless surface for the workspace service-level suites.
 #[cfg(feature = "service-tests")]
 pub mod service_tests;
@@ -69,4 +69,7 @@ pub fn native(_registry: &mut nsh_core::element::Registry) {}
 // lives under `.archive/nsh-reference-cleanup/`.
 // Public connection/backend types remain re-exported from the crate root for
 // headless callers; neither app imports the other.
+pub use daemon::default_socket_path;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub use daemon::managed_profile_from_environment;
 pub use ipc::*;

@@ -7,6 +7,7 @@ fn source(key: &SessionKey) -> WorkspaceDraft {
     let draft = WorkspaceDraftId::generate().unwrap();
     let operation = WorkspaceProvisioningId::generate().unwrap();
     let target = WorkspaceDraftTarget {
+        worktree_base: None,
         backend: key.workspace.backend.clone(),
         project: ProjectId::from_persisted_path(Path::new("/tmp/project")).unwrap(),
         agent: WorkspaceDraftAgent::Session { agent: "pi".into() },

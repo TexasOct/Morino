@@ -17,10 +17,14 @@ pub(super) fn member_source(member: &str, relative: &str) -> PathBuf {
 pub(super) const MEMBER_GROUPS: [&str; 4] = ["apps", "crates", "ui", "agents"];
 
 pub(super) fn workspace_root() -> PathBuf {
-    // `CARGO_MANIFEST_DIR` is this package (`tests/`). Resolve the parent so no
-    // guard that inspects path components mistakes this package for a test
-    // module directory.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    // The same guard is also compiled as the client's direct architecture
+    // integration test, so account for both `tests/` and `apps/octarium-client`.
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = if manifest.file_name().is_some_and(|name| name == "tests") {
+        manifest.join("..")
+    } else {
+        manifest.join("../..")
+    };
     fs::canonicalize(&root).unwrap_or(root)
 }
 

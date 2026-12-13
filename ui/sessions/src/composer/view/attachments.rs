@@ -5,10 +5,7 @@ use octarium_ui_theme::style::{self, ModernStyled, dimension, space, typography}
 
 use super::{Translations, tr};
 use crate::{
-    composer::{
-        binding::Proposal,
-        state::{Composer, ComposerModel},
-    },
+    composer::{binding::Proposal, state::Composer},
     controller::{AttachmentContent, AttachmentSource, AttachmentView, RemoveAttachment},
 };
 
@@ -39,7 +36,7 @@ fn capture_key(capture: &Capture) -> impl std::hash::Hash + Eq + Clone + use<> {
     )
 }
 
-pub(super) fn tray<M: ComposerModel>(state: Composer<M>, copy: Translations) -> impl IntoElement {
+pub(super) fn tray(state: Composer, copy: Translations) -> impl IntoElement {
     let notify = use_context::<super::ComposerFeedback>();
     let failures = state.clone();
     let failure_copy = copy;
@@ -375,7 +372,7 @@ pub(super) fn add_button(
     .accessibility_label(move || Some(tr(copy, label, &[]).into()))
 }
 
-pub(super) fn add<M: ComposerModel>(state: Composer<M>, copy: Translations) -> impl IntoElement {
+pub(super) fn add(state: Composer, copy: Translations) -> impl IntoElement {
     let busy = signal(false);
     let gate = state.clone();
     let disabled = computed(move || busy.get() || gate.attachment_add_disabled());
@@ -436,8 +433,8 @@ pub(super) fn add<M: ComposerModel>(state: Composer<M>, copy: Translations) -> i
         })
 }
 
-fn feedback<M: ComposerModel>(
-    state: &Composer<M>,
+fn feedback(
+    state: &Composer,
     notify: Option<&super::ComposerFeedback>,
     copy: Translations,
     error: octarium_i18n::message::UiText,
@@ -453,8 +450,8 @@ fn feedback<M: ComposerModel>(
     }
 }
 
-pub(super) fn pasted<M: ComposerModel>(
-    state: &Composer<M>,
+pub(super) fn pasted(
+    state: &Composer,
     copy: Translations,
     notify: Option<&super::ComposerFeedback>,
     paste: crate::composer::protocol::AttachmentPaste,

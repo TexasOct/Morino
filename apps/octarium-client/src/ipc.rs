@@ -21,12 +21,10 @@ pub use control::{
     PreparedWorkspaceReservation, RegistryCommandObservation, WorkspaceExecutionOriginal,
     WorkspaceReservationOriginal,
 };
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub use dial::connector::managed_profile_from_environment;
-pub use dial::{
-    LocalDaemon,
-    connector::{default_socket_path, hello_for_socket},
-};
+pub(crate) use dial::connect_local;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub(crate) use dial::connect_local_at;
+pub use dial::{LocalDaemon, hello_for_socket};
 pub use octarium_ui_ipc::{Connection, ConnectionError, hello};
 pub use remote::{
     CALL_TIMEOUT, Invalidation, InvalidationReason, LinkHealth, LinkHealthSnapshot,

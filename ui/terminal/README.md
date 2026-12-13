@@ -15,8 +15,8 @@ authenticated lane and the acquired workspace grant.
 | `plugin/runtime.rs` | `TerminalFeature` (`WorkerPlugin`: attach, detach, archive, shutdown) |
 | `plugin/handle.rs` | `TerminalHandle` UI command ingress for creating, restoring, and querying bindings |
 | `plugin/tests.rs` | worker attach/detach/reattach/archive and window mount tests |
-| `kernel.rs` | the one window plugin entry: `TerminalTabs` (`TabKind`/`TabClose`/`TabDrag`/`TabPersistence`), `TerminalState`, the `TerminalHost` port, and `plugin` |
-| `window.rs` | navigation/activity/persistence/restore/close helpers (`confirms_terminal_close`, `admit_terminal_close`, `terminal_close_requirement`, `terminal_close_summary`), and input-recovery toast bridging |
+| `surface.rs` | Terminal provider, retained body, IME lease, close job and saved identity |
+| `link.rs` | Terminal service identity and daemon bridge |
 | `view/mounts.rs` | window-scoped tab projections and composition pins, registered by retained native mounts |
 | `focus/` | explicit terminal focus requests, popup exit, timeout, and native focus acknowledgement |
 | `daemon/` | captured PTY binding, readiness, output credit, input settlement and stream cancellation. `daemon/exchange.rs` owns the internal PTY exchanges. |

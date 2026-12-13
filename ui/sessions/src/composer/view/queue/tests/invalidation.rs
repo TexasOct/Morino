@@ -62,14 +62,7 @@ impl Panel {
         self.collect();
         value.borrow_mut().take().unwrap()
     }
-    fn editor(
-        &mut self,
-        c: &Composer<Model>,
-        kind: EditorKind,
-        text: &str,
-        marked: bool,
-        head: usize,
-    ) {
+    fn editor(&mut self, c: &Composer, kind: EditorKind, text: &str, marked: bool, head: usize) {
         let c = c.clone();
         let proposal = self.action(move || c.editor_proposal().unwrap());
         assert!(
@@ -121,7 +114,7 @@ fn send_accepts_committed_text_without_waiting_for_ack_or_disk() {
     let label = MessageId::SessionSendAccessibility;
     panel.action(move || {
         model.update(|m| {
-            let draft = &mut m.row.composer;
+            let draft = &mut m.sessions[0].composer;
             draft.mode = Some(PromptMode::Prompt);
             draft.send_context_ready = true;
         })
@@ -146,16 +139,16 @@ fn send_accepts_committed_text_without_waiting_for_ack_or_disk() {
     let c = composer.clone();
     panel.action(move || {
         model.update(|m| {
-            m.row.composer.edit_version = ack.version;
-            m.row.composer.text = text;
+            m.sessions[0].composer.edit_version = ack.version;
+            m.sessions[0].composer.text = text;
         });
         c.retire_applied_edits(vec![ack]);
     });
     assert!(port.3.borrow().as_ref().unwrap().is_empty());
     panel.action(move || {
         model.update(|m| {
-            m.row.composer.sendable = true;
-            m.row.composer.durable_revision = Some(7);
+            m.sessions[0].composer.sendable = true;
+            m.sessions[0].composer.durable_revision = Some(7);
         });
         composer.retire_applied_edits(vec![]);
         composer.retire_applied_edits(vec![]);
@@ -175,8 +168,8 @@ fn native_candidate_and_caret_updates_do_not_recompute_unchanged_control_propert
     *port.2.borrow_mut() = Some(Vec::new());
     panel.action(move || {
         model.update(|m| {
-            m.row.composer.send_context_ready = true;
-            m.row.composer.sendable = true;
+            m.sessions[0].composer.send_context_ready = true;
+            m.sessions[0].composer.sendable = true;
         })
     });
     panel.editor(&composer, EditorKind::Adopted, "unsent draft", false, 12);
@@ -217,9 +210,9 @@ fn native_candidate_and_caret_updates_do_not_recompute_unchanged_control_propert
     panel.action(move || {
         nsh_core::element::batch(|| {
             model.update(|m| {
-                m.row.composer.edit_version = ack.version;
-                m.row.composer.sendable = false;
-                m.row.composer.status =
+                m.sessions[0].composer.edit_version = ack.version;
+                m.sessions[0].composer.sendable = false;
+                m.sessions[0].composer.status =
                     octarium_i18n::message::UiText::message(MessageId::ComposerSavingDraft);
             });
             c.retire_applied_edits(vec![ack]);
@@ -232,8 +225,8 @@ fn native_candidate_and_caret_updates_do_not_recompute_unchanged_control_propert
     panel.editor(&composer, EditorKind::Adopted, "unsent draft", false, 12);
     panel.action(move || {
         model.update(|m| {
-            m.row.composer.sendable = true;
-            m.row.composer.durable_revision = Some(7);
+            m.sessions[0].composer.sendable = true;
+            m.sessions[0].composer.durable_revision = Some(7);
         })
     });
     assert_eq!(
@@ -263,12 +256,12 @@ fn native_candidate_and_caret_updates_do_not_recompute_unchanged_control_propert
     // The equality boundary must not freeze real admission or label changes.
     panel.action(move || {
         model.update(|m| {
-            m.row.composer.send_context_ready = false;
-            m.row.composer.sendable = false;
-            m.row.composer.removable = false;
-            m.row.stop.visible = true;
-            m.row.stop.enabled = true;
-            m.row.composer.mode = Some(PromptMode::FollowUp);
+            m.sessions[0].composer.send_context_ready = false;
+            m.sessions[0].composer.sendable = false;
+            m.sessions[0].composer.removable = false;
+            m.sessions[0].stop.visible = true;
+            m.sessions[0].stop.enabled = true;
+            m.sessions[0].composer.mode = Some(PromptMode::FollowUp);
         })
     });
     assert!(panel.disabled(MessageId::SessionQueueAdd));
@@ -277,10 +270,10 @@ fn native_candidate_and_caret_updates_do_not_recompute_unchanged_control_propert
     assert_eq!(panel.control(MessageId::SessionQueueAdd).0, send);
     panel.action(move || {
         model.update(|m| {
-            m.row.composer.sendable = true;
-            m.row.composer.removable = true;
-            m.row.stop.enabled = false;
-            m.row.composer.mode = Some(PromptMode::Prompt);
+            m.sessions[0].composer.sendable = true;
+            m.sessions[0].composer.removable = true;
+            m.sessions[0].stop.enabled = false;
+            m.sessions[0].composer.mode = Some(PromptMode::Prompt);
         })
     });
     assert!(!panel.disabled(MessageId::SessionSendAccessibility));
@@ -299,7 +292,7 @@ fn native_candidate_and_caret_updates_do_not_recompute_unchanged_control_propert
     // Complete the real revocation before asking the native host to adopt the
     // selected source again; selection alone never acknowledges a proposal.
     panel.editor(&composer, EditorKind::Adopted, "unsent draft", false, 12);
-    panel.action(move || selected.set(Some(model.with(|m| m.row.key.clone()))));
+    panel.action(move || selected.set(Some(model.with(|m| m.sessions[0].key.clone()))));
     panel.editor(&composer, EditorKind::Adopted, "unsent draft", false, 12);
     assert!(!panel.disabled(MessageId::SessionSendAccessibility));
     assert!(!panel.disabled(MessageId::ComposerAttachmentAdd));

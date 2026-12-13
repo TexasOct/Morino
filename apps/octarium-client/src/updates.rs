@@ -200,7 +200,7 @@ impl Updates {
                 (Some(stable), Some(nightly)) => Self::with_channels(
                     stable,
                     nightly,
-                    crate::preferences::client_directory().join("updates/channel-v1"),
+                    crate::persistence::preferences::client_directory().join("updates/channel-v1"),
                     github::installed_nightly(),
                 ),
                 (stable, nightly) => Self::new(stable.or(nightly)),

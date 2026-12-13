@@ -61,21 +61,9 @@ impl DaemonState {
         }
         self.require_checkout_project(&definition.project_id)?;
         let registry = self.member_registry();
-        let key = WorkspaceKey {
-            backend: self.service.backend.clone(),
-            workspace: definition.id.clone(),
-        };
-        let cancel = GitCancellation::default();
-        let controller =
-            GitController::open(key, definition.project_id.as_path(), options(), &cancel)
-                .map_err(|error| WireBackendError::from(&error))?;
-        let (mutation, path) =
-            managed_worktree::resolve(self, &controller, GitMutation::AddManagedWorktree { base })?;
-        let path = path.expect("managed checkout resolves to a path");
-        controller
-            .mutate(mutation, &cancel)
-            .map_err(|error| WireBackendError::from(&error))?;
-        definition.checkout = Some(path.clone());
+        let checkout =
+            self.prepare_checkout(&definition.project_id, definition.id.clone(), base)?;
+        definition.checkout = Some(checkout.path.clone());
         match registry.register_workspace(definition) {
             Ok(CommandResult::WorkspaceRegistered(key)) => Ok(WireWorkspaceRegistered {
                 workspace: WireWorkspaceKey::from(&key),
@@ -84,23 +72,32 @@ impl DaemonState {
                 "Unexpected workspace registration result",
             )),
             Err(error) => {
-                // A write failure may occur after publication. Only compensate for
-                // validation failures, which happen before the write starts.
-                if matches!(
-                    error.code,
-                    ErrorCode::InvalidInput | ErrorCode::Conflict | ErrorCode::NotFound
-                ) {
-                    controller
-                        .mutate(GitMutation::RemoveWorktree { path }, &cancel)
-                        .map_err(|cleanup| {
-                            WireBackendError::invalid(format!(
-                                "{error}; worktree cleanup failed: {cleanup}"
-                            ))
-                        })?;
-                }
+                checkout.rejected(&error)?;
                 Err(WireBackendError::from(&error))
             }
         }
+    }
+
+    pub(super) fn prepare_checkout(
+        &self,
+        project: &ProjectId,
+        workspace: WorkspaceId,
+        base: String,
+    ) -> Result<ManagedCheckout, WireBackendError> {
+        let key = WorkspaceKey {
+            backend: self.service.backend.clone(),
+            workspace: workspace,
+        };
+        let cancel = GitCancellation::default();
+        let controller = GitController::open(key, project.as_path(), options(), &cancel)
+            .map_err(|error| WireBackendError::from(&error))?;
+        let (mutation, path) =
+            managed_worktree::resolve(self, &controller, GitMutation::AddManagedWorktree { base })?;
+        let path = path.expect("managed checkout resolves to a path");
+        controller
+            .mutate(mutation, &cancel)
+            .map_err(|error| WireBackendError::from(&error))?;
+        Ok(ManagedCheckout { controller, path })
     }
 
     fn require_checkout_project(&self, project: &ProjectId) -> Result<(), WireBackendError> {
@@ -113,5 +110,42 @@ impl DaemonState {
                 "The source project is not registered",
             ))
         }
+    }
+}
+
+pub(super) struct ManagedCheckout {
+    controller: GitController,
+    pub(super) path: std::path::PathBuf,
+}
+impl ManagedCheckout {
+    pub(super) fn discard(self) -> Result<(), WireBackendError> {
+        self.controller
+            .mutate(
+                GitMutation::RemoveWorktree { path: self.path },
+                &GitCancellation::default(),
+            )
+            .map_err(|e| WireBackendError::from(&e))?;
+        Ok(())
+    }
+    pub(super) fn rejected(
+        self,
+        error: &octarium_api::BackendError,
+    ) -> Result<(), WireBackendError> {
+        // Publication may precede a write failure. Only remove a checkout
+        // after a definite rejection before publication.
+        if matches!(
+            error.code,
+            ErrorCode::InvalidInput
+                | ErrorCode::Conflict
+                | ErrorCode::NotFound
+                | ErrorCode::Rejected
+                | ErrorCode::Oversized
+                | ErrorCode::Unsupported
+        ) {
+            self.discard().map_err(|cleanup| {
+                WireBackendError::invalid(format!("{error}; worktree cleanup failed: {cleanup:?}"))
+            })?;
+        }
+        Ok(())
     }
 }

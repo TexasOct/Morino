@@ -12,36 +12,8 @@ mod open;
 mod resources;
 mod toolbar;
 
-/// The App's published model, reduced to what the Files panes read.
-#[derive(Clone, PartialEq)]
-pub(super) struct Model {
-    pub(super) request: u64,
-    pub(super) connected: bool,
-    pub(super) selected: Option<WorkspaceKey>,
-    pub(super) files: FilesView,
-    pub(super) active_file: Option<octarium_domain::workspace::WorkspaceFileId>,
-    pub(super) composing: bool,
-}
-impl FilesModel for Model {
-    fn request(&self) -> u64 {
-        self.request
-    }
-    fn connected(&self) -> bool {
-        self.connected
-    }
-    fn selected(&self) -> Option<&WorkspaceKey> {
-        self.selected.as_ref()
-    }
-    fn files(&self) -> &FilesView {
-        &self.files
-    }
-    fn active_file(&self) -> Option<&octarium_domain::workspace::WorkspaceFileId> {
-        self.active_file.as_ref()
-    }
-    fn files_composing(&self) -> bool {
-        self.composing
-    }
-}
+/// The plugin's projection, which already has the fields the panes read.
+pub(super) type Model = FilesModel;
 
 thread_local! {
     static MODEL: RefCell<Option<Signal<Model>>> = const { RefCell::new(None) };

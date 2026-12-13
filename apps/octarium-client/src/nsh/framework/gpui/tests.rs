@@ -3,7 +3,7 @@ use std::time::Duration;
 use nsh_core::{element::Root, prelude::*};
 
 use super::presentation::*;
-use octarium_ui_window::menu::tests::MenuHarness;
+use crate::nsh::harness::Harness;
 
 fn content(regional: bool) -> AnyElement {
     if regional {
@@ -113,7 +113,7 @@ fn OwnerScopes() -> impl IntoElement {
 #[test]
 fn clip_context_preserves_owner_and_restores_after_nested_scopes_and_unwind() {
     OWNER_CHECKED.with(|checked| checked.set(false));
-    let _app = MenuHarness::new(&Root::new::<OwnerScopes>(|| ()), 600., 400.);
+    let _app = Harness::new(&Root::new::<OwnerScopes>(|| ()), 600., 400.);
     assert!(OWNER_CHECKED.with(|checked| checked.get()));
 }
 
@@ -121,7 +121,7 @@ fn clip_context_preserves_owner_and_restores_after_nested_scopes_and_unwind() {
 fn gpui_endpoint_has_no_hitbox_area_but_retains_slot_props_and_nested_clips() {
     let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
     let _entered = clock.enter();
-    let mut app = MenuHarness::new(&Root::new::<Regional>(|| ()), 600., 400.);
+    let mut app = Harness::new(&Root::new::<Regional>(|| ()), 600., 400.);
     clock.advance_to(clock.now() + Duration::from_millis(20));
     app.settle();
     let (&id, _) = app
@@ -148,7 +148,7 @@ fn gpui_endpoint_has_no_hitbox_area_but_retains_slot_props_and_nested_clips() {
 fn resizing_the_slot_updates_coverage_without_remounting_the_native_endpoint() {
     let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
     let _entered = clock.enter();
-    let mut app = MenuHarness::new(&Root::new::<Regional>(|| ()), 600., 400.);
+    let mut app = Harness::new(&Root::new::<Regional>(|| ()), 600., 400.);
     clock.advance_to(clock.now() + Duration::from_millis(40));
     app.settle();
     let (&id, _) = app
@@ -224,7 +224,7 @@ fn MenuCoverage() -> impl IntoElement {
 fn actual_menu_publishes_bounded_coverage_through_exit_then_releases_it() {
     let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
     let _entered = clock.enter();
-    let mut app = MenuHarness::new(&Root::new::<MenuCoverage>(|| ()), 600., 400.);
+    let mut app = Harness::new(&Root::new::<MenuCoverage>(|| ()), 600., 400.);
     let (&id, _) = app
         .components
         .iter()
@@ -318,7 +318,7 @@ fn DeferredClips() -> impl IntoElement {
 fn delayed_retained_rows_capture_ancestor_clips_without_a_wrapper_owner() {
     let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
     let _entered = clock.enter();
-    let mut app = MenuHarness::new(&Root::new::<DeferredClips>(|| ()), 600., 400.);
+    let mut app = Harness::new(&Root::new::<DeferredClips>(|| ()), 600., 400.);
     assert!(!app.components.values().any(|name| name == "deferred-probe"));
     app.press("add retained row");
     clock.advance_to(clock.now() + Duration::from_millis(20));
@@ -346,7 +346,7 @@ fn delayed_retained_rows_capture_ancestor_clips_without_a_wrapper_owner() {
 
 #[test]
 fn default_host_keeps_original_native_geometry_without_gpui_props() {
-    let app = MenuHarness::new(&Root::new::<DefaultHost>(|| ()), 600., 400.);
+    let app = Harness::new(&Root::new::<DefaultHost>(|| ()), 600., 400.);
     let (&id, _) = app
         .components
         .iter()

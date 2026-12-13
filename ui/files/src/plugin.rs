@@ -14,7 +14,7 @@ use crate::{
 
 mod archive;
 mod handle;
-pub mod kernel;
+pub mod identity;
 mod publication;
 pub mod runtime;
 
@@ -43,6 +43,7 @@ where
     #[cfg(feature = "test-support")]
     let file_create_probe = file_creates.clone();
     let editors = Arc::new(Mutex::new(HashMap::new()));
+    let requests = Arc::new(Mutex::new(HashMap::new()));
     let preferences = Arc::new(Mutex::new(None));
     let publisher = publication::Publisher::new(env.ui_wake.clone());
     let (tx, rx) = mpsc::sync_channel(16);
@@ -51,6 +52,7 @@ where
         env: env.clone(),
         commands: tx,
         editors: editors.clone(),
+        requests: requests.clone(),
         file_create_ingress: file_create_ingress.clone(),
         preferences: preferences.clone(),
         publisher: publisher.clone(),
@@ -67,6 +69,7 @@ where
         rx,
         file_creates,
         editors,
+        requests,
         preferences,
         publisher,
     );

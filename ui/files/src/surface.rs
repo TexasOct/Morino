@@ -1,0 +1,613 @@
+//! The File editor panel and Files drawer as a surface plugin.
+//!
+//! The plugin owns its shared scope, tree projection, and retained editors
+//! registry through its registered worker.
+
+mod worker;
+
+use std::{cell::RefCell, rc::Rc};
+
+use nsh_core::prelude::{
+    AnyElement, IntoElement, Memo, ParentElement, Prop, SharedString, Styled, computed, effect,
+    provide_context, px, signal, spawn, view,
+};
+use octarium_api::WorkspaceKey;
+use octarium_domain::workspace::WorkspaceFileId;
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_surface::{
+    frame::{
+        close::{CloseJob, CloseKind},
+        navigation_blocked,
+    },
+    plugin::{
+        DrawerSpec, GuardKind, GuardLease, GuardSnapshot, HostBridge, HostCommand, MountMode,
+        OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
+        PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
+    },
+};
+use octarium_ui_syntax::service::SyntaxService;
+use octarium_ui_text::markdown::{FileOpenHost, FileTarget, ImageSourceHost};
+use octarium_ui_theme::design::FeedbackLevel;
+
+use crate::{
+    plugin::identity,
+    view::{
+        FileCopy, FilesFeedback, FilesModel,
+        editor::{DocumentKey, DocumentLineJump, single_file_body},
+        files::{Create, Open, Submit, files_panel, register_image_loader},
+    },
+};
+use worker::{FilesBinding, SharedState, shared_state, start_create};
+
+/// The editor panel kind.
+pub const FILE_KIND: &str = "file";
+
+/// The Files drawer kind.
+pub const FILES_DRAWER_KIND: &str = "octarium.files";
+
+/// Live file font family registered in `FrameServices` by the client host.
+#[derive(Clone, Copy)]
+pub struct FileFontService(pub Memo<String>);
+
+/// Installs the File editor panel and Files drawer.
+#[derive(Default)]
+pub struct FilesPlugin {
+    state: SharedState,
+}
+
+impl FilesPlugin {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Expose workspace media loading and file link opening via Surface services.
+    pub fn install_link_services(&self, host: HostBridge) {
+        let services = host.services().clone();
+        let connected = host.snapshot.connected;
+        let active_workspace = host.snapshot.workspace_id;
+        let observe_slot = self.state.clone();
+        let scope_slot = self.state.clone();
+        let requests_slot = self.state.clone();
+        let scope_fn = Rc::new(move || {
+            let workspace = scope_slot
+                .get()
+                .and_then(|binding| binding.scope.get_untracked().workspace)
+                .or_else(|| {
+                    active_workspace
+                        .get_untracked()
+                        .and_then(|id| serde_json::from_str::<WorkspaceKey>(&id).ok())
+                });
+            workspace
+                .map(|ws| format!("{}:{}", ws.backend.as_str(), ws.workspace.as_str()).into())
+                .unwrap_or_default()
+        });
+        let image_host = ImageSourceHost::with_dynamic_scope(
+            "",
+            scope_fn,
+            register_image_loader(
+                true,
+                move || {
+                    if !connected.get_untracked() {
+                        return None;
+                    }
+                    let binding = observe_slot.get()?;
+                    let scope = binding.scope.get_untracked();
+                    let workspace = scope.workspace?;
+                    scope.service?;
+                    let root = binding.view.get_untracked().workspace_root;
+                    Some((workspace, root))
+                },
+                move |workspace| requests_slot.get()?.image_requests(workspace),
+            ),
+        );
+        services.register(Rc::new(image_host));
+
+        let open_slot = self.state.clone();
+        let open_host = host.clone();
+        let file_host = FileOpenHost {
+            label: SharedString::from("files"),
+            anchor: None,
+            open: Rc::new(move |target| open_file_link(&open_slot, &open_host, target)),
+        };
+        services.register(Rc::new(file_host));
+    }
+}
+
+fn normalize_path(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let mut normalized = std::path::PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                if !normalized.pop() {
+                    return None;
+                }
+            }
+            std::path::Component::CurDir => {}
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    Some(normalized)
+}
+
+fn resolve_link_file_id(
+    target: &FileTarget,
+    workspace_root: Option<&std::path::Path>,
+) -> Option<WorkspaceFileId> {
+    let raw = if target.path.is_absolute() {
+        target.path.clone()
+    } else {
+        workspace_root?.join(&target.path)
+    };
+    let normalized = normalize_path(&raw)?;
+    if let Some(root) = workspace_root.and_then(normalize_path)
+        && let Ok(relative) = normalized.strip_prefix(&root)
+        && let Ok(file) = WorkspaceFileId::new(relative)
+    {
+        return Some(file);
+    }
+    WorkspaceFileId::from_absolute_path(normalized).ok()
+}
+
+fn open_file_link(state: &SharedState, host: &HostBridge, target: &FileTarget) -> bool {
+    let toast = |message: UiText| {
+        host.dispatch(HostCommand::ShowToast {
+            message,
+            level: FeedbackLevel::Error,
+        });
+    };
+    if navigation_blocked(host.guards()) {
+        toast(UiText::message(MessageId::ShellFinishComposing));
+        return true;
+    }
+    let Some(binding) = state.get() else {
+        toast(UiText::message(MessageId::ShellFilesUnavailable));
+        return true;
+    };
+    if !host.snapshot.connected.get_untracked() {
+        toast(UiText::message(MessageId::ShellFilesUnavailable));
+        return true;
+    }
+    let scope = binding.scope.get_untracked();
+    let view = binding.view.get_untracked();
+    let Some(files_scope) = view.scope.clone() else {
+        toast(UiText::message(MessageId::ShellFilesUnavailable));
+        return true;
+    };
+    if scope.service.is_none() || scope.workspace.as_ref() != Some(&files_scope.workspace) {
+        toast(UiText::message(MessageId::ShellFilesUnavailable));
+        return true;
+    }
+    let Some(file) = resolve_link_file_id(target, view.workspace_root.as_deref()) else {
+        toast(UiText::message(MessageId::ShellFilesUnavailable));
+        return true;
+    };
+    let Some(editor) = binding.editor(&files_scope.workspace) else {
+        toast(UiText::message(MessageId::ShellFilesUnavailable));
+        return true;
+    };
+    if let Err(err) = editor.open(files_scope.clone(), file.clone()) {
+        toast(UiText::verbatim(err));
+        return true;
+    }
+    binding.line_jump.set(None);
+    if let Some(line) = target.line {
+        if let Some(doc) = editor.view().documents.iter().find(|doc| doc.file == file) {
+            binding.line_jump.set(Some(DocumentLineJump {
+                key: DocumentKey::of(doc),
+                editor,
+                scope: files_scope.clone(),
+                line,
+            }));
+        } else {
+            let line_jump = binding.line_jump;
+            let scope_signal = binding.scope;
+            let expected_file = file.clone();
+            let jump_scope = files_scope.clone();
+            spawn(async move {
+                for _ in 0..200 {
+                    if scope_signal.try_get().is_none_or(|current| {
+                        current.workspace.as_ref() != Some(&jump_scope.workspace)
+                    }) {
+                        return;
+                    }
+                    let doc_view = editor.view();
+                    if let Some(doc) = doc_view
+                        .documents
+                        .iter()
+                        .find(|doc| doc.file == expected_file)
+                    {
+                        let _ = line_jump.try_set(Some(DocumentLineJump {
+                            key: DocumentKey::of(doc),
+                            editor,
+                            scope: jump_scope,
+                            line,
+                        }));
+                        return;
+                    }
+                    nsh_core::element::timer(std::time::Duration::from_millis(16)).await;
+                }
+            });
+        }
+    }
+    host.dispatch(HostCommand::OpenPanel {
+        slot: SurfaceSlot::Tiling,
+        resource: identity::tab_key(&files_scope.workspace, &file),
+        placement: PlacementHint::ReuseOrActive,
+    });
+    true
+}
+
+impl OctariumPlugin for FilesPlugin {
+    fn id(&self) -> &'static str {
+        FILE_KIND
+    }
+
+    fn register(&self, registry: &mut PluginRegistry) {
+        registry
+            .register_provider(Rc::new(FileProvider {
+                state: self.state.clone(),
+            }))
+            .expect("the file kind is registered once");
+        registry
+            .register_provider(Rc::new(FilesDrawerProvider {
+                state: self.state.clone(),
+            }))
+            .expect("the files drawer kind is registered once");
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct FileResourcePayload {
+    #[serde(default)]
+    workspace: Option<WorkspaceKey>,
+    #[serde(default)]
+    file: Option<WorkspaceFileId>,
+    #[serde(default)]
+    identity: Option<FileIdentityPayload>,
+}
+
+#[derive(serde::Deserialize)]
+struct FileIdentityPayload {
+    workspace: WorkspaceKey,
+    file: WorkspaceFileId,
+}
+
+fn parse_file_resource(
+    resource: &ResourceKey,
+    fallback_workspace: Option<WorkspaceKey>,
+) -> (Option<WorkspaceKey>, Option<WorkspaceFileId>, String) {
+    if let Ok(payload) = serde_json::from_str::<FileResourcePayload>(&resource.key) {
+        let (workspace, file) = if let Some(identity) = payload.identity {
+            (Some(identity.workspace), Some(identity.file))
+        } else {
+            (payload.workspace.or(fallback_workspace), payload.file)
+        };
+        let name = file
+            .as_ref()
+            .and_then(|file| {
+                file.as_path()
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+            .unwrap_or_else(|| resource.key.clone());
+        return (workspace, file, name);
+    }
+    let file = WorkspaceFileId::new(&resource.key).ok();
+    let name = resource
+        .key
+        .rsplit('/')
+        .next()
+        .unwrap_or(&resource.key)
+        .to_owned();
+    (fallback_workspace, file, name)
+}
+
+struct FileProvider {
+    state: SharedState,
+}
+
+impl PanelProvider for FileProvider {
+    fn descriptor(&self) -> PanelDescriptor {
+        PanelDescriptor::new(FILE_KIND, SurfaceSlot::Tiling, MountMode::RetainedLayer)
+            .persisted(true)
+            .close_order_weight(30)
+    }
+
+    fn merge_key(&self, resource: &ResourceKey) -> Option<String> {
+        Some(resource.key.clone())
+    }
+
+    fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
+        let state = shared_state(&self.state);
+        let fallback_workspace = host
+            .snapshot
+            .workspace_id
+            .get_untracked()
+            .and_then(|id| serde_json::from_str::<WorkspaceKey>(&id).ok());
+        let (workspace, file, name) = parse_file_resource(&resource, fallback_workspace);
+
+        let composing = signal(false);
+        let lease = Rc::new(RefCell::new(None::<GuardLease>));
+        let guard_owner = host.clone();
+        let guard_slot = lease.clone();
+        effect(move || {
+            if composing.get() {
+                if guard_slot.borrow().is_none() {
+                    *guard_slot.borrow_mut() =
+                        Some(guard_owner.acquire_guard(GuardKind::ImeComposition));
+                }
+            } else {
+                guard_slot.borrow_mut().take();
+            }
+        });
+
+        let dirty = {
+            let state = state.clone();
+            let workspace = workspace.clone();
+            let file = file.clone();
+            computed(move || state.is_dirty(workspace.as_ref(), file.as_ref()))
+        };
+        let tab_name = name.clone();
+        let title = computed(move || {
+            if dirty.get() {
+                format!("{tab_name} •")
+            } else {
+                tab_name.clone()
+            }
+        });
+
+        Box::new(FileInstance {
+            state,
+            host,
+            workspace,
+            file,
+            name,
+            composing,
+            title,
+            dirty,
+            _guard: lease,
+        })
+    }
+}
+
+struct FileInstance {
+    state: Rc<FilesBinding>,
+    host: HostBridge,
+    workspace: Option<WorkspaceKey>,
+    file: Option<WorkspaceFileId>,
+    name: String,
+    composing: nsh_core::prelude::Signal<bool>,
+    title: Memo<String>,
+    dirty: Memo<bool>,
+    _guard: Rc<RefCell<Option<GuardLease>>>,
+}
+
+impl PanelInstance for FileInstance {
+    fn mount(&self) -> AnyElement {
+        let state = self.state.clone();
+        let workspace = self.workspace.clone();
+        let current = Rc::new(move || {
+            let workspace = workspace.as_ref()?;
+            state.editor(workspace)
+        });
+        let syntax = self
+            .host
+            .service::<SyntaxService>()
+            .map(|service| (*service).clone());
+        if let Some(image_host) = self.host.service::<ImageSourceHost>() {
+            provide_context((*image_host).clone());
+        }
+        if let Some(file_host) = self.host.service::<FileOpenHost>() {
+            provide_context((*file_host).clone());
+        }
+        let body = single_file_body(
+            (self.workspace.clone(), self.file.clone()),
+            current,
+            syntax,
+            self.host.snapshot.visible,
+            self.host.snapshot.focused,
+            self.composing,
+            self.state.line_jump,
+            self.host.snapshot.locale,
+        );
+        if let Some(file_font) = self.host.service::<FileFontService>() {
+            let family = file_font.0;
+            return view()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .h_full()
+                .font_family(move || family.get())
+                .child(body)
+                .into_element();
+        }
+        body.into_element()
+    }
+
+    fn tab_presentation(&self) -> Option<TabPresentation> {
+        let name = self.name.clone();
+        Some(TabPresentation {
+            title: self.title,
+            close_title: self.title,
+            accessibility: self.title,
+            dirty: self.dirty,
+            decoration: Rc::new(move || {
+                let name = name.clone();
+                nsh_core::element::svg(move || crate::view::files::file_source(&name))
+                    .size(px(octarium_ui_theme::design::dimension::FILE_TREE_ICON))
+                    .flex_none()
+                    .into_element()
+            }),
+        })
+    }
+
+    fn close_kind(&self) -> CloseKind {
+        CloseKind::Direct
+    }
+
+    fn begin_close(&self) -> Result<Option<Box<dyn CloseJob>>, String> {
+        let (Some(workspace), Some(file)) = (&self.workspace, &self.file) else {
+            return Ok(None);
+        };
+        let Some(editor) = self.state.editor(workspace) else {
+            return Ok(None);
+        };
+        let view = editor.view();
+        let Some(incarnation) = view
+            .documents
+            .iter()
+            .find(|document| &document.file == file)
+            .map(|document| document.incarnation)
+        else {
+            return Ok(None);
+        };
+        crate::editor::register_close(editor, file.clone(), incarnation).map(Some)
+    }
+}
+
+/// The files panel's model, rebuilt from the plugin state inside a binding.
+fn read_files_model(
+    state: &FilesBinding,
+    host: &HostBridge,
+    guards: Memo<GuardSnapshot>,
+) -> FilesModel {
+    FilesModel {
+        request: host.snapshot.connection_epoch.get(),
+        connected: host.snapshot.connected.get(),
+        selected: host
+            .snapshot
+            .workspace_id
+            .get()
+            .and_then(|id| serde_json::from_str::<WorkspaceKey>(&id).ok()),
+        files: state.view.get(),
+        active_file: host
+            .snapshot
+            .active_resource
+            .get()
+            .filter(|resource| resource.kind == FILE_KIND)
+            .and_then(|resource| parse_file_resource(&resource, None).1),
+        composing: guards.get().is_active(GuardKind::ImeComposition),
+    }
+}
+
+struct FilesDrawerProvider {
+    state: SharedState,
+}
+
+impl PanelProvider for FilesDrawerProvider {
+    fn descriptor(&self) -> PanelDescriptor {
+        PanelDescriptor::new(
+            FILES_DRAWER_KIND,
+            SurfaceSlot::RightDrawer,
+            MountMode::Inline,
+        )
+        .with_drawer(DrawerSpec::new(
+            FILES_DRAWER_KIND,
+            MessageId::FilePanelHeading,
+            "files",
+            10,
+        ))
+    }
+
+    fn merge_key(&self, _resource: &ResourceKey) -> Option<String> {
+        Some("files.drawer".to_owned())
+    }
+
+    fn instantiate(&self, _resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
+        let state = shared_state(&self.state);
+        Box::new(FilesDrawerInstance {
+            state,
+            host: host.clone(),
+            guards: host.guards().snapshot(),
+            visible: host.snapshot.visible,
+            copy: host.snapshot.locale,
+        })
+    }
+}
+
+struct FilesDrawerInstance {
+    state: Rc<FilesBinding>,
+    host: HostBridge,
+    guards: Memo<GuardSnapshot>,
+    visible: Memo<bool>,
+    copy: FileCopy,
+}
+
+impl PanelInstance for FilesDrawerInstance {
+    fn mount(&self) -> AnyElement {
+        let feedback_host = self.host.clone();
+        provide_context(FilesFeedback(Rc::new(move |message, level| {
+            feedback_host.dispatch(HostCommand::ShowToast { message, level });
+        })));
+        provide_context(self.state.inline_create(self.copy));
+        let create_composing = self.state.create.active();
+        let composing_guard = self.host.clone();
+        let lease = Rc::new(RefCell::new(None::<GuardLease>));
+        effect(move || {
+            let active = create_composing
+                .get()
+                .is_some_and(|form| form.composing.get());
+            if active {
+                if lease.borrow().is_none() {
+                    *lease.borrow_mut() =
+                        Some(composing_guard.acquire_guard(GuardKind::ImeComposition));
+                }
+            } else {
+                lease.borrow_mut().take();
+            }
+        });
+
+        let model_state = self.state.clone();
+        let host = self.host.clone();
+        let guards = self.guards;
+        let model = Prop::bind(move || read_files_model(&model_state, &host, guards));
+        let submit: Submit = {
+            let state = self.state.clone();
+            Rc::new(move |intent| {
+                state
+                    .submit(intent)
+                    .map_err(octarium_i18n::message::UiText::verbatim)
+            })
+        };
+        let open: Open = {
+            let state = self.state.clone();
+            let host = self.host.clone();
+            Rc::new(move |scope, file| {
+                if let Some(editor) = state.editor(&scope.workspace) {
+                    let _ = editor.open(scope.clone(), file.clone());
+                }
+                host.dispatch(HostCommand::OpenPanel {
+                    slot: SurfaceSlot::Tiling,
+                    resource: identity::tab_key(&scope.workspace, &file),
+                    placement: PlacementHint::ReuseOrActive,
+                });
+                Ok(())
+            })
+        };
+        let create: Create = {
+            let state = self.state.clone();
+            let guards = self.guards;
+            Rc::new(move |target, trigger| {
+                let blocked = guards.with_untracked(|g| {
+                    g.is_active(GuardKind::ImeComposition)
+                        || g.is_active(GuardKind::NavigationBlock)
+                        || g.is_active(GuardKind::ModalConfirm)
+                });
+                start_create(&state, target, trigger, blocked)
+            })
+        };
+        files_panel(model, submit, open, create, self.visible, self.copy).into_element()
+    }
+
+    fn close_kind(&self) -> CloseKind {
+        CloseKind::Direct
+    }
+
+    fn begin_close(&self) -> Result<Option<Box<dyn CloseJob>>, String> {
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests;

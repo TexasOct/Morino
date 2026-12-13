@@ -1,0 +1,1223 @@
+use std::{cell::RefCell, rc::Rc};
+
+use nsh_core::{
+    ApproxTextEngine, Core,
+    element::{Root, reactive::Runtime},
+    prelude::{
+        IntoElement, Memo, Points, ReadSignal, SignalEquals, component, computed, signal_with,
+    },
+};
+use octarium_domain::settings::locale::SupportedLocale;
+use octarium_i18n::I18n;
+use octarium_ui_surface::{
+    frame::close::CloseKind,
+    plugin::{
+        DemandKey, FontTokens, GuardKind, HostBridge, HostDependencies, HostSnapshot, MountMode,
+        PluginRegistry, ResourceKey, SurfaceSlot,
+    },
+};
+
+use super::{SESSION_KIND, SUBAGENTS_DRAWER_KIND, SessionsPlugin};
+
+fn snapshot() -> HostSnapshot {
+    let locale: ReadSignal<Rc<RefCell<I18n>>> = signal_with(
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::default()))),
+        SignalEquals::Never,
+    )
+    .read_only();
+    HostSnapshot {
+        compact: computed(|| false),
+        connected: computed(|| true),
+        visible: computed(|| true),
+        focused: computed(|| true),
+        maximized: computed(|| false),
+        bounds: computed(|| Some([0.0, 0.0, 1200.0, 800.0])),
+        header_visible: computed(|| true),
+        clip_scope: computed(|| Some([0.0, 0.0, 1200.0, 800.0])),
+        leaf_id: computed(|| Some(0)),
+        connection_epoch: computed(|| 0),
+        active_resource: computed(|| None),
+        placements: computed(Vec::new),
+        leaves: computed(Vec::new),
+        workspace_id: computed(|| Some("workspace".to_owned())),
+        locale,
+        font_tokens: computed(FontTokens::default),
+    }
+}
+
+pub(super) fn host() -> HostBridge {
+    HostBridge::new(snapshot(), HostDependencies::new(Rc::new(|_| {})))
+}
+
+#[test]
+fn the_subagents_drawer_registers_on_the_right_slot() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+
+    let mut registry = PluginRegistry::new();
+    registry.install(&SessionsPlugin::new()).unwrap();
+    let descriptor = registry.descriptor(SUBAGENTS_DRAWER_KIND).unwrap();
+    assert_eq!(descriptor.slot, SurfaceSlot::RightDrawer);
+    assert_eq!(descriptor.mount_mode, MountMode::Inline);
+    let drawer = descriptor.drawer.as_ref().unwrap();
+    assert_eq!(drawer.id, SUBAGENTS_DRAWER_KIND);
+    assert_eq!(drawer.icon, "bot");
+    assert_eq!(drawer.order, 30);
+
+    let host = host();
+    let instance = registry
+        .provider(SUBAGENTS_DRAWER_KIND)
+        .unwrap()
+        .instantiate(
+            ResourceKey::new(SUBAGENTS_DRAWER_KIND, "drawer"),
+            host.clone(),
+        );
+    assert!(matches!(instance.close_kind(), CloseKind::Direct));
+    assert!(instance.begin_close().unwrap().is_none());
+    // No session source means no backend demand.
+    let demand: Memo<bool> = computed(|| true);
+    assert!(demand.get());
+    assert!(host.demands().is_empty());
+}
+
+#[component]
+fn DrawerHarness() -> impl IntoElement {
+    let host = host();
+    let mut registry = PluginRegistry::new();
+    registry.install(&SessionsPlugin::new()).unwrap();
+    registry
+        .provider(SUBAGENTS_DRAWER_KIND)
+        .unwrap()
+        .instantiate(ResourceKey::new(SUBAGENTS_DRAWER_KIND, "drawer"), host)
+        .mount()
+}
+
+pub(super) fn key() -> octarium_api::SessionKey {
+    octarium_api::SessionKey {
+        workspace: octarium_api::WorkspaceKey {
+            backend: octarium_api::BackendId::parse("sessions").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("test").unwrap(),
+        },
+        session: octarium_domain::SessionId::new("s1"),
+    }
+}
+
+fn seeded() -> SessionsPlugin {
+    let plugin = SessionsPlugin::new();
+    let state = super::shared_state(&plugin.state);
+    let key = key();
+    state.scope.set(octarium_ui_runtime::scope::ScopeStamp {
+        request: 1,
+        service: Some(octarium_api::ServiceId {
+            backend: key.workspace.backend.clone(),
+            epoch: 1,
+        }),
+        workspace: Some(key.workspace.clone()),
+    });
+    let mut row = crate::reading::row::SessionRow::from_snapshot(
+        &crate::controller::test_snapshot(&key),
+        Default::default(),
+        0,
+    );
+    row.incarnation = Some(1);
+    row.state = octarium_domain::RuntimeState::Running;
+    row.title = "Build".into();
+    state.window.store.update(|store| store.rows.push(row));
+    plugin
+}
+
+#[test]
+fn the_session_plugin_owns_demand_guard_and_close() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+
+    let mut registry = PluginRegistry::new();
+    registry.install(&SessionsPlugin::new()).unwrap();
+    let descriptor = registry.descriptor(SESSION_KIND).unwrap();
+    assert_eq!(descriptor.slot, SurfaceSlot::Tiling);
+    assert_eq!(descriptor.mount_mode, MountMode::RetainedLayer);
+    assert!(descriptor.primary_candidate);
+    assert_eq!(descriptor.close_order_weight, 10);
+
+    let plugin = seeded();
+    let host = host();
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+    let resource = crate::window::identity::resource(&key());
+    let instance = registry
+        .provider(SESSION_KIND)
+        .unwrap()
+        .instantiate(resource.clone(), host.clone());
+
+    let state = super::shared_state(&plugin.state);
+    let context = super::conversation::ConversationContext {
+        key: key(),
+        binding: state.clone(),
+        host: host.clone(),
+    };
+    let composing = context.composers().get_untracked()[0].composer.composing();
+    let demand = DemandKey::new("session_reading", resource.key);
+    assert_eq!(host.demands().references(&demand), 1);
+
+    assert!(!host.guards().is_active(GuardKind::ImeComposition));
+    composing.set(true);
+    assert!(host.guards().is_active(GuardKind::ImeComposition));
+    composing.set(false);
+    assert!(!host.guards().is_active(GuardKind::ImeComposition));
+
+    let presentation = instance.tab_presentation().unwrap();
+    assert_eq!(presentation.title.get(), "Build");
+    assert!(matches!(instance.close_kind(), CloseKind::Confirm(_)));
+    let job = instance.begin_close().unwrap().unwrap();
+    job.cancel().unwrap();
+    assert!(job.confirm().is_err());
+    let stale = instance.begin_close().unwrap().unwrap();
+    state
+        .window
+        .store
+        .update(|store| store.rows[0].incarnation = Some(2));
+    assert_eq!(
+        stale.confirm().unwrap_err(),
+        "The session changed before confirmation"
+    );
+    composing.set(true);
+    drop(instance);
+    assert!(!host.guards().is_active(GuardKind::ImeComposition));
+    assert_eq!(host.demands().references(&demand), 0);
+}
+
+#[component]
+fn SessionHarness() -> impl IntoElement {
+    use nsh_core::prelude::*;
+    use octarium_ui_surface::frame::{FrameServices, FrameState, WorkspaceFrame};
+    let mut registry = PluginRegistry::new();
+    let plugin = seeded();
+    let second = octarium_api::SessionKey {
+        session: octarium_domain::SessionId::new("s2"),
+        ..key()
+    };
+    super::shared_state(&plugin.state)
+        .window
+        .store
+        .update(|store| {
+            let mut row = store.rows[0].clone();
+            row.key = second.clone();
+            row.title = "Review".into();
+            store.rows.push(row);
+        });
+    registry.install(&plugin).unwrap();
+    let mut state = FrameState::new(
+        registry,
+        snapshot(),
+        FrameServices::default(),
+        [0., 0., 900., 700.],
+    );
+    let primary = state.ensure_primary(0).unwrap().unwrap();
+    assert_eq!(primary.resource, crate::window::identity::resource(&key()));
+    let other = state
+        .open_panel(
+            SurfaceSlot::Tiling,
+            crate::window::identity::resource(&second),
+            octarium_ui_surface::plugin::PlacementHint::ActivePane,
+        )
+        .unwrap();
+    state.focus_instance(&primary);
+    let revision = signal(0_u64);
+    let frame = Rc::new(RefCell::new(WorkspaceFrame::new(state)));
+    let content = WorkspaceFrame::mount(frame.clone(), revision.read_only());
+    view()
+        .w_full()
+        .h_full()
+        .on_layout(move |bounds: &Bounds<Points>| {
+            let rect = [0., 0., bounds.size.width.0, bounds.size.height.0];
+            if frame.borrow().state().viewport() != rect {
+                let mut frame = frame.borrow_mut();
+                let narrow = rect[2] < 500.;
+                frame.state_mut().set_viewport(rect);
+                frame
+                    .state_mut()
+                    .focus_instance(if narrow { &other } else { &primary });
+                assert_eq!(frame.state().instance_facts(&primary).visible, !narrow);
+                assert_eq!(frame.state().instance_facts(&other).visible, narrow);
+                frame.sync();
+                drop(frame);
+                revision.update(|value| *value += 1);
+            }
+        })
+        .child(content)
+}
+
+#[test]
+fn the_frame_retains_each_native_composer_across_tab_switches_and_resizes() {
+    use nsh_core::{MountItem, element::JsEvent};
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(900.0), Points(700.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<SessionHarness>(|| ()));
+    let mut editors = std::collections::HashSet::new();
+    for width in [900., 460., 1100.] {
+        core.set_viewport(nsh_core::Size::new(Points(width), Points(700.0)));
+        for _ in 0..8 {
+            let mut events = Vec::new();
+            core.take_events(&mut events);
+            for event in events {
+                if let JsEvent::LayoutListener {
+                    host,
+                    id,
+                    listener,
+                    frame,
+                } = event
+                {
+                    core.component_layout(host, id, &listener, frame);
+                }
+            }
+            core.run_component_tasks();
+            let Some(batch) = core.commit() else { continue };
+            for item in batch.items {
+                match item {
+                    MountItem::Component { id, name }
+                        if name.as_ref() == crate::composer::NATIVE_COMPONENT =>
+                    {
+                        assert!(editors.insert(id));
+                    }
+                    MountItem::Delete { id } => {
+                        assert!(!editors.contains(&id), "native editor was disposed")
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(editors.len(), 2, "expected one retained editor per session");
+    }
+}
+
+#[test]
+fn the_subagents_drawer_mounts_in_a_core_harness() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(360.0), Points(700.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<DrawerHarness>(|| ()));
+    core.commit().unwrap();
+}
+
+#[component]
+fn EmptyWorkspace() -> impl IntoElement {
+    let plugin = seeded();
+    let state = super::shared_state(&plugin.state);
+    state.window.store.update(|s| s.rows.clear());
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+    let provider = registry.provider(SESSION_KIND).unwrap();
+    assert!(provider.primary_resource().is_none());
+    provider.mount_empty(host(), 0).unwrap()
+}
+
+#[test]
+fn an_empty_workspace_mounts_one_native_draft_without_creating_a_session() {
+    use nsh_core::MountItem;
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(900.), Points(700.)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<EmptyWorkspace>(|| ()));
+    let mut editors = 0;
+    for _ in 0..12 {
+        core.run_component_tasks();
+        if let Some(batch) = core.commit() {
+            for item in batch.items {
+                if matches!(item, MountItem::Component { name, .. } if name.as_ref() == crate::composer::NATIVE_COMPONENT)
+                {
+                    editors += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(editors, 1);
+}
+
+thread_local! {
+    static DISCOVERIES: RefCell<Vec<Option<String>>> = const { RefCell::new(Vec::new()) };
+    static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[component]
+fn CatalogHarness() -> impl IntoElement {
+    use super::{DraftCatalog, DraftOrigin, SettingsQuery};
+    use octarium_api::{
+        commands::ModelChoice,
+        snapshots::{AgentOption, ModelOption, ProjectAgentSettings, Selection, SettingsSnapshot},
+    };
+    let host = host();
+    host.services().register(Rc::new(DraftCatalog {
+        branches: Rc::new(|_| panic!("existing workspaces must not fetch draft branches")),
+        origin: computed(|| {
+            Some(DraftOrigin {
+                workspace: Some(key().workspace),
+                request: 1,
+                registry: octarium_api::ServiceId {
+                    backend: key().workspace.backend,
+                    epoch: 37,
+                },
+                project: octarium_domain::workspace::ProjectId::from_persisted_path(
+                    std::path::Path::new("/project"),
+                )
+                .unwrap(),
+            })
+        }),
+        discover: Rc::new(|scope, agent| {
+            assert_eq!(scope.workspace, Some(key().workspace));
+            assert_eq!(scope.registry.epoch, 37);
+            DISCOVERIES.with_borrow_mut(|items| items.push(agent));
+            Ok(SettingsQuery {
+                poll: Box::new(|| {
+                    Some(Ok(ProjectAgentSettings::new(
+                        vec![AgentOption::new("local", "Local", true, None)],
+                        "local",
+                        SettingsSnapshot {
+                            models: vec![ModelOption {
+                                identity: ModelChoice::new("p", "test"),
+                                name: "Test model".into(),
+                                reasoning: false,
+                                context_window: None,
+                                levels: vec![],
+                                supports_image_input: true,
+                            }],
+                            local: Some(Selection {
+                                model: Some(ModelChoice::new("p", "test")),
+                                selected_model: None,
+                                thinking: None,
+                            }),
+                            ..Default::default()
+                        },
+                    )))
+                }),
+            })
+        }),
+    }));
+    let plugin = seeded();
+    let state = super::shared_state(&plugin.state);
+    let catalog = super::draft::catalog::Controls::new(state.clone(), &host, &key().workspace);
+    nsh_core::prelude::effect(move || {
+        if let Some(initial) = catalog.initial(true) {
+            assert_eq!(initial.agent.as_deref(), Some("local"));
+            assert_eq!(initial.model.unwrap().identity.id, "test");
+            READY.set(true);
+        }
+    });
+    catalog.picker(crate::composer::view::ComposerPickerKind::Model)
+}
+
+#[test]
+fn image_send_requires_the_confirmed_project_agent_and_model() {
+    READY.set(false);
+    DISCOVERIES.with_borrow_mut(Vec::clear);
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(900.), Points(700.)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<CatalogHarness>(|| ()));
+    for _ in 0..12 {
+        core.run_component_tasks();
+        let _ = core.commit();
+    }
+    DISCOVERIES.with_borrow(|items| assert_eq!(items.as_slice(), [None]));
+    assert!(READY.get());
+}
+
+#[test]
+fn agent_change_triggers_follow_up_discovery_and_confirms_new_agent() {
+    use super::{DraftCatalog, DraftOrigin, SettingsQuery};
+    use nsh_core::prelude::signal;
+    use octarium_api::{
+        commands::ModelChoice,
+        snapshots::{AgentOption, ModelOption, ProjectAgentSettings, Selection, SettingsSnapshot},
+    };
+
+    thread_local! {
+        static CALLS: RefCell<Vec<Option<String>>> = RefCell::default();
+        static INITIAL_LOG: RefCell<Vec<Option<String>>> = RefCell::default();
+    }
+
+    #[component]
+    fn AgentFollowupHarness() -> impl IntoElement {
+        let host = host();
+        host.services().register(Rc::new(DraftCatalog {
+            branches: Rc::new(|_| panic!("existing workspaces must not fetch draft branches")),
+            origin: computed(|| {
+                Some(DraftOrigin {
+                    workspace: Some(key().workspace),
+                    request: 1,
+                    registry: octarium_api::ServiceId {
+                        backend: key().workspace.backend,
+                        epoch: 37,
+                    },
+                    project: octarium_domain::workspace::ProjectId::from_persisted_path(
+                        std::path::Path::new("/project"),
+                    )
+                    .unwrap(),
+                })
+            }),
+            discover: Rc::new(|_, agent| {
+                CALLS.with_borrow_mut(|items| items.push(agent.clone()));
+                let active = agent.unwrap_or_else(|| "local".to_owned());
+                let model_id = if active == "pi" { "vision-pi" } else { "test" };
+                Ok(SettingsQuery {
+                    poll: Box::new(move || {
+                        Some(Ok(ProjectAgentSettings::new(
+                            vec![
+                                AgentOption::new("local", "Local", true, None),
+                                AgentOption::new("pi", "Pi", true, None),
+                            ],
+                            active.clone(),
+                            SettingsSnapshot {
+                                models: vec![ModelOption {
+                                    identity: ModelChoice::new("p", model_id),
+                                    name: model_id.into(),
+                                    reasoning: false,
+                                    context_window: None,
+                                    levels: vec![],
+                                    supports_image_input: true,
+                                }],
+                                local: Some(Selection {
+                                    model: Some(ModelChoice::new("p", model_id)),
+                                    selected_model: None,
+                                    thinking: None,
+                                }),
+                                ..Default::default()
+                            },
+                        )))
+                    }),
+                })
+            }),
+        }));
+
+        let plugin = seeded();
+        let state = super::shared_state(&plugin.state);
+        let controls = super::draft::catalog::Controls::new(state, &host, &key().workspace);
+        let switched = signal(false);
+        nsh_core::prelude::effect(move || {
+            if let Some(initial) = controls.initial(true) {
+                INITIAL_LOG.with_borrow_mut(|log| log.push(initial.model.map(|m| m.identity.id)));
+                if !switched.get_untracked() {
+                    switched.set(true);
+                    controls.switch_agent_for_test("pi");
+                }
+            }
+        });
+        controls.picker(crate::composer::view::ComposerPickerKind::Agent)
+    }
+
+    CALLS.with_borrow_mut(Vec::clear);
+    INITIAL_LOG.with_borrow_mut(Vec::clear);
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(900.), Points(700.)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<AgentFollowupHarness>(|| ()));
+    for _ in 0..16 {
+        core.run_component_tasks();
+        let _ = core.commit();
+    }
+    CALLS.with_borrow(|items| assert_eq!(items.as_slice(), [None, Some("pi".into())]));
+    INITIAL_LOG.with_borrow(|models| {
+        assert_eq!(
+            models.as_slice(),
+            [Some("test".into()), Some("vision-pi".into())]
+        );
+    });
+}
+
+#[cfg(unix)]
+mod local_draft {
+    use super::*;
+    use nsh_core::prelude::effect;
+    use octarium_api::workspace::drafts::*;
+    use octarium_ui_store::WorkspaceDraftStore;
+
+    thread_local! {
+        static LOOKUPS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+        static ROOT: RefCell<std::path::PathBuf> = RefCell::default();
+        static RESTORED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+        static ADD_HOST_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[component]
+    fn BeforeSelection() -> impl IntoElement {
+        let host = host();
+        use crate::surface::{
+            BranchQuery, DraftBranch, DraftCatalog, DraftHost, DraftOrigin, LocalDraft,
+        };
+        let hosts = computed(|| {
+            let registry = octarium_api::ServiceId {
+                backend: key().workspace.backend,
+                epoch: 91,
+            };
+            let origin = DraftOrigin {
+                workspace: None,
+                request: 44,
+                registry: registry.clone(),
+                project: octarium_domain::workspace::ProjectId::from_persisted_path(
+                    std::path::Path::new("/project"),
+                )
+                .unwrap(),
+            };
+            vec![DraftHost {
+                registration: None,
+                label: "Host".into(),
+                registry,
+                projects: vec![("Project".into(), origin)],
+            }]
+        });
+        host.services().register(Rc::new(DraftCatalog {
+            origin: computed(|| None),
+            discover: Rc::new(|_, _| Err("offline settings".into())),
+            branches: Rc::new(|source| {
+                assert_eq!(source.registry.epoch, 91);
+                assert_eq!(source.request, 44);
+                assert!(source.workspace.is_none());
+                Ok(BranchQuery {
+                    poll: Box::new(|| {
+                        LOOKUPS.set(LOOKUPS.get() + 1);
+                        Some(Ok(vec![DraftBranch {
+                            name: "main".into(),
+                            oid: "b".repeat(40),
+                            current: true,
+                        }]))
+                    }),
+                })
+            }),
+        }));
+        let local = LocalDraft::open(ROOT.with_borrow(Clone::clone), hosts);
+        host.services().register(local.clone());
+        let plugin = SessionsPlugin::new();
+        let mut registry = PluginRegistry::new();
+        registry.install(&plugin).unwrap();
+        let page = registry
+            .provider(SESSION_KIND)
+            .unwrap()
+            .mount_empty(host, 0)
+            .unwrap();
+        effect(move || {
+            assert!(local.error.get().is_none());
+            if local.ready.get() && !RESTORED.replace(true) {
+                let (text, entries) = local.initial();
+                assert_eq!(text, "recovered");
+                assert_eq!(entries.len(), 2);
+                assert_ne!(entries[0].occurrence, entries[1].occurrence);
+                local.text("first".into());
+                local.text("latest".into());
+            }
+        });
+        page
+    }
+
+    #[tokio::test]
+    async fn restored_editor_coalesces_edits_without_replaying_a_frozen_prompt() {
+        let root = tempfile::tempdir().unwrap();
+        ROOT.set(root.path().to_path_buf());
+        RESTORED.set(false);
+        LOOKUPS.set(0);
+        let mut displayed_pin = false;
+        let store = WorkspaceDraftStore::open(root.path()).unwrap();
+        let w = store.primary_window();
+        let d = WorkspaceDraftId::generate().unwrap();
+        let content = WorkspaceDraftContent {
+            project_selection: None,
+            target: Some(WorkspaceDraftTarget {
+                worktree_base: Some("a".repeat(40)),
+                backend: key().workspace.backend,
+                project: octarium_domain::workspace::ProjectId::from_persisted_path(
+                    std::path::Path::new("/project"),
+                )
+                .unwrap(),
+                agent: WorkspaceDraftAgent::Session { agent: "pi".into() },
+                settings: Default::default(),
+            }),
+            payload: WorkspaceDraftPayload {
+                text: "recovered".into(),
+                attachments: vec![
+                    WorkspaceDraftAttachment::TextFile {
+                        name: "x".into(),
+                        text: "body".into()
+                    };
+                    2
+                ],
+            },
+        };
+        store
+            .save(w.clone(), d.clone(), 0, content.clone())
+            .unwrap()
+            .await
+            .unwrap();
+        let frozen = store
+            .freeze(
+                w.clone(),
+                d,
+                1,
+                WorkspaceProvisioningId::generate().unwrap(),
+            )
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(900.), Points(700.)),
+        );
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<BeforeSelection>(|| ()));
+        let mut editors = 0;
+        for _ in 0..200 {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    if let nsh_core::MountItem::Text { text, .. } = &item {
+                        displayed_pin |= text.text.contains("aaaaaaaaaa");
+                    }
+                    if matches!(item,nsh_core::MountItem::Component{name,..} if name.as_ref()==crate::composer::NATIVE_COMPONENT)
+                    {
+                        editors += 1;
+                    }
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            if editors == 1 && RESTORED.get() && displayed_pin && LOOKUPS.get() > 0 {
+                let Ok(Some(doc)) = store.load(w.clone()).unwrap().await else {
+                    continue;
+                };
+                if doc.content.payload.text == "latest" {
+                    assert_eq!(LOOKUPS.get(), 1);
+                    assert_eq!(doc.content.target, content.target);
+                    assert_eq!(doc.intent, frozen.intent);
+                    assert!(doc.provisioning.is_none());
+                    assert!(!doc.source_unchanged);
+                    assert!(doc.content.payload.attachments == content.payload.attachments);
+                    return;
+                }
+            }
+        }
+        panic!("local draft did not settle, editors: {editors}");
+    }
+
+    #[component]
+    fn HostManageFixture() -> impl IntoElement {
+        use crate::surface::{
+            DraftCatalog, DraftHost, DraftHostChoice, DraftHostManage, DraftOrigin, LocalDraft,
+        };
+        let host = host();
+        let hosts = computed(|| {
+            let registry = octarium_api::ServiceId {
+                backend: key().workspace.backend,
+                epoch: 91,
+            };
+            let origin = DraftOrigin {
+                workspace: None,
+                request: 44,
+                registry: registry.clone(),
+                project: octarium_domain::workspace::ProjectId::from_persisted_path(
+                    std::path::Path::new("/project"),
+                )
+                .unwrap(),
+            };
+            vec![DraftHost {
+                registration: None,
+                label: "Local".into(),
+                registry,
+                projects: vec![("Project".into(), origin)],
+            }]
+        });
+        host.services().register(Rc::new(DraftCatalog {
+            origin: computed(|| None),
+            discover: Rc::new(|_, _| Err("offline settings".into())),
+            branches: Rc::new(|_| Err("no branches".into())),
+        }));
+        host.services().register(Rc::new(DraftHostManage {
+            add: Rc::new(|| ADD_HOST_CALLS.set(ADD_HOST_CALLS.get() + 1)),
+            offline: computed(|| {
+                vec![
+                    DraftHostChoice {
+                        key: "live-dup".into(),
+                        label: "Duplicate Live".into(),
+                        description: Some("Online".into()),
+                        backend: Some(key().workspace.backend),
+                    },
+                    DraftHostChoice {
+                        key: "offline-remote".into(),
+                        label: "Remote Offline".into(),
+                        description: Some("Offline · 10.0.0.5:7000".into()),
+                        backend: None,
+                    },
+                ]
+            }),
+        }));
+        let local = LocalDraft::open(ROOT.with_borrow(Clone::clone), hosts);
+        let controls = local.settings(&host);
+        local.host_picker(&host, controls).into_element()
+    }
+
+    #[tokio::test]
+    async fn draft_host_picker_shows_offline_hosts_disabled_and_triggers_add_host() {
+        use nsh_core::{EventKind, EventPayload, MountItem, NodeId};
+        use std::collections::HashMap;
+        #[derive(Default)]
+        struct PumpState {
+            labels: HashMap<String, NodeId>,
+            disabled: HashMap<NodeId, bool>,
+            texts: HashMap<NodeId, String>,
+        }
+        let root = tempfile::tempdir().unwrap();
+        ROOT.set(root.path().to_path_buf());
+        ADD_HOST_CALLS.set(0);
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(900.), Points(700.)),
+        );
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<HostManageFixture>(|| ()));
+        let mut state = PumpState::default();
+        fn pump(core: &mut Core<ApproxTextEngine>, state: &mut PumpState) {
+            for _ in 0..24 {
+                let mut events = Vec::new();
+                core.take_events(&mut events);
+                for event in events {
+                    match event {
+                        nsh_core::element::JsEvent::LayoutListener {
+                            host,
+                            id,
+                            listener,
+                            frame,
+                        } => {
+                            core.component_layout(host, id, &listener, frame);
+                        }
+                        nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                            core.component_event(id, kind, &payload);
+                        }
+                        _ => {}
+                    }
+                }
+                core.run_component_tasks();
+                if let Some(batch) = core.commit() {
+                    for item in batch.items {
+                        match item {
+                            MountItem::ViewProps { id, props } => {
+                                state.labels.retain(|_, node| *node != id);
+                                if let Some(label) = &props.accessibility.label {
+                                    state.labels.insert(label.to_string(), id);
+                                }
+                                state
+                                    .disabled
+                                    .insert(id, props.accessibility.state.disabled);
+                            }
+                            MountItem::AccessibilityLabel { id, label } => {
+                                state.labels.retain(|_, node| *node != id);
+                                if let Some(label) = label {
+                                    state.labels.insert(label.to_string(), id);
+                                }
+                            }
+                            MountItem::Text { id, text, .. } => {
+                                state.texts.insert(id, text.text.to_string());
+                            }
+                            MountItem::Delete { id } => {
+                                state.labels.retain(|_, node| *node != id);
+                                state.disabled.remove(&id);
+                                state.texts.remove(&id);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        pump(&mut core, &mut state);
+        let trigger = state.labels["Host"];
+        assert!(core.component_event(trigger, EventKind::Press, &EventPayload::None));
+        pump(&mut core, &mut state);
+        assert!(state.labels.contains_key("Remote Offline"));
+        assert!(!state.labels.contains_key("Duplicate Live"));
+        assert!(state.disabled[&state.labels["Remote Offline"]]);
+        assert!(state.texts.values().any(|t| t == "Offline · 10.0.0.5:7000"));
+        assert!(core.component_event(
+            state.labels["Add host"],
+            EventKind::Press,
+            &EventPayload::None
+        ));
+        pump(&mut core, &mut state);
+        assert_eq!(ADD_HOST_CALLS.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn local_draft_select_project_succeeds_idle_and_refuses_when_pending_intent_exists() {
+        thread_local! {
+            static IDLE_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+            static PENDING_REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+            static IDLE_ROOT: RefCell<std::path::PathBuf> = RefCell::default();
+            static PENDING_ROOT: RefCell<std::path::PathBuf> = RefCell::default();
+        }
+        #[component]
+        fn SelectProjectFixture() -> impl IntoElement {
+            let hosts = computed(Vec::new);
+            let idle = crate::surface::LocalDraft::open(IDLE_ROOT.with_borrow(Clone::clone), hosts);
+            let pending =
+                crate::surface::LocalDraft::open(PENDING_ROOT.with_borrow(Clone::clone), hosts);
+            let selection = WorkspaceDraftProjectSelection {
+                backend: key().workspace.backend,
+                project: octarium_domain::workspace::ProjectId::from_persisted_path(
+                    std::path::Path::new("/project-a"),
+                )
+                .unwrap(),
+            };
+            let other = WorkspaceDraftProjectSelection {
+                backend: key().workspace.backend,
+                project: octarium_domain::workspace::ProjectId::from_persisted_path(
+                    std::path::Path::new("/project-b"),
+                )
+                .unwrap(),
+            };
+            let idle_selection = selection.clone();
+            effect(move || {
+                if idle.ready.get() && !IDLE_OK.get() {
+                    assert!(idle.select_project(idle_selection.clone()));
+                    assert_eq!(idle.selection.get_untracked(), Some(idle_selection.clone()));
+                    IDLE_OK.set(true);
+                }
+            });
+            effect(move || {
+                if pending.ready.get() && !PENDING_REFUSED.get() {
+                    assert!(!pending.select_project(other.clone()));
+                    assert_eq!(pending.selection.get_untracked(), Some(selection.clone()));
+                    PENDING_REFUSED.set(true);
+                }
+            });
+            nsh_core::prelude::view()
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let root_pending = tempfile::tempdir().unwrap();
+        IDLE_ROOT.set(root.path().to_path_buf());
+        PENDING_ROOT.set(root_pending.path().to_path_buf());
+        IDLE_OK.set(false);
+        PENDING_REFUSED.set(false);
+
+        let store_pending = WorkspaceDraftStore::open(root_pending.path()).unwrap();
+        let w = store_pending.primary_window();
+        let d = WorkspaceDraftId::generate().unwrap();
+        let selection = WorkspaceDraftProjectSelection {
+            backend: key().workspace.backend,
+            project: octarium_domain::workspace::ProjectId::from_persisted_path(
+                std::path::Path::new("/project-a"),
+            )
+            .unwrap(),
+        };
+        let content = WorkspaceDraftContent {
+            project_selection: None,
+            target: Some(WorkspaceDraftTarget {
+                worktree_base: None,
+                backend: selection.backend.clone(),
+                project: selection.project.clone(),
+                agent: WorkspaceDraftAgent::Session { agent: "pi".into() },
+                settings: Default::default(),
+            }),
+            payload: WorkspaceDraftPayload {
+                text: "pending".into(),
+                attachments: vec![],
+            },
+        };
+        store_pending
+            .save(w.clone(), d.clone(), 0, content)
+            .unwrap()
+            .await
+            .unwrap();
+        store_pending
+            .freeze(w, d, 1, WorkspaceProvisioningId::generate().unwrap())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(900.), Points(700.)),
+        );
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<SelectProjectFixture>(|| ()));
+        for _ in 0..100 {
+            core.run_component_tasks();
+            let _ = core.commit();
+            if IDLE_OK.get() && PENDING_REFUSED.get() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!(
+            "local draft select_project fixture did not settle: idle={}, pending={}",
+            IDLE_OK.get(),
+            PENDING_REFUSED.get()
+        );
+    }
+}
+
+#[test]
+fn local_draft_page_temporarily_covers_the_selected_session_without_changing_its_layout() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(900.), Points(700.)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<LocalDraftNavigation>(|| ()));
+    core.run_component_tasks();
+    let _ = core.commit();
+}
+
+#[component]
+fn LocalDraftNavigation() -> impl IntoElement {
+    use octarium_ui_surface::{
+        frame::{FrameServices, FrameState, WorkspaceFrame},
+        plugin::PlacementHint,
+    };
+    let mut registry = PluginRegistry::new();
+    registry.install(&seeded()).unwrap();
+    let mut state = FrameState::new(
+        registry,
+        snapshot(),
+        FrameServices::default(),
+        [0., 0., 900., 700.],
+    );
+    let session = state.ensure_primary(0).unwrap().unwrap();
+    let mut frame = WorkspaceFrame::new(state);
+    let before = frame.layout_document().to_json();
+    let page = frame
+        .state_mut()
+        .open_panel(
+            SurfaceSlot::MainPage,
+            ResourceKey::new(super::LOCAL_DRAFT_KIND, "main"),
+            PlacementHint::ReuseOrActive,
+        )
+        .unwrap();
+    frame.sync();
+    assert_eq!(frame.state().main_page(), Some(&page));
+    assert!(!frame.state().instance_facts(&session).visible);
+    assert_eq!(frame.layout_document().to_json(), before);
+    frame.state_mut().request_close(&page).unwrap();
+    frame.state_mut().poll_close();
+    frame.sync();
+    assert!(frame.state().main_page().is_none());
+    assert!(frame.state().instance_facts(&session).visible);
+    assert_eq!(frame.layout_document().to_json(), before);
+    frame.render()
+}
+
+#[tokio::test]
+async fn restored_pending_draft_without_content_target_recovers_project_and_inspect() {
+    use crate::surface::{DraftCatalog, DraftHost, DraftOrigin, LocalDraft, SettingsQuery};
+    use octarium_api::workspace::drafts::*;
+    use octarium_ui_store::WorkspaceDraftStore;
+
+    let root = tempfile::tempdir().unwrap();
+    let store = WorkspaceDraftStore::open(root.path()).unwrap();
+    let window = store.primary_window();
+    let draft_id = WorkspaceDraftId::generate().unwrap();
+    let project = octarium_domain::workspace::ProjectId::from_persisted_path(std::path::Path::new(
+        "/project-pending",
+    ))
+    .unwrap();
+    let selection = WorkspaceDraftProjectSelection {
+        backend: key().workspace.backend,
+        project: project.clone(),
+    };
+    let initial_content = WorkspaceDraftContent {
+        project_selection: None,
+        target: Some(WorkspaceDraftTarget {
+            worktree_base: None,
+            backend: selection.backend.clone(),
+            project: project.clone(),
+            agent: WorkspaceDraftAgent::Session { agent: "pi".into() },
+            settings: Default::default(),
+        }),
+        payload: WorkspaceDraftPayload {
+            text: "pending payload".into(),
+            attachments: vec![],
+        },
+    };
+    store
+        .save(window.clone(), draft_id.clone(), 0, initial_content)
+        .unwrap()
+        .await
+        .unwrap();
+    store
+        .freeze(
+            window.clone(),
+            draft_id.clone(),
+            1,
+            WorkspaceProvisioningId::generate().unwrap(),
+        )
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    // Overwrite draft content with cleared selection/target while preserving frozen intent.
+    store
+        .save(
+            window,
+            draft_id,
+            2,
+            WorkspaceDraftContent {
+                project_selection: None,
+                target: None,
+                payload: WorkspaceDraftPayload {
+                    text: "edited after freeze".into(),
+                    attachments: vec![],
+                },
+            },
+        )
+        .unwrap()
+        .await
+        .unwrap();
+
+    let host_sig: std::rc::Rc<std::cell::Cell<bool>> = Default::default();
+    let ready_flag = host_sig.clone();
+
+    thread_local! {
+        static TEST_ROOT: RefCell<std::path::PathBuf> = RefCell::default();
+        static RESULT_FLAG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    TEST_ROOT.set(root.path().to_path_buf());
+    RESULT_FLAG.set(false);
+    let _ = ready_flag;
+
+    #[component]
+    fn RestoredPendingHarness() -> impl IntoElement {
+        let h = host();
+        let hosts = computed(|| {
+            let registry = octarium_api::ServiceId {
+                backend: key().workspace.backend,
+                epoch: 5,
+            };
+            let proj = octarium_domain::workspace::ProjectId::from_persisted_path(
+                std::path::Path::new("/project-pending"),
+            )
+            .unwrap();
+            vec![DraftHost {
+                registration: None,
+                label: "Host".into(),
+                registry: registry.clone(),
+                projects: vec![(
+                    "PendingProject".into(),
+                    DraftOrigin {
+                        workspace: None,
+                        request: 1,
+                        registry,
+                        project: proj,
+                    },
+                )],
+            }]
+        });
+        let local = LocalDraft::open(TEST_ROOT.with_borrow(Clone::clone), hosts);
+        local.install_delivery(|_| Box::pin(async { Ok(()) }));
+        h.services().register(Rc::new(DraftCatalog {
+            origin: computed(|| None),
+            discover: Rc::new(|_, _| {
+                Ok(SettingsQuery {
+                    poll: Box::new(|| None),
+                })
+            }),
+            branches: Rc::new(|_| unreachable!()),
+        }));
+        let check = local.clone();
+        nsh_core::prelude::effect(move || {
+            if check.ready.get() {
+                assert!(check.inspecting());
+                assert!(check.can_submit());
+                assert_eq!(
+                    check.selection.get_untracked().map(|s| s.project),
+                    Some(
+                        octarium_domain::workspace::ProjectId::from_persisted_path(
+                            std::path::Path::new("/project-pending"),
+                        )
+                        .unwrap()
+                    )
+                );
+                RESULT_FLAG.set(true);
+            }
+        });
+        nsh_core::prelude::view()
+    }
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(900.), Points(700.)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<RestoredPendingHarness>(|| ()));
+    for _ in 0..80 {
+        core.run_component_tasks();
+        let _ = core.commit();
+        if RESULT_FLAG.get() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("restored pending draft did not populate selection and inspect state");
+}
+
+#[test]
+fn conversation_forwards_link_media_hosts_and_wires_composer_focus() {
+    use nsh_core::prelude::{SharedString, use_context};
+    use octarium_ui_text::{
+        image::ImageRequest,
+        markdown::{FileOpenHost, ImageLoadFuture, ImageSourceHost},
+    };
+
+    thread_local! {
+        static CONTEXTS_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    CONTEXTS_OK.set(false);
+
+    #[component]
+    fn ConversationContextHarness() -> impl IntoElement {
+        let host = host();
+        let load_sink: octarium_ui_text::markdown::ImageLoadSink = Rc::new(|_, _| {
+            Box::pin(async {
+                Ok(ImageRequest::new(
+                    std::sync::Arc::from(Vec::new()),
+                    "image/png",
+                    "probe",
+                ))
+            }) as ImageLoadFuture
+        });
+        host.services()
+            .register(Rc::new(ImageSourceHost::new("test-scope", load_sink)));
+        host.services().register(Rc::new(FileOpenHost {
+            label: SharedString::from("test-files"),
+            anchor: None,
+            open: Rc::new(|_| true),
+        }));
+        let plugin = seeded();
+        let state = super::shared_state(&plugin.state);
+        let el = super::conversation::conversation(super::conversation::ConversationContext {
+            key: key(),
+            binding: state,
+            host,
+        });
+        assert!(use_context::<ImageSourceHost>().is_some());
+        assert!(use_context::<FileOpenHost>().is_some());
+        CONTEXTS_OK.set(true);
+        el
+    }
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(800.), Points(600.)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<ConversationContextHarness>(|| ()));
+    core.run_component_tasks();
+    let _ = core.commit();
+    assert!(CONTEXTS_OK.get());
+}

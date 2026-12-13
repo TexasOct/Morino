@@ -3,16 +3,33 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_theme::design::FeedbackLevel;
-use octarium_ui_window::notifications::{ToastAction, ToastContent};
 
 use crate::view::{Kind, TerminalInputFailure, TerminalInputRecovery};
+
+/// The action a persistent recovery toast offers.
+#[derive(Clone)]
+pub struct RecoveryToastAction {
+    pub label: UiText,
+    pub enabled: Rc<dyn Fn() -> bool>,
+    pub invoke: Rc<dyn Fn()>,
+}
+
+/// What a recovery toast says. The host renders it; this crate owns no
+/// notification stack.
+#[derive(Clone)]
+pub struct RecoveryToast {
+    pub level: FeedbackLevel,
+    pub message: UiText,
+    pub detail: Option<UiText>,
+    pub action: Option<RecoveryToastAction>,
+}
 
 impl Kind {
     /// Keep one persistent action for the exact failure of this mount.
     pub fn register_input_recovery(
         &self,
         recovery: TerminalInputRecovery,
-        show: impl Fn(u64, ToastContent) + 'static,
+        show: impl Fn(u64, RecoveryToast) + 'static,
         dismiss: impl Fn(u64) + 'static,
     ) {
         let dismiss = Rc::new(dismiss);
@@ -48,11 +65,11 @@ impl Kind {
                 });
                 show(
                     id,
-                    ToastContent {
+                    RecoveryToast {
                         level: FeedbackLevel::Error,
                         message: UiText::message(MessageId::TerminalInputPaused),
                         detail: Some(UiText::Verbatim(failure.message)),
-                        action: Some(ToastAction {
+                        action: Some(RecoveryToastAction {
                             label: UiText::message(MessageId::TerminalResumeAction),
                             enabled: enabled.clone(),
                             invoke: Rc::new(move || {

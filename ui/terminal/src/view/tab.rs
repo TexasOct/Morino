@@ -5,16 +5,7 @@ use nsh_core::prelude::*;
 use octarium_api::terminal_agents::TerminalAgentSnapshot;
 use octarium_domain::workspace::TerminalAgentKind;
 use octarium_i18n::{I18n, message::MessageId, message::UiText, message::UiValue};
-use octarium_ui_plugin_wire::KindId;
-use octarium_ui_theme::{
-    brand,
-    style::{self, StatusLight, dimension},
-};
-use octarium_ui_window::{
-    dock::marks::status_glyph,
-    plugin::TabParts,
-    window::close::{CloseKind, ClosePrompt},
-};
+use octarium_ui_surface::frame::close::{CloseKind, ClosePrompt, ClosePromptItem};
 
 use super::{TerminalActions, TerminalPageText, TerminalTabState, localize_terminal_page_text};
 use crate::{controller::TerminalController, pty::ProgramStatus};
@@ -40,7 +31,6 @@ pub struct TerminalTab {
     /// The intent the host already knows, for tabs without an observation.
     pub agent_kind: Option<octarium_domain::workspace::TerminalAgentKind>,
     /// The activity light, absent when the host only projects labels.
-    pub status: Option<Memo<StatusLight>>,
     /// Localized copy, absent when the host only asks for close policy.
     pub copy: Option<ReadSignal<Rc<RefCell<I18n>>>>,
 }
@@ -134,31 +124,8 @@ pub fn close_kind(
 
 impl TerminalTab {
     /// This tab's appearance as data.
-    pub fn parts(&self) -> TabParts {
-        let label = self.label();
-        let mark = label.agent.map(brand::adapted_mark);
-        let mut parts = TabParts::new(
-            label.title,
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(dimension::TAB_MARK_GAP))
-                .child(match self.status {
-                    Some(status) => status_glyph(status, "terminal").into_element(),
-                    None => style::icon("terminal").into_element(),
-                })
-                .child(when(
-                    move || mark.is_some(),
-                    move || match mark {
-                        Some(mark) => brand::mark_icon(mark).into_element(),
-                        None => style::icon("message-square").into_element(),
-                    },
-                ))
-                .into_element(),
-        );
-        parts.close_title = label.close_title;
-        parts.accessibility = label.accessibility;
-        parts
+    pub fn labels(&self) -> TerminalTabLabel {
+        self.label()
     }
 }
 
@@ -174,9 +141,7 @@ pub struct ControllerSnapshot {
     pub generation: u64,
 }
 
-pub fn close_summary(
-    snapshot: &CloseSnapshot,
-) -> Option<octarium_ui_window::window::close::ClosePromptItem> {
+pub fn close_summary(snapshot: &CloseSnapshot) -> Option<ClosePromptItem> {
     let count = snapshot
         .tabs
         .iter()
@@ -193,15 +158,18 @@ pub fn close_summary(
                     })
             })
             .count();
-    (count > 0).then(|| octarium_ui_window::window::close::ClosePromptItem {
-        icon: "terminal",
-        label: UiText::message(MessageId::WorkspaceCloseCountTerminals)
-            .with_arg("count", UiValue::Unsigned(count as u64)),
-        danger: true,
+    (count > 0).then(|| {
+        ClosePromptItem::new(
+            UiText::message(MessageId::WorkspaceCloseCountTerminals)
+                .with_arg("count", UiValue::Unsigned(count as u64)),
+            20,
+        )
     })
 }
 
-pub const KIND_ID: KindId = KindId::from_static("terminal");
+pub const KIND_ID: &str = "terminal";
+/// The kind as a static name, for open resource keys.
+pub const KIND_NAME: &str = "terminal";
 
 /// Retained terminal mounting helpers.
 pub struct Kind;
@@ -244,11 +212,10 @@ pub fn terminal_close_prompt(projection: Option<&TabProjection>) -> ClosePrompt 
     };
     ClosePrompt::new(
         title,
-        UiText::message(MessageId::TerminalConfirmCloseDetail),
+        UiText::message(MessageId::TerminalCloseAction),
+        UiText::message(MessageId::WindowCloseCancel),
     )
-    .with_confirm_label(UiText::message(MessageId::TerminalCloseAction))
-    .with_danger(true)
-    .with_icon("terminal")
+    .with_detail(UiText::message(MessageId::TerminalConfirmCloseDetail))
 }
 
 pub fn observe_terminal_tab_agent(
@@ -286,6 +253,7 @@ pub fn observe_terminal_tab_agent(
     )
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TerminalTabLabel {
     pub title: String,
     pub close_title: String,

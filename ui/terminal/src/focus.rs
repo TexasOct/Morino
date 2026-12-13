@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::{FocusTarget, LayoutFocus};
+use octarium_ui_surface::{frame::LeafId, plugin::InstanceKey};
 use octarium_ui_theme::occlusion::{ExitState, PopupExit};
-use octarium_ui_window::{dock::tiling::LeafId, placement::ResourcePlacementId};
 
 mod window;
 pub use window::{FocusProgress, FocusTask, WindowFocus};
@@ -46,7 +46,7 @@ pub struct Arming<'a> {
 }
 
 impl Arming<'_> {
-    pub fn capture(&self, resource: Option<ResourcePlacementId>) -> Option<Capture> {
+    pub fn capture(&self, resource: Option<InstanceKey>) -> Option<Capture> {
         Some(Capture {
             workspace: self.workspace?.clone(),
             authority: self.request,
@@ -67,7 +67,7 @@ pub struct Capture {
     pub authority: u64,
     pub service: Option<ServiceId>,
     pub leaf: LeafId,
-    pub resource: Option<ResourcePlacementId>,
+    pub resource: Option<InstanceKey>,
 }
 
 /// Every window fact a captured handoff is revalidated against.
@@ -125,7 +125,7 @@ impl Capture {
     /// The layout focus this capture restores, once `current` accepted it.
     pub fn target(&self) -> LayoutFocus {
         LayoutFocus {
-            leaf: self.leaf.0 as u32,
+            leaf: self.leaf as u32,
             target: FocusTarget::Terminal,
         }
     }

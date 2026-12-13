@@ -25,7 +25,7 @@ pub mod tab;
 #[cfg(test)]
 mod tests;
 pub mod tiled;
-pub use dock::{GIT_DOCK, GitDockPage, GitDockProps};
+pub use dock::GitDockProps;
 
 /// The window's resolved, reactive locale; changing it preserves Git selections.
 pub type GitCopy = ReadSignal<Rc<RefCell<I18n>>>;
@@ -41,7 +41,6 @@ fn count(copy: GitCopy, id: MessageId, value: usize) -> String {
     })
 }
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
-use octarium_ui_window::{Page, PageDescriptor, PageId};
 
 fn compact_git_segment(icon: &str) -> nsh_base::ButtonElement {
     style::equal_segment(icon)
@@ -120,7 +119,7 @@ use crate::{
 /// Opens a linked worktree the pane just created as an application workspace.
 /// Registration and navigation belong to the host; the pane knows only the
 /// exact path it asked Git to create.
-pub use octarium_ui_window::window::workspace::WorkspaceOpen as GitWorkspaceOpen;
+pub use octarium_ui_surface::plugin::WorkspaceOpen as GitWorkspaceOpen;
 
 /// Admits one exact Git intent into the reader; `Err` is shown as refusal.
 pub type Submit = Rc<dyn Fn(GitIntent) -> Result<(), String>>;
@@ -137,35 +136,6 @@ const HISTORY_ROW_HEIGHT: f32 = 50.0;
 enum GitTab {
     Changes,
     Log,
-}
-
-pub const GIT_DRAWER: PageDescriptor = PageDescriptor {
-    id: PageId("octarium.git/status"),
-    title: MessageId::ShellInspectorGit,
-    icon: "git-branch",
-};
-
-pub struct GitDrawerPage {
-    pub model: Prop<GitView>,
-    pub submit: Submit,
-    pub blocked: Memo<bool>,
-    pub visible: Memo<bool>,
-    pub copy: GitCopy,
-}
-
-impl Page for GitDrawerPage {
-    const DESCRIPTOR: PageDescriptor = GIT_DRAWER;
-
-    fn mount(self) -> AnyElement {
-        git_panel_localized(
-            self.model,
-            self.submit,
-            self.blocked,
-            self.visible,
-            self.copy,
-        )
-        .into_element()
-    }
 }
 
 // Row ownership follows immutable authority, not an individual read operation.
@@ -280,7 +250,7 @@ pub fn git_panel_localized(
         } else {
             available
         };
-        octarium_ui_window::dock::splitter::SplitterLayout {
+        octarium_ui_surface::frame::SplitterLayout {
             bounds: [0.0, height, size.width.0, seam],
             ratio: if available > 0.0 {
                 height / available
@@ -1390,7 +1360,7 @@ pub fn git_panel_localized(
                         .child(when(
                             move || !has_tile && model.with(|m| m.target.is_some()),
                             move || {
-                                octarium_ui_window::dock::splitter::hairline_splitter(
+                                octarium_ui_surface::frame::hairline_splitter(
                                     nsh_core::geometry::Axis::Vertical,
                                     history_split,
                                     blocked,

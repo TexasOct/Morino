@@ -26,7 +26,7 @@ use crate::{
     setup::{GitSetup, SetupStep},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct GitScope {
     pub workspace: WorkspaceKey,
     pub request: u64,
@@ -79,7 +79,7 @@ impl OverviewDemand {
 pub const LOG_PAGE: usize = 100;
 pub const LOG_WINDOW_MAX: usize = 400;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum GitLogPage {
     /// Replace window from HEAD (`skip = 0`). Unlike `Observe`, keeps the
     /// selected commit if it remains in the window.
@@ -90,7 +90,7 @@ pub enum GitLogPage {
     Newer { skip: usize, count: usize },
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub enum GitAction {
     Observe,
     /// Paged observation over commit history. Unlike `Observe`, it keeps the
@@ -137,7 +137,7 @@ pub enum GitPresence {
     Failed,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct GitIntent {
     pub scope: GitScope,
     pub generation: u64,

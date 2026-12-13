@@ -19,6 +19,8 @@ use crate::{check_schema, error::WireBackendError, ids::WireServiceId};
 pub const OPERATION_WORKSPACE_PROVISIONING: &str = "workspace.provisioning.v1";
 pub const FEATURE_WORKSPACE_PROVISIONING_RESERVE: &str = "workspace.provisioning.reserve.v1";
 
+pub const FEATURE_WORKSPACE_PROVISIONING_WORKTREE: &str = "workspace.provisioning.worktree.v1";
+
 const VALIDATION_CLIENT: &str = "wire-validation";
 
 mod execution;
@@ -152,6 +154,9 @@ impl From<&api::workspace::drafts::WorkspaceDraftAgent> for WireWorkspaceDraftAg
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireWorkspaceDraftTarget {
+    /// A full commit ID. Only the daemon chooses the managed checkout path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_base: Option<String>,
     pub backend: String,
     pub project: String,
     pub agent: WireWorkspaceDraftAgent,
@@ -160,6 +165,7 @@ pub struct WireWorkspaceDraftTarget {
 impl WireWorkspaceDraftTarget {
     pub fn to_api(&self) -> Result<api::workspace::drafts::WorkspaceDraftTarget, WireBackendError> {
         Ok(api::workspace::drafts::WorkspaceDraftTarget {
+            worktree_base: self.worktree_base.clone(),
             backend: api::BackendId::parse(self.backend.clone())
                 .map_err(WireBackendError::invalid)?,
             project: ProjectId::from_persisted_path(Path::new(&self.project))
@@ -172,6 +178,7 @@ impl WireWorkspaceDraftTarget {
 impl From<&api::workspace::drafts::WorkspaceDraftTarget> for WireWorkspaceDraftTarget {
     fn from(value: &api::workspace::drafts::WorkspaceDraftTarget) -> Self {
         Self {
+            worktree_base: value.worktree_base.clone(),
             backend: value.backend.as_str().to_owned(),
             project: value.project.as_str().to_owned(),
             agent: (&value.agent).into(),

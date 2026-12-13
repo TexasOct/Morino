@@ -1,7 +1,6 @@
 //! The Subagents NSH views: inventory pane, details, child reading.
 mod copy;
 mod details;
-mod drawer;
 mod panel;
 mod reading;
 
@@ -12,5 +11,4 @@ pub struct SubagentsFeedback(
 );
 
 pub use copy::SubagentsCopy;
-pub use drawer::{SUBAGENTS_DRAWER, SubagentsDrawerPage};
 pub use panel::{Inspect, Scope, Source, subagents_panel_localized};

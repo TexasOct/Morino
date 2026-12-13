@@ -1,0 +1,178 @@
+//! Mailbox command routing between `Connection` and `DaemonPool`.
+
+use std::sync::mpsc::SyncSender;
+
+use crate::{
+    daemon::{ProfileDraft, ProfileId},
+    runtime::{Connection, PaneIntent, Worker, *},
+};
+
+pub(super) type DialReply = SyncSender<Result<(), String>>;
+
+#[allow(dead_code)]
+pub(in crate::runtime) enum Command {
+    Connect {
+        id: ProfileId,
+        result: SyncSender<Result<(), String>>,
+    },
+    AddUrlAndConnect {
+        id: ProfileId,
+        label: String,
+        url: String,
+        result: SyncSender<Result<(), String>>,
+    },
+    Disconnect {
+        id: ProfileId,
+    },
+    Reload,
+    LoadProfiles {
+        result: SyncSender<Result<crate::daemon::ProfileCatalog, String>>,
+    },
+    EditProfiles {
+        revision: u64,
+        change: ProfileChange,
+        result: SyncSender<Result<crate::daemon::ProfileCatalog, String>>,
+    },
+}
+
+pub(crate) enum ProfileChange {
+    Add(ProfileDraft),
+    Update(ProfileId, ProfileDraft),
+    Remove(ProfileId),
+}
+
+fn mailbox_command(command: Command) -> PaneIntent {
+    PaneIntent::with_refusal(
+        command,
+        |command, worker| worker.dispatch_daemon_command(command),
+        |command| match command {
+            Command::Connect { result, .. } | Command::AddUrlAndConnect { result, .. } => {
+                let _ = result.try_send(Err("The worker stopped before connecting".into()));
+            }
+            Command::LoadProfiles { result, .. } | Command::EditProfiles { result, .. } => {
+                let _ = result.try_send(Err(
+                    "The worker stopped before processing the host profiles".into(),
+                ));
+            }
+            _ => {}
+        },
+    )
+}
+
+impl Worker {
+    fn dispatch_daemon_command(&mut self, command: Command) {
+        let active_disconnect = match &command {
+            Command::Disconnect { id } => self
+                .model
+                .selected
+                .as_ref()
+                .is_some_and(|key| self.daemons.profile_backend(id) == Some(&key.backend)),
+            _ => false,
+        };
+        // An opening workspace has no observation ServiceId yet. Use
+        // its selected backend so removing the host also fences that open.
+        let edited_backend = if matches!(&command, Command::EditProfiles { .. }) {
+            self.model
+                .selected
+                .as_ref()
+                .map(|key| key.backend.clone())
+                .filter(|backend| self.daemons.owns_backend(backend))
+        } else {
+            None
+        };
+        let detach_startup = self.daemons.handle_command(command, &self.backend);
+        if detach_startup {
+            self.detach_startup_profile();
+        } else if active_disconnect
+            || edited_backend.is_some_and(|backend| !self.daemons.owns_backend(&backend))
+        {
+            self.disconnect_selected_daemon();
+        }
+    }
+}
+
+impl Connection {
+    pub(crate) fn wake_worker(&self) {
+        self.worker_notify.notify_one();
+    }
+
+    pub(crate) fn load_daemon_profiles(
+        &self,
+    ) -> Result<Receiver<Result<crate::daemon::ProfileCatalog, String>>, String> {
+        self.daemon_profiles(|result| Command::LoadProfiles { result })
+    }
+
+    pub(crate) fn edit_daemon_profiles(
+        &self,
+        revision: u64,
+        change: ProfileChange,
+    ) -> Result<Receiver<Result<crate::daemon::ProfileCatalog, String>>, String> {
+        self.daemon_profiles(|result| Command::EditProfiles {
+            revision,
+            change,
+            result,
+        })
+    }
+
+    fn daemon_profiles(
+        &self,
+        command: impl FnOnce(SyncSender<Result<crate::daemon::ProfileCatalog, String>>) -> Command,
+    ) -> Result<Receiver<Result<crate::daemon::ProfileCatalog, String>>, String> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.panes
+            .try_send(mailbox_command(command(sender)))
+            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
+        self.wake_worker();
+        Ok(receiver)
+    }
+
+    /// Connect a registered daemon profile inside the worker without touching UI threads.
+    pub(crate) fn connect_daemon(
+        &self,
+        id: crate::daemon::ProfileId,
+    ) -> Result<Receiver<Result<(), String>>, String> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.panes
+            .try_send(mailbox_command(Command::Connect { id, result: sender }))
+            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
+        self.wake_worker();
+        Ok(receiver)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn add_daemon_url(
+        &self,
+        id: crate::daemon::ProfileId,
+        label: String,
+        url: String,
+    ) -> Result<Receiver<Result<(), String>>, String> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.panes
+            .try_send(mailbox_command(Command::AddUrlAndConnect {
+                id,
+                label,
+                url,
+                result: sender,
+            }))
+            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
+        self.wake_worker();
+        Ok(receiver)
+    }
+
+    pub(crate) fn disconnect_daemon(&self, id: crate::daemon::ProfileId) -> Result<(), String> {
+        self.panes
+            .try_send(mailbox_command(Command::Disconnect { id }))
+            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
+        self.wake_worker();
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn reload_daemons(&self) -> Result<(), String> {
+        self.panes
+            .try_send(mailbox_command(Command::Reload))
+            .map_err(|_| "Daemon command mailbox busy or unavailable".to_string())?;
+        self.wake_worker();
+        Ok(())
+    }
+}

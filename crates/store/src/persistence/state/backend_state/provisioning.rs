@@ -218,6 +218,7 @@ impl BackendStateV4 {
         if target.backend != self.backend_id
             || !self.projects.contains_key(&target.project)
             || workspace.project_id != target.project
+            || workspace.checkout.is_some() != target.worktree_base.is_some()
             || !workspace.session_ids.contains(&original.session)
             || self.session_owner(&original.session) != Some(&original.workspace)
             || self.session_epochs.get(&original.session) != Some(&record.membership_epoch)
@@ -232,6 +233,7 @@ impl BackendStateV4 {
     pub(crate) fn reserve_workspace_original(
         &mut self,
         request: WorkspaceReservationRequest,
+        checkout: Option<std::path::PathBuf>,
     ) -> Result<WorkspaceReservationRecord, BackendStateError> {
         self.validate()?;
         if let Some(record) = self.provisioning.iter().find(|r| {
@@ -253,6 +255,9 @@ impl BackendStateV4 {
         let WorkspaceDraftAgent::Session { agent } = &request.intent.target.agent else {
             return Err(BackendStateError::InvalidProvisioning);
         };
+        if request.intent.target.worktree_base.is_some() != checkout.is_some() {
+            return Err(BackendStateError::InvalidProvisioning);
+        }
         if request.intent.target.backend != self.backend_id
             || !self.projects.contains_key(&request.intent.target.project)
         {
@@ -297,7 +302,7 @@ impl BackendStateV4 {
                 WorkspaceDefinition {
                     id: original.workspace.clone(),
                     project_id: project.clone(),
-                    checkout: None,
+                    checkout,
                     name,
                     session_ids: vec![original.session.clone()],
                 },

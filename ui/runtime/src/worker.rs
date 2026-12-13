@@ -67,6 +67,7 @@ pub enum WorkerEvent<'a> {
     SelectStarted {
         request: u64,
         workspace: &'a WorkspaceKey,
+        control: &'a dyn Any,
     },
     /// A workspace scope was attached and may be read.
     ScopeAttached { scope: &'a ScopeAttachment<'a> },
@@ -203,6 +204,7 @@ mod tests {
             WorkerEvent::SelectStarted {
                 request: 2,
                 workspace: &workspace,
+                control: &(),
             },
             &mut Host::default(),
         );

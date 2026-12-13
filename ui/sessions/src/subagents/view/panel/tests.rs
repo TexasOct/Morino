@@ -8,13 +8,9 @@ use nsh_core::{
 };
 use octarium_api::identity::{BackendId, RuntimeLease, WorkspaceKey};
 use octarium_domain::{SessionId, workspace::WorkspaceId};
-use octarium_ui_window::{PageId, Registry, Surface};
 
 use super::*;
-use crate::subagents::{
-    view::{SUBAGENTS_DRAWER, SubagentsDrawerPage},
-    view_model::{InspectionScope, InspectionView},
-};
+use crate::subagents::view_model::{InspectionScope, InspectionView};
 
 type Step = Box<dyn FnOnce()>;
 thread_local! {
@@ -98,24 +94,10 @@ fn Fixture() -> impl IntoElement {
     let source = computed(move || source.get());
     let composing = computed(move || composing.get());
     let visible = computed(|| true);
-    let mut pages = Registry::default();
-    pages
-        .register(Surface::Drawer, move || SubagentsDrawerPage {
-            source,
-            visible,
-            composing,
-            inspect: Rc::new(|request, intent| {
-                INTENTS.with(|slot| slot.borrow_mut().push((request, intent)));
-                Ok(())
-            }),
-            copy: copy.read_only(),
-        })
-        .unwrap();
-    let id = PageId("octarium.subagents/browser");
-    assert_eq!(
-        pages.descriptor(Surface::Drawer, id),
-        Some(SUBAGENTS_DRAWER)
-    );
+    let inspect: Inspect = Rc::new(|request, intent| {
+        INTENTS.with(|slot| slot.borrow_mut().push((request, intent)));
+        Ok(())
+    });
 
     view()
         .flex_col()
@@ -128,7 +110,13 @@ fn Fixture() -> impl IntoElement {
                 }
             });
         }))
-        .child(pages.mount(Surface::Drawer, id).unwrap())
+        .child(subagents_panel_localized(
+            source,
+            visible,
+            composing,
+            inspect,
+            copy.read_only(),
+        ))
 }
 
 struct Mounted {

@@ -103,6 +103,7 @@ pub(super) fn request(
             draft: WorkspaceDraftId::generate().unwrap(),
             source_revision: 7,
             target: WorkspaceDraftTarget {
+                worktree_base: None,
                 backend: state.service.backend.clone(),
                 project,
                 agent: WorkspaceDraftAgent::Session {
@@ -290,6 +291,15 @@ fn daemon_advertises_reserve_feature_once_served() {
             .iter()
             .any(|feature| feature == FEATURE_WORKSPACE_PROVISIONING_RESERVE)
     );
+    assert!(
+        state
+            .bootstrap()
+            .capabilities
+            .features
+            .iter()
+            .any(|feature| feature
+                == octarium_wire::workspace::provisioning::FEATURE_WORKSPACE_PROVISIONING_WORKTREE)
+    );
 }
 
 fn expected_service(state: &DaemonState, epoch: u128) -> WireServiceId {
@@ -403,5 +413,68 @@ fn provisioning_client_is_one_stable_backend_local_namespace() {
     assert_eq!(
         state.provisioning_client(),
         WorkspaceProvisioningClient::parse(PROVISIONING_CLIENT).unwrap()
+    );
+}
+
+pub(super) fn fixture_git(project: &ProjectId, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .current_dir(project.as_path())
+        .args([
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+#[test]
+fn managed_reservation_pins_the_commit_and_duplicate_reserve_reuses_the_checkout() {
+    let (_dir, state) = fixture();
+    state.set_provisioning_preflight(Arc::new(Allow));
+    let project = project(&state);
+    let git = |args: &[&str]| fixture_git(&project, args);
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    std::fs::write(project.as_path().join("newer"), "next").unwrap();
+    git(&["add", "newer"]);
+    git(&["commit", "-qm", "newer"]);
+    let mut original = request(&state, project.clone(), "isolated", "session-isolated");
+    original.intent.target.worktree_base = Some("HEAD".into());
+    assert!(reserve(&state, original.clone()).is_err());
+    original.intent.target.worktree_base = Some(base);
+    let record = reserve(&state, original.clone()).unwrap();
+    let snapshot = state.registry_snapshot().unwrap().to_api().unwrap();
+    let definition = snapshot
+        .workspaces
+        .iter()
+        .find(|w| w.id == original.workspace)
+        .unwrap();
+    assert_eq!(definition.project_id, project);
+    let path = definition.checkout.as_ref().unwrap();
+    assert!(path.join(".git").is_file());
+    assert!(!path.join("newer").exists());
+    assert!(project.as_path().join("newer").is_file());
+    assert_eq!(reserve(&state, original.clone()).unwrap(), record);
+    original.intent.target.worktree_base = Some(git(&["rev-parse", "HEAD"]));
+    assert_eq!(
+        reserve(&state, original).unwrap_err().code,
+        WireErrorCode::Conflict
+    );
+    assert_eq!(
+        git(&["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        2
     );
 }

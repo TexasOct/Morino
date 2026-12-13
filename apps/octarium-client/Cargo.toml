@@ -28,7 +28,6 @@ getrandom.workspace               = true
 libc.workspace                    = true
 nsh-base.workspace                = true
 nsh-core.workspace                = true
-octarium-ui-plugin-wire.workspace = true
 ring                              = "0.17"
 semver                            = "1"
 serde.workspace                   = true
@@ -54,16 +53,15 @@ octarium-ui-files.workspace     = true
 octarium-ui-git.workspace       = true
 octarium-ui-ipc.workspace       = true
 octarium-ui-message.workspace   = true
-octarium-ui-plugin.workspace    = true
 octarium-ui-runtime.workspace   = true
 octarium-ui-sessions.workspace  = true
 octarium-ui-settings.workspace  = true
 octarium-ui-store.workspace     = true
+octarium-ui-surface.workspace   = true
 octarium-ui-syntax.workspace    = true
 octarium-ui-terminal.workspace  = true
 octarium-ui-text.workspace      = true
 octarium-ui-theme               = { workspace = true, default-features = false }
-octarium-ui-window.workspace    = true
 octarium-ui-workspace.workspace = true
 octarium-wire.workspace         = true
 
@@ -167,6 +165,10 @@ objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
 harness = false
 name    = "window_reentry"
 path    = "tests/window_reentry.rs"
+
+[[test]]
+name = "architecture"
+path = "../../tests/cases/architecture.rs"
 
 [[test]]
 harness = false

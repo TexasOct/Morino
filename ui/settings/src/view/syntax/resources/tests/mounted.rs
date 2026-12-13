@@ -2,10 +2,7 @@
 use std::{collections::HashMap, path::PathBuf, time::SystemTime};
 
 use super::*;
-use crate::{
-    preferences::Preferences,
-    view::{SettingsFeedback, SettingsPage, page},
-};
+use crate::{preferences::Preferences, view::SettingsFeedback};
 use nsh_core::{
     ApproxTextEngine, AttributedText, Command, Core, EventKind, EventPayload, MountItem, NodeId,
     ROOT_ID, Size, element::Root, time::Clock,
@@ -41,9 +38,7 @@ fn Fixture() -> impl IntoElement {
             })
         }),
     );
-    let contribution = page(panel.clone());
-    assert_eq!(contribution.descriptor.id, SettingsPage::DESCRIPTOR.id);
-    let page = (contribution.mount)();
+    let page = panel.page().into_element();
     view()
         .flex_col()
         .w_full()

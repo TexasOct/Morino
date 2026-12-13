@@ -114,6 +114,8 @@ pub struct FilesHandle<O: FilesWorkspaceOwner> {
     pub(super) env: RuntimeEnv,
     pub(super) commands: SyncSender<FilesCommand<O>>,
     pub(super) editors: Arc<std::sync::Mutex<HashMap<WorkspaceKey, Editor>>>,
+    pub(super) requests:
+        Arc<std::sync::Mutex<HashMap<WorkspaceKey, Arc<octarium_ui_ipc::request::Requests>>>>,
     pub(super) file_create_ingress: Admissions,
     pub(super) preferences: Arc<std::sync::Mutex<Option<Arc<dyn FileTreePreferencesStore>>>>,
     pub(super) publisher: Publisher,
@@ -131,6 +133,7 @@ impl<O: FilesWorkspaceOwner> Clone for FilesHandle<O> {
             env: self.env.clone(),
             commands: self.commands.clone(),
             editors: self.editors.clone(),
+            requests: self.requests.clone(),
             file_create_ingress: self.file_create_ingress.clone(),
             preferences: self.preferences.clone(),
             publisher: self.publisher.clone(),
@@ -214,6 +217,13 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
 
     pub fn editor(&self, workspace: &WorkspaceKey) -> Option<Editor> {
         self.editors.try_lock().ok()?.get(workspace).cloned()
+    }
+
+    pub fn image_requests(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> Option<Arc<octarium_ui_ipc::request::Requests>> {
+        self.requests.try_lock().ok()?.get(workspace).cloned()
     }
 
     /// A busy registry is unavailable, not an empty authoritative observation.

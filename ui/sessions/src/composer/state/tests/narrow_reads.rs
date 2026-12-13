@@ -85,42 +85,7 @@ fn copies(f: impl FnOnce()) -> Copies {
     COPIES.with(|slot| slot.get().unwrap())
 }
 
-#[derive(Clone, PartialEq)]
-struct Published {
-    request: u64,
-    connected: bool,
-    workspace: WorkspaceKey,
-    service: ServiceId,
-    rows: Vec<SessionRow>,
-    error: Option<String>,
-}
-impl ComposerModel for Published {
-    fn request(&self) -> u64 {
-        self.request
-    }
-    fn connected(&self) -> bool {
-        self.connected
-    }
-    fn workspace(&self) -> Option<&WorkspaceKey> {
-        Some(&self.workspace)
-    }
-    fn service(&self) -> Option<&ServiceId> {
-        Some(&self.service)
-    }
-    fn sessions(&self) -> &[SessionRow] {
-        &self.rows
-    }
-    fn permission_submission(&self) -> u64 {
-        0
-    }
-    fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-    fn set_error(&mut self, error: String) {
-        self.error = Some(error);
-    }
-}
-fn published() -> Published {
+fn published() -> ComposerModel {
     let service = ServiceId {
         backend: key().workspace.backend.clone(),
         epoch: 1,
@@ -210,12 +175,13 @@ fn published() -> Published {
             })
             .collect(),
     ));
-    Published {
+    ComposerModel {
         request: 1,
         connected: true,
-        workspace: key().workspace,
-        service,
-        rows: vec![row],
+        workspace: Some(key().workspace),
+        service: Some(service),
+        sessions: vec![row],
+        permission_submission: 0,
         error: None,
     }
 }
@@ -232,7 +198,7 @@ fn checked_run(test: impl FnOnce() + 'static) {
         std::panic::resume_unwind(panic);
     }
 }
-fn composer() -> Composer<Published> {
+fn composer() -> Composer {
     Composer::new(
         signal(published()),
         signal(Some(key())),
@@ -240,7 +206,7 @@ fn composer() -> Composer<Published> {
         Rc::new(|| {}),
     )
 }
-fn adopt(c: &Composer<Published>) {
+fn adopt(c: &Composer) {
     c.sync_editor();
     let p = c.editor_proposal().unwrap();
     c.editor_event(&EditorEvent {
@@ -258,7 +224,7 @@ fn adopt(c: &Composer<Published>) {
     // No worker in this fixture: explicitly settle the immutable Bound proof.
     c.binding_acks.update(Vec::clear);
 }
-fn setting(c: &Composer<Published>) -> SettingsSubmission {
+fn setting(c: &Composer) -> SettingsSubmission {
     c.current.with(|row| {
         let settings = &row.as_ref().unwrap().session_settings;
         SettingsSubmission {
@@ -363,12 +329,12 @@ fn borrowed_source_and_gates_remain_tracked_across_absence_and_retirement() {
         assert!(permission.get());
         assert!(!send.get());
         // An absent row must keep the memo subscribed so reappearance is seen.
-        let row = c.model.with(|model| model.rows[0].clone());
-        c.model.update(|model| model.rows.clear());
+        let row = c.model.with(|model| model.sessions[0].clone());
+        c.model.update(|model| model.sessions.clear());
         assert!(desired.get().is_none());
         assert!(!permission.get());
         assert!(send.get());
-        c.model.update(|model| model.rows.push(row));
+        c.model.update(|model| model.sessions.push(row));
         assert_eq!(desired.get(), Some(source()));
         assert!(permission.get());
         c.selected.set(None);
@@ -378,7 +344,7 @@ fn borrowed_source_and_gates_remain_tracked_across_absence_and_retirement() {
         // Withdrawn observations keep custody but withdraw action eligibility.
         c.model.update(|model| {
             model.connected = false;
-            model.rows[0].withdraw();
+            model.sessions[0].withdraw();
         });
         assert!(!permission.get());
         assert!(send.get());
@@ -411,18 +377,19 @@ fn narrow_permission_reads_keep_exact_source_epoch_and_custody_fences() {
             assert!(c.attachment_remove_disabled());
             assert!(c.session_settings_disabled(&intent));
         };
-        c.model
-            .update(|m| m.workspace.workspace = WorkspaceId::parse("other").unwrap());
+        c.model.update(|m| {
+            m.workspace.as_mut().unwrap().workspace = WorkspaceId::parse("other").unwrap()
+        });
         assert_blocked();
-        c.model.update(|m| m.workspace = key().workspace);
+        c.model.update(|m| m.workspace = Some(key().workspace));
         assert!(c.permission_source().is_some());
         for fence in 0..5 {
             c.model.update(|m| match fence {
-                0 => m.rows[0].composer.slot = DraftMode::Steer,
-                1 => m.rows[0].composer.binding += 1,
-                2 => m.rows[0].composer.restoration += 1,
-                3 => m.rows[0].generation = Some(2),
-                _ => m.rows[0].incarnation = Some(2),
+                0 => m.sessions[0].composer.slot = DraftMode::Steer,
+                1 => m.sessions[0].composer.binding += 1,
+                2 => m.sessions[0].composer.restoration += 1,
+                3 => m.sessions[0].generation = Some(2),
+                _ => m.sessions[0].incarnation = Some(2),
             });
             assert_blocked();
             c.sync_editor();
@@ -449,9 +416,9 @@ fn narrow_permission_reads_keep_exact_source_epoch_and_custody_fences() {
             ..Default::default()
         });
         assert!(!c.send_disabled());
-        c.model.update(|m| m.rows[0].composer.editable = false);
+        c.model.update(|m| m.sessions[0].composer.editable = false);
         assert!(c.attachment_remove_disabled());
-        c.model.update(|m| m.rows[0].composer.sendable = false);
+        c.model.update(|m| m.sessions[0].composer.sendable = false);
         assert!(c.send_disabled());
     });
 }
@@ -476,10 +443,10 @@ fn narrow_action_gates_track_live_row_flags_and_processing_watermarks() {
         let stop = computed(move || read.stop_disabled());
         assert!(!settings.get() && !queue.get() && !attachment.get() && !stop.get());
         c.model.update(|m| {
-            std::sync::Arc::make_mut(&mut m.rows[0].session_settings).enabled = false;
-            m.rows[0].queue.cards[0].mutable = false;
-            m.rows[0].composer.removable = false;
-            m.rows[0].stop.enabled = false;
+            std::sync::Arc::make_mut(&mut m.sessions[0].session_settings).enabled = false;
+            m.sessions[0].queue.cards[0].mutable = false;
+            m.sessions[0].composer.removable = false;
+            m.sessions[0].stop.enabled = false;
         });
         assert!(settings.get() && queue.get() && attachment.get() && stop.get());
         c.model.set(published());
@@ -545,11 +512,13 @@ fn ordinary_edit_presentation_keeps_all_source_and_command_fences() {
             c.model.update(|m| match fence {
                 0 => m.connected = false,
                 1 => m.request += 1,
-                2 => m.workspace.workspace = WorkspaceId::parse("foreign").unwrap(),
-                3 => m.rows[0].composer.binding += 1,
-                4 => m.rows[0].composer.restoration += 1,
-                5 => m.rows[0].generation = Some(2),
-                _ => m.rows[0].incarnation = Some(2),
+                2 => {
+                    m.workspace.as_mut().unwrap().workspace = WorkspaceId::parse("foreign").unwrap()
+                }
+                3 => m.sessions[0].composer.binding += 1,
+                4 => m.sessions[0].composer.restoration += 1,
+                5 => m.sessions[0].generation = Some(2),
+                _ => m.sessions[0].incarnation = Some(2),
             });
             assert!(!c.ordinary_edit_sync(), "stale presentation fence {fence}");
             c.model.set(before);
@@ -591,7 +560,8 @@ fn attachment_occurrence_check_borrows_but_still_rejects_stale_removal() {
             }),
             Copies::default()
         );
-        c.model.update(|m| m.rows[0].composer.attachments.clear());
+        c.model
+            .update(|m| m.sessions[0].composer.attachments.clear());
         assert_eq!(
             c.remove_attachment(&proposal, intent.clone()),
             Err("Attachment source changed or is not editable. Review the current draft.".into())

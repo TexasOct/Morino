@@ -1,12 +1,11 @@
 //! Sessions runtime and window plugin installation, handle, and lifecycle callbacks.
 
+use std::sync::{Arc, atomic::Ordering, mpsc};
 #[cfg(feature = "test-support")]
-use std::sync::atomic::AtomicUsize;
-use std::sync::{Arc, Mutex, atomic::Ordering, mpsc};
+use std::sync::{Mutex, atomic::AtomicUsize};
 
 use octarium_logging::Logger;
-use octarium_ui_plugin::compose::{Plugin, WorkerInstall};
-use octarium_ui_runtime::worker::{RuntimeEnv, WorkerPlugin};
+use octarium_ui_runtime::worker::RuntimeEnv;
 
 use crate::{
     controller::{DraftFactory, SessionDraftStore, mailbox},
@@ -18,7 +17,6 @@ mod handle;
 mod prewarm;
 mod publication;
 mod runtime;
-pub mod workspace_window;
 
 #[cfg(test)]
 mod tests;
@@ -27,7 +25,6 @@ pub use self::{
     handle::SessionsHandle,
     publication::{SessionsPublication, SessionsSlot},
     runtime::SessionsFeature,
-    workspace_window::window,
 };
 
 /// Build the Sessions worker and the UI handle that shares its mailbox.
@@ -111,54 +108,4 @@ pub fn build<O: SessionsWorkspaceOwner>(
         pending_closes,
     );
     (handle, feature)
-}
-
-/// Build the Sessions plugin from explicit dependencies.
-///
-/// `env` and `runtime` are the runtime services, and the handle is shared with
-/// the window half. A missing `env` builds the offline window plugin with no
-/// worker. The workspace owner arrives with the scope attachment.
-pub fn plugin<O: SessionsWorkspaceOwner>(
-    env: Option<&RuntimeEnv>,
-    runtime: Option<tokio::runtime::Handle>,
-    logger: Option<Logger>,
-) -> Plugin {
-    let (handle, feature) = match env {
-        Some(env) => {
-            let runtime =
-                runtime.expect("tokio runtime handle required when RuntimeEnv is present");
-            let (handle, feature) = build::<O>(env, runtime, logger);
-            (
-                Some(handle),
-                Some(Box::new(feature) as Box<dyn WorkerPlugin>),
-            )
-        }
-        None => (None, None),
-    };
-    let mut plugin = Plugin::new(octarium_ui_plugin_wire::PluginManifest::builtin(
-        "octarium.sessions",
-        workspace_window::kinds(),
-    ))
-    .window(workspace_window::window(handle));
-    if let Some(feature) = feature {
-        // The composition root may mount one window and one worker; the
-        // feature is handed over exactly once.
-        let feature = Mutex::new(Some(feature));
-        plugin = plugin.worker(Box::new(move |_: &WorkerInstall<'_>| {
-            feature
-                .lock()
-                .map_err(|_| {
-                    octarium_ui_window::plugin::PluginError::DuplicatePlugin(
-                        "octarium.sessions".to_owned(),
-                    )
-                })?
-                .take()
-                .ok_or_else(|| {
-                    octarium_ui_window::plugin::PluginError::DuplicatePlugin(
-                        "octarium.sessions".to_owned(),
-                    )
-                })
-        }));
-    }
-    plugin
 }

@@ -1,10 +1,9 @@
 //! Reclaim composers after exact retirement or under the window's soft limit.
 use octarium_api::SessionKey;
-use octarium_ui_window::dock::retained::RetainedContent;
 
 use crate::reading::row::SessionRow;
 
-use super::{HostId, SessionComposerHost, SessionDock, SessionsWindowState};
+use super::{HostId, SessionComposerHost, SessionsWindowState};
 
 pub enum ComposerReclaim<'a> {
     Retired {
@@ -65,9 +64,7 @@ impl SessionsWindowState {
         let removed = self.hosts.with_untracked(|hosts| {
             hosts
                 .iter()
-                .filter(|host| {
-                    SessionDock::can_reclaim(ComposerReclaim::Retired { host, published })
-                })
+                .filter(|host| ComposerReclaim::Retired { host, published }.allowed())
                 .cloned()
                 .collect()
         });
@@ -81,10 +78,11 @@ impl SessionsWindowState {
                     .iter()
                     .enumerate()
                     .filter(|(_, host)| {
-                        SessionDock::can_reclaim(ComposerReclaim::SoftLimit {
+                        ComposerReclaim::SoftLimit {
                             host,
                             required: &required,
-                        })
+                        }
+                        .allowed()
                     })
                     .min_by_key(|(index, host)| (host.last_used(), *index))
                     .map(|(_, host)| host.clone())

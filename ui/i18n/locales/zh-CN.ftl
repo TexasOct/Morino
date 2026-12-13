@@ -571,6 +571,7 @@ workspace-missing-project = 所选工作区没有登记的项目
 workspace-ready-to-switch = 工作区已准备就绪。请处理当前工作区的 { $files } 个文件决定并关闭 { $sessions } 个会话，然后确认。取消会保留当前工作区。
 workspace-unavailable-reason = 工作区不可用：{ $reason }
 workspace-close-tab = 关闭标签页
+workspace-close-other-tabs = 关闭其他标签页
 workspace-panel-unavailable = 不可用：{ $panel }
 workspace-panel-options = 面板选项
 workspace-zoom-in = 最大化面板
@@ -1382,6 +1383,8 @@ workspace-draft-send-unavailable = 首发需要已连接的项目、Pi 模型和
 workspace-draft-send-pending = 正在处理首条消息。
 workspace-draft-send-accepted = 会话已接收首条消息。
 workspace-draft-send-missing = 未找到原发送的回执。
+workspace-draft-check-send = 查询发送结果
+workspace-draft-send-files = 此处支持发送文字和图片。如需发送文本文件，请先创建工作区。
 workspace-draft-send-unknown = 结果尚未确认。可再次查询原发送的回执。
 workspace-draft-send-failed = 首发操作未能完成。
 

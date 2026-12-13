@@ -41,7 +41,6 @@ use crate::{
     runtime::{
         DraftPersistenceHost, FileCreateCapture, FileTreePreferencesStore, FilesWorkspaceOwner,
     },
-    window::FilesWindowState,
 };
 
 struct DummyTransport;
@@ -474,6 +473,7 @@ fn archive_prepare_commit_and_archived_clears_foreground_and_fences_editor() {
             WorkerEvent::SelectStarted {
                 request: 7,
                 workspace: &workspace,
+                control: &(),
             },
             &mut host,
         );
@@ -512,16 +512,4 @@ fn archive_prepare_commit_and_archived_clears_foreground_and_fences_editor() {
 
         feature.event(WorkerEvent::Shutdown, &mut host);
     });
-}
-
-#[test]
-fn files_window_state_defaults_to_unblocked() {
-    let runtime = Runtime::default();
-    let _entered = runtime.enter();
-    let (owner, ()) = create_root(|| {
-        let state = FilesWindowState::new(Owner::current());
-        assert!(!state.composing.get());
-        assert!(!state.activating.get());
-    });
-    owner.dispose();
 }

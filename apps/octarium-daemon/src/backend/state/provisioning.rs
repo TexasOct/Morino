@@ -111,9 +111,30 @@ impl DaemonState {
         // Only the new mutation is fenced. Exact-duplicate and deleted-project
         // reads stay historical while registry removal drains.
         let _admission = self.workspace_operation()?;
-        registry
-            .reserve_workspace_original(request, preflight.as_ref())
-            .map_err(|error| WireBackendError::from(&error))
+        let workspace = request.workspace.clone();
+        let mut prepared = None;
+        let result = registry.reserve_with_checkout(request, preflight.as_ref(), |base| {
+            let checkout = self
+                .prepare_checkout(&project, workspace, base.to_owned())
+                .map_err(|e| e.to_api())?;
+            let path = checkout.path.clone();
+            prepared = Some(checkout);
+            Ok(path)
+        });
+        match result {
+            Ok((record, created)) => {
+                if !created && let Some(checkout) = prepared {
+                    checkout.discard()?;
+                }
+                Ok(record)
+            }
+            Err(error) => {
+                if let Some(checkout) = prepared {
+                    checkout.rejected(&error)?;
+                }
+                Err(WireBackendError::from(&error))
+            }
+        }
     }
 
     fn workspace_reservation(

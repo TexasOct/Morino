@@ -310,7 +310,7 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
         .child(when(
             move || naming.get(),
             move || {
-                use octarium_ui_window::naming::{NamingForm, naming_dialog};
+                use octarium_ui_surface::frame::{NamingForm, naming_dialog};
                 let value = signal("Old 🐈".to_owned());
                 let enabled = computed(|| true);
                 let disabled = computed(|| false);

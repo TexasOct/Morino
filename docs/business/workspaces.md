@@ -42,6 +42,9 @@ RegisterWorkspace(definition)
 
 新建草稿选择隔离 worktree 时，首次发送由 daemon 基于原 Project 创建 checkout，并将绑定与
 Workspace 一起持久化，不注册额外的 Project。已有记录不迁移。
+草稿在 `WorkspaceDraftTarget.worktree_base` 保存选定分支的完整提交 ID。分支移动后，恢复草稿
+仍使用原提交。客户端在冻结前确认 daemon 支持 `workspace.provisioning.worktree.v1`。
+普通项目目录省略该字段。重复预留复用原 checkout，查询不会分配新目录。
 
 托管 checkout 只能由 daemon 分配：注册请求只带起点 commit（完整的 40/64 位 id），不带
 checkout 路径。worktree 建在 daemon 数据目录下的私有目录里，名字由 daemon 生成，数据

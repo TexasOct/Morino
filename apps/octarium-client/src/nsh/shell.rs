@@ -1,0 +1,217 @@
+//! Application shell controller: window chrome state, Surface frame ownership,
+//! layout persistence coordination, overlay arbitration, and close confirmation.
+
+pub(in crate::nsh) mod closing;
+pub(in crate::nsh) mod commands;
+#[cfg(target_os = "macos")]
+pub(in crate::nsh) mod desktop;
+pub(in crate::nsh) mod layout;
+pub(in crate::nsh) mod material;
+pub(in crate::nsh) mod overlays;
+pub(in crate::nsh) mod shortcuts;
+pub(in crate::nsh) mod titlebar;
+
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+use nsh_core::prelude::*;
+use octarium_i18n::message::UiText;
+use octarium_ui_surface::{
+    frame::{FrameLayoutDocument, FrameState, WorkspaceFrame},
+    plugin::HostSnapshot,
+};
+use octarium_ui_theme::design::FeedbackLevel;
+
+use super::app_host::{AppHost, ClientLink};
+use crate::persistence::layout::SurfaceLayoutStore;
+
+pub(in crate::nsh) type Notice = Signal<Option<(UiText, FeedbackLevel)>>;
+pub(super) type PendingWindowClose = Rc<RefCell<Option<(Rc<dyn Fn()>, Rc<dyn Fn()>)>>>;
+
+#[derive(Clone)]
+pub(in crate::nsh) struct ShellState {
+    pub(super) owner: Owner,
+    pub notice: Notice,
+    presentation: Option<octarium_ui_store::ClientStore>,
+    layout_store: Option<SurfaceLayoutStore>,
+    pub(super) layouts: Rc<RefCell<HashMap<String, FrameLayoutDocument>>>,
+    guards: octarium_ui_surface::plugin::GuardArbitrator,
+    git_state: Option<Rc<octarium_ui_git::surface::GitState>>,
+    pub(super) frame: Rc<RefCell<WorkspaceFrame>>,
+    pub(super) revision: Signal<u64>,
+    pub(super) pending_window_close: PendingWindowClose,
+    pub(super) window_close_cancelled: std::cell::Cell<bool>,
+    pub link: ClientLink,
+    pub compact: Memo<bool>,
+    pub width: Signal<f32>,
+    pub navigation: Signal<bool>,
+    pub overlay: Signal<bool>,
+    pub nav_user_width: Signal<Option<f32>>,
+}
+
+impl ShellState {
+    #[cfg(test)]
+    pub fn new(
+        copy: super::app::Locale,
+        notice: Notice,
+        host: AppHost,
+        connect: impl FnOnce(
+            &mut AppHost,
+            &mut HostSnapshot,
+        ) -> (ClientLink, Option<SurfaceLayoutStore>),
+    ) -> Self {
+        Self::with_presentation(copy, notice, host, None, connect)
+    }
+
+    pub fn with_presentation(
+        copy: super::app::Locale,
+        notice: Notice,
+        mut host: AppHost,
+        presentation: Option<octarium_ui_store::ClientStore>,
+        connect: impl FnOnce(
+            &mut AppHost,
+            &mut HostSnapshot,
+        ) -> (ClientLink, Option<SurfaceLayoutStore>),
+    ) -> Self {
+        let wake = signal(0_u64);
+        host.on_command(move || wake.update(|n| *n = n.wrapping_add(1)));
+        let width = signal(1180.0);
+        let compact =
+            computed(move || width.get() <= octarium_ui_theme::design::breakpoint::COMPACT);
+        let mut snapshot = HostSnapshot::new(copy);
+        snapshot.compact = compact;
+        let (link, store) = connect(&mut host, &mut snapshot);
+        let scope = snapshot.workspace_id;
+        let initial_layouts = store
+            .as_ref()
+            .and_then(|store| store.load_all().ok())
+            .map(|(_, map)| map)
+            .unwrap_or_default();
+        let writer = store.as_ref().map(SurfaceLayoutStore::writer);
+        let frame = host.into_frame_with_layout(snapshot, [0.0, 0.0, 0.0, 0.0], None);
+        let guards = frame.state().guards().clone();
+        let git_state = frame
+            .state()
+            .services()
+            .services
+            .service::<octarium_ui_git::surface::GitState>();
+        let empty = frame.layout_document();
+        let shell = Self {
+            notice,
+            presentation,
+            layout_store: store,
+            layouts: Rc::new(RefCell::new(HashMap::new())),
+            guards,
+            git_state,
+            owner: Owner::current(),
+            frame: Rc::new(RefCell::new(frame)),
+            revision: signal(0),
+            pending_window_close: Rc::new(RefCell::new(None)),
+            window_close_cancelled: std::cell::Cell::new(false),
+            link,
+            compact,
+            width,
+            navigation: signal(true),
+            overlay: signal(false),
+            nav_user_width: signal(None),
+        };
+
+        layout::install_effects(&shell, scope, initial_layouts, empty, writer);
+        commands::install_command_drain(&shell, wake);
+        closing::install_poller(&shell);
+        shell
+    }
+
+    pub(in crate::nsh) fn register_service<T: 'static>(&self, service: Rc<T>) {
+        self.frame
+            .borrow()
+            .state()
+            .services()
+            .services
+            .register(service);
+    }
+
+    pub(super) fn refresh(&self, frame: &mut WorkspaceFrame) {
+        if let Some(feedback) = frame.state_mut().take_toasts().pop() {
+            self.notice.set(Some(feedback));
+        }
+        if let Some((_, reason)) = frame.state_mut().take_close_errors().pop() {
+            self.notice
+                .set(Some((UiText::verbatim(reason), FeedbackLevel::Error)));
+        }
+        if let Some(path) = frame.state_mut().take_workspace_switch() {
+            commands::handle_workspace_switch(&self.link, &path);
+        }
+        frame.state_mut().sync_facts();
+        frame.sync();
+        self.revision.update(|n| *n += 1);
+    }
+
+    pub(super) fn mutate(&self, update: impl FnOnce(&mut WorkspaceFrame)) {
+        self.owner.run(|| {
+            untracked(|| {
+                batch(|| {
+                    let mut frame = self.frame.borrow_mut();
+                    update(&mut frame);
+                    self.refresh(&mut frame);
+                })
+            })
+        });
+    }
+
+    pub fn read<T>(&self, read: impl FnOnce(&FrameState) -> T) -> T {
+        self.revision.get();
+        read(self.frame.borrow().state())
+    }
+
+    pub fn presentation(&self) -> Option<&octarium_ui_store::ClientStore> {
+        self.presentation.as_ref()
+    }
+
+    pub fn reconnect(&self) {
+        if let Some(connection) = &self.link.connection {
+            let _ = connection.reconnect();
+        }
+    }
+
+    pub fn guards(&self) -> &octarium_ui_surface::plugin::GuardArbitrator {
+        &self.guards
+    }
+
+    pub fn git_state(&self) -> Option<&octarium_ui_git::surface::GitState> {
+        self.git_state.as_deref()
+    }
+
+    pub fn blocked(&self) -> bool {
+        let guards = self.guards.snapshot().get();
+        guards.is_active(octarium_ui_surface::plugin::GuardKind::NavigationBlock)
+            || guards.is_active(octarium_ui_surface::plugin::GuardKind::ModalConfirm)
+            || guards.is_active(octarium_ui_surface::plugin::GuardKind::ImeComposition)
+            || self.read(|s| s.close_queue().pending() != 0)
+    }
+
+    pub fn checkpoint_for_install(&self) -> Result<(), String> {
+        self.checkpoint_before_install(self.layout_store.as_ref())
+    }
+
+    pub fn browser_links_modal(&self) -> AnyElement {
+        octarium_ui_browser::surface::links_modal(self.frame.borrow().state().host_bridge())
+    }
+
+    pub fn mount(&self) -> impl IntoElement {
+        let resize = self.clone();
+        let content = WorkspaceFrame::mount(self.frame.clone(), self.revision.read_only());
+        view()
+            .relative()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .overflow_hidden()
+            .on_layout(move |bounds: &Bounds<Points>| {
+                let rect = [0.0, 0.0, bounds.size.width.0, bounds.size.height.0];
+                if resize.frame.borrow().state().viewport() != rect {
+                    resize.mutate(|frame| frame.state_mut().set_viewport(rect));
+                }
+            })
+            .child(content)
+    }
+}

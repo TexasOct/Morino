@@ -1,0 +1,52 @@
+//! The Workspace Frame engine: tiling, retained native layer, drawer,
+//! arbitration, close custody and the persisted layout.
+
+mod activation;
+pub mod activity;
+mod arbitration;
+pub mod close;
+mod closing;
+pub mod dialog;
+mod drag;
+mod drawer;
+mod naming;
+mod native;
+mod persistence;
+mod projection;
+mod retained_content;
+mod retained_layer;
+mod splitter;
+mod state;
+mod tab;
+mod task;
+mod tiling;
+mod workspace;
+
+pub use activation::{Intent, Origin, OriginFacts, Prepared, Step};
+pub use arbitration::{EscapeAction, EscapeSignals, escape, navigation_blocked};
+pub use closing::{CloseEntry, CloseOutcome, ClosePhase, CloseQueue};
+pub use drag::{DragCoordinator, DragState, DragTarget, SplitEdge, TabOrder};
+pub use drawer::{DOCK_THRESHOLD, DrawerLayoutMode, DrawerSegment, DrawerStage};
+pub use naming::{InlineNamingOptions, NamingForm, inline_naming, naming_dialog};
+pub use native::{body_bounds, retained_tile_body, retained_tile_body_with_header};
+pub use persistence::{
+    DrawerSnapshot, FrameLayoutDocument, PaneSnapshot, PersistError, PersistedResource,
+    SCHEMA_VERSION, TilingSnapshot,
+};
+pub use projection::{Boundary, Placements, Projection, Rect};
+pub use retained_content::{RetainedContent, RetainedLayerBody, RetainedLayers};
+pub use retained_layer::{RetainedLayerHost, RetainedProjection, RetainedSlot};
+pub use splitter::{ResizeLimits, SplitterLayout, hairline_splitter, splitter};
+pub use state::{
+    DIVIDER_GAP, DrawerState, FrameError, FrameServices, FrameState, Instance, InstanceFacts,
+    LeafId, PaneState, SplitAxis, SplitHandle, TilingNode,
+};
+pub use tab::{PollResult, Preparation, SettlePhase};
+pub use task::{
+    BoxedTask, FramePhase, Receipt, Task, TaskCx, TaskPoll, TaskQueue, downcast, erase,
+};
+pub use tiling::{PaneCardModel, TabModel, pane_cards};
+pub use workspace::{FrameLayers, WorkspaceFrame};
+
+#[cfg(test)]
+mod tests;

@@ -24,38 +24,6 @@ use crate::{
     reading::row::{RowRecord, SessionRow},
 };
 
-#[derive(Clone, PartialEq)]
-struct Model {
-    service: ServiceId,
-    row: SessionRow,
-}
-impl ComposerModel for Model {
-    fn request(&self) -> u64 {
-        1
-    }
-    fn connected(&self) -> bool {
-        true
-    }
-    fn workspace(&self) -> Option<&WorkspaceKey> {
-        Some(&self.row.key.workspace)
-    }
-    fn service(&self) -> Option<&ServiceId> {
-        Some(&self.service)
-    }
-    fn sessions(&self) -> &[SessionRow] {
-        std::slice::from_ref(&self.row)
-    }
-    fn permission_submission(&self) -> u64 {
-        0
-    }
-    fn error(&self) -> Option<&str> {
-        None
-    }
-    fn set_error(&mut self, _: String) {
-        panic!("unexpected selector refusal")
-    }
-}
-
 fn chip_fixture(
     backend: &str,
     choices: Vec<SettingChoice>,
@@ -107,7 +75,15 @@ fn chip_fixture(
     settings.agent = Some(SettingControl::new("Pi", true, choices));
     settings.enabled = true;
     let composer = Composer::new(
-        signal(Model { service, row }),
+        signal(ComposerModel {
+            request: 1,
+            connected: true,
+            workspace: Some(row.key.workspace.clone()),
+            service: Some(service),
+            sessions: vec![row],
+            permission_submission: 0,
+            error: None,
+        }),
         signal(Some(key)),
         None,
         Rc::new(|| {}),
@@ -127,7 +103,7 @@ fn chip_fixture(
 }
 
 thread_local! {
-    static TOOLBAR_MODEL: RefCell<Option<Signal<Model>>> = const { RefCell::new(None) };
+    static TOOLBAR_MODEL: RefCell<Option<Signal<ComposerModel>>> = const { RefCell::new(None) };
     static TOOLBAR_ACTION: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
 }
 
@@ -179,7 +155,15 @@ fn toolbar_row() -> impl IntoElement {
     settings.enabled = true;
     settings.model = Some(model_control("Model B", "model-b"));
     settings.thinking = Some(thinking_control("Quick", &["Quick"]));
-    let model = signal(Model { service, row });
+    let model = signal(ComposerModel {
+        request: 1,
+        connected: true,
+        workspace: Some(row.key.workspace.clone()),
+        service: Some(service),
+        sessions: vec![row],
+        permission_submission: 0,
+        error: None,
+    });
     TOOLBAR_MODEL.with(|slot| *slot.borrow_mut() = Some(model));
     let composer = Composer::new(model, signal(Some(key)), None, Rc::new(|| {}));
     let copy = signal_with(
@@ -275,7 +259,7 @@ fn a_model_switch_republishes_the_thinking_control_the_agent_scopes_to_it() {
             let model =
                 TOOLBAR_MODEL.with(|slot| slot.borrow().as_ref().copied().expect("toolbar model"));
             model.update(|model| {
-                let settings = std::sync::Arc::make_mut(&mut model.row.session_settings);
+                let settings = std::sync::Arc::make_mut(&mut model.sessions[0].session_settings);
                 settings.model = Some(model_control("Model A", "model-a"));
                 settings.thinking = Some(thinking_control("Balanced", &["Balanced", "Deep"]));
             });

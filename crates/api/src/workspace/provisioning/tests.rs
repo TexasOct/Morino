@@ -13,6 +13,7 @@ fn request() -> WorkspaceReservationRequest {
             draft: WorkspaceDraftId::generate().unwrap(),
             source_revision: 1,
             target: WorkspaceDraftTarget {
+                worktree_base: None,
                 backend: BackendId::parse("backend").unwrap(),
                 project: ProjectId::from_persisted_path(std::path::Path::new("/tmp/project"))
                     .unwrap(),

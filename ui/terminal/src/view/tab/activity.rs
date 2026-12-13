@@ -5,9 +5,10 @@ use octarium_api::terminal_agents::TerminalAgentSnapshot;
 use octarium_api::terminal_agents::TerminalAgentTurn as T;
 use octarium_api::terminal_agents::TerminalAgentWork as W;
 use octarium_domain::workspace::TerminalAgentKind;
-use octarium_ui_window::window::tab::activity::{Observation, Outcome};
 
 use crate::pty::{ProgramState as P, ProgramStatus};
+
+use octarium_ui_surface::frame::activity::{Observation, Outcome};
 
 /// What identifies this activity source: one agent run, or a program report
 /// for a product when no agent was admitted.

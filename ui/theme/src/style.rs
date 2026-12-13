@@ -457,6 +457,7 @@ pub trait ModernStyled: Styled + Sized {
     /// A floating surface; translucency follows the window, elevation does not.
     fn modern_popover(self) -> Self {
         self.bg(surface_fill(SurfaceRole::Popover))
+            .text_color(color(ColorRole::Text))
             .border(px(dimension::BORDER))
             .border_color(surface_edge(SurfaceRole::Popover))
             .rounded(px(shape::CARD))

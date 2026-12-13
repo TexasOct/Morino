@@ -1,0 +1,1894 @@
+//! The frame state machine: tiling tree, panes, instances, drawer, close
+//! custody, guards and drag. It names no feature.
+
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+
+use nsh_core::prelude::{Memo, Signal, Stored, computed, signal, stored};
+use octarium_i18n::message::UiText;
+use octarium_ui_theme::design::FeedbackLevel;
+
+use crate::{
+    frame::close::{CloseKind, ClosePromptItem},
+    frame::{
+        arbitration::{EscapeAction, EscapeSignals, escape, navigation_blocked},
+        closing::{CloseOutcome, CloseQueue},
+        drag::SplitEdge,
+        drawer::DrawerStage,
+    },
+    plugin::ResourceKey,
+    plugin::{
+        AddMenuEntry, DemandLedger, DragPolicy, EventBus, GuardArbitrator, HostBridge, HostCommand,
+        HostDependencies, HostSnapshot, InstanceKey, LifecycleEvent, ModalRequest, PanelDescriptor,
+        PanelInstance, PlacementHint, PluginRegistry, ServiceContainer, SurfaceSlot,
+    },
+};
+
+/// A tiling leaf.
+pub type LeafId = u64;
+
+/// Gap between two tiled leaves.
+pub const DIVIDER_GAP: f32 = 1.0;
+
+/// Geometry and state of one split divider in tree order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SplitHandle {
+    pub index: usize,
+    pub axis: SplitAxis,
+    pub rect: [f32; 4],
+    pub ratio: f32,
+    pub available: f32,
+}
+
+/// Which way a split divides its rectangle.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum SplitAxis {
+    /// Side by side: width is divided.
+    Horizontal,
+    /// Stacked: height is divided.
+    Vertical,
+}
+
+/// A binary tiling tree.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TilingNode {
+    Leaf(LeafId),
+    Split {
+        axis: SplitAxis,
+        ratio: f32,
+        first: Box<TilingNode>,
+        second: Box<TilingNode>,
+    },
+}
+
+impl TilingNode {
+    pub fn leaf(leaf: LeafId) -> Self {
+        Self::Leaf(leaf)
+    }
+
+    pub fn leaves(&self) -> Vec<LeafId> {
+        let mut leaves = Vec::new();
+        self.collect_leaves(&mut leaves);
+        leaves
+    }
+
+    fn collect_leaves(&self, leaves: &mut Vec<LeafId>) {
+        match self {
+            Self::Leaf(leaf) => leaves.push(*leaf),
+            Self::Split { first, second, .. } => {
+                first.collect_leaves(leaves);
+                second.collect_leaves(leaves);
+            }
+        }
+    }
+
+    pub fn contains(&self, leaf: LeafId) -> bool {
+        match self {
+            Self::Leaf(id) => *id == leaf,
+            Self::Split { first, second, .. } => first.contains(leaf) || second.contains(leaf),
+        }
+    }
+
+    /// Replace one leaf; false when it is not in the tree.
+    pub fn replace_leaf(&mut self, leaf: LeafId, replacement: TilingNode) -> bool {
+        match self {
+            Self::Leaf(id) if *id == leaf => {
+                *self = replacement;
+                true
+            }
+            Self::Leaf(_) => false,
+            Self::Split { first, second, .. } => {
+                first.replace_leaf(leaf, replacement.clone())
+                    || second.replace_leaf(leaf, replacement)
+            }
+        }
+    }
+
+    /// The tree without `leaf`; the sibling takes the split's place.
+    pub fn without_leaf(&self, leaf: LeafId) -> Option<TilingNode> {
+        match self {
+            Self::Leaf(id) if *id == leaf => None,
+            Self::Leaf(_) => Some(self.clone()),
+            Self::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => match (first.without_leaf(leaf), second.without_leaf(leaf)) {
+                (Some(first), Some(second)) => Some(Self::Split {
+                    axis: *axis,
+                    ratio: *ratio,
+                    first: Box::new(first),
+                    second: Box::new(second),
+                }),
+                (Some(only), None) | (None, Some(only)) => Some(only),
+                (None, None) => None,
+            },
+        }
+    }
+
+    /// Rectangles of every leaf inside `viewport`.
+    pub fn rects(&self, viewport: [f32; 4], gap: f32) -> BTreeMap<LeafId, [f32; 4]> {
+        let mut rects = BTreeMap::new();
+        self.collect_rects(viewport, gap, &mut rects);
+        rects
+    }
+
+    /// The dividers between siblings, as hit rects.
+    pub fn dividers(&self, viewport: [f32; 4], gap: f32) -> Vec<[f32; 4]> {
+        let mut dividers = Vec::new();
+        self.collect_dividers(viewport, gap, &mut dividers);
+        dividers
+    }
+
+    /// Split handles in tree pre-order (matching [`Self::set_ratio`]).
+    pub fn split_handles(&self, viewport: [f32; 4], gap: f32) -> Vec<SplitHandle> {
+        let mut handles = Vec::new();
+        self.collect_split_handles(viewport, gap, &mut handles);
+        handles
+    }
+
+    fn collect_split_handles(&self, rect: [f32; 4], gap: f32, handles: &mut Vec<SplitHandle>) {
+        let Self::Split {
+            axis,
+            ratio,
+            first,
+            second,
+        } = self
+        else {
+            return;
+        };
+        let ratio = ratio.clamp(0.05, 0.95);
+        let [x, y, width, height] = rect;
+        let index = handles.len();
+        match axis {
+            SplitAxis::Horizontal => {
+                let available = (width - gap).max(0.0);
+                let first_width = (available * ratio).max(0.0);
+                let second_width = (available - first_width).max(0.0);
+                let first_rect = [x, y, first_width, height];
+                let second_rect = [x + first_width + gap, y, second_width, height];
+                handles.push(SplitHandle {
+                    index,
+                    axis: *axis,
+                    rect: [x + first_width, y, gap, height],
+                    ratio,
+                    available,
+                });
+                first.collect_split_handles(first_rect, gap, handles);
+                second.collect_split_handles(second_rect, gap, handles);
+            }
+            SplitAxis::Vertical => {
+                let available = (height - gap).max(0.0);
+                let first_height = (available * ratio).max(0.0);
+                let second_height = (available - first_height).max(0.0);
+                let first_rect = [x, y, width, first_height];
+                let second_rect = [x, y + first_height + gap, width, second_height];
+                handles.push(SplitHandle {
+                    index,
+                    axis: *axis,
+                    rect: [x, y + first_height, width, gap],
+                    ratio,
+                    available,
+                });
+                first.collect_split_handles(first_rect, gap, handles);
+                second.collect_split_handles(second_rect, gap, handles);
+            }
+        }
+    }
+
+    /// Set the ratio of the `index`-th split in tree order.
+    pub fn set_ratio(&mut self, index: usize, ratio: f32) -> bool {
+        let mut seen = 0;
+        self.set_ratio_at(&mut seen, index, ratio.clamp(0.1, 0.9))
+    }
+
+    fn set_ratio_at(&mut self, seen: &mut usize, index: usize, ratio: f32) -> bool {
+        match self {
+            Self::Leaf(_) => false,
+            Self::Split {
+                ratio: current,
+                first,
+                second,
+                ..
+            } => {
+                if *seen == index {
+                    *current = ratio;
+                    true
+                } else {
+                    *seen += 1;
+                    first.set_ratio_at(seen, index, ratio)
+                        || second.set_ratio_at(seen, index, ratio)
+                }
+            }
+        }
+    }
+
+    /// Every split ratio in tree order.
+    pub fn ratios(&self) -> Vec<f32> {
+        let mut ratios = Vec::new();
+        self.collect_ratios(&mut ratios);
+        ratios
+    }
+
+    fn collect_ratios(&self, ratios: &mut Vec<f32>) {
+        if let Self::Split {
+            ratio,
+            first,
+            second,
+            ..
+        } = self
+        {
+            ratios.push(*ratio);
+            first.collect_ratios(ratios);
+            second.collect_ratios(ratios);
+        }
+    }
+
+    /// The split boundaries with their axis and the leaves they separate.
+    pub fn boundaries(
+        &self,
+        viewport: [f32; 4],
+        gap: f32,
+    ) -> Vec<(SplitAxis, [f32; 4], LeafId, LeafId)> {
+        let mut boundaries = Vec::new();
+        self.collect_boundaries(viewport, gap, &mut boundaries);
+        boundaries
+    }
+
+    fn collect_boundaries(
+        &self,
+        rect: [f32; 4],
+        gap: f32,
+        boundaries: &mut Vec<(SplitAxis, [f32; 4], LeafId, LeafId)>,
+    ) {
+        let Self::Split {
+            axis,
+            ratio,
+            first,
+            second,
+        } = self
+        else {
+            return;
+        };
+        let ratio = ratio.clamp(0.05, 0.95);
+        let [x, y, width, height] = rect;
+        let first_leaf = first.leaves().first().copied().unwrap_or(0);
+        let second_leaf = second.leaves().first().copied().unwrap_or(0);
+        match axis {
+            SplitAxis::Horizontal => {
+                let first_width = ((width - gap) * ratio).max(0.0);
+                let second_width = (width - gap - first_width).max(0.0);
+                boundaries.push((
+                    *axis,
+                    [x + first_width, y, gap, height],
+                    first_leaf,
+                    second_leaf,
+                ));
+                first.collect_boundaries([x, y, first_width, height], gap, boundaries);
+                second.collect_boundaries(
+                    [x + first_width + gap, y, second_width, height],
+                    gap,
+                    boundaries,
+                );
+            }
+            SplitAxis::Vertical => {
+                let first_height = ((height - gap) * ratio).max(0.0);
+                let second_height = (height - gap - first_height).max(0.0);
+                boundaries.push((
+                    *axis,
+                    [x, y + first_height, width, gap],
+                    first_leaf,
+                    second_leaf,
+                ));
+                first.collect_boundaries([x, y, width, first_height], gap, boundaries);
+                second.collect_boundaries(
+                    [x, y + first_height + gap, width, second_height],
+                    gap,
+                    boundaries,
+                );
+            }
+        }
+    }
+
+    fn collect_dividers(&self, rect: [f32; 4], gap: f32, dividers: &mut Vec<[f32; 4]>) {
+        let Self::Split {
+            axis,
+            ratio,
+            first,
+            second,
+        } = self
+        else {
+            return;
+        };
+        let ratio = ratio.clamp(0.05, 0.95);
+        let [x, y, width, height] = rect;
+        match axis {
+            SplitAxis::Horizontal => {
+                let first_width = ((width - gap) * ratio).max(0.0);
+                let second_width = (width - gap - first_width).max(0.0);
+                let first_rect = [x, y, first_width, height];
+                let second_rect = [x + first_width + gap, y, second_width, height];
+                dividers.push([x + first_width, y, gap, height]);
+                first.collect_dividers(first_rect, gap, dividers);
+                second.collect_dividers(second_rect, gap, dividers);
+            }
+            SplitAxis::Vertical => {
+                let first_height = ((height - gap) * ratio).max(0.0);
+                let second_height = (height - gap - first_height).max(0.0);
+                let first_rect = [x, y, width, first_height];
+                let second_rect = [x, y + first_height + gap, width, second_height];
+                dividers.push([x, y + first_height, width, gap]);
+                first.collect_dividers(first_rect, gap, dividers);
+                second.collect_dividers(second_rect, gap, dividers);
+            }
+        }
+    }
+
+    fn collect_rects(&self, rect: [f32; 4], gap: f32, rects: &mut BTreeMap<LeafId, [f32; 4]>) {
+        match self {
+            Self::Leaf(leaf) => {
+                rects.insert(*leaf, rect);
+            }
+            Self::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
+                let ratio = ratio.clamp(0.05, 0.95);
+                let [x, y, width, height] = rect;
+                match axis {
+                    SplitAxis::Horizontal => {
+                        let first_width = ((width - gap) * ratio).max(0.0);
+                        let second_width = (width - gap - first_width).max(0.0);
+                        first.collect_rects([x, y, first_width, height], gap, rects);
+                        second.collect_rects(
+                            [x + first_width + gap, y, second_width, height],
+                            gap,
+                            rects,
+                        );
+                    }
+                    SplitAxis::Vertical => {
+                        let first_height = ((height - gap) * ratio).max(0.0);
+                        let second_height = (height - gap - first_height).max(0.0);
+                        first.collect_rects([x, y, width, first_height], gap, rects);
+                        second.collect_rects(
+                            [x, y + first_height + gap, width, second_height],
+                            gap,
+                            rects,
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One tiling leaf's tabs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PaneState {
+    pub items: Vec<ResourceKey>,
+    pub selected: Option<ResourceKey>,
+}
+
+impl PaneState {
+    pub fn select(&mut self, resource: &ResourceKey) -> bool {
+        if self.items.contains(resource) {
+            self.selected = Some(resource.clone());
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn remove(&mut self, resource: &ResourceKey) -> bool {
+        let Some(index) = self.items.iter().position(|item| item == resource) else {
+            return false;
+        };
+        self.items.remove(index);
+        if self.selected.as_ref() == Some(resource) {
+            self.selected = self.items.get(index).or_else(|| self.items.last()).cloned();
+        }
+        true
+    }
+
+    pub fn selected_index(&self) -> Option<usize> {
+        let selected = self.selected.as_ref()?;
+        self.items.iter().position(|item| item == selected)
+    }
+}
+
+/// One live panel.
+pub struct Instance {
+    pub key: InstanceKey,
+    pub leaf: LeafId,
+    pub slot: SurfaceSlot,
+    pub kind: &'static str,
+    pub merge: Option<String>,
+    pub drag_policy: DragPolicy,
+    pub close_weight: i32,
+    pub instance: Box<dyn PanelInstance>,
+    /// Facts at the last lifecycle dispatch, to emit only transitions.
+    pub last_facts: InstanceFacts,
+}
+
+/// The drawer's own state, independent of what draws it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawerState {
+    pub active: Option<&'static str>,
+    pub docked_open: bool,
+    pub overlay_open: bool,
+    pub width: Option<f32>,
+    /// Transition reveal, 0..=1.
+    pub reveal: f32,
+}
+
+impl Default for DrawerState {
+    fn default() -> Self {
+        Self {
+            active: None,
+            docked_open: false,
+            overlay_open: false,
+            width: None,
+            reveal: 1.0,
+        }
+    }
+}
+
+impl DrawerState {
+    pub fn is_visible(&self) -> bool {
+        self.active.is_some() && (self.docked_open || self.overlay_open)
+    }
+}
+
+/// Client-owned collaborators the frame shares with every instance.
+#[derive(Clone, Default)]
+pub struct FrameServices {
+    pub daemon: crate::plugin::DaemonBridge,
+    pub native: crate::plugin::NativeHost,
+    pub workers: Rc<RefCell<crate::plugin::WorkerRegistry>>,
+    pub events: EventBus,
+    pub requests: crate::plugin::RequestBus,
+    pub guards: GuardArbitrator,
+    pub demands: DemandLedger,
+    pub command_wake: Option<Rc<dyn Fn()>>,
+    pub services: ServiceContainer,
+}
+
+/// Why a frame operation was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FrameError {
+    UnknownKind(&'static str),
+    UnknownDrawer(&'static str),
+    UnknownLeaf(LeafId),
+    UnknownPanel(ResourceKey),
+    SlotMismatch {
+        kind: &'static str,
+        expected: SurfaceSlot,
+        actual: SurfaceSlot,
+    },
+    DrawerMissing(&'static str),
+    FixedPanel,
+}
+
+impl std::fmt::Display for FrameError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownKind(kind) => write!(formatter, "no provider for kind: {kind}"),
+            Self::UnknownDrawer(drawer) => write!(formatter, "no drawer: {drawer}"),
+            Self::UnknownLeaf(leaf) => write!(formatter, "no leaf: {leaf}"),
+            Self::UnknownPanel(resource) => write!(formatter, "no instance: {resource}"),
+            Self::SlotMismatch {
+                kind,
+                expected,
+                actual,
+            } => write!(formatter, "panel {kind} is in {actual:?}, not {expected:?}"),
+            Self::DrawerMissing(kind) => write!(formatter, "drawer panel has no spec: {kind}"),
+            Self::FixedPanel => write!(formatter, "panel is fixed in place"),
+        }
+    }
+}
+
+impl std::error::Error for FrameError {}
+
+#[derive(Clone, Debug)]
+struct QueuedCommand {
+    source: Option<InstanceKey>,
+    command: HostCommand,
+}
+
+/// What one instance may observe about its own placement.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InstanceFacts {
+    pub visible: bool,
+    pub focused: bool,
+    pub bounds: Option<[f32; 4]>,
+    pub maximized: bool,
+    pub header_visible: bool,
+    pub clip_scope: Option<[f32; 4]>,
+    pub leaf: Option<LeafId>,
+    /// The resource selected in the active leaf at this projection.
+    pub active_resource: Option<ResourceKey>,
+    /// Every tiled resource and its leaf.
+    pub placements: Vec<(ResourceKey, LeafId)>,
+    /// Every tiling leaf id.
+    pub leaves: Vec<LeafId>,
+}
+
+/// The Workspace Frame state.
+pub struct FrameState {
+    registry: PluginRegistry,
+    snapshot: HostSnapshot,
+    services: FrameServices,
+    viewport: [f32; 4],
+    commands: Rc<RefCell<Vec<QueuedCommand>>>,
+    facts: Rc<RefCell<BTreeMap<InstanceKey, InstanceFacts>>>,
+    facts_counter: u64,
+    facts_version: Stored<Signal<u64>>,
+    tiling: TilingNode,
+    panes: BTreeMap<LeafId, PaneState>,
+    next_leaf: LeafId,
+    active_leaf: LeafId,
+    maximized: Option<LeafId>,
+    instances: BTreeMap<InstanceKey, Instance>,
+    main_page: Option<InstanceKey>,
+    drawer: DrawerState,
+    close_queue: CloseQueue,
+    close_errors: Vec<(InstanceKey, String)>,
+    toasts: Vec<(UiText, FeedbackLevel)>,
+    modals: Vec<ModalRequest>,
+    pending_workspace: Option<String>,
+    drag: crate::frame::drag::DragCoordinator,
+}
+
+impl FrameState {
+    pub fn new(
+        registry: PluginRegistry,
+        snapshot: HostSnapshot,
+        services: FrameServices,
+        viewport: [f32; 4],
+    ) -> Self {
+        Self {
+            registry,
+            snapshot,
+            services,
+            viewport,
+            commands: Rc::new(RefCell::new(Vec::new())),
+            facts: Rc::new(RefCell::new(BTreeMap::new())),
+            facts_counter: 0,
+            facts_version: stored(signal(0)),
+            tiling: TilingNode::leaf(0),
+            panes: BTreeMap::from([(0, PaneState::default())]),
+            next_leaf: 1,
+            active_leaf: 0,
+            maximized: None,
+            instances: BTreeMap::new(),
+            main_page: None,
+            drawer: DrawerState::default(),
+            close_queue: CloseQueue::new(),
+            close_errors: Vec::new(),
+            toasts: Vec::new(),
+            modals: Vec::new(),
+            pending_workspace: None,
+            drag: crate::frame::drag::DragCoordinator::default(),
+        }
+    }
+
+    pub fn registry(&self) -> &PluginRegistry {
+        &self.registry
+    }
+
+    /// Install one plugin after the frame exists; later opens see it.
+    pub fn install(
+        &mut self,
+        plugin: &dyn crate::plugin::OctariumPlugin,
+    ) -> Result<(), crate::plugin::RegistryError> {
+        self.registry.install(plugin)
+    }
+
+    /// Register one provider directly, for a composition root that owns the
+    /// provider but not a plugin wrapper.
+    pub fn register_provider(
+        &mut self,
+        provider: Rc<dyn crate::plugin::PanelProvider>,
+    ) -> Result<(), crate::plugin::RegistryError> {
+        self.registry.register_provider(provider)
+    }
+
+    pub fn snapshot(&self) -> &HostSnapshot {
+        &self.snapshot
+    }
+
+    pub fn services(&self) -> &FrameServices {
+        &self.services
+    }
+
+    pub fn guards(&self) -> &GuardArbitrator {
+        &self.services.guards
+    }
+
+    pub fn events(&self) -> &EventBus {
+        &self.services.events
+    }
+
+    pub fn requests(&self) -> &crate::plugin::RequestBus {
+        &self.services.requests
+    }
+
+    pub fn demands(&self) -> &DemandLedger {
+        &self.services.demands
+    }
+
+    pub fn viewport(&self) -> [f32; 4] {
+        self.viewport
+    }
+
+    pub fn set_viewport(&mut self, viewport: [f32; 4]) {
+        self.viewport = viewport;
+        self.sync_facts();
+    }
+
+    pub fn tiling(&self) -> &TilingNode {
+        &self.tiling
+    }
+
+    pub fn panes(&self) -> &BTreeMap<LeafId, PaneState> {
+        &self.panes
+    }
+
+    pub fn pane(&self, leaf: LeafId) -> Option<&PaneState> {
+        self.panes.get(&leaf)
+    }
+
+    pub fn active_leaf(&self) -> LeafId {
+        self.active_leaf
+    }
+
+    pub fn maximized_leaf(&self) -> Option<LeafId> {
+        self.maximized
+    }
+
+    pub fn drawer(&self) -> &DrawerState {
+        &self.drawer
+    }
+
+    pub fn drawer_mut(&mut self) -> &mut DrawerState {
+        &mut self.drawer
+    }
+
+    pub fn main_page(&self) -> Option<&InstanceKey> {
+        self.main_page.as_ref()
+    }
+
+    pub fn close_queue(&self) -> &CloseQueue {
+        &self.close_queue
+    }
+
+    pub fn take_close_errors(&mut self) -> Vec<(InstanceKey, String)> {
+        std::mem::take(&mut self.close_errors)
+    }
+
+    pub fn close_errors(&self) -> &[(InstanceKey, String)] {
+        &self.close_errors
+    }
+
+    pub fn drag(&self) -> &crate::frame::drag::DragCoordinator {
+        &self.drag
+    }
+
+    pub fn drag_mut(&mut self) -> &mut crate::frame::drag::DragCoordinator {
+        &mut self.drag
+    }
+
+    /// Begin dragging one instance; its identity is the drag's identity.
+    pub fn begin_drag(&mut self, key: &InstanceKey) -> Result<(), FrameError> {
+        let (leaf, policy) = self
+            .instances
+            .get(key)
+            .map(|instance| (instance.leaf, instance.drag_policy))
+            .ok_or_else(|| FrameError::UnknownPanel(key.resource.clone()))?;
+        if policy == DragPolicy::Fixed {
+            return Err(FrameError::FixedPanel);
+        }
+        self.drag.begin(key.clone(), leaf);
+        Ok(())
+    }
+
+    pub fn cancel_drag(&mut self) {
+        self.drag.cancel();
+    }
+
+    /// Resolve the pointer against the current tiling.
+    pub fn update_drag(&mut self, pointer: [f32; 2]) {
+        let rects = self.leaf_rects();
+        self.drag.update(&rects, pointer);
+    }
+
+    /// Apply the drop; the instance key is unchanged.
+    pub fn finish_drag(&mut self) -> Result<bool, FrameError> {
+        let mut drag = std::mem::take(&mut self.drag);
+        let result = drag.finish(self);
+        self.drag = drag;
+        result
+    }
+
+    pub fn instances(&self) -> impl Iterator<Item = &Instance> {
+        self.instances.values()
+    }
+
+    pub fn instance(&self, key: &InstanceKey) -> Option<&Instance> {
+        self.instances.get(key)
+    }
+
+    pub fn instance_count(&self) -> usize {
+        self.instances.len()
+    }
+
+    pub fn instance_for_resource(&self, resource: &ResourceKey) -> Option<&Instance> {
+        self.instances
+            .values()
+            .find(|instance| &instance.key.resource == resource)
+    }
+
+    pub fn instance_key(&self, resource: &ResourceKey) -> InstanceKey {
+        InstanceKey::new(self.snapshot.workspace_id.get(), resource.clone())
+    }
+
+    /// The rect of every visible leaf, or only the maximized one.
+    fn tiling_viewport(&self) -> [f32; 4] {
+        let mut rect = self.viewport;
+        let drawer = self.drawer_stage();
+        if drawer.visible && !drawer.mode.is_overlay() {
+            rect[2] = (rect[2] - drawer.effective_width()).max(0.);
+        }
+        rect
+    }
+
+    pub fn leaf_rects(&self) -> BTreeMap<LeafId, [f32; 4]> {
+        let viewport = self.tiling_viewport();
+        let all = self.tiling.rects(viewport, DIVIDER_GAP);
+        match self.maximized {
+            Some(leaf) if all.contains_key(&leaf) => BTreeMap::from([(leaf, viewport)]),
+            _ => all,
+        }
+    }
+
+    pub fn leaf_rect(&self, leaf: LeafId) -> Option<[f32; 4]> {
+        self.leaf_rects().get(&leaf).copied()
+    }
+
+    pub fn is_leaf_visible(&self, leaf: LeafId) -> bool {
+        self.maximized.is_none() || self.maximized == Some(leaf)
+    }
+
+    /// Divider hit rects for the current tiling; none while maximized.
+    pub fn dividers(&self) -> Vec<[f32; 4]> {
+        if self.maximized.is_some() {
+            return Vec::new();
+        }
+        self.tiling.dividers(self.tiling_viewport(), DIVIDER_GAP)
+    }
+
+    /// Interactive split handles for the current tiling; none while maximized.
+    pub fn split_handles(&self) -> Vec<SplitHandle> {
+        if self.maximized.is_some() {
+            return Vec::new();
+        }
+        self.tiling
+            .split_handles(self.tiling_viewport(), DIVIDER_GAP)
+    }
+
+    /// Launchable primary resources supplied by registered tiling providers.
+    pub fn tiling_launch_items(&self) -> Vec<(PanelDescriptor, ResourceKey)> {
+        self.registry
+            .providers()
+            .filter_map(|provider| {
+                let descriptor = provider.descriptor();
+                (descriptor.slot == SurfaceSlot::Tiling)
+                    .then(|| provider.primary_resource().map(|res| (descriptor, res)))
+                    .flatten()
+            })
+            .collect()
+    }
+
+    /// Extensible `+` menu entries contributed by all registered providers,
+    /// grouped by section and sorted by `(section, order)`.
+    pub fn add_menu_entries(&self) -> Vec<(&'static str, AddMenuEntry)> {
+        let host = self.host_bridge();
+        let mut entries: Vec<(&'static str, AddMenuEntry)> = self
+            .registry
+            .providers()
+            .flat_map(|provider| {
+                let kind = provider.descriptor().kind;
+                provider
+                    .add_menu_entries(&host)
+                    .into_iter()
+                    .map(move |entry| (kind, entry))
+            })
+            .collect();
+        entries.sort_by_key(|(_, entry)| (entry.section, entry.order));
+        entries
+    }
+
+    /// Resize one split; returns false for an unknown index.
+    pub fn set_split_ratio(&mut self, index: usize, ratio: f32) -> bool {
+        if self.tiling.set_ratio(index, ratio) {
+            self.sync_facts();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn drawer_stage(&self) -> DrawerStage {
+        let compact = self.snapshot.compact.get();
+        DrawerStage::build(
+            &self.registry,
+            &self.drawer,
+            self.viewport[2],
+            compact,
+            self.maximized.is_some(),
+        )
+    }
+
+    pub fn escape(&self, signals: EscapeSignals) -> EscapeAction {
+        escape(&self.services.guards, signals)
+    }
+
+    pub fn navigation_blocked(&self) -> bool {
+        navigation_blocked(&self.services.guards)
+    }
+
+    /// Recompute per-instance visibility, focus and bounds. The snapshot
+    /// memos read this map through a version signal, so plugins see their own
+    /// placement without touching frame state.
+    pub fn sync_facts(&mut self) {
+        let rects = self.leaf_rects();
+        let active = self.active_leaf;
+        let maximized = self.maximized.is_some();
+        let compact = self.snapshot.compact.get();
+        let active_resource = self
+            .panes
+            .get(&active)
+            .and_then(|pane| pane.selected.clone());
+        let placements: Vec<(ResourceKey, LeafId)> = self
+            .panes
+            .iter()
+            .flat_map(|(leaf, pane)| pane.items.iter().map(|item| (item.clone(), *leaf)))
+            .collect();
+        let leaves: Vec<LeafId> = self.panes.keys().copied().collect();
+        let mut facts = BTreeMap::new();
+        for instance in self.instances.values() {
+            let selected = self
+                .panes
+                .get(&instance.leaf)
+                .and_then(|pane| pane.selected.as_ref())
+                == Some(&instance.key.resource);
+            let visible = match instance.slot {
+                SurfaceSlot::Tiling => {
+                    self.main_page.is_none() && selected && self.is_leaf_visible(instance.leaf)
+                }
+                SurfaceSlot::MainPage => self.main_page.as_ref() == Some(&instance.key),
+                SurfaceSlot::RightDrawer => {
+                    self.main_page.is_none()
+                        && self.drawer.active == Some(instance.kind)
+                        && self.drawer_stage().visible
+                }
+            };
+            let bounds = visible
+                .then(|| rects.get(&instance.leaf).copied())
+                .flatten();
+            facts.insert(
+                instance.key.clone(),
+                InstanceFacts {
+                    visible,
+                    focused: visible && instance.leaf == active,
+                    bounds,
+                    maximized,
+                    header_visible: !(compact
+                        && instance
+                            .instance
+                            .hides_compact_header()
+                            .is_some_and(|hidden| hidden.get())),
+                    clip_scope: bounds,
+                    leaf: Some(instance.leaf),
+                    active_resource: active_resource.clone(),
+                    placements: placements.clone(),
+                    leaves: leaves.clone(),
+                },
+            );
+        }
+        *self.facts.borrow_mut() = facts.clone();
+        self.facts_counter = self.facts_counter.wrapping_add(1);
+        let version = self.facts_counter;
+        // Release the `Stored` borrow before notifying: observers read it.
+        if let Some(signal) = self.facts_version.try_with(|signal| *signal) {
+            signal.set(version);
+        }
+
+        // Lifecycle is a transition, never a repeated fact.
+        for instance in self.instances.values_mut() {
+            let current = facts.get(&instance.key).cloned().unwrap_or_default();
+            let previous = instance.last_facts.clone();
+            let mut events = Vec::new();
+            if current.visible != previous.visible {
+                events.push(if current.visible {
+                    LifecycleEvent::Shown
+                } else {
+                    LifecycleEvent::Hidden
+                });
+            }
+            if current.focused != previous.focused {
+                events.push(if current.focused {
+                    LifecycleEvent::Focused
+                } else {
+                    LifecycleEvent::Blurred
+                });
+            }
+            instance.last_facts = current;
+            for event in events {
+                instance.instance.on_lifecycle(event);
+            }
+        }
+    }
+
+    fn facts_memo<T: PartialEq + 'static>(
+        &self,
+        key: &InstanceKey,
+        read: impl Fn(&InstanceFacts) -> T + 'static,
+    ) -> Memo<T> {
+        let facts = self.facts.clone();
+        let version = self.facts_version;
+        let key = key.clone();
+        computed(move || {
+            version.try_with(|signal| {
+                let _version = signal.get();
+            });
+            facts
+                .borrow()
+                .get(&key)
+                .map(&read)
+                .unwrap_or_else(|| read(&InstanceFacts::default()))
+        })
+    }
+
+    /// The host snapshot one instance sees: global facts plus its own
+    /// visibility, focus, bounds and maximized state.
+    pub fn snapshot_for(&self, key: &InstanceKey) -> HostSnapshot {
+        let mut snapshot = self.snapshot.clone();
+        snapshot.visible = self.facts_memo(key, |facts| facts.visible);
+        snapshot.focused = self.facts_memo(key, |facts| facts.focused);
+        snapshot.bounds = self.facts_memo(key, |facts| facts.bounds);
+        snapshot.maximized = self.facts_memo(key, |facts| facts.maximized);
+        snapshot.header_visible = self.facts_memo(key, |facts| facts.header_visible);
+        snapshot.clip_scope = self.facts_memo(key, |facts| facts.clip_scope);
+        snapshot.leaf_id = self.facts_memo(key, |facts| facts.leaf);
+        snapshot.active_resource = self.facts_memo(key, |facts| facts.active_resource.clone());
+        snapshot.placements = self.facts_memo(key, |facts| facts.placements.clone());
+        snapshot.leaves = self.facts_memo(key, |facts| facts.leaves.clone());
+        snapshot
+    }
+
+    /// The facts last projected for one instance.
+    pub fn instance_facts(&self, key: &InstanceKey) -> InstanceFacts {
+        self.facts.borrow().get(key).cloned().unwrap_or_default()
+    }
+
+    /// The bridge one instance talks through. Commands are queued with their
+    /// source so `CloseSelf` and `ToggleMaximizeSelf` know who asked.
+    fn bridge_for(&self, source: InstanceKey) -> HostBridge {
+        let snapshot = self.snapshot_for(&source);
+        let commands = self.commands.clone();
+        let wake = self.services.command_wake.clone();
+        let sink = Rc::new(move |command: HostCommand| {
+            commands.borrow_mut().push(QueuedCommand {
+                source: Some(source.clone()),
+                command,
+            });
+            if let Some(wake) = &wake {
+                wake();
+            }
+        });
+        self.bridge(snapshot, sink)
+    }
+
+    pub fn primary_launcher(&self) -> Option<nsh_core::prelude::AnyElement> {
+        self.registry
+            .providers()
+            .find(|p| p.descriptor().primary_candidate)?
+            .mount_launcher(self.bridge(self.snapshot.clone(), self.command_sink()))
+    }
+
+    pub fn primary_empty(&self) -> Option<nsh_core::prelude::AnyElement> {
+        self.registry
+            .providers()
+            .find(|p| p.descriptor().primary_candidate)?
+            .mount_empty(
+                self.bridge(self.snapshot.clone(), self.command_sink()),
+                self.active_leaf(),
+            )
+    }
+
+    pub fn host_bridge(&self) -> HostBridge {
+        self.bridge(self.snapshot.clone(), self.command_sink())
+    }
+
+    fn bridge(&self, snapshot: HostSnapshot, sink: Rc<dyn Fn(HostCommand)>) -> HostBridge {
+        HostBridge::new(
+            snapshot,
+            HostDependencies {
+                commands: sink,
+                daemon: self.services.daemon.clone(),
+                native: self.services.native.clone(),
+                workers: self.services.workers.clone(),
+                events: self.services.events.clone(),
+                requests: self.services.requests.clone(),
+                guards: self.services.guards.clone(),
+                demands: self.services.demands.clone(),
+                services: self.services.services.clone(),
+            },
+        )
+    }
+
+    pub fn queued_commands(&self) -> usize {
+        self.commands.borrow().len()
+    }
+
+    /// Open a panel by provider kind.
+    pub fn open_panel(
+        &mut self,
+        slot: SurfaceSlot,
+        resource: ResourceKey,
+        placement: PlacementHint,
+    ) -> Result<InstanceKey, FrameError> {
+        let result = self.open_panel_inner(slot, resource, placement);
+        self.sync_facts();
+        result
+    }
+
+    fn open_panel_inner(
+        &mut self,
+        slot: SurfaceSlot,
+        resource: ResourceKey,
+        placement: PlacementHint,
+    ) -> Result<InstanceKey, FrameError> {
+        let provider = self
+            .registry
+            .provider(resource.kind)
+            .ok_or(FrameError::UnknownKind(resource.kind))?;
+        let descriptor = provider.descriptor();
+        if descriptor.slot != slot {
+            return Err(FrameError::SlotMismatch {
+                kind: descriptor.kind,
+                expected: slot,
+                actual: descriptor.slot,
+            });
+        }
+        let merge = provider.merge_key(&resource);
+        if let Some(merge) = &merge
+            && let Some(existing) = self
+                .instances
+                .values()
+                .find(|instance| instance.merge.as_deref() == Some(merge.as_str()))
+                .map(|instance| instance.key.clone())
+        {
+            self.focus_instance(&existing);
+            return Ok(existing);
+        }
+
+        match slot {
+            SurfaceSlot::Tiling => {
+                let leaf = match placement {
+                    PlacementHint::ActivePane | PlacementHint::ReuseOrActive => self.active_leaf,
+                    PlacementHint::SplitRight => self.split_active(SplitAxis::Horizontal),
+                    PlacementHint::SplitDown => self.split_active(SplitAxis::Vertical),
+                };
+                let key = self.instance_key(&resource);
+                if self.instances.contains_key(&key) {
+                    self.focus_instance(&key);
+                    return Ok(key);
+                }
+                let bridge = self.bridge_for(key.clone());
+                let instance = provider.instantiate(resource.clone(), bridge);
+                let drag_policy = provider.drag_policy();
+                self.instances.insert(
+                    key.clone(),
+                    Instance {
+                        key: key.clone(),
+                        leaf,
+                        slot,
+                        kind: descriptor.kind,
+                        merge,
+                        drag_policy,
+                        close_weight: descriptor.close_order_weight,
+                        instance,
+                        last_facts: InstanceFacts::default(),
+                    },
+                );
+                let pane = self.panes.entry(leaf).or_default();
+                if !pane.items.contains(&resource) {
+                    pane.items.push(resource.clone());
+                }
+                pane.selected = Some(resource);
+                self.active_leaf = leaf;
+                Ok(key)
+            }
+            SurfaceSlot::RightDrawer => {
+                let drawer = descriptor
+                    .drawer
+                    .as_ref()
+                    .ok_or(FrameError::DrawerMissing(descriptor.kind))?;
+                self.show_drawer(drawer.id)?;
+                Ok(self.instance_key(&ResourceKey::new(drawer.id, "drawer")))
+            }
+            SurfaceSlot::MainPage => {
+                let key = self.instance_key(&resource);
+                if !self.instances.contains_key(&key) {
+                    let bridge = self.bridge_for(key.clone());
+                    let instance = provider.instantiate(resource.clone(), bridge);
+                    let drag_policy = provider.drag_policy();
+                    self.instances.insert(
+                        key.clone(),
+                        Instance {
+                            key: key.clone(),
+                            leaf: self.active_leaf,
+                            slot,
+                            kind: descriptor.kind,
+                            merge,
+                            drag_policy,
+                            close_weight: descriptor.close_order_weight,
+                            instance,
+                            last_facts: InstanceFacts::default(),
+                        },
+                    );
+                }
+                self.main_page = Some(key.clone());
+                Ok(key)
+            }
+        }
+    }
+
+    fn split_active(&mut self, axis: SplitAxis) -> LeafId {
+        self.split_leaf(self.active_leaf, axis)
+            .expect("the active leaf exists")
+    }
+
+    fn split_leaf_inner(&mut self, leaf: LeafId, edge: SplitEdge) -> Result<LeafId, FrameError> {
+        if !self.panes.contains_key(&leaf) {
+            return Err(FrameError::UnknownLeaf(leaf));
+        }
+        self.maximized = None;
+        let fresh = self.next_leaf;
+        self.next_leaf += 1;
+        let (first, second) = if edge.before() {
+            (TilingNode::Leaf(fresh), TilingNode::Leaf(leaf))
+        } else {
+            (TilingNode::Leaf(leaf), TilingNode::Leaf(fresh))
+        };
+        let replacement = TilingNode::Split {
+            axis: edge.axis(),
+            ratio: 0.5,
+            first: Box::new(first),
+            second: Box::new(second),
+        };
+        self.tiling.replace_leaf(leaf, replacement);
+        self.panes.insert(fresh, PaneState::default());
+        self.active_leaf = fresh;
+        self.sync_facts();
+        Ok(fresh)
+    }
+
+    /// Split the active leaf and return the new leaf.
+    pub fn split(&mut self, axis: SplitAxis) -> LeafId {
+        self.split_active(axis)
+    }
+
+    /// Split one named leaf and return the new sibling.
+    pub fn split_leaf(&mut self, leaf: LeafId, axis: SplitAxis) -> Result<LeafId, FrameError> {
+        let edge = match axis {
+            SplitAxis::Horizontal => SplitEdge::Right,
+            SplitAxis::Vertical => SplitEdge::Bottom,
+        };
+        self.split_leaf_inner(leaf, edge)
+    }
+
+    /// Split one named leaf on a specific edge (`Left`/`Top` place the new leaf first).
+    pub fn split_leaf_edge(&mut self, leaf: LeafId, edge: SplitEdge) -> Result<LeafId, FrameError> {
+        self.split_leaf_inner(leaf, edge)
+    }
+
+    pub fn focus_instance(&mut self, key: &InstanceKey) {
+        let Some(instance) = self.instances.get(key) else {
+            return;
+        };
+        let leaf = instance.leaf;
+        let resource = instance.key.resource.clone();
+        if let Some(pane) = self.panes.get_mut(&leaf) {
+            pane.select(&resource);
+        }
+        self.active_leaf = leaf;
+        self.sync_facts();
+    }
+
+    pub fn focus_resource(&mut self, resource: &ResourceKey) -> Result<(), FrameError> {
+        let key = self
+            .instance_for_resource(resource)
+            .map(|instance| instance.key.clone())
+            .ok_or_else(|| FrameError::UnknownPanel(resource.clone()))?;
+        self.focus_instance(&key);
+        Ok(())
+    }
+
+    pub fn focus_leaf(&mut self, leaf: LeafId) -> Result<(), FrameError> {
+        if !self.panes.contains_key(&leaf) {
+            return Err(FrameError::UnknownLeaf(leaf));
+        }
+        self.active_leaf = leaf;
+        self.sync_facts();
+        Ok(())
+    }
+
+    pub fn close_leaf(&mut self, leaf: LeafId) -> Result<(), FrameError> {
+        let items = self
+            .panes
+            .get(&leaf)
+            .map(|pane| pane.items.clone())
+            .ok_or(FrameError::UnknownLeaf(leaf))?;
+        if items.is_empty() {
+            self.collapse_leaf(leaf);
+            self.sync_facts();
+            return Ok(());
+        }
+        for item in items {
+            self.request_close_resource(&item)?;
+        }
+        Ok(())
+    }
+
+    pub fn close_other_panels(&mut self, keep: &ResourceKey) -> Result<(), FrameError> {
+        let leaf = self
+            .instance_for_resource(keep)
+            .map(|instance| instance.leaf)
+            .ok_or_else(|| FrameError::UnknownPanel(keep.clone()))?;
+        let others: Vec<ResourceKey> = self
+            .panes
+            .get(&leaf)
+            .map(|pane| {
+                pane.items
+                    .iter()
+                    .filter(|item| *item != keep)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        for item in others {
+            self.request_close_resource(&item)?;
+        }
+        if self.instance_for_resource(keep).is_some() {
+            let _ = self.focus_resource(keep);
+        }
+        Ok(())
+    }
+
+    pub fn select(&mut self, leaf: LeafId, resource: &ResourceKey) -> bool {
+        let selected = self
+            .panes
+            .get_mut(&leaf)
+            .is_some_and(|pane| pane.select(resource));
+        if selected {
+            self.active_leaf = leaf;
+            self.sync_facts();
+        }
+        selected
+    }
+
+    /// Move one instance to another leaf without changing its identity.
+    pub fn move_panel(&mut self, key: &InstanceKey, target: LeafId) -> Result<(), FrameError> {
+        if !self.panes.contains_key(&target) {
+            return Err(FrameError::UnknownLeaf(target));
+        }
+        let (resource, source, policy) = {
+            let instance = self
+                .instances
+                .get(key)
+                .ok_or_else(|| FrameError::UnknownPanel(key.resource.clone()))?;
+            (
+                instance.key.resource.clone(),
+                instance.leaf,
+                instance.drag_policy,
+            )
+        };
+        if policy == DragPolicy::Fixed {
+            return Err(FrameError::FixedPanel);
+        }
+        if source == target {
+            return Ok(());
+        }
+        if let Some(pane) = self.panes.get_mut(&source) {
+            pane.remove(&resource);
+        }
+        let pane = self.panes.entry(target).or_default();
+        if !pane.items.contains(&resource) {
+            pane.items.push(resource.clone());
+        }
+        pane.selected = Some(resource);
+        if let Some(instance) = self.instances.get_mut(key) {
+            instance.leaf = target;
+        }
+        self.active_leaf = target;
+        self.collapse_leaf(source);
+        self.sync_facts();
+        Ok(())
+    }
+
+    /// Remove an empty leaf, giving its space to the sibling.
+    pub fn collapse_leaf(&mut self, leaf: LeafId) -> bool {
+        if self.panes.len() <= 1 {
+            return false;
+        }
+        if self
+            .panes
+            .get(&leaf)
+            .is_none_or(|pane| !pane.items.is_empty())
+        {
+            return false;
+        }
+        let Some(tiling) = self.tiling.without_leaf(leaf) else {
+            return false;
+        };
+        self.tiling = tiling;
+        self.panes.remove(&leaf);
+        if self.active_leaf == leaf {
+            self.active_leaf = self.panes.keys().next().copied().unwrap_or(0);
+        }
+        if self.maximized == Some(leaf) {
+            self.maximized = None;
+        }
+        self.sync_facts();
+        true
+    }
+
+    /// Fill an empty leaf with the first registered primary candidate.
+    pub fn ensure_primary(&mut self, leaf: LeafId) -> Result<Option<InstanceKey>, FrameError> {
+        self.ensure_primary_except(leaf, None)
+    }
+
+    fn ensure_primary_except(
+        &mut self,
+        leaf: LeafId,
+        closed: Option<&ResourceKey>,
+    ) -> Result<Option<InstanceKey>, FrameError> {
+        if self
+            .panes
+            .get(&leaf)
+            .is_none_or(|pane| !pane.items.is_empty())
+        {
+            return Ok(None);
+        }
+        let Some(kind) = self
+            .registry
+            .descriptors()
+            .find(|descriptor| {
+                descriptor.slot == SurfaceSlot::Tiling && descriptor.primary_candidate
+            })
+            .map(|descriptor| descriptor.kind)
+        else {
+            return Ok(None);
+        };
+        let Some(resource) = self
+            .registry
+            .provider(kind)
+            .and_then(|provider| provider.primary_resource())
+        else {
+            return Ok(None);
+        };
+        if Some(&resource) == closed || self.instance_for_resource(&resource).is_some() {
+            return Ok(None);
+        }
+        self.active_leaf = leaf;
+        self.open_panel(SurfaceSlot::Tiling, resource, PlacementHint::ActivePane)
+            .map(Some)
+    }
+
+    pub fn maximize(&mut self, leaf: LeafId) -> bool {
+        if self.panes.len() > 1 && self.tiling.contains(leaf) {
+            self.maximized = Some(leaf);
+            self.active_leaf = leaf;
+            self.sync_facts();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn restore_maximize(&mut self) {
+        self.maximized = None;
+        self.sync_facts();
+    }
+
+    pub fn toggle_maximize(&mut self, leaf: LeafId) -> bool {
+        if self.maximized == Some(leaf) {
+            self.restore_maximize();
+            true
+        } else {
+            self.maximize(leaf)
+        }
+    }
+
+    pub fn show_drawer(&mut self, id: &'static str) -> Result<(), FrameError> {
+        if self.registry.drawer(id).is_none() {
+            return Err(FrameError::UnknownDrawer(id));
+        }
+        let resource = ResourceKey::new(id, "drawer");
+        let key = self.instance_key(&resource);
+        if !self.instances.contains_key(&key) {
+            let provider = self
+                .registry
+                .provider(id)
+                .ok_or(FrameError::UnknownKind(id))?;
+            let bridge = self.bridge_for(key.clone());
+            let instance = provider.instantiate(resource.clone(), bridge);
+            let drag_policy = provider.drag_policy();
+            self.instances.insert(
+                key.clone(),
+                Instance {
+                    key,
+                    leaf: self.active_leaf,
+                    slot: SurfaceSlot::RightDrawer,
+                    kind: id,
+                    merge: None,
+                    drag_policy,
+                    close_weight: 100,
+                    instance,
+                    last_facts: InstanceFacts::default(),
+                },
+            );
+        }
+        if self.drawer.active != Some(id) {
+            self.drawer.width = None;
+            if let Some(previous) = self.drawer.active {
+                self.remove_drawer_instances(previous);
+            }
+        }
+        self.drawer.active = Some(id);
+        self.drawer.docked_open = true;
+        self.drawer.overlay_open = true;
+        self.sync_facts();
+        Ok(())
+    }
+
+    pub fn close_drawer(&mut self) {
+        let active = self.drawer.active;
+        self.drawer.active = None;
+        self.drawer.docked_open = false;
+        self.drawer.overlay_open = false;
+        self.drawer.width = None;
+        self.drawer.reveal = 1.0;
+        if let Some(id) = active {
+            self.remove_drawer_instances(id);
+        }
+        self.sync_facts();
+    }
+
+    fn remove_drawer_instances(&mut self, id: &'static str) {
+        let closed: Vec<InstanceKey> = self
+            .instances
+            .values()
+            .filter(|instance| instance.slot == SurfaceSlot::RightDrawer && instance.kind == id)
+            .map(|instance| instance.key.clone())
+            .collect();
+        for key in closed {
+            self.instances.remove(&key);
+        }
+    }
+
+    pub fn set_drawer_width(&mut self, width: Option<f32>) {
+        self.drawer.width = width;
+        self.sync_facts();
+    }
+
+    pub fn set_drawer_reveal(&mut self, reveal: f32) {
+        self.drawer.reveal = reveal.clamp(0.0, 1.0);
+        self.sync_facts();
+    }
+
+    /// Ask one panel to close. The queue keeps custody of an asynchronous job.
+    pub fn request_close(&mut self, key: &InstanceKey) -> Result<(), FrameError> {
+        self.request_close_many(std::slice::from_ref(key))
+    }
+
+    /// Ask several panels to close as one interaction.
+    ///
+    /// Each provider is asked once for its aggregate summary, so a group of
+    /// running sessions contributes one dialog row, not one per tab.
+    pub fn request_close_many(&mut self, keys: &[InstanceKey]) -> Result<(), FrameError> {
+        let mut unique: Vec<InstanceKey> = Vec::new();
+        for key in keys {
+            if !unique.contains(key) {
+                unique.push(key.clone());
+            }
+        }
+        let mut pending = Vec::new();
+        for key in &unique {
+            let instance = self
+                .instances
+                .get(key)
+                .ok_or_else(|| FrameError::UnknownPanel(key.resource.clone()))?;
+            pending.push((
+                key.clone(),
+                instance.kind,
+                instance.close_weight,
+                instance.instance.close_kind(),
+                instance.instance.begin_close(),
+            ));
+        }
+
+        let mut summaries: BTreeMap<&'static str, Option<ClosePromptItem>> = BTreeMap::new();
+        let mut attached: std::collections::BTreeSet<&'static str> =
+            std::collections::BTreeSet::new();
+        for kind in pending
+            .iter()
+            .map(|entry| entry.1)
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            let targets: Vec<&dyn PanelInstance> = pending
+                .iter()
+                .filter(|entry| entry.1 == kind)
+                .filter_map(|entry| self.instances.get(&entry.0))
+                .map(|instance| &*instance.instance)
+                .collect();
+            let summary = self
+                .registry
+                .provider(kind)
+                .and_then(|provider| provider.close_summary(&targets));
+            summaries.insert(kind, summary);
+        }
+
+        for (key, kind, weight, close_kind, begin) in pending {
+            let prompt = match close_kind {
+                CloseKind::Direct => None,
+                CloseKind::Confirm(mut prompt) | CloseKind::Decide(mut prompt) => {
+                    // One provider summary per group, attached to its first
+                    // entry; the queue summary merges entries.
+                    if attached.insert(kind) {
+                        if let Some(item) = summaries.get(&kind).cloned().flatten() {
+                            prompt.items = vec![item];
+                        }
+                    } else {
+                        prompt.items.clear();
+                    }
+                    Some(prompt)
+                }
+            };
+            match begin {
+                Err(error) => self.close_errors.push((key, error)),
+                Ok(job) if prompt.is_none() && job.is_none() => self.remove_instance(&key),
+                Ok(job) => {
+                    self.close_queue.push(key, weight, prompt, job);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn request_close_resource(&mut self, resource: &ResourceKey) -> Result<(), FrameError> {
+        let key = self
+            .instance_for_resource(resource)
+            .map(|instance| instance.key.clone())
+            .ok_or_else(|| FrameError::UnknownPanel(resource.clone()))?;
+        self.request_close(&key)
+    }
+
+    /// Run the mutations the user confirmed.
+    pub fn confirm_close(&mut self) {
+        self.close_queue.confirm();
+        self.poll_close();
+    }
+
+    /// Answer a save/discard/keep prompt.
+    pub fn decide_close(&mut self, decision: crate::frame::close::CloseDecision) {
+        self.close_queue.decide(decision);
+        self.poll_close();
+    }
+
+    pub fn cancel_close(&mut self) {
+        self.close_queue.cancel();
+        self.poll_close();
+    }
+
+    /// Poll running close jobs; settled targets leave the frame.
+    pub fn poll_close(&mut self) -> Vec<CloseOutcome> {
+        let outcomes = self.close_queue.poll();
+        for outcome in &outcomes {
+            match outcome {
+                CloseOutcome::Closed(key) => {
+                    self.remove_instance(key);
+                }
+                CloseOutcome::Cancelled(_) => {
+                    // The close was abandoned: the panel stays exactly as it was.
+                }
+                CloseOutcome::Failed(key, error) => {
+                    self.close_errors.push((key.clone(), error.clone()));
+                }
+            }
+        }
+        outcomes
+    }
+
+    fn remove_instance(&mut self, key: &InstanceKey) {
+        let Some(instance) = self.instances.remove(key) else {
+            return;
+        };
+        instance.instance.on_lifecycle(LifecycleEvent::Disposed);
+        if let Some(pane) = self.panes.get_mut(&instance.leaf) {
+            pane.remove(&instance.key.resource);
+        }
+        if instance.slot == SurfaceSlot::RightDrawer && self.drawer.active == Some(instance.kind) {
+            self.close_drawer();
+        }
+        if self.main_page.as_ref() == Some(key) {
+            self.main_page = None;
+        }
+        let leaf = instance.leaf;
+        if instance.slot == SurfaceSlot::Tiling && !self.collapse_leaf(leaf) {
+            let _ = self.ensure_primary_except(leaf, Some(&key.resource));
+        }
+        self.sync_facts();
+    }
+
+    pub fn take_toasts(&mut self) -> Vec<(UiText, FeedbackLevel)> {
+        std::mem::take(&mut self.toasts)
+    }
+
+    pub fn take_modals(&mut self) -> Vec<ModalRequest> {
+        std::mem::take(&mut self.modals)
+    }
+
+    pub fn take_workspace_switch(&mut self) -> Option<String> {
+        self.pending_workspace.take()
+    }
+
+    /// Apply every command plugins queued since the last drain.
+    pub fn drain_commands(&mut self) -> Vec<Result<(), FrameError>> {
+        let queued: Vec<QueuedCommand> = self.commands.borrow_mut().drain(..).collect();
+        let results: Vec<Result<(), FrameError>> = queued
+            .into_iter()
+            .map(|queued| self.apply_command(queued.source.as_ref(), queued.command))
+            .collect();
+        self.sync_facts();
+        results
+    }
+
+    pub fn apply_command(
+        &mut self,
+        source: Option<&InstanceKey>,
+        command: HostCommand,
+    ) -> Result<(), FrameError> {
+        match command {
+            HostCommand::OpenPanel {
+                slot,
+                resource,
+                placement,
+            } => self.open_panel(slot, resource, placement).map(|_| ()),
+            HostCommand::SendToPanel {
+                resource,
+                action,
+                payload,
+            } => {
+                let keys: Vec<InstanceKey> = self
+                    .instances
+                    .values()
+                    .filter(|instance| instance.key.resource == resource)
+                    .map(|instance| instance.key.clone())
+                    .collect();
+                if keys.is_empty() {
+                    return Err(FrameError::UnknownPanel(resource));
+                }
+                for key in keys {
+                    if let Some(instance) = self.instances.get(&key) {
+                        instance.instance.handle_action(&action, &payload);
+                    }
+                }
+                Ok(())
+            }
+            HostCommand::FocusPanel(resource) => self.focus_resource(&resource),
+            HostCommand::ClosePanel(resource) => self.request_close_resource(&resource),
+            HostCommand::SplitLeaf { leaf, axis } => self.split_leaf(leaf, axis).map(|_| ()),
+            HostCommand::ToggleMaximizeLeaf(leaf) => {
+                self.toggle_maximize(leaf);
+                Ok(())
+            }
+            HostCommand::CloseOtherPanels(resource) => self.close_other_panels(&resource),
+            HostCommand::CloseLeaf(leaf) => self.close_leaf(leaf),
+            HostCommand::FocusLeaf(leaf) => self.focus_leaf(leaf),
+            HostCommand::InvokeAddMenu { kind, id, leaf } => {
+                let _ = self.focus_leaf(leaf);
+                if let Some(provider) = self.registry.provider(kind) {
+                    provider.invoke_add_menu(id, leaf, self.host_bridge());
+                }
+                Ok(())
+            }
+            HostCommand::ResizeSplit { index, ratio } => {
+                self.set_split_ratio(index, ratio);
+                Ok(())
+            }
+            HostCommand::ResetSplit(index) => {
+                self.set_split_ratio(index, 0.5);
+                Ok(())
+            }
+            HostCommand::BeginTabDrag(resource) => {
+                let key = self
+                    .instance_for_resource(&resource)
+                    .map(|instance| instance.key.clone())
+                    .ok_or(FrameError::UnknownPanel(resource))?;
+                self.begin_drag(&key)
+            }
+            HostCommand::UpdateTabDrag(pointer) => {
+                self.update_drag(pointer);
+                Ok(())
+            }
+            HostCommand::FinishTabDrag => self.finish_drag().map(|_| ()),
+            HostCommand::CancelTabDrag => {
+                self.cancel_drag();
+                Ok(())
+            }
+            HostCommand::ShowDrawer(id) => self.show_drawer(id),
+            HostCommand::CloseDrawer => {
+                self.close_drawer();
+                Ok(())
+            }
+            HostCommand::ToggleMaximizeSelf => {
+                let leaf = source
+                    .and_then(|key| self.instances.get(key))
+                    .map(|instance| instance.leaf)
+                    .unwrap_or(self.active_leaf);
+                self.toggle_maximize(leaf);
+                Ok(())
+            }
+            HostCommand::CloseSelf => {
+                let key = source
+                    .cloned()
+                    .ok_or_else(|| FrameError::UnknownPanel(ResourceKey::new("frame", "self")))?;
+                self.request_close(&key)
+            }
+            HostCommand::SwitchWorkspace(workspace) => {
+                self.pending_workspace = Some(workspace);
+                Ok(())
+            }
+            HostCommand::ShowToast { message, level } => {
+                self.toasts.push((message, level));
+                Ok(())
+            }
+            HostCommand::RequestModal(request) => {
+                self.modals.push(request);
+                Ok(())
+            }
+        }
+    }
+
+    /// Dispatch a command as if one instance had sent it.
+    pub fn dispatch_from(
+        &mut self,
+        source: Option<&InstanceKey>,
+        command: HostCommand,
+    ) -> Result<(), FrameError> {
+        self.apply_command(source, command)
+    }
+
+    /// A `'static` sink over this frame's command queue, for rendered
+    /// controls that cannot borrow the frame.
+    pub fn command_sink(&self) -> Rc<dyn Fn(HostCommand)> {
+        let commands = self.commands.clone();
+        let wake = self.services.command_wake.clone();
+        Rc::new(move |command| {
+            commands.borrow_mut().push(QueuedCommand {
+                source: None,
+                command,
+            });
+            if let Some(wake) = &wake {
+                wake();
+            }
+        })
+    }
+
+    /// Replace the whole layout; used by persistence after validation.
+    pub(crate) fn reset_layout(
+        &mut self,
+        tiling: TilingNode,
+        panes: BTreeMap<LeafId, PaneState>,
+        active_leaf: LeafId,
+        maximized: Option<LeafId>,
+    ) {
+        self.tiling = tiling;
+        self.panes = panes;
+        self.active_leaf = active_leaf;
+        self.maximized = maximized;
+        self.next_leaf = self.panes.keys().copied().max().unwrap_or(0) + 1;
+        self.instances.clear();
+        self.main_page = None;
+        self.close_queue = CloseQueue::new();
+        self.close_errors.clear();
+        self.drawer = DrawerState::default();
+        self.toasts.clear();
+        self.modals.clear();
+        self.pending_workspace = None;
+        self.sync_facts();
+    }
+
+    /// Create one instance bound to an existing leaf without touching the
+    /// pane's tab list; persistence restores the list separately.
+    pub(crate) fn instantiate_at(
+        &mut self,
+        resource: &ResourceKey,
+        leaf: LeafId,
+    ) -> Result<InstanceKey, FrameError> {
+        let key = self.instance_key(resource);
+        if self.instances.contains_key(&key) {
+            return Ok(key);
+        }
+        let provider = self
+            .registry
+            .provider(resource.kind)
+            .ok_or(FrameError::UnknownKind(resource.kind))?;
+        let descriptor = provider.descriptor();
+        let merge = provider.merge_key(resource);
+        let drag_policy = provider.drag_policy();
+        let bridge = self.bridge_for(key.clone());
+        let instance = provider.instantiate(resource.clone(), bridge);
+        self.instances.insert(
+            key.clone(),
+            Instance {
+                key: key.clone(),
+                leaf,
+                slot: descriptor.slot,
+                kind: descriptor.kind,
+                merge,
+                drag_policy,
+                close_weight: descriptor.close_order_weight,
+                instance,
+                last_facts: InstanceFacts::default(),
+            },
+        );
+        Ok(key)
+    }
+
+    pub(crate) fn set_pane(
+        &mut self,
+        leaf: LeafId,
+        items: Vec<ResourceKey>,
+        selected: Option<ResourceKey>,
+    ) {
+        if let Some(pane) = self.panes.get_mut(&leaf) {
+            pane.selected = selected.filter(|selected| items.contains(selected));
+            pane.items = items;
+            if pane.selected.is_none() {
+                pane.selected = pane.items.first().cloned();
+            }
+        }
+        self.sync_facts();
+    }
+
+    pub(crate) fn set_drawer_state(&mut self, drawer: DrawerState) {
+        self.drawer = drawer;
+    }
+}

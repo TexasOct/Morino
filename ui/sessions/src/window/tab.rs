@@ -6,14 +6,8 @@
 //! carries a cold or still-loading session.
 mod activity;
 mod drag;
-pub mod host;
 
 pub use activity::{SessionActivityTracker, SessionTabSnapshot};
-pub use host::{
-    SessionRowFacts, SessionTabHost, drag_identity as session_drag_identity,
-    primary as session_primary, restore_host as session_restore_host,
-    restore_selection as session_restore_selection, select as session_select,
-};
 pub mod saved;
 
 pub use drag::source_selection_after_drag;
@@ -21,22 +15,20 @@ pub use drag::source_selection_after_drag;
 use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
-use octarium_api::SessionKey;
 use octarium_domain::RuntimeState;
 use octarium_domain::workspace::TerminalAgentKind;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_plugin_wire::KindId;
+use octarium_ui_surface::frame::close::{CloseKind, ClosePrompt, ClosePromptItem};
 use octarium_ui_theme::{
     brand::{self, AgentMark},
-    style::{self, StatusLight},
+    style,
 };
-use octarium_ui_window::{
-    plugin::{SavedTab, TabParts},
-    window::{
-        close::{CloseKind, ClosePrompt},
-        rename::RenameError,
-    },
-};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RenameError {
+    Empty,
+    Invalid,
+}
 
 pub type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 /// The session's observed settings entry, when the window has one.
@@ -75,17 +67,6 @@ impl SessionTabFacts {
         }
     }
 
-    /// Persist the same label the tab shows as this feature's own envelope.
-    pub fn saved(&self, key: &SessionKey) -> SavedTab {
-        // Identity only: display metadata travels in the layout's shared tab
-        // labels, so a title or agent change does not rewrite the tab payload.
-        SavedTab::new(
-            super::identity::KIND_ID,
-            SAVED_SCHEMA,
-            serde_json::json!({ "session": key }),
-        )
-    }
-
     /// The close title and identity mark this session shows: an observed row
     /// wins unless it is still loading history, and a saved label fills a cold
     /// or unnamed session.
@@ -122,8 +103,6 @@ impl SessionTabFacts {
 pub struct SessionTab {
     pub facts: SessionTabFacts,
     pub state: Option<RuntimeState>,
-    /// The activity light, absent when the host only projects labels.
-    pub status: Option<Memo<StatusLight>>,
     /// Localized copy, absent when the host only asks for close policy.
     pub copy: Option<Copy>,
 }
@@ -137,7 +116,7 @@ impl SessionTab {
         self.facts.merged().1
     }
 
-    fn title(&self) -> String {
+    pub fn title(&self) -> String {
         let raw = self.close_title();
         if raw.trim().is_empty() || raw == "Untitled session" {
             match self.copy {
@@ -168,15 +147,7 @@ impl SessionTab {
 }
 
 impl SessionTab {
-    /// This tab's appearance as data.
-    pub fn parts(&self) -> TabParts {
-        let mut parts = TabParts::new(self.title(), self.decoration());
-        parts.close_title = self.close_title();
-        parts.accessibility = self.accessibility();
-        parts
-    }
-
-    fn accessibility(&self) -> String {
+    pub fn accessibility(&self) -> String {
         let title = self.title();
         let status = self
             .state
@@ -204,18 +175,13 @@ impl SessionTab {
         }
     }
 
-    fn decoration(&self) -> AnyElement {
+    pub fn decoration(&self) -> AnyElement {
         let agent = self.agent();
         let brand = |agent: Option<&'static AgentMark>| match agent {
             Some(mark) => brand::mark_icon(mark).into_element(),
             None => style::icon("message-square").into_element(),
         };
-        match self.status {
-            Some(status) => {
-                octarium_ui_window::dock::marks::status_mark(status, brand(agent)).into_element()
-            }
-            None => brand(agent),
-        }
+        brand(agent)
     }
 }
 
@@ -231,30 +197,13 @@ pub fn validate_session_title(name: &str) -> Result<(), RenameError> {
     Ok(())
 }
 
-/// What the window knows about sessions, for counting.
-pub struct CloseSnapshot {
-    pub states: Vec<RuntimeState>,
-}
-pub fn close_summary(
-    snapshot: &CloseSnapshot,
-) -> Option<octarium_ui_window::window::close::ClosePromptItem> {
-    let count = snapshot
-        .states
-        .iter()
-        .filter(|state| state.blocks_archive())
-        .count();
-    (count > 0).then(|| octarium_ui_window::window::close::ClosePromptItem {
-        icon: "message-square",
+pub fn close_summary(count: usize) -> Option<ClosePromptItem> {
+    (count > 0).then(|| ClosePromptItem {
+        weight: 10,
         label: UiText::message(MessageId::WorkspaceCloseCountSessions)
             .with_arg("count", UiValue::Unsigned(count as u64)),
-        danger: true,
     })
 }
-
-/// The schema of one saved Sessions tab payload.
-pub const SAVED_SCHEMA: u32 = 1;
-
-pub const KIND_ID: KindId = super::identity::KIND_ID;
 
 /// A captured session rename: the admission facts the window must still see.
 #[derive(Clone)]
@@ -305,11 +254,10 @@ pub fn session_close_prompt(title: &str) -> ClosePrompt {
     ClosePrompt::new(
         UiText::message(MessageId::SessionConfirmCloseTitle)
             .with_arg("title", UiValue::Text(title.to_owned())),
-        UiText::message(MessageId::SessionConfirmCloseDetail),
+        UiText::message(MessageId::NoticeStopAndClose),
+        UiText::message(MessageId::WindowCloseCancel),
     )
-    .with_confirm_label(UiText::message(MessageId::NoticeStopAndClose))
-    .with_danger(true)
-    .with_icon("message-square")
+    .with_detail(UiText::message(MessageId::SessionConfirmCloseDetail))
 }
 
 #[cfg(test)]

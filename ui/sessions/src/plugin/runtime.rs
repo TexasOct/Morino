@@ -1107,7 +1107,9 @@ impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
         let now = Instant::now();
         match event {
             WorkerEvent::Connected => self.connected = true,
-            WorkerEvent::SelectStarted { request, workspace } => {
+            WorkerEvent::SelectStarted {
+                request, workspace, ..
+            } => {
                 let mut cx = worker_cx(host, self.env.request.clone(), now);
                 self.on_select_started(request, workspace, &(), &mut cx);
             }

@@ -95,6 +95,10 @@ pub struct ComposerFocus {
 #[derive(Clone, Copy)]
 pub struct ComposerPaneActive(pub nsh_core::prelude::Memo<bool>);
 
+/// The selected family for native text entry, shared across retained hosts.
+#[derive(Clone, Copy)]
+pub struct ComposerFont(pub nsh_core::prelude::Memo<Option<String>>);
+
 /// Live client keymap shared by the two retained composer surfaces.
 #[derive(Clone, Copy)]
 pub struct ComposerShortcuts(

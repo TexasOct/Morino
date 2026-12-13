@@ -2,21 +2,16 @@ use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
+use octarium_ui_surface::frame::{
+    LeafId, Placements, Projection, RetainedContent, retained_tile_body_with_header,
+};
+use octarium_ui_surface::plugin::InstanceKey;
 use octarium_ui_syntax::service::SyntaxService;
-use octarium_ui_window::dock::{
-    retained::RetainedContent,
-    retained_tile_body_with_header,
-    tiling::{LeafId, Projection},
-};
-use octarium_ui_window::{
-    placement::{LeafSurface, Placements, ResourcePlacementId},
-    plugin::TabItem,
-};
 
 use crate::{
     browser::FilesScope,
     editor::Editor,
-    plugin::kernel::{FileResource, FileTabData, tab_key},
+    plugin::identity::{FileResource, workspace_scope},
 };
 
 use super::{DocumentHost, DocumentKey, RetainedEditors, document_hosts};
@@ -81,13 +76,11 @@ impl RetainedContent for FileDock {
 
 impl FileDock {
     fn owner(&self, key: &DocumentKey) -> Option<LeafId> {
-        let resource = ResourcePlacementId {
-            workspace: key.workspace.clone(),
-            resource: FileResource::new(key.workspace.clone(), key.file.clone(), key.incarnation)
-                .id(),
-        };
-        self.placements
-            .with(|p| p.resources.get(&resource).copied())
+        let instance = InstanceKey::new(
+            workspace_scope(&key.workspace),
+            FileResource::new(key.workspace.clone(), key.file.clone(), key.incarnation).id(),
+        );
+        self.placements.with(|p| p.leaf_of(&instance))
     }
 
     fn selected(&self, key: &DocumentKey) -> Option<LeafId> {
@@ -95,21 +88,12 @@ impl FileDock {
         if (self.selected_workspace)().as_ref() != Some(&key.workspace) {
             return None;
         }
-        let item = TabItem::new(
-            tab_key(&key.workspace, &key.file),
-            FileTabData::new(key.workspace.clone(), key.file.clone()),
+        let instance = InstanceKey::new(
+            workspace_scope(&key.workspace),
+            FileResource::new(key.workspace.clone(), key.file.clone(), key.incarnation).id(),
         );
-        self.placements.with(|placements| {
-            placements
-                .presents(
-                    &key.workspace,
-                    leaf,
-                    &item,
-                    (self.primary_surface)(leaf),
-                    LeafSurface::Secondary,
-                )
-                .then_some(leaf)
-        })
+        self.placements
+            .with(|placements| placements.presents(&instance, leaf).then_some(leaf))
     }
 
     fn tile(self: &Rc<Self>, host: DocumentHost) -> AnyElement {

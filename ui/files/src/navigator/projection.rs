@@ -13,7 +13,7 @@ pub enum TreeProjectionKind {
     UnsupportedFilename { count: usize },
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize)]
 pub enum TreeProjectionKey {
     Node(FilesTreePath),
     Sentinel(FilesTreePath),

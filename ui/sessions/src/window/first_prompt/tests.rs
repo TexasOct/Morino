@@ -24,7 +24,7 @@ fn creation_follow_requires_a_matching_receipt_and_observed_row() {
     let rows = [row];
     let receipt = (2, key.clone());
     let active = LeafSelection {
-        leaf: LeafId(0),
+        leaf: 0,
         primary_surface: true,
         selected: None,
     };

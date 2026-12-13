@@ -22,8 +22,8 @@ pub mod navigator;
 pub mod plugin;
 pub mod ports;
 pub mod runtime;
+pub mod surface;
 pub mod view;
-pub mod window;
 
 pub use navigator::{
     model::{

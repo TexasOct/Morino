@@ -1,0 +1,170 @@
+//! The plugin contract: a plugin registers providers, a provider makes
+//! instances, an instance owns one panel's body and lifetime.
+
+use nsh_core::prelude::{AnyElement, Memo};
+use octarium_i18n::message::UiText;
+
+use crate::{
+    frame::{
+        LeafId,
+        close::{CloseJob, CloseKind, ClosePromptItem},
+    },
+    plugin::{
+        ResourceKey, bridge::HostBridge, descriptor::PanelDescriptor, registry::PluginRegistry,
+    },
+};
+
+/// Section grouping for a tiling pane's `+` menu.
+///
+/// Rendering walks sections in declaration order; `Profile` starts a new
+/// visual group separated by a hairline divider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AddMenuSection {
+    Primary,
+    Profile,
+    Agent,
+}
+
+impl AddMenuSection {
+    pub const ALL: [Self; 3] = [Self::Primary, Self::Profile, Self::Agent];
+
+    /// Whether this section opens a new group with a leading separator.
+    pub fn starts_group(self) -> bool {
+        matches!(self, Self::Profile)
+    }
+}
+
+/// Leading artwork for one `+` menu entry.
+pub enum AddMenuIcon {
+    Named(&'static str),
+    Element(AnyElement),
+}
+
+/// One extensible contribution to a tiling pane's `+` menu.
+pub struct AddMenuEntry {
+    pub id: &'static str,
+    pub section: AddMenuSection,
+    pub order: u16,
+    pub icon: AddMenuIcon,
+    pub label: UiText,
+    pub disabled: bool,
+}
+
+/// Tab-level presentation supplied by an instance.
+pub struct TabPresentation {
+    pub title: Memo<String>,
+    pub close_title: Memo<String>,
+    pub accessibility: Memo<String>,
+    pub dirty: Memo<bool>,
+    pub decoration: std::rc::Rc<dyn Fn() -> AnyElement>,
+}
+
+/// How an instance may be dragged.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DragPolicy {
+    /// Move between leaves, keeping the instance identity.
+    Movable,
+    /// Reorder tabs inside one leaf only.
+    ReorderOnly,
+    /// Not draggable.
+    Fixed,
+}
+
+/// A lifecycle fact delivered to an instance after the frame changes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LifecycleEvent {
+    Shown,
+    Hidden,
+    Focused,
+    Blurred,
+    WorkspaceChanged,
+    Disposed,
+}
+
+/// One mounted panel body.
+///
+/// Object safe on purpose: the frame stores `Box<dyn PanelInstance>` and
+/// never learns a feature type.
+pub trait PanelInstance: 'static {
+    /// The body. A retained instance's `mount` is called exactly once.
+    fn mount(&self) -> AnyElement;
+
+    /// A main page may replace the workspace directory while it is active.
+    fn mount_navigation(&self, _on_select: std::rc::Rc<dyn Fn()>) -> Option<AnyElement> {
+        None
+    }
+
+    fn tab_presentation(&self) -> Option<TabPresentation> {
+        None
+    }
+
+    /// Whether a Compact layout may hide the pane header and fill the screen.
+    /// The memo is created once by the instance; `None` keeps the header.
+    fn hides_compact_header(&self) -> Option<Memo<bool>> {
+        None
+    }
+
+    fn close_kind(&self) -> CloseKind {
+        CloseKind::Direct
+    }
+
+    /// Start closing. `Ok(None)` means it closed synchronously; a job keeps
+    /// custody in the frame's close queue.
+    fn begin_close(&self) -> Result<Option<Box<dyn CloseJob>>, String> {
+        Ok(None)
+    }
+
+    fn handle_action(&self, _action: &str, _payload: &serde_json::Value) {}
+
+    fn on_lifecycle(&self, _event: LifecycleEvent) {}
+}
+
+/// A factory for one kind of panel.
+pub trait PanelProvider: 'static {
+    fn descriptor(&self) -> PanelDescriptor;
+
+    /// Optional workspace-level controls available even before a tab opens.
+    fn mount_launcher(&self, _host: HostBridge) -> Option<AnyElement> {
+        None
+    }
+
+    /// Optional content for a connected workspace without an open panel.
+    fn mount_empty(&self, _host: HostBridge, _leaf: u64) -> Option<AnyElement> {
+        None
+    }
+
+    /// The initial resource a primary provider offers for an empty pane.
+    fn primary_resource(&self) -> Option<ResourceKey> {
+        Some(ResourceKey::new(self.descriptor().kind, "primary"))
+    }
+
+    /// Contributions this provider adds to a tiling pane's `+` menu.
+    fn add_menu_entries(&self, _host: &HostBridge) -> Vec<AddMenuEntry> {
+        Vec::new()
+    }
+
+    /// Handle activation of one of this provider's `+` menu entries in `leaf`.
+    fn invoke_add_menu(&self, _id: &'static str, _leaf: LeafId, _host: HostBridge) {}
+
+    /// Two resources with the same merge key share one instance.
+    fn merge_key(&self, _resource: &ResourceKey) -> Option<String> {
+        None
+    }
+
+    fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance>;
+
+    fn drag_policy(&self) -> DragPolicy {
+        DragPolicy::Movable
+    }
+
+    /// One aggregated line for a multi-target close, sorted by weight.
+    fn close_summary(&self, _targets: &[&dyn PanelInstance]) -> Option<ClosePromptItem> {
+        None
+    }
+}
+
+/// One installed feature: registers every provider it owns.
+pub trait OctariumPlugin: 'static {
+    fn id(&self) -> &'static str;
+    fn register(&self, registry: &mut PluginRegistry);
+}

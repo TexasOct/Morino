@@ -76,27 +76,15 @@ fn session(name: &str) -> SessionKey {
 #[test]
 fn a_saved_session_restores_as_a_session_tab() {
     let key = session("one");
-    let saved = SavedTab::new(
-        crate::window::identity::KIND_ID,
-        super::super::SAVED_SCHEMA,
-        serde_json::json!({ "session": key, "title": "One", "agent": null }),
-    );
-    assert_eq!(restore_saved_tab(&saved), Some(key));
+    let saved = crate::window::identity::resource(&key);
+    assert_eq!(crate::window::identity::session(&saved), Some(key));
 }
 
 #[test]
 fn only_session_payloads_belong_to_this_kind() {
-    let key = session("one");
-    let foreign = SavedTab::new(
-        octarium_ui_plugin_wire::KindId::from_static("git"),
-        1,
-        serde_json::json!({ "session": key }),
-    );
-    assert!(restore_saved_tab(&foreign).is_none());
-    let newer = SavedTab::new(
-        crate::window::identity::KIND_ID,
-        super::super::SAVED_SCHEMA + 1,
-        serde_json::json!({ "session": key }),
-    );
-    assert!(restore_saved_tab(&newer).is_none());
+    let saved = crate::window::identity::resource(&session("one"));
+    let foreign = PanelResource::new("git", saved.key);
+    assert!(crate::window::identity::session(&foreign).is_none());
+    let malformed = PanelResource::new(crate::surface::SESSION_KIND, "{}");
+    assert!(crate::window::identity::session(&malformed).is_none());
 }

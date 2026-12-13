@@ -7,17 +7,18 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_domain::{files::valid_entry_name, workspace::WorkspaceFileId};
 use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_plugin_wire::KindId;
-use octarium_ui_theme::style::dimension;
-use octarium_ui_window::{
-    plugin::TabParts,
-    window::{
-        close::{CloseKind, ClosePrompt},
-        rename::RenameError,
-    },
-};
+use octarium_ui_surface::frame::close::{CloseKind, ClosePrompt, ClosePromptItem};
 
-use super::icons::file_source;
+/// Why a candidate file name is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenameError {
+    Empty,
+    TooLong,
+    Invalid,
+    Duplicate,
+    Unavailable,
+}
+
 use crate::view::editor::FileTabLabel;
 
 pub type Copy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
@@ -33,38 +34,6 @@ pub struct FileTab<'a> {
 }
 
 impl FileTab<'_> {
-    /// This tab's appearance as data.
-    pub fn parts(&self) -> TabParts {
-        let name = self.entry_name();
-        let mut parts = TabParts::new(
-            self.title(),
-            nsh_core::element::svg(move || file_source(&name))
-                .size(px(dimension::FILE_TREE_ICON))
-                .flex_none()
-                .into_element(),
-        );
-        parts.close_title = self.title();
-        parts.accessibility = self.accessibility();
-        parts.dirty = self.dirty();
-        parts
-    }
-
-    fn accessibility(&self) -> String {
-        let (message, argument) = if self.dirty() {
-            (MessageId::FileTabDirty, "name")
-        } else {
-            (MessageId::ShellSelectFile, "title")
-        };
-        let qualified = self.qualified();
-        match self.copy {
-            Some(copy) => copy.with(|i18n| {
-                i18n.borrow_mut()
-                    .tr(message, &[(argument, UiValue::Text(qualified))])
-            }),
-            None => qualified,
-        }
-    }
-
     pub fn entry_name(&self) -> String {
         file_entry_name(self.file)
     }
@@ -78,15 +47,6 @@ impl FileTab<'_> {
     /// The label close menus and confirmations use.
     pub fn close_title(&self) -> String {
         self.title()
-    }
-
-    fn qualified(&self) -> String {
-        match &self.label {
-            Some(label) if !label.directory.is_empty() => {
-                format!("{} · {}", self.title(), label.directory)
-            }
-            _ => self.title(),
-        }
     }
 
     fn dirty(&self) -> bool {
@@ -205,15 +165,14 @@ pub struct CloseSnapshot {
     pub documents: Vec<bool>,
 }
 
-pub fn close_summary(
-    snapshot: &CloseSnapshot,
-) -> Option<octarium_ui_window::window::close::ClosePromptItem> {
+pub fn close_summary(snapshot: &CloseSnapshot) -> Option<ClosePromptItem> {
     let count = snapshot.documents.iter().filter(|dirty| **dirty).count();
-    (count > 0).then(|| octarium_ui_window::window::close::ClosePromptItem {
-        icon: "file-text",
-        label: UiText::message(MessageId::WorkspaceCloseCountFiles)
-            .with_arg("count", UiValue::Unsigned(count as u64)),
-        danger: false,
+    (count > 0).then(|| {
+        ClosePromptItem::new(
+            UiText::message(MessageId::WorkspaceCloseCountFiles)
+                .with_arg("count", UiValue::Unsigned(count as u64)),
+            30,
+        )
     })
 }
 
@@ -226,7 +185,7 @@ pub fn unsaved_documents(view: &crate::editor::EditorView) -> usize {
         .count()
 }
 
-pub const KIND_ID: KindId = KindId::from_static("file");
+pub const KIND_ID: &str = "file";
 
 /// The confirmation copy for closing one file. A connected editor asks for a
 /// decision; an unsaved buffer of a disconnected lane asks to confirm.
@@ -238,10 +197,12 @@ pub fn file_close_prompt(name: &str, connected: bool) -> ClosePrompt {
         UiText::message(MessageId::FileConfirmCloseTitle)
             .with_arg("title", UiValue::Text(name.to_owned()))
     };
-    ClosePrompt::new(title, UiText::message(MessageId::FileConfirmCloseDetail))
-        .with_confirm_label(UiText::message(MessageId::FileClose))
-        .with_danger(false)
-        .with_icon("file-text")
+    ClosePrompt::new(
+        title,
+        UiText::message(MessageId::FileClose),
+        UiText::message(MessageId::WindowCloseCancel),
+    )
+    .with_detail(UiText::message(MessageId::FileConfirmCloseDetail))
 }
 
 #[cfg(test)]

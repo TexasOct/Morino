@@ -3,18 +3,20 @@ use std::{cell::Cell, rc::Rc};
 
 use nsh_core::{element::reactive::create_root, prelude::*};
 use octarium_api::SessionKey;
-use octarium_ui_window::dock::tiling::LeafId;
+use octarium_ui_surface::frame::LeafId;
 
 use crate::{composer::state::Composer, controller::mailbox::Watermarks};
 
-use super::{HostId, HostModel, SessionComposerHost, SessionInstance, SessionsWindowState};
+use super::{HostId, HostModel, SessionComposerHost, SessionsWindowState};
+use crate::composer::state::ComposerModel;
 
 type ReadingRenderer = Rc<dyn Fn(&octarium_i18n::message::UiText) -> String>;
+type HostProjection = Rc<dyn Fn(&ComposerModel, &HostId, bool) -> HostModel>;
 
-pub struct ComposerHostContext<M: 'static> {
+pub struct ComposerHostContext {
     pub owner: Owner,
-    pub published: Signal<M>,
-    pub project: Rc<dyn Fn(&M, &HostId, bool) -> HostModel>,
+    pub published: Signal<ComposerModel>,
+    pub project: HostProjection,
     pub publish_error: Rc<dyn Fn(String)>,
     pub composition_ended: Rc<dyn Fn(&HostId)>,
     pub render: Option<ReadingRenderer>,
@@ -48,13 +50,13 @@ impl SessionsWindowState {
         })
     }
 
-    pub fn ensure_composer<M: 'static>(
+    pub fn ensure_composer(
         &self,
         key: &SessionKey,
         incarnation: Option<Option<u64>>,
         collect: impl FnOnce(),
         required: impl Fn(&HostId) -> bool,
-        context: impl FnOnce() -> ComposerHostContext<M>,
+        context: impl FnOnce() -> ComposerHostContext,
     ) -> bool {
         let Some(incarnation) = incarnation else {
             return false;
@@ -63,6 +65,7 @@ impl SessionsWindowState {
             key: key.clone(),
             incarnation,
         };
+        self.prune_disposed_composers();
         if let Some(admitted) = self.admitted_composer(&id) {
             return admitted;
         }
@@ -71,6 +74,19 @@ impl SessionsWindowState {
         self.reclaim_composers(super::HOST_SOFT_LIMIT.saturating_sub(1), required);
         self.mount_composer(id, context());
         true
+    }
+
+    pub(crate) fn prune_disposed_composers(&self) {
+        if self
+            .hosts
+            .with_untracked(|hosts| hosts.iter().any(|host| !host.live()))
+        {
+            self.hosts
+                .update(|hosts| hosts.retain(SessionComposerHost::live));
+            self.host_custody
+                .borrow_mut()
+                .retain(SessionComposerHost::live);
+        }
     }
 
     fn admitted_composer(&self, id: &HostId) -> Option<bool> {
@@ -94,23 +110,8 @@ impl SessionsWindowState {
         host.touch(self.next_recency());
     }
 
-    pub fn collect_instances(&self, placements: Signal<octarium_ui_window::placement::Placements>) {
-        SessionInstance::collect(self.instances, self.hosts, placements);
-    }
-
-    fn ensure_instance(&self, key: &SessionKey) {
-        if !self
-            .instances
-            .with_untracked(|all| all.iter().any(|instance| instance.key == *key))
-        {
-            self.instances
-                .update(|all| all.push(SessionInstance { key: key.clone() }));
-        }
-    }
-
-    fn mount_composer<M: 'static>(&self, id: HostId, context: ComposerHostContext<M>) {
+    fn mount_composer(&self, id: HostId, context: ComposerHostContext) {
         let last_used = Rc::new(Cell::new(self.next_recency()));
-        let key = id.key.clone();
         let host = context.owner.run(|| {
             let alive = Rc::new(Cell::new(true));
             let end_alive = alive.clone();
@@ -157,27 +158,43 @@ impl SessionsWindowState {
             SessionComposerHost::new(id, composer, model, owner, alive, retired, last_used)
         });
         self.host_custody.borrow_mut().push(host.clone());
-        batch(|| {
-            self.ensure_instance(&key);
-            self.hosts.update(|hosts| hosts.push(host));
-        });
+        self.hosts.update(|hosts| hosts.push(host));
     }
 
     pub fn submit_composers(&self) {
-        for host in self.hosts.get_untracked() {
-            host.composer.submit_pending();
+        for host in self
+            .hosts
+            .get_untracked()
+            .into_iter()
+            .filter(SessionComposerHost::live)
+        {
+            if host.composer.needs_submission() {
+                host.composer.submit_pending();
+            }
         }
     }
 
     pub fn observe_composers(&self, watermarks: Watermarks) {
-        for host in self.hosts.get_untracked() {
+        for host in self
+            .hosts
+            .get_untracked()
+            .into_iter()
+            .filter(SessionComposerHost::live)
+        {
             host.composer.observe_watermarks(watermarks);
         }
     }
 
     pub fn acknowledge_composers(&self, acks: Vec<crate::composer::edits::EditAck>) {
-        for host in self.hosts.get_untracked() {
-            host.composer.retire_applied_edits(acks.clone());
+        for host in self
+            .hosts
+            .get_untracked()
+            .into_iter()
+            .filter(SessionComposerHost::live)
+        {
+            if !acks.is_empty() || host.composer.needs_settlement() {
+                host.composer.retire_applied_edits(acks.clone());
+            }
         }
     }
 

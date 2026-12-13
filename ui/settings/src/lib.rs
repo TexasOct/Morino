@@ -12,6 +12,7 @@
 pub mod preferences;
 pub mod selection;
 mod state;
+pub mod surface;
 pub mod view;
 
 pub use state::{PreferenceChange, SettingsIntent, SettingsPreferences, SettingsState};

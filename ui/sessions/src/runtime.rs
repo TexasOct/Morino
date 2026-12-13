@@ -6,9 +6,7 @@
 use octarium_api::{BackendHandle, WorkspaceKey};
 
 use crate::controller::details::DetailWorkspace;
-pub use crate::plugin::{
-    SessionsFeature, SessionsHandle, SessionsPublication, SessionsSlot, plugin,
-};
+pub use crate::plugin::{SessionsFeature, SessionsHandle, SessionsPublication, SessionsSlot};
 
 pub(crate) mod projection;
 

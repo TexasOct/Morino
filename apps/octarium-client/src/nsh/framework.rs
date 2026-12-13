@@ -21,7 +21,7 @@ pub(crate) mod tray;
 /// Retained native views both macOS hosts mount. Their code is the client's
 /// platform adaptation; feature crates supply the protocol they speak.
 #[cfg(target_os = "macos")]
-pub(crate) mod native;
+pub mod native;
 
 #[cfg(all(target_os = "macos", feature = "appkit"))]
 pub(crate) mod appkit;
@@ -70,6 +70,11 @@ fn install(host: Host) {
 #[cfg(target_os = "macos")]
 pub(crate) fn host() -> Host {
     *HOST.get().expect("the host runner installs its host first")
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn try_host() -> Option<Host> {
+    HOST.get().copied()
 }
 
 /// Runs the desktop client on the host selected by the crate features.

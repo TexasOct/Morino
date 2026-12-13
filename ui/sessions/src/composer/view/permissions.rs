@@ -8,10 +8,7 @@ use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, 
 
 use super::{Translations, tr};
 use crate::{
-    composer::{
-        binding::Proposal,
-        state::{Composer, ComposerModel},
-    },
+    composer::{binding::Proposal, state::Composer},
     controller::{DecisionIntent, PermissionTarget, PermissionView},
 };
 
@@ -39,13 +36,13 @@ struct Custody {
 }
 
 #[derive(Clone)]
-struct Choices<M: ComposerModel> {
-    state: Composer<M>,
+struct Choices {
+    state: Composer,
     custody: Signal<Custody>,
     copy: Translations,
 }
 
-impl<M: ComposerModel> Choices<M> {
+impl Choices {
     fn current(&self, captured: &Capture) -> bool {
         let state = &self.state;
         captured.source.is_some()
@@ -154,10 +151,7 @@ impl<M: ComposerModel> Choices<M> {
     }
 }
 
-pub(super) fn permissions<M: ComposerModel>(
-    state: Composer<M>,
-    copy: Translations,
-) -> impl IntoElement {
+pub(super) fn permissions(state: Composer, copy: Translations) -> impl IntoElement {
     // This owner is created once beside the retained editor, never per request/session.
     let custody = signal(Custody::default());
     let choices = Choices {
@@ -236,10 +230,7 @@ pub(super) fn permissions<M: ComposerModel>(
     )
 }
 
-fn permission_row<M: ComposerModel>(
-    capture: ReadSignal<Capture>,
-    choices: Choices<M>,
-) -> impl IntoElement {
+fn permission_row(capture: ReadSignal<Capture>, choices: Choices) -> impl IntoElement {
     let copy = choices.copy;
     let status = {
         let choices = choices.clone();

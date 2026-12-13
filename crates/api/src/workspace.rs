@@ -7,6 +7,7 @@ pub mod provisioning;
 use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
 
 /// List or edit explicitly shared links in the currently acquired workspace.
+#[derive(Clone, Debug, serde::Serialize)]
 pub enum BrowserLinksAction {
     List,
     Share {

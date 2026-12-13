@@ -1,0 +1,497 @@
+//! Session panels and the Subagents drawer share a scoped store and mailbox.
+mod closing;
+mod conversation;
+mod draft;
+pub use draft::catalog::{BranchQuery, DraftBranch, DraftCatalog, DraftOrigin, SettingsQuery};
+pub use draft::local::{
+    DraftHost, DraftHostChoice, DraftHostManage, DraftRegistration, DraftSubmission, LocalDraft,
+    RegistrationHost,
+};
+mod launcher;
+mod worker;
+use worker::{SessionBinding, SharedState, shared_state};
+
+use std::{cell::RefCell, rc::Rc};
+
+use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed, effect};
+use octarium_api::SessionKey;
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_surface::{
+    frame::{
+        LeafId,
+        close::{CloseJob, CloseKind, ClosePromptItem},
+    },
+    plugin::{
+        AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, DrawerSpec, GuardKind,
+        GuardLease, HostBridge, HostCommand, MountMode, OctariumPlugin, PanelDescriptor,
+        PanelInstance, PanelProvider, PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
+    },
+};
+use octarium_ui_theme::design::FeedbackLevel;
+
+use crate::subagents::view::{Inspect, Scope, Source, subagents_panel_localized};
+use crate::window::{identity, tab::SessionTab};
+
+/// The drawer id and panel kind.
+pub const SUBAGENTS_DRAWER_KIND: &str = "octarium.subagents";
+
+/// The kind of the main Session panel.
+pub const SESSION_KIND: &str = "session";
+
+/// Window-owned first prompt, independent of the currently observed workspace.
+pub const LOCAL_DRAFT_KIND: &str = "octarium.workspace-draft";
+
+/// Observed agent brand marks for the active workspace, published to the shell sidebar.
+pub struct WorkspaceAgents(
+    pub  nsh_core::prelude::ReadSignal<
+        Option<(
+            octarium_api::WorkspaceKey,
+            Vec<&'static octarium_ui_theme::brand::AgentMark>,
+        )>,
+    >,
+);
+
+/// Installs the Session panel and the Subagents drawer that reads its store.
+#[derive(Default)]
+pub struct SessionsPlugin {
+    state: SharedState,
+}
+
+impl SessionsPlugin {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+/// Project the active session's subagent source from the plugin-owned store.
+fn subagents_source(state: &SessionBinding, host: &HostBridge) -> Memo<Option<Source>> {
+    let store = state.window.store;
+    let active = host.snapshot.active_resource;
+    let scope = state.scope;
+    let connected = host.snapshot.connected;
+    computed(move || {
+        let resource = active.get()?;
+        let session = identity::session(&resource)?;
+        let scope = scope.get();
+        if scope.workspace.as_ref() != Some(&session.workspace) {
+            return None;
+        }
+        let service = scope.service?;
+        let row = store.with(|store| store.row(&session).cloned())?;
+        Some(Source {
+            scope: Scope {
+                request: scope.request,
+                runtime: row.generation,
+                service: Some(service),
+                session: row.key.clone(),
+                incarnation: row.incarnation,
+            },
+            view: row.subagents.clone(),
+            connected: connected.get(),
+        })
+    })
+}
+
+impl OctariumPlugin for SessionsPlugin {
+    fn id(&self) -> &'static str {
+        SESSION_KIND
+    }
+
+    fn register(&self, registry: &mut PluginRegistry) {
+        registry
+            .register_provider(Rc::new(SessionProvider {
+                state: self.state.clone(),
+            }))
+            .expect("the session kind is registered once");
+        registry
+            .register_provider(Rc::new(DraftProvider(self.state.clone())))
+            .expect("the local draft page is registered once");
+        registry
+            .register_provider(Rc::new(SubagentsDrawerProvider {
+                state: self.state.clone(),
+            }))
+            .expect("the Subagents drawer kind is registered once");
+    }
+}
+
+struct DraftProvider(SharedState);
+
+impl PanelProvider for DraftProvider {
+    fn descriptor(&self) -> PanelDescriptor {
+        PanelDescriptor::new(LOCAL_DRAFT_KIND, SurfaceSlot::MainPage, MountMode::Inline)
+            .persisted(false)
+    }
+    fn instantiate(&self, _: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
+        Box::new(DraftPage {
+            state: shared_state(&self.0),
+            host,
+        })
+    }
+}
+struct DraftPage {
+    state: Rc<SessionBinding>,
+    host: HostBridge,
+}
+impl PanelInstance for DraftPage {
+    fn mount(&self) -> AnyElement {
+        draft::page(self.state.clone(), self.host.clone(), None)
+    }
+}
+
+struct SessionProvider {
+    state: SharedState,
+}
+
+impl PanelProvider for SessionProvider {
+    fn descriptor(&self) -> PanelDescriptor {
+        PanelDescriptor::new(SESSION_KIND, SurfaceSlot::Tiling, MountMode::RetainedLayer)
+            .persisted(true)
+            .requires_backend(true)
+            .close_order_weight(10)
+            .primary_candidate(true)
+    }
+
+    fn mount_launcher(&self, host: HostBridge) -> Option<AnyElement> {
+        Some(launcher::controls(shared_state(&self.state), host))
+    }
+
+    fn mount_empty(&self, host: HostBridge, leaf: u64) -> Option<AnyElement> {
+        Some(draft::page(shared_state(&self.state), host, Some(leaf)))
+    }
+
+    fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {
+        let state = shared_state(&self.state);
+        let scope = state.scope.get_untracked();
+        let disabled = state.handle.is_none()
+            || !host.snapshot.connected.get_untracked()
+            || scope.workspace.is_none()
+            || scope.service.is_none()
+            || state.drafts.busy.get_untracked()
+            || state.awaiting_create.get_untracked().is_some()
+            || state.window.store.with_untracked(|s| s.creating.is_some());
+        vec![AddMenuEntry {
+            id: "create-session",
+            section: AddMenuSection::Primary,
+            order: 0,
+            icon: AddMenuIcon::Named("message-square"),
+            label: UiText::message(MessageId::ShellCreateSession),
+            disabled,
+        }]
+    }
+
+    fn invoke_add_menu(&self, id: &'static str, leaf: LeafId, host: HostBridge) {
+        if id != "create-session" {
+            return;
+        }
+        let state = shared_state(&self.state);
+        let (Some(handle), Some(workspace)) =
+            (&state.handle, state.scope.get_untracked().workspace)
+        else {
+            return;
+        };
+        if state.drafts.busy.get_untracked()
+            || state.awaiting_create.get_untracked().is_some()
+            || state.window.store.with_untracked(|s| s.creating.is_some())
+        {
+            return;
+        }
+        state.awaiting_leaf.set(Some(leaf));
+        if let Err(error) =
+            crate::window::create_session(handle, workspace, state.awaiting_create, None, |_, _| {})
+        {
+            state.awaiting_leaf.set(None);
+            host.dispatch(HostCommand::ShowToast {
+                message: UiText::verbatim(error),
+                level: FeedbackLevel::Error,
+            });
+        }
+    }
+
+    fn primary_resource(&self) -> Option<ResourceKey> {
+        let state = shared_state(&self.state);
+        let scope = state.scope.get();
+        if state.drafts.busy.get() || state.drafts.editing.get() {
+            return None;
+        }
+        let preferred = state.drafts.preferred.get();
+        state.window.store.with(|store| {
+            if let Some(key) = preferred
+                && Some(&key.workspace) == scope.workspace.as_ref()
+                && store.row(&key).is_some()
+            {
+                return Some(identity::resource(&key));
+            }
+            store
+                .rows
+                .iter()
+                .find(|row| Some(&row.key.workspace) == scope.workspace.as_ref())
+                .map(|row| identity::resource(&row.key))
+        })
+    }
+
+    fn close_summary(&self, targets: &[&dyn PanelInstance]) -> Option<ClosePromptItem> {
+        let count = targets
+            .iter()
+            .filter(|panel| matches!(panel.close_kind(), CloseKind::Confirm(_)))
+            .count();
+        crate::window::tab::close_summary(count)
+    }
+
+    fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
+        let state = shared_state(&self.state);
+        let key = identity::session(&resource);
+        let visible = host.snapshot.visible;
+        let demand = host.declare_demand(
+            DemandKey::new("session_reading", resource.key.clone()),
+            computed(move || visible.get()),
+        );
+        let copy = host.snapshot.locale;
+        let store = state.window.store;
+        let session = key.clone();
+        let facts = computed(move || {
+            store.with(|store| {
+                let Some(key) = &session else {
+                    return (Default::default(), None);
+                };
+                (
+                    store.tab_facts(key, None),
+                    store.row(key).map(|row| row.state.clone()),
+                )
+            })
+        });
+        let tab = Rc::new(move || {
+            let (facts, state) = facts.get();
+            SessionTab {
+                facts,
+                state,
+                copy: Some(copy),
+            }
+        });
+        let title = computed({
+            let tab = tab.clone();
+            move || tab().title()
+        });
+        let accessibility = computed({
+            let tab = tab.clone();
+            move || tab().accessibility()
+        });
+        let dirty = computed(|| false);
+
+        let hosts = state.window.hosts;
+        let composing_key = key.clone();
+        let composing = computed(move || {
+            hosts.with(|hosts| {
+                hosts.iter().any(|host| {
+                    Some(&host.id.key) == composing_key.as_ref()
+                        && host.live()
+                        && host.composer.composing().get()
+                })
+            })
+        });
+        let lease = Rc::new(RefCell::new(None::<GuardLease>));
+        let guard_owner = host.clone();
+        let guard_slot = Rc::downgrade(&lease);
+        effect(move || {
+            let Some(guard_slot) = guard_slot.upgrade() else {
+                return;
+            };
+            if composing.get() {
+                if guard_slot.borrow().is_none() {
+                    *guard_slot.borrow_mut() =
+                        Some(guard_owner.acquire_guard(GuardKind::ImeComposition));
+                }
+            } else {
+                guard_slot.borrow_mut().take();
+            }
+        });
+
+        Box::new(SessionInstance {
+            host,
+            title,
+            dirty,
+            state,
+            key,
+            tab,
+            accessibility,
+            _demand: demand,
+            _guard: lease,
+        })
+    }
+}
+
+struct SessionInstance {
+    host: HostBridge,
+    title: Memo<String>,
+    dirty: Memo<bool>,
+    state: Rc<SessionBinding>,
+    key: Option<SessionKey>,
+    tab: Rc<dyn Fn() -> SessionTab>,
+    accessibility: Memo<String>,
+    _demand: DemandHandle,
+    _guard: Rc<RefCell<Option<GuardLease>>>,
+}
+
+impl PanelInstance for SessionInstance {
+    fn mount(&self) -> AnyElement {
+        let Some(key) = self.key.clone() else {
+            let copy = self.host.snapshot.locale;
+            return octarium_ui_component::surface::pane_notice(
+                octarium_ui_theme::style::ColorRole::Warning,
+                move || copy.with(|i| i.borrow_mut().tr(MessageId::ShellWorkspaceUnavailable, &[])),
+            )
+            .into_element();
+        };
+        conversation::conversation(conversation::ConversationContext {
+            key,
+            binding: self.state.clone(),
+            host: self.host.clone(),
+        })
+    }
+
+    fn tab_presentation(&self) -> Option<TabPresentation> {
+        Some(TabPresentation {
+            title: self.title,
+            close_title: self.title,
+            accessibility: self.accessibility,
+            dirty: self.dirty,
+            decoration: Rc::new({
+                let tab = self.tab.clone();
+                move || tab().decoration()
+            }),
+        })
+    }
+
+    fn close_kind(&self) -> CloseKind {
+        (self.tab)().close_kind()
+    }
+
+    fn begin_close(&self) -> Result<Option<Box<dyn CloseJob>>, String> {
+        let Some(key) = &self.key else {
+            return Ok(None);
+        };
+        self.state
+            .begin_close(key, matches!(self.close_kind(), CloseKind::Confirm(_)))
+    }
+}
+
+struct SubagentsDrawerProvider {
+    state: SharedState,
+}
+
+impl PanelProvider for SubagentsDrawerProvider {
+    fn descriptor(&self) -> PanelDescriptor {
+        PanelDescriptor::new(
+            SUBAGENTS_DRAWER_KIND,
+            SurfaceSlot::RightDrawer,
+            MountMode::Inline,
+        )
+        .with_drawer(DrawerSpec::new(
+            SUBAGENTS_DRAWER_KIND,
+            MessageId::SubagentsTitle,
+            "bot",
+            30,
+        ))
+    }
+
+    fn merge_key(&self, _resource: &ResourceKey) -> Option<String> {
+        Some("subagents.drawer".to_owned())
+    }
+
+    fn instantiate(&self, _resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
+        let state = shared_state(&self.state);
+        let source = subagents_source(&state, &host);
+        let inspect: Inspect = {
+            let handle = state.handle.clone();
+            Rc::new(move |request, intent| {
+                handle
+                    .as_ref()
+                    .ok_or("Session worker unavailable")?
+                    .mailbox()
+                    .inspect_child(request, intent)
+            })
+        };
+        let visible = host.snapshot.visible;
+        let guards = host.guards().snapshot();
+        let composing: Memo<bool> =
+            computed(move || guards.get().is_active(GuardKind::ImeComposition));
+
+        // One demand for the active session; it follows the source.
+        let demand = Rc::new(RefCell::new(None::<DemandHandle>));
+        let demands = host.demands().clone();
+        let slot = Rc::downgrade(&demand);
+        effect(move || {
+            let Some(slot) = slot.upgrade() else { return };
+            let session = source
+                .get()
+                .map(|source| identity::key_text(&source.scope.session));
+            let mut slot = slot.borrow_mut();
+            match session {
+                Some(session) => {
+                    *slot = Some(demands.declare(
+                        DemandKey::new("subagents", session),
+                        computed(move || visible.get()),
+                    ));
+                }
+                None => {
+                    *slot = None;
+                }
+            }
+        });
+
+        Box::new(SubagentsDrawerInstance {
+            copy: host.snapshot.locale,
+            host,
+            source,
+            visible,
+            composing,
+            inspect,
+            _demand: demand,
+        })
+    }
+}
+
+struct SubagentsDrawerInstance {
+    host: HostBridge,
+    source: Memo<Option<Source>>,
+    visible: Memo<bool>,
+    composing: Memo<bool>,
+    inspect: Inspect,
+    copy: crate::subagents::view::SubagentsCopy,
+    _demand: Rc<RefCell<Option<DemandHandle>>>,
+}
+
+impl PanelInstance for SubagentsDrawerInstance {
+    fn mount(&self) -> AnyElement {
+        if let Some(image_host) = self
+            .host
+            .service::<octarium_ui_text::markdown::ImageSourceHost>()
+        {
+            nsh_core::prelude::provide_context((*image_host).clone());
+        }
+        if let Some(file_host) = self
+            .host
+            .service::<octarium_ui_text::markdown::FileOpenHost>()
+        {
+            nsh_core::prelude::provide_context((*file_host).clone());
+        }
+        subagents_panel_localized(
+            self.source,
+            self.visible,
+            self.composing,
+            self.inspect.clone(),
+            self.copy,
+        )
+        .into_element()
+    }
+
+    fn close_kind(&self) -> CloseKind {
+        CloseKind::Direct
+    }
+
+    fn begin_close(&self) -> Result<Option<Box<dyn CloseJob>>, String> {
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use nsh_core::prelude::*;
 
 use super::{TabProjection, terminal_close_prompt};
-use octarium_ui_window::window::close::ClosePrompt;
+use octarium_ui_surface::frame::close::ClosePrompt;
 
 #[derive(Clone, Copy)]
 pub struct WindowMounts {

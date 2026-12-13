@@ -75,6 +75,7 @@ impl Fixture {
                         draft: WorkspaceDraftId::generate().unwrap(),
                         source_revision: 1,
                         target: WorkspaceDraftTarget {
+                            worktree_base: None,
                             backend: owner.backend_id().clone(),
                             project: ProjectId::from_persisted_path(&stores.root).unwrap(),
                             agent: WorkspaceDraftAgent::Session { agent: "pi".into() },

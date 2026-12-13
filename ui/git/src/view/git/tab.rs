@@ -4,10 +4,7 @@
 //! placement identity is the serialized workspace, built by the kernel; this
 //! module only decides what the tab means and how it looks.
 
-use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
-use octarium_ui_theme::style::{self, ColorRole, dimension};
-use octarium_ui_window::plugin::TabParts;
 
 use super::tiled::GitTile;
 use crate::reader::GitScope;
@@ -55,15 +52,17 @@ impl GitTab {
 }
 
 /// One Git tab's appearance, from its identity and the live scope.
-pub fn tab_parts(tab: &GitTab, live: Option<&GitScope>) -> TabParts {
-    TabParts::new(
-        label(tab, live),
-        style::icon("git-branch")
-            .size(px(dimension::FILE_TREE_ICON))
-            .flex_none()
-            .text_color(style::color(ColorRole::Accent))
-            .into_element(),
-    )
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GitTabLabel {
+    pub title: String,
+    pub dirty: bool,
+}
+
+pub fn tab_parts(tab: &GitTab, live: Option<&GitScope>) -> GitTabLabel {
+    GitTabLabel {
+        title: label(tab, live),
+        dirty: false,
+    }
 }
 
 fn label(tab: &GitTab, live: Option<&GitScope>) -> String {

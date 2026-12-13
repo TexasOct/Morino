@@ -1,51 +1,162 @@
-//! Source-level guardrails for the client and UI crate boundaries. These tests
-//! mostly use std; the composition root owns them because it is the one package
-//! that depends on every UI feature crate. Moved here when the shallow
-//! `ui-app`/`ui-shell`/`ui-workspace`/`ui-framework` crates were retired.
+//! Source-level guardrails for the surface migration.
+//!
+//! These checks intentionally describe the current destructive boundary. The
+//! client composes `ui/surface`; feature crates own their providers, while the
+//! old window/plugin composition tree is not part of the client source graph.
 
-const UI_CRATES: &[&str] = &[
-    "octarium-ui-theme",
-    "octarium-ui-browser",
-    "octarium-ui-component",
-    "octarium-ui-text",
-    "octarium-ui-terminal",
-    "octarium-ui-sessions",
-    "octarium-ui-message",
-    "octarium-ui-files",
-    "octarium-ui-git",
-    "octarium-ui-ipc",
-    "octarium-ui-plugin",
-    "octarium-ui-runtime",
-    "octarium-ui-store",
-    "octarium-ui-window",
-    "octarium-ui-workspace",
-    "octarium-ui-settings",
-    "octarium-ui-syntax",
-];
+use std::path::Path;
 
-/// Retired shallow crates: their consumed values live with the client App.
-/// `octarium-ui-workspace` was later reused for the non-UI client workspace
-/// foundation crate under `ui/workspace`, guarded by `dependencies.rs`.
-const RETIRED_UI_CRATES: &[&str] = &[
-    "octarium-ui-app",
-    "octarium-ui-shell",
-    "octarium-ui-framework",
-    "octarium-ui-subagents",
-];
-
-#[path = "architecture/controls.rs"]
-mod controls;
-#[path = "architecture/dependencies.rs"]
-mod dependencies;
-#[path = "architecture/features.rs"]
-mod features;
-#[path = "architecture/modules.rs"]
-mod modules;
-#[path = "architecture/palette.rs"]
-mod palette;
-#[path = "architecture/plugin_traits.rs"]
-mod plugin_traits;
-#[path = "architecture/resources.rs"]
-mod resources;
+#[path = "architecture/business_boundary.rs"]
+mod business_boundary;
+#[path = "architecture/client_boundaries.rs"]
+mod client_boundaries;
 #[path = "architecture/scanner.rs"]
 mod scanner;
+
+use scanner::{client_root, code_only, member_path, source, workspace_root};
+
+fn production_source(root: &Path) -> String {
+    source(root)
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn client_mounts_the_surface_frame_through_app_host() {
+    let app = production_source(&client_root().join("src/nsh/app.rs"));
+    let host = production_source(&client_root().join("src/nsh/app_host.rs"));
+    assert!(app.contains("AppHost"));
+    assert!(app.contains("WorkspaceFrame") || host.contains("WorkspaceFrame"));
+    assert!(host.contains("PluginRegistry"));
+    assert!(host.contains("into_frame_with_layout"));
+    assert!(host.contains("FrameLayoutDocument"));
+    let client_store = source(&client_root().join("src/persistence/layout.rs"));
+    assert!(client_store.contains("FrameLayoutDocument"));
+    assert!(client_store.contains("FrameLayoutDocument::from_json"));
+    for retired in [
+        "ViewState",
+        "PaneItem",
+        "BUILT_INS",
+        "WindowCloseKind",
+        "FILES_DRAWER",
+        "GIT_DRAWER",
+        "octarium_ui_window",
+        "octarium_ui_plugin",
+    ] {
+        assert!(
+            !code_only(&app).contains(retired),
+            "client root still names {retired}"
+        );
+        assert!(
+            !code_only(&host).contains(retired),
+            "AppHost still names {retired}"
+        );
+    }
+}
+
+#[test]
+fn client_has_no_legacy_composition_modules() {
+    let root = client_root().join("src/nsh");
+    for retired in ["plugins.rs", "ui.rs", "window.rs"] {
+        assert!(
+            !root.join(retired).exists(),
+            "retired module remains: {retired}"
+        );
+    }
+    for retired in ["app", "ui", "window"] {
+        assert!(
+            !root.join(retired).exists(),
+            "retired module tree remains: {retired}"
+        );
+    }
+}
+
+#[test]
+fn client_depends_on_surface_without_legacy_plugin_edges() {
+    let manifest = source(&client_root().join("Cargo.toml"));
+    assert!(manifest.contains("octarium-ui-surface"));
+    let production = manifest
+        .split("[dev-dependencies]")
+        .next()
+        .unwrap_or_default();
+    for retired in [
+        "octarium-ui-plugin.workspace",
+        "octarium-ui-plugin-wire.workspace",
+        "octarium-ui-window.workspace",
+    ] {
+        assert!(
+            !production.contains(retired),
+            "client still has legacy edge {retired}"
+        );
+    }
+}
+
+#[test]
+fn feature_crates_depend_on_surface_contract() {
+    for feature in [
+        "files", "git", "sessions", "terminal", "settings", "browser",
+    ] {
+        let manifest = source(&member_path(&format!("octarium-ui-{feature}")).join("Cargo.toml"));
+        assert!(
+            manifest.contains("octarium-ui-surface"),
+            "ui/{feature} must depend on the surface contract"
+        );
+        for legacy in [
+            "octarium-ui-window",
+            "octarium-ui-plugin",
+            "octarium-ui-plugin-wire",
+        ] {
+            assert!(
+                !manifest.contains(legacy),
+                "ui/{feature} still depends on {legacy}"
+            );
+        }
+    }
+}
+
+#[test]
+fn surface_kernel_owns_plugin_frame_and_v2_persistence_modules() {
+    let surface = workspace_root().join("ui/surface/src");
+    for path in [
+        "plugin.rs",
+        "plugin/bridge.rs",
+        "plugin/registry.rs",
+        "plugin/trait.rs",
+        "plugin/resource.rs",
+        "frame.rs",
+        "frame/close.rs",
+        "frame/state.rs",
+        "frame/retained_layer.rs",
+        "frame/drawer.rs",
+        "frame/persistence.rs",
+    ] {
+        assert!(
+            surface.join(path).is_file(),
+            "missing surface module {path}"
+        );
+    }
+    assert!(!surface.join("window.rs").exists());
+    assert!(!surface.join("window").exists());
+    let persistence = source(&surface.join("frame/persistence.rs"));
+    assert!(persistence.contains("SCHEMA_VERSION") || persistence.contains("schema: 2"));
+}
+
+#[test]
+fn app_host_is_the_only_client_feature_catalog() {
+    let root = client_root().join("src");
+    let app_host = code_only(&source(&root.join("nsh/app_host.rs")));
+    for file in scanner::rust_files(&root) {
+        if file.ends_with("app_host.rs") || scanner::is_test_module_file(&file) {
+            continue;
+        }
+        let text = code_only(&source(&file));
+        assert!(
+            !text.contains("PluginRegistry::new") || file.ends_with("app_host.rs"),
+            "{} constructs a second plugin catalog",
+            file.display()
+        );
+    }
+    assert!(app_host.contains("install_plugins"));
+}

@@ -83,6 +83,13 @@ fn close_copy_names_a_running_session() {
         octarium_i18n::I18n::new(octarium_domain::settings::locale::SupportedLocale::EnUs);
     let rendered = copy.render(&prompt.title);
     assert!(rendered.contains("Deploy the daemon"), "{rendered}");
-    assert!(prompt.danger);
-    assert_eq!(prompt.icon, "message-square");
+    assert_eq!(
+        prompt.confirm_label,
+        UiText::message(MessageId::NoticeStopAndClose)
+    );
+    assert_eq!(
+        prompt.cancel_label,
+        UiText::message(MessageId::WindowCloseCancel)
+    );
+    assert!(prompt.detail.is_some());
 }

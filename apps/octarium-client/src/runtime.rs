@@ -31,6 +31,12 @@ use octarium_ui_workspace::{Binding, WorkspaceOwner};
 
 use crate::{ClientControl, RemoteWorkspace};
 
+mod connection;
+pub(crate) use connection::Connection;
+use connection::{Action, ProvisionedWorkspace};
+#[allow(unused_imports)]
+pub use connection::{ClientInstaller, Feature, FeatureOwner};
+
 mod daemons;
 pub(crate) use daemons::ProfileChange;
 
@@ -39,6 +45,7 @@ mod failure;
 mod lifecycle;
 use failure::Failure;
 mod projection;
+mod provisioning;
 use octarium_ui_runtime::tasks::{self, TaskRunner};
 
 #[cfg(test)]
@@ -51,117 +58,6 @@ use workspace::backend::BackendOwner;
 type PaneIntent = octarium_ui_runtime::mailbox::WorkerIntent<Worker>;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
-
-enum Action {
-    Connect(u64),
-    Select(
-        u64,
-        WorkspaceKey,
-        Option<ProvisionedWorkspace>,
-        Vec<SessionKey>,
-    ),
-}
-
-struct ProvisionedWorkspace {
-    daemon: ServiceId,
-    project: octarium_domain::workspace::ProjectId,
-}
-
-/// Only nonblocking channels/atomics cross the UI boundary. Drop never joins.
-pub(crate) struct Connection {
-    prewarm_window_ready: Arc<AtomicBool>,
-    presentation: Arc<std::sync::OnceLock<octarium_ui_store::ClientStore>>,
-    worker_notify: Arc<tokio::sync::Notify>,
-    actions: Arc<Mutex<Option<Action>>>,
-    latest: Arc<Mutex<Latest>>,
-    request: Arc<AtomicU64>,
-    stop: Arc<AtomicBool>,
-    /// Projection input for locale; features are notified on change.
-    locale: Arc<Mutex<SupportedLocale>>,
-    panes: SyncSender<PaneIntent>,
-    features: Arc<FeatureOwner>,
-    #[cfg(test)]
-    registry_refreshes: workspace::host::Refreshes,
-    /// Project roots the user chose to register; never a selection.
-    projects: SyncSender<workspace::AddProject>,
-    /// Active workspace lanes, keyed by backend + workspace so cross-daemon
-    /// image and file readers resolve the owning daemon directly.
-    workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
-}
-
-/// The feature handles one connection owns, named explicitly.
-///
-/// A handle is reached through a typed field, never a `&dyn Any` table. Each
-/// feature crate names the handle it exposes; the client decides where it lives.
-#[derive(Default)]
-pub struct FeatureOwner {
-    pub git: Option<octarium_ui_git::plugin::GitHandle>,
-    pub files: Option<octarium_ui_files::runtime::FilesHandle<RemoteWorkspace>>,
-    pub sessions: Option<octarium_ui_sessions::runtime::SessionsHandle>,
-    pub terminal: Option<octarium_ui_terminal::binding::TerminalHandle<RemoteWorkspace>>,
-    pub workspace: Option<WorkspaceHandle>,
-}
-
-/// A handle a connection exposes without a type-erased table.
-///
-/// The handle type itself says where the connection keeps it, so lookup is
-/// static and no caller can ask for a type the owner does not know.
-pub trait Feature: 'static {
-    fn from_owner(owner: &FeatureOwner) -> Option<&Self>;
-}
-
-impl Feature for octarium_ui_git::plugin::GitHandle {
-    fn from_owner(owner: &FeatureOwner) -> Option<&Self> {
-        owner.git.as_ref()
-    }
-}
-
-impl Feature for octarium_ui_files::runtime::FilesHandle<RemoteWorkspace> {
-    fn from_owner(owner: &FeatureOwner) -> Option<&Self> {
-        owner.files.as_ref()
-    }
-}
-
-impl Feature for octarium_ui_sessions::runtime::SessionsHandle {
-    fn from_owner(owner: &FeatureOwner) -> Option<&Self> {
-        owner.sessions.as_ref()
-    }
-}
-
-impl Feature for octarium_ui_terminal::binding::TerminalHandle<RemoteWorkspace> {
-    fn from_owner(owner: &FeatureOwner) -> Option<&Self> {
-        owner.terminal.as_ref()
-    }
-}
-
-impl Feature for WorkspaceHandle {
-    fn from_owner(owner: &FeatureOwner) -> Option<&Self> {
-        owner.workspace.as_ref()
-    }
-}
-
-/// The installer the window hands to the runtime thread.
-///
-/// It builds each feature's worker and handle together, so the two halves share
-/// one mailbox, and it records the handle in the named owner.
-pub type ClientInstaller = Box<
-    dyn FnOnce(
-            &octarium_ui_runtime::worker::RuntimeEnv,
-            &mut FeatureOwner,
-            &mut octarium_ui_workspace::workers::WorkspaceWorkers,
-        ) -> std::io::Result<()>
-        + Send,
->;
-
-impl Connection {
-    pub(crate) fn feature<H: Feature>(&self) -> Option<&H> {
-        H::from_owner(&self.features)
-    }
-
-    pub(crate) fn install_presentation_store(&self, store: octarium_ui_store::ClientStore) {
-        let _ = self.presentation.set(store);
-    }
-}
 
 struct Observation {
     backend: BackendHandle,

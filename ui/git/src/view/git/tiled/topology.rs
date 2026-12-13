@@ -140,7 +140,7 @@ pub(super) fn panel(
         let min = RAIL_MIN.min(available * 0.5);
         let default = (RAIL_DEFAULT / available.max(1.0)).clamp(0.25, 0.75);
         let rail = (available * rail_ratio.get().unwrap_or(default)).clamp(min, available - min);
-        octarium_ui_window::dock::splitter::SplitterLayout {
+        octarium_ui_surface::frame::SplitterLayout {
             bounds: [rail, 0.0, seam, size.height.0],
             available,
             ratio: rail / available.max(1.0),
@@ -758,7 +758,7 @@ pub(super) fn panel(
                                 .child(details),
                         ),
                 )
-                .child(octarium_ui_window::dock::splitter::hairline_splitter(
+                .child(octarium_ui_surface::frame::hairline_splitter(
                     nsh_core::geometry::Axis::Horizontal,
                     split,
                     blocked,

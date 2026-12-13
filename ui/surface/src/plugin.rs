@@ -1,0 +1,54 @@
+//! The plugin runtime: identities, descriptors, the host bridge, guards,
+//! services, demand accounting and the provider catalog.
+
+mod bridge;
+mod command;
+mod daemon;
+mod demand;
+mod descriptor;
+mod event;
+mod guard;
+mod native;
+mod registry;
+mod request;
+mod resource;
+mod service;
+mod r#trait;
+mod worker;
+mod worker_daemon;
+mod workspace;
+
+pub use bridge::{
+    FontTokens, HostBridge, HostDependencies, HostSnapshot, InstanceKey, fixed_width_policy,
+    width_context,
+};
+pub use command::{HostCommand, ModalRequest, PlacementHint};
+pub use daemon::{
+    BinaryStream, DaemonBridge, DaemonTransport, LinkFacts, PendingRpc, RpcError, RpcEvent,
+    RpcSubscription,
+};
+pub use demand::{DemandHandle, DemandKey, DemandLedger};
+pub use descriptor::{
+    DrawerSpec, DrawerWidthContext, DrawerWidthRange, MountMode, PanelDescriptor, SurfaceSlot,
+    WidthPolicy,
+};
+pub use event::{DomainEvent, EventBus, EventSubscription};
+pub use guard::{GuardArbitrator, GuardKind, GuardLease, GuardSnapshot};
+pub use native::{NativeBodyCx, NativeHost};
+pub use registry::{PluginRegistry, RegistryError};
+pub use request::RequestBus;
+pub use resource::ResourceKey;
+pub use service::ServiceContainer;
+pub use r#trait::{
+    AddMenuEntry, AddMenuIcon, AddMenuSection, DragPolicy, LifecycleEvent, OctariumPlugin,
+    PanelInstance, PanelProvider, TabPresentation,
+};
+pub use worker::{Worker, WorkerCx, WorkerHandle, WorkerRegistry};
+pub use worker_daemon::{DaemonWorker, SendBinaryStream, WorkerReply};
+pub use workspace::WorkspaceOpen;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+pub(crate) use bridge::{test_snapshot, test_snapshot_with_compact};

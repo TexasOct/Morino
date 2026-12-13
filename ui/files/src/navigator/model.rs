@@ -18,7 +18,7 @@ fn next_tree_token() -> u64 {
         .expect("tree request token exhausted")
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize)]
 pub enum FilesTreePath {
     Root,
     Entry(WorkspaceFileId),

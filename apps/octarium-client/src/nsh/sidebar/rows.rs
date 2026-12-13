@@ -1,0 +1,276 @@
+//! Sidebar row presentation components and accessible row labels.
+
+use nsh_core::prelude::*;
+use octarium_i18n::message::MessageId;
+use octarium_ui_component::menu::tooltip;
+use octarium_ui_theme::style::{
+    self, ColorRole, ModernStyled, StatusLight, dimension, space, typography, weight,
+};
+
+use super::{
+    model::{Row, Target, message},
+    tr,
+};
+use crate::nsh::app::Locale;
+
+pub(super) fn directory_empty(
+    compact: bool,
+    icon: &str,
+    heading: String,
+    hint_text: String,
+) -> AnyElement {
+    view()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .px(px(if compact { space::LG } else { space::MD }))
+        .child(
+            view()
+                .flex_col()
+                .items_center()
+                .gap(px(space::XS))
+                .child(
+                    style::icon(icon)
+                        .size(px(dimension::EMPTY_STATE_ICON))
+                        .text_color(style::color(ColorRole::Quiet)),
+                )
+                .child(
+                    text(heading)
+                        .modern_type(typography::WORKSPACE)
+                        .font_weight(weight::MEDIUM)
+                        .text_color(style::color(ColorRole::Muted))
+                        .text_center(),
+                )
+                .child(when(
+                    {
+                        let empty_hint = !hint_text.is_empty();
+                        move || empty_hint
+                    },
+                    move || {
+                        text(hint_text.clone())
+                            .modern_type(typography::SECONDARY)
+                            .text_color(style::color(ColorRole::Quiet))
+                            .text_center()
+                    },
+                )),
+        )
+        .into_element()
+}
+
+pub(super) fn section_heading(row: ReadSignal<Row>, copy: Locale) -> impl IntoElement {
+    let status = move || row.with(Row::status);
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(dimension::SIDEBAR_ROW_GAP))
+        .pt(px(14.0))
+        .pb(px(5.0))
+        .pl(px(dimension::SIDEBAR_ROW_INSET_X + dimension::SELECTED_MARK))
+        .text_color(style::color(ColorRole::Quiet))
+        .child(dynamic(move || {
+            let (icon, tone) = match status() {
+                StatusLight::Error => ("triangle-alert", ColorRole::Danger),
+                StatusLight::Running => ("circle-gauge", ColorRole::Accent),
+                StatusLight::Done => ("circle-check-big", ColorRole::Success),
+                StatusLight::Normal => ("circle-check", ColorRole::Quiet),
+            };
+            view()
+                .w(px(dimension::ICON))
+                .items_center()
+                .justify_center()
+                .child(
+                    style::icon(icon)
+                        .w(px(13.0))
+                        .h(px(13.0))
+                        .text_color(style::color(tone)),
+                )
+        }))
+        .child(text(move || tr(copy, message(status()))).modern_secondary())
+}
+
+pub(super) fn new_workspace_row(copy: Locale) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .min_w(px(0.0))
+        .gap(px(dimension::SIDEBAR_ROW_GAP))
+        .child(
+            style::icon("plus")
+                .flex_none()
+                .text_color(style::color(ColorRole::Accent)),
+        )
+        .child(
+            text(move || tr(copy, MessageId::WorkspaceDraftOpen))
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate(),
+        )
+}
+
+pub(super) fn row_content(row: ReadSignal<Row>, project: bool, copy: Locale) -> impl IntoElement {
+    view()
+        .flex_col()
+        .w_full()
+        .min_w(px(0.0))
+        .gap(px(space::XXS))
+        .child(
+            view()
+                .flex_row()
+                .w_full()
+                .min_w(px(0.0))
+                .items_center()
+                .gap(px(7.0))
+                .child(if project {
+                    dynamic(move || {
+                        let icon = if row.with(|row| row.expanded) {
+                            "folder-open"
+                        } else {
+                            "folder"
+                        };
+                        style::icon(icon)
+                            .w(px(14.0))
+                            .h(px(14.0))
+                            .flex_none()
+                            .text_color(style::color(ColorRole::Quiet))
+                    })
+                    .into_element()
+                } else {
+                    view().hidden().into_element()
+                })
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .tooltip(tooltip(move || row.with(|row| row.title.clone())))
+                        .child(
+                            text(move || row.with(|row| row.title.clone()))
+                                .w_full()
+                                .style_when(move || project, |s| s.font_weight(weight::EMPHASIS))
+                                .truncate(),
+                        ),
+                )
+                .child(when(
+                    move || !project && row.with(Row::status) != StatusLight::Normal,
+                    move || status_light(row, copy),
+                )),
+        )
+        .child(when(move || !project, move || row_metadata(row, copy)))
+}
+
+fn status_light(row: ReadSignal<Row>, copy: Locale) -> impl IntoElement {
+    let light = computed(move || row.with(Row::status));
+    view()
+        .flex_none()
+        .w(px(10.0))
+        .h(px(10.0))
+        .items_center()
+        .justify_center()
+        .accessible(true)
+        .label(move || -> SharedString { tr(copy, message(light.get())).into() })
+        .child(style::status_light(light))
+}
+
+fn row_metadata(row: ReadSignal<Row>, copy: Locale) -> impl IntoElement {
+    let project_name = move || row.with(|r| r.summary.as_ref()?.project.clone());
+    let branch = move || {
+        row.with(|row| {
+            row.summary.as_ref()?.git.as_ref().map(|git| {
+                git.branch
+                    .clone()
+                    .unwrap_or_else(|| tr(copy, MessageId::NavigatorDetachedHead))
+            })
+        })
+    };
+    let worktree = move || {
+        row.with(|row| {
+            let git = row.summary.as_ref()?.git.as_ref()?;
+            git.linked_worktree.then(|| {
+                git.worktree
+                    .file_name()
+                    .unwrap_or(git.worktree.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
+            })
+        })
+    };
+    let host = move || {
+        row.with(|row| {
+            let name = &row.summary.as_ref()?.daemon;
+            (!name.is_empty()).then(|| name.clone())
+        })
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(space::SM))
+        .w_full()
+        .min_w(px(0.0))
+        .overflow_hidden()
+        .tooltip(tooltip(move || {
+            [project_name(), branch(), worktree(), host()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ")
+        }))
+        .child(metadata_fact("folder", project_name))
+        .child(metadata_fact("git-branch", branch))
+        .child(metadata_fact("worktree", worktree))
+        .child(metadata_fact("server", host))
+}
+
+fn metadata_fact(
+    icon: &'static str,
+    value: impl Fn() -> Option<String> + std::marker::Copy + 'static,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .min_w(px(0.0))
+        .flex_1()
+        .items_center()
+        .gap(px(space::XS))
+        .text_color(style::color(ColorRole::Muted))
+        .style_when(move || value().is_none(), |s| s.hidden())
+        .child(
+            style::icon(icon)
+                .size(px(dimension::COMPACT_ICON))
+                .flex_none()
+                .accessibility_elements_hidden(true),
+        )
+        .child(
+            text(move || value().unwrap_or_default())
+                .flex_1()
+                .min_w(px(0.0))
+                .modern_type(typography::WORKSPACE_METADATA)
+                .font_weight(weight::REGULAR)
+                .truncate(),
+        )
+}
+
+pub(super) fn row_label(row: &Row, copy: Locale) -> String {
+    match &row.target {
+        Target::Project(_) => row.title.clone(),
+        Target::NewWorkspace(_) => tr(copy, MessageId::WorkspaceDraftOpen),
+        Target::Workspace(_, _) => {
+            let status_text = tr(copy, message(row.status()));
+            let Some(summary) = &row.summary else {
+                return format!("{} · {status_text}", row.title);
+            };
+            let mut parts = vec![row.title.as_str(), status_text.as_str()];
+            let branch = summary
+                .git
+                .as_ref()
+                .and_then(|git| git.branch.as_deref())
+                .unwrap_or_default();
+            if !branch.is_empty() {
+                parts.push(branch);
+            }
+            if !summary.daemon.is_empty() {
+                parts.push(summary.daemon.as_str());
+            }
+            parts.join(" · ")
+        }
+    }
+}

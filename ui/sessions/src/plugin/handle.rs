@@ -143,6 +143,15 @@ impl SessionsHandle {
         self.publication.try_take()
     }
 
+    pub(crate) fn take_for_scope(
+        &self,
+        scope: &octarium_ui_runtime::scope::ScopeStamp,
+    ) -> Option<SessionsPublication> {
+        self.publication
+            .try_take_if(|pending| pending.matches(scope))
+            .map(|p| p.value)
+    }
+
     pub fn take_for_snapshot(&self) -> Scoped<SessionsPublication> {
         self.publication.take_for_snapshot()
     }

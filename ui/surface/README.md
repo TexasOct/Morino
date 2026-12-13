@@ -1,0 +1,26 @@
+# octarium-ui-surface
+
+Business-agnostic Surface plugin contract and tiling workspace frame kernel.
+
+**Layer**: UI foundation kernel (`ui/surface` -> `ui/theme` -> `nsh-core`). Never depends on business feature crates (`octarium-ui-sessions`, `octarium-ui-terminal`, `octarium-ui-files`, `octarium-ui-git`, `octarium-ui-browser`, `octarium-ui-settings`).
+
+## Entry points
+
+| Path | Owns |
+| --- | --- |
+| [`src/lib.rs`](src/lib.rs) | Public crate exports: `plugin` and `frame` |
+| [`src/plugin.rs`](src/plugin.rs) | `OctariumPlugin`, `PluginRegistry`, `PanelProvider`, `PanelInstance`, `HostBridge`, `DemandLedger`, and `ServiceContainer` |
+| [`src/frame.rs`](src/frame.rs) | `WorkspaceFrame`, `FrameState`, tiling layout tree, right drawer host, retained native layer geometry, close custody (`CloseQueue`), and Schema V2 persistence codec (`FrameLayoutDocument`) |
+
+## Boundaries
+
+- `PluginRegistry` installs built-in feature providers by descriptor (`PanelKind`), without importing any feature crate.
+- `FrameState` and `WorkspaceFrame` manage layout geometry, tabs, inline main pages, drawers, arbitration, and close confirmation queues; per-feature views and business state remain inside the owning feature crate.
+- Source-level dependency checks live in [`tests/architecture.rs`](tests/architecture.rs).
+
+## Verify
+
+```sh
+cargo test -p octarium-ui-surface --test architecture
+cargo nextest run -p octarium-ui-surface --lib
+```

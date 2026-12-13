@@ -36,7 +36,6 @@ pub use body::{
 pub use dock::{Observation, TerminalDock, TerminalDockActions};
 pub use mounts::WindowMounts;
 use nsh_core::prelude::*;
-pub(crate) use octarium_ui_theme::brand::agent_icon;
 pub use page::{TerminalPageCopy, TerminalPageText, localize_terminal_page_text};
 pub use retained::RetainedTerminalHost;
 use std::{
@@ -44,9 +43,10 @@ use std::{
     rc::Rc,
 };
 pub use tab::{
-    ActivityScope, CloseSnapshot, ControllerSnapshot, KIND, KIND_ID, Kind, TabProjection,
-    TerminalTab, TerminalTabLabel, activity as tab_activity, agent_product_name, close_kind,
-    close_summary, observe_terminal_tab_agent, terminal_close_prompt, terminal_tab_label,
+    ActivityScope, CloseSnapshot, ControllerSnapshot, KIND, KIND_ID, KIND_NAME, Kind,
+    TabProjection, TerminalTab, TerminalTabLabel, activity as tab_activity, agent_product_name,
+    close_kind, close_summary, observe_terminal_tab_agent, terminal_close_prompt,
+    terminal_tab_label,
 };
 
 /// Host-owned notification delivery for lifecycle and non-actionable failures.

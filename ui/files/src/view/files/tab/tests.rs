@@ -50,7 +50,7 @@ fn an_unsaved_buffer_of_a_disconnected_lane_asks_to_confirm() {
     );
     let kind = tab.close_kind();
     assert!(matches!(kind, CloseKind::Confirm(_)));
-    assert_eq!(kind.prompt().unwrap().icon, "file-text");
+    assert!(kind.prompt().unwrap().detail.is_some());
     assert!(tab.dirty());
 }
 

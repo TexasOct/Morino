@@ -15,46 +15,13 @@ use crate::{
         edits::EditAck,
         port::SessionPort,
         protocol::{EditorEvent, EditorSnapshot, EventKind as EditorKind, Selection},
+        state::ComposerModel,
     },
     controller::{
         AgentIntent, DecisionIntent, DiscoveryIntent, RemoveAttachment, SendIntent, StopIntent,
     },
     reading::row::{RowRecord, SessionRow},
 };
-
-#[derive(Clone)]
-struct TestModel {
-    workspace: WorkspaceKey,
-    service: ServiceId,
-    rows: Vec<SessionRow>,
-    error: Option<String>,
-}
-impl ComposerModel for TestModel {
-    fn request(&self) -> u64 {
-        1
-    }
-    fn connected(&self) -> bool {
-        true
-    }
-    fn workspace(&self) -> Option<&WorkspaceKey> {
-        Some(&self.workspace)
-    }
-    fn service(&self) -> Option<&ServiceId> {
-        Some(&self.service)
-    }
-    fn sessions(&self) -> &[SessionRow] {
-        &self.rows
-    }
-    fn permission_submission(&self) -> u64 {
-        0
-    }
-    fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-    fn set_error(&mut self, error: String) {
-        self.error = Some(error);
-    }
-}
 
 #[derive(Default)]
 struct Port(RefCell<Vec<SettingsSubmission>>);
@@ -94,8 +61,8 @@ impl SessionPort for Port {
 
 #[derive(Clone)]
 struct FixtureState {
-    composer: Composer<TestModel>,
-    model: Signal<TestModel>,
+    composer: Composer,
+    model: Signal<ComposerModel>,
     port: Rc<Port>,
     search_label: String,
     trigger_label: String,
@@ -175,10 +142,13 @@ fn SearchFixture() -> impl IntoElement {
     settings.enabled = true;
     settings.model = Some(SettingControl::new("Advertised model 0", true, choices));
     let model = signal_with(
-        TestModel {
-            workspace,
-            service,
-            rows: vec![row],
+        ComposerModel {
+            request: 1,
+            connected: true,
+            workspace: Some(workspace),
+            service: Some(service),
+            sessions: vec![row],
+            permission_submission: 0,
             error: None,
         },
         SignalEquals::Never,
@@ -436,8 +406,8 @@ fn filtered_stale_target_cannot_submit_after_the_published_incarnation_changes()
     let item = app.labels["choice 23"];
     in_engine(&mut app, move || {
         state.model.update(|model| {
-            model.rows[0].incarnation = Some(2);
-            std::sync::Arc::make_mut(&mut model.rows[0].session_settings)
+            model.sessions[0].incarnation = Some(2);
+            std::sync::Arc::make_mut(&mut model.sessions[0].session_settings)
                 .target
                 .as_mut()
                 .unwrap()
@@ -658,7 +628,7 @@ fn model_trigger_hides_trailing_provider_suffix_without_altering_plain_names() {
     let full = "Gemini 4 Hydrogen · Antigravity (local agy CLI)";
     in_engine(&mut app, move || {
         state.model.update(|model| {
-            let settings = std::sync::Arc::make_mut(&mut model.rows[0].session_settings);
+            let settings = std::sync::Arc::make_mut(&mut model.sessions[0].session_settings);
             settings.model.as_mut().unwrap().value = full.into();
         });
     });

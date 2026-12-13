@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_window::window::close::ClosePromptItem;
+use octarium_ui_surface::frame::close::ClosePromptItem;
 
 use crate::controller::creation::FirstSession;
 
@@ -15,9 +15,8 @@ pub fn close_summary(
     creation_pending: impl FnOnce() -> bool,
 ) -> Option<ClosePromptItem> {
     (first_prompt_pending || creation_pending()).then(|| ClosePromptItem {
-        icon: "loader-circle",
+        weight: 10,
         label: UiText::message(MessageId::WindowCloseWorkspacePending),
-        danger: false,
     })
 }
 

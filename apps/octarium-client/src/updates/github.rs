@@ -130,7 +130,7 @@ pub(super) fn config(nightly: bool) -> Option<Config> {
             },
         },
         now: Box::new(wall_clock),
-        directory: crate::preferences::client_directory()
+        directory: crate::persistence::preferences::client_directory()
             .join("updates")
             .join(pointer_tag),
         transfer: publisher

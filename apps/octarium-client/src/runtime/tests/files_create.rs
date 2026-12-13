@@ -223,7 +223,7 @@ fn install_files(
     let mut feature_owner = FeatureOwner::default();
     let (files, files_feature) = octarium_ui_files::plugin::build::<RemoteWorkspace, _>(
         &env,
-        crate::preferences::ClientDraftPersistenceHost,
+        crate::persistence::preferences::ClientDraftPersistenceHost,
     );
     feature_owner.files = Some(files.clone());
     let (sessions, sessions_feature) = octarium_ui_sessions::plugin::build::<RemoteWorkspace>(

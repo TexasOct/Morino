@@ -13,7 +13,7 @@ impl Connection {
     ) -> std::io::Result<Self> {
         Self::start_with_profile(
             profile,
-            crate::preferences::client_directory(),
+            crate::persistence::preferences::client_directory(),
             startup_profile,
             local_ready,
             installer,

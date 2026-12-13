@@ -171,6 +171,7 @@ fn the_worker_answers_a_selection_and_settles_on_shutdown() {
         WorkerEvent::SelectStarted {
             request: 3,
             workspace: &workspace,
+            control: &(),
         },
         &mut host,
     );
@@ -181,4 +182,14 @@ fn the_worker_answers_a_selection_and_settles_on_shutdown() {
     feature.event(WorkerEvent::Shutdown, &mut host);
     assert!(feature.settled());
     feature.finished();
+}
+
+#[test]
+fn a_feature_wake_before_the_connection_keeps_its_publication() {
+    let slot = SessionsSlot::new(Arc::new(Notify::new()));
+    slot.publish(scope(2), publication("ahead"));
+    assert!(slot.try_take_if(|s| s.matches(&scope(1))).is_none());
+    let observed = slot.try_take_if(|s| s.matches(&scope(2))).unwrap();
+    assert_eq!(observed.value.error.as_deref(), Some("ahead"));
+    assert!(slot.try_take().is_none());
 }

@@ -15,14 +15,15 @@ crate; its graph excludes the backend execution crates.
 | --- | --- |
 | `main.rs` | the single client entry for macOS and iOS; `cfg(target_os)` selects the platform runner, and the `appkit`/`gpui` features select the desktop host |
 | `lib.rs` | `Connection`, `RemoteClient`, `RemoteWorkspace`, `RemoteBackend` framing boundary, plus the crate-root NSH entries (`App`, `native`, `app_components`) the generated `nsh` hosts and runners call |
+| [`composition/`](src/composition.rs) | L5 plugin-catalog wiring, runtime connection bootstrap, `DaemonTransport` bridge, and workspace capability/service adapters (`plugins.rs`, `services.rs`, `adapters.rs`, `daemon_bridge.rs`) |
+| [`persistence/`](src/persistence.rs) | client-local bootstrap and persistence: Schema V2 `SurfaceLayoutStore` (`layout.rs`) and local preferences/syntax/draft adapters (`preferences.rs`) |
 | `management.rs` | the one seam onto local daemon management: `octarium-daemon-manager` on desktop, attach-only value types on mobile |
-| `ipc/` | daemon connection policy, endpoint dialing, and adapters that bind captured lanes to feature operations. Git exchanges live in [Git](../../ui/git/README.md), PTY custody in [Terminal](../../ui/terminal/README.md), and framing and inbound dispatch in [Client IPC](../../ui/ipc/README.md) |
+| `ipc/` | framing, control/provisioning commands, remote workspace backends (`backend/`), and socket/TLS dial primitives (`dial/`) without daemon policy knowledge |
 | `daemon/` | connection targets, desktop-managed / attach-only dial policy (`target.rs`, `dial.rs`), link state & dead-link policy (`link.rs`), and offline daemon registrations (`daemon.rs`, `storage.rs`) |
-| `runtime/` | daemon pool/connection management, `WorkspaceRuntimeHost` implementation, and worker framing over [`octarium-ui-runtime`](../../ui/runtime/README.md) and [`octarium-ui-workspace`](../../ui/workspace/README.md); feature runtimes live in `ui/{git,terminal,files,sessions}/src/plugin.rs` (and `plugin/runtime.rs`) and mount into `WorkspaceRuntime` |
-| `preferences.rs` | client-owned preference bootstrap and document decoding |
+| `runtime/` | `Connection`/`FeatureOwner` contract (`connection.rs`), multi-daemon pool & command routing (`daemons/`), workspace connect/acquisition/prewarm (`workspace/`), lifecycle loop (`lifecycle.rs`), and state projection (`projection/`) over [`octarium-ui-runtime`](../../ui/runtime/README.md) and [`octarium-ui-workspace`](../../ui/workspace/README.md) |
 | `updates/` | signed application release checks, verified download, and macOS client-only update coordination; does not own daemon lifecycle |
 | `logging.rs` | client logging instance |
-| `nsh/` | NSH implementation: app, windows, pages, launch, the platform boundary (`nsh/framework`: host selection, AppKit/GPUI runners, tray, quit, startup and the retained native composer/terminal views), and thin host/persistence wiring over [`octarium-ui-window`](../../ui/window/README.md) and [`octarium-ui-workspace`](../../ui/workspace/README.md) (`WorkspaceWindowMount`) |
+| [`nsh/`](src/nsh/README.md) | NSH `ShellState` & chrome (`shell/`), sidebar (`sidebar/`), hosts (`hosts/`), projects (`projects/`), platform framework (`framework/`), `AppHost` lifecycle binding, and headless harness |
 | `async_runtime.rs` | the client's async executor seam |
 
 ## Boundaries

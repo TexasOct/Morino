@@ -7,8 +7,8 @@ use octarium_ui_workspace::provisioning::{
 };
 use octarium_ui_workspace::provisioning::{WorkspaceProvisioningOutcome, WorkspaceReservation};
 use octarium_wire::workspace::provisioning::{
-    FEATURE_WORKSPACE_PROVISIONING_RESERVE, WireWorkspaceProvisioningReply,
-    WireWorkspaceReservationOriginal,
+    FEATURE_WORKSPACE_PROVISIONING_RESERVE, FEATURE_WORKSPACE_PROVISIONING_WORKTREE,
+    WireWorkspaceProvisioningReply, WireWorkspaceReservationOriginal,
 };
 
 use super::RemoteError;
@@ -117,6 +117,18 @@ impl ClientControl {
         if !self.supports_workspace_provisioning_reserve() {
             return Err(RemoteError::Unsupported(
                 "this daemon does not advertise durable workspace provisioning".into(),
+            ));
+        }
+        if intent.target.worktree_base.is_some()
+            && !self
+                .bootstrap()
+                .capabilities
+                .features
+                .iter()
+                .any(|feature| feature == FEATURE_WORKSPACE_PROVISIONING_WORKTREE)
+        {
+            return Err(RemoteError::Unsupported(
+                "this daemon cannot reserve an isolated worktree".into(),
             ));
         }
         if intent.target.backend != expected.backend {

@@ -355,6 +355,7 @@ fn frozen(
             operation: WorkspaceProvisioningId::parse("d".repeat(48)).unwrap(),
             source_revision: 1,
             target: WorkspaceDraftTarget {
+                worktree_base: None,
                 backend: draft.project.backend.clone(),
                 project: draft.project.project.clone(),
                 agent: WorkspaceDraftAgent::Session { agent: "pi".into() },

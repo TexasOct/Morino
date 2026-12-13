@@ -11,7 +11,7 @@ use octarium_api::{
     identity::{PreparationToken, RuntimeLease},
 };
 use octarium_sync::PoisonExt;
-use octarium_ui_window::window::close::{CloseDecision, CloseHandle, CloseJob, CloseProgress};
+use octarium_ui_surface::frame::close::{CloseJob, CloseProgress};
 
 use crate::reading::row::SessionRow;
 
@@ -98,11 +98,11 @@ impl CloseIntent {
         generation: Option<u64>,
         authority_request: u64,
         service: Option<ServiceId>,
-    ) -> Result<(Self, CloseHandle), String> {
+    ) -> Result<(Self, Box<dyn CloseJob>), String> {
         let incarnation = incarnation.ok_or("Session opening is unavailable")?;
         let service = service.ok_or("Session service is unavailable")?;
         let result = Arc::new(Mutex::new(None));
-        let handle = close_handle(result.clone());
+        let handle = Box::new(SessionJob(result.clone()));
         Ok((
             Self {
                 target: Some(CloseTarget {
@@ -144,10 +144,6 @@ impl Drop for CloseIntent {
     }
 }
 
-fn close_handle(result: SessionCloseResult) -> CloseHandle {
-    CloseHandle::new(SessionJob(result))
-}
-
 struct SessionJob(SessionCloseResult);
 
 impl CloseJob for SessionJob {
@@ -155,15 +151,16 @@ impl CloseJob for SessionJob {
         match self.0.lock_or_recover().as_ref() {
             None => CloseProgress::Pending,
             Some(Ok(())) => CloseProgress::Closed,
-            Some(Err((error, unknown))) => CloseProgress::Failed {
-                error: error.clone(),
-                unknown: *unknown,
-            },
+            Some(Err((error, _))) => CloseProgress::Failed(error.clone()),
         }
     }
 
-    fn decide(&self, _: CloseDecision) -> Result<(), String> {
-        Err("A session close takes no file decision".into())
+    fn confirm(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn cancel(&self) -> Result<(), String> {
+        Err("An admitted session close cannot be cancelled".into())
     }
 }
 

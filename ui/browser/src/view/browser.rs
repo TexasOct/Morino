@@ -88,11 +88,8 @@ pub fn mount(
             }
         });
     };
-    let leaf = host.leaf_id();
     let host_current = host.clone();
-    let workspace_current = workspace.clone();
-    let item_current = crate::tab::BrowserTab::item(id.clone());
-    let current = move || host_current.is_browser_selected(&workspace_current, &item_current);
+    let current = move || host_current.is_browser_selected();
     let current_for_event = current.clone();
     let current_for_error = current.clone();
     let current_for_unavailable = current.clone();
@@ -291,7 +288,7 @@ pub fn mount(
                             if !edited.get_untracked() {
                                 address.set(url.as_str().to_owned());
                             }
-                            if host_save.should_save_url(&key.0, leaf, &key.1)
+                            if host_save.should_save_url(&key.1)
                                 && urls.with_untracked(|urls| urls.get(&key) != Some(&url))
                             {
                                 urls.update(|urls| {

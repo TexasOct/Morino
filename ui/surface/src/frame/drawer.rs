@@ -1,0 +1,117 @@
+//! The right drawer: segments from the catalog, width from the active spec,
+//! and the docked / overlay / bottom-sheet presentation.
+
+use octarium_i18n::message::MessageId;
+
+use crate::{
+    frame::state::DrawerState,
+    plugin::{DrawerSpec, DrawerWidthContext, DrawerWidthRange, PluginRegistry},
+};
+
+/// How the drawer is presented at this viewport.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DrawerLayoutMode {
+    /// Wide: the drawer takes layout width beside the tiling stage.
+    Docked,
+    /// Narrow: the drawer floats over the stage with a scrim.
+    Overlay,
+    /// Compact: a bottom sheet.
+    BottomSheet,
+}
+
+impl DrawerLayoutMode {
+    pub fn is_overlay(self) -> bool {
+        self != Self::Docked
+    }
+}
+
+/// One top segment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DrawerSegment {
+    pub id: &'static str,
+    pub title: MessageId,
+    pub icon: &'static str,
+    pub order: i32,
+    pub active: bool,
+}
+
+/// A computed drawer view for one frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawerStage {
+    pub mode: DrawerLayoutMode,
+    pub segments: Vec<DrawerSegment>,
+    pub visible: bool,
+    pub width: f32,
+    pub reveal_fraction: f32,
+}
+
+/// Below this width the drawer overlays instead of docking.
+pub const DOCK_THRESHOLD: f32 = 960.0;
+
+impl DrawerStage {
+    pub fn build(
+        registry: &PluginRegistry,
+        state: &DrawerState,
+        viewport_width: f32,
+        compact: bool,
+        maximized: bool,
+    ) -> Self {
+        let mode = if compact {
+            DrawerLayoutMode::BottomSheet
+        } else if viewport_width >= DOCK_THRESHOLD {
+            DrawerLayoutMode::Docked
+        } else {
+            DrawerLayoutMode::Overlay
+        };
+        let segments = registry
+            .drawers()
+            .into_iter()
+            .map(|drawer| DrawerSegment {
+                active: state.active == Some(drawer.id),
+                id: drawer.id,
+                title: drawer.title,
+                icon: drawer.icon,
+                order: drawer.order,
+            })
+            .collect();
+        let active_spec = state.active.and_then(|id| registry.drawer(id));
+        let width = active_spec
+            .map(|spec| drawer_width(&spec, state, viewport_width, maximized))
+            .unwrap_or(0.0);
+        let visible = state.active.is_some()
+            && match mode {
+                DrawerLayoutMode::Docked => state.docked_open,
+                DrawerLayoutMode::Overlay | DrawerLayoutMode::BottomSheet => state.overlay_open,
+            };
+        Self {
+            mode,
+            segments,
+            visible,
+            width,
+            reveal_fraction: state.reveal.clamp(0.0, 1.0),
+        }
+    }
+
+    /// Width after the transition reveal is applied.
+    pub fn effective_width(&self) -> f32 {
+        self.width * self.reveal_fraction
+    }
+
+    pub fn segment(&self, id: &str) -> Option<&DrawerSegment> {
+        self.segments.iter().find(|segment| segment.id == id)
+    }
+}
+
+fn drawer_width(
+    spec: &DrawerSpec,
+    state: &DrawerState,
+    viewport_width: f32,
+    maximized: bool,
+) -> f32 {
+    let active = state.active;
+    let has_open_kind = move |kind: &'static str| active == Some(kind);
+    let context = DrawerWidthContext::new(viewport_width, maximized, has_open_kind);
+    let range: DrawerWidthRange = spec.width(&context);
+    let requested = state.width.unwrap_or(range.default_width);
+    range.clamp(requested)
+}

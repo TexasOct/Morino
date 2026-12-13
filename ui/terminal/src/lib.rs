@@ -28,7 +28,7 @@ pub mod focus;
 pub mod frame;
 pub mod images;
 pub mod input;
-pub mod kernel;
+pub mod link;
 pub mod memory;
 pub mod palette;
 pub mod perf;
@@ -36,16 +36,16 @@ pub mod plugin;
 pub mod pty;
 pub mod runtime;
 pub mod settlement;
+pub mod surface;
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod termini;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub mod view;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-pub mod window;
 // The PTY fixture stays available to the crate's tests.
 #[cfg(test)]
 pub mod test_support;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod view;
 
 // Legacy GPUI brand chrome, lifecycle view, panel (grid/input/mouse/paint)
 // and panel registration reference sources have been removed;

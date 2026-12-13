@@ -1,0 +1,17 @@
+[package]
+edition.workspace = true
+name              = "octarium-ui-surface"
+version.workspace = true
+
+[dependencies]
+nsh-base.workspace      = true
+octarium-ui-component.workspace = true
+nsh-core.workspace      = true
+octarium-api.workspace   = true
+octarium-i18n.workspace = true
+octarium-ui-theme.workspace = true
+serde.workspace         = true
+serde_json.workspace    = true
+
+[dev-dependencies]
+octarium-domain.workspace = true

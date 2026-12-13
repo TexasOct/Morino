@@ -1,0 +1,1559 @@
+//! Mock-plugin integration tests for the frame engine.
+//!
+//! One inline plugin, one retained-layer plugin, two drawer plugins with
+//! different width policies, a mergeable plugin, a guard-holding plugin and
+//! two close-weight plugins exercise the whole contract headlessly.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+};
+
+use nsh_core::{
+    ApproxTextEngine, Core,
+    element::Root,
+    element::reactive::Runtime,
+    prelude::{AnyElement, IntoElement, Memo, Points, component, computed, signal, view},
+};
+use octarium_i18n::message::UiText;
+
+use crate::{
+    frame::close::{CloseJob, CloseKind, CloseProgress, ClosePrompt, ClosePromptItem},
+    frame::{
+        CloseOutcome, DragTarget, DrawerLayoutMode, EscapeAction, EscapeSignals,
+        FrameLayoutDocument, FrameServices, FrameState, RetainedLayerHost, SplitAxis, SplitEdge,
+        pane_cards,
+    },
+    plugin::ResourceKey,
+    plugin::{
+        DrawerSpec, DrawerWidthRange, GuardKind, HostBridge, HostCommand, InstanceKey,
+        LifecycleEvent, MountMode, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
+        PluginRegistry, SurfaceSlot, TabPresentation, test_snapshot, test_snapshot_with_compact,
+    },
+};
+
+fn in_owner<T>(run: impl FnOnce() -> T) -> T {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    run()
+}
+
+fn kind_of(name: &str) -> &'static str {
+    match name {
+        "inline" => "mock.inline",
+        "retained" => "mock.retained",
+        "merge" => "mock.merge",
+        "guard" => "mock.guard",
+        "close.a" => "mock.close.a",
+        "close.b" => "mock.close.b",
+        "drawer.a" => "mock.drawer.a",
+        "drawer.b" => "mock.drawer.b",
+        other => panic!("unknown mock kind: {other}"),
+    }
+}
+
+#[derive(Default)]
+struct Recorder {
+    mounts: RefCell<BTreeMap<String, u32>>,
+    instantiations: RefCell<BTreeMap<String, u32>>,
+    actions: RefCell<Vec<(String, String, serde_json::Value)>>,
+    lifecycle: RefCell<Vec<(String, LifecycleEvent)>>,
+}
+
+impl Recorder {
+    fn mount(&self, key: &str) {
+        *self.mounts.borrow_mut().entry(key.to_owned()).or_default() += 1;
+    }
+
+    fn mounts(&self, key: &str) -> u32 {
+        self.mounts.borrow().get(key).copied().unwrap_or(0)
+    }
+
+    fn instantiated(&self, key: &str) -> u32 {
+        self.instantiations.borrow().get(key).copied().unwrap_or(0)
+    }
+
+    fn record_instantiation(&self, key: &str) {
+        *self
+            .instantiations
+            .borrow_mut()
+            .entry(key.to_owned())
+            .or_default() += 1;
+    }
+
+    fn action(&self, key: &str, action: &str, payload: &serde_json::Value) {
+        self.actions
+            .borrow_mut()
+            .push((key.to_owned(), action.to_owned(), payload.clone()));
+    }
+
+    fn actions_for(&self, key: &str) -> Vec<(String, serde_json::Value)> {
+        self.actions
+            .borrow()
+            .iter()
+            .filter(|(target, _, _)| target == key)
+            .map(|(_, action, payload)| (action.clone(), payload.clone()))
+            .collect()
+    }
+
+    fn lifecycle(&self, key: &str, event: LifecycleEvent) {
+        self.lifecycle.borrow_mut().push((key.to_owned(), event));
+    }
+
+    fn events_for(&self, key: &str) -> Vec<LifecycleEvent> {
+        self.lifecycle
+            .borrow()
+            .iter()
+            .filter(|(target, _)| target == key)
+            .map(|(_, event)| *event)
+            .collect()
+    }
+}
+
+struct MockCloseJob {
+    confirmed: Cell<bool>,
+    cancelled: Cell<bool>,
+    outcome: Rc<RefCell<CloseProgress>>,
+}
+
+impl CloseJob for MockCloseJob {
+    fn poll(&self) -> CloseProgress {
+        if self.cancelled.get() {
+            CloseProgress::Cancelled
+        } else if !self.confirmed.get() {
+            CloseProgress::Pending
+        } else {
+            self.outcome.borrow().clone()
+        }
+    }
+
+    fn confirm(&self) -> Result<(), String> {
+        self.confirmed.set(true);
+        Ok(())
+    }
+
+    fn cancel(&self) -> Result<(), String> {
+        self.cancelled.set(true);
+        Ok(())
+    }
+}
+
+struct MockInstance {
+    key: ResourceKey,
+    recorder: Rc<Recorder>,
+    bridge: HostBridge,
+    title: Option<Memo<String>>,
+    dirty: Memo<bool>,
+    compact_hidden: Memo<bool>,
+    close_prompt: Option<ClosePrompt>,
+    close_outcome: Option<Rc<RefCell<CloseProgress>>>,
+    guard: RefCell<Option<crate::plugin::GuardLease>>,
+}
+
+impl PanelInstance for MockInstance {
+    fn mount(&self) -> AnyElement {
+        self.recorder.mount(&self.key.key);
+        view().into_element()
+    }
+
+    fn tab_presentation(&self) -> Option<TabPresentation> {
+        let title = self.title?;
+        Some(TabPresentation {
+            title,
+            close_title: title,
+            accessibility: title,
+            dirty: self.dirty,
+            decoration: Rc::new(|| view().into_element()),
+        })
+    }
+
+    fn hides_compact_header(&self) -> Option<Memo<bool>> {
+        Some(self.compact_hidden)
+    }
+
+    fn close_kind(&self) -> CloseKind {
+        match &self.close_prompt {
+            Some(prompt) => CloseKind::Confirm(prompt.clone()),
+            None => CloseKind::Direct,
+        }
+    }
+
+    fn begin_close(&self) -> Result<Option<Box<dyn CloseJob>>, String> {
+        Ok(self.close_outcome.as_ref().map(|outcome| {
+            Box::new(MockCloseJob {
+                confirmed: Cell::new(false),
+                cancelled: Cell::new(false),
+                outcome: outcome.clone(),
+            }) as Box<dyn CloseJob>
+        }))
+    }
+
+    fn handle_action(&self, action: &str, payload: &serde_json::Value) {
+        match action {
+            "open" => {
+                let kind = kind_of(payload["kind"].as_str().expect("kind"));
+                let key = payload["key"].as_str().expect("key");
+                self.bridge.dispatch(HostCommand::OpenPanel {
+                    slot: SurfaceSlot::Tiling,
+                    resource: ResourceKey::new(kind, key),
+                    placement: PlacementHint::SplitRight,
+                });
+            }
+            "echo" => self.recorder.action(&self.key.key, action, payload),
+            "release_guard" => {
+                self.guard.borrow_mut().take();
+            }
+            "show_drawer" => {
+                let id = match payload["id"].as_str().expect("drawer") {
+                    "a" => "mock.drawer.a",
+                    "b" => "mock.drawer.b",
+                    other => panic!("unknown drawer: {other}"),
+                };
+                self.bridge.dispatch(HostCommand::ShowDrawer(id));
+            }
+            other => self.recorder.action(&self.key.key, other, payload),
+        }
+    }
+
+    fn on_lifecycle(&self, event: LifecycleEvent) {
+        self.recorder.lifecycle(&self.key.key, event);
+    }
+}
+
+struct MockProvider {
+    descriptor: PanelDescriptor,
+    merge: Option<&'static str>,
+    recorder: Rc<Recorder>,
+    presentation: bool,
+    close_outcome: Option<Rc<RefCell<CloseProgress>>>,
+}
+
+impl PanelProvider for MockProvider {
+    fn descriptor(&self) -> PanelDescriptor {
+        self.descriptor.clone()
+    }
+
+    fn merge_key(&self, _resource: &ResourceKey) -> Option<String> {
+        self.merge.map(str::to_owned)
+    }
+
+    fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
+        self.recorder.record_instantiation(&resource.key);
+        let title = self.presentation.then(|| {
+            let key = resource.key.clone();
+            computed(move || key.clone())
+        });
+        let close_prompt = (self.descriptor.close_order_weight != 100).then(|| {
+            ClosePrompt::new(
+                UiText::verbatim("Close"),
+                UiText::verbatim("Close"),
+                UiText::verbatim("Keep"),
+            )
+            .with_items(vec![ClosePromptItem::new(
+                UiText::verbatim(format!("close {}", self.descriptor.kind)),
+                self.descriptor.close_order_weight,
+            )])
+        });
+        let guard = (self.descriptor.kind == "mock.guard")
+            .then(|| host.acquire_guard(GuardKind::ImeComposition));
+        let compact = self.descriptor.kind == "mock.compact";
+        Box::new(MockInstance {
+            key: resource,
+            recorder: self.recorder.clone(),
+            bridge: host,
+            title,
+            dirty: computed(|| false),
+            compact_hidden: computed(move || compact),
+            close_prompt,
+            close_outcome: self.close_outcome.clone(),
+            guard: RefCell::new(guard),
+        })
+    }
+
+    fn close_summary(&self, targets: &[&dyn PanelInstance]) -> Option<ClosePromptItem> {
+        (self.descriptor.close_order_weight != 100).then(|| {
+            ClosePromptItem::new(
+                UiText::verbatim(format!("{} targets", targets.len())),
+                self.descriptor.close_order_weight,
+            )
+        })
+    }
+}
+
+fn provider(
+    recorder: &Rc<Recorder>,
+    kind: &'static str,
+    slot: SurfaceSlot,
+    mount: MountMode,
+) -> MockProvider {
+    MockProvider {
+        descriptor: PanelDescriptor::new(kind, slot, mount),
+        merge: None,
+        recorder: recorder.clone(),
+        presentation: true,
+        close_outcome: None,
+    }
+}
+
+fn mock_registry(
+    recorder: &Rc<Recorder>,
+    close_outcome: &Rc<RefCell<CloseProgress>>,
+) -> PluginRegistry {
+    let mut registry = PluginRegistry::new();
+    registry
+        .register_provider(Rc::new(provider(
+            recorder,
+            "mock.inline",
+            SurfaceSlot::Tiling,
+            MountMode::Inline,
+        )))
+        .unwrap();
+    registry
+        .register_provider(Rc::new(provider(
+            recorder,
+            "mock.retained",
+            SurfaceSlot::Tiling,
+            MountMode::RetainedLayer,
+        )))
+        .unwrap();
+    registry
+        .register_provider(Rc::new(MockProvider {
+            descriptor: PanelDescriptor::new("mock.merge", SurfaceSlot::Tiling, MountMode::Inline),
+            merge: Some("workspace"),
+            recorder: recorder.clone(),
+            presentation: true,
+            close_outcome: None,
+        }))
+        .unwrap();
+    registry
+        .register_provider(Rc::new(provider(
+            recorder,
+            "mock.guard",
+            SurfaceSlot::Tiling,
+            MountMode::Inline,
+        )))
+        .unwrap();
+    registry
+        .register_provider(Rc::new(MockProvider {
+            descriptor: PanelDescriptor::new(
+                "mock.primary",
+                SurfaceSlot::Tiling,
+                MountMode::Inline,
+            )
+            .primary_candidate(true),
+            merge: None,
+            recorder: recorder.clone(),
+            presentation: true,
+            close_outcome: None,
+        }))
+        .unwrap();
+    registry
+        .register_provider(Rc::new(MockProvider {
+            descriptor: PanelDescriptor::new("mock.main", SurfaceSlot::MainPage, MountMode::Inline),
+            merge: None,
+            recorder: recorder.clone(),
+            presentation: true,
+            close_outcome: None,
+        }))
+        .unwrap();
+
+    for (kind, weight) in [("mock.close.a", 10), ("mock.close.b", 30)] {
+        registry
+            .register_provider(Rc::new(MockProvider {
+                descriptor: PanelDescriptor::new(kind, SurfaceSlot::Tiling, MountMode::Inline)
+                    .close_order_weight(weight)
+                    .persisted(true),
+                merge: None,
+                recorder: recorder.clone(),
+                presentation: true,
+                close_outcome: Some(close_outcome.clone()),
+            }))
+            .unwrap();
+    }
+
+    let policy_a =
+        Rc::new(|_: &crate::plugin::DrawerWidthContext| DrawerWidthRange::new(300.0, 200.0, 400.0));
+    registry
+        .register_provider(Rc::new(MockProvider {
+            descriptor: PanelDescriptor::new(
+                "mock.drawer.a",
+                SurfaceSlot::RightDrawer,
+                MountMode::Inline,
+            )
+            .with_drawer(
+                DrawerSpec::new(
+                    "mock.drawer.a",
+                    octarium_i18n::message::MessageId::WorkspaceCloseTab,
+                    "files",
+                    10,
+                )
+                .with_width_policy(policy_a),
+            ),
+            merge: None,
+            recorder: recorder.clone(),
+            presentation: false,
+            close_outcome: None,
+        }))
+        .unwrap();
+    let policy_b =
+        Rc::new(|_: &crate::plugin::DrawerWidthContext| DrawerWidthRange::new(500.0, 300.0, 700.0));
+    registry
+        .register_provider(Rc::new(MockProvider {
+            descriptor: PanelDescriptor::new(
+                "mock.drawer.b",
+                SurfaceSlot::RightDrawer,
+                MountMode::Inline,
+            )
+            .with_drawer(
+                DrawerSpec::new(
+                    "mock.drawer.b",
+                    octarium_i18n::message::MessageId::WorkspaceCloseTab,
+                    "git",
+                    20,
+                )
+                .with_width_policy(policy_b),
+            ),
+            merge: None,
+            recorder: recorder.clone(),
+            presentation: false,
+            close_outcome: None,
+        }))
+        .unwrap();
+    registry
+}
+
+fn open(
+    frame: &mut FrameState,
+    kind: &'static str,
+    key: &str,
+    placement: PlacementHint,
+) -> InstanceKey {
+    frame
+        .open_panel(SurfaceSlot::Tiling, ResourceKey::new(kind, key), placement)
+        .unwrap()
+}
+
+#[test]
+fn retained_layer_mounts_once_across_split_move_maximize_and_tab_switch() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let mut host = RetainedLayerHost::default();
+
+        let retained = open(&mut frame, "mock.retained", "r1", PlacementHint::ActivePane);
+        host.sync(&frame);
+        assert_eq!(host.mounts(&retained), 1);
+        assert_eq!(recorder.mounts("r1"), 1);
+
+        let second = open(&mut frame, "mock.retained", "r2", PlacementHint::SplitRight);
+        host.sync(&frame);
+        assert_eq!(host.mounts(&retained), 1);
+        assert_eq!(host.mounts(&second), 1);
+
+        // Drag r1 from leaf 0 to leaf 1: the instance key never changes.
+        let target = frame.leaf_rect(1).expect("second leaf");
+        frame.begin_drag(&retained).unwrap();
+        frame.update_drag([target[0] + target[2] / 2.0, target[1] + target[3] / 2.0]);
+        assert!(frame.finish_drag().unwrap());
+        assert_eq!(frame.instance(&retained).unwrap().leaf, 1);
+        host.sync(&frame);
+        assert_eq!(host.mounts(&retained), 1);
+        assert_eq!(recorder.mounts("r1"), 1);
+
+        // Maximize and restore: still the same mount.
+        let extra = open(&mut frame, "mock.inline", "i1", PlacementHint::SplitRight);
+        let extra_leaf = frame.instance(&extra).unwrap().leaf;
+        assert!(frame.maximize(extra_leaf));
+        host.sync(&frame);
+        assert_eq!(host.mounts(&retained), 1);
+        assert_eq!(host.mounts(&second), 1);
+        frame.restore_maximize();
+        host.sync(&frame);
+        assert_eq!(host.mounts(&retained), 1);
+        assert_eq!(recorder.mounts("r1"), 1);
+
+        // Selecting another tab in the retained leaf hides it, never
+        // unmounts it.
+        frame.focus_instance(&retained);
+        open(&mut frame, "mock.inline", "i9", PlacementHint::ActivePane);
+        host.sync(&frame);
+        let slot = host.slot(&retained).expect("retained slot");
+        assert_eq!(slot.rect, None, "unselected retained tab is hidden");
+        assert_eq!(host.mounts(&retained), 1);
+    });
+}
+
+#[test]
+fn command_bus_opens_panels_and_addresses_one_target() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let first = open(&mut frame, "mock.inline", "i1", PlacementHint::ActivePane);
+
+        // The plugin dispatches OpenPanel through its HostBridge; the frame
+        // drains the same command bus.
+        frame
+            .apply_command(
+                Some(&first),
+                HostCommand::SendToPanel {
+                    resource: ResourceKey::new("mock.inline", "i1"),
+                    action: "open".to_owned(),
+                    payload: serde_json::json!({ "kind": "inline", "key": "i2" }),
+                },
+            )
+            .unwrap();
+        assert_eq!(frame.queued_commands(), 1);
+        frame.drain_commands();
+        assert!(frame.instance_count() >= 2);
+        assert!(
+            frame
+                .instance_for_resource(&ResourceKey::new("mock.inline", "i2"))
+                .is_some()
+        );
+
+        // A targeted message reaches exactly one instance.
+        frame
+            .apply_command(
+                None,
+                HostCommand::SendToPanel {
+                    resource: ResourceKey::new("mock.inline", "i1"),
+                    action: "echo".to_owned(),
+                    payload: serde_json::json!(7),
+                },
+            )
+            .unwrap();
+        assert_eq!(recorder.actions_for("i1").len(), 1);
+        assert!(recorder.actions_for("i2").is_empty());
+    });
+}
+
+#[test]
+fn merge_key_reuses_one_instance() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let first = open(&mut frame, "mock.merge", "m1", PlacementHint::ActivePane);
+        let second = open(&mut frame, "mock.merge", "m2", PlacementHint::SplitRight);
+        assert_eq!(first, second);
+        assert_eq!(frame.instance_count(), 1);
+        assert_eq!(recorder.instantiated("m1"), 1);
+        assert_eq!(frame.tiling().leaves().len(), 1, "no new leaf for a merge");
+    });
+}
+
+#[test]
+fn guard_lease_blocks_escape_and_navigation_until_dropped() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        open(&mut frame, "mock.guard", "g1", PlacementHint::ActivePane);
+        assert!(frame.navigation_blocked());
+
+        let overlay = EscapeSignals {
+            overlay_open: true,
+            ..EscapeSignals::default()
+        };
+        assert_eq!(frame.escape(overlay), EscapeAction::CancelImeComposition);
+
+        // A modal guard also participates, after IME.
+        let _modal = frame.guards().acquire(GuardKind::ModalConfirm);
+        assert_eq!(frame.escape(overlay), EscapeAction::CancelImeComposition);
+
+        frame
+            .apply_command(
+                None,
+                HostCommand::SendToPanel {
+                    resource: ResourceKey::new("mock.guard", "g1"),
+                    action: "release_guard".to_owned(),
+                    payload: serde_json::Value::Null,
+                },
+            )
+            .unwrap();
+        assert_eq!(frame.escape(overlay), EscapeAction::DismissModal);
+    });
+}
+
+#[test]
+fn escape_priority_puts_dialogs_before_guards_and_overlays() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let _ime = frame.guards().acquire(GuardKind::ImeComposition);
+        let overlay = EscapeSignals {
+            overlay_open: true,
+            ..EscapeSignals::default()
+        };
+        assert_eq!(frame.escape(overlay), EscapeAction::CancelImeComposition);
+        assert_eq!(
+            frame.escape(EscapeSignals {
+                tab_close_confirm: true,
+                ..overlay
+            }),
+            EscapeAction::DismissTabClose
+        );
+        assert_eq!(
+            frame.escape(EscapeSignals {
+                window_close_confirm: true,
+                tab_close_confirm: true,
+                ..overlay
+            }),
+            EscapeAction::DismissWindowClose
+        );
+    });
+}
+
+#[test]
+fn drawer_segments_width_policy_and_compact_presentation() {
+    in_owner(|| {
+        let compact = signal(false);
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot_with_compact(computed(move || compact.get())),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+
+        frame.show_drawer("mock.drawer.a").unwrap();
+        let stage = frame.drawer_stage();
+        assert_eq!(stage.mode, DrawerLayoutMode::Docked);
+        let ids: Vec<&'static str> = stage.segments.iter().map(|segment| segment.id).collect();
+        assert_eq!(ids, ["mock.drawer.a", "mock.drawer.b"]);
+        assert!(stage.segment("mock.drawer.a").unwrap().active);
+        assert_eq!(stage.width, 300.0);
+        assert_eq!(frame.leaf_rect(0).unwrap()[2], 900.0);
+        assert!(stage.visible);
+
+        frame.set_drawer_width(Some(999.0));
+        assert_eq!(frame.drawer_stage().width, 400.0, "clamped to policy max");
+        frame.set_drawer_width(Some(100.0));
+        assert_eq!(frame.drawer_stage().width, 200.0, "clamped to policy min");
+
+        frame.show_drawer("mock.drawer.b").unwrap();
+        assert_eq!(frame.drawer_stage().width, 500.0, "other policy default");
+        frame.set_drawer_width(Some(450.0));
+        frame.show_drawer("mock.drawer.b").unwrap();
+        assert_eq!(
+            frame.drawer_stage().width,
+            450.0,
+            "same drawer keeps its width"
+        );
+        frame.set_drawer_reveal(0.5);
+        assert_eq!(frame.drawer_stage().effective_width(), 225.0);
+
+        frame.set_viewport([0.0, 0.0, 800.0, 600.0]);
+        assert_eq!(frame.drawer_stage().mode, DrawerLayoutMode::Overlay);
+        compact.set(true);
+        assert_eq!(frame.drawer_stage().mode, DrawerLayoutMode::BottomSheet);
+
+        frame.close_drawer();
+        assert!(!frame.drawer_stage().visible);
+        assert_eq!(
+            frame.instance_count(),
+            0,
+            "closing disposes the drawer instance"
+        );
+    });
+}
+
+#[test]
+fn close_jobs_confirm_cancel_and_fail() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let first = open(&mut frame, "mock.close.a", "c1", PlacementHint::ActivePane);
+        let second = open(&mut frame, "mock.close.b", "c2", PlacementHint::SplitRight);
+        frame.request_close(&first).unwrap();
+        frame.request_close(&second).unwrap();
+        assert_eq!(frame.close_queue().pending(), 2);
+
+        let summary = frame.close_queue().summary().expect("one dialog");
+        let weights: Vec<i32> = summary.items.iter().map(|item| item.weight).collect();
+        assert_eq!(weights, [10, 30], "aggregate is sorted by weight");
+
+        // Pending after confirm until the job settles.
+        frame.confirm_close();
+        assert_eq!(frame.close_queue().pending(), 2);
+        *outcome.borrow_mut() = CloseProgress::Closed;
+        let settled = frame.poll_close();
+        assert_eq!(settled.len(), 2);
+        assert!(
+            settled
+                .iter()
+                .all(|outcome| matches!(outcome, CloseOutcome::Closed(_)))
+        );
+        assert!(frame.instance(&first).is_none());
+        assert!(frame.instance(&second).is_none());
+    });
+}
+
+#[test]
+fn a_multi_target_close_asks_its_provider_once() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let first = open(&mut frame, "mock.close.a", "c1", PlacementHint::ActivePane);
+        let second = open(&mut frame, "mock.close.a", "c2", PlacementHint::SplitRight);
+        frame.request_close_many(&[first, second]).unwrap();
+
+        let summary = frame.close_queue().summary().expect("one dialog");
+        assert_eq!(summary.items.len(), 1, "one row for the whole group");
+        assert_eq!(summary.items[0].weight, 10);
+        assert!(matches!(
+            &summary.items[0].label,
+            UiText::Verbatim(text) if text == "2 targets"
+        ));
+    });
+}
+
+#[test]
+fn a_cancelled_close_keeps_the_panel_and_a_failed_one_reports() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let first = open(&mut frame, "mock.close.a", "c1", PlacementHint::ActivePane);
+        frame.request_close(&first).unwrap();
+        frame.cancel_close();
+        assert!(frame.instance(&first).is_some(), "cancel keeps the panel");
+        assert!(frame.close_queue().is_empty());
+
+        frame.request_close(&first).unwrap();
+        frame.confirm_close();
+        *outcome.borrow_mut() = CloseProgress::Failed("pty stuck".to_owned());
+        let settled = frame.poll_close();
+        assert!(
+            matches!(settled.as_slice(), [CloseOutcome::Failed(_, error)] if error == "pty stuck"),
+            "{settled:?}"
+        );
+        assert!(frame.instance(&first).is_some(), "failure keeps custody");
+        assert_eq!(frame.close_errors().len(), 1);
+    });
+}
+
+#[test]
+fn layout_document_round_trips_and_refuses_other_versions() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        open(&mut frame, "mock.inline", "i1", PlacementHint::ActivePane);
+        open(&mut frame, "mock.retained", "r1", PlacementHint::SplitRight);
+        open(&mut frame, "mock.inline", "i2", PlacementHint::ActivePane);
+        frame.maximize(1);
+        frame.show_drawer("mock.drawer.a").unwrap();
+        frame.set_drawer_width(Some(333.0));
+
+        let document = FrameLayoutDocument::capture(&frame);
+        assert_eq!(document.schema_version, 2);
+        assert!(document.maximized_leaf.is_some());
+
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut restored = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        FrameLayoutDocument::restore(&mut restored, &document).unwrap();
+        assert_eq!(FrameLayoutDocument::capture(&restored), document);
+        assert_eq!(restored.drawer().active, Some("mock.drawer.a"));
+        assert_eq!(restored.drawer().width, Some(333.0));
+        assert_eq!(restored.maximized_leaf(), document.maximized_leaf);
+
+        // JSON is the same document.
+        let json = document.to_json();
+        assert_eq!(FrameLayoutDocument::from_json(&json).unwrap(), document);
+
+        // Another schema version is refused whole, and the frame is untouched.
+        let mut stale = document.clone();
+        stale.schema_version = 1;
+        let before = FrameLayoutDocument::capture(&restored);
+        assert!(FrameLayoutDocument::restore(&mut restored, &stale).is_err());
+        assert_eq!(FrameLayoutDocument::capture(&restored), before);
+    });
+}
+
+#[test]
+fn inline_stage_renders_a_body_only_for_inline_selection() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        open(&mut frame, "mock.inline", "i1", PlacementHint::ActivePane);
+        open(&mut frame, "mock.retained", "r1", PlacementHint::ActivePane);
+
+        let cards = pane_cards(&frame);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].tabs.len(), 2);
+        assert!(
+            cards[0].inline.is_none(),
+            "retained selection renders in the retained layer"
+        );
+
+        frame.select(0, &ResourceKey::new("mock.inline", "i1"));
+        let cards = pane_cards(&frame);
+        assert_eq!(cards[0].inline, Some(ResourceKey::new("mock.inline", "i1")));
+    });
+}
+
+#[test]
+fn dropping_on_an_edge_splits_the_target_leaf_without_remounting() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let retained = open(&mut frame, "mock.retained", "r1", PlacementHint::ActivePane);
+        open(&mut frame, "mock.inline", "i1", PlacementHint::SplitRight);
+        let mut host = RetainedLayerHost::default();
+        host.sync(&frame);
+        assert_eq!(host.mounts(&retained), 1);
+
+        let rect = frame.leaf_rect(0).unwrap();
+        frame.begin_drag(&retained).unwrap();
+        frame.update_drag([rect[0] + 2.0, rect[1] + rect[3] / 2.0]);
+        assert!(matches!(
+            frame.drag().state().unwrap().target,
+            Some(DragTarget::Split {
+                edge: SplitEdge::Left,
+                ..
+            })
+        ));
+        let preview = frame.drag().preview(&frame).expect("left split preview");
+        assert!(
+            preview[2] < rect[2] * 0.6 && (preview[0] - rect[0]).abs() < 1.0,
+            "left edge drop previews the left half of the target leaf: {preview:?} vs {rect:?}"
+        );
+        assert!(frame.finish_drag().unwrap());
+        // The target split adds a leaf and the emptied source leaf collapses.
+        assert_eq!(frame.tiling().leaves().len(), 2);
+        assert_eq!(frame.instance(&retained).unwrap().leaf, 2);
+        host.sync(&frame);
+        assert_eq!(host.mounts(&retained), 1, "the split never remounts");
+    });
+}
+
+#[test]
+fn workspace_frame_projects_every_layer() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        open(&mut frame, "mock.inline", "i1", PlacementHint::ActivePane);
+        let retained = open(&mut frame, "mock.retained", "r1", PlacementHint::SplitRight);
+        frame.show_drawer("mock.drawer.a").unwrap();
+
+        let mut workspace = crate::frame::WorkspaceFrame::new(frame);
+        let layers = workspace.layers().clone();
+        assert_eq!(layers.cards.len(), 2);
+        assert_eq!(layers.retained.len(), 1);
+        assert_eq!(layers.retained[0].key, retained);
+        assert_eq!(layers.dividers.len(), 1);
+        assert!(layers.drawer.visible);
+        assert_eq!(layers.active_leaf, 1);
+
+        let target = workspace.state().leaf_rect(0).unwrap();
+        workspace.state_mut().begin_drag(&retained).unwrap();
+        workspace
+            .state_mut()
+            .update_drag([target[0] + target[2] / 2.0, target[1] + target[3] / 2.0]);
+        workspace.sync();
+        assert!(workspace.layers().drag_preview.is_some());
+        assert!(workspace.finish_drag().unwrap());
+        assert_eq!(workspace.state().instance(&retained).unwrap().leaf, 0);
+        assert_eq!(workspace.retained().mounts(&retained), 1);
+
+        let document = workspace.layout_document();
+        workspace.state_mut().set_drawer_width(Some(222.0));
+        workspace.restore_layout(&document).unwrap();
+        assert_eq!(workspace.layout_document(), document);
+    });
+}
+
+#[test]
+fn instance_snapshots_track_visibility_focus_and_bounds() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let inline = open(&mut frame, "mock.inline", "i1", PlacementHint::ActivePane);
+        let retained = open(&mut frame, "mock.retained", "r1", PlacementHint::SplitRight);
+        frame.sync_facts();
+
+        let inline_snapshot = frame.snapshot_for(&inline);
+        let retained_snapshot = frame.snapshot_for(&retained);
+        assert_eq!(inline_snapshot.bounds.get(), frame.leaf_rect(0));
+        assert!(!inline_snapshot.focused.get());
+        assert!(retained_snapshot.focused.get());
+        assert_eq!(retained_snapshot.bounds.get(), frame.leaf_rect(1));
+        assert!(retained_snapshot.header_visible.get());
+        assert_eq!(retained_snapshot.clip_scope.get(), frame.leaf_rect(1));
+
+        frame.select(0, &ResourceKey::new("mock.inline", "i1"));
+        assert!(inline_snapshot.focused.get());
+        assert_eq!(
+            inline_snapshot.active_resource.get(),
+            Some(ResourceKey::new("mock.inline", "i1"))
+        );
+        assert_eq!(inline_snapshot.connection_epoch.get(), 0);
+        assert_eq!(
+            inline_snapshot.placements.get(),
+            [
+                (ResourceKey::new("mock.inline", "i1"), 0),
+                (ResourceKey::new("mock.retained", "r1"), 1),
+            ]
+        );
+        assert_eq!(inline_snapshot.leaves.get(), [0, 1]);
+        assert!(!retained_snapshot.focused.get());
+
+        frame.maximize(1);
+        assert!(!inline_snapshot.visible.get());
+        assert_eq!(inline_snapshot.bounds.get(), None);
+        assert_eq!(inline_snapshot.clip_scope.get(), None);
+        assert!(retained_snapshot.visible.get());
+        assert!(retained_snapshot.maximized.get());
+    });
+}
+
+#[test]
+fn projection_reports_leaves_boundaries_and_placements() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let inline = open(&mut frame, "mock.inline", "i1", PlacementHint::ActivePane);
+        let retained = open(&mut frame, "mock.retained", "r1", PlacementHint::SplitRight);
+
+        let projection = frame.projection();
+        assert_eq!(projection.leaves.len(), 2);
+        assert_eq!(projection.boundaries.len(), 1);
+        assert_eq!(projection.boundaries[0].axis, SplitAxis::Horizontal);
+        let first = projection.leaf(0).unwrap();
+        assert_eq!(
+            projection.leaf_at([first.x + first.width / 2.0, first.y + first.height / 2.0]),
+            Some(0)
+        );
+
+        let placements = frame.placements();
+        assert_eq!(placements.leaf_of(&inline), Some(0));
+        assert_eq!(placements.leaf_of(&retained), Some(1));
+        assert_eq!(placements.canonical("mock.inline"), Some(&inline));
+        assert!(placements.presents(&inline, 0));
+        assert!(!placements.presents(&inline, 1));
+        assert!(!placements.presents(&retained, 0));
+        assert_eq!(placements.tabs(0), [ResourceKey::new("mock.inline", "i1")]);
+
+        frame.maximize(1);
+        assert!(frame.projection().boundaries.is_empty());
+    });
+}
+
+#[component]
+fn FrameHarness() -> impl IntoElement {
+    let recorder = Rc::new(Recorder::default());
+    let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+    let registry = mock_registry(&recorder, &outcome);
+    let mut frame = FrameState::new(
+        registry,
+        test_snapshot(),
+        FrameServices::default(),
+        [0.0, 0.0, 800.0, 600.0],
+    );
+    frame
+        .open_panel(
+            SurfaceSlot::Tiling,
+            ResourceKey::new("mock.inline", "i1"),
+            PlacementHint::ActivePane,
+        )
+        .unwrap();
+    frame
+        .open_panel(
+            SurfaceSlot::Tiling,
+            ResourceKey::new("mock.retained", "r1"),
+            PlacementHint::SplitRight,
+        )
+        .unwrap();
+    frame.show_drawer("mock.drawer.a").unwrap();
+    crate::frame::WorkspaceFrame::new(frame).render()
+}
+
+#[test]
+fn the_workspace_frame_renders_its_layers_in_a_core_harness() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(800.0), Points(600.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<FrameHarness>(|| ()));
+    core.commit().unwrap();
+}
+
+#[test]
+fn the_command_sink_feeds_the_frame_queue() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        open(&mut frame, "mock.inline", "i1", PlacementHint::ActivePane);
+        open(&mut frame, "mock.inline", "i2", PlacementHint::SplitRight);
+        assert_eq!(frame.active_leaf(), 1);
+
+        let sink = frame.command_sink();
+        sink(HostCommand::FocusPanel(ResourceKey::new(
+            "mock.inline",
+            "i1",
+        )));
+        assert_eq!(frame.queued_commands(), 1);
+        frame.drain_commands();
+        assert_eq!(frame.active_leaf(), 0, "the sink drives the same queue");
+    });
+}
+
+#[test]
+fn an_empty_leaf_collapses_and_a_lone_empty_leaf_refills_with_the_primary() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let first = open(&mut frame, "mock.inline", "i1", PlacementHint::ActivePane);
+        let second = open(&mut frame, "mock.inline", "i2", PlacementHint::SplitRight);
+        assert_eq!(frame.tiling().leaves().len(), 2);
+
+        frame.move_panel(&second, 0).unwrap();
+        assert_eq!(frame.tiling().leaves(), [0], "the emptied leaf collapses");
+
+        frame.request_close(&first).unwrap();
+        frame.request_close(&second).unwrap();
+        assert_eq!(frame.tiling().leaves(), [0]);
+        assert!(
+            frame
+                .instance_for_resource(&ResourceKey::new("mock.primary", "primary"))
+                .is_some(),
+            "an empty lone leaf refills with the primary candidate"
+        );
+        frame
+            .request_close_resource(&ResourceKey::new("mock.primary", "primary"))
+            .unwrap();
+        assert!(
+            frame.panes()[&0].items.is_empty(),
+            "closing the primary must not resurrect it"
+        );
+    });
+}
+
+#[test]
+fn a_main_page_takes_the_center_lane() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let key = frame
+            .open_panel(
+                SurfaceSlot::MainPage,
+                ResourceKey::new("mock.main", "settings"),
+                PlacementHint::ReuseOrActive,
+            )
+            .unwrap();
+        assert_eq!(frame.main_page(), Some(&key));
+        let workspace = crate::frame::WorkspaceFrame::new(frame);
+        let _element = workspace.render();
+    });
+}
+
+#[component]
+fn CompactFrameHarness() -> impl IntoElement {
+    let compact = signal(true);
+    let recorder = Rc::new(Recorder::default());
+    let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+    let registry = mock_registry(&recorder, &outcome);
+    let mut frame = FrameState::new(
+        registry,
+        test_snapshot_with_compact(computed(move || compact.get())),
+        FrameServices::default(),
+        [0.0, 0.0, 800.0, 600.0],
+    );
+    frame.show_drawer("mock.drawer.a").unwrap();
+    crate::frame::WorkspaceFrame::new(frame).render()
+}
+
+#[test]
+fn the_compact_drawer_renders_as_a_bottom_sheet() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(800.0), Points(600.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<CompactFrameHarness>(|| ()));
+    core.commit().unwrap();
+}
+
+#[test]
+fn lifecycle_events_follow_visibility_and_focus_transitions() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let first = open(&mut frame, "mock.inline", "i1", PlacementHint::ActivePane);
+        assert_eq!(
+            recorder.events_for("i1"),
+            [LifecycleEvent::Shown, LifecycleEvent::Focused]
+        );
+
+        let second = open(&mut frame, "mock.inline", "i2", PlacementHint::SplitRight);
+        assert_eq!(
+            recorder.events_for("i1"),
+            [
+                LifecycleEvent::Shown,
+                LifecycleEvent::Focused,
+                LifecycleEvent::Blurred
+            ]
+        );
+        assert_eq!(
+            recorder.events_for("i2"),
+            [LifecycleEvent::Shown, LifecycleEvent::Focused]
+        );
+
+        frame.select(0, &ResourceKey::new("mock.inline", "i1"));
+        assert_eq!(
+            recorder.events_for("i2").last(),
+            Some(&LifecycleEvent::Blurred)
+        );
+        assert_eq!(
+            recorder.events_for("i1").last(),
+            Some(&LifecycleEvent::Focused)
+        );
+
+        frame.request_close(&first).unwrap();
+        assert_eq!(
+            recorder.events_for("i1").last(),
+            Some(&LifecycleEvent::Disposed)
+        );
+        assert!(frame.instance(&second).is_some());
+    });
+}
+
+#[test]
+fn resizing_a_split_moves_the_divider() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1000.0, 600.0],
+        );
+        frame.split(SplitAxis::Horizontal);
+        frame.split(SplitAxis::Vertical);
+        assert_eq!(frame.tiling().ratios().len(), 2);
+
+        let before = frame.leaf_rect(0).unwrap()[2];
+        assert!(frame.set_split_ratio(0, 0.7));
+        let after = frame.leaf_rect(0).unwrap()[2];
+        assert!(after > before, "the first leaf grows with its split ratio");
+        assert_eq!(frame.tiling().ratios()[0], 0.7);
+        assert!(!frame.set_split_ratio(9, 0.5), "unknown split index");
+    });
+}
+
+#[test]
+fn a_frame_can_gain_a_provider_after_it_starts() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let mut frame = FrameState::new(
+            PluginRegistry::new(),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        assert!(
+            frame
+                .open_panel(
+                    SurfaceSlot::Tiling,
+                    ResourceKey::new("mock.inline", "i1"),
+                    PlacementHint::ActivePane,
+                )
+                .is_err()
+        );
+        frame
+            .register_provider(Rc::new(MockProvider {
+                descriptor: PanelDescriptor::new(
+                    "mock.inline",
+                    SurfaceSlot::Tiling,
+                    MountMode::Inline,
+                ),
+                merge: None,
+                recorder: recorder.clone(),
+                presentation: true,
+                close_outcome: None,
+            }))
+            .unwrap();
+        let key = open(&mut frame, "mock.inline", "i1", PlacementHint::ActivePane);
+        assert!(frame.instance(&key).is_some());
+    });
+}
+
+#[test]
+fn splitting_keeps_a_stable_tree_and_sizes() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1000.0, 600.0],
+        );
+        frame.split(SplitAxis::Horizontal);
+        frame.split(SplitAxis::Vertical);
+        let leaves = frame.tiling().leaves();
+        assert_eq!(leaves.len(), 3);
+        let rects = frame.leaf_rects();
+        assert_eq!(rects.len(), 3);
+        for rect in rects.values() {
+            assert!(rect[2] > 0.0 && rect[3] > 0.0);
+        }
+    });
+}
+
+#[test]
+fn host_commands_split_focus_maximize_and_close_leaves_and_other_tabs() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut frame = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let a = open(&mut frame, "mock.inline", "a", PlacementHint::ActivePane);
+        let b = open(&mut frame, "mock.inline", "b", PlacementHint::ActivePane);
+        let c = open(&mut frame, "mock.inline", "c", PlacementHint::ActivePane);
+        assert_eq!(frame.pane(0).unwrap().items.len(), 3);
+
+        let sink = frame.command_sink();
+        sink(HostCommand::CloseOtherPanels(b.resource.clone()));
+        assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
+        assert_eq!(frame.pane(0).unwrap().items, vec![b.resource.clone()]);
+        assert_eq!(frame.pane(0).unwrap().selected.as_ref(), Some(&b.resource));
+        assert!(frame.instance(&a).is_none());
+        assert!(frame.instance(&c).is_none());
+
+        sink(HostCommand::SplitLeaf {
+            leaf: 0,
+            axis: SplitAxis::Horizontal,
+        });
+        assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
+        assert_eq!(frame.panes().len(), 2);
+        let second_leaf = frame.active_leaf();
+        assert_ne!(second_leaf, 0);
+
+        let d = open(&mut frame, "mock.inline", "d", PlacementHint::ActivePane);
+        assert_eq!(frame.instance(&d).unwrap().leaf, second_leaf);
+
+        sink(HostCommand::FocusLeaf(0));
+        assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
+        assert_eq!(frame.active_leaf(), 0);
+
+        sink(HostCommand::ToggleMaximizeLeaf(0));
+        assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
+        assert_eq!(frame.maximized_leaf(), Some(0));
+        sink(HostCommand::ToggleMaximizeLeaf(0));
+        assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
+        assert_eq!(frame.maximized_leaf(), None);
+
+        sink(HostCommand::CloseLeaf(second_leaf));
+        assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
+        assert_eq!(frame.panes().len(), 1);
+        assert!(frame.instance(&d).is_none());
+        assert_eq!(frame.active_leaf(), 0);
+    });
+}
+
+#[test]
+fn resize_and_reset_split_commands_update_split_handles() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut frame = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1001.0, 600.0],
+        );
+        frame.split(SplitAxis::Horizontal);
+
+        let handles = frame.split_handles();
+        assert_eq!(handles.len(), 1);
+        assert_eq!(handles[0].index, 0);
+        assert_eq!(handles[0].axis, SplitAxis::Horizontal);
+        assert_eq!(handles[0].ratio, 0.5);
+        assert_eq!(handles[0].available, 1000.0);
+
+        let sink = frame.command_sink();
+        sink(HostCommand::ResizeSplit {
+            index: 0,
+            ratio: 0.72,
+        });
+        assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
+        assert!((frame.split_handles()[0].ratio - 0.72).abs() < 1e-5);
+
+        frame.maximize(0);
+        assert!(
+            frame.split_handles().is_empty(),
+            "maximizing hides dividers"
+        );
+        frame.restore_maximize();
+
+        sink(HostCommand::ResetSplit(0));
+        assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
+        assert!((frame.split_handles()[0].ratio - 0.5).abs() < 1e-5);
+    });
+}
+
+#[test]
+fn tab_drag_commands_move_split_cancel_and_reject_fixed() {
+    struct FixedProvider(Rc<Recorder>);
+    impl PanelProvider for FixedProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new("mock.fixed", SurfaceSlot::Tiling, MountMode::Inline)
+        }
+        fn drag_policy(&self) -> crate::plugin::DragPolicy {
+            crate::plugin::DragPolicy::Fixed
+        }
+        fn instantiate(&self, resource: ResourceKey, bridge: HostBridge) -> Box<dyn PanelInstance> {
+            Box::new(MockInstance {
+                key: resource,
+                bridge,
+                recorder: self.0.clone(),
+                title: None,
+                dirty: computed(|| false),
+                compact_hidden: computed(|| false),
+                close_prompt: None,
+                close_outcome: None,
+                guard: RefCell::new(None),
+            })
+        }
+    }
+
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut registry = mock_registry(&recorder, &outcome);
+        registry
+            .register_provider(Rc::new(FixedProvider(recorder.clone())))
+            .unwrap();
+
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1000.0, 600.0],
+        );
+        let fixed = open(&mut frame, "mock.fixed", "f1", PlacementHint::ActivePane);
+        let a = open(&mut frame, "mock.inline", "a", PlacementHint::ActivePane);
+        let b = open(&mut frame, "mock.inline", "b", PlacementHint::SplitRight);
+        let target_leaf = frame.active_leaf();
+        assert_eq!(frame.instance(&a).unwrap().leaf, 0);
+        assert_eq!(frame.instance(&b).unwrap().leaf, target_leaf);
+
+        let sink = frame.command_sink();
+        sink(HostCommand::BeginTabDrag(fixed.resource.clone()));
+        let results = frame.drain_commands();
+        assert!(results[0].is_err(), "fixed panels cannot be dragged");
+
+        // Drag into target leaf center -> moves tab without new split.
+        let target_rect = frame.leaf_rect(target_leaf).unwrap();
+        sink(HostCommand::BeginTabDrag(a.resource.clone()));
+        sink(HostCommand::UpdateTabDrag([
+            target_rect[0] + target_rect[2] * 0.5,
+            target_rect[1] + target_rect[3] * 0.5,
+        ]));
+        sink(HostCommand::FinishTabDrag);
+        assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
+        assert_eq!(frame.instance(&a).unwrap().leaf, target_leaf);
+
+        // Cancel leaves panel where it is.
+        sink(HostCommand::BeginTabDrag(a.resource.clone()));
+        sink(HostCommand::UpdateTabDrag([
+            target_rect[0] + target_rect[2] - 4.0,
+            target_rect[1] + target_rect[3] * 0.5,
+        ]));
+        sink(HostCommand::CancelTabDrag);
+        assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
+        assert_eq!(frame.panes().len(), 2);
+
+        // Edge drop splits target leaf and moves the dragged tab into the new leaf.
+        sink(HostCommand::BeginTabDrag(a.resource.clone()));
+        sink(HostCommand::UpdateTabDrag([
+            target_rect[0] + target_rect[2] - 4.0,
+            target_rect[1] + target_rect[3] * 0.5,
+        ]));
+        sink(HostCommand::FinishTabDrag);
+        assert!(frame.drain_commands().into_iter().all(|r| r.is_ok()));
+        assert_eq!(frame.panes().len(), 3);
+        assert_ne!(frame.instance(&a).unwrap().leaf, target_leaf);
+    });
+}
+
+#[test]
+fn closing_tabs_and_collapsing_splits_return_focus_cleanly() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut frame = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1000.0, 600.0],
+        );
+        let a = open(&mut frame, "mock.inline", "a", PlacementHint::ActivePane);
+        let b = open(&mut frame, "mock.inline", "b", PlacementHint::ActivePane);
+        let c = open(&mut frame, "mock.inline", "c", PlacementHint::SplitRight);
+        frame.sync_facts();
+
+        // Focus `b` in leaf 0, then close `b`: `a` regains selection & focus.
+        frame.focus_instance(&b);
+        assert_eq!(frame.active_leaf(), 0);
+        frame.request_close(&b).unwrap();
+        assert_eq!(frame.pane(0).unwrap().selected.as_ref(), Some(&a.resource));
+        assert!(frame.instance(&a).unwrap().last_facts.focused);
+
+        // Move focus to split leaf containing `c` and close `c`: leaf collapses back to `0` and `a` regains focus.
+        frame.focus_instance(&c);
+        assert!(!frame.instance(&a).unwrap().last_facts.focused);
+        assert!(frame.instance(&c).unwrap().last_facts.focused);
+        recorder.lifecycle.borrow_mut().clear();
+        frame.request_close(&c).unwrap();
+        assert_eq!(frame.panes().len(), 1);
+        assert_eq!(frame.active_leaf(), 0);
+        assert!(frame.instance(&a).unwrap().last_facts.focused);
+        assert!(
+            recorder.events_for("a").contains(&LifecycleEvent::Focused),
+            "remaining leaf's selected tab receives LifecycleEvent::Focused"
+        );
+    });
+}

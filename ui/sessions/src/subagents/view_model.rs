@@ -15,7 +15,7 @@ use octarium_domain::session::subagents::{
 
 use crate::subagents::{evidence::ChildEvidence, reading::ChildReading};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct InspectionScope {
     pub connection: u64,
     pub lease: RuntimeLease,
@@ -46,7 +46,7 @@ impl InspectionScope {
         })
     }
 }
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize)]
 pub struct InspectionIntent {
     pub scope: InspectionScope,
     pub target: ObservationTarget,

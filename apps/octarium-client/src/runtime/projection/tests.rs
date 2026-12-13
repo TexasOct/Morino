@@ -71,7 +71,7 @@ fn install_files(worker: &mut Worker) -> FilesHandle<RemoteWorkspace> {
     };
     let (files, files_feature) = octarium_ui_files::plugin::build::<RemoteWorkspace, _>(
         &env,
-        crate::preferences::ClientDraftPersistenceHost,
+        crate::persistence::preferences::ClientDraftPersistenceHost,
     );
     worker.with_workspace_runtime(|_, ws| {
         ws.workers_mut().register(Box::new(files_feature));
@@ -110,9 +110,9 @@ fn bootstrap_preference_failure_is_projected_without_replacing_tree_error() {
     until(|| matches!(preferences.take(), Some(Update::Error(_))));
     let mut worker = crate::runtime::tests::session_closing::worker();
     let files = install_files(&mut worker);
-    files.install_preferences(Arc::new(crate::preferences::LocalFileTreePreferences(
-        local,
-    )));
+    files.install_preferences(Arc::new(
+        crate::persistence::preferences::LocalFileTreePreferences(local),
+    ));
     files.install_browser_for_test(
         scope(),
         FileBrowser::subscribe(
@@ -174,9 +174,9 @@ fn retryable_preference_recovery_clears_preferences_error_and_hydrates_file_tree
     let local = preferences.local_state();
     let mut worker = crate::runtime::tests::session_closing::worker();
     let files = install_files(&mut worker);
-    files.install_preferences(Arc::new(crate::preferences::LocalFileTreePreferences(
-        local.clone(),
-    )));
+    files.install_preferences(Arc::new(
+        crate::persistence::preferences::LocalFileTreePreferences(local.clone()),
+    ));
     files.publish_for_test(
         ScopeStamp {
             request: 1,
@@ -228,9 +228,9 @@ fn writer_failure_survives_actor_progress_and_keeps_exact_admission_diagnostic()
     let local = preferences.local_state();
     let mut worker = crate::runtime::tests::session_closing::worker();
     let files = install_files(&mut worker);
-    files.install_preferences(Arc::new(crate::preferences::LocalFileTreePreferences(
-        local.clone(),
-    )));
+    files.install_preferences(Arc::new(
+        crate::persistence::preferences::LocalFileTreePreferences(local.clone()),
+    ));
     actor(&mut worker, &files);
     std::fs::write(&path, b"corrupt input").unwrap();
     let expected = FileTreePreferences {
@@ -275,9 +275,9 @@ fn runtime_rapid_preference_intents_compose_from_owner_and_reject_stale_targets(
     let local = preferences.local_state();
     let mut worker = crate::runtime::tests::session_closing::worker();
     let files = install_files(&mut worker);
-    files.install_preferences(Arc::new(crate::preferences::LocalFileTreePreferences(
-        local.clone(),
-    )));
+    files.install_preferences(Arc::new(
+        crate::persistence::preferences::LocalFileTreePreferences(local.clone()),
+    ));
     actor(&mut worker, &files);
     let intent = |scope, key, change| FilesIntent {
         scope,

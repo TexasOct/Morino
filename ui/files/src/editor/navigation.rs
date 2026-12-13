@@ -2,14 +2,14 @@
 //! A ticket owns its receipt until acknowledged/dropped; there is no global drain.
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_sync::PoisonExt;
-use octarium_ui_window::dock::tiling::LeafId;
+use octarium_ui_surface::frame::LeafId;
 
 use super::*;
 
 /// Window selection captured when the editor open was prepared.
 ///
 /// The shared activation vocabulary owns the shape; Files only names it.
-pub use octarium_ui_window::window::activation::{Intent, Origin as NavigationOrigin};
+pub use octarium_ui_surface::frame::{Intent, Origin as NavigationOrigin};
 
 /// Owns the receipts for one captured editor observation.
 pub struct FileNavigation {
@@ -88,7 +88,7 @@ pub fn register_window_navigation() -> WindowNavigationRegistration {
         },
         origin_is_current: |navigation, origin, host| {
             let (close_locked, revision) = (host.leaf_selection)();
-            let facts = octarium_ui_window::window::activation::OriginFacts {
+            let facts = octarium_ui_surface::frame::OriginFacts {
                 present: host.leaf_present,
                 active: host.active_leaf,
                 close_locked,

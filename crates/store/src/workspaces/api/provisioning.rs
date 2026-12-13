@@ -242,13 +242,31 @@ impl WorkspaceRegistryAdapter {
         request: WorkspaceReservationRequest,
         preflight: &dyn WorkspaceReservationPreflight,
     ) -> Result<WorkspaceReservationRecord, BackendError> {
+        self.reserve_with_checkout(request, preflight, |_| {
+            Err(BackendError::new(
+                ErrorCode::Unsupported,
+                "managed checkout requires a daemon allocator",
+            ))
+        })
+        .map(|(record, _)| record)
+    }
+
+    /// Run the daemon allocator outside registry locks after policy validation.
+    /// The flag reports whether this call committed a new destination. A losing
+    /// allocator owns cleanup of its own unused checkout.
+    pub fn reserve_with_checkout(
+        &self,
+        request: WorkspaceReservationRequest,
+        preflight: &dyn WorkspaceReservationPreflight,
+        allocate: impl FnOnce(&str) -> Result<std::path::PathBuf, BackendError>,
+    ) -> Result<(WorkspaceReservationRecord, bool), BackendError> {
         // Exact retained originals are historical reads, not live-resource
         // authority, and never depend on current host policy.
         if let Some(record) =
             self.workspace_reservation(&request.client, &request.intent.operation)?
         {
             return if record.original == request {
-                Ok(record)
+                Ok((record, false))
             } else {
                 Err(BackendError::new(
                     ErrorCode::Rejected,
@@ -272,7 +290,7 @@ impl WorkspaceRegistryAdapter {
             // side-effect-free policy ran. Its retained original is still a
             // read, independent of the policy available to this observer.
             return match self.workspace_reservation(&request.client, &request.intent.operation)? {
-                Some(record) if record.original == request => Ok(record),
+                Some(record) if record.original == request => Ok((record, false)),
                 Some(_) => Err(BackendError::new(
                     ErrorCode::Rejected,
                     "reservation original conflicts with retained record",
@@ -280,7 +298,22 @@ impl WorkspaceRegistryAdapter {
                 None => Err(error),
             };
         }
-        self.mutate(|state| state.reserve_workspace_original(request))
+        let checkout = request
+            .intent
+            .target
+            .worktree_base
+            .as_deref()
+            .map(allocate)
+            .transpose()?;
+        self.mutate_inner(|state| {
+            let before = state.provisioning.len();
+            let record = state.reserve_workspace_original(request, checkout)?;
+            if before == state.provisioning.len() {
+                Ok(super::RegistryMutation::Unchanged((record, false)))
+            } else {
+                Ok(super::RegistryMutation::Written((record, true)))
+            }
+        })
     }
 
     /// Trusted blocking dispatch-slot admission. The exact reserved record and

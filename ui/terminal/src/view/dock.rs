@@ -1,20 +1,16 @@
 //! Terminal bindings mounted at the Dock's stable content layer.
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
+use octarium_ui_surface::{
+    frame::{LeafId, Placements, Projection, RetainedContent, retained_tile_body},
+    plugin::InstanceKey,
+    plugin::ResourceKey,
+};
 use octarium_ui_text::markdown::FileTarget;
-use octarium_ui_window::dock::{
-    retained::RetainedContent,
-    tiling::{LeafId, Projection},
-};
-use octarium_ui_window::{
-    placement::{LeafSurface, Placements, ResourcePlacementId},
-    plugin::{ResourceId, TabItem, TabKey},
-};
 use std::{cell::RefCell, rc::Rc};
 
 use super::{
-    KIND, KIND_ID, RetainedTerminalHost, TerminalFocus, TerminalFont, TerminalInputRecovery,
-    WindowMounts,
+    KIND, RetainedTerminalHost, TerminalFocus, TerminalFont, TerminalInputRecovery, WindowMounts,
 };
 
 type TerminalActions = Rc<dyn Fn(&WorkspaceKey, u64) -> TerminalDockActions>;
@@ -44,7 +40,7 @@ pub struct TerminalDock {
     pub observation: Rc<dyn Fn() -> Observation>,
     pub primary_surface: Rc<dyn Fn(LeafId) -> bool>,
     pub has_leaf: Rc<dyn Fn(LeafId) -> bool>,
-    pub activate: Rc<dyn Fn(LeafId)>,
+    pub activate: Rc<dyn Fn(ResourceKey)>,
     pub native_clip_guard: Rc<dyn Fn() -> Box<dyn std::any::Any>>,
     pub actions: TerminalActions,
 }
@@ -65,6 +61,12 @@ impl RetainedContent for TerminalDock {
     }
 
     fn mount(self) -> AnyElement {
+        self.mount_dock()
+    }
+}
+
+impl TerminalDock {
+    pub fn mount_dock(self) -> AnyElement {
         let bindings = KIND.retained_bindings(self.mounts.composing(), self.bindings);
         each(
             move || bindings.get(),
@@ -74,19 +76,20 @@ impl RetainedContent for TerminalDock {
                 let binding = live_binding.get_untracked();
                 let request = binding.request;
                 let workspace = binding.scope.workspace().clone();
-                let resource = ResourcePlacementId {
-                    workspace: workspace.clone(),
-                    resource: ResourceId::new(KIND_ID, request.to_string()),
-                };
                 let placements = self.placements;
-                let owner =
-                    computed(move || placements.with(|p| p.resources.get(&resource).copied()));
+                let instance = InstanceKey::new(
+                    Some(serde_json::to_string(&workspace).unwrap_or_default()),
+                    ResourceKey::new(crate::view::KIND_NAME, request.to_string()),
+                );
+                let placed = instance.clone();
+                let owner = computed(move || placements.with(|p| p.leaf_of(&placed)));
                 let mount = self.mounts.mount(request);
                 let pin = mount.composing();
                 let observation = self.observation.clone();
                 let primary_surface = self.primary_surface.clone();
                 let workspace_visible = self.workspace_visible;
                 let actions = (self.actions)(&workspace, request);
+                let visible_instance = instance.clone();
                 let visible = computed(move || {
                     if pin.get() {
                         return true;
@@ -102,13 +105,9 @@ impl RetainedContent for TerminalDock {
                         Observation::Observing { workspace: observed, request: authority }
                             if observed == workspace && authority == live_binding.get().authority_request
                     ) && placements.with(|placements| {
-                        placements.presents(
-                            &workspace,
-                            leaf,
-                            &TabItem::bare(TabKey::new(KIND_ID, request.to_string())),
-                            primary_surface(leaf),
-                            LeafSurface::Secondary,
-                        )
+                        placements.presents(&visible_instance, leaf)
+                            || (primary_surface(leaf)
+                                && placements.leaf_of(&visible_instance) == Some(leaf))
                     })
                 });
                 let geometry = self.geometry;
@@ -156,11 +155,14 @@ impl RetainedContent for TerminalDock {
                 let focus = element_ref();
                 let activate = self.activate.clone();
                 focus.on_focus_in(move || {
-                    if let Some(id) = owner.get_untracked() {
-                        activate(id)
+                    if owner.get_untracked().is_some() {
+                        activate(ResourceKey::new(
+                            crate::view::KIND_NAME,
+                            request.to_string(),
+                        ))
                     }
                 });
-                octarium_ui_window::dock::retained_tile_body(
+                retained_tile_body(
                     &focus,
                     move || {
                         let rect = bounds.get();

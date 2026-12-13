@@ -19,7 +19,7 @@ pub(super) const DAEMON_HELP: &str = "\nDaemon registrations (offline; no remote
 pub(super) fn registered_profile(
     id: &crate::daemon::ProfileId,
 ) -> Result<crate::management::LocalProfile, String> {
-    crate::daemon::ProfileStore::new(crate::preferences::client_directory())
+    crate::daemon::ProfileStore::new(crate::persistence::preferences::client_directory())
         .and_then(|store| store.local_profile(id))
         .map_err(|e| e.to_string())
 }

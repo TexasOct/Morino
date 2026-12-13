@@ -30,6 +30,7 @@ fn intent() -> WireWorkspaceDraftIntent {
         draft: identity('b'),
         source_revision: 9,
         target: WireWorkspaceDraftTarget {
+            worktree_base: None,
             backend: "backend".into(),
             project: "/tmp/project".into(),
             agent: WireWorkspaceDraftAgent::Session {
@@ -411,4 +412,27 @@ fn record_conversion_uses_the_daemon_client_and_preserves_correlation() {
         record.original.intent.target.project,
         ProjectId::from_persisted_path(std::path::Path::new("/tmp/project")).unwrap()
     );
+}
+
+#[test]
+fn reservation_accepts_only_full_worktree_commits_and_omits_default_checkout() {
+    assert!(
+        serde_json::to_value(intent()).unwrap()["target"]
+            .get("worktree_base")
+            .is_none()
+    );
+    for (base, allowed) in [
+        ("HEAD".to_owned(), false),
+        ("/tmp/path".to_owned(), false),
+        ("z".repeat(40), false),
+        ("a".repeat(40), true),
+        ("0".repeat(64), true),
+    ] {
+        let mut value = request();
+        let WireWorkspaceProvisioningAction::Reserve { intent, .. } = &mut value.action else {
+            unreachable!()
+        };
+        intent.target.worktree_base = Some(base);
+        assert_eq!(value.validate().is_ok(), allowed);
+    }
 }

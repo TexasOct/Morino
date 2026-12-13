@@ -65,6 +65,7 @@ fn intent() -> WorkspaceDraftIntent {
         draft: WorkspaceDraftId::generate().unwrap(),
         source_revision: 4,
         target: WorkspaceDraftTarget {
+            worktree_base: None,
             backend: BackendId::parse("settings-import").unwrap(),
             project: ProjectId::from_persisted_path(std::path::Path::new("/tmp/project")).unwrap(),
             agent: WorkspaceDraftAgent::Session {
@@ -149,6 +150,17 @@ fn prepared_reserve_is_not_sent_until_execute_and_has_no_client_namespace() {
     });
     let intent = intent();
     let expected = expected();
+    let mut isolated = intent.clone();
+    isolated.target.worktree_base = Some("a".repeat(40));
+    assert!(matches!(
+        peer.control.prepare_workspace_reservation(
+            &expected,
+            isolated,
+            WorkspaceId::new(),
+            SessionId::new_provisional()
+        ),
+        Err(RemoteError::Unsupported(_))
+    ));
     let prepared = peer
         .control
         .prepare_workspace_reservation(

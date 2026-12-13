@@ -156,42 +156,12 @@ fn build_fixture(tiled: bool) -> impl IntoElement {
 }
 
 fn drawer_fixture(model: Signal<GitView>, submit: Submit, copy: GitCopy) -> AnyElement {
-    let mut pages = octarium_ui_window::Registry::default();
     let block = signal(false);
     BLOCKED.with(|slot| *slot.borrow_mut() = Some(block));
     let blocked = computed(move || block.get());
     let visible = computed(|| true);
-    pages
-        .register(octarium_ui_window::Surface::Drawer, move || GitDrawerPage {
-            model: model.into(),
-            submit: submit.clone(),
-            blocked,
-            visible,
-            copy,
-        })
-        .unwrap();
-    let drawer = octarium_ui_window::Surface::Drawer;
-    assert_eq!(pages.descriptor(drawer, GIT_DRAWER.id), Some(GIT_DRAWER));
-    pages.mount(drawer, GIT_DRAWER.id).unwrap().into_element()
+    git_panel_localized(model.into(), submit, blocked, visible, copy).into_element()
 }
-#[test]
-fn git_window_registers_as_a_dock_page() {
-    use octarium_ui_window::{Page, Registry, Surface};
-
-    let mut pages = Registry::default();
-    pages
-        .register(Surface::Dock, super::GitDockPage::from_context)
-        .expect("unique Git dock page");
-    assert_eq!(
-        pages.descriptor(Surface::Dock, super::GIT_DOCK.id),
-        Some(<super::GitDockPage as Page>::DESCRIPTOR)
-    );
-    assert_eq!(
-        <super::GitDockPage as Page>::DESCRIPTOR.id,
-        super::GIT_DOCK.id
-    );
-}
-
 #[test]
 fn mounted_sidebar_shows_admission_failure_until_retry_or_scope_change() {
     const BUSY: &str = "Fixture Git mailbox unavailable";

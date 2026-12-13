@@ -44,6 +44,7 @@ fn request(project: ProjectId, index: usize) -> WorkspaceReservationRequest {
             draft: WorkspaceDraftId::generate().unwrap(),
             source_revision: 1,
             target: WorkspaceDraftTarget {
+                worktree_base: None,
                 backend: backend_id(),
                 project,
                 agent: WorkspaceDraftAgent::Session { agent: "pi".into() },
@@ -699,4 +700,46 @@ fn removed_destination_keeps_historical_original_but_never_reallocates_it() {
             .any(|w| w.id == original.workspace)
     );
     assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn racing_checkout_allocators_cannot_replace_the_first_durable_destination() {
+    let (dir, adapter, paths, project) = setup("checkout-race");
+    let mut original = request(project, 11);
+    original.intent.target.worktree_base = Some("a".repeat(40));
+    let first = dir.path().join("first");
+    let second = dir.path().join("second");
+    fs::create_dir(&first).unwrap();
+    fs::create_dir(&second).unwrap();
+    // A caller without daemon authority cannot fall back to the project root.
+    assert_eq!(
+        adapter
+            .reserve_workspace_original(original.clone(), &Policy)
+            .unwrap_err()
+            .code,
+        ErrorCode::Unsupported
+    );
+    let (observed, created) = adapter
+        .reserve_with_checkout(original.clone(), &Policy, |base| {
+            assert_eq!(base, "a".repeat(40));
+            let (_, won) =
+                adapter.reserve_with_checkout(original.clone(), &Policy, |_| Ok(first.clone()))?;
+            assert!(won);
+            Ok(second)
+        })
+        .unwrap();
+    assert!(!created);
+    let state = decode_backend_state(&fs::read(paths.backend_state_path("checkout-race")).unwrap())
+        .unwrap();
+    assert_eq!(state.provisioning, vec![observed]);
+    assert_eq!(
+        state.workspaces[&original.workspace].checkout.as_ref(),
+        Some(&first)
+    );
+    let (_, created) = adapter
+        .reserve_with_checkout(original, &Policy, |_| {
+            panic!("duplicate must skip allocation")
+        })
+        .unwrap();
+    assert!(!created);
 }

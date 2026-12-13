@@ -628,6 +628,7 @@ workspace-missing-project = The selected workspace has no registered project
 workspace-ready-to-switch = Workspace ready. Resolve { $files } file decision(s) and close { $sessions } session(s) in the current workspace, then confirm. Cancel keeps it mounted.
 workspace-unavailable-reason = Workspace is unavailable: { $reason }
 workspace-close-tab = Close tab
+workspace-close-other-tabs = Close other tabs
 workspace-panel-unavailable = Unavailable: { $panel }
 workspace-panel-options = Panel options
 workspace-zoom-in = Maximize panel
@@ -1445,6 +1446,8 @@ workspace-draft-send-unavailable = First send requires a connected project, a Pi
 workspace-draft-send-pending = First send is pending.
 workspace-draft-send-accepted = The session accepted the first message.
 workspace-draft-send-missing = No receipt was found for the original send.
+workspace-draft-check-send = Check send status
+workspace-draft-send-files = To send text files, create a workspace first. You can send text and images here.
 workspace-draft-send-unknown = The outcome is uncertain. Check the original send again to look for a receipt.
 workspace-draft-send-failed = The first-send operation could not finish.
 

@@ -4,16 +4,10 @@
 use nsh_core::prelude::*;
 use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
-use crate::composer::{
-    completion::Intent,
-    state::{Composer, ComposerModel},
-};
+use crate::composer::{completion::Intent, state::Composer};
 
 /// A bounded suggestion list beside (not replacing) the retained native editor.
-pub(super) fn panel<M: ComposerModel>(
-    state: Composer<M>,
-    available_height: Signal<f32>,
-) -> impl IntoElement {
+pub(super) fn panel(state: Composer, available_height: Signal<f32>) -> impl IntoElement {
     let rows = state.clone();
     let warning_state = state.clone();
     let warning = computed(move || warning_state.completion_warning());
@@ -202,8 +196,8 @@ mod tests;
 
 /// Measure real row/content geometry, then reject late work for any other claim.
 /// Already visible selections keep the current scroll offset.
-fn reveal_selected<M: ComposerModel>(
-    state: Composer<M>,
+fn reveal_selected(
+    state: Composer,
     intent: Memo<Intent>,
     viewport: ElementRef,
     content: ElementRef,

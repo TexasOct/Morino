@@ -90,8 +90,7 @@ fn ready_cancels_when_hidden_blocked_or_expired() {
 mod revalidation {
     use octarium_api::{BackendId, ServiceId};
     use octarium_domain::workspace::WorkspaceId;
-    use octarium_ui_plugin_wire::KindId;
-    use octarium_ui_window::{dock::tiling::LeafId, plugin::ResourceId};
+    use octarium_ui_surface::plugin::{InstanceKey, ResourceKey};
 
     use super::super::*;
 
@@ -114,10 +113,12 @@ mod revalidation {
             workspace: workspace(),
             authority: 7,
             service: Some(service()),
-            leaf: LeafId(0),
-            resource: resource.then(|| ResourcePlacementId {
-                workspace: workspace(),
-                resource: ResourceId::new(KindId::from_static("terminal"), "42"),
+            leaf: 0,
+            resource: resource.then(|| {
+                InstanceKey::new(
+                    Some(serde_json::to_string(&workspace()).unwrap()),
+                    ResourceKey::new("terminal", "42"),
+                )
             }),
         }
     }

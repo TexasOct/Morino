@@ -68,7 +68,7 @@ pub(super) fn config() -> Config {
                 target_override: None,
             })
         }),
-        directory: crate::preferences::client_directory()
+        directory: crate::persistence::preferences::client_directory()
             .join("updates-preview")
             .join(channel),
         policy,

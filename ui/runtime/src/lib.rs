@@ -5,5 +5,6 @@ pub mod prewarm;
 pub mod profile;
 pub mod reconnect;
 pub mod scope;
+pub mod surface_worker;
 pub mod tasks;
 pub mod worker;

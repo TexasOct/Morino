@@ -17,7 +17,7 @@ mod dock;
 mod hosts;
 pub use dock::FileDock;
 mod preview;
-pub use body::{FileTabLabel, editor_body, editor_tab_label, file_tab_label};
+pub use body::{FileTabLabel, editor_body, editor_tab_label, file_tab_label, single_file_body};
 use hosts::HostedDocument;
 pub use hosts::{
     DocumentHost, DocumentKey, DocumentLineJump, DocumentScope, RetainedEditors, document_hosts,
@@ -212,6 +212,7 @@ struct Presentation {
     surface: Surface,
     focus: Option<(ComponentRef<nsh_base::editor::Editor>, Signal<bool>)>,
     line_jump: Option<Signal<Option<DocumentLineJump>>>,
+    single: bool,
 }
 
 fn document_surface(
@@ -238,6 +239,7 @@ fn document_surface(
             },
             focus: None,
             line_jump: None,
+            single: false,
         },
     )
 }
@@ -253,6 +255,7 @@ fn retained_document_surface(
 ) -> impl IntoElement {
     let retry = dispatch(owner, snapshot, custody.signal, copy, presentation.surface);
     let independent = matches!(presentation.surface, Surface::Independent(..));
+    let single = presentation.single;
     let may_retry = move || {
         let document = row.get();
         let visible = match presentation.surface {
@@ -268,7 +271,9 @@ fn retained_document_surface(
         .min_h(px(0.0))
         .style_when(
             move || {
-                !independent && snapshot.with(|view| view.active.as_ref() != Some(&row.get().file))
+                !independent
+                    && !single
+                    && snapshot.with(|view| view.active.as_ref() != Some(&row.get().file))
             },
             |style| style.hidden(),
         )
@@ -378,6 +383,7 @@ fn loaded_document_surface(
         surface,
         focus,
         line_jump,
+        single: _,
     } = presentation;
     let editor_ref = focus.map(|(reference, _)| reference);
     let focused = focus.map(|(_, focused)| focused);

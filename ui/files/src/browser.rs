@@ -32,7 +32,7 @@ use crate::{
     FilesTreeModel, FilesTreePath, TreeLoadRequest, TreeProjectionItem, TreeProjectionKey,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct FilesScope {
     pub workspace: WorkspaceKey,
     pub request: u64,
@@ -54,14 +54,14 @@ pub struct FilesView {
     pub can_create_directory: bool,
     pub preferences: FileTreePreferences,
 }
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub enum FilesAction {
     Expand,
     Collapse,
     Refresh,
     SetPreferences(FileTreePreferenceChange),
 }
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct FilesIntent {
     pub scope: FilesScope,
     pub key: TreeProjectionKey,

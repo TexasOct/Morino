@@ -527,7 +527,7 @@ impl SettingsPanel {
     pub fn is_open(&self) -> Signal<bool> {
         self.open
     }
-    pub(super) fn interaction_blocked(&self) -> Memo<bool> {
+    pub(crate) fn interaction_blocked(&self) -> Memo<bool> {
         let composing = self.composing;
         let search_composing = self.search_composing;
         let font_picker_open = self.font_picker_open;

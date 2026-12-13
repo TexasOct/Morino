@@ -109,7 +109,8 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
         .child(
             text(move || copy.text(T::SettingsUpdates))
                 .modern_type(typography::SETTINGS_TITLE)
-                .font_weight(weight::EMPHASIS),
+                .font_weight(weight::EMPHASIS)
+                .text_color(style::color(ColorRole::Text)),
         )
         .child(
             text(move || {
@@ -328,7 +329,8 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
             )
             .child(
                 text(move || copy.text(T::SettingsUpdatesAutomatic))
-                    .modern_type(typography::SETTINGS_ROW),
+                    .modern_type(typography::SETTINGS_ROW)
+                    .text_color(style::color(ColorRole::Text)),
             ),
         );
     view()

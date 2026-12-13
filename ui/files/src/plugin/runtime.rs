@@ -1,6 +1,7 @@
 //! Worker-side [`WorkerPlugin`] implementation for Files.
 
 use std::{
+    any::Any,
     collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex,
@@ -68,6 +69,7 @@ pub struct FilesFeature<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> {
     pub(super) files: FilesRuntime,
     pub(super) file_creates: Coordinator,
     pub(super) editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
+    pub(super) requests: Arc<Mutex<HashMap<WorkspaceKey, Arc<octarium_ui_ipc::request::Requests>>>>,
     pub(super) preferences: Arc<Mutex<Option<Arc<dyn FileTreePreferencesStore>>>>,
     pub(super) publisher: Publisher,
     pub(super) view: FilesView,
@@ -100,6 +102,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
         commands: Receiver<FilesCommand<O>>,
         file_creates: Coordinator,
         editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
+        requests: Arc<Mutex<HashMap<WorkspaceKey, Arc<octarium_ui_ipc::request::Requests>>>>,
         preferences: Arc<Mutex<Option<Arc<dyn FileTreePreferencesStore>>>>,
         publisher: Publisher,
     ) -> Self {
@@ -110,6 +113,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
             files: FilesRuntime::default(),
             file_creates,
             editors,
+            requests,
             preferences,
             publisher,
             view: FilesView::default(),
@@ -356,7 +360,11 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> WorkerPlugin for FilesF
     fn event(&mut self, event: WorkerEvent<'_>, host: &mut dyn WorkerHost) {
         match event {
             WorkerEvent::Connected => self.on_primary_connected(),
-            WorkerEvent::SelectStarted { request, .. } => self.on_select_started(request, host),
+            WorkerEvent::SelectStarted {
+                request,
+                workspace,
+                control,
+            } => self.on_select_started(request, workspace, control, host),
             WorkerEvent::ScopeAttached { scope } => {
                 if let Err(error) = self.on_scope_attached(scope, host) {
                     self.editor_error = Some(error);
@@ -434,15 +442,39 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
         }
     }
 
-    /// A selection started: drop work for the previous one. The seed fetch
-    /// waits for the scope attachment, which is where the restore hints and
-    /// the workspace owner arrive.
-    fn on_select_started(&mut self, request: u64, host: &mut dyn WorkerHost) {
+    /// A selection started: drop work for the previous one and prefetch the
+    /// remote preferences seed when a typed control handle is supplied.
+    fn on_select_started(
+        &mut self,
+        request: u64,
+        workspace: &WorkspaceKey,
+        control: &dyn Any,
+        host: &mut dyn WorkerHost,
+    ) {
         host.tasks().cancel_owner(SEED_TASK_OWNER);
         self.pending_editor = None;
         self.pending_seed = None;
         self.pending_control = None;
         self.pending_select = Some(request);
+        let Some(control) = control.downcast_ref::<H::Control>().cloned() else {
+            return;
+        };
+        self.pending_control = Some((request, control.clone()));
+        let has_editor = self.editors.lock_or_recover().contains_key(workspace);
+        if !has_editor {
+            let fut = self.host.fetch_seed(
+                control,
+                self.env.client_directory.clone(),
+                workspace.backend.clone(),
+            );
+            let outcomes = self.seed_outcomes.clone();
+            let key = workspace.clone();
+            host.tasks()
+                .spawn(TaskKey::new(SEED_TASK_OWNER, request), async move {
+                    let result = fut.await;
+                    outcomes.lock_or_recover().push_back((request, key, result));
+                });
+        }
     }
 
     fn on_scope_attached(
@@ -461,19 +493,29 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
             owner: owner.clone(),
             store: scope.store.cloned(),
         });
+        self.requests
+            .lock_or_recover()
+            .insert(scope.workspace.clone(), Arc::clone(owner.requests()));
         self.editor_error = None;
         let retained = WorkspaceRegistration::new(&self.editors, &self.env.request)
             .reattach(&files_scope, || registered_editor_source(owner.clone()))?;
         let selection_started = self.pending_select == Some(scope.request);
         self.pending_select = None;
+        let prefetched_control = self
+            .pending_control
+            .take()
+            .and_then(|(req, control)| (req == scope.request).then_some(control));
+        let control = prefetched_control.clone().or_else(|| {
+            selection_started
+                .then(|| scope.hints.downcast_ref::<H::Control>().cloned())
+                .flatten()
+        });
         if let Some(attached) = retained {
             if let Err(error) = attached {
                 self.editor_error = Some(format!("Workspace editor unavailable: {error}"));
             }
             self.view.scope = Some(files_scope);
-        } else if selection_started
-            && let Some(control) = scope.hints.downcast_ref::<H::Control>().cloned()
-        {
+        } else if let Some(control) = control {
             self.pending_control = Some((scope.request, control.clone()));
             if self
                 .pending_seed
@@ -492,23 +534,25 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
             } else if !self.pending_editor.as_ref().is_some_and(|pending| {
                 pending.request == scope.request && pending.scope == files_scope
             }) {
-                let fut = self.host.fetch_seed(
-                    control.clone(),
-                    self.env.client_directory.clone(),
-                    scope.workspace.backend.clone(),
-                );
-                let outcomes = self.seed_outcomes.clone();
-                let workspace = scope.workspace.clone();
-                let request = scope.request;
-                host.tasks()
-                    .spawn(TaskKey::new(SEED_TASK_OWNER, request), async move {
-                        let result = fut.await;
-                        outcomes
-                            .lock_or_recover()
-                            .push_back((request, workspace, result));
-                    });
+                if prefetched_control.is_none() {
+                    let fut = self.host.fetch_seed(
+                        control.clone(),
+                        self.env.client_directory.clone(),
+                        scope.workspace.backend.clone(),
+                    );
+                    let outcomes = self.seed_outcomes.clone();
+                    let workspace = scope.workspace.clone();
+                    let request = scope.request;
+                    host.tasks()
+                        .spawn(TaskKey::new(SEED_TASK_OWNER, request), async move {
+                            let result = fut.await;
+                            outcomes
+                                .lock_or_recover()
+                                .push_back((request, workspace, result));
+                        });
+                }
                 self.pending_editor = Some(PendingEditor {
-                    request,
+                    request: scope.request,
                     control,
                     scope: files_scope,
                     workspace: owner,
@@ -585,6 +629,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
 
     fn on_workspace_archived(&mut self, key: &WorkspaceKey, host: &mut dyn WorkerHost) {
         self.prewarms.retain_workspace(key);
+        self.requests.lock_or_recover().remove(key);
         if self
             .attached
             .as_ref()
@@ -608,6 +653,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
         self.file_creates.withdraw();
         while self.commands.try_recv().is_ok() {}
         self.prewarms.drain_cancel();
+        self.requests.lock_or_recover().clear();
         self.withdraw_foreground(host.request(), host);
     }
 }

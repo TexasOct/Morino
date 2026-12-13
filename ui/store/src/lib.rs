@@ -3,6 +3,8 @@ pub mod client_import;
 mod document;
 mod layout;
 pub mod private;
+mod workspace_draft;
+pub use workspace_draft::WorkspaceDraftStore;
 mod writer;
 
 pub use document::{

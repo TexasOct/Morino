@@ -45,25 +45,44 @@ fn observe_error(read: impl Fn() -> Option<String> + 'static) {
     });
 }
 
-/// What the Files panes read from the App's published model. Pane geometry
-/// and surface belong to the App's inspector card: these bodies only fill it.
-pub trait FilesModel: Clone + PartialEq + 'static {
+/// What the Files panes read from the plugin-owned projection. Pane geometry
+/// and surface belong to the frame's inspector card: these bodies only fill it.
+#[derive(Clone, PartialEq)]
+pub struct FilesModel {
     /// The connection request this model was published under.
-    fn request(&self) -> u64;
-    fn connected(&self) -> bool;
-    /// The workspace the App currently shows.
-    fn selected(&self) -> Option<&WorkspaceKey>;
-    fn files(&self) -> &FilesView;
+    pub request: u64,
+    pub connected: bool,
+    /// The workspace currently shown.
+    pub selected: Option<WorkspaceKey>,
+    pub files: FilesView,
+    /// The selected workspace's active canonical file, when published.
+    pub active_file: Option<octarium_domain::workspace::WorkspaceFileId>,
+    /// File-input composition pin.
+    pub composing: bool,
+}
 
-    /// The selected workspace's active canonical file, when the App publishes it.
-    /// Older adapters can omit selection without changing file activation.
-    fn active_file(&self) -> Option<&octarium_domain::workspace::WorkspaceFileId> {
-        None
+impl FilesModel {
+    pub fn request(&self) -> u64 {
+        self.request
     }
 
-    /// File-input composition pin. The App should expose the same pin it uses
-    /// for editor navigation; older adapters retain their admission-side guard.
-    fn files_composing(&self) -> bool {
-        false
+    pub fn connected(&self) -> bool {
+        self.connected
+    }
+
+    pub fn selected(&self) -> Option<&WorkspaceKey> {
+        self.selected.as_ref()
+    }
+
+    pub fn files(&self) -> &FilesView {
+        &self.files
+    }
+
+    pub fn active_file(&self) -> Option<&octarium_domain::workspace::WorkspaceFileId> {
+        self.active_file.as_ref()
+    }
+
+    pub fn files_composing(&self) -> bool {
+        self.composing
     }
 }

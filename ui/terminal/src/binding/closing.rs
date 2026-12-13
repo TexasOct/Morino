@@ -1,13 +1,13 @@
 //! Close admission and retirement for a retained terminal binding.
 use std::sync::atomic::Ordering;
 
-use octarium_ui_window::window::close::{CloseDecision, CloseHandle, CloseJob, CloseProgress};
+use octarium_ui_surface::frame::close::{CloseJob, CloseProgress};
 
 use super::Binding;
 use crate::controller::TerminalState;
 
 impl<O: 'static> Binding<O> {
-    pub fn close(self, id: u64) -> Result<Option<CloseHandle>, String> {
+    pub fn close(self, id: u64) -> Result<Option<Box<dyn CloseJob>>, String> {
         let generation = self.controller.generation();
         let state = self.controller.latest().map(|view| view.state);
         if state == Some(TerminalState::Closed) {
@@ -22,7 +22,7 @@ impl<O: 'static> Binding<O> {
             return Ok(None);
         }
         self.controller.close(id, generation)?;
-        Ok(Some(CloseHandle::new(TerminalClose {
+        Ok(Some(Box::new(TerminalClose {
             binding: Box::new(self),
             request: id,
             generation,
@@ -46,14 +46,20 @@ impl<O: 'static> CloseJob for TerminalClose<O> {
                     self.binding.retired.store(true, Ordering::Release);
                     CloseProgress::Closed
                 }
-                Err(error) => CloseProgress::Failed {
-                    error,
-                    unknown: true,
-                },
+                Err(error) => CloseProgress::Failed(error),
             },
         }
     }
-    fn decide(&self, _: CloseDecision) -> Result<(), String> {
-        Err("A terminal close takes no file decision".into())
+
+    fn confirm(&self) -> Result<(), String> {
+        // The backend close was admitted when the job was created; confirming
+        // only lets it run to rest.
+        Ok(())
+    }
+
+    fn cancel(&self) -> Result<(), String> {
+        // A PTY close cannot be un-admitted; cancellation leaves custody with
+        // the frame until the receipt settles.
+        Ok(())
     }
 }

@@ -15,7 +15,7 @@ use octarium_ui_theme::{
 
 use super::{Translations, tr};
 use crate::{
-    composer::state::{Composer, ComposerModel},
+    composer::state::Composer,
     controller::{AgentTarget, SettingsInput, SettingsSlot, SettingsSubmission},
 };
 
@@ -67,10 +67,7 @@ struct MenuScope {
     slot: Slot,
 }
 
-pub(super) fn session_controls<M: ComposerModel>(
-    state: Composer<M>,
-    copy: Translations,
-) -> impl IntoElement {
+pub(super) fn session_controls(state: Composer, copy: Translations) -> impl IntoElement {
     view()
         .flex_row()
         .flex_wrap()
@@ -81,10 +78,7 @@ pub(super) fn session_controls<M: ComposerModel>(
 
 /// The Agent selector alone: one small control in the composer's reading footer,
 /// beside the app's jump-to-latest control, so neither covers a transcript row.
-pub(super) fn agent_selector<M: ComposerModel>(
-    state: Composer<M>,
-    copy: Translations,
-) -> impl IntoElement {
+pub(super) fn agent_selector(state: Composer, copy: Translations) -> impl IntoElement {
     let rows = state.clone();
     each(
         move || {
@@ -106,14 +100,11 @@ pub(super) fn agent_selector<M: ComposerModel>(
 }
 
 /// Model and thinking choices for the current session.
-pub(super) fn toolbar<M: ComposerModel>(
-    state: Composer<M>,
-    copy: Translations,
-) -> impl IntoElement {
+pub(super) fn toolbar(state: Composer, copy: Translations) -> impl IntoElement {
     super::composer_picker_group().child(selector_rows(state, copy))
 }
 
-pub(super) fn settings_feedback<M: ComposerModel>(state: Composer<M>) -> Memo<String> {
+pub(super) fn settings_feedback(state: Composer) -> Memo<String> {
     computed(move || {
         let Some(row) = state.current().get() else {
             return String::new();
@@ -148,7 +139,7 @@ pub(super) fn settings_feedback<M: ComposerModel>(state: Composer<M>) -> Memo<St
     })
 }
 
-fn selector_rows<M: ComposerModel>(state: Composer<M>, copy: Translations) -> impl IntoElement {
+fn selector_rows(state: Composer, copy: Translations) -> impl IntoElement {
     let rows = state.clone();
     each(
         move || {
@@ -214,7 +205,7 @@ impl ConnectionScope {
     }
 }
 
-fn connection_rows<M: ComposerModel>(state: Composer<M>, copy: Translations) -> impl IntoElement {
+fn connection_rows(state: Composer, copy: Translations) -> impl IntoElement {
     let rows = state.clone();
     each(
         move || {
@@ -277,8 +268,8 @@ fn connection_rows<M: ComposerModel>(state: Composer<M>, copy: Translations) -> 
     )
 }
 
-fn selector<M: ComposerModel>(
-    state: Composer<M>,
+fn selector(
+    state: Composer,
     scope: ReadSignal<MenuScope>,
     copy: Translations,
     pill: bool,

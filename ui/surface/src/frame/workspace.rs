@@ -1,0 +1,1262 @@
+//! The assembled Workspace Frame: frame state, the one retained layer and
+//! every derived render projection.
+
+use crate::frame::{
+    DrawerLayoutMode, DrawerStage, FrameError, FrameLayoutDocument, FrameState, LeafId,
+    PaneCardModel, PersistError, RetainedLayerHost, RetainedProjection, SplitAxis, SplitHandle,
+    SplitterLayout, hairline_splitter, pane_cards,
+};
+use crate::plugin::{
+    AddMenuIcon, DragPolicy, HostCommand, InstanceKey, PlacementHint, SurfaceSlot,
+};
+use nsh_core::{geometry::Axis, keymap::When, overlay::Align, prelude::*};
+use octarium_i18n::message::MessageId;
+use octarium_ui_component::menu::{
+    fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator, reactive_menu_item,
+};
+use octarium_ui_theme::{
+    design::dimension,
+    occlusion::{Popup, context_menu, modal as occlusion_modal},
+    style::{self, ColorRole, ModernStyled, shape, space},
+};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+/// Every layer the stage draws, in z order.
+#[derive(Clone, Debug)]
+pub struct FrameLayers {
+    /// Layer 0: pane cards with their tab strips and inline bodies.
+    pub cards: Vec<PaneCardModel>,
+    /// Layer 1: the flat retained native views, keyed by instance.
+    pub retained: Vec<RetainedProjection>,
+    /// Layer 2: split handles.
+    pub dividers: Vec<[f32; 4]>,
+    pub split_handles: Vec<SplitHandle>,
+    /// Layer 3: the drag preview, when a drag is in flight.
+    pub drag_preview: Option<[f32; 4]>,
+    /// The right drawer, docked or overlaid.
+    pub drawer: DrawerStage,
+    pub active_leaf: LeafId,
+    pub maximized: Option<LeafId>,
+}
+
+fn project(state: &FrameState, retained: &RetainedLayerHost) -> FrameLayers {
+    FrameLayers {
+        cards: pane_cards(state),
+        retained: retained.projections(),
+        dividers: state.dividers(),
+        split_handles: state.split_handles(),
+        drag_preview: state.drag().preview(state),
+        drawer: state.drawer_stage(),
+        active_leaf: state.active_leaf(),
+        maximized: state.maximized_leaf(),
+    }
+}
+
+/// The engine a client mounts: state plus its one retained host.
+pub struct WorkspaceFrame {
+    state: FrameState,
+    retained: RetainedLayerHost,
+    layers: FrameLayers,
+    chrome_version: u64,
+    drawer_version: u64,
+    last_main_page: Option<InstanceKey>,
+    last_pending_close: usize,
+}
+
+impl WorkspaceFrame {
+    pub fn new(state: FrameState) -> Self {
+        let mut retained = RetainedLayerHost::default();
+        retained.sync(&state);
+        let layers = project(&state, &retained);
+        let last_main_page = state.main_page().cloned();
+        let last_pending_close = state.close_queue().pending();
+        Self {
+            state,
+            retained,
+            layers,
+            chrome_version: 0,
+            drawer_version: 0,
+            last_main_page,
+            last_pending_close,
+        }
+    }
+
+    /// Recompute every projection after a change. Call once per render.
+    pub fn sync(&mut self) {
+        self.retained.sync(&self.state);
+        let next = project(&self.state, &self.retained);
+        let main_page = self.state.main_page().cloned();
+        let pending_close = self.state.close_queue().pending();
+        let chrome_changed = self.layers.cards != next.cards
+            || self.layers.maximized != next.maximized
+            || self.layers.active_leaf != next.active_leaf
+            || self.last_main_page != main_page
+            || self.last_pending_close != pending_close;
+        if chrome_changed {
+            self.chrome_version = self.chrome_version.wrapping_add(1);
+        }
+        let drawer_changed = self.layers.drawer != next.drawer || self.last_main_page != main_page;
+        if drawer_changed {
+            self.drawer_version = self.drawer_version.wrapping_add(1);
+        }
+        self.layers = next;
+        self.last_main_page = main_page;
+        self.last_pending_close = pending_close;
+    }
+
+    pub fn layers(&self) -> &FrameLayers {
+        &self.layers
+    }
+
+    pub fn state(&self) -> &FrameState {
+        &self.state
+    }
+
+    pub fn state_mut(&mut self) -> &mut FrameState {
+        &mut self.state
+    }
+
+    pub fn retained(&self) -> &RetainedLayerHost {
+        &self.retained
+    }
+
+    /// Apply commands plugins queued, then re-project.
+    pub fn drain_commands(&mut self) -> Vec<Result<(), FrameError>> {
+        let results = self.state.drain_commands();
+        self.sync();
+        results
+    }
+
+    /// Apply a drag drop, then re-project.
+    pub fn finish_drag(&mut self) -> Result<bool, FrameError> {
+        let moved = self.state.finish_drag();
+        self.sync();
+        moved
+    }
+
+    pub fn layout_document(&self) -> FrameLayoutDocument {
+        FrameLayoutDocument::capture(&self.state)
+    }
+
+    /// Rebuild from a stored layout; a refused document leaves the frame as
+    /// it was and the caller keeps the default layout.
+    pub fn restore_layout(&mut self, document: &FrameLayoutDocument) -> Result<(), PersistError> {
+        FrameLayoutDocument::restore(&mut self.state, document)?;
+        self.sync();
+        Ok(())
+    }
+
+    pub fn close_summary(&self) -> Option<crate::frame::close::ClosePrompt> {
+        self.state.close_queue().summary()
+    }
+
+    pub fn demand_snapshot(
+        &self,
+    ) -> nsh_core::prelude::Memo<std::collections::HashSet<crate::plugin::DemandKey>> {
+        self.state.demands().snapshot()
+    }
+}
+
+impl WorkspaceFrame {
+    pub fn render(self) -> AnyElement {
+        Self::mount(Rc::new(RefCell::new(self)), signal(0).read_only())
+    }
+
+    /// Keep native bodies outside the changing chrome. A new projection
+    /// updates the keyed row's geometry without adopting the element twice.
+    pub fn mount(frame: Rc<RefCell<Self>>, revision: ReadSignal<u64>) -> AnyElement {
+        frame.borrow_mut().retained.enable_live_mount();
+        let chrome = frame.clone();
+        let pages = frame.clone();
+        let slots = frame.clone();
+        let splits = frame.clone();
+        let splits_item = frame.clone();
+        let drag = frame.clone();
+        let drag_preview = frame.clone();
+        let drag_escape = frame.clone();
+        effect(move || {
+            revision.get();
+            let (active, sink) = {
+                let frame = drag_escape.borrow();
+                (frame.state.drag().is_active(), frame.state.command_sink())
+            };
+            if active {
+                on_key_with(
+                    "escape",
+                    KeyOptions {
+                        when: When::Always,
+                        ..Default::default()
+                    },
+                    move |_| sink(HostCommand::CancelTabDrag),
+                );
+            }
+        });
+        let drawer_key = frame.clone();
+        let drawer = frame.clone();
+        let retained = each(
+            move || {
+                revision.get();
+                slots.borrow().layers.retained.clone()
+            },
+            |slot| slot.key.clone(),
+            move |slot, _| {
+                let key = slot.get_untracked().key;
+                let frame = frame.borrow();
+                let slot_body = frame
+                    .retained
+                    .slot(&key)
+                    .and_then(|entry| entry.element.take());
+                let body = if let Some((owner, body)) = slot_body {
+                    cleanup(move || owner.dispose());
+                    body
+                } else {
+                    frame.retained.record_mount(&key);
+                    frame
+                        .state
+                        .instance(&key)
+                        .expect("projected instance")
+                        .instance
+                        .mount()
+                };
+                crate::frame::retained_tile_body_with_header(
+                    &element_ref(),
+                    move || slot.with(|p| p.rect.unwrap_or_default()),
+                    move || slot.with(|p| p.header_visible),
+                    move || slot.with(|p| p.visible),
+                )
+                .child(body)
+            },
+        );
+        let split_handles = each(
+            move || {
+                revision.get();
+                let frame = splits.borrow();
+                if frame.state.main_page().is_some() {
+                    Vec::new()
+                } else {
+                    frame.layers.split_handles.clone()
+                }
+            },
+            |handle| (handle.index, handle.axis),
+            move |handle, _| {
+                let initial = handle.get_untracked();
+                let index = initial.index;
+                let axis = match initial.axis {
+                    SplitAxis::Horizontal => Axis::Horizontal,
+                    SplitAxis::Vertical => Axis::Vertical,
+                };
+                let layout = computed(move || {
+                    let h = handle.get();
+                    SplitterLayout {
+                        bounds: h.rect,
+                        ratio: h.ratio,
+                        available: h.available,
+                    }
+                });
+                let frame_ref = splits_item.borrow();
+                let sink = frame_ref.state.command_sink();
+                let reset_sink = sink.clone();
+                let locale = frame_ref.state.snapshot().locale;
+                let guards = frame_ref.state.guards().clone();
+                drop(frame_ref);
+                let changes = guards.snapshot();
+                let blocked_frame = splits_item.clone();
+                let blocked = computed(move || {
+                    revision.get();
+                    changes.get();
+                    blocked_frame.borrow().state.close_queue().pending() > 0
+                        || super::navigation_blocked(&guards)
+                });
+                hairline_splitter(
+                    axis,
+                    layout,
+                    blocked,
+                    move || locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceResizePane, &[])),
+                    move || reset_sink(HostCommand::ResetSplit(index)),
+                    move |ratio| sink(HostCommand::ResizeSplit { index, ratio }),
+                )
+            },
+        );
+        let lane = view()
+            .relative()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .overflow_hidden()
+            .child(each(
+                move || {
+                    revision.get();
+                    // Keep the main page and its scroll position through resizes,
+                    // and keep tab/header identity stable across drag previews.
+                    let frame = pages.borrow();
+                    let page = frame.state.main_page().cloned();
+                    let chrome_key = page.is_none().then_some(frame.chrome_version);
+                    vec![(page, chrome_key)]
+                },
+                |id| id.clone(),
+                move |_, _| {
+                    let frame = chrome.borrow();
+                    if let Some(key) = frame.state.main_page()
+                        && let Some(instance) = frame.state.instance(key)
+                    {
+                        return instance.instance.mount();
+                    }
+                    let cards_lane_ref = element_ref();
+                    view()
+                        .element_ref(&cards_lane_ref)
+                        .absolute()
+                        .inset_0()
+                        .child(frame.cards_layer(cards_lane_ref, chrome.clone()))
+                        .into_element()
+                },
+            ))
+            .child(retained)
+            .child(
+                view()
+                    .absolute()
+                    .inset_0()
+                    .z_index(2)
+                    .pointer_events(PointerEvents::BoxNone)
+                    .child(split_handles),
+            )
+            .child(
+                view()
+                    .test_id("dock-drop-preview-layer")
+                    .absolute()
+                    .inset(px(0.0))
+                    .z_index(6)
+                    .pointer_events(PointerEvents::None)
+                    .child(when(
+                        move || {
+                            revision.get();
+                            let frame = drag.borrow();
+                            frame.state.main_page().is_none() && frame.layers.drag_preview.is_some()
+                        },
+                        move || {
+                            let drag = drag_preview.clone();
+                            let rect = computed(move || {
+                                revision.get();
+                                drag.borrow().layers.drag_preview.unwrap_or_default()
+                            });
+                            view()
+                                .element_ref(&octarium_ui_theme::occlusion::region(|| true))
+                                .absolute()
+                                .left(move || px(rect.get()[0]))
+                                .top(move || px(rect.get()[1]))
+                                .w(move || px(rect.get()[2]))
+                                .h(move || px(rect.get()[3]))
+                                .rounded(px(shape::TAB))
+                                .bg(style::color(ColorRole::Raised))
+                                .opacity(0.65)
+                                .border(px(1.0))
+                                .border_color(style::color(ColorRole::Accent))
+                        },
+                    )),
+            );
+        view()
+            .relative()
+            .flex_row()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .child(lane)
+            .child(each(
+                move || {
+                    revision.get();
+                    vec![drawer_key.borrow().drawer_version]
+                },
+                |id| *id,
+                move |_, _| {
+                    let frame = drawer.borrow();
+                    let stage = &frame.layers.drawer;
+                    if stage.visible && frame.state.main_page().is_none() {
+                        frame.drawer_layer(stage)
+                    } else {
+                        view().hidden()
+                    }
+                },
+            ))
+            .into_element()
+    }
+
+    fn cards_layer(&self, lane_ref: ElementRef, frame_ref: Rc<RefCell<Self>>) -> View {
+        let mut layer = view()
+            .absolute()
+            .left(px(0.0))
+            .top(px(0.0))
+            .w(relative(1.0))
+            .h(relative(1.0));
+        for card in &self.layers.cards {
+            layer = layer.child(self.card(card, lane_ref, frame_ref.clone()));
+        }
+        layer
+    }
+
+    fn card(
+        &self,
+        card: &PaneCardModel,
+        lane_ref: ElementRef,
+        frame_ref: Rc<RefCell<Self>>,
+    ) -> View {
+        let [x, y, width, height] = card.rect;
+        let sink = self.state.command_sink();
+        let locale = self.state.snapshot().locale;
+        let compact = self.state.snapshot().compact;
+        let guards = self.state.guards().clone();
+        let changes = guards.snapshot();
+        let closing = self.state.close_queue().pending() > 0;
+        let blocked = computed(move || {
+            changes.get();
+            closing || super::navigation_blocked(&guards)
+        });
+        let is_active_leaf = self.layers.active_leaf == card.leaf;
+        let tab_count = card.tabs.len();
+        let mut strip = view()
+            .gap(px(dimension::TABS_GAP))
+            .flex_row()
+            .items_center()
+            .flex_none();
+        for tab in &card.tabs {
+            let focus = {
+                let sink = sink.clone();
+                let resource = tab.resource.clone();
+                move || sink(HostCommand::FocusPanel(resource.clone()))
+            };
+            let close = {
+                let sink = sink.clone();
+                let resource = tab.resource.clone();
+                move || sink(HostCommand::ClosePanel(resource.clone()))
+            };
+            let instance_entry = self.state.instance_for_resource(&tab.resource);
+            let drag_policy =
+                instance_entry.map_or(DragPolicy::Movable, |instance| instance.drag_policy);
+            let presentation =
+                instance_entry.and_then(|instance| instance.instance.tab_presentation());
+            let title = presentation.as_ref().map(|p| p.title);
+            let close_title = presentation.as_ref().map(|p| p.close_title);
+            let label = presentation.as_ref().map(|p| p.accessibility);
+            let dirty = presentation.as_ref().map(|p| p.dirty);
+            let decoration = presentation.as_ref().map(|p| p.decoration.clone());
+            let tab_dirty = tab.dirty;
+            let tab_selected = tab.selected;
+            let fallback = tab.title.clone();
+            let name = fallback.clone();
+            let close_fallback = fallback.clone();
+            let mut select = style::tab()
+                .flex_shrink(1.0)
+                .selected(tab_selected)
+                .selected_style(move |s| {
+                    s.bg(AdaptiveColor::TRANSPARENT)
+                        .text_color(style::color(if is_active_leaf {
+                            ColorRole::TabActive
+                        } else {
+                            ColorRole::TabInactive
+                        }))
+                })
+                .accessibility_label(move || {
+                    Some(
+                        label
+                            .map_or_else(|| name.clone(), |label| label.get())
+                            .into(),
+                    )
+                })
+                .disabled(move || blocked.get())
+                .on_press(focus);
+            if let Some(decoration) = decoration {
+                select = select.child(dynamic(move || (decoration)()));
+            }
+            select = select.child(when(
+                move || dirty.map_or(tab_dirty, |d| d.get()),
+                || {
+                    view()
+                        .flex_none()
+                        .w(px(dimension::TAB_STATUS_DOT))
+                        .h(px(dimension::TAB_STATUS_DOT))
+                        .rounded_full()
+                        .bg(style::color(ColorRole::Quiet))
+                        .accessibility_elements_hidden(true)
+                },
+            ));
+            let title = text(move || title.map_or_else(|| fallback.clone(), |title| title.get()))
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
+                .truncate();
+
+            let tab_primary: View = if drag_policy != DragPolicy::Fixed {
+                let origin: Rc<Cell<Option<(f32, f32)>>> = Rc::new(Cell::new(None));
+                let latest_page: Rc<Cell<Option<(f32, f32)>>> = Rc::new(Cell::new(None));
+                let released = Rc::new(Cell::new(false));
+                let task: Rc<RefCell<Option<Spawned<()>>>> = Rc::new(RefCell::new(None));
+
+                let grant_sink = sink.clone();
+                let grant_resource = tab.resource.clone();
+                let grant_origin = origin.clone();
+                let grant_latest = latest_page.clone();
+                let grant_released = released.clone();
+                let grant_task = task.clone();
+
+                let move_sink = sink.clone();
+                let move_origin = origin.clone();
+                let move_latest = latest_page.clone();
+
+                let release_sink = sink.clone();
+                let release_origin = origin.clone();
+                let release_latest = latest_page.clone();
+                let release_flag = released.clone();
+
+                let cancel_sink = sink.clone();
+                let cancel_origin = origin;
+                let cancel_latest = latest_page;
+                let cancel_flag = released;
+                let cancel_task = task;
+
+                view()
+                    .flex_shrink(1.0)
+                    .min_w(px(0.0))
+                    .child(select.child(title))
+                    .claim_touches(TouchClaim::on_move().ask(move |request: &ClaimRequest| {
+                        let delta = request.event.gesture.delta;
+                        if !blocked.get_untracked() && delta.x.0.hypot(delta.y.0) >= 4.0 {
+                            request.claim();
+                        }
+                    }))
+                    .keep_touches(true)
+                    .on_responder_grant(move |event: &ResponderEvent| {
+                        grant_origin.set(None);
+                        grant_released.set(false);
+                        grant_latest.set(Some((event.page.x.0, event.page.y.0)));
+                        grant_sink(HostCommand::BeginTabDrag(grant_resource.clone()));
+                        let measured = lane_ref.measure();
+                        let origin = grant_origin.clone();
+                        let latest = grant_latest.clone();
+                        let released = grant_released.clone();
+                        let sink = grant_sink.clone();
+                        *grant_task.borrow_mut() = Some(spawn(async move {
+                            let Some(root) = measured.await else {
+                                sink(HostCommand::CancelTabDrag);
+                                return;
+                            };
+                            let root_origin = (root.page.x.0, root.page.y.0);
+                            origin.set(Some(root_origin));
+                            if let Some((px, py)) = latest.get() {
+                                sink(HostCommand::UpdateTabDrag([
+                                    px - root_origin.0,
+                                    py - root_origin.1,
+                                ]));
+                            }
+                            if released.get() {
+                                released.set(false);
+                                origin.set(None);
+                                latest.set(None);
+                                sink(HostCommand::FinishTabDrag);
+                            }
+                        }));
+                    })
+                    .on_responder_move(move |event: &ResponderEvent| {
+                        let page = (event.page.x.0, event.page.y.0);
+                        move_latest.set(Some(page));
+                        if let Some((ox, oy)) = move_origin.get() {
+                            move_sink(HostCommand::UpdateTabDrag([page.0 - ox, page.1 - oy]));
+                        }
+                    })
+                    .on_responder_release(move |event: &ResponderEvent| {
+                        let page = (event.page.x.0, event.page.y.0);
+                        release_latest.set(Some(page));
+                        if let Some((ox, oy)) = release_origin.get() {
+                            release_origin.set(None);
+                            release_latest.set(None);
+                            release_flag.set(false);
+                            release_sink(HostCommand::UpdateTabDrag([page.0 - ox, page.1 - oy]));
+                            release_sink(HostCommand::FinishTabDrag);
+                        } else {
+                            release_flag.set(true);
+                        }
+                    })
+                    .on_responder_terminate(move |_: &ResponderEvent| {
+                        cancel_flag.set(false);
+                        cancel_origin.set(None);
+                        cancel_latest.set(None);
+                        *cancel_task.borrow_mut() = None;
+                        cancel_sink(HostCommand::CancelTabDrag);
+                    })
+            } else {
+                view()
+                    .flex_shrink(1.0)
+                    .min_w(px(0.0))
+                    .child(select.child(title))
+            };
+
+            let hovered = signal(false);
+            let close_visible = move || hovered.get() || (compact.get() && tab_selected);
+            let close_overlay = view()
+                .absolute()
+                .right(px(0.0))
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .w(px(dimension::TAB_CLOSE_TARGET
+                    + space::LG
+                    + dimension::TAB_CLOSE_INSET))
+                .flex_row()
+                .items_center()
+                .pl(px(space::LG))
+                .pr(px(dimension::TAB_CLOSE_INSET))
+                .rounded_r(px(shape::TAB))
+                .bg_linear_to_r()
+                .gradient_from(move || {
+                    style::color(if tab_selected {
+                        ColorRole::Hover
+                    } else {
+                        ColorRole::Pane
+                    })
+                    .opacity(0.0)
+                })
+                .gradient_to_position(percentage(0.30))
+                .gradient_to(move || {
+                    style::color(if tab_selected {
+                        ColorRole::Hover
+                    } else {
+                        ColorRole::Pane
+                    })
+                })
+                .opacity(move || if close_visible() { 1.0_f32 } else { 0.0_f32 })
+                .group_focus_within(|s| s.opacity(1.0_f32))
+                .pointer_events(move || {
+                    if close_visible() {
+                        PointerEvents::Auto
+                    } else {
+                        PointerEvents::None
+                    }
+                })
+                .child(
+                    style::tab_close()
+                        .disabled(move || blocked.get())
+                        .accessibility_label(move || {
+                            let tab_name =
+                                close_title.map_or_else(|| close_fallback.clone(), |t| t.get());
+                            Some(
+                                locale
+                                    .with(|i| {
+                                        i.borrow_mut().tr(
+                                            MessageId::WorkspaceCloseTabNamed,
+                                            &[(
+                                                "title",
+                                                octarium_i18n::message::UiValue::Text(tab_name),
+                                            )],
+                                        )
+                                    })
+                                    .into(),
+                            )
+                        })
+                        .on_press(close),
+                );
+
+            let row = view()
+                .relative()
+                .group()
+                .flex_row()
+                .flex_shrink_0()
+                .items_center()
+                .max_w(px(dimension::TAB_MAX))
+                .rounded(px(shape::TAB))
+                .border(px(dimension::BORDER))
+                .border_color(AdaptiveColor::TRANSPARENT)
+                .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                .style_when(tab_selected, |s| {
+                    s.bg(style::neutral(if is_active_leaf {
+                        style::surface::ACTIVE_TAB
+                    } else {
+                        style::surface::TAB_INACTIVE_FILL
+                    }))
+                    .border_color(style::neutral(if is_active_leaf {
+                        style::surface::TAB_EDGE
+                    } else {
+                        style::surface::TAB_INACTIVE_EDGE
+                    }))
+                })
+                .style_when(
+                    move || hovered.get() && !tab_selected,
+                    |s| s.bg(style::hover_surface()),
+                )
+                .child(tab_primary)
+                .child(close_overlay);
+
+            let close_ctx = {
+                let sink = sink.clone();
+                let resource = tab.resource.clone();
+                move || sink(HostCommand::ClosePanel(resource.clone()))
+            };
+            let close_others_ctx = {
+                let sink = sink.clone();
+                let resource = tab.resource.clone();
+                move || sink(HostCommand::CloseOtherPanels(resource.clone()))
+            };
+            let split_right_ctx = {
+                let sink = sink.clone();
+                let leaf = card.leaf;
+                move || {
+                    sink(HostCommand::SplitLeaf {
+                        leaf,
+                        axis: SplitAxis::Horizontal,
+                    })
+                }
+            };
+            let split_down_ctx = {
+                let sink = sink.clone();
+                let leaf = card.leaf;
+                move || {
+                    sink(HostCommand::SplitLeaf {
+                        leaf,
+                        axis: SplitAxis::Vertical,
+                    })
+                }
+            };
+            let tab_menu = context_menu(|_| {})
+                .disabled(move || blocked.get())
+                .popup_style(|s| s.modern_menu_card())
+                .trigger(row)
+                .child(when(|| true, occlusion_modal))
+                .child(
+                    reactive_menu_item(Some("x"), move || {
+                        locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceCloseTab, &[]))
+                    })
+                    .disabled(move || blocked.get())
+                    .on_select(close_ctx),
+                )
+                .child(
+                    reactive_menu_item(None, move || {
+                        locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceCloseOtherTabs, &[]))
+                    })
+                    .disabled(move || blocked.get() || tab_count <= 1)
+                    .on_select(close_others_ctx),
+                )
+                .child(menu_separator())
+                .child(
+                    reactive_menu_item(Some("columns-2"), move || {
+                        locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceSplitHorizontal, &[]))
+                    })
+                    .disabled(move || blocked.get())
+                    .on_select(split_right_ctx),
+                )
+                .child(
+                    reactive_menu_item(Some("rows-2"), move || {
+                        locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceSplitVertical, &[]))
+                    })
+                    .disabled(move || blocked.get())
+                    .on_select(split_down_ctx),
+                );
+            strip = strip.child(tab_menu);
+        }
+
+        let leaf = card.leaf;
+        let has_add_entries = !self.state.add_menu_entries().is_empty()
+            || !self.state.tiling_launch_items().is_empty();
+        let add_menu = {
+            let add_frame = frame_ref.clone();
+            let add_sink = sink.clone();
+            let add_popup = Popup::new();
+            let add_open = signal(false);
+            let add_opening = signal(0_u64);
+            let add_height = signal(None::<f32>);
+            effect(move || {
+                if (blocked.get() || !has_add_entries) && add_open.get() {
+                    add_open.set(false);
+                }
+            });
+            add_popup
+                .menu()
+                .open(move || Some(add_open.get()))
+                .on_open_change(move |event: &nsh_base::MenuEvent| {
+                    if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                        let next = *next && !blocked.get_untracked() && has_add_entries;
+                        if next && !add_open.get_untracked() {
+                            add_opening.update(|n| *n = n.wrapping_add(1));
+                        }
+                        add_popup.open_change(next);
+                        add_open.set(next);
+                    }
+                })
+                .align(Align::End)
+                .offset(Points(space::XS))
+                .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
+                .popup_style(move |s| {
+                    fit_menu_popup_style(
+                        s,
+                        add_height,
+                        dimension::COMPOSER_POPUP_MAX,
+                        dimension::COMPOSER_POPUP_MAX,
+                    )
+                    .min_h(move || {
+                        px(add_height.get().unwrap_or_default()
+                            + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
+                    })
+                })
+                .trigger(
+                    style::disclosure_action("plus")
+                        .label(move || {
+                            locale.with(|i| i.borrow_mut().tr(MessageId::ShellAddTab, &[]))
+                        })
+                        .disabled(move || blocked.get() || !has_add_entries)
+                        .style_when(
+                            move || add_open.get(),
+                            |s| {
+                                s.bg(style::color(ColorRole::Inset))
+                                    .text_color(style::color(ColorRole::Text))
+                            },
+                        ),
+                )
+                .child(each(
+                    move || vec![add_opening.get()],
+                    |opening| *opening,
+                    move |_, _| {
+                        let frame = add_frame.borrow();
+                        let entries = frame.state.add_menu_entries();
+                        let mut rows: Vec<AnyElement> = Vec::new();
+                        if !entries.is_empty() {
+                            let mut seen_sections = Vec::new();
+                            for (kind, entry) in entries {
+                                if entry.section.starts_group()
+                                    && !seen_sections.contains(&entry.section)
+                                    && !rows.is_empty()
+                                {
+                                    rows.push(menu_separator().into_element());
+                                }
+                                if !seen_sections.contains(&entry.section) {
+                                    seen_sections.push(entry.section);
+                                }
+                                let text = locale.with(|i| i.borrow_mut().render(&entry.label));
+                                let leading = match entry.icon {
+                                    AddMenuIcon::Named(icon) => style::icon(icon)
+                                        .w(px(dimension::MENU_ICON))
+                                        .h(px(dimension::MENU_ICON))
+                                        .text_color(style::color(ColorRole::Quiet))
+                                        .into_element(),
+                                    AddMenuIcon::Element(el) => el,
+                                };
+                                let sink = add_sink.clone();
+                                let id = entry.id;
+                                rows.push(
+                                    menu_item_with_leading(leading, text)
+                                        .disabled(entry.disabled || blocked.get_untracked())
+                                        .on_select(move || {
+                                            sink(HostCommand::InvokeAddMenu { kind, id, leaf });
+                                        })
+                                        .into_element(),
+                                );
+                            }
+                        } else {
+                            for (descriptor, resource) in frame.state.tiling_launch_items() {
+                                let label_text = locale.with(|i| match descriptor.label {
+                                    Some(id) => i.borrow_mut().tr(id, &[]),
+                                    None => descriptor.kind.to_owned(),
+                                });
+                                let icon = descriptor.icon.unwrap_or("plus");
+                                let sink = add_sink.clone();
+                                rows.push(
+                                    menu_item_with_leading(
+                                        style::icon(icon)
+                                            .w(px(dimension::MENU_ICON))
+                                            .h(px(dimension::MENU_ICON))
+                                            .text_color(style::color(ColorRole::Quiet)),
+                                        label_text,
+                                    )
+                                    .disabled(blocked.get_untracked())
+                                    .on_select(move || {
+                                        sink(HostCommand::FocusLeaf(leaf));
+                                        sink(HostCommand::OpenPanel {
+                                            slot: SurfaceSlot::Tiling,
+                                            resource: resource.clone(),
+                                            placement: PlacementHint::ActivePane,
+                                        });
+                                    })
+                                    .into_element(),
+                                );
+                            }
+                        }
+                        fit_menu_body(add_height).children(rows)
+                    },
+                ))
+        };
+
+        let is_maximized = self.state.maximized_leaf() == Some(leaf);
+        let pane_count = self.state.panes().len();
+        let selected_resource = self
+            .state
+            .pane(leaf)
+            .and_then(|pane| pane.selected.clone())
+            .or_else(|| card.tabs.first().map(|tab| tab.resource.clone()));
+        let options_menu = {
+            let split_right = {
+                let sink = sink.clone();
+                move || {
+                    sink(HostCommand::SplitLeaf {
+                        leaf,
+                        axis: SplitAxis::Horizontal,
+                    })
+                }
+            };
+            let split_down = {
+                let sink = sink.clone();
+                move || {
+                    sink(HostCommand::SplitLeaf {
+                        leaf,
+                        axis: SplitAxis::Vertical,
+                    })
+                }
+            };
+            let toggle_max = {
+                let sink = sink.clone();
+                move || sink(HostCommand::ToggleMaximizeLeaf(leaf))
+            };
+            let close_others = {
+                let sink = sink.clone();
+                let selected = selected_resource.clone();
+                move || {
+                    if let Some(res) = &selected {
+                        sink(HostCommand::CloseOtherPanels(res.clone()));
+                    }
+                }
+            };
+            let close_pane = {
+                let sink = sink.clone();
+                move || sink(HostCommand::CloseLeaf(leaf))
+            };
+            let can_toggle_max = pane_count > 1 || is_maximized;
+            let can_close_others = tab_count > 1 && selected_resource.is_some();
+            let can_close_pane = pane_count > 1 || tab_count > 0;
+            let options_popup = Popup::new();
+            let options_open = signal(false);
+            let options_height = signal(None::<f32>);
+            effect(move || {
+                if blocked.get() && options_open.get() {
+                    options_open.set(false);
+                }
+            });
+            options_popup
+                .menu()
+                .open(move || Some(options_open.get()))
+                .on_open_change(move |event: &nsh_base::MenuEvent| {
+                    if let nsh_base::MenuEvent::OpenChange(next, _) = event {
+                        let next = *next && !blocked.get_untracked();
+                        options_popup.open_change(next);
+                        options_open.set(next);
+                    }
+                })
+                .align(Align::End)
+                .offset(Points(space::XS))
+                .margin(Points(dimension::COMPOSER_POPUP_VIEWPORT_INSET / 2.0))
+                .popup_style(move |s| {
+                    fit_menu_popup_style(
+                        s,
+                        options_height,
+                        dimension::COMPOSER_POPUP_MAX,
+                        dimension::COMPOSER_POPUP_MAX,
+                    )
+                    .min_h(move || {
+                        px(options_height.get().unwrap_or_default()
+                            + 2.0 * (dimension::COMPOSER_POPUP_INSET + dimension::BORDER))
+                    })
+                })
+                .trigger(
+                    style::disclosure_action("ellipsis")
+                        .label(move || {
+                            locale
+                                .with(|i| i.borrow_mut().tr(MessageId::WorkspacePanelOptions, &[]))
+                        })
+                        .disabled(move || blocked.get())
+                        .style_when(
+                            move || options_open.get(),
+                            |s| {
+                                s.bg(style::color(ColorRole::Inset))
+                                    .text_color(style::color(ColorRole::Text))
+                            },
+                        ),
+                )
+                .child(
+                    fit_menu_body(options_height)
+                        .child(
+                            reactive_menu_item(Some("columns-2"), move || {
+                                locale.with(|i| {
+                                    i.borrow_mut().tr(MessageId::WorkspaceSplitHorizontal, &[])
+                                })
+                            })
+                            .disabled(move || blocked.get())
+                            .on_select(split_right),
+                        )
+                        .child(
+                            reactive_menu_item(Some("rows-2"), move || {
+                                locale.with(|i| {
+                                    i.borrow_mut().tr(MessageId::WorkspaceSplitVertical, &[])
+                                })
+                            })
+                            .disabled(move || blocked.get())
+                            .on_select(split_down),
+                        )
+                        .child(
+                            reactive_menu_item(
+                                Some(if is_maximized {
+                                    "minimize-2"
+                                } else {
+                                    "maximize-2"
+                                }),
+                                move || {
+                                    locale.with(|i| {
+                                        i.borrow_mut().tr(
+                                            if is_maximized {
+                                                MessageId::WorkspaceZoomOut
+                                            } else {
+                                                MessageId::WorkspaceZoomIn
+                                            },
+                                            &[],
+                                        )
+                                    })
+                                },
+                            )
+                            .disabled(move || blocked.get() || !can_toggle_max)
+                            .on_select(toggle_max),
+                        )
+                        .child(menu_separator())
+                        .child(
+                            reactive_menu_item(None, move || {
+                                locale.with(|i| {
+                                    i.borrow_mut().tr(MessageId::WorkspaceCloseOtherTabs, &[])
+                                })
+                            })
+                            .disabled(move || blocked.get() || !can_close_others)
+                            .on_select(close_others),
+                        )
+                        .child(
+                            reactive_menu_item(Some("x"), move || {
+                                locale
+                                    .with(|i| i.borrow_mut().tr(MessageId::WorkspaceClosePane, &[]))
+                            })
+                            .disabled(move || blocked.get() || !can_close_pane)
+                            .on_select(close_pane),
+                        ),
+                )
+        };
+
+        let header = view()
+            .flex_row()
+            .items_center()
+            .flex_none()
+            .h(px(dimension::PANE_HEADER))
+            .px(px(dimension::TAB_INSET_Y))
+            .gap(px(dimension::TABS_GAP))
+            .border_b(px(dimension::BORDER))
+            .border_color(style::color(ColorRole::SoftBorder))
+            .child(
+                style::quiet_scroll_x()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h(px(dimension::PANE_HEADER))
+                    .child(view().flex_row().items_center().h_full().child(strip)),
+            )
+            .child(add_menu)
+            .child(options_menu);
+
+        let mut body = view()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_hidden()
+            .child(header);
+        if let Some(resource) = &card.inline
+            && let Some(instance) = self.state.instance_for_resource(resource)
+        {
+            body = body.child(instance.instance.mount());
+        }
+        view()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(width))
+            .h(px(height))
+            .flex_col()
+            .overflow_hidden()
+            .child(body)
+    }
+
+    fn drawer_layer(&self, stage: &DrawerStage) -> View {
+        let content = self.drawer_content(stage);
+        match stage.mode {
+            DrawerLayoutMode::Docked => view()
+                .flex_none()
+                .h(relative(1.0))
+                .w(px(stage.effective_width()))
+                .overflow_hidden()
+                .child(content),
+            DrawerLayoutMode::Overlay => {
+                let sink = self.state.command_sink();
+                view()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(0.0))
+                    .w(relative(1.0))
+                    .h(relative(1.0))
+                    .z_index(4)
+                    .child(
+                        view()
+                            .absolute()
+                            .left(px(0.0))
+                            .top(px(0.0))
+                            .w(relative(1.0))
+                            .h(relative(1.0))
+                            .bg(octarium_ui_theme::style::color(
+                                octarium_ui_theme::design::ColorRole::Overlay,
+                            ))
+                            .on_press(move || sink(HostCommand::CloseDrawer)),
+                    )
+                    .child(
+                        view()
+                            .absolute()
+                            .right(px(0.0))
+                            .top(px(0.0))
+                            .bottom(px(0.0))
+                            .w(px(stage.effective_width()))
+                            .child(content),
+                    )
+            }
+            DrawerLayoutMode::BottomSheet => {
+                let sink = self.state.command_sink();
+                let height = self.state.viewport()[3] * 0.5;
+                view()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(0.0))
+                    .w(relative(1.0))
+                    .h(relative(1.0))
+                    .z_index(4)
+                    .child(
+                        view()
+                            .absolute()
+                            .left(px(0.0))
+                            .top(px(0.0))
+                            .w(relative(1.0))
+                            .h(relative(1.0))
+                            .bg(octarium_ui_theme::style::color(
+                                octarium_ui_theme::design::ColorRole::Overlay,
+                            ))
+                            .on_press(move || sink(HostCommand::CloseDrawer)),
+                    )
+                    .child(
+                        view()
+                            .absolute()
+                            .left(px(0.0))
+                            .bottom(px(0.0))
+                            .w(relative(1.0))
+                            .h(px(height))
+                            .child(content),
+                    )
+            }
+        }
+    }
+
+    fn drawer_content(&self, stage: &DrawerStage) -> View {
+        let sink = self.state.command_sink();
+        let locale = self.state.snapshot().locale;
+        let guards = self.state.guards().clone();
+        let changes = guards.snapshot();
+        let blocked = computed(move || {
+            changes.get();
+            super::navigation_blocked(&guards)
+        });
+        let count = stage.segments.len().max(1);
+        let portion = 1.0 / count as f32;
+        let active_index = stage
+            .segments
+            .iter()
+            .position(|segment| segment.active)
+            .unwrap_or(0) as f32;
+        let mut tabs = view()
+            .relative()
+            .flex_row()
+            .flex_1()
+            .min_w(px(0.0))
+            .items_stretch()
+            .test_id("drawer-tabs")
+            .child(
+                view()
+                    .absolute()
+                    .top(px(0.0))
+                    .bottom(px(0.0))
+                    .left(relative(active_index * portion))
+                    .w(relative(portion))
+                    .rounded(px(shape::SEGMENTED))
+                    .bg(style::neutral(style::surface::ACTIVE_TAB))
+                    .border(px(dimension::BORDER))
+                    .border_color(style::neutral(style::surface::DRAWER_TAB_EDGE))
+                    .pointer_events(PointerEvents::None)
+                    .accessibility_elements_hidden(true)
+                    .style_when(move || blocked.get(), |s| s.hidden())
+                    .test_id("drawer-tab-indicator"),
+            );
+        for segment in &stage.segments {
+            let title_id = segment.title;
+            let id = segment.id;
+            let active = segment.active;
+            let sink = sink.clone();
+            tabs = tabs.child(
+                style::sliding_segment(segment.icon)
+                    .selected(active)
+                    .disabled(move || blocked.get())
+                    .accessibility_label(move || {
+                        Some(locale.with(|i| i.borrow_mut().tr(title_id, &[])).into())
+                    })
+                    .on_press(move || {
+                        if !blocked.get_untracked() {
+                            sink(HostCommand::ShowDrawer(id));
+                        }
+                    })
+                    .child(
+                        text(move || locale.with(|i| i.borrow_mut().tr(title_id, &[])))
+                            .min_w(px(0.0))
+                            .truncate(),
+                    ),
+            );
+        }
+        let header = view()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .h(px(dimension::PANE_HEADER))
+            .px(px(dimension::INSPECTOR_HEADER_INSET_X))
+            .gap(px(dimension::SEGMENTED_GROUP_GAP))
+            .border_b(px(dimension::BORDER))
+            .border_color(style::color(ColorRole::SoftBorder))
+            .child(tabs);
+        let is_overlay = stage.mode.is_overlay();
+        let mut content = view()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .overflow_hidden()
+            .bg(style::color(if is_overlay {
+                ColorRole::Inset
+            } else {
+                ColorRole::Pane
+            }))
+            .border_l(px(dimension::BORDER))
+            .border_color(style::color(if is_overlay {
+                ColorRole::InputBorder
+            } else {
+                ColorRole::SoftBorder
+            }))
+            .style_when(is_overlay && stage.mode == DrawerLayoutMode::Overlay, |s| {
+                s.rounded_l(px(shape::PANE)).shadow_md()
+            })
+            .child(header);
+        if let Some(id) = self.state.drawer().active
+            && let Some(instance) = self.state.instances().find(|instance| {
+                instance.slot == crate::plugin::SurfaceSlot::RightDrawer && instance.kind == id
+            })
+        {
+            content = content.child(instance.instance.mount());
+        }
+        content
+    }
+}

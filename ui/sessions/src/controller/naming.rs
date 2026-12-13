@@ -14,7 +14,16 @@ use octarium_api::{
     SessionKey, WorkspaceKey,
 };
 use octarium_sync::PoisonExt;
-use octarium_ui_window::window::rename::RenamePhase as Phase;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RenamePhase {
+    Pending,
+    Completed,
+    Failed(String),
+    Unknown(String),
+}
+
+use self::RenamePhase as Phase;
 
 /// Captured from the current observed row, not the currently selected tab.
 #[derive(Clone, Debug, PartialEq, Eq)]

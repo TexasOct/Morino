@@ -39,6 +39,7 @@ fn original() -> WorkspaceExecutionOriginal {
     let workspace = WorkspaceId::parse("reserved-workspace").unwrap();
     let session = SessionId::new("reserved-session");
     let target = WorkspaceDraftTarget {
+        worktree_base: None,
         backend: service(7).backend,
         project: octarium_domain::workspace::ProjectId::from_persisted_path(std::path::Path::new(
             "/tmp/project",

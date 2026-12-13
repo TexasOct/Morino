@@ -1,0 +1,645 @@
+//! Workspace sidebar container: hosts filter, mode switcher, project/activity rows,
+//! drag-to-reorder targets, footer actions, and resize edge grip.
+
+pub(in crate::nsh) mod footer;
+pub(in crate::nsh) mod menu;
+pub(in crate::nsh) mod model;
+pub(in crate::nsh) mod reorder;
+pub(in crate::nsh) mod resize;
+pub(in crate::nsh) mod rows;
+pub(in crate::nsh) mod updates;
+
+use std::{cell::RefCell, rc::Rc};
+
+use nsh_base::button;
+use nsh_core::{AccessibilityState, prelude::*};
+use octarium_i18n::message::MessageId;
+use octarium_ui_component::{
+    button::{ButtonSize, ButtonTone, labeled_button, toolbar_icon_button},
+    menu::tooltip,
+};
+use octarium_ui_theme::{
+    occlusion::region,
+    style::{
+        self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography, weight,
+    },
+};
+
+use self::{
+    footer::{footer, view_switcher},
+    menu::{row_has_actions, row_menu},
+    model::{Mode, Row, RowFacts, SidebarProjection, Target},
+    resize::resize_edge_grip,
+    rows::{directory_empty, new_workspace_row, row_content, row_label, section_heading},
+};
+use crate::nsh::{
+    app::Locale,
+    hosts,
+    projects::{naming, registration as projects},
+    shell::ShellState,
+};
+
+pub(super) fn tr(copy: Locale, id: MessageId) -> String {
+    copy.with(|i18n| i18n.borrow_mut().tr(id, &[]))
+}
+
+pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Memo<f32>) -> View {
+    let model = state.link.model;
+    let compact = state.compact;
+    let navigation = state.navigation;
+    let overlay = state.overlay;
+    let visible = computed(move || {
+        if compact.get() {
+            overlay.get()
+        } else {
+            navigation.get()
+        }
+    });
+
+    let page_check = state.clone();
+    let active_page = computed(move || {
+        page_check.read(|s| {
+            s.main_page()
+                .filter(|k| k.resource.kind == octarium_ui_settings::surface::SETTINGS_KIND)
+                .cloned()
+        })
+    });
+    let draft_page = state.clone();
+    let in_draft = computed(move || {
+        draft_page.read(|s| {
+            s.main_page()
+                .is_some_and(|k| k.resource.kind == octarium_ui_sessions::surface::LOCAL_DRAFT_KIND)
+        })
+    });
+
+    let mode = signal(Mode::Projects);
+    let nav_naming = use_context::<naming::NamingState>().expect("naming state");
+    let host_filter = signal::<Option<String>>(None);
+    effect(move || {
+        if let Some(selected) = host_filter.get()
+            && !model.with(|m| m.daemons.iter().any(|row| row.key == selected))
+        {
+            host_filter.set(None);
+        }
+    });
+
+    let projection = Rc::new(RefCell::new(SidebarProjection::default()));
+    let disclosure_revision = signal(0_u64);
+    let targets = reorder::Targets::default();
+    let cleanup_targets = targets.clone();
+    cleanup(move || cleanup_targets.cancel());
+
+    let row_state = state.clone();
+    let rows_proj = projection.clone();
+    let rows = computed(move || {
+        disclosure_revision.get();
+        let selection = host_filter.get();
+        let git_state = row_state.git_state();
+        let git_summaries = git_state.map(octarium_ui_git::surface::GitState::summaries);
+        model.with(|m| {
+            let git_observed = git_state.and_then(|git| {
+                git.observed_summary(
+                    m.connected,
+                    m.request,
+                    m.registry_request,
+                    m.selected.as_ref(),
+                    m.registry_service.as_ref(),
+                )
+            });
+            rows_proj.borrow_mut().rows(
+                m,
+                RowFacts {
+                    git_summaries,
+                    git_observed,
+                },
+                mode.get(),
+                row_state.presentation(),
+                selection.as_deref(),
+            )
+        })
+    });
+
+    let reconcile_targets = targets.clone();
+    let reconcile_state = state.clone();
+    effect(move || {
+        let current_mode = mode.get();
+        let current_rows = rows.get();
+        let blocked = reconcile_state.blocked() || !visible.get();
+        reconcile_targets.reconcile_active_drag(
+            &reconcile_state,
+            current_mode,
+            &current_rows,
+            blocked,
+        );
+    });
+
+    let empty = computed(move || rows.get().is_empty());
+    let has_projects = computed(move || {
+        model.with(|m| m.projects.iter().any(|p| !p.archived) || !m.workspaces.is_empty())
+    });
+    let connected = computed(move || model.with(|m| m.connected));
+    let registry_read =
+        computed(move || model.with(|m| m.connected && m.registry_request == Some(m.request)));
+
+    let open_draft = state.clone();
+    let page_mount = state.clone();
+    let inset = move || {
+        px(if compact.get() {
+            space::LG
+        } else {
+            dimension::PROJECT_LIST_INSET_X
+        })
+    };
+
+    view()
+        .test_id("workspace-navigation")
+        .element_ref(&region(move || compact.get() && visible.get()))
+        .relative()
+        .flex_col()
+        .flex_none()
+        .w(move || {
+            px(if visible.get() || compact.get() {
+                nav_width.get()
+            } else {
+                0.0
+            })
+        })
+        .h_full()
+        .min_h(px(0.0))
+        .overflow_hidden()
+        .style_when(
+            move || {
+                if compact.get() {
+                    !visible.get()
+                } else {
+                    !navigation.get()
+                }
+            },
+            |s| s.hidden(),
+        )
+        .style_when(
+            move || compact.get(),
+            |s| {
+                s.absolute()
+                    .inset_0()
+                    .z_index(6)
+                    .bg(style::surface_fill(SurfaceRole::Shell))
+            },
+        )
+        .child(when(
+            move || active_page.get().is_some(),
+            move || {
+                page_mount.read(|s| {
+                    s.main_page()
+                        .and_then(|key| s.instance(key))
+                        .and_then(|panel| {
+                            panel
+                                .instance
+                                .mount_navigation(Rc::new(move || overlay.set(false)))
+                        })
+                        .unwrap_or_else(|| view().into_element())
+                })
+            },
+        ))
+        .child(
+            view()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .style_when(move || active_page.get().is_some(), |s| s.hidden())
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .flex_shrink_0()
+                        .pt(px(4.0))
+                        .pb(px(6.0))
+                        .px(inset)
+                        .style_when(move || compact.get(), |s| s.py(px(space::MD)))
+                        .child(hosts::host_menu_pill(state.clone(), host_filter, copy)),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(dimension::DETAIL_GAP))
+                        .px(inset)
+                        .pb(px(dimension::DETAIL_GAP))
+                        .style_when(move || compact.get(), |s| s.pb(px(space::MD)))
+                        .child(view_switcher(mode, compact, copy))
+                        .child(view().flex_1().min_w(px(0.0)))
+                        .child(
+                            view()
+                                .flex_shrink(1.0)
+                                .min_w(px(0.0))
+                                .tooltip(tooltip(move || tr(copy, MessageId::WorkspaceDraftOpen)))
+                                .child(
+                                    labeled_button(
+                                        ButtonTone::Ghost,
+                                        ButtonSize::Compact,
+                                        "plus",
+                                    )
+                                    .modern_type(typography::WORKSPACE)
+                                    .font_weight(weight::MEDIUM)
+                                    .h(px(dimension::TITLEBAR_ACTION))
+                                    .min_h(px(dimension::TITLEBAR_ACTION))
+                                    .style_when(
+                                        move || compact.get(),
+                                        |s| {
+                                            s.h(px(dimension::MOBILE_TOUCH))
+                                                .min_h(px(dimension::MOBILE_TOUCH))
+                                                .bg(style::surface_fill(SurfaceRole::Card))
+                                        },
+                                    )
+                                    .min_w(px(0.0))
+                                    .flex_shrink(1.0)
+                                    .disabled_style(|s| s.opacity(1.0))
+                                    .accessibility_label(move || {
+                                        Some(tr(copy, MessageId::WorkspaceDraftOpen).into())
+                                    })
+                                    .disabled({
+                                        let open_draft = open_draft.clone();
+                                        move || {
+                                            open_draft.blocked() || !model.with(|m| m.connected)
+                                        }
+                                    })
+                                    .selected(move || in_draft.get())
+                                    .selected_style(|s| {
+                                        s.text_color(style::color(ColorRole::Accent))
+                                    })
+                                    .on_press(move || {
+                                        open_draft.draft();
+                                    })
+                                    .child(
+                                        text(move || tr(copy, MessageId::WorkspaceDraftOpen))
+                                            .min_w(px(0.0))
+                                            .truncate(),
+                                    ),
+                                ),
+                        )
+                        .child(projects::register(state.clone(), copy)),
+                )
+                .child(when(
+                    move || empty.get(),
+                    move || {
+                        dynamic(move || {
+                            if connected.get() && !registry_read.get() {
+                                view().flex_1().into_element()
+                            } else if connected.get() && has_projects.get() {
+                                directory_empty(
+                                    compact.get(),
+                                    "list",
+                                    tr(copy, MessageId::NavigatorNoWorkspaces),
+                                    String::new(),
+                                )
+                            } else if connected.get() {
+                                directory_empty(
+                                    compact.get(),
+                                    "folder",
+                                    tr(copy, MessageId::NavigatorNoProjects),
+                                    tr(copy, MessageId::NavigatorEmptyProjects),
+                                )
+                            } else {
+                                directory_empty(
+                                    compact.get(),
+                                    "triangle-alert",
+                                    tr(copy, MessageId::ShellNotConnected),
+                                    tr(copy, MessageId::NavigatorNotConnectedHint),
+                                )
+                            }
+                        })
+                    },
+                ))
+                .child(
+                    style::quiet_scroll()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .px(inset)
+                        .style_when(move || empty.get(), |s| s.hidden())
+                        .child(each(
+                            move || rows.get(),
+                            |row| {
+                                (
+                                    row.service.clone(),
+                                    row.request,
+                                    row.target.clone(),
+                                    row.occurrence,
+                                )
+                            },
+                            {
+                                let each_state = state.clone();
+                                move |row: ReadSignal<Row>, index| {
+                                    let captured = row.get_untracked();
+                                    let add_ws = if matches!(captured.target, Target::Project(_)) {
+                                        let backend =
+                                            captured.service.as_ref().map(|s| s.backend.clone());
+                                        if let Target::Project(project_id) = &captured.target {
+                                            Some(
+                                                projects::create(
+                                                    each_state.clone(),
+                                                    copy,
+                                                    backend,
+                                                    project_id.clone(),
+                                                )
+                                                .into_element(),
+                                            )
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    };
+                                    let is_project = matches!(captured.target, Target::Project(_));
+                                    let is_placeholder =
+                                        matches!(captured.target, Target::NewWorkspace(_));
+                                    let select = each_state.clone();
+                                    let guarded = each_state.clone();
+                                    let proj_toggle = projection.clone();
+                                    let trigger = element_ref();
+                                    let row_el = element_ref();
+                                    targets.register_row(row, row_el);
+
+                                    let offset_targets = targets.clone();
+                                    let offset_y =
+                                        computed(move || offset_targets.row_offset_y(row));
+                                    let anim_targets = targets.clone();
+                                    let animate_transform =
+                                        computed(move || anim_targets.animate_transform(row));
+                                    let dragged_targets = targets.clone();
+                                    let is_dragged =
+                                        computed(move || dragged_targets.is_dragged(row));
+                                    let handle_targets = targets.clone();
+                                    let is_drag_handle =
+                                        computed(move || handle_targets.is_drag_handle(row));
+                                    let hovered = signal(false);
+
+                                    let action_open = signal(false);
+                                    let menu_state = each_state.clone();
+                                let has_options = computed(move || {
+                                    !is_placeholder
+                                        && row.with(|row| {
+                                            row_has_actions(&menu_state, nav_naming, row)
+                                        })
+                                });
+                                let show_options = computed(move || {
+                                    has_options.get()
+                                        && !is_dragged.get()
+                                        && (compact.get()
+                                            || hovered.get()
+                                            || action_open.get())
+                                });
+
+                                let row_button = button()
+                                    .element_ref(&trigger)
+                                    .w_full()
+                                    .min_w(px(0.0))
+                                    .min_h(px(if is_project {
+                                        dimension::PROJECT_ROW_MIN
+                                    } else {
+                                        dimension::WORKSPACE_ROW_MIN
+                                    }))
+                                    .style_when(
+                                        move || compact.get(),
+                                        |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+                                    )
+                                    .style_when(move || is_project, |s| s.justify_center())
+                                    .flex_col()
+                                    .items_start()
+                                    .gap(px(3.0))
+                                    .py(px(dimension::SIDEBAR_ROW_INSET_Y))
+                                    .pr(move || {
+                                        px(dimension::SIDEBAR_ROW_INSET_X
+                                            + if show_options.get() {
+                                                dimension::SIDEBAR_ROW_ACTION + 4.0
+                                            } else {
+                                                0.0
+                                            })
+                                    })
+                                    .pl(px(if is_project {
+                                        dimension::SIDEBAR_ROW_INSET_X
+                                    } else {
+                                        dimension::WORKSPACE_INDENT
+                                    }))
+                                    .rounded(px(shape::WORKSPACE_ROW))
+                                    .border(px(dimension::BORDER))
+                                    .border_color(AdaptiveColor::TRANSPARENT)
+                                    .modern_type(if is_project {
+                                        typography::PROJECT_TITLE
+                                    } else {
+                                        typography::WORKSPACE
+                                    })
+                                    .text_color(style::color(if is_project {
+                                        ColorRole::SidebarGroup
+                                    } else {
+                                        ColorRole::Muted
+                                    }))
+                                    .hover(|s| {
+                                        s.bg(style::hover_surface())
+                                            .text_color(style::color(ColorRole::Text))
+                                            .selected(|s| {
+                                                s.bg(style::neutral(
+                                                    style::surface::WORKSPACE_SELECTED,
+                                                ))
+                                                .border_color(style::neutral(
+                                                    style::surface::WORKSPACE_SELECTED_EDGE,
+                                                ))
+                                                .text_color(style::color(ColorRole::Text))
+                                            })
+                                    })
+                                    .active(|s| s.bg(style::raised_surface()))
+                                    .disabled_style(|s| s.opacity(1.0))
+                                    .selected(move || !in_draft.get() && row.get().selected)
+                                    .selected_style(|s| {
+                                        s.bg(style::neutral(style::surface::WORKSPACE_SELECTED))
+                                            .border_color(style::neutral(
+                                                style::surface::WORKSPACE_SELECTED_EDGE,
+                                            ))
+                                            .text_color(style::color(ColorRole::Text))
+                                            .font_weight(weight::EMPHASIS)
+                                    })
+                                    .accessibility_label(move || {
+                                        Some(row_label(&row.get(), copy).into())
+                                    })
+                                    .disabled(move || {
+                                        row.get().diagnostic.is_some()
+                                            || !model.with(|m| m.connected)
+                                            || guarded.blocked()
+                                    })
+                                    .on_press(move || {
+                                        if select.blocked() {
+                                            return;
+                                        }
+                                        match &captured.target {
+                                            Target::Project(id) => {
+                                                style::animate_disclosure();
+                                                proj_toggle.borrow_mut().toggle(id);
+                                                disclosure_revision.update(|rev| *rev += 1);
+                                            }
+                                            Target::NewWorkspace(project) => {
+                                                if let Some(service) = captured.service.clone() {
+                                                    select.open_draft_for(
+                                                        octarium_api::workspace::drafts::WorkspaceDraftProjectSelection {
+                                                            backend: service.backend,
+                                                            project: project.clone(),
+                                                        },
+                                                    );
+                                                }
+                                            }
+                                            Target::Workspace(_, key) => {
+                                                select.select_workspace(key.clone());
+                                            }
+                                        }
+                                    })
+                                    .child(if is_placeholder {
+                                        new_workspace_row(copy).into_element()
+                                    } else {
+                                        row_content(row, is_project, copy).into_element()
+                                    })
+                                    .child(when(
+                                        move || row.get().diagnostic.is_some(),
+                                        move || {
+                                            text(move || {
+                                                row.get().diagnostic.unwrap_or_default()
+                                            })
+                                            .modern_secondary()
+                                        },
+                                    ))
+                                    .style_when(
+                                        move || is_drag_handle.get(),
+                                        |s| {
+                                            s.bg(style::raised_surface())
+                                                .border_color(style::neutral(
+                                                    style::surface::ACTION_EDGE,
+                                                ))
+                                                .text_color(style::color(ColorRole::Text))
+                                                .shadow_md()
+                                        },
+                                    );
+
+                                let row_button = targets.trigger(
+                                    reorder::TriggerContext {
+                                        state: each_state.clone(),
+                                        row,
+                                        mode,
+                                        rows,
+                                        changed: disclosure_revision,
+                                        visible,
+                                    },
+                                    row_button,
+                                );
+                                let row_button = row_menu(
+                                    each_state.clone(),
+                                    row,
+                                    trigger,
+                                    row_button,
+                                    copy,
+                                    None,
+                                );
+
+                                let action_trigger = element_ref();
+                                let action_menu = row_menu(
+                                    each_state.clone(),
+                                    row,
+                                    action_trigger,
+                                    view().element_ref(&action_trigger).child(
+                                        toolbar_icon_button(
+                                            "ellipsis",
+                                            dimension::SIDEBAR_ROW_ACTION,
+                                        )
+                                        .on_press(move || action_open.update(|open| *open = !*open))
+                                        .accessibility_label(move || {
+                                            Some(
+                                                tr(
+                                                    copy,
+                                                    if is_project {
+                                                        MessageId::NavigatorProjectOptions
+                                                    } else {
+                                                        MessageId::NavigatorWorkspaceOptions
+                                                    },
+                                                )
+                                                .into(),
+                                            )
+                                        }),
+                                    ),
+                                    copy,
+                                    Some(action_open),
+                                );
+
+                                view()
+                                    .element_ref(&row_el)
+                                    .flex_col()
+                                    .w_full()
+                                    .translate_y(move || px(offset_y.get()))
+                                    .z_index(move || if is_dragged.get() { 10 } else { 0 })
+                                    .style_when(
+                                        move || animate_transform.get(),
+                                        |s| {
+                                            s.transition_transform()
+                                                .ease_spring(nsh_core::element::Spring::new(220.0))
+                                        },
+                                    )
+                                    .style_when(
+                                        move || is_dragged.get(),
+                                        |s| s.cursor(Cursor::Grabbing),
+                                    )
+                                    .style_when(
+                                        move || is_project && index.get() > 0,
+                                        |s| s.pt(px(dimension::SIDEBAR_GROUP_GAP)),
+                                    )
+                                    .accessibility_state(move || AccessibilityState {
+                                        expanded: is_project.then(|| row.get().expanded),
+                                        ..AccessibilityState::default()
+                                    })
+                                    .child(when(
+                                        move || row.with(|row| row.section_start),
+                                        move || section_heading(row, copy),
+                                    ))
+                                    .child(
+                                        view()
+                                            .relative()
+                                            .w_full()
+                                            .flex_row()
+                                            .items_center()
+                                            .child(view().relative().flex_1().min_w(px(0.0)).on_mouse_enter(
+                                                move |_: &MouseEvent| hovered.set(true),
+                                            )
+                                            .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                                            .child(row_button)
+                                            .child(
+                                                view()
+                                                    .absolute()
+                                                    .top(px(0.0))
+                                                    .bottom(px(0.0))
+                                                    .right(px(if is_project {
+                                                        dimension::SIDEBAR_ROW_INSET_X
+                                                    } else {
+                                                        2.0
+                                                    }))
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .style_when(
+                                                        move || !has_options.get() || is_dragged.get(),
+                                                        |s| s.hidden(),
+                                                    )
+                                                    .style_when(
+                                                        move || !show_options.get(),
+                                                        |s| {
+                                                            s.opacity(0.0)
+                                                                .pointer_events(PointerEvents::None)
+                                                        },
+                                                    )
+                                                    .focus_within(|s| s.opacity(1.0))
+                                                    .child(action_menu),
+                                            ))
+                                            .children(add_ws),
+                                    )
+                                }
+                            },
+                        )),
+                )
+                .child(updates::banner(copy))
+                .child(footer(state.clone(), copy)),
+        )
+        .child(resize_edge_grip(state, compact, visible, nav_width, copy))
+}

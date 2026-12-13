@@ -9,7 +9,7 @@ use octarium_ui_theme::{
 
 use super::{Translations, tr};
 use crate::{
-    composer::state::{Composer, ComposerModel},
+    composer::state::Composer,
     controller::{QueueCard, StopTarget},
 };
 
@@ -68,8 +68,8 @@ fn diagnostics(row: &crate::reading::row::SessionRow) -> Vec<Notice> {
     }
     result
 }
-pub(super) fn status<M: ComposerModel>(
-    state: Composer<M>,
+pub(super) fn status(
+    state: Composer,
     available_height: Signal<f32>,
     copy: Translations,
 ) -> impl IntoElement {
@@ -284,8 +284,8 @@ pub(super) fn status<M: ComposerModel>(
         )
         .style_when(move || rows.with(Vec::is_empty), |s| s.hidden())
 }
-fn action<M: ComposerModel>(
-    state: Composer<M>,
+fn action(
+    state: Composer,
     capture: Capture,
     action: QueueItemAction,
     label: MessageId,

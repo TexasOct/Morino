@@ -11,10 +11,14 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 | --- | --- |
 | `controller/` | workspace and detail demand, creation and first-prompt receipts, close authority, draft/queue/action custody, `SessionHandle` |
 | `controller/transport/` | session detail stream and viewport verification exchange on the acquired lane |
-| `plugin/` | `install` entry point, handle/plugin exports, and plugin submodule wiring |
-| `plugin/runtime.rs` | `SessionsFeature` (`FeatureRuntime`: scope lifecycle, catalog, poll, shutdown) |
+| `plugin/` | `build` entry point, handle/plugin exports, and plugin submodule wiring |
+| `plugin/runtime.rs` | `SessionsFeature` (`WorkerPlugin`: scope lifecycle, catalog, poll, shutdown) |
 | `plugin/prewarm.rs` | prewarmed session observations and cached reading details |
-| `plugin/workspace_window.rs` | `SessionsPlugin` (`WorkspaceWindowPlugin`): the store factory and the two store writes; the publication loop runs in the client window |
+| `surface.rs` | Primary Session panel, Subagents drawer, visible reading demand and IME guards |
+| `surface/worker.rs` | Shared UI state, worker startup, scoped publication and edit receipts |
+| `surface/conversation.rs` | Retained transcript, composer and send feedback |
+| `surface/draft.rs`, `surface/draft/` | Selected-workspace first prompt, project settings, attachment intake and delivery handoff |
+| `surface/launcher.rs`, `surface/closing.rs` | Workspace session selection, creation and close admission |
 | `plugin/request_gate.rs` | `SessionsStopGate` (`RequestGate` closing the session mailbox on stop) |
 | `plugin/handle.rs` | `SessionsHandle` non-blocking UI command and demand ingress |
 | `plugin/publication.rs` | `SessionsPublication` slice and coalescing `SessionsSlot` |
@@ -23,7 +27,6 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 | `reading/` | session reading: `row` read model, `history` paging and projection, `transcript` window/scroll/follow, `viewport_cache`, `history_feedback`, and `context_usage` |
 | `window/` | `SessionsWindowState`, composer hosts, placement, close helpers, `agent_selection`, `draft`, and `first_prompt` |
 | `window/tab/` | session tab presentation, host selection/restore/drag identity, activity facts, close checks, and saved layout. `saved` decides restoration and retirement using the observed scope, durable draft state, and pending native edits. |
-| `window/kind.rs` | the Sessions Dock kind and its typed host |
 | `window/first_prompt/` | first-prompt handoff authority, creation follow, and reading readiness |
 | `window/draft.rs` | pre-workspace draft target, model and thinking rules |
 | `window/agent_selection.rs` | agent-change receipt correlation with the selected session |

@@ -40,6 +40,7 @@ fn fresh_fixture() -> (Harness, WorkspaceReservationRecord) {
                     draft: WorkspaceDraftId::generate().unwrap(),
                     source_revision: 1,
                     target: WorkspaceDraftTarget {
+                        worktree_base: None,
                         backend: h.workspace.backend.clone(),
                         project,
                         agent: WorkspaceDraftAgent::Session { agent: "pi".into() },

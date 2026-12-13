@@ -198,7 +198,7 @@ impl<C, S, V> FocusTask<C, S, V> {
     }
 }
 
-impl<C, S, V> octarium_ui_window::window::task::Task for FocusTask<C, S, V>
+impl<C, S, V> octarium_ui_surface::frame::Task for FocusTask<C, S, V>
 where
     C: Fn(&Capture) -> bool + 'static,
     S: Fn(&Capture) -> Option<bool> + 'static,
@@ -208,9 +208,9 @@ where
 
     fn poll(
         &self,
-        cx: &octarium_ui_window::window::task::TaskCx<'_>,
-    ) -> octarium_ui_window::window::task::TaskPoll<Self::Output> {
-        use octarium_ui_window::window::task::TaskPoll;
+        cx: &octarium_ui_surface::frame::TaskCx<'_>,
+    ) -> octarium_ui_surface::frame::TaskPoll<Self::Output> {
+        use octarium_ui_surface::frame::TaskPoll;
 
         if cx.is_cancelled() {
             self.focus.cancel();
@@ -234,9 +234,7 @@ where
 mod task_tests {
     use octarium_api::{BackendId, WorkspaceKey};
     use octarium_domain::workspace::WorkspaceId;
-    use octarium_ui_window::dock::tiling::LeafId;
-    use octarium_ui_window::window::FramePhase;
-    use octarium_ui_window::window::task::{Task, TaskCx, TaskPoll};
+    use octarium_ui_surface::frame::{FramePhase, Task, TaskCx, TaskPoll};
 
     use super::*;
 
@@ -248,7 +246,7 @@ mod task_tests {
             },
             authority: 1,
             service: None,
-            leaf: LeafId(0),
+            leaf: 0,
             resource: None,
         }
     }
@@ -269,7 +267,7 @@ mod task_tests {
         );
         let cancelled = || false;
         let cx = TaskCx {
-            phase: FramePhase::Frame,
+            phase: FramePhase::Poll,
             cancelled: &cancelled,
         };
         assert!(matches!(
@@ -294,7 +292,7 @@ mod task_tests {
         );
         let cancelled = || true;
         let cx = TaskCx {
-            phase: FramePhase::Frame,
+            phase: FramePhase::Poll,
             cancelled: &cancelled,
         };
         assert!(matches!(task.poll(&cx), TaskPoll::Cancelled));

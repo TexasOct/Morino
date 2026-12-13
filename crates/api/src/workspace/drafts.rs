@@ -176,6 +176,9 @@ pub struct WorkspaceDraftSettings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceDraftTarget {
+    /// A full commit ID. Only the daemon chooses the managed checkout path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_base: Option<String>,
     pub backend: BackendId,
     pub project: ProjectId,
     pub agent: WorkspaceDraftAgent,
@@ -400,6 +403,11 @@ pub fn validate_content(content: &WorkspaceDraftContent) -> Result<(), BackendEr
     validate_payload(&content.payload)
 }
 pub(crate) fn validate_target(target: &WorkspaceDraftTarget) -> Result<(), BackendError> {
+    if let Some(base) = &target.worktree_base
+        && (!matches!(base.len(), 40 | 64) || !base.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(invalid("a worktree requires a full base commit"));
+    }
     if let WorkspaceDraftAgent::Session { agent } = &target.agent {
         validate_label(agent)?;
     }

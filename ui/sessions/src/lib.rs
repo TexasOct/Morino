@@ -14,6 +14,7 @@ pub mod reading;
 pub mod runtime;
 pub mod store;
 pub mod subagents;
+pub mod surface;
 pub mod window;
 
 pub(crate) const COMPACT_COMMAND: &str = "compact";
@@ -28,3 +29,6 @@ pub fn compact_instructions(text: &str) -> Option<Option<&str>> {
     let instructions = input[end..].trim();
     Some((!instructions.is_empty()).then_some(instructions))
 }
+
+#[cfg(test)]
+mod test_transcript;

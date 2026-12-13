@@ -5,7 +5,7 @@
 //! before", so a refreshed probe always states the current truth.
 use octarium_api::git::{GitIdentity, GitStatus};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub enum SetupStep {
     /// The installed tool is missing or too old; the step explains only.
     Tool,

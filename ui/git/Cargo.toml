@@ -12,12 +12,11 @@ octarium-i18n.workspace           = true
 octarium-sync.workspace           = true
 octarium-ui-component.workspace   = true
 octarium-ui-ipc.workspace         = true
-octarium-ui-plugin.workspace      = true
-octarium-ui-plugin-wire.workspace = true
 octarium-ui-runtime.workspace     = true
+octarium-ui-surface.workspace    = true
 octarium-ui-theme.workspace       = true
-octarium-ui-window.workspace      = true
 octarium-wire.workspace           = true
+serde.workspace         = true
 serde_json.workspace              = true
 tokio.workspace                   = true
 

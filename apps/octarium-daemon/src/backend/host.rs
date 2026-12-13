@@ -58,6 +58,10 @@ impl Host {
             .features
             .push(octarium_wire::catalog::FEATURE_SHARED_WORKSPACE_OBSERVATION.to_owned());
         capabilities.features.push(
+            octarium_wire::workspace::provisioning::FEATURE_WORKSPACE_PROVISIONING_WORKTREE
+                .to_owned(),
+        );
+        capabilities.features.push(
             octarium_wire::workspace::provisioning::FEATURE_WORKSPACE_PROVISIONING_RESERVE
                 .to_owned(),
         );

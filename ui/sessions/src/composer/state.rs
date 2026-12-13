@@ -34,21 +34,55 @@ use crate::{
     reading::row::SessionRow,
 };
 
-/// The facts the composer reads from the app's published model, and the one
-/// place it reports a refusal. The app supplies the published model or a
-/// source-fenced retained-host projection and bridges refusals back to the app.
-pub trait ComposerModel: Clone + 'static {
+/// The facts the composer reads from the frame's projection, and the one
+/// place it reports a refusal. The plugin supplies this value; no client
+/// model trait is involved.
+#[derive(Clone, Default, PartialEq)]
+pub struct ComposerModel {
+    pub request: u64,
+    pub connected: bool,
+    pub workspace: Option<WorkspaceKey>,
+    pub service: Option<ServiceId>,
+    pub sessions: Vec<SessionRow>,
+    pub permission_submission: u64,
+    pub error: Option<String>,
+}
+
+impl ComposerModel {
     /// The current connection request fence.
-    fn request(&self) -> u64;
-    fn connected(&self) -> bool;
+    pub fn request(&self) -> u64 {
+        self.request
+    }
+
+    pub fn connected(&self) -> bool {
+        self.connected
+    }
+
     /// The workspace whose observation the model currently describes.
-    fn workspace(&self) -> Option<&WorkspaceKey>;
-    fn service(&self) -> Option<&ServiceId>;
-    fn sessions(&self) -> &[SessionRow];
+    pub fn workspace(&self) -> Option<&WorkspaceKey> {
+        self.workspace.as_ref()
+    }
+
+    pub fn service(&self) -> Option<&ServiceId> {
+        self.service.as_ref()
+    }
+
+    pub fn sessions(&self) -> &[SessionRow] {
+        &self.sessions
+    }
+
     /// The worker's permission-response processing watermark.
-    fn permission_submission(&self) -> u64;
-    fn error(&self) -> Option<&str>;
-    fn set_error(&mut self, error: String);
+    pub fn permission_submission(&self) -> u64 {
+        self.permission_submission
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub fn set_error(&mut self, error: String) {
+        self.error = Some(error);
+    }
 }
 
 /// One allocator per shared SessionPort. Pane-local composers must not reuse
@@ -117,8 +151,8 @@ struct PendingSend {
 }
 
 #[derive(Clone)]
-pub struct Composer<M: ComposerModel> {
-    model: Signal<M>,
+pub struct Composer {
+    model: Signal<ComposerModel>,
     selected: Signal<Option<SessionKey>>,
     composition_pin: Rc<RefCell<Option<CompositionPin>>>,
     port: Option<Rc<dyn SessionPort>>,
@@ -170,12 +204,12 @@ fn fallback_render(text: &octarium_i18n::message::UiText) -> String {
     })
 }
 
-impl<M: ComposerModel> Composer<M> {
+impl Composer {
     /// `selected` stays app-owned; the composer only reads it. `on_composition_end` runs after a
     /// composition is released, inside a tracked model read, so the app can reconcile its
     /// selection.
     pub fn new(
-        model: Signal<M>,
+        model: Signal<ComposerModel>,
         selected: Signal<Option<SessionKey>>,
         port: Option<Rc<dyn SessionPort>>,
         on_composition_end: Rc<dyn Fn()>,
@@ -191,7 +225,7 @@ impl<M: ComposerModel> Composer<M> {
 
     /// Retained pane composers sharing a port also share its submission IDs.
     pub fn with_sequencer(
-        model: Signal<M>,
+        model: Signal<ComposerModel>,
         selected: Signal<Option<SessionKey>>,
         port: Option<Rc<dyn SessionPort>>,
         on_composition_end: Rc<dyn Fn()>,
@@ -376,13 +410,24 @@ impl<M: ComposerModel> Composer<M> {
     }
 
     /// The app's published model, for views that check current authority.
-    pub fn model(&self) -> Signal<M> {
+    pub fn model(&self) -> Signal<ComposerModel> {
         self.model
     }
 
     /// The Model picker's search text, kept across renders of the popup.
     pub fn picker_search(&self) -> PickerSearch {
         self.picker_search
+    }
+
+    pub(crate) fn needs_submission(&self) -> bool {
+        !self.edits.with_untracked(Vec::is_empty)
+            || !self.binding_acks.with_untracked(Vec::is_empty)
+    }
+
+    pub(crate) fn needs_settlement(&self) -> bool {
+        !self.applied_edits.with_untracked(Vec::is_empty)
+            || self.deferred_send.with_untracked(Option::is_some)
+            || self.composition_pin.borrow().is_some()
     }
 
     /// Frame step 1–2: submit the FIFO head, then retry Adopted proofs. Local
@@ -1479,11 +1524,11 @@ impl<M: ComposerModel> Composer<M> {
 
 /// Retry only immutable Adopted proofs, after all captured edits have reached
 /// the worker. Its business handler drains edits before applying Bound.
-fn retry_binding_acks<M: ComposerModel>(
+fn retry_binding_acks(
     port: &dyn SessionPort,
     acks: Signal<Vec<Proposal>>,
     edits: Signal<Vec<LocalEdit>>,
-    model: Signal<M>,
+    model: Signal<ComposerModel>,
 ) {
     acks.update(|acks| {
         if let Err(error) = admit_binding_acks(acks, &edits.get_untracked(), |proof| {

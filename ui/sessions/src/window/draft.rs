@@ -22,6 +22,7 @@ pub fn retarget(
         return target;
     }
     WorkspaceDraftTarget {
+        worktree_base: None,
         backend,
         project,
         agent: target.agent,
@@ -68,6 +69,9 @@ pub fn default_target(
         displayed.and_then(|selection| selection.thinking.as_ref().map(|choice| choice.0.clone()))
     });
     Some(WorkspaceDraftTarget {
+        worktree_base: prior
+            .filter(|_| same_project)
+            .and_then(|p| p.worktree_base.clone()),
         backend,
         project,
         agent,
@@ -199,6 +203,7 @@ mod tests {
 
     fn target(project: &Path, backend: &BackendId) -> WorkspaceDraftTarget {
         WorkspaceDraftTarget {
+            worktree_base: None,
             backend: backend.clone(),
             project: ProjectId::from_persisted_path(project).unwrap(),
             agent: WorkspaceDraftAgent::Session { agent: "pi".into() },

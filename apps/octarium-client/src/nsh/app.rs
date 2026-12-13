@@ -1,61 +1,34 @@
-//! NSH composition root: creates window state and injects platform and feature capabilities.
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    sync::{Arc, atomic::AtomicBool},
+//! The NSH composition root for the surface frame.
+//!
+//! The app owns only platform window chrome and the generic `AppHost`. Feature
+//! identity, placement, drawer state and panel lifetime live in `ui/surface`.
+
+use std::{cell::RefCell, rc::Rc};
+
+use super::app_host::AppHost;
+use super::{
+    framework::host,
+    shell::{
+        ShellState, material, shortcuts,
+        titlebar::{titlebar, titlebar_attributes},
+    },
+};
+use crate::persistence::{layout::SurfaceLayoutStore, preferences::client_directory};
+use crate::runtime::Status;
+use nsh_core::{element::desktop, prelude::*};
+use octarium_i18n::{I18n, message::MessageId as T};
+use octarium_ui_component::button::toolbar_icon_button;
+use octarium_ui_theme::style::{
+    self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography,
 };
 
-use nsh_core::prelude::*;
-use octarium_ui_theme::style;
-
-use crate::nsh::{
-    ui::shell::{layout::Layout, material, titlebar::titlebar_attributes},
-    window::{ViewState, pane::projection::Pane},
+use super::{
+    hosts,
+    projects::{actions as project_actions, archive, naming},
+    sidebar,
 };
 
-mod bindings;
-#[cfg(target_os = "macos")]
-pub(crate) mod desktop;
-mod feedback;
-mod preferences;
-mod surfaces;
-mod updates;
-
-#[cfg(test)]
-mod tests;
-
-type Locale = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
-
-/// Adopts NSH's ambient `nsh-tasks` Tokio runtime handle so client async
-/// tasks share that runtime instead of starting a separate `octarium-async`
-/// worker pool.
-fn capture_nsh_runtime() -> Option<tokio::runtime::Handle> {
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    drop(nsh_core::element::blocking(move || {
-        let _ = tx.send(tokio::runtime::Handle::current());
-    }));
-    rx.recv().ok()
-}
-
-fn adopt_nsh_runtime() {
-    if crate::async_runtime::is_initialized() {
-        return;
-    }
-    if let Some(handle) = capture_nsh_runtime() {
-        crate::async_runtime::install_shared_handle(handle);
-    }
-}
-
-/// Legacy window fixture and fallback for non-macOS hosts.
-#[cfg(any(not(target_os = "macos"), test))]
-pub(super) fn desktop_window<E: IntoElements>(
-    content: impl Fn() -> E + 'static,
-) -> impl IntoElement {
-    nsh_core::element::desktop::set_quit_mode(nsh_core::desktop::QuitMode::LastWindowClosed);
-    let open = signal(true);
-    nsh_core::element::desktop::on_reopen(move || open.set(true));
-    main_window(open, content).on_open_change(move |event| open.set(event.open))
-}
+pub(super) type Locale = ReadSignal<Rc<RefCell<I18n>>>;
 
 fn main_window<E: IntoElements>(
     open: Signal<bool>,
@@ -64,10 +37,274 @@ fn main_window<E: IntoElements>(
     nsh_core::element::desktop::window()
         .id("main")
         .title("Octarium")
-        .attributes(titlebar_attributes(style::dimension::WINDOW_HEADER))
+        .attributes(titlebar_attributes(dimension::WINDOW_HEADER))
         .default_size(size(px(1180.0), px(780.0)))
         .open(open)
         .content(content)
+}
+
+fn adopt_nsh_runtime() {
+    if crate::async_runtime::is_initialized() {
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    drop(nsh_core::element::blocking(move || {
+        let _ = tx.send(tokio::runtime::Handle::current());
+    }));
+    if let Ok(handle) = rx.recv() {
+        crate::async_runtime::install_shared_handle(handle);
+    }
+}
+
+pub(in crate::nsh) fn tr(copy: Locale, id: T) -> String {
+    copy.with(|i| i.borrow_mut().tr(id, &[]))
+}
+
+#[derive(Clone, Copy)]
+#[cfg_attr(not(test), allow(dead_code))]
+struct ShellModals {
+    naming: naming::NamingState,
+    removal: project_actions::Removal,
+}
+
+impl ShellModals {
+    fn install(state: &ShellState, copy: Locale) -> Self {
+        let hosts = hosts::HostManager::new();
+        hosts.bind_guards(state.guards().clone());
+        let offline_model = state.link.model;
+        let offline = computed(move || offline_model.with(|m| hosts::offline_choices(m, copy)));
+        state.register_service(Rc::new(octarium_ui_sessions::surface::DraftHostManage {
+            add: Rc::new(move || hosts.add()),
+            offline,
+        }));
+        let archive = archive::ArchiveState::new();
+        let naming = naming::NamingState::new();
+        let removal = project_actions::Removal::new();
+        provide_context(hosts);
+        provide_context(archive);
+        provide_context(naming);
+        provide_context(removal);
+        Self { naming, removal }
+    }
+}
+
+pub(in crate::nsh) fn surface_shell(state: ShellState, copy: Locale) -> View {
+    let _modals = ShellModals::install(&state, copy);
+    surface_shell_view(state, copy)
+}
+
+fn surface_shell_view(state: ShellState, copy: Locale) -> View {
+    state.bind_overlays();
+    let links_modal = state.browser_links_modal();
+    let theme = use_context::<super::preferences::ShellTheme>().expect("shell preferences");
+    shortcuts::install(&state, theme.shortcuts);
+    let family = theme.family;
+    let material_host = material::current_host();
+    let surface_mode = material::mount(material_host, theme.materials);
+    style::install_surface_mode(
+        surface_mode,
+        computed(move || theme.materials.get().intensity),
+    );
+    let dark = theme.dark;
+    let workspace_opacity = computed(move || style::canvas_opacity(surface_mode.get(), dark.get()));
+    provide_context(octarium_ui_terminal::view::TerminalBackgroundOpacity(
+        workspace_opacity,
+    ));
+    let width = state.width;
+    let compact = state.compact;
+    let user_nav = state.nav_user_width;
+    let nav_width = computed(move || {
+        if compact.get() {
+            width.get()
+        } else if let Some(custom) = user_nav.get() {
+            let max_w = (width.get() - dimension::WORKSPACE_MIN)
+                .clamp(dimension::NAVIGATION_MIN, dimension::NAVIGATION_MAX);
+            custom.clamp(dimension::NAVIGATION_MIN, max_w)
+        } else {
+            dimension::navigation_width(host::shell_geometry(width.get()))
+        }
+    });
+    let model = state.link.model;
+    let empty = state.clone();
+    let idle = state.clone();
+    let notice = state.notice;
+    let drag = host::Drag::install();
+    let gap = move || {
+        px(if compact.get() {
+            0.0
+        } else {
+            dimension::CANVAS_INSET
+        })
+    };
+    view()
+        .relative()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .bg(AdaptiveColor::TRANSPARENT)
+        .text_color(style::color(ColorRole::Text))
+        .modern_type(typography::UI)
+        .font_family(move || family.get())
+        .on_layout(move |bounds: &Bounds<Points>| {
+            width.set(bounds.size.width.0);
+            drag.beat(
+                (bounds.size.width.0, bounds.size.height.0),
+                std::time::Instant::now(),
+            );
+        })
+        .child(material::shell_background(material_host, surface_mode))
+        .child(titlebar(
+            &state,
+            copy,
+            nav_width,
+            naming::resume_button(state.clone(), copy).into_element(),
+        ))
+        .child(when(
+            move || notice.with(Option::is_some),
+            move || {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .px(px(space::SM))
+                    .child(
+                        view()
+                            .flex_1()
+                            .child(octarium_ui_component::surface::pane_notice(
+                                notice.with_untracked(|n| {
+                                    n.as_ref()
+                                        .map_or(ColorRole::Body, |(_, level)| level.color())
+                                }),
+                                move || {
+                                    notice.with(|n| {
+                                        n.as_ref()
+                                            .map(|(text, _)| {
+                                                copy.with(|i| i.borrow_mut().render(text))
+                                            })
+                                            .unwrap_or_default()
+                                    })
+                                },
+                            )),
+                    )
+                    .child(
+                        toolbar_icon_button("x", dimension::TITLEBAR_ACTION)
+                            .accessibility_label(move || Some(tr(copy, T::NoticeDismiss).into()))
+                            .on_press(move || notice.set(None)),
+                    )
+            },
+        ))
+        .child(
+            view()
+                .relative()
+                .flex_row()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .child(sidebar::navigation(state.clone(), copy, nav_width))
+                .child(
+                    view()
+                        .relative()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .min_h(px(0.0))
+                        .mr(gap)
+                        .mb(gap)
+                        .rounded(move || px(if compact.get() { 0.0 } else { shape::PANE }))
+                        .overflow_hidden()
+                        .bg(style::surface_fill(SurfaceRole::Canvas))
+                        .child(state.mount())
+                        .child(when(
+                            move || {
+                                empty.read(|s| {
+                                    s.main_page().is_none()
+                                        && s.panes().values().all(|p| p.items.is_empty())
+                                        && !s.drawer_stage().visible
+                                })
+                            },
+                            move || {
+                                let idle = idle.clone();
+                                let loading = computed(move || {
+                                    model.with(|m| {
+                                        matches!(
+                                            m.status,
+                                            Status::Connecting | Status::OpeningWorkspace
+                                        ) && m.error.is_none()
+                                    })
+                                });
+                                view()
+                                    .absolute()
+                                    .inset_0()
+                                    .flex_col()
+                                    .child(when(
+                                        move || loading.get(),
+                                        move || {
+                                            octarium_ui_component::surface::loading_state(
+                                                move || {
+                                                    tr(
+                                                        copy,
+                                                        if model.with(|m| m.selected.is_some()) {
+                                                            T::StatusOpeningWorkspace
+                                                        } else {
+                                                            T::NavigatorHostConnecting
+                                                        },
+                                                    )
+                                                },
+                                            )
+                                        },
+                                    ))
+                                    .child(when(
+                                        move || !loading.get() && model.with(|m| m.connected),
+                                        move || {
+                                            idle.read(|s| s.primary_empty())
+                                                .unwrap_or_else(|| view().into_element())
+                                        },
+                                    ))
+                                    .child(when(
+                                        move || !loading.get() && model.with(|m| !m.connected),
+                                        move || {
+                                            octarium_ui_component::surface::empty_state(
+                                                "message-square",
+                                                move || {
+                                                    tr(
+                                                        copy,
+                                                        model.with(|m| {
+                                                            if !m.connected {
+                                                                T::ShellNotConnected
+                                                            } else if m.selected.is_some() {
+                                                                T::ShellNoSessions
+                                                            } else {
+                                                                T::ShellNoWorkspace
+                                                            }
+                                                        }),
+                                                    )
+                                                },
+                                                move || {
+                                                    model.with(|m| {
+                                                        m.error.clone().unwrap_or_else(|| {
+                                                            tr(
+                                                                copy,
+                                                                if m.selected.is_some() {
+                                                                    T::ShellNoSessionsDetail
+                                                                } else {
+                                                                    T::ShellNoWorkspaceDetail
+                                                                },
+                                                            )
+                                                        })
+                                                    })
+                                                },
+                                            )
+                                        },
+                                    ))
+                            },
+                        )),
+                ),
+        )
+        .child(state.confirmation(copy))
+        .child(hosts::modal(state.clone(), copy))
+        .child(links_modal)
+        .child(naming::modal(state.clone(), copy))
+        .child(archive::modal(state.clone(), copy))
+        .child(project_actions::modal(state.clone(), copy))
 }
 
 #[component]
@@ -75,26 +312,37 @@ pub fn App() -> impl IntoElement {
     app_view()
 }
 
-/// Builds the one app root both desktop hosts mount.
-///
-/// Host differences arrive through `nsh::framework`: the runner publishes the
-/// running host and this composition reads it, so no feature arm appears here.
 pub(in crate::nsh) fn app_view() -> impl IntoElement {
     adopt_nsh_runtime();
     octarium_ui_terminal::install_background_runtime(crate::async_runtime::runtime().clone());
-    // The development host also mounts this root, without executable Root tokens.
     nsh_core::element::set_tokens(style::tokens());
-    let updates = updates::install();
+    let updates = super::updates::install();
+    let ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let notice = signal(None);
+    let installed = super::preferences::install(ready.clone(), notice);
+    super::updates::attach(&installed.settings, &updates);
+    let copy = installed.copy;
+    let host = AppHost::with_services(installed.settings, installed.file_tree, installed.syntax);
+    let presentation = super::process::presentation_store().ok();
+    let state = ShellState::with_presentation(
+        copy,
+        notice,
+        host,
+        presentation.clone(),
+        |host, snapshot| {
+            let link = host.connect(snapshot, ready);
+            if let (Some(connection), Some(store)) = (&link.connection, &presentation) {
+                connection.install_presentation_store(store.clone());
+            }
+            (link, SurfaceLayoutStore::open(&client_directory()).ok())
+        },
+    );
     #[cfg(target_os = "macos")]
-    let window = {
-        // The invisible app root owns the one connection, even before there is a window.
-        let local_ready = Arc::new(AtomicBool::new(false));
-        let state = ViewState::new(local_ready.clone());
-        let (settings, copy, syntax) = preferences::install(&state, local_ready, &updates);
-        let desktop = desktop::Desktop::install(&state, copy);
-        let material_host = material::Host::from(crate::nsh::framework::host());
+    {
+        let desktop = super::shell::desktop::Desktop::install(&state, copy);
         main_window(desktop.open, move || {
             desktop.bind_window();
+            provide_context(updates.clone());
             #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
             {
                 let desktop = desktop.clone();
@@ -105,105 +353,457 @@ pub(in crate::nsh) fn app_view() -> impl IntoElement {
                     },
                 )));
             }
-            mount_window(
-                state.clone(),
-                settings.clone(),
-                copy,
-                syntax.clone(),
-                desktop.close_choice().into_element(),
-                material_host,
-                updates.clone(),
-            )
+            surface_shell(state.clone(), copy).child(desktop.close_choice())
         })
-    };
+    }
     #[cfg(not(target_os = "macos"))]
-    let window = desktop_window(move || {
-        let local_ready = Arc::new(AtomicBool::new(false));
-        let state = ViewState::new(local_ready.clone());
-        install_window_close_guard(&state);
-        let (settings, copy, syntax) = preferences::install(&state, local_ready, &updates);
-        mount_window(
-            state,
-            settings,
-            copy,
-            syntax,
-            view().into_element(),
-            material::Host::Unsupported,
-            updates.clone(),
+    {
+        let open = signal(true);
+        desktop::on_reopen(move || open.set(true));
+        main_window(open, move || {
+            provide_context(updates.clone());
+            surface_shell(state.clone(), copy)
+        })
+        .on_open_change(move |event| open.set(event.open))
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use crate::nsh::{app_host::ClientLink, harness::Harness};
+    use nsh_core::element::Root;
+    use octarium_domain::settings::locale::SupportedLocale;
+
+    #[component]
+    fn OfflineShell() -> impl IntoElement {
+        nsh_core::element::set_tokens(style::tokens());
+        let copy = signal_with(
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+            SignalEquals::Never,
         )
-    });
-    window
-}
+        .read_only();
+        let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+        let state = ShellState::new(copy, signal(None), AppHost::new(settings), |_, _| {
+            (
+                ClientLink {
+                    model: signal(crate::runtime::Snapshot::connecting(1)),
+                    connection: None,
+                },
+                None,
+            )
+        });
+        surface_shell(state, copy)
+    }
 
-fn mount_window(
-    state: ViewState,
-    settings: octarium_ui_settings::view::panel::SettingsPanel,
-    copy: Locale,
-    syntax: Option<octarium_ui_syntax::service::SyntaxService>,
-    close_choice: AnyElement,
-    material_host: material::Host,
-    updates: crate::updates::Updates,
-) -> impl IntoElement {
-    provide_context(updates);
-    let occlusion = octarium_ui_theme::occlusion::Occlusion::install();
-    state.observe_tab_foreground();
-    let pane = Pane::new(&state);
-    let notifications = feedback::install(&state);
-    let layout = Layout::new(&state, &pane);
-    bindings::install_escape(&state, &layout);
-    provide_context(octarium_ui_sessions::composer::view::ComposerShortcuts(
-        settings.shortcuts(),
-    ));
-    bindings::install(&state, &layout, &settings, occlusion);
-    let overlays = state.clone();
-    let browser_links = octarium_ui_browser::view::links::Links::install();
-    state.install_plugins(settings.clone());
-    provide_context(crate::nsh::window::FeatureStates::collect(&state.bus));
-    surfaces::mount(state, layout, settings, copy, syntax, material_host)
-        .child(crate::nsh::ui::dock::confirmation::close(
-            overlays.clone(),
-            copy,
-        ))
-        .child(crate::nsh::ui::shell::naming::naming(
-            overlays.clone(),
-            copy,
-        ))
-        .child(browser_links.modal(overlays.browser_api(), copy))
-        .child(notifications.host(copy))
-        .child(close_choice)
-}
-
-/// UIKit owns the window and the app's life: there is no close or quit request
-/// to intercept, so the shell keeps the platform's own close behavior.
-#[cfg(target_os = "ios")]
-fn install_window_close_guard(state: &ViewState) {
-    let _ = state;
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-fn install_window_close_guard(state: &ViewState) {
-    let native_window = nsh_core::element::desktop::current_window();
-    let mut attributes = nsh_core::desktop::WindowAttributes::default();
-    attributes.close_on_press = Some(false);
-    native_window.set(attributes);
-
-    let close_state = state.clone();
-    let close_window = native_window.clone();
-    native_window.on_close_press(move |_| {
-        let window = close_window.clone();
-        close_state.request_window_close(
-            crate::nsh::window::closing::WindowCloseKind::CloseWindow,
-            Rc::new(move || window.close()),
-            Rc::new(|| {}),
+    #[test]
+    fn shell_keeps_chrome_across_settings_drawer_and_compact_navigation() {
+        let mut app = Harness::new(&Root::new::<OfflineShell>(|| ()), 1180., 780.);
+        let title = app.ids["shell-titlebar"];
+        let navigation = app.ids["workspace-navigation"];
+        assert_eq!(app.frames[&title].size.height.0, dimension::WINDOW_HEADER);
+        assert!(app.frames[&navigation].size.width.0 > 0.);
+        app.press("Hide sidebar");
+        app.press("Show sidebar");
+        app.press("Settings");
+        assert!(app.labels.contains_key("Back"));
+        app.press("Return to workspace");
+        app.press("Show tools panel");
+        app.press("Hide tools panel");
+        app.core
+            .set_viewport(nsh_core::Size::new(Points(390.), Points(720.)));
+        app.settle();
+        app.press("Show sidebar");
+        assert_eq!(app.frames[&navigation].size.width.0, 390.);
+        assert_eq!(app.ids["shell-titlebar"], title);
+        assert_eq!(
+            app.frames[&title].size.height.0,
+            dimension::WINDOW_HEADER_COMPACT
         );
-    });
+        app.escape();
+        assert!(app.labels.contains_key("Show sidebar"));
+    }
 
-    let quit_state = state.clone();
-    nsh_core::element::desktop::on_quit_request(move || {
-        quit_state.request_window_close(
-            crate::nsh::window::closing::WindowCloseKind::QuitApp,
-            Rc::new(desktop::quit_client),
-            Rc::new(nsh_core::element::desktop::cancel_quit_request),
+    thread_local! {
+        static TEST_SNAPSHOT: std::cell::RefCell<Option<crate::runtime::Snapshot>> =
+            const { std::cell::RefCell::new(None) };
+        static TEST_META: std::cell::RefCell<
+            Option<(
+                octarium_api::ServiceId,
+                octarium_domain::workspace::ProjectId,
+                octarium_api::snapshots::RegistryVersion,
+                octarium_api::WorkspaceKey,
+            )>,
+        > = const { std::cell::RefCell::new(None) };
+    }
+
+    #[component]
+    fn SeededShell() -> impl IntoElement {
+        nsh_core::element::set_tokens(style::tokens());
+        let copy = signal_with(
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+            SignalEquals::Never,
+        )
+        .read_only();
+        let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+        let snap = TEST_SNAPSHOT
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_else(|| crate::runtime::Snapshot::connecting(1));
+        let meta = TEST_META.with(|slot| slot.borrow_mut().take());
+        let git_state = Rc::new(octarium_ui_git::surface::GitState::detached_for_test());
+        let host = AppHost::new(settings);
+        host.register_service(git_state.clone());
+        let state = ShellState::new(copy, signal(None), host, |_, _| {
+            (
+                ClientLink {
+                    model: signal(snap),
+                    connection: None,
+                },
+                None,
+            )
+        });
+        let modals = ShellModals::install(&state, copy);
+        let status_state = state.clone();
+        let naming_state = modals.naming;
+        let removal_state = modals.removal;
+        let rename_state = state.clone();
+        let remove_state = state.clone();
+        let git_key = meta.as_ref().map(|(_, _, _, k)| k.clone());
+        let rename_meta = meta.clone();
+        let remove_meta = meta;
+        view()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .child(surface_shell_view(state, copy))
+            .child(
+                view()
+                    .h(px(0.0))
+                    .overflow_hidden()
+                    .child(text(move || {
+                        if status_state.blocked() {
+                            "state:blocked"
+                        } else {
+                            "state:unblocked"
+                        }
+                    }))
+                    .child(text(move || {
+                        if naming_state.active() {
+                            "naming:active"
+                        } else {
+                            "naming:idle"
+                        }
+                    }))
+                    .child(
+                        view()
+                            .optional_label(Some("Test rename project".into()))
+                            .on_press(move || {
+                                if let Some((service, project, version, _)) = rename_meta.clone() {
+                                    let capture =
+                                        octarium_ui_workspace::runtime::rename::ProjectCapture {
+                                            request: 1,
+                                            service,
+                                            project,
+                                            title: "Project Alpha".into(),
+                                            version,
+                                        };
+                                    naming::rename_project(
+                                        &rename_state,
+                                        naming_state,
+                                        capture,
+                                        element_ref(),
+                                    );
+                                }
+                            }),
+                    )
+                    .child(
+                        view()
+                            .optional_label(Some("Test remove project".into()))
+                            .on_press(move || {
+                                if let Some((service, project, version, _)) = remove_meta.clone() {
+                                    removal_state.confirm(
+                                        &remove_state,
+                                        project_actions::TargetProject {
+                                            request: 1,
+                                            service,
+                                            project,
+                                            title: "Project Alpha".into(),
+                                            version,
+                                        },
+                                    );
+                                }
+                            }),
+                    )
+                    .child(
+                        view()
+                            .optional_label(Some("Test seed git".into()))
+                            .on_press(move || {
+                                if let Some(key) = git_key.clone() {
+                                    git_state.seed_summary_for_test(
+                                        key,
+                                        octarium_ui_git::reader::WorkspaceGitSummary {
+                                            branch: Some("feat/phase-2".into()),
+                                            worktree: std::path::PathBuf::from("/tmp/repo-wt"),
+                                            linked_worktree: true,
+                                        },
+                                    );
+                                }
+                            }),
+                    ),
+            )
+    }
+
+    fn en(id: T) -> String {
+        I18n::new(SupportedLocale::EnUs).tr(id, &[])
+    }
+
+    fn abs_y(app: &Harness, mut id: nsh_core::NodeId) -> f32 {
+        let mut y = app.frames[&id].origin.y.0;
+        while let Some(&parent) = app.parents.get(&id) {
+            if let Some(frame) = app.frames.get(&parent) {
+                y += frame.origin.y.0;
+            }
+            id = parent;
+        }
+        y
+    }
+
+    fn connected_fixture() -> (
+        crate::runtime::Snapshot,
+        octarium_api::ServiceId,
+        octarium_domain::workspace::ProjectId,
+        octarium_api::WorkspaceKey,
+    ) {
+        use octarium_api::{
+            BackendId, ServiceId, WorkspaceKey,
+            observe::summary::{Activity, WorkspaceActivity},
+            snapshots::RegistryVersion,
+        };
+        use octarium_domain::workspace::{ProjectId, WorkspaceDefinition, WorkspaceId};
+        use octarium_ui_workspace::snapshot::{ArchiveView, ProjectRow, WorkspaceRow};
+
+        let backend = BackendId::parse("local").unwrap();
+        let service = ServiceId {
+            backend: backend.clone(),
+            epoch: 1,
+        };
+        let version = RegistryVersion {
+            generation: "gen-1".into(),
+            revision: 1,
+        };
+        let project_a =
+            ProjectId::from_persisted_path(std::path::Path::new("/tmp/project-alpha")).unwrap();
+        let project_b =
+            ProjectId::from_persisted_path(std::path::Path::new("/tmp/project-beta")).unwrap();
+        let key_normal = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::parse("ws-normal").unwrap(),
+        };
+        let key_running = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::parse("ws-running").unwrap(),
+        };
+        let key_error = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::parse("ws-error").unwrap(),
+        };
+        let mut activity = std::collections::HashMap::new();
+        activity.insert(
+            key_normal.clone(),
+            WorkspaceActivity {
+                activity: Activity::Idle,
+                running: 0,
+            },
         );
-    });
+        activity.insert(
+            key_running.clone(),
+            WorkspaceActivity {
+                activity: Activity::Active,
+                running: 1,
+            },
+        );
+        activity.insert(
+            key_error.clone(),
+            WorkspaceActivity {
+                activity: Activity::Error,
+                running: 0,
+            },
+        );
+
+        let mut snap = crate::runtime::Snapshot::connecting(1);
+        snap.connected = true;
+        snap.status = Status::Observing;
+        snap.registry_request = Some(1);
+        snap.registry_service = Some(service.clone());
+        snap.registry_version = Some(version.clone());
+        snap.selected = Some(key_running.clone());
+        snap.member_activity = std::sync::Arc::new(activity);
+        snap.projects = vec![
+            ProjectRow {
+                id: project_a.clone(),
+                title: "Project Alpha".into(),
+                archived: false,
+                version: Some(version.clone()),
+            },
+            ProjectRow {
+                id: project_b.clone(),
+                title: "Project Beta".into(),
+                archived: false,
+                version: Some(version.clone()),
+            },
+        ];
+        snap.workspaces = vec![
+            WorkspaceRow {
+                key: key_normal.clone(),
+                title: "Normal WS".into(),
+                project: "Project Alpha".into(),
+                project_id: project_a.clone(),
+                checkout: None,
+                naming: None,
+            },
+            WorkspaceRow {
+                key: key_running.clone(),
+                title: "Running WS".into(),
+                project: "Project Alpha".into(),
+                project_id: project_a.clone(),
+                checkout: None,
+                naming: None,
+            },
+            WorkspaceRow {
+                key: key_error.clone(),
+                title: "Error WS".into(),
+                project: "Project Beta".into(),
+                project_id: project_b,
+                checkout: None,
+                naming: None,
+            },
+        ];
+        snap.archive = ArchiveView {
+            scope: Some((1, service.clone())),
+            version: Some(version),
+            rows: vec![
+                WorkspaceDefinition {
+                    id: WorkspaceId::parse("arch-1").unwrap(),
+                    project_id: project_a.clone(),
+                    checkout: None,
+                    name: "Alpha Archived".into(),
+                    session_ids: Vec::new(),
+                },
+                WorkspaceDefinition {
+                    id: WorkspaceId::parse("arch-2").unwrap(),
+                    project_id: project_a.clone(),
+                    checkout: None,
+                    name: "Beta Archived".into(),
+                    session_ids: Vec::new(),
+                },
+            ],
+            error: None,
+            deselected: None,
+        };
+        (snap, service, project_a, key_running)
+    }
+
+    fn mount_seeded() -> Harness {
+        let (snap, service, project_a, key) = connected_fixture();
+        let version = snap.registry_version.clone().unwrap();
+        TEST_SNAPSHOT.with(|slot| *slot.borrow_mut() = Some(snap));
+        TEST_META.with(|slot| *slot.borrow_mut() = Some((service, project_a, version, key)));
+        Harness::new(&Root::new::<SeededShell>(|| ()), 1180., 780.)
+    }
+
+    #[test]
+    fn sidebar_activity_mode_groups_and_orders_by_member_activity() {
+        let mut app = mount_seeded();
+        assert!(app.texts.values().any(|t| t == "Project Alpha"));
+        assert!(app.texts.values().any(|t| t == "Project Beta"));
+
+        app.press(&en(T::NavigatorViewActivity));
+        let err_id = *app
+            .texts
+            .iter()
+            .find(|(_, t)| *t == &en(T::NavigatorStatusError))
+            .expect("error heading")
+            .0;
+        let run_id = *app
+            .texts
+            .iter()
+            .find(|(_, t)| *t == &en(T::NavigatorStatusRunning))
+            .expect("running heading")
+            .0;
+        let norm_id = *app
+            .texts
+            .iter()
+            .find(|(_, t)| *t == &en(T::NavigatorStatusNormal))
+            .expect("normal heading")
+            .0;
+        assert!(abs_y(&app, err_id) < abs_y(&app, run_id));
+        assert!(abs_y(&app, run_id) < abs_y(&app, norm_id));
+
+        app.press(&en(T::NavigatorViewProjects));
+        assert!(app.texts.values().any(|t| t == "Project Alpha"));
+    }
+
+    #[test]
+    fn archive_modal_acquires_guard_filters_and_closes_on_escape() {
+        let mut app = mount_seeded();
+        assert!(app.texts.values().any(|t| t == "state:unblocked"));
+
+        app.press(&en(T::NavigatorDaemonArchives));
+        assert!(app.has_test_id("archive-dialog"));
+        assert!(app.texts.values().any(|t| t == "state:blocked"));
+        assert!(app.texts.values().any(|t| t == "Alpha Archived"));
+        assert!(app.texts.values().any(|t| t == "Beta Archived"));
+
+        app.change_text(&en(T::NavigatorArchiveSearchPlaceholder), "beta");
+        assert!(app.texts.values().any(|t| t == "Beta Archived"));
+        assert!(!app.texts.values().any(|t| t == "Alpha Archived"));
+
+        app.escape();
+        assert!(!app.has_test_id("archive-dialog"));
+        assert!(app.texts.values().any(|t| t == "state:unblocked"));
+    }
+
+    #[test]
+    fn rename_and_project_remove_dialogs_acquire_and_release_guards() {
+        let mut app = mount_seeded();
+
+        app.press("Test rename project");
+        assert!(app.texts.values().any(|t| t == "state:blocked"));
+        assert!(app.texts.values().any(|t| t == "naming:active"));
+        assert!(
+            app.texts
+                .values()
+                .any(|t| t == &en(T::NavigatorRenameProject))
+        );
+
+        app.change_text(&en(T::NavigatorRenameNewName), "   ");
+        let save = app.labels[&en(T::NavigatorSave)];
+        assert!(app.disabled[&save]);
+        app.change_text(&en(T::NavigatorRenameNewName), "Project Renamed");
+        let save = app.labels[&en(T::NavigatorSave)];
+        assert!(!app.disabled[&save]);
+
+        app.press(&en(T::NavigatorCancel));
+        assert!(app.texts.values().any(|t| t == "state:unblocked"));
+        assert!(app.texts.values().any(|t| t == "naming:idle"));
+
+        app.press("Test remove project");
+        assert!(app.has_test_id("remove-project-dialog"));
+        assert!(app.texts.values().any(|t| t == "state:blocked"));
+
+        app.press(&en(T::NavigatorCancel));
+        assert!(!app.has_test_id("remove-project-dialog"));
+        assert!(app.texts.values().any(|t| t == "state:unblocked"));
+    }
+
+    #[test]
+    fn titlebar_shows_git_branch_and_linked_worktree_chips() {
+        let mut app = mount_seeded();
+        app.press("Test seed git");
+
+        assert!(app.has_test_id("shell-titlebar-branch-chip"));
+        assert!(app.has_test_id("shell-titlebar-worktree-chip"));
+        assert!(app.texts.values().any(|t| t == "feat/phase-2"));
+        assert!(app.texts.values().any(|t| t == "repo-wt"));
+    }
 }

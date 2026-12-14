@@ -80,10 +80,11 @@ impl ShellState {
                 Some(HostCommand::CloseDrawer)
             } else {
                 state
-                    .registry()
-                    .drawers()
-                    .first()
-                    .map(|drawer| HostCommand::ShowDrawer(drawer.id))
+                    .drawer()
+                    .last_active
+                    .filter(|id| state.registry().drawer(id).is_some())
+                    .or_else(|| state.registry().drawers().first().map(|drawer| drawer.id))
+                    .map(HostCommand::ShowDrawer)
             }
         });
         if let Some(command) = command {

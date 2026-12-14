@@ -41,6 +41,9 @@ pub struct DrawerStage {
     pub mode: DrawerLayoutMode,
     pub segments: Vec<DrawerSegment>,
     pub visible: bool,
+    /// True while the drawer is playing its slide-out exit transition before
+    /// its mounted instances are disposed.
+    pub closing: bool,
     pub width: f32,
     pub min_width: f32,
     pub max_width: f32,
@@ -81,19 +84,28 @@ impl DrawerStage {
             .map(|spec| drawer_geometry(&spec, state, viewport_width, mode, maximized))
             .unwrap_or((0.0, 0.0, 0.0));
         let visible = state.active.is_some()
+            && !state.closing
             && match mode {
                 DrawerLayoutMode::Docked => state.docked_open,
                 DrawerLayoutMode::Overlay | DrawerLayoutMode::BottomSheet => state.overlay_open,
             };
+        let closing = state.active.is_some() && state.closing;
         Self {
             mode,
             segments,
             visible,
+            closing,
             width,
             min_width,
             max_width,
             reveal_fraction: state.reveal.clamp(0.0, 1.0),
         }
+    }
+
+    /// True while the drawer surface should remain mounted (either open or
+    /// sliding out during a close transition).
+    pub fn is_mounted(&self) -> bool {
+        self.visible || self.closing
     }
 
     /// Width after the transition reveal is applied.

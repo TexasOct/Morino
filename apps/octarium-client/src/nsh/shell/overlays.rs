@@ -17,15 +17,20 @@ impl ShellState {
             let sidebar = compact.get() && overlay.get();
             let (action, covered) = current.read(|s| {
                 let drawer = s.drawer_stage();
-                let floating =
+                let floating_open =
                     drawer.visible && drawer.mode.is_overlay() && s.main_page().is_none();
+                let floating_mounted =
+                    drawer.is_mounted() && drawer.mode.is_overlay() && s.main_page().is_none();
                 let action = s.escape(EscapeSignals {
                     tab_close_confirm: s.close_queue().summary().is_some(),
-                    overlay_open: sidebar || floating,
+                    overlay_open: sidebar || floating_open,
                     ..Default::default()
                 });
                 // Native editors on the draft page own input themselves.
-                (action, sidebar || floating || s.main_page_occludes_native())
+                (
+                    action,
+                    sidebar || floating_mounted || s.main_page_occludes_native(),
+                )
             });
             cover.set(covered);
             if matches!(

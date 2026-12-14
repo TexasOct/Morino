@@ -11,21 +11,22 @@ use crate::plugin::{
 };
 use nsh_base::{HandleEdge, ResizeHandleState, resize_handle};
 use nsh_core::{
-    AccessibilityActionDef, AccessibilityValue, geometry::Axis, keymap::When, overlay::Align,
-    prelude::*,
+    AccessibilityActionDef, AccessibilityValue, LayoutCurve, LayoutTransition, geometry::Axis,
+    keymap::When, overlay::Align, prelude::*,
 };
 use octarium_i18n::message::MessageId;
 use octarium_ui_kit::menu::{
     fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator, reactive_menu_item,
 };
 use octarium_ui_kit::{
-    design::{dimension, state},
+    design::{dimension, motion, state},
     occlusion::{Popup, context_menu, modal as occlusion_modal},
     style::{self, ColorRole, ModernStyled, StatusLight, shape, space},
 };
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::Duration,
 };
 
 /// Every layer the stage draws, in z order.
@@ -57,6 +58,16 @@ fn project(state: &FrameState, retained: &RetainedLayerHost) -> FrameLayers {
         active_leaf: state.active_leaf(),
         maximized: state.maximized_leaf(),
     }
+}
+
+fn cards_structure_changed(current: &[PaneCardModel], next: &[PaneCardModel]) -> bool {
+    current.len() != next.len()
+        || current.iter().zip(next.iter()).any(|(left, right)| {
+            left.leaf != right.leaf
+                || left.active != right.active
+                || left.tabs != right.tabs
+                || left.inline != right.inline
+        })
 }
 
 fn drawer_segment_structure_changed(current: &[DrawerSegment], next: &[DrawerSegment]) -> bool {
@@ -108,7 +119,7 @@ impl WorkspaceFrame {
         let layout_generation = self.state.layout_generation();
         let main_page = self.state.main_page().cloned();
         let pending_close = self.state.close_queue().pending();
-        let chrome_changed = self.layers.cards != next.cards
+        let chrome_changed = cards_structure_changed(&self.layers.cards, &next.cards)
             || self.layers.maximized != next.maximized
             || self.layers.active_leaf != next.active_leaf
             || self.last_layout_generation != layout_generation
@@ -118,7 +129,7 @@ impl WorkspaceFrame {
             self.chrome_version = self.chrome_version.wrapping_add(1);
         }
         let drawer_changed = self.layers.drawer.mode != next.drawer.mode
-            || self.layers.drawer.visible != next.drawer.visible
+            || self.layers.drawer.is_mounted() != next.drawer.is_mounted()
             || drawer_segment_structure_changed(
                 &self.layers.drawer.segments,
                 &next.drawer.segments,
@@ -341,7 +352,7 @@ impl WorkspaceFrame {
                         .element_ref(&cards_lane_ref)
                         .absolute()
                         .inset_0()
-                        .child(frame.cards_layer(cards_lane_ref, chrome.clone()))
+                        .child(frame.cards_layer(cards_lane_ref, chrome.clone(), revision))
                         .into_element()
                 },
             ))
@@ -388,33 +399,352 @@ impl WorkspaceFrame {
                         },
                     )),
             );
+        #[derive(Clone, Copy, PartialEq)]
+        struct DrawerMotionState {
+            mode: DrawerLayoutMode,
+            visible: bool,
+            closing: bool,
+            main_page_none: bool,
+            layout_generation: u64,
+            width: f32,
+            viewport_height: f32,
+        }
+
+        let read_motion_state = |frame: &WorkspaceFrame| DrawerMotionState {
+            mode: frame.layers.drawer.mode,
+            visible: frame.layers.drawer.visible,
+            closing: frame.layers.drawer.closing,
+            main_page_none: frame.state.main_page().is_none(),
+            layout_generation: frame.state.layout_generation(),
+            width: frame.layers.drawer.effective_width(),
+            viewport_height: frame.state.viewport()[3],
+        };
+
+        let initial_motion = read_motion_state(&drawer.borrow());
+        let floating_offset_x = signal(0.0_f32);
+        let floating_offset_y = signal(0.0_f32);
+        let floating_scrim_opacity =
+            signal(if initial_motion.visible && initial_motion.main_page_none {
+                1.0_f32
+            } else {
+                0.0_f32
+            });
+        let floating_entering = signal(true);
+        let enter_timer: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> =
+            Rc::new(RefCell::new(None));
+        let close_timer: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> =
+            Rc::new(RefCell::new(None));
+        let cleanup_enter = enter_timer.clone();
+        let cleanup_close = close_timer.clone();
+        cleanup(move || {
+            if let Some(handle) = cleanup_enter.borrow_mut().take() {
+                handle.cancel();
+            }
+            if let Some(handle) = cleanup_close.borrow_mut().take() {
+                handle.cancel();
+            }
+        });
+
+        let motion_frame = drawer.clone();
+        let motion_enter = enter_timer;
+        let motion_close = close_timer;
+        let last_motion = Cell::new(initial_motion);
+        effect(move || {
+            revision.get();
+            let (now, sink) = {
+                let frame = motion_frame.borrow();
+                (read_motion_state(&frame), frame.state.command_sink())
+            };
+            let prev = last_motion.replace(now);
+
+            // Workspace restore or layout reset snaps cleanly without playing
+            // a stale transition across workspaces.
+            if now.layout_generation != prev.layout_generation {
+                if let Some(handle) = motion_enter.borrow_mut().take() {
+                    handle.cancel();
+                }
+                if let Some(handle) = motion_close.borrow_mut().take() {
+                    handle.cancel();
+                }
+                floating_offset_x.set(0.0);
+                floating_offset_y.set(0.0);
+                floating_scrim_opacity.set(if now.visible && now.main_page_none {
+                    1.0
+                } else {
+                    0.0
+                });
+                return;
+            }
+
+            if !now.main_page_none {
+                if let Some(handle) = motion_enter.borrow_mut().take() {
+                    handle.cancel();
+                }
+                if let Some(handle) = motion_close.borrow_mut().take() {
+                    handle.cancel();
+                }
+                if now.closing {
+                    sink(HostCommand::FinishCloseDrawer);
+                }
+                floating_offset_x.set(0.0);
+                floating_offset_y.set(0.0);
+                floating_scrim_opacity.set(0.0);
+                return;
+            }
+
+            // A layout-mode jump while closing finishes disposal cleanly.
+            if now.closing && now.mode != prev.mode {
+                if let Some(handle) = motion_enter.borrow_mut().take() {
+                    handle.cancel();
+                }
+                if let Some(handle) = motion_close.borrow_mut().take() {
+                    handle.cancel();
+                }
+                sink(HostCommand::FinishCloseDrawer);
+                return;
+            }
+
+            // Transition into open (from closed or interrupting a close slide-out).
+            if now.visible && (!prev.visible || !prev.main_page_none) {
+                if let Some(handle) = motion_enter.borrow_mut().take() {
+                    handle.cancel();
+                }
+                if let Some(handle) = motion_close.borrow_mut().take() {
+                    handle.cancel();
+                }
+                floating_entering.set(true);
+                if reduce_motion() {
+                    floating_offset_x.set(0.0);
+                    floating_offset_y.set(0.0);
+                    floating_scrim_opacity.set(1.0);
+                } else {
+                    match now.mode {
+                        DrawerLayoutMode::Docked => {
+                            animate_layout(nsh_core::LayoutAnimation {
+                                update: Some(LayoutTransition::new(
+                                    LayoutCurve::FittedSpring { damping_ratio: 1.0 },
+                                    motion::DRAWER_ENTER_MS,
+                                )),
+                                ..nsh_core::LayoutAnimation::default()
+                            });
+                            floating_offset_x.set(0.0);
+                            floating_offset_y.set(0.0);
+                            floating_scrim_opacity.set(1.0);
+                        }
+                        DrawerLayoutMode::Overlay => {
+                            if prev.closing {
+                                floating_offset_x.set(0.0);
+                                floating_scrim_opacity.set(1.0);
+                            } else {
+                                floating_offset_x.set(now.width);
+                                floating_scrim_opacity.set(0.0);
+                                *motion_enter.borrow_mut() =
+                                    Some(set_timeout(Duration::ZERO, move || {
+                                        floating_offset_x.set(0.0);
+                                        floating_scrim_opacity.set(1.0);
+                                    }));
+                            }
+                        }
+                        DrawerLayoutMode::BottomSheet => {
+                            if prev.closing {
+                                floating_offset_y.set(0.0);
+                                floating_scrim_opacity.set(1.0);
+                            } else {
+                                let sheet_h = (now.viewport_height * 0.5).max(1.0);
+                                floating_offset_y.set(sheet_h);
+                                floating_scrim_opacity.set(0.0);
+                                *motion_enter.borrow_mut() =
+                                    Some(set_timeout(Duration::ZERO, move || {
+                                        floating_offset_y.set(0.0);
+                                        floating_scrim_opacity.set(1.0);
+                                    }));
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+
+            // Transition into closing (slide out toward the right / bottom edge).
+            if now.closing && !prev.closing {
+                if let Some(handle) = motion_enter.borrow_mut().take() {
+                    handle.cancel();
+                }
+                if let Some(handle) = motion_close.borrow_mut().take() {
+                    handle.cancel();
+                }
+                floating_entering.set(false);
+                if reduce_motion() {
+                    sink(HostCommand::FinishCloseDrawer);
+                    return;
+                }
+                match now.mode {
+                    DrawerLayoutMode::Docked => {
+                        animate_layout(nsh_core::LayoutAnimation {
+                            update: Some(LayoutTransition::new(
+                                LayoutCurve::EaseOut,
+                                motion::DRAWER_EXIT_MS,
+                            )),
+                            ..nsh_core::LayoutAnimation::default()
+                        });
+                    }
+                    DrawerLayoutMode::Overlay => {
+                        floating_offset_x.set(now.width);
+                        floating_scrim_opacity.set(0.0);
+                    }
+                    DrawerLayoutMode::BottomSheet => {
+                        let sheet_h = (now.viewport_height * 0.5).max(1.0);
+                        floating_offset_y.set(sheet_h);
+                        floating_scrim_opacity.set(0.0);
+                    }
+                }
+                let finish_sink = sink.clone();
+                let finish_ms = motion::DRAWER_EXIT_MS as u64 + 16;
+                *motion_close.borrow_mut() =
+                    Some(set_timeout(Duration::from_millis(finish_ms), move || {
+                        finish_sink(HostCommand::FinishCloseDrawer)
+                    }));
+                return;
+            }
+
+            // Settled closed.
+            if !now.visible && !now.closing {
+                if let Some(handle) = motion_enter.borrow_mut().take() {
+                    handle.cancel();
+                }
+                if let Some(handle) = motion_close.borrow_mut().take() {
+                    handle.cancel();
+                }
+                floating_offset_x.set(0.0);
+                floating_offset_y.set(0.0);
+                floating_scrim_opacity.set(0.0);
+            }
+        });
+
+        let slot_width_frame = drawer.clone();
+        let docked_slot_width = computed(move || {
+            revision.get();
+            let frame = slot_width_frame.borrow();
+            let stage = &frame.layers.drawer;
+            if stage.visible && !stage.mode.is_overlay() && frame.state.main_page().is_none() {
+                stage.effective_width()
+            } else {
+                0.0
+            }
+        });
+        let panel_width_frame = drawer.clone();
+        let drawer_panel_width = computed(move || {
+            revision.get();
+            panel_width_frame.borrow().layers.drawer.effective_width()
+        });
+        let closing_frame = drawer.clone();
+        let drawer_closing = computed(move || {
+            revision.get();
+            closing_frame.borrow().layers.drawer.closing
+        });
+        let grip_vis_frame = drawer.clone();
+        let docked_grip_visible = computed(move || {
+            revision.get();
+            let frame = grip_vis_frame.borrow();
+            let stage = &frame.layers.drawer;
+            stage.visible && !stage.mode.is_overlay() && frame.state.main_page().is_none()
+        });
+        let docked_key = drawer_key.clone();
+        let docked_drawer = drawer.clone();
+        let grip_frame = drawer.clone();
+        let docked_slot = view()
+            .relative()
+            .flex_none()
+            .h(relative(1.0))
+            .w(move || px(docked_slot_width.get()))
+            .overflow_hidden()
+            .style_when(
+                move || drawer_closing.get(),
+                |s| s.pointer_events(PointerEvents::None),
+            )
+            .child(each(
+                move || {
+                    revision.get();
+                    vec![docked_key.borrow().drawer_version]
+                },
+                |id| *id,
+                move |_, _| {
+                    let frame = docked_drawer.borrow();
+                    let stage = &frame.layers.drawer;
+                    if stage.is_mounted()
+                        && !stage.mode.is_overlay()
+                        && frame.state.main_page().is_none()
+                    {
+                        view()
+                            .absolute()
+                            .left(px(0.0))
+                            .top(px(0.0))
+                            .bottom(px(0.0))
+                            .w(move || px(drawer_panel_width.get()))
+                            .flex_col()
+                            .overflow_hidden()
+                            .child(frame.drawer_content(stage, docked_drawer.clone(), revision))
+                    } else {
+                        view().hidden()
+                    }
+                },
+            ))
+            .child(when(
+                move || docked_grip_visible.get(),
+                move || drawer_resize_grip(grip_frame.clone(), revision, drawer_panel_width),
+            ));
+
+        let floating_key = drawer_key;
+        let floating_drawer = drawer;
+        let floating_layer = each(
+            move || {
+                revision.get();
+                vec![floating_key.borrow().drawer_version]
+            },
+            |id| *id,
+            move |_, _| {
+                let frame = floating_drawer.borrow();
+                let stage = &frame.layers.drawer;
+                if stage.is_mounted()
+                    && stage.mode.is_overlay()
+                    && frame.state.main_page().is_none()
+                {
+                    frame.floating_drawer_layer(
+                        stage,
+                        floating_drawer.clone(),
+                        revision,
+                        drawer_panel_width,
+                        drawer_closing,
+                        floating_offset_x,
+                        floating_offset_y,
+                        floating_scrim_opacity,
+                        floating_entering,
+                    )
+                } else {
+                    view().hidden()
+                }
+            },
+        );
+
         view()
             .relative()
             .flex_row()
             .flex_1()
             .min_w(px(0.0))
             .min_h(px(0.0))
+            .overflow_hidden()
             .child(lane)
-            .child(each(
-                move || {
-                    revision.get();
-                    vec![drawer_key.borrow().drawer_version]
-                },
-                |id| *id,
-                move |_, _| {
-                    let frame = drawer.borrow();
-                    let stage = &frame.layers.drawer;
-                    if stage.visible && frame.state.main_page().is_none() {
-                        frame.drawer_layer(stage, drawer.clone(), revision)
-                    } else {
-                        view().hidden()
-                    }
-                },
-            ))
+            .child(docked_slot)
+            .child(floating_layer)
             .into_element()
     }
 
-    fn cards_layer(&self, lane_ref: ElementRef, frame_ref: Rc<RefCell<Self>>) -> View {
+    fn cards_layer(
+        &self,
+        lane_ref: ElementRef,
+        frame_ref: Rc<RefCell<Self>>,
+        revision: ReadSignal<u64>,
+    ) -> View {
         let mut layer = view()
             .absolute()
             .left(px(0.0))
@@ -422,7 +752,7 @@ impl WorkspaceFrame {
             .w(relative(1.0))
             .h(relative(1.0));
         for card in &self.layers.cards {
-            layer = layer.child(self.card(card, lane_ref, frame_ref.clone()));
+            layer = layer.child(self.card(card, lane_ref, frame_ref.clone(), revision));
         }
         layer
     }
@@ -432,8 +762,20 @@ impl WorkspaceFrame {
         card: &PaneCardModel,
         lane_ref: ElementRef,
         frame_ref: Rc<RefCell<Self>>,
+        revision: ReadSignal<u64>,
     ) -> View {
-        let [x, y, width, height] = card.rect;
+        let leaf = card.leaf;
+        let rect_frame = frame_ref.clone();
+        let rect = computed(move || {
+            revision.get();
+            rect_frame
+                .borrow()
+                .layers
+                .cards
+                .iter()
+                .find(|entry| entry.leaf == leaf)
+                .map_or([0.0; 4], |entry| entry.rect)
+        });
         let sink = self.state.command_sink();
         let locale = self.state.snapshot().locale;
         let compact = self.state.snapshot().compact;
@@ -1181,69 +1523,88 @@ impl WorkspaceFrame {
         }
         view()
             .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(width))
-            .h(px(height))
+            .left(move || px(rect.get()[0]))
+            .top(move || px(rect.get()[1]))
+            .w(move || px(rect.get()[2]))
+            .h(move || px(rect.get()[3]))
             .flex_col()
             .overflow_hidden()
             .child(body)
     }
 
-    fn drawer_layer(
+    #[allow(clippy::too_many_arguments)]
+    fn floating_drawer_layer(
         &self,
         stage: &DrawerStage,
         frame_ref: Rc<RefCell<Self>>,
         revision: ReadSignal<u64>,
+        panel_width: Memo<f32>,
+        closing: Memo<bool>,
+        offset_x: Signal<f32>,
+        offset_y: Signal<f32>,
+        scrim_opacity: Signal<f32>,
+        entering: Signal<bool>,
     ) -> View {
-        let content = self.drawer_content(stage, frame_ref.clone(), revision);
-        let width_frame = frame_ref.clone();
-        let live_width = computed(move || {
-            revision.get();
-            width_frame.borrow().layers.drawer.effective_width()
-        });
-        match stage.mode {
-            DrawerLayoutMode::Docked => view()
-                .relative()
-                .flex_none()
-                .h(relative(1.0))
-                .w(move || px(live_width.get()))
-                .overflow_hidden()
-                .child(content)
-                .child(drawer_resize_grip(frame_ref, revision, live_width)),
-            DrawerLayoutMode::Overlay => {
-                let sink = self.state.command_sink();
-                view()
-                    .absolute()
-                    .left(px(0.0))
-                    .top(px(0.0))
-                    .w(relative(1.0))
-                    .h(relative(1.0))
-                    .z_index(4)
-                    .child(
-                        view()
-                            .absolute()
-                            .left(px(0.0))
-                            .top(px(0.0))
-                            .w(relative(1.0))
-                            .h(relative(1.0))
-                            .bg(octarium_ui_kit::style::color(
-                                octarium_ui_kit::design::ColorRole::Overlay,
-                            ))
-                            .on_press(move || sink(HostCommand::CloseDrawer)),
-                    )
-                    .child(
-                        view()
-                            .absolute()
-                            .right(px(0.0))
-                            .top(px(0.0))
-                            .bottom(px(0.0))
-                            .w(move || px(live_width.get()))
-                            .child(content),
-                    )
+        let content = self.drawer_content(stage, frame_ref, revision);
+        let sink = self.state.command_sink();
+        let duration = move || {
+            if entering.get() {
+                motion::DRAWER_ENTER_MS
+            } else {
+                motion::DRAWER_EXIT_MS
             }
+        };
+        match stage.mode {
+            DrawerLayoutMode::Docked => view().hidden(),
+            DrawerLayoutMode::Overlay => view()
+                .absolute()
+                .left(px(0.0))
+                .top(px(0.0))
+                .w(relative(1.0))
+                .h(relative(1.0))
+                .z_index(4)
+                .overflow_hidden()
+                .style_when(
+                    move || closing.get(),
+                    |s| s.pointer_events(PointerEvents::None),
+                )
+                .child(
+                    view()
+                        .absolute()
+                        .left(px(0.0))
+                        .top(px(0.0))
+                        .w(relative(1.0))
+                        .h(relative(1.0))
+                        .bg(octarium_ui_kit::style::color(
+                            octarium_ui_kit::design::ColorRole::Overlay,
+                        ))
+                        .opacity(move || scrim_opacity.get())
+                        .style_when(
+                            || !reduce_motion(),
+                            move |s| s.transition_opacity().duration(duration).ease_out(),
+                        )
+                        .on_press(move || sink(HostCommand::CloseDrawer)),
+                )
+                .child(
+                    view()
+                        .absolute()
+                        .right(px(0.0))
+                        .top(px(0.0))
+                        .bottom(px(0.0))
+                        .w(move || px(panel_width.get()))
+                        .flex_col()
+                        .translate_x(move || px(offset_x.get()))
+                        .style_when(
+                            || !reduce_motion(),
+                            move |s| {
+                                s.transition_transform()
+                                    .duration(duration)
+                                    .ease_bezier(0.22, 1.0, 0.36, 1.0)
+                            },
+                        )
+                        .child(content),
+                ),
             DrawerLayoutMode::BottomSheet => {
-                let sink = self.state.command_sink();
                 let height = self.state.viewport()[3] * 0.5;
                 view()
                     .absolute()
@@ -1252,6 +1613,11 @@ impl WorkspaceFrame {
                     .w(relative(1.0))
                     .h(relative(1.0))
                     .z_index(4)
+                    .overflow_hidden()
+                    .style_when(
+                        move || closing.get(),
+                        |s| s.pointer_events(PointerEvents::None),
+                    )
                     .child(
                         view()
                             .absolute()
@@ -1262,6 +1628,11 @@ impl WorkspaceFrame {
                             .bg(octarium_ui_kit::style::color(
                                 octarium_ui_kit::design::ColorRole::Overlay,
                             ))
+                            .opacity(move || scrim_opacity.get())
+                            .style_when(
+                                || !reduce_motion(),
+                                move |s| s.transition_opacity().duration(duration).ease_out(),
+                            )
                             .on_press(move || sink(HostCommand::CloseDrawer)),
                     )
                     .child(
@@ -1271,6 +1642,16 @@ impl WorkspaceFrame {
                             .bottom(px(0.0))
                             .w(relative(1.0))
                             .h(px(height))
+                            .flex_col()
+                            .translate_y(move || px(offset_y.get()))
+                            .style_when(
+                                || !reduce_motion(),
+                                move |s| {
+                                    s.transition_transform()
+                                        .duration(duration)
+                                        .ease_bezier(0.22, 1.0, 0.36, 1.0)
+                                },
+                            )
                             .child(content),
                     )
             }

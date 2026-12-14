@@ -442,8 +442,14 @@ pub struct Instance {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawerState {
     pub active: Option<&'static str>,
+    /// Last opened drawer id so toggling closed -> open returns to the same tab
+    /// instead of always resetting to the first registered drawer.
+    pub last_active: Option<&'static str>,
     pub docked_open: bool,
     pub overlay_open: bool,
+    /// True while a slide-out close transition is playing before drawer
+    /// instances are disposed.
+    pub closing: bool,
     pub width: Option<f32>,
     /// Transition reveal, 0..=1.
     pub reveal: f32,
@@ -453,8 +459,10 @@ impl Default for DrawerState {
     fn default() -> Self {
         Self {
             active: None,
+            last_active: None,
             docked_open: false,
             overlay_open: false,
+            closing: false,
             width: None,
             reveal: 1.0,
         }
@@ -463,7 +471,7 @@ impl Default for DrawerState {
 
 impl DrawerState {
     pub fn is_visible(&self) -> bool {
-        self.active.is_some() && (self.docked_open || self.overlay_open)
+        self.active.is_some() && !self.closing && (self.docked_open || self.overlay_open)
     }
 }
 
@@ -959,9 +967,10 @@ impl FrameState {
                 }
                 SurfaceSlot::MainPage => self.main_page.as_ref() == Some(&instance.key),
                 SurfaceSlot::RightDrawer => {
+                    let stage = self.drawer_stage();
                     self.main_page.is_none()
                         && self.drawer.active == Some(instance.kind)
-                        && self.drawer_stage().visible
+                        && stage.is_mounted()
                 }
             };
             let bounds = visible
@@ -969,6 +978,9 @@ impl FrameState {
                 .flatten();
             let focused = match instance.slot {
                 SurfaceSlot::MainPage => visible,
+                SurfaceSlot::RightDrawer => {
+                    visible && !self.drawer.closing && instance.leaf == active
+                }
                 _ => visible && instance.leaf == active,
             };
             facts.insert(
@@ -1215,6 +1227,9 @@ impl FrameState {
                 Ok(self.instance_key(&ResourceKey::new(drawer.id, "drawer")))
             }
             SurfaceSlot::MainPage => {
+                if self.drawer.closing {
+                    self.finish_close_drawer();
+                }
                 let key = self.instance_key(&resource);
                 if !self.instances.contains_key(&key) {
                     let bridge = self.bridge_for(key.clone());
@@ -1538,16 +1553,41 @@ impl FrameState {
             );
         }
         self.drawer.active = Some(id);
+        self.drawer.last_active = Some(id);
         self.drawer.docked_open = true;
         self.drawer.overlay_open = true;
+        self.drawer.closing = false;
         self.sync_facts();
         Ok(())
+    }
+
+    /// Begin closing the drawer with a slide-out transition. When not currently
+    /// visible (or covered by a main page), disposes instances immediately.
+    pub fn begin_close_drawer(&mut self) -> bool {
+        if !self.drawer_stage().visible || self.main_page.is_some() {
+            self.close_drawer();
+            return false;
+        }
+        self.drawer.docked_open = false;
+        self.drawer.overlay_open = false;
+        self.drawer.closing = true;
+        self.sync_facts();
+        true
+    }
+
+    /// Finish a deferred close once its slide-out transition completes.
+    /// No-op if the drawer was reopened in the meantime.
+    pub fn finish_close_drawer(&mut self) {
+        if self.drawer.closing {
+            self.close_drawer();
+        }
     }
 
     pub fn close_drawer(&mut self) {
         self.drawer.active = None;
         self.drawer.docked_open = false;
         self.drawer.overlay_open = false;
+        self.drawer.closing = false;
         self.drawer.reveal = 1.0;
         self.remove_all_drawer_instances();
         self.sync_facts();
@@ -1819,7 +1859,11 @@ impl FrameState {
             }
             HostCommand::ShowDrawer(id) => self.show_drawer(id),
             HostCommand::CloseDrawer => {
-                self.close_drawer();
+                self.begin_close_drawer();
+                Ok(())
+            }
+            HostCommand::FinishCloseDrawer => {
+                self.finish_close_drawer();
                 Ok(())
             }
             HostCommand::ResizeDrawer(width) => {

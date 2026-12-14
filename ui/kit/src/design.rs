@@ -1102,6 +1102,8 @@ pub mod state {
 pub mod motion {
     pub const INSTANT_MS: f32 = 120.0;
     pub const FAST_MS: f32 = 180.0;
+    pub const DRAWER_ENTER_MS: f32 = 220.0;
+    pub const DRAWER_EXIT_MS: f32 = 180.0;
     pub const TAB_INDICATOR_MS: f32 = 240.0;
     pub const TAB_INDICATOR_DAMPING: f32 = 0.88;
     pub const TAB_CONTENT_SLIDE: f32 = 10.0;

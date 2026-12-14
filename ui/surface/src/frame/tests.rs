@@ -2738,3 +2738,238 @@ fn switching_drawer_tabs_keeps_instances_mounted_until_closed() {
     core.commit().unwrap();
     assert_eq!(frame.borrow().state().instance_count(), 0);
 }
+
+#[test]
+fn drawer_close_lifecycle_supports_slide_out_interrupt_and_last_active_recall() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+
+        frame.show_drawer("mock.drawer.b").unwrap();
+        assert_eq!(frame.drawer().active, Some("mock.drawer.b"));
+        assert_eq!(frame.drawer().last_active, Some("mock.drawer.b"));
+        assert!(frame.drawer_stage().visible);
+        assert!(!frame.drawer_stage().closing);
+        assert!(frame.drawer_stage().is_mounted());
+        assert_eq!(frame.leaf_rect(0).unwrap()[2], 700.0);
+
+        // CloseDrawer starts deferred slide-out: visible flips false and tiling
+        // expands immediately while the drawer stays mounted at full width.
+        frame.apply_command(None, HostCommand::CloseDrawer).unwrap();
+        let closing = frame.drawer_stage();
+        assert!(!closing.visible);
+        assert!(closing.closing);
+        assert!(closing.is_mounted());
+        assert_eq!(closing.width, 500.0);
+        assert_eq!(frame.instance_count(), 1);
+        assert_eq!(frame.leaf_rect(0).unwrap()[2], 1200.0);
+
+        // Interrupting mid-close reopens without re-instantiating and makes any
+        // late FinishCloseDrawer from the cancelled timer a safe no-op.
+        frame
+            .apply_command(None, HostCommand::ShowDrawer("mock.drawer.b"))
+            .unwrap();
+        assert!(frame.drawer_stage().visible);
+        assert!(!frame.drawer_stage().closing);
+        frame
+            .apply_command(None, HostCommand::FinishCloseDrawer)
+            .unwrap();
+        assert!(frame.drawer_stage().visible);
+        assert_eq!(frame.instance_count(), 1);
+
+        // Completing the slide-out disposes instances while remembering last_active.
+        frame.apply_command(None, HostCommand::CloseDrawer).unwrap();
+        assert!(frame.drawer_stage().closing);
+        frame
+            .apply_command(None, HostCommand::FinishCloseDrawer)
+            .unwrap();
+        let closed = frame.drawer_stage();
+        assert!(!closed.visible);
+        assert!(!closed.closing);
+        assert!(!closed.is_mounted());
+        assert_eq!(frame.instance_count(), 0);
+        assert_eq!(frame.drawer().active, None);
+        assert_eq!(frame.drawer().last_active, Some("mock.drawer.b"));
+
+        // Persistence round-trip preserves last_active even when closed.
+        let saved = FrameLayoutDocument::capture(&frame);
+        assert!(!saved.drawer.visible);
+        assert_eq!(saved.drawer.active_id.as_deref(), Some("mock.drawer.b"));
+        let mut restored = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        FrameLayoutDocument::restore(&mut restored, &saved).unwrap();
+        assert!(!restored.drawer_stage().visible);
+        assert_eq!(restored.drawer().last_active, Some("mock.drawer.b"));
+    });
+}
+
+#[test]
+fn docked_drawer_open_and_close_animate_layout_and_keep_drawer_mounted_while_exiting() {
+    use nsh_core::{Core, MountItem, Points, Size};
+
+    type AnimFrame = Rc<RefCell<crate::frame::WorkspaceFrame>>;
+
+    thread_local! {
+        static ANIM_FRAME: RefCell<Option<AnimFrame>> = const { RefCell::new(None) };
+    }
+
+    #[component]
+    fn DrawerSlideHarness() -> impl IntoElement {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut state = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        open(
+            &mut state,
+            "mock.inline",
+            "doc-1",
+            PlacementHint::ActivePane,
+        );
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        ANIM_FRAME.with(|slot| *slot.borrow_mut() = Some(frame.clone()));
+        let revision = signal(0_u64);
+        let open_frame = frame.clone();
+        let close_frame = frame.clone();
+        let finish_frame = frame.clone();
+        view()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Slide open")
+                    .on_press(move || {
+                        {
+                            let mut frame = open_frame.borrow_mut();
+                            frame
+                                .state_mut()
+                                .apply_command(None, HostCommand::ShowDrawer("mock.drawer.a"))
+                                .unwrap();
+                            frame.sync();
+                        }
+                        revision.update(|r| *r += 1);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Slide close")
+                    .on_press(move || {
+                        {
+                            let mut frame = close_frame.borrow_mut();
+                            frame
+                                .state_mut()
+                                .apply_command(None, HostCommand::CloseDrawer)
+                                .unwrap();
+                            frame.sync();
+                        }
+                        revision.update(|r| *r += 1);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Finish slide close")
+                    .on_press(move || {
+                        {
+                            let mut frame = finish_frame.borrow_mut();
+                            frame
+                                .state_mut()
+                                .apply_command(None, HostCommand::FinishCloseDrawer)
+                                .unwrap();
+                            frame.sync();
+                        }
+                        revision.update(|r| *r += 1);
+                    }),
+            )
+            .child(crate::frame::WorkspaceFrame::mount(
+                frame,
+                revision.read_only(),
+            ))
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(1200.0), Points(800.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<DrawerSlideHarness>(|| ()));
+    core.run_component_tasks();
+
+    let mut open_btn = None;
+    let mut close_btn = None;
+    let mut finish_btn = None;
+    for item in core.commit().unwrap().items {
+        if let MountItem::ViewProps { id, props } = item {
+            match props.accessibility.label.as_deref() {
+                Some("Slide open") => open_btn = Some(id),
+                Some("Slide close") => close_btn = Some(id),
+                Some("Finish slide close") => finish_btn = Some(id),
+                _ => {}
+            }
+        }
+    }
+    let frame = ANIM_FRAME.with(|slot| slot.borrow_mut().take().unwrap());
+
+    // Opening in Docked mode schedules a layout animation for the right-edge slide-in.
+    assert!(core.component_event(
+        open_btn.unwrap(),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    core.run_component_tasks();
+    let open_batch = core.commit().unwrap();
+    assert!(
+        open_batch
+            .items
+            .iter()
+            .any(|item| matches!(item, MountItem::LayoutAnimation(_))),
+        "opening docked drawer must emit LayoutAnimation for right-edge slide-in"
+    );
+    let drawer_ver_open = frame.borrow().drawer_version();
+
+    // Closing starts slide-out: emits LayoutAnimation without bumping drawer_version
+    // or disposing the mounted drawer instance until FinishCloseDrawer runs.
+    assert!(core.component_event(
+        close_btn.unwrap(),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    core.run_component_tasks();
+    let close_batch = core.commit().unwrap();
+    assert!(
+        close_batch
+            .items
+            .iter()
+            .any(|item| matches!(item, MountItem::LayoutAnimation(_))),
+        "closing docked drawer must emit LayoutAnimation for right-edge slide-out"
+    );
+    assert_eq!(
+        frame.borrow().drawer_version(),
+        drawer_ver_open,
+        "drawer_version must stay stable during close slide-out so content stays painted"
+    );
+    assert!(frame.borrow().layers().drawer.closing);
+
+    // Completing the slide-out disposes the drawer instance and advances drawer_version.
+    assert!(core.component_event(
+        finish_btn.unwrap(),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    core.run_component_tasks();
+    core.commit().unwrap();
+    assert!(!frame.borrow().layers().drawer.is_mounted());
+    assert!(frame.borrow().drawer_version() > drawer_ver_open);
+}

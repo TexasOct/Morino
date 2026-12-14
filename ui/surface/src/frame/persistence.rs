@@ -181,7 +181,11 @@ impl FrameLayoutDocument {
             panes,
             active_leaf: Some(frame.active_leaf()),
             drawer: DrawerSnapshot {
-                active_id: frame.drawer().active.map(str::to_owned),
+                active_id: frame
+                    .drawer()
+                    .active
+                    .or(frame.drawer().last_active)
+                    .map(str::to_owned),
                 visible: frame.drawer().is_visible(),
                 width: frame.drawer().width,
             },
@@ -272,12 +276,18 @@ impl FrameLayoutDocument {
             match (document.drawer.visible, active) {
                 (true, Some(id)) => crate::frame::state::DrawerState {
                     active: Some(id),
+                    last_active: Some(id),
                     docked_open: true,
                     overlay_open: true,
+                    closing: false,
                     width: document.drawer.width,
                     reveal: 1.0,
                 },
-                _ => crate::frame::state::DrawerState::default(),
+                _ => crate::frame::state::DrawerState {
+                    last_active: active,
+                    width: document.drawer.width,
+                    ..crate::frame::state::DrawerState::default()
+                },
             }
         };
 

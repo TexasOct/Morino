@@ -79,6 +79,8 @@ pub enum HostCommand {
     CancelTabDrag,
     ShowDrawer(&'static str),
     CloseDrawer,
+    /// Completes a deferred drawer close once its slide-out transition finishes.
+    FinishCloseDrawer,
     ResizeDrawer(f32),
     ToggleMaximizeSelf,
     CloseSelf,

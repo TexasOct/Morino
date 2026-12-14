@@ -14,6 +14,12 @@ impl super::ConversationState {
             .chain(&self.pending_history_updates)
             .filter_map(|entry| entry.meta.id.as_deref())
     }
+
+    /// Whether a provisional appended observation still awaits a correlated
+    /// history response before it can serve as confirmed history.
+    pub fn has_pending_appended_entries(&self) -> bool {
+        !self.pending_appended_entries.is_empty()
+    }
 }
 
 impl ConversationSnapshot {

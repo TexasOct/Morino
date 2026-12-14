@@ -908,67 +908,76 @@ fn late_canonical_after_empty_read_waits_for_the_next_applied_message_end() {
 }
 
 #[test]
-fn ended_message_paired_with_appended_entry_in_same_batch_skips_redundant_history_read() {
-    use octarium_agent_protocol::{AgentEnvelope, AgentEvent};
-    use octarium_domain::session::{
-        event::SessionEvent,
-        history::{EntryMeta, SessionEntry, SessionEntryKind},
-        message::{ContentBlock, MessageRole, NormalizedMessage},
-    };
+fn ended_message_paired_with_appended_entry_confirms_history_before_retained_paging() {
+    use octarium_domain::session::history::CanonicalEntryKind;
 
     let (mut h, key, generation) = started_for_projection();
     h.settle_attached_settings(&key);
     let reads_before = h.command_count("get_entries");
 
-    let mut msg = NormalizedMessage::new(
-        MessageRole::Assistant,
-        vec![ContentBlock::Text("paired body".into())],
-        Value::Null,
-    );
-    msg.producer_message_id = Some("acp-msg-1".into());
-
-    let mut history_msg = msg.clone();
-    history_msg.source_entry_id = Some("acp-msg-1".into());
-    let appended = SessionEntry {
-        meta: EntryMeta::new(Some("acp-msg-1".into()), None, None, Value::Null),
-        kind: SessionEntryKind::Message(history_msg),
+    let body = serde_json::json!({"role":"assistant","content":"paired retained body"});
+    let DecodedRecord::Event(appended) = crate::pi::protocol::decode_record(serde_json::json!({
+        "type":"entry_appended",
+        "entry":{"type":"message","id":"acp-msg-1","message":body}
+    })) else {
+        panic!("entry appended event")
     };
-
-    h.worker.inner.pump();
-    h.trace.lock().unwrap().neutral_events.extend([
-        AgentEnvelope {
-            session_id: key.session.clone(),
-            generation,
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
-            kind: AgentEvent::Session(SessionEvent::MessageStart {
-                message: msg.clone(),
-            }),
-        },
-        AgentEnvelope {
-            session_id: key.session.clone(),
-            generation,
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
-            kind: AgentEvent::Session(SessionEvent::MessageEnd { message: msg }),
-        },
-        AgentEnvelope {
-            session_id: key.session.clone(),
-            generation,
-            observation: octarium_agent_protocol::AgentObservation::synthetic(),
-            kind: AgentEvent::Session(SessionEvent::EntryAppended { entry: appended }),
-        },
-    ]);
-    h.worker.state.services.runtime.request_poll();
-    h.run_jobs();
-    h.worker
-        .state
-        .services
-        .runtime
-        .drain(Duration::from_secs(10));
-    h.worker.inner.pump();
+    deliver(
+        &mut h,
+        vec![
+            message_event(&key, generation, "message_end", &body),
+            event(&key, generation, *appended),
+        ],
+    );
 
     assert_eq!(
         h.command_count("get_entries"),
-        reads_before,
-        "MessageEnd + paired EntryAppended in same poll batch must not fire redundant get_entries"
+        reads_before + 1,
+        "a paired provisional append still needs one history confirmation"
+    );
+    let confirmed = crate::backend::history::retained::snapshot_confirmed_entries(
+        h.worker.state.sessions.sessions[&key.session].conversation(),
+        1024,
+    );
+    assert!(
+        confirmed.is_empty(),
+        "the provisional append is not yet part of the retained page source"
+    );
+
+    let read = h.issued("get_entries");
+    deliver(
+        &mut h,
+        vec![response(
+            &key,
+            generation,
+            &read,
+            "get_entries",
+            true,
+            Some(history(
+                serde_json::json!([{
+                    "type":"message",
+                    "id":"acp-msg-1",
+                    "message":{"role":"assistant","content":"paired retained body"}
+                }]),
+                "acp-msg-1",
+            )),
+            None,
+        )],
+    );
+    let conversation = h.worker.state.sessions.sessions[&key.session].conversation();
+    assert_eq!(
+        conversation
+            .history_entries
+            .iter()
+            .find(|meta| meta.id.as_deref() == Some("acp-msg-1"))
+            .map(|meta| meta.canonical_kind),
+        Some(CanonicalEntryKind::Message),
+        "the confirmation adopts the exact appended entry"
+    );
+    assert!(
+        crate::backend::history::retained::snapshot_confirmed_entries(conversation, 1024)
+            .iter()
+            .any(|meta| meta.id.as_deref() == Some("acp-msg-1")),
+        "retained paging now includes the confirmed entry"
     );
 }

@@ -1552,8 +1552,16 @@ fn history_of_git_status_renders_before_a_fresh_overview() {
             })
         })
     });
+    // Cached repository overview keeps header chrome and Changes/Log tabs intact
+    // while waiting for the fresh baseline, instead of flashing non-repository chrome.
+    assert!(ui.has("main"));
+    assert!(ui.has("abcdef12 · Local only"));
+    assert!(ui.has("Changes"));
     assert!(ui.has("Unstaged (2)"));
     assert!(ui.has("a.rs"));
+    let refresh = ui.target("Refresh");
+    ui.press(refresh);
+    INTENTS.with(|slot| assert!(slot.borrow().is_empty()));
     ui.update(|| {
         MODEL.with(|slot| {
             slot.borrow().unwrap().update(|m| {
@@ -1563,6 +1571,8 @@ fn history_of_git_status_renders_before_a_fresh_overview() {
             })
         })
     });
+    assert!(!ui.has("main"));
+    assert!(!ui.has("Changes"));
     assert!(!ui.has("a.rs"));
     assert!(!ui.has("Unstaged (2)"));
 }

@@ -196,6 +196,10 @@ fn repository(model: &Prop<GitView>) -> bool {
     model.with(|m| matches!(m.presence, GitPresence::Repository))
 }
 
+fn displayed_repository(model: &Prop<GitView>) -> bool {
+    model.with(GitView::displayed_repository)
+}
+
 fn file_available(view: &GitView, identity: &FileIdentity) -> bool {
     !view.loading
         && view.scope.as_ref() == Some(&identity.0.0)
@@ -386,7 +390,13 @@ pub fn git_panel_localized(
     let newer_submit = submit.clone();
     let effect_submit = submit.clone();
     let files = submit;
-    let unavailable = computed(move || model.with(|m| m.loading || m.scope.is_none()));
+    let unavailable = computed(move || {
+        model.with(|m| {
+            m.loading
+                || m.scope.is_none()
+                || (m.overview_pending && matches!(m.presence, GitPresence::Unknown))
+        })
+    });
     let disabled = computed(move || blocked.get() || unavailable.get());
 
     // Clear paging edge guards once a read settles, and flush deferred
@@ -394,6 +404,7 @@ pub fn git_panel_localized(
     effect(move || {
         let (
             is_repo,
+            displays_repo,
             loading,
             has_error,
             has_older,
@@ -406,6 +417,7 @@ pub fn git_panel_localized(
             let view = m;
             (
                 matches!(view.presence, GitPresence::Repository),
+                view.displayed_repository(),
                 view.loading,
                 view.error.is_some(),
                 view.log_has_older,
@@ -421,7 +433,7 @@ pub fn git_panel_localized(
             asked_older.set(None);
             asked_newer.set(None);
         }
-        if !is_repo && active_tab.get_untracked() != GitTab::Changes {
+        if !displays_repo && active_tab.get_untracked() != GitTab::Changes {
             active_tab.set(GitTab::Changes);
             pending_log_refresh.set(false);
             want_older.set(false);
@@ -994,7 +1006,7 @@ pub fn git_panel_localized(
                         .px(px(dimension::INSPECTOR_HEADER_INSET_X))
                         .gap(px(space::XS))
                         .child(when(
-                            move || repository(&model),
+                            move || displayed_repository(&model),
                             move || {
                                 style::icon("git-branch")
                                     .text_color(style::color(style::ColorRole::Muted))
@@ -1002,7 +1014,7 @@ pub fn git_panel_localized(
                         ))
                         .child(
                             text(move || {
-                                if repository(&model) {
+                                if displayed_repository(&model) {
                                     head::title(model, copy)
                                 } else {
                                     tr(copy, MessageId::GitLocalOnly)
@@ -1014,7 +1026,7 @@ pub fn git_panel_localized(
                             .min_w(px(0.0))
                             .truncate(),
                         )
-                        .child(when(move || repository(&model), {
+                        .child(when(move || displayed_repository(&model), {
                             let form = requested;
                             move || {
                                 let worktree = form;
@@ -1030,12 +1042,19 @@ pub fn git_panel_localized(
                                             MessageId::GitSetupWorktreeTitle,
                                         )
                                         // A linked worktree needs a commit to branch from.
-                                        .disabled(move || model.with(|m| m.unborn()))
+                                        .disabled(move || {
+                                            !repository(&model) || model.with(|m| m.unborn())
+                                        })
                                         .selected(move || {
                                             worktree.get() == Some(SetupStep::Worktree)
                                         })
                                         .on_press(
                                             move || {
+                                                if !model.with_untracked(|m| {
+                                                    matches!(m.presence, GitPresence::Repository)
+                                                }) {
+                                                    return;
+                                                }
                                                 worktree.set(
                                                     if worktree.get_untracked()
                                                         == Some(SetupStep::Worktree)
@@ -1054,9 +1073,15 @@ pub fn git_panel_localized(
                                             copy,
                                             MessageId::GitSetupRemoteTitle,
                                         )
+                                        .disabled(move || !repository(&model))
                                         .selected(move || remote.get() == Some(SetupStep::Remote))
                                         .on_press(
                                             move || {
+                                                if !model.with_untracked(|m| {
+                                                    matches!(m.presence, GitPresence::Repository)
+                                                }) {
+                                                    return;
+                                                }
                                                 remote.set(
                                                     if remote.get_untracked()
                                                         == Some(SetupStep::Remote)
@@ -1103,12 +1128,18 @@ pub fn git_panel_localized(
                                 }),
                         )
                         .child(when(
-                            move || has_tile && repository(&model),
+                            move || has_tile && displayed_repository(&model),
                             move || {
                                 let tile = tile.clone();
                                 tiled::icon_action("git-branch", copy, MessageId::GitTileGraph)
                                     .text_color(style::color(ColorRole::Accent))
+                                    .disabled(move || !repository(&model))
                                     .on_press(move || {
+                                        if !model.with_untracked(|m| {
+                                            matches!(m.presence, GitPresence::Repository)
+                                        }) {
+                                            return;
+                                        }
                                         if let Some((open, scope)) = tile
                                             .as_ref()
                                             .zip(model.with_untracked(|m| m.scope.clone()))
@@ -1120,7 +1151,7 @@ pub fn git_panel_localized(
                         )),
                 )
                 .child(when(
-                    move || repository(&model),
+                    move || displayed_repository(&model),
                     move || {
                         text(move || head::detail(model, copy))
                             .modern_secondary()
@@ -1142,7 +1173,7 @@ pub fn git_panel_localized(
                         })
                     },
                 ))
-                .child(when(move || repository(&model), {
+                .child(when(move || displayed_repository(&model), {
                     let tab_submit = tab_submit.clone();
                     let back_submit = back_submit.clone();
                     let tab_list_ref = list_ref;
@@ -1208,11 +1239,15 @@ pub fn git_panel_localized(
                                                 tab_list_ref.scroll_to_offset(px(0.0), false);
                                                 let ready = model.with_untracked(|m| {
                                                     let view = m;
-                                                    (!view.loading).then(|| {
-                                                        view.scope
-                                                            .clone()
-                                                            .map(|s| (s, view.generation))
-                                                    })
+                                                    (matches!(
+                                                        view.presence,
+                                                        GitPresence::Repository
+                                                    ) && !view.loading)
+                                                        .then(|| {
+                                                            view.scope
+                                                                .clone()
+                                                                .map(|s| (s, view.generation))
+                                                        })
                                                 });
                                                 if let Some(Some((scope, generation))) = ready {
                                                     pending_log_refresh.set(false);
@@ -1268,11 +1303,15 @@ pub fn git_panel_localized(
                                                 back_list_ref.scroll_to_offset(px(0.0), false);
                                                 let ready = model.with_untracked(|m| {
                                                     let view = m;
-                                                    (!view.loading).then(|| {
-                                                        view.scope
-                                                            .clone()
-                                                            .map(|s| (s, view.generation))
-                                                    })
+                                                    (matches!(
+                                                        view.presence,
+                                                        GitPresence::Repository
+                                                    ) && !view.loading)
+                                                        .then(|| {
+                                                            view.scope
+                                                                .clone()
+                                                                .map(|s| (s, view.generation))
+                                                        })
                                                 });
                                                 if let Some(Some((scope, generation))) = ready {
                                                     pending_log_refresh.set(false);
@@ -1315,7 +1354,9 @@ pub fn git_panel_localized(
                         .min_w(px(0.0))
                         .overflow_hidden()
                         .style_when(
-                            move || repository(&model) && active_tab.get() != GitTab::Changes,
+                            move || {
+                                displayed_repository(&model) && active_tab.get() != GitTab::Changes
+                            },
                             |s| s.hidden(),
                         )
                         .child(when(
@@ -1342,7 +1383,9 @@ pub fn git_panel_localized(
                         .min_w(px(0.0))
                         .overflow_hidden()
                         .style_when(
-                            move || !repository(&model) || active_tab.get() != GitTab::Log,
+                            move || {
+                                !displayed_repository(&model) || active_tab.get() != GitTab::Log
+                            },
                             |s| s.hidden(),
                         )
                         .on_layout(move |frame: &Bounds<Points>| {

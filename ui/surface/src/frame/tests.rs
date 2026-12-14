@@ -2549,3 +2549,192 @@ fn tab_renders_status_omits_generic_dot_while_keeping_accessible_label_and_rollu
         "tab_renders_status=true must omit the generic 6pt status dot"
     );
 }
+
+#[test]
+fn switching_drawer_tabs_keeps_instances_mounted_until_closed() {
+    use nsh_core::{Core, MountItem, Points, Size};
+
+    type Counts = Rc<RefCell<HashMap<&'static str, usize>>>;
+    type SwitchFrame = Rc<RefCell<crate::frame::WorkspaceFrame>>;
+
+    struct CountingDrawerProvider {
+        id: &'static str,
+        order: i32,
+        mounts: Counts,
+    }
+
+    struct CountingDrawerInstance {
+        id: &'static str,
+        mounts: Counts,
+    }
+
+    impl PanelProvider for CountingDrawerProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new(self.id, SurfaceSlot::RightDrawer, MountMode::Inline).with_drawer(
+                DrawerSpec::new(
+                    self.id,
+                    octarium_i18n::message::MessageId::FilePanelHeading,
+                    "files",
+                    self.order,
+                ),
+            )
+        }
+
+        fn instantiate(&self, _resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
+            Box::new(CountingDrawerInstance {
+                id: self.id,
+                mounts: self.mounts.clone(),
+            })
+        }
+    }
+
+    impl PanelInstance for CountingDrawerInstance {
+        fn mount(&self) -> AnyElement {
+            *self.mounts.borrow_mut().entry(self.id).or_default() += 1;
+            view().test_id(self.id).into_element()
+        }
+    }
+
+    thread_local! {
+        static DRAWER_MOUNTS: RefCell<Option<Counts>> = const { RefCell::new(None) };
+        static DRAWER_FRAME: RefCell<Option<SwitchFrame>> = const { RefCell::new(None) };
+    }
+
+    #[component]
+    fn DrawerKeepAliveHarness() -> impl IntoElement {
+        let mounts: Counts = Rc::new(RefCell::new(HashMap::new()));
+        DRAWER_MOUNTS.with(|slot| *slot.borrow_mut() = Some(mounts.clone()));
+
+        let mut registry = PluginRegistry::new();
+        registry
+            .register_provider(Rc::new(CountingDrawerProvider {
+                id: "mock.keep.a",
+                order: 10,
+                mounts: mounts.clone(),
+            }))
+            .unwrap();
+        registry
+            .register_provider(Rc::new(CountingDrawerProvider {
+                id: "mock.keep.b",
+                order: 20,
+                mounts,
+            }))
+            .unwrap();
+
+        let mut state = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        state.show_drawer("mock.keep.a").unwrap();
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        DRAWER_FRAME.with(|slot| *slot.borrow_mut() = Some(frame.clone()));
+        let revision = signal(0_u64);
+        let to_a = frame.clone();
+        let to_b = frame.clone();
+        let close = frame.clone();
+        view()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Open drawer A")
+                    .on_press(move || {
+                        {
+                            let mut frame = to_a.borrow_mut();
+                            frame.state_mut().show_drawer("mock.keep.a").unwrap();
+                            frame.sync();
+                        }
+                        revision.update(|r| *r += 1);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Open drawer B")
+                    .on_press(move || {
+                        {
+                            let mut frame = to_b.borrow_mut();
+                            frame.state_mut().show_drawer("mock.keep.b").unwrap();
+                            frame.sync();
+                        }
+                        revision.update(|r| *r += 1);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Close drawer")
+                    .on_press(move || {
+                        {
+                            let mut frame = close.borrow_mut();
+                            frame.state_mut().close_drawer();
+                            frame.sync();
+                        }
+                        revision.update(|r| *r += 1);
+                    }),
+            )
+            .child(crate::frame::WorkspaceFrame::mount(
+                frame,
+                revision.read_only(),
+            ))
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(1200.0), Points(800.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<DrawerKeepAliveHarness>(|| ()));
+    core.run_component_tasks();
+
+    let mut open_a = None;
+    let mut open_b = None;
+    let mut close_btn = None;
+    for item in core.commit().unwrap().items {
+        if let MountItem::ViewProps { id, props } = item {
+            match props.accessibility.label.as_deref() {
+                Some("Open drawer A") => open_a = Some(id),
+                Some("Open drawer B") => open_b = Some(id),
+                Some("Close drawer") => close_btn = Some(id),
+                _ => {}
+            }
+        }
+    }
+    let mounts = DRAWER_MOUNTS.with(|slot| slot.borrow_mut().take().unwrap());
+    let frame = DRAWER_FRAME.with(|slot| slot.borrow_mut().take().unwrap());
+
+    assert_eq!(mounts.borrow().get("mock.keep.a").copied(), Some(1));
+    assert_eq!(mounts.borrow().get("mock.keep.b").copied(), None);
+    assert_eq!(frame.borrow().state().instance_count(), 1);
+
+    // Switch A -> B -> A: neither drawer is remounted after its first mount.
+    assert!(core.component_event(
+        open_b.unwrap(),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    core.run_component_tasks();
+    core.commit().unwrap();
+    assert_eq!(mounts.borrow().get("mock.keep.a").copied(), Some(1));
+    assert_eq!(mounts.borrow().get("mock.keep.b").copied(), Some(1));
+    assert_eq!(frame.borrow().state().instance_count(), 2);
+
+    assert!(core.component_event(
+        open_a.unwrap(),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    core.run_component_tasks();
+    core.commit().unwrap();
+    assert_eq!(mounts.borrow().get("mock.keep.a").copied(), Some(1));
+    assert_eq!(mounts.borrow().get("mock.keep.b").copied(), Some(1));
+    assert_eq!(frame.borrow().state().instance_count(), 2);
+
+    // Closing the drawer disposes every mounted right-drawer instance.
+    assert!(core.component_event(
+        close_btn.unwrap(),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    core.run_component_tasks();
+    core.commit().unwrap();
+    assert_eq!(frame.borrow().state().instance_count(), 0);
+}

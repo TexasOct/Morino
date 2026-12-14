@@ -59,14 +59,6 @@ fn project(state: &FrameState, retained: &RetainedLayerHost) -> FrameLayers {
     }
 }
 
-fn active_drawer_instance(state: &FrameState) -> Option<InstanceKey> {
-    let id = state.drawer().active?;
-    state
-        .instances()
-        .find(|instance| instance.slot == SurfaceSlot::RightDrawer && instance.kind == id)
-        .map(|instance| instance.key.clone())
-}
-
 fn drawer_segment_structure_changed(current: &[DrawerSegment], next: &[DrawerSegment]) -> bool {
     current.len() != next.len()
         || current.iter().zip(next.iter()).any(|(left, right)| {
@@ -84,9 +76,7 @@ pub struct WorkspaceFrame {
     layers: FrameLayers,
     chrome_version: u64,
     drawer_version: u64,
-    drawer_body_version: u64,
     last_layout_generation: u64,
-    last_drawer_instance: Option<InstanceKey>,
     last_main_page: Option<InstanceKey>,
     last_pending_close: usize,
 }
@@ -97,7 +87,6 @@ impl WorkspaceFrame {
         retained.sync(&state);
         let layers = project(&state, &retained);
         let last_layout_generation = state.layout_generation();
-        let last_drawer_instance = active_drawer_instance(&state);
         let last_main_page = state.main_page().cloned();
         let last_pending_close = state.close_queue().pending();
         Self {
@@ -106,9 +95,7 @@ impl WorkspaceFrame {
             layers,
             chrome_version: 0,
             drawer_version: 0,
-            drawer_body_version: 0,
             last_layout_generation,
-            last_drawer_instance,
             last_main_page,
             last_pending_close,
         }
@@ -119,7 +106,6 @@ impl WorkspaceFrame {
         self.retained.sync(&self.state);
         let next = project(&self.state, &self.retained);
         let layout_generation = self.state.layout_generation();
-        let drawer_instance = active_drawer_instance(&self.state);
         let main_page = self.state.main_page().cloned();
         let pending_close = self.state.close_queue().pending();
         let chrome_changed = self.layers.cards != next.cards
@@ -142,15 +128,8 @@ impl WorkspaceFrame {
         if drawer_changed {
             self.drawer_version = self.drawer_version.wrapping_add(1);
         }
-        if drawer_changed
-            || self.layers.drawer.segments != next.drawer.segments
-            || self.last_drawer_instance != drawer_instance
-        {
-            self.drawer_body_version = self.drawer_body_version.wrapping_add(1);
-        }
         self.layers = next;
         self.last_layout_generation = layout_generation;
-        self.last_drawer_instance = drawer_instance;
         self.last_main_page = main_page;
         self.last_pending_close = pending_close;
     }
@@ -1407,20 +1386,41 @@ impl WorkspaceFrame {
         let body = each(
             move || {
                 revision.get();
-                vec![body_key.borrow().drawer_body_version]
+                let frame = body_key.borrow();
+                let generation = frame.state.layout_generation();
+                let mut keys: Vec<(u64, InstanceKey)> = frame
+                    .state
+                    .instances()
+                    .filter(|instance| instance.slot == crate::plugin::SurfaceSlot::RightDrawer)
+                    .map(|instance| (generation, instance.key.clone()))
+                    .collect();
+                keys.sort_by(|left, right| left.1.cmp(&right.1));
+                keys
             },
-            |id| *id,
-            move |_, _| {
+            |key| key.clone(),
+            move |key, _| {
+                let (_, instance_key) = key.get_untracked();
                 let frame = body_frame.borrow();
-                if let Some(id) = frame.state.drawer().active
-                    && let Some(instance) = frame.state.instances().find(|instance| {
-                        instance.slot == crate::plugin::SurfaceSlot::RightDrawer
-                            && instance.kind == id
-                    })
-                {
-                    return instance.instance.mount();
-                }
-                view().hidden().into_element()
+                let Some(instance) = frame.state.instances().find(|i| i.key == instance_key) else {
+                    return view().hidden().into_element();
+                };
+                let kind = instance.kind;
+                let active_frame = body_frame.clone();
+                view()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .min_h(px(0.0))
+                    .overflow_hidden()
+                    .style_when(
+                        move || {
+                            revision.get();
+                            active_frame.borrow().state.drawer().active != Some(kind)
+                        },
+                        |s| s.hidden(),
+                    )
+                    .child(instance.instance.mount())
+                    .into_element()
             },
         );
         view()

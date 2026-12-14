@@ -110,9 +110,12 @@ impl PanelProvider for GitDrawerProvider {
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
         let binding = shared_state(&self.state);
         let state = binding.state.clone();
+        // Keep the overview stream warm while this drawer instance stays mounted
+        // (switching drawer tabs hides it without closing it). Closing the drawer
+        // or switching workspaces drops the instance and releases the demand.
         let demand = host.declare_demand(
             DemandKey::new("git_overview", resource.key),
-            host.snapshot.visible,
+            computed(|| true),
         );
         let services = view_services(&host, &binding);
         Box::new(GitInstance {
@@ -154,9 +157,11 @@ impl PanelProvider for GitTilingProvider {
         let binding = shared_state(&self.state);
         let state = binding.state.clone();
         let workspace = workspace_of(&resource, &state);
+        // Keep the overview stream warm while the Git tab remains open in this
+        // workspace; closing the tab or switching workspaces releases the demand.
         let demand = host.declare_demand(
             DemandKey::new("git_overview", resource.key),
-            host.snapshot.visible,
+            computed(|| true),
         );
         let services = view_services(&host, &binding);
         Box::new(GitInstance {

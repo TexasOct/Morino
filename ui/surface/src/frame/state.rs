@@ -1537,11 +1537,6 @@ impl FrameState {
                 },
             );
         }
-        if self.drawer.active != Some(id)
-            && let Some(previous) = self.drawer.active
-        {
-            self.remove_drawer_instances(previous);
-        }
         self.drawer.active = Some(id);
         self.drawer.docked_open = true;
         self.drawer.overlay_open = true;
@@ -1550,26 +1545,25 @@ impl FrameState {
     }
 
     pub fn close_drawer(&mut self) {
-        let active = self.drawer.active;
         self.drawer.active = None;
         self.drawer.docked_open = false;
         self.drawer.overlay_open = false;
         self.drawer.reveal = 1.0;
-        if let Some(id) = active {
-            self.remove_drawer_instances(id);
-        }
+        self.remove_all_drawer_instances();
         self.sync_facts();
     }
 
-    fn remove_drawer_instances(&mut self, id: &'static str) {
+    fn remove_all_drawer_instances(&mut self) {
         let closed: Vec<InstanceKey> = self
             .instances
             .values()
-            .filter(|instance| instance.slot == SurfaceSlot::RightDrawer && instance.kind == id)
+            .filter(|instance| instance.slot == SurfaceSlot::RightDrawer)
             .map(|instance| instance.key.clone())
             .collect();
         for key in closed {
-            self.instances.remove(&key);
+            if let Some(instance) = self.instances.remove(&key) {
+                instance.instance.on_lifecycle(LifecycleEvent::Disposed);
+            }
         }
     }
 

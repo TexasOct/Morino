@@ -285,6 +285,18 @@ impl GitView {
         })
     }
 
+    /// Whether the pane should render repository chrome. During a warm reveal
+    /// (`Unknown` + cached repository overview), this stays true so the header
+    /// matches `displayed_status()` instead of flashing the non-repository chrome.
+    pub fn displayed_repository(&self) -> bool {
+        matches!(self.presence, GitPresence::Repository)
+            || (matches!(self.presence, GitPresence::Unknown)
+                && self
+                    .cached_overview
+                    .as_deref()
+                    .is_some_and(|overview| overview.repository().is_some()))
+    }
+
     /// A repository with no commit yet. The last observation stands in until
     /// the live overview for the new repository arrives.
     pub fn unborn(&self) -> bool {

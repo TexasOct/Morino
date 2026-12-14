@@ -454,3 +454,60 @@ fn poll_rehydrates_view_from_snapshot_clears_stale_view_and_dedups_by_scope() {
         Some("main-c")
     );
 }
+
+#[test]
+fn git_overview_demand_survives_tab_hide_and_drops_on_close() {
+    use nsh_core::prelude::signal;
+    use octarium_ui_surface::plugin::{DemandLedger, ResourceKey};
+
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
+
+    let plugin = GitPlugin::new();
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+
+    let demands = DemandLedger::default();
+    let has_demand = || {
+        demands
+            .snapshot()
+            .with(|keys| keys.iter().any(|k| k.namespace == "git_overview"))
+    };
+
+    let visible = signal(true);
+    let mut snap = snapshot();
+    snap.visible = computed(move || visible.get());
+    let mut deps = HostDependencies::new(Rc::new(|_| {}));
+    deps.demands = demands.clone();
+    let drawer = registry.provider(GIT_DRAWER_KIND).unwrap().instantiate(
+        ResourceKey::new(GIT_DRAWER_KIND, "drawer"),
+        HostBridge::new(snap, deps),
+    );
+
+    assert!(has_demand());
+    visible.set(false);
+    assert!(
+        has_demand(),
+        "hiding the Git drawer tab while the drawer stays open must keep git_overview demand warm"
+    );
+    drop(drawer);
+    assert!(
+        !has_demand(),
+        "closing/disposing the Git drawer instance must release git_overview demand"
+    );
+
+    let tiling_visible = signal(true);
+    let mut tiling_snap = snapshot();
+    tiling_snap.visible = computed(move || tiling_visible.get());
+    let mut tiling_deps = HostDependencies::new(Rc::new(|_| {}));
+    tiling_deps.demands = demands.clone();
+    let tiling = registry.provider(GIT_KIND).unwrap().instantiate(
+        ResourceKey::new(GIT_KIND, "ws"),
+        HostBridge::new(tiling_snap, tiling_deps),
+    );
+    assert!(has_demand());
+    tiling_visible.set(false);
+    assert!(has_demand());
+    drop(tiling);
+    assert!(!has_demand());
+}

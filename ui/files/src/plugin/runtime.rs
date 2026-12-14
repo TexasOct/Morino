@@ -11,7 +11,7 @@ use std::{
 };
 
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceTabKey;
+use octarium_domain::{files::FileOperationError, workspace::WorkspaceTabKey};
 use octarium_sync::PoisonExt;
 use octarium_ui_core::runtime::{
     prewarm::{PrewarmEntry, Prewarms},
@@ -305,6 +305,52 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
                     queued.start(&self.file_creates, || {
                         self.revalidate_create_scope(&capture, host)
                     });
+                }
+                Ok(FilesCommand::StartMutation {
+                    target,
+                    service,
+                    mutation,
+                    refresh,
+                    reply,
+                }) => {
+                    let result = if host.stopping()
+                        || self.env.request.load(Ordering::Acquire) != target.scope.request
+                        || host.request() != target.scope.request
+                        || self.view.scope.as_ref() != Some(&target.scope)
+                    {
+                        Err(FileOperationError::Denied)
+                    } else if let Some(attached) = self.attached.as_ref().filter(|attached| {
+                        attached.owner.key() == &target.scope.workspace
+                            && attached.service == service
+                    }) {
+                        let workspace_key = attached.owner.key().clone();
+                        let editor = self
+                            .editors
+                            .lock_or_recover()
+                            .get(&target.scope.workspace)
+                            .cloned();
+                        let stop = self.env.stop.clone();
+                        let request = self.env.request.clone();
+                        target.register(
+                            mutation,
+                            &service,
+                            crate::mutate::MutationLease {
+                                workspace: workspace_key,
+                                service: service.clone(),
+                                requests: attached.owner.requests().clone(),
+                                owner: attached.owner.clone(),
+                            },
+                            editor,
+                            move |expected| {
+                                !stop.load(Ordering::Acquire)
+                                    && request.load(Ordering::Acquire) == expected
+                            },
+                            refresh,
+                        )
+                    } else {
+                        Err(FileOperationError::Denied)
+                    };
+                    let _ = reply.send(result);
                 }
                 #[cfg(any(test, feature = "test-support"))]
                 Ok(FilesCommand::CreateForTest(mut queued)) => {

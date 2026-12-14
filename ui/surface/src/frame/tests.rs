@@ -2652,6 +2652,250 @@ fn tab_renders_status_omits_generic_dot_while_keeping_accessible_label_and_rollu
 }
 
 #[test]
+fn tab_menu_entries_render_respect_disabled_and_invoke_on_select() {
+    use nsh_core::{Core, EventKind, EventPayload, MountItem, NodeId, Points, Size};
+    use octarium_i18n::message::UiText;
+
+    struct MenuTabInstance {
+        key: ResourceKey,
+        disabled: Signal<bool>,
+        calls: Rc<RefCell<Vec<(String, ElementRef)>>>,
+    }
+
+    impl PanelInstance for MenuTabInstance {
+        fn mount(&self) -> AnyElement {
+            view().into_element()
+        }
+
+        fn tab_presentation(&self) -> Option<TabPresentation> {
+            let title = self.key.key.clone();
+            let close_title = title.clone();
+            let accessibility = title.clone();
+            Some(TabPresentation {
+                title: computed(move || title.clone()),
+                close_title: computed(move || close_title.clone()),
+                accessibility: computed(move || accessibility.clone()),
+                dirty: computed(|| false),
+                decoration: Rc::new(|| view().into_element()),
+            })
+        }
+
+        fn tab_menu_entries(&self) -> Vec<crate::plugin::TabMenuEntry> {
+            let disabled = self.disabled;
+            let calls = self.calls.clone();
+            let key = self.key.key.clone();
+            vec![crate::plugin::TabMenuEntry {
+                id: "custom-action",
+                icon: "pencil",
+                label: UiText::verbatim("Custom Tab Action"),
+                disabled: Rc::new(move || disabled.get()),
+                on_select: Rc::new(move |trigger| {
+                    calls.borrow_mut().push((key.clone(), trigger));
+                }),
+            }]
+        }
+    }
+
+    struct MenuTabProvider {
+        disabled: Signal<bool>,
+        calls: Rc<RefCell<Vec<(String, ElementRef)>>>,
+    }
+
+    impl PanelProvider for MenuTabProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new("mock.menu", SurfaceSlot::Tiling, MountMode::Inline)
+        }
+
+        fn instantiate(&self, resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
+            Box::new(MenuTabInstance {
+                key: resource,
+                disabled: self.disabled,
+                calls: self.calls.clone(),
+            })
+        }
+    }
+
+    type MenuCallLog = Rc<RefCell<Vec<(String, ElementRef)>>>;
+
+    thread_local! {
+        static CALLS: RefCell<Option<MenuCallLog>> = const { RefCell::new(None) };
+    }
+
+    #[component]
+    fn TabMenuHarness() -> impl IntoElement {
+        let disabled = signal(false);
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        CALLS.with(|slot| *slot.borrow_mut() = Some(calls.clone()));
+        let mut registry = PluginRegistry::new();
+        registry
+            .register_provider(Rc::new(MenuTabProvider { disabled, calls }))
+            .unwrap();
+        let mut state = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1000.0, 600.0],
+        );
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.menu", "tab-one"),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        view()
+            .flex_col()
+            .child(
+                nsh_base::button()
+                    .accessibility_label(|| Some("Disable custom action".into()))
+                    .on_press(move || disabled.set(true)),
+            )
+            .child(crate::frame::WorkspaceFrame::new(state).render())
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(1000.0), Points(600.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<TabMenuHarness>(|| ()));
+    core.run_component_tasks();
+
+    let mut parents: HashMap<NodeId, NodeId> = HashMap::new();
+    let mut context_hosts: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
+    let mut labels: HashMap<NodeId, String> = HashMap::new();
+    let mut disabled_state: HashMap<NodeId, bool> = HashMap::new();
+
+    let apply = |core: &mut Core<ApproxTextEngine>,
+                 parents: &mut HashMap<NodeId, NodeId>,
+                 context_hosts: &mut std::collections::HashSet<NodeId>,
+                 labels: &mut HashMap<NodeId, String>,
+                 disabled_state: &mut HashMap<NodeId, bool>| {
+        for item in core.commit().unwrap().items {
+            match item {
+                MountItem::Insert { parent, child, .. } => {
+                    parents.insert(child, parent);
+                }
+                MountItem::Events { id, events } => {
+                    if events.contains(EventKind::ContextMenu) {
+                        context_hosts.insert(id);
+                    }
+                }
+                MountItem::ViewProps { id, props } => {
+                    if let Some(label) = props.accessibility.label {
+                        labels.insert(id, label.to_string());
+                    }
+                    disabled_state.insert(id, props.accessibility.state.disabled);
+                }
+                MountItem::Remove { id } => {
+                    parents.remove(&id);
+                    context_hosts.remove(&id);
+                    labels.remove(&id);
+                    disabled_state.remove(&id);
+                }
+                _ => {}
+            }
+        }
+    };
+
+    apply(
+        &mut core,
+        &mut parents,
+        &mut context_hosts,
+        &mut labels,
+        &mut disabled_state,
+    );
+
+    let tab_id = labels
+        .iter()
+        .find_map(|(id, label)| (label == "tab-one").then_some(*id))
+        .expect("tab node");
+    let mut host_id = tab_id;
+    while !context_hosts.contains(&host_id) {
+        host_id = parents[&host_id];
+    }
+    assert!(core.component_event(
+        host_id,
+        EventKind::ContextMenu,
+        &EventPayload::ContextMenu(nsh_core::ContextMenuEvent::new(
+            nsh_core::Point::new(Points(4.0), Points(5.0)),
+            nsh_core::Point::new(Points(40.0), Points(20.0)),
+            nsh_core::keymap::Modifiers::default(),
+            Some(nsh_core::PointerType::Mouse),
+        )),
+    ));
+    apply(
+        &mut core,
+        &mut parents,
+        &mut context_hosts,
+        &mut labels,
+        &mut disabled_state,
+    );
+
+    let item_id = labels
+        .iter()
+        .find_map(|(id, label)| (label == "Custom Tab Action").then_some(*id))
+        .expect("custom menu item");
+    assert!(!disabled_state[&item_id]);
+    assert!(core.component_event(item_id, EventKind::Press, &EventPayload::None));
+    apply(
+        &mut core,
+        &mut parents,
+        &mut context_hosts,
+        &mut labels,
+        &mut disabled_state,
+    );
+
+    CALLS.with(|slot| {
+        let calls = slot.borrow();
+        let calls = calls.as_ref().unwrap().borrow();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "tab-one");
+    });
+
+    let toggle_id = labels
+        .iter()
+        .find_map(|(id, label)| (label == "Disable custom action").then_some(*id))
+        .expect("toggle button");
+    assert!(core.component_event(toggle_id, EventKind::Press, &EventPayload::None));
+    core.run_component_tasks();
+    assert!(core.component_event(
+        host_id,
+        EventKind::ContextMenu,
+        &EventPayload::ContextMenu(nsh_core::ContextMenuEvent::new(
+            nsh_core::Point::new(Points(4.0), Points(5.0)),
+            nsh_core::Point::new(Points(40.0), Points(20.0)),
+            nsh_core::keymap::Modifiers::default(),
+            Some(nsh_core::PointerType::Mouse),
+        )),
+    ));
+    apply(
+        &mut core,
+        &mut parents,
+        &mut context_hosts,
+        &mut labels,
+        &mut disabled_state,
+    );
+
+    let item_id = labels
+        .iter()
+        .find_map(|(id, label)| (label == "Custom Tab Action").then_some(*id))
+        .expect("disabled custom menu item");
+    assert!(disabled_state[&item_id]);
+    let _ = core.component_event(item_id, EventKind::Press, &EventPayload::None);
+    apply(
+        &mut core,
+        &mut parents,
+        &mut context_hosts,
+        &mut labels,
+        &mut disabled_state,
+    );
+
+    CALLS.with(|slot| {
+        let calls = slot.borrow();
+        let calls = calls.as_ref().unwrap().borrow();
+        assert_eq!(calls.len(), 1, "disabled item must not invoke on_select");
+    });
+}
+
+#[test]
 fn switching_drawer_tabs_keeps_instances_mounted_until_closed() {
     use nsh_core::{Core, MountItem, Points, Size};
 

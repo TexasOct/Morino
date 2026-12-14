@@ -203,6 +203,18 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
         ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
             None
         }
+
+        fn mutate(
+            &self,
+            _target: crate::mutate::MutationTarget,
+            _service: ServiceId,
+            _mutation: crate::mutate::TreeMutation,
+        ) -> Result<
+            tokio::task::JoinHandle<Result<(), octarium_domain::files::FileOperationError>>,
+            octarium_domain::files::FileOperationError,
+        > {
+            unreachable!("not used")
+        }
     }
 
     struct DummyOwner;
@@ -491,6 +503,18 @@ fn poll_preserves_pending_publication_across_workspace_switch_and_rehydrates_fro
         ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
             None
         }
+
+        fn mutate(
+            &self,
+            _target: crate::mutate::MutationTarget,
+            _service: ServiceId,
+            _mutation: crate::mutate::TreeMutation,
+        ) -> Result<
+            tokio::task::JoinHandle<Result<(), octarium_domain::files::FileOperationError>>,
+            octarium_domain::files::FileOperationError,
+        > {
+            unreachable!("not used")
+        }
     }
 
     struct DummyOwner;
@@ -638,4 +662,569 @@ fn poll_preserves_pending_publication_across_workspace_switch_and_rehydrates_fro
         binding.view.get_untracked().workspace_root,
         Some(std::path::PathBuf::from("/repo-b"))
     );
+}
+
+#[test]
+fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use nsh_core::{
+        EventKind, EventPayload, MountItem, NodeId, PayloadValue,
+        element::JsEvent,
+        prelude::{Element, ParentElement, Signal, Styled, element_ref, signal},
+    };
+    use octarium_api::{BackendError, ServiceId};
+    use octarium_domain::files::FileOperationError;
+    use octarium_sync::PoisonExt;
+    use octarium_ui_core::runtime::scope::ScopeStamp;
+    use octarium_ui_surface::plugin::{GuardKind, HostDependencies};
+
+    use super::worker::FilesBackend;
+    use crate::{
+        FilesTreePath, TreeProjectionItem, TreeProjectionKey, TreeProjectionKind,
+        browser::{FilesIntent, FilesScope, FilesView},
+        create::coordinator::RootTicket,
+        mutate::{MutationTarget, TreeMutation},
+        plugin::{FilesPublication, FilesPublications, build},
+        runtime::{FileCreateCapture, FilesWorkspaceOwner},
+    };
+
+    type MutationCall = (String, String, ServiceId);
+    struct MutationBackend {
+        publications: FilesPublications,
+        calls: Arc<Mutex<Vec<MutationCall>>>,
+        next_result: Arc<Mutex<Result<(), FileOperationError>>>,
+    }
+
+    impl FilesBackend for MutationBackend {
+        fn submit(&self, _intent: FilesIntent) -> Result<(), String> {
+            Ok(())
+        }
+        fn editor(&self, _workspace: &WorkspaceKey) -> Option<crate::editor::Editor> {
+            None
+        }
+        fn retained_editors(&self) -> Option<Vec<crate::editor::Editor>> {
+            None
+        }
+        fn prepare_file_directory(
+            &self,
+            _capture: FileCreateCapture,
+            _parent_relative: String,
+        ) -> Result<RootTicket, BackendError> {
+            unreachable!()
+        }
+        fn withdraw_file_create(&self) {}
+        fn publications(&self) -> FilesPublications {
+            self.publications.clone()
+        }
+        fn image_requests(
+            &self,
+            _workspace: &WorkspaceKey,
+        ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
+            None
+        }
+        fn mutate(
+            &self,
+            target: MutationTarget,
+            service: ServiceId,
+            mutation: TreeMutation,
+        ) -> Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError>
+        {
+            let kind = match &mutation {
+                TreeMutation::Rename(name) => format!("rename:{name}"),
+                TreeMutation::Delete => "delete".to_owned(),
+            };
+            self.calls.lock_or_recover().push((
+                target.file.as_path().display().to_string(),
+                kind,
+                service,
+            ));
+            let res = self.next_result.lock_or_recover().clone();
+            Ok(octarium_ui_core::ipc::async_runtime::spawn(
+                async move { res },
+            ))
+        }
+    }
+
+    struct DummyOwner;
+    impl FilesWorkspaceOwner for DummyOwner {
+        fn key(&self) -> &WorkspaceKey {
+            unreachable!()
+        }
+        fn workspace_root(&self) -> &std::path::Path {
+            unreachable!()
+        }
+        fn requests(&self) -> &Arc<octarium_ui_core::ipc::request::Requests> {
+            unreachable!()
+        }
+        fn register_file_creation(&self) -> crate::create::FileCreateTarget {
+            unreachable!()
+        }
+        fn cached_session_keys(&self) -> Vec<octarium_api::SessionKey> {
+            Vec::new()
+        }
+        fn supports_directory_patches(&self) -> bool {
+            false
+        }
+        fn daemon_service_id(&self) -> Result<ServiceId, String> {
+            unreachable!()
+        }
+    }
+
+    struct DummyHost;
+    impl crate::runtime::DraftPersistenceHost<DummyOwner> for DummyHost {
+        type Control = ();
+        type Seed = ();
+        fn fetch_seed(
+            &self,
+            _control: (),
+            _dir: std::path::PathBuf,
+            _backend: BackendId,
+        ) -> crate::runtime::SeedFuture<Self::Seed> {
+            Box::pin(async { Ok(None) })
+        }
+        fn open_drafts(
+            &self,
+            _control: &(),
+            _dir: &std::path::Path,
+            _workspace: &Arc<DummyOwner>,
+            _seed: Option<()>,
+            _scope: octarium_api::DraftScope,
+        ) -> Result<Arc<dyn octarium_api::files::FilesClientPersistence>, String> {
+            unreachable!()
+        }
+    }
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let _rt_guard = rt.enter();
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _clock_guard = clock.enter();
+
+    let env = octarium_ui_core::runtime::worker::RuntimeEnv {
+        request: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+        stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        client_directory: std::path::PathBuf::from("/tmp"),
+        worker_notify: Arc::new(tokio::sync::Notify::new()),
+        ui_wake: Arc::new(tokio::sync::Notify::new()),
+    };
+    let (handle, _) = build::<DummyOwner, DummyHost>(&env, DummyHost);
+    let publications = handle.publications();
+
+    let backend_id = BackendId::parse("local").unwrap();
+    let service = ServiceId {
+        backend: backend_id.clone(),
+        epoch: 1,
+    };
+    let workspace = WorkspaceKey {
+        backend: backend_id,
+        workspace: WorkspaceId::new(),
+    };
+    let file = WorkspaceFileId::new("src/lib.rs").unwrap();
+    let files_scope = FilesScope {
+        workspace: workspace.clone(),
+        request: 1,
+        incarnation: 1,
+    };
+    let lib_path = FilesTreePath::entry("src/lib.rs").unwrap();
+    let src_path = FilesTreePath::entry("src").unwrap();
+    let tree = TreeProjectionItem {
+        key: TreeProjectionKey::Node(FilesTreePath::Root),
+        path: FilesTreePath::Root,
+        name: "/repo".into(),
+        kind: TreeProjectionKind::Directory,
+        is_symlink: false,
+        expanded: true,
+        children: vec![TreeProjectionItem {
+            key: TreeProjectionKey::Node(src_path.clone()),
+            path: src_path,
+            name: "src".into(),
+            kind: TreeProjectionKind::Directory,
+            is_symlink: false,
+            expanded: true,
+            children: vec![TreeProjectionItem {
+                key: TreeProjectionKey::Node(lib_path.clone()),
+                path: lib_path,
+                name: "lib.rs".into(),
+                kind: TreeProjectionKind::File,
+                is_symlink: false,
+                expanded: false,
+                children: Vec::new(),
+            }],
+        }],
+    };
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let next_result = Arc::new(Mutex::new(Ok(())));
+    let scope_stamp = ScopeStamp {
+        request: 1,
+        service: Some(service),
+        workspace: Some(workspace.clone()),
+    };
+    handle.publish_for_test(
+        scope_stamp.clone(),
+        FilesPublication {
+            view: FilesView {
+                scope: Some(files_scope),
+                workspace_root: Some("/repo".into()),
+                tree: Some(tree),
+                ..FilesView::default()
+            },
+            editor_error: None,
+        },
+    );
+
+    type SeedState = (
+        FilesPublications,
+        Arc<Mutex<Vec<MutationCall>>>,
+        Arc<Mutex<Result<(), FileOperationError>>>,
+        ScopeStamp,
+        WorkspaceKey,
+        WorkspaceFileId,
+    );
+    thread_local! {
+        static SEED: RefCell<Option<SeedState>> = const { RefCell::new(None) };
+        static HOST: RefCell<Option<(HostBridge, Signal<bool>)>> = const { RefCell::new(None) };
+    }
+    SEED.with(|slot| {
+        *slot.borrow_mut() = Some((
+            publications,
+            calls.clone(),
+            next_result.clone(),
+            scope_stamp,
+            workspace,
+            file,
+        ));
+    });
+    HOST.with(|slot| *slot.borrow_mut() = None);
+
+    #[component]
+    fn FilesMutationHarness() -> impl IntoElement {
+        use nsh_core::prelude::view;
+
+        nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+        let _occlusion = octarium_ui_kit::occlusion::Occlusion::install();
+        let (publications, calls, next_result, scope_stamp, workspace, file) =
+            SEED.with(|slot| slot.borrow_mut().take().unwrap());
+        let connected = signal(true);
+        let mut snap = snapshot();
+        snap.connected = computed(move || connected.get());
+        snap.connection_epoch = computed(|| 1);
+        let ws_json = serde_json::to_string(&workspace).unwrap();
+        snap.workspace_id = computed(move || Some(ws_json.clone()));
+        let host = HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {})));
+        let binding = FilesBinding::new(Some(Rc::new(MutationBackend {
+            publications,
+            calls,
+            next_result,
+        })));
+        binding.poll(&scope_stamp);
+
+        let plugin = FilesPlugin::new();
+        let _ = plugin.state.set(binding.clone());
+        let mut registry = PluginRegistry::new();
+        registry.install(&plugin).unwrap();
+
+        let drawer = registry
+            .provider(FILES_DRAWER_KIND)
+            .unwrap()
+            .instantiate(ResourceKey::new(FILES_DRAWER_KIND, "drawer"), host.clone());
+        let file_provider = registry.provider(FILE_KIND).unwrap();
+        let file_instance = file_provider.instantiate(
+            crate::plugin::identity::tab_key(&workspace, &file),
+            host.clone(),
+        );
+        let overlay = file_provider
+            .mount_shell_overlay(host.clone())
+            .expect("files mutation overlay");
+        let entries = Rc::new(file_instance.tab_menu_entries());
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "rename");
+        let open_entries = entries.clone();
+        let disabled_entries = entries;
+        let tab_btn = element_ref();
+        HOST.with(|slot| *slot.borrow_mut() = Some((host, connected)));
+
+        view()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .child(
+                nsh_base::button()
+                    .element_ref(&tab_btn)
+                    .accessibility_label(|| Some("Open file tab rename".into()))
+                    .disabled(move || (disabled_entries[0].disabled)())
+                    .on_press(move || (open_entries[0].on_select)(tab_btn)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label(|| Some("Toggle files connection".into()))
+                    .on_press(move || connected.update(|c| *c = !*c)),
+            )
+            .child(drawer.mount())
+            .child(overlay)
+    }
+
+    let size = Size::new(Points(1000.0), Points(800.0));
+    let mut core = Core::new(ApproxTextEngine, size);
+    core.set_environment(nsh_core::element::Environment {
+        window: size,
+        os: nsh_core::platform::Os::MacOs,
+        idiom: nsh_core::platform::Idiom::Desktop,
+        ..Default::default()
+    });
+    core.set_appearance(nsh_core::platform::Appearance::Light);
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<FilesMutationHarness>(|| ()));
+
+    #[derive(Default)]
+    struct Capture {
+        parents: std::collections::HashMap<NodeId, NodeId>,
+        context_hosts: std::collections::HashSet<NodeId>,
+        labels: std::collections::HashMap<NodeId, String>,
+        ids: std::collections::HashMap<String, NodeId>,
+        input_values: std::collections::HashMap<NodeId, String>,
+        disabled: std::collections::HashMap<NodeId, bool>,
+        texts: std::collections::HashMap<NodeId, String>,
+    }
+    impl Capture {
+        fn drain(&mut self, core: &mut Core<ApproxTextEngine>) {
+            for _ in 0..24 {
+                let mut events = Vec::new();
+                core.take_events(&mut events);
+                for event in events {
+                    match event {
+                        JsEvent::LayoutListener {
+                            host,
+                            id,
+                            listener,
+                            frame,
+                        } => {
+                            core.component_layout(host, id, &listener, frame);
+                        }
+                        JsEvent::Event(id, kind, payload) => {
+                            core.component_event(id, kind, &payload);
+                        }
+                        _ => {}
+                    }
+                }
+                core.run_component_tasks();
+                let Some(batch) = core.commit() else {
+                    continue;
+                };
+                for item in batch.items {
+                    match item {
+                        MountItem::Insert { parent, child, .. } => {
+                            self.parents.insert(child, parent);
+                        }
+                        MountItem::Events { id, events } => {
+                            if events.contains(EventKind::ContextMenu) {
+                                self.context_hosts.insert(id);
+                            }
+                        }
+                        MountItem::ViewProps { id, props } => {
+                            self.ids.retain(|_, node| *node != id);
+                            if let Some(test_id) = props.test_id {
+                                self.ids.insert(test_id.to_string(), id);
+                            }
+                            if let Some(label) = props.accessibility.label {
+                                self.labels.insert(id, label.to_string());
+                            }
+                            self.disabled.insert(id, props.accessibility.state.disabled);
+                        }
+                        MountItem::InputValue { id, text, .. } => {
+                            self.input_values.insert(id, text);
+                        }
+                        MountItem::Text { id, text, .. } => {
+                            self.texts.insert(id, text.text.to_string());
+                        }
+                        MountItem::Delete { id } => {
+                            self.parents.remove(&id);
+                            self.context_hosts.remove(&id);
+                            self.labels.remove(&id);
+                            self.ids.retain(|_, node| *node != id);
+                            self.input_values.remove(&id);
+                            self.disabled.remove(&id);
+                            self.texts.remove(&id);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        fn open_row_context(&mut self, core: &mut Core<ApproxTextEngine>, label: &str) {
+            let mut id = self
+                .labels
+                .iter()
+                .find_map(|(id, l)| (l == label).then_some(*id))
+                .expect("row label");
+            while !self.context_hosts.contains(&id) {
+                id = self.parents[&id];
+            }
+            assert!(core.component_event(
+                id,
+                EventKind::ContextMenu,
+                &EventPayload::ContextMenu(nsh_core::ContextMenuEvent::new(
+                    nsh_core::Point::new(Points(4.0), Points(5.0)),
+                    nsh_core::Point::new(Points(40.0), Points(40.0)),
+                    nsh_core::keymap::Modifiers::default(),
+                    Some(nsh_core::PointerType::Mouse),
+                )),
+            ));
+            self.drain(core);
+        }
+        fn node(&self, label: &str) -> NodeId {
+            self.labels
+                .iter()
+                .find_map(|(id, l)| (l == label).then_some(*id))
+                .unwrap_or_else(|| panic!("missing label {label:?} in {:?}", self.labels))
+        }
+    }
+
+    let mut cap = Capture::default();
+    cap.drain(&mut core);
+    let (host, connected) = HOST.with(|slot| slot.borrow_mut().take().unwrap());
+
+    // 1) Files tree inline rename.
+    cap.open_row_context(&mut core, "Open file src/lib.rs");
+    let rename_item = cap.node("Rename");
+    assert!(!cap.disabled[&rename_item]);
+    assert!(core.component_event(rename_item, EventKind::Press, &EventPayload::None));
+    cap.drain(&mut core);
+
+    assert!(!host.guards().is_active(GuardKind::ModalConfirm));
+    let inline_input = cap.ids["shared-name-input"];
+    assert_eq!(
+        cap.input_values.get(&inline_input).map(String::as_str),
+        Some("lib.rs")
+    );
+    assert!(core.component_event(
+        inline_input,
+        EventKind::CompositionChange,
+        &EventPayload::Map(vec![
+            ("composing", PayloadValue::Bool(true)),
+            ("text", PayloadValue::Str("m".into())),
+        ]),
+    ));
+    cap.drain(&mut core);
+    assert!(host.guards().is_active(GuardKind::ImeComposition));
+    assert!(core.component_event(
+        inline_input,
+        EventKind::CompositionChange,
+        &EventPayload::Map(vec![
+            ("composing", PayloadValue::Bool(false)),
+            ("text", PayloadValue::Str(String::new())),
+        ]),
+    ));
+    cap.drain(&mut core);
+    assert!(!host.guards().is_active(GuardKind::ImeComposition));
+
+    core.input_changed(inline_input, "main.rs", 1);
+    assert!(core.component_event(
+        inline_input,
+        EventKind::ChangeText,
+        &EventPayload::Text {
+            text: "main.rs".into(),
+            count: 1,
+        },
+    ));
+    cap.drain(&mut core);
+    let save_inline = cap.node("Save");
+    assert!(core.component_event(save_inline, EventKind::Press, &EventPayload::None));
+    cap.drain(&mut core);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while cap.ids.contains_key("shared-name-input") {
+        assert!(Instant::now() < deadline, "inline rename did not settle");
+        rt.block_on(tokio::time::sleep(Duration::from_millis(5)));
+        cap.drain(&mut core);
+    }
+    assert_eq!(calls.lock_or_recover().len(), 1);
+    assert_eq!(calls.lock_or_recover()[0].0, "src/lib.rs");
+    assert_eq!(calls.lock_or_recover()[0].1, "rename:main.rs");
+
+    // Let the first context-menu popup finish its animated exit before reopening.
+    clock.advance_to(clock.now() + Duration::from_millis(250));
+    cap.drain(&mut core);
+
+    // 2) Files tree delete confirmation dialog with failure then success.
+    cap.open_row_context(&mut core, "Open file src/lib.rs");
+    let delete_item = cap.node("Delete");
+    assert!(!cap.disabled[&delete_item]);
+    assert!(core.component_event(delete_item, EventKind::Press, &EventPayload::None));
+    cap.drain(&mut core);
+    assert!(host.guards().is_active(GuardKind::ModalConfirm));
+    assert!(cap.ids.contains_key("file-delete-dialog"));
+
+    *next_result.lock_or_recover() = Err(FileOperationError::WriteFailed("disk locked".into()));
+    let delete_confirm = cap.ids["file-delete-confirm"];
+    assert!(core.component_event(delete_confirm, EventKind::Press, &EventPayload::None));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !cap.texts.values().any(|t| t.contains("disk locked")) {
+        assert!(Instant::now() < deadline, "delete error did not appear");
+        rt.block_on(tokio::time::sleep(Duration::from_millis(5)));
+        cap.drain(&mut core);
+    }
+    assert!(host.guards().is_active(GuardKind::ModalConfirm));
+
+    *next_result.lock_or_recover() = Ok(());
+    let delete_confirm = cap.ids["file-delete-confirm"];
+    assert!(core.component_event(delete_confirm, EventKind::Press, &EventPayload::None));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while host.guards().is_active(GuardKind::ModalConfirm) {
+        assert!(Instant::now() < deadline, "delete dialog did not close");
+        rt.block_on(tokio::time::sleep(Duration::from_millis(5)));
+        cap.drain(&mut core);
+    }
+    clock.advance_to(clock.now() + Duration::from_millis(250));
+    cap.drain(&mut core);
+    assert!(!cap.ids.contains_key("file-delete-dialog"));
+    assert_eq!(calls.lock_or_recover().last().unwrap().1, "delete");
+
+    // 3) File tab rename modal via tab_menu_entries.
+    let tab_open = cap.node("Open file tab rename");
+    let toggle_conn = cap.node("Toggle files connection");
+    assert!(!cap.disabled[&tab_open]);
+    assert!(core.component_event(toggle_conn, EventKind::Press, &EventPayload::None));
+    cap.drain(&mut core);
+    assert!(cap.disabled[&tab_open]);
+    assert!(core.component_event(toggle_conn, EventKind::Press, &EventPayload::None));
+    cap.drain(&mut core);
+    assert!(!cap.disabled[&tab_open]);
+
+    assert!(core.component_event(tab_open, EventKind::Press, &EventPayload::None));
+    cap.drain(&mut core);
+    assert!(host.guards().is_active(GuardKind::ModalConfirm));
+    assert!(cap.ids.contains_key("shared-naming-dialog"));
+    let modal_input = cap.ids["shared-name-input"];
+    assert_eq!(
+        cap.input_values.get(&modal_input).map(String::as_str),
+        Some("lib.rs")
+    );
+    core.input_changed(modal_input, "mod.rs", 1);
+    assert!(core.component_event(
+        modal_input,
+        EventKind::ChangeText,
+        &EventPayload::Text {
+            text: "mod.rs".into(),
+            count: 1,
+        },
+    ));
+    cap.drain(&mut core);
+    let save_modal = cap.node("Save");
+    assert!(core.component_event(save_modal, EventKind::Press, &EventPayload::None));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while host.guards().is_active(GuardKind::ModalConfirm) {
+        assert!(
+            Instant::now() < deadline,
+            "file tab rename modal did not close"
+        );
+        rt.block_on(tokio::time::sleep(Duration::from_millis(5)));
+        cap.drain(&mut core);
+    }
+    assert!(!cap.ids.contains_key("shared-naming-dialog"));
+    assert_eq!(calls.lock_or_recover().last().unwrap().1, "rename:mod.rs");
+
+    let _ = connected;
 }

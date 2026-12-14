@@ -3,6 +3,7 @@ mod closing;
 mod conversation;
 mod draft;
 mod launcher;
+mod naming;
 mod worker;
 
 use crate::subagents::view::{Inspect, Scope, Source, subagents_panel_localized};
@@ -24,7 +25,8 @@ use octarium_ui_surface::{
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, DemandHandle, DemandKey, DrawerSpec, GuardKind,
         GuardLease, HostBridge, HostCommand, MountMode, OctariumPlugin, PanelDescriptor,
-        PanelInstance, PanelProvider, PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
+        PanelInstance, PanelProvider, PluginRegistry, ResourceKey, SurfaceSlot, TabMenuEntry,
+        TabPresentation,
     },
 };
 use std::{
@@ -172,6 +174,10 @@ impl PanelProvider for SessionProvider {
     fn mount_empty(&self, host: HostBridge, leaf: u64) -> Option<AnyElement> {
         provide_composer_preferences(&host);
         Some(draft::page(shared_state(&self.state), host, Some(leaf)))
+    }
+
+    fn mount_shell_overlay(&self, host: HostBridge) -> Option<AnyElement> {
+        Some(naming::modal(shared_state(&self.state), host))
     }
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {
@@ -430,6 +436,29 @@ impl PanelInstance for SessionInstance {
                 move || tab().decoration()
             }),
         })
+    }
+
+    fn tab_menu_entries(&self) -> Vec<TabMenuEntry> {
+        let Some(key) = self.key.clone() else {
+            return Vec::new();
+        };
+        let disabled_state = self.state.clone();
+        let disabled_key = key.clone();
+        let disabled_host = self.host.clone();
+        let guards = self.host.guards().snapshot();
+        let select_state = self.state.clone();
+        let select_host = self.host.clone();
+        vec![TabMenuEntry {
+            id: "rename",
+            icon: "pencil",
+            label: UiText::message(MessageId::NavigatorRenameOpen),
+            disabled: Rc::new(move || {
+                !naming::can_rename(&disabled_state, &disabled_key, &disabled_host, guards)
+            }),
+            on_select: Rc::new(move |trigger| {
+                naming::open(&select_state, &key, trigger, &select_host);
+            }),
+        }]
     }
 
     fn tab_status(&self) -> Option<Memo<StatusLight>> {

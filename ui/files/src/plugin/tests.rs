@@ -514,3 +514,166 @@ fn archive_prepare_commit_and_archived_clears_foreground_and_fences_editor() {
         feature.event(WorkerEvent::Shutdown, &mut host);
     });
 }
+
+#[test]
+fn mutate_executes_rename_and_delete_for_current_scope_and_refreshes_parent() {
+    use octarium_domain::files::FileOperationError;
+    use octarium_protocol::Outcome;
+    use octarium_wire::{
+        WIRE_SCHEMA_VERSION,
+        files::{
+            OPERATION_FILE_ACCESS, WireFileAccess, WireFileOperation, WireFileReply, WireFileValue,
+        },
+        ids::WirePath,
+    };
+
+    use crate::{
+        browser::FilesScope,
+        create::test_requests::ScriptedRequests,
+        mutate::{MutationTarget, TreeMutation},
+    };
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_time()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let backend = BackendId::parse("files-mutate").unwrap();
+        let workspace = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::new(),
+        };
+        let wire_workspace = octarium_wire::ids::WireWorkspaceKey::from(&workspace);
+        let scripted = ScriptedRequests::new(backend, move |request| {
+            if request.name.as_str() != OPERATION_FILE_ACCESS {
+                return None;
+            }
+            let call: WireFileAccess = serde_json::from_value(request.arguments.clone()).ok()?;
+            let value = match call.operation {
+                WireFileOperation::Rename { path, new_name } => {
+                    assert_eq!(path.as_str(), "src/lib.rs");
+                    assert_eq!(new_name, "renamed.rs");
+                    WireFileValue::Renamed {
+                        path: WirePath::new("src/renamed.rs").unwrap(),
+                    }
+                }
+                WireFileOperation::Delete { path } => {
+                    assert_eq!(path.as_str(), "src/renamed.rs");
+                    WireFileValue::Deleted
+                }
+                _ => return None,
+            };
+            Some(Outcome::Completed {
+                body: serde_json::to_value(WireFileReply {
+                    schema: WIRE_SCHEMA_VERSION,
+                    workspace: wire_workspace.clone(),
+                    outcome: Ok(value),
+                })
+                .unwrap(),
+            })
+        });
+        let service = scripted.service.clone();
+        let env = env(11);
+        let (files, mut feature) = build::<TestOwner, _>(&env, ArchiveDraftHost);
+        let mut host = TestHost {
+            request: 11,
+            ..TestHost::default()
+        };
+        let owner = workspace_owner(&workspace, &service, &scripted.requests);
+        let erased_owner: Arc<dyn Any + Send + Sync> = owner;
+        let attachment = ScopeAttachment {
+            request: 11,
+            incarnation: 1,
+            service: &service,
+            daemon_service: &service,
+            workspace: &workspace,
+            root: Path::new("/repo"),
+            requests: &scripted.requests,
+            owner: &erased_owner,
+            store: None,
+            reconnecting: false,
+            hints: &(),
+            map_request_error: |error| BackendError::new(ErrorCode::Closed, error.to_string()),
+        };
+        feature.event(WorkerEvent::ScopeAttached { scope: &attachment }, &mut host);
+        let scope = files
+            .try_take()
+            .expect("attached")
+            .value
+            .view
+            .scope
+            .expect("scope");
+
+        let lib_path = FilesTreePath::entry("src/lib.rs").unwrap();
+        let rename_target = MutationTarget::capture(
+            scope.clone(),
+            TreeProjectionKey::Node(lib_path.clone()),
+            &lib_path,
+            false,
+        )
+        .unwrap();
+        let task = files
+            .mutate(
+                rename_target.clone(),
+                service.clone(),
+                TreeMutation::Rename("renamed.rs".into()),
+            )
+            .unwrap();
+        feature.poll(&mut host);
+        task.await.unwrap().unwrap();
+
+        let refreshes = files.take_refresh_attempts();
+        assert_eq!(refreshes.len(), 1);
+        assert_eq!(
+            refreshes[0].key,
+            TreeProjectionKey::Node(FilesTreePath::entry("src").unwrap())
+        );
+
+        let renamed_path = FilesTreePath::entry("src/renamed.rs").unwrap();
+        let delete_target = MutationTarget::capture(
+            scope,
+            TreeProjectionKey::Node(renamed_path.clone()),
+            &renamed_path,
+            false,
+        )
+        .unwrap();
+        let task = files
+            .mutate(delete_target, service.clone(), TreeMutation::Delete)
+            .unwrap();
+        feature.poll(&mut host);
+        task.await.unwrap().unwrap();
+        assert_eq!(files.take_refresh_attempts().len(), 1);
+
+        // Mismatched service is rejected at the worker boundary.
+        let wrong_service = ServiceId {
+            backend: workspace.backend.clone(),
+            epoch: service.epoch + 1,
+        };
+        let task = files
+            .mutate(
+                rename_target.clone(),
+                wrong_service,
+                TreeMutation::Rename("nope.rs".into()),
+            )
+            .unwrap();
+        feature.poll(&mut host);
+        assert!(matches!(
+            task.await.unwrap(),
+            Err(FileOperationError::Denied)
+        ));
+
+        // Stale request is rejected synchronously by FilesHandle::mutate.
+        let mut stale_target = rename_target;
+        stale_target.scope = FilesScope {
+            request: 99,
+            ..stale_target.scope
+        };
+        assert!(matches!(
+            files.mutate(stale_target, service, TreeMutation::Delete),
+            Err(FileOperationError::Denied)
+        ));
+
+        feature.event(WorkerEvent::Shutdown, &mut host);
+    });
+}

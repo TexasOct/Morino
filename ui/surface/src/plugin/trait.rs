@@ -63,6 +63,15 @@ pub struct TabPresentation {
     pub decoration: std::rc::Rc<dyn Fn() -> AnyElement>,
 }
 
+/// One extensible contribution to a tab's context menu.
+pub struct TabMenuEntry {
+    pub id: &'static str,
+    pub icon: &'static str,
+    pub label: UiText,
+    pub disabled: std::rc::Rc<dyn Fn() -> bool>,
+    pub on_select: std::rc::Rc<dyn Fn(nsh_core::prelude::ElementRef)>,
+}
+
 /// How an instance may be dragged.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DragPolicy {
@@ -126,6 +135,11 @@ pub trait PanelInstance: 'static {
 
     fn tab_presentation(&self) -> Option<TabPresentation> {
         None
+    }
+
+    /// Contributions this instance adds to its tab's context menu.
+    fn tab_menu_entries(&self) -> Vec<TabMenuEntry> {
+        Vec::new()
     }
 
     /// Optional live activity status light for this panel's tab.

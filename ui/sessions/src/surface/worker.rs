@@ -42,6 +42,7 @@ pub(super) struct SessionBinding {
     pub awaiting_create: Signal<Option<u64>>,
     pub awaiting_leaf: Signal<Option<octarium_ui_surface::frame::LeafId>>,
     pub activity: Stored<Signal<SessionLedger>>,
+    pub naming: super::naming::SessionNaming,
     activity_tracker: RefCell<SessionActivityTracker>,
     reading_sessions: RefCell<HashSet<SessionKey>>,
     last_activity_workspace: RefCell<Option<WorkspaceKey>>,
@@ -59,6 +60,7 @@ impl SessionBinding {
             awaiting_create: signal(None),
             awaiting_leaf: signal(None),
             activity: stored(signal_with(Ledger::default(), SignalEquals::Never)),
+            naming: super::naming::SessionNaming::new(),
             activity_tracker: RefCell::new(SessionActivityTracker::default()),
             reading_sessions: RefCell::new(HashSet::new()),
             last_activity_workspace: RefCell::new(None),
@@ -219,6 +221,7 @@ impl SessionBinding {
                 // An ack can arrive a frame before its observed edit version.
                 self.window.acknowledge_composers(port.take_applied_edits());
             }
+            let _ = self.naming.poll();
         });
     }
 }

@@ -9,13 +9,13 @@ use std::{
 
 use nsh_core::prelude::*;
 use octarium_api::{BackendError, ServiceId, WorkspaceKey};
-use octarium_domain::workspace::WorkspaceFileId;
+use octarium_domain::{files::FileOperationError, workspace::WorkspaceFileId};
 use octarium_ui_core::runtime::{
     scope::{ScopeStamp, SurfaceUpdates},
     worker::{RuntimeEnv, WorkerPlugin},
 };
 use octarium_ui_surface::plugin::{
-    HandedOffWorker, Worker, WorkerCx, WorkerHandle, WorkerRegistry,
+    GuardKind, GuardSnapshot, HandedOffWorker, Worker, WorkerCx, WorkerHandle, WorkerRegistry,
 };
 
 use crate::{
@@ -25,9 +25,17 @@ use crate::{
         window::{Observation, Registration, Tick},
     },
     editor::Editor,
+    mutate::{MutationTarget, TreeMutation},
     plugin::{FilesHandle, FilesPublications},
     runtime::{DraftPersistenceHost, FileCreateCapture, FilesWorkspaceOwner},
-    view::files::{CreateTarget, FileCopy},
+    view::files::{
+        CreateTarget, FileCopy, InlineRename, ResourceMutators,
+        form::{
+            DeleteForm, FileMutation, FormActions, MutationConfirmation, MutationFields,
+            MutationObservation, MutationRegistration, MutationStart, NameFields, RenameForm,
+            delete_form, register_mutations, rename_form,
+        },
+    },
 };
 
 use super::FilesPlugin;
@@ -49,6 +57,12 @@ pub(super) trait FilesBackend: 'static {
         &self,
         workspace: &WorkspaceKey,
     ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>>;
+    fn mutate(
+        &self,
+        target: MutationTarget,
+        service: ServiceId,
+        mutation: TreeMutation,
+    ) -> Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError>;
 }
 
 impl<O: FilesWorkspaceOwner> FilesBackend for FilesHandle<O> {
@@ -86,6 +100,15 @@ impl<O: FilesWorkspaceOwner> FilesBackend for FilesHandle<O> {
     ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
         FilesHandle::image_requests(self, workspace)
     }
+
+    fn mutate(
+        &self,
+        target: MutationTarget,
+        service: ServiceId,
+        mutation: TreeMutation,
+    ) -> Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
+        FilesHandle::mutate(self, target, service, mutation)
+    }
 }
 
 pub(super) struct FilesBinding {
@@ -96,6 +119,7 @@ pub(super) struct FilesBinding {
     pub dirty_files: Signal<HashMap<(WorkspaceKey, WorkspaceFileId), bool>>,
     pub line_jump: Signal<Option<crate::view::editor::DocumentLineJump>>,
     pub create: Registration,
+    pub mutations: MutationRegistration,
     editor_versions: RefCell<HashMap<WorkspaceKey, (Editor, u64)>>,
 }
 
@@ -109,6 +133,7 @@ impl FilesBinding {
             dirty_files: signal(HashMap::new()),
             line_jump: signal(None),
             create: crate::create::window::register(),
+            mutations: register_mutations(Owner::current()),
             editor_versions: RefCell::new(HashMap::new()),
         })
     }
@@ -195,6 +220,7 @@ impl FilesBinding {
         batch(|| {
             if changed {
                 backend.withdraw_file_create();
+                self.mutations.clear_idle();
                 self.scope.set(scope.clone());
                 self.view.set(FilesView::default());
                 self.editor_error.set(None);
@@ -318,6 +344,230 @@ impl FilesBinding {
             )
             .into_element()
         }))
+    }
+
+    pub(super) fn mutation_observation(&self) -> MutationObservation {
+        let scope = self.scope.get_untracked();
+        MutationObservation {
+            connected: scope.service.is_some(),
+            request: scope.request,
+            workspace: scope.workspace,
+            scope: self.view.with_untracked(|view| view.scope.clone()),
+        }
+    }
+
+    fn dismiss_create(&self) {
+        (self.create.dismiss)(&|_, _| false);
+    }
+
+    pub(super) fn open_mutation(
+        &self,
+        action: MutationStart,
+        trigger: ElementRef,
+        blocked: bool,
+    ) -> Result<(), octarium_i18n::message::UiText> {
+        self.mutations.open(
+            action,
+            || blocked,
+            || self.mutation_observation(),
+            || self.dismiss_create(),
+            Rc::new(move || trigger.focus()),
+        )
+    }
+
+    pub(super) fn confirm_mutation(&self, kind: MutationConfirmation, token: &Rc<()>) {
+        self.mutations.confirm(
+            kind,
+            token,
+            || self.mutation_observation(),
+            |target, operation| {
+                let Some(backend) = &self.backend else {
+                    return Err(FileOperationError::WriteFailed(
+                        "Files worker unavailable".into(),
+                    ));
+                };
+                let Some(service) = self.scope.get_untracked().service else {
+                    return Err(FileOperationError::Denied);
+                };
+                backend.mutate(target, service, operation)
+            },
+        );
+    }
+
+    pub(super) fn resource_mutators(
+        self: &Rc<Self>,
+        guards: Memo<GuardSnapshot>,
+    ) -> ResourceMutators {
+        let blocked = move || {
+            guards.with_untracked(|g| {
+                g.is_active(GuardKind::ImeComposition)
+                    || g.is_active(GuardKind::NavigationBlock)
+                    || g.is_active(GuardKind::ModalConfirm)
+            })
+        };
+        let rename_state = self.clone();
+        let delete_state = self.clone();
+        ResourceMutators {
+            rename: Rc::new(move |target, trigger| {
+                rename_state.open_mutation(MutationStart::RenameTree(target), trigger, blocked())
+            }),
+            delete: Rc::new(move |target, trigger| {
+                delete_state.open_mutation(MutationStart::Delete(target), trigger, blocked())
+            }),
+        }
+    }
+
+    pub(super) fn inline_rename(self: &Rc<Self>, copy: FileCopy) -> InlineRename {
+        let active_signal = self.mutations.active();
+        let active = Rc::new(move |scope: &FilesScope, key: &crate::TreeProjectionKey| {
+            active_signal.with(|mutation| {
+                matches!(
+                    mutation.as_ref(),
+                    Some(FileMutation::Rename {
+                        target,
+                        tab_guard: None,
+                        ..
+                    }) if &target.scope == scope && &target.key == key
+                )
+            })
+        });
+        let slot_state = self.clone();
+        let slot = Rc::new(
+            move |scope: FilesScope, key: crate::TreeProjectionKey, depth: usize| {
+                let current = slot_state.mutations.active();
+                let form_state = slot_state.clone();
+                each(
+                    move || {
+                        current.with(|mutation| match mutation.as_ref() {
+                            Some(FileMutation::Rename {
+                                token,
+                                target,
+                                tab_guard: None,
+                                ..
+                            }) if target.scope == scope && target.key == key => {
+                                vec![token.clone()]
+                            }
+                            _ => Vec::new(),
+                        })
+                    },
+                    Rc::as_ptr,
+                    move |_, _| {
+                        let Some(mutation) = current.get_untracked() else {
+                            return view().into_element();
+                        };
+                        form_state.rename_form_view(mutation, Some(depth), copy)
+                    },
+                )
+                .into_element()
+            },
+        );
+        InlineRename { active, slot }
+    }
+
+    pub(super) fn mutation_dialogs(self: &Rc<Self>, copy: FileCopy) -> AnyElement {
+        let current = self.mutations.active();
+        let state = self.clone();
+        each(
+            move || {
+                current.with(|mutation| match mutation.as_ref() {
+                    Some(FileMutation::Delete { token, .. })
+                    | Some(FileMutation::Rename {
+                        token,
+                        tab_guard: Some(_),
+                        ..
+                    }) => vec![token.clone()],
+                    _ => Vec::new(),
+                })
+            },
+            Rc::as_ptr,
+            move |_, _| {
+                let mutation = current.get_untracked();
+                if let Some(
+                    mutation @ FileMutation::Rename {
+                        tab_guard: Some(_), ..
+                    },
+                ) = mutation
+                {
+                    return state.rename_form_view(mutation, None, copy);
+                }
+                let Some(FileMutation::Delete {
+                    token,
+                    target,
+                    pending,
+                    error,
+                    ..
+                }) = mutation
+                else {
+                    return view().into_element();
+                };
+                let guard_state = state.clone();
+                let confirm_state = state.clone();
+                let dismiss_state = state.clone();
+                let confirm_token = token.clone();
+                delete_form(
+                    DeleteForm {
+                        entry_name: target.entry_name,
+                        is_directory: target.is_directory,
+                        pending,
+                        error,
+                        actions: FormActions {
+                            current: Rc::new(move || guard_state.mutations.is_current(&token)),
+                            confirm: Rc::new(move || {
+                                confirm_state
+                                    .confirm_mutation(MutationConfirmation::Delete, &confirm_token);
+                            }),
+                            dismiss: Rc::new(move || dismiss_state.mutations.dismiss()),
+                        },
+                    },
+                    copy,
+                )
+            },
+        )
+        .into_element()
+    }
+
+    fn rename_form_view(
+        self: &Rc<Self>,
+        mutation: FileMutation,
+        depth: Option<usize>,
+        copy: FileCopy,
+    ) -> AnyElement {
+        let FileMutation::Rename {
+            token,
+            target,
+            value,
+            composing,
+            pending,
+            error,
+            ..
+        } = mutation
+        else {
+            return view().into_element();
+        };
+        let current_token = token.clone();
+        let guard_state = self.clone();
+        let confirm_state = self.clone();
+        let dismiss_state = self.clone();
+        rename_form(
+            RenameForm {
+                fields: MutationFields {
+                    name: NameFields { value, composing },
+                    pending,
+                    error,
+                },
+                current_name: target.entry_name,
+                is_directory: target.is_directory,
+                actions: FormActions {
+                    current: Rc::new(move || guard_state.mutations.is_current(&current_token)),
+                    confirm: Rc::new(move || {
+                        confirm_state.confirm_mutation(MutationConfirmation::Rename, &token);
+                    }),
+                    dismiss: Rc::new(move || dismiss_state.mutations.dismiss()),
+                },
+            },
+            depth,
+            copy,
+        )
     }
 }
 

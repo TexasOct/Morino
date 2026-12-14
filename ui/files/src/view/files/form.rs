@@ -167,6 +167,14 @@ impl MutationRegistration {
         }
     }
 
+    pub fn clear_idle(self) {
+        if let Some(form) = self.active.get_untracked()
+            && form.dismissal().is_some()
+        {
+            self.active.set(None);
+        }
+    }
+
     pub fn confirm(
         self,
         kind: MutationConfirmation,

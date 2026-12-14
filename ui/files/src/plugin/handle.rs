@@ -95,6 +95,15 @@ impl<O: FilesWorkspaceOwner> Drop for QueuedTestCreate<O> {
 pub(super) enum FilesCommand<O: FilesWorkspaceOwner> {
     Intent(FilesIntent),
     PrepareCreate(FileCreateCapture, QueuedPreparation),
+    StartMutation {
+        target: MutationTarget,
+        service: ServiceId,
+        mutation: TreeMutation,
+        refresh: Box<dyn FnOnce(FilesIntent) + Send + 'static>,
+        reply: tokio::sync::oneshot::Sender<
+            Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError>,
+        >,
+    },
     #[cfg(any(test, feature = "test-support"))]
     CreateForTest(QueuedTestCreate<O>),
     #[cfg(any(test, feature = "test-support"))]
@@ -288,6 +297,56 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
                 }
             },
         )
+    }
+
+    pub fn mutate(
+        &self,
+        target: MutationTarget,
+        service: ServiceId,
+        mutation: TreeMutation,
+    ) -> Result<tokio::task::JoinHandle<Result<(), FileOperationError>>, FileOperationError> {
+        if self.env.stop.load(Ordering::Acquire)
+            || self.env.request.load(Ordering::Acquire) != target.scope.request
+        {
+            return Err(FileOperationError::Denied);
+        }
+        let commands = self.commands.clone();
+        let notify = self.env.worker_notify.clone();
+        #[cfg(any(test, feature = "test-support"))]
+        let submitted = self.submitted_intents.clone();
+        #[cfg(any(test, feature = "test-support"))]
+        let refresh_attempts = self.refresh_attempts.clone();
+        let refresh = move |refresh: FilesIntent| {
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                if matches!(refresh.action, FilesAction::Refresh) {
+                    refresh_attempts.lock_or_recover().push(refresh.clone());
+                }
+                submitted.lock_or_recover().push(refresh.clone());
+            }
+            if commands.try_send(FilesCommand::Intent(refresh)).is_ok() {
+                notify.notify_one();
+            }
+        };
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.commands
+            .try_send(FilesCommand::StartMutation {
+                target,
+                service,
+                mutation,
+                refresh: Box::new(refresh),
+                reply: reply_tx,
+            })
+            .map_err(|_| FileOperationError::WriteFailed("Files worker unavailable".into()))?;
+        self.env.wake_worker();
+        Ok(octarium_ui_core::ipc::async_runtime::spawn(async move {
+            let inner = reply_rx
+                .await
+                .map_err(|_| FileOperationError::WriteFailed("Files worker stopped".into()))??;
+            inner
+                .await
+                .unwrap_or_else(|e| Err(FileOperationError::WriteFailed(e.to_string())))
+        }))
     }
 
     pub fn prepare_file_directory(

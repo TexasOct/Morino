@@ -823,6 +823,9 @@ impl WorkspaceFrame {
                 instance_entry.map_or(DragPolicy::Movable, |instance| instance.drag_policy);
             let presentation =
                 instance_entry.and_then(|instance| instance.instance.tab_presentation());
+            let tab_menu_entries = instance_entry
+                .map(|instance| instance.instance.tab_menu_entries())
+                .unwrap_or_default();
             let tab_status = instance_entry.and_then(|instance| instance.instance.tab_status());
             let decoration_renders_status =
                 instance_entry.is_some_and(|instance| instance.instance.tab_renders_status());
@@ -836,8 +839,10 @@ impl WorkspaceFrame {
             let fallback = tab.title.clone();
             let name = fallback.clone();
             let close_fallback = fallback.clone();
+            let trigger_ref = element_ref();
             let tab_active = active_tab;
             let mut select = style::tab()
+                .element_ref(&trigger_ref)
                 .flex_shrink(1.0)
                 .selected(tab_selected)
                 .selected_style(move |s| {
@@ -1159,7 +1164,7 @@ impl WorkspaceFrame {
                     })
                 }
             };
-            let tab_menu = context_menu(|_| {})
+            let mut tab_menu = context_menu(|_| {})
                 .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || blocked.get())
                 .popup_style(|s| s.modern_menu_card())
@@ -1182,7 +1187,30 @@ impl WorkspaceFrame {
                     })
                     .disabled(move || blocked.get() || tab_count <= 1)
                     .on_select(close_others_ctx),
-                )
+                );
+            for entry in tab_menu_entries {
+                let entry_label = stored(entry.label);
+                let disabled_style = entry.disabled.clone();
+                let is_disabled = entry.disabled.clone();
+                let select_disabled = entry.disabled;
+                let on_select = entry.on_select;
+                tab_menu = tab_menu.child(
+                    reactive_menu_item(Some(entry.icon), move || {
+                        entry_label.with(|label| locale.with(|i| i.borrow_mut().render(label)))
+                    })
+                    .disabled_style(move |s| {
+                        let disabled_style = disabled_style.clone();
+                        s.opacity(move || style::availability_opacity(disabled_style(), 1.0))
+                    })
+                    .disabled(move || blocked.get() || is_disabled())
+                    .on_select(move || {
+                        if !blocked.get_untracked() && !select_disabled() {
+                            on_select(trigger_ref);
+                        }
+                    }),
+                );
+            }
+            tab_menu = tab_menu
                 .child(menu_separator())
                 .child(
                     reactive_menu_item(Some("columns-2"), move || {

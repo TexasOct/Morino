@@ -1576,3 +1576,484 @@ fn sessions_slot_snapshot_if_rehydrates_matching_scope_after_pending_consumed() 
             .is_none()
     );
 }
+
+#[test]
+fn session_tab_menu_rename_validates_acquires_guards_and_submits_title() {
+    use nsh_core::{
+        EventKind, EventPayload, MountItem, NodeId, PayloadValue, Size,
+        element::JsEvent,
+        prelude::{Element, ParentElement, Signal, Styled, element_ref, signal, view},
+    };
+    use octarium_api::{Backend, Command, CommandResult, ServiceId};
+    use octarium_domain::{RuntimeState, SessionId, SessionSummary};
+    use octarium_transport::TransportError;
+    use octarium_ui_core::{
+        ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests},
+        runtime::{
+            scope::{ScopeAttachment, ScopeStamp},
+            tasks::TaskRunner,
+            worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
+        },
+    };
+    use std::{
+        any::Any,
+        collections::HashMap,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicU64},
+        },
+        time::{Duration, Instant},
+    };
+    use tokio::sync::Notify;
+
+    struct DummyTransport;
+    impl octarium_transport::Transport for DummyTransport {
+        fn send(&mut self, _frame: &[u8]) -> Result<(), TransportError> {
+            Ok(())
+        }
+        fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
+            Err(TransportError::Closed)
+        }
+    }
+
+    struct MockOwner {
+        key: octarium_api::WorkspaceKey,
+        service: ServiceId,
+        backend: octarium_api::BackendHandle,
+        requests: Arc<Requests>,
+    }
+    impl crate::runtime::SessionsWorkspaceOwner for MockOwner {
+        fn key(&self) -> &octarium_api::WorkspaceKey {
+            &self.key
+        }
+        fn backend(&self) -> octarium_api::BackendHandle {
+            self.backend.clone()
+        }
+        fn detail_workspace(&self) -> crate::controller::details::DetailWorkspace<'_> {
+            crate::controller::details::DetailWorkspace {
+                requests: &self.requests,
+                key: &self.key,
+                service: &self.service,
+                retired: false,
+            }
+        }
+        fn is_invalidated(&self) -> bool {
+            false
+        }
+    }
+
+    #[derive(Default)]
+    struct DummyWorkerHost {
+        request: u64,
+        tasks: TaskRunner,
+    }
+    impl WorkerHost for DummyWorkerHost {
+        fn request(&self) -> u64 {
+            self.request
+        }
+        fn stopping(&self) -> bool {
+            false
+        }
+        fn tasks(&mut self) -> &mut dyn octarium_ui_core::runtime::tasks::FeatureTasks {
+            &mut self.tasks
+        }
+        fn wake_ui(&self) {}
+        fn advance(
+            &mut self,
+            next: u64,
+            commit: &mut dyn FnMut() -> Result<(), String>,
+        ) -> Result<(), String> {
+            commit()?;
+            self.request = next;
+            Ok(())
+        }
+    }
+    fn noop_err(_: octarium_ui_core::ipc::request::RequestError) -> octarium_api::BackendError {
+        octarium_api::BackendError::new(octarium_api::ErrorCode::Closed, "dummy")
+    }
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let _rt_guard = rt.enter();
+    let temp = tempfile::tempdir().unwrap();
+    let backend = crate::controller::workspace::client::tests::CommandBackend::new(16);
+    let session = backend.session("session-rename-1");
+    let service = backend.identity();
+    backend.publish_session(
+        SessionSummary {
+            id: SessionId::new("session-rename-1"),
+            session_file: None,
+            workspace_root: std::path::PathBuf::from("/workspace"),
+            name: Some("Initial Title".into()),
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: RuntimeState::Idle,
+            unread_activity: false,
+        },
+        false,
+        None,
+    );
+
+    let env = RuntimeEnv {
+        request: Arc::new(AtomicU64::new(1)),
+        stop: Arc::new(AtomicBool::new(false)),
+        worker_notify: Arc::new(Notify::new()),
+        ui_wake: Arc::new(Notify::new()),
+        client_directory: temp.path().to_path_buf(),
+    };
+    let (handle, mut feature) = crate::plugin::build::<MockOwner>(&env, rt.handle().clone(), None);
+    let lane = Arc::new(ControlLane::new(Box::new(DummyTransport), |_| Vec::new()));
+    let outbound = Arc::new(Outbound::new(
+        Box::new(DummyTransport),
+        octarium_protocol::Limits::default(),
+        lane,
+    ));
+    let requests = Arc::new(Requests::new(
+        outbound,
+        octarium_protocol::ServerIdentity {
+            backend_id: "sessions-surface".into(),
+            epoch: octarium_protocol::Epoch(1),
+            hostname: None,
+        },
+    ));
+    let owner: Arc<dyn Any + Send + Sync> = Arc::new(MockOwner {
+        key: backend.workspace.clone(),
+        service: service.clone(),
+        backend: backend.clone(),
+        requests: requests.clone(),
+    });
+    let root = std::path::PathBuf::from("/workspace");
+    let scope = ScopeAttachment {
+        request: 1,
+        incarnation: 1,
+        service: &service,
+        daemon_service: &service,
+        workspace: &backend.workspace,
+        root: &root,
+        requests: &requests,
+        owner: &owner,
+        store: None,
+        reconnecting: false,
+        hints: &(),
+        map_request_error: noop_err,
+    };
+    let mut worker_host = DummyWorkerHost {
+        request: 1,
+        ..Default::default()
+    };
+    feature.event(WorkerEvent::Connected, &mut worker_host);
+    feature.event(
+        WorkerEvent::ScopeAttached { scope: &scope },
+        &mut worker_host,
+    );
+    feature.poll(&mut worker_host);
+    let pub_scope = ScopeStamp {
+        request: 1,
+        service: Some(service.clone()),
+        workspace: Some(backend.workspace.clone()),
+    };
+    let pub_val = handle
+        .take_for_scope(&pub_scope)
+        .expect("initial publication");
+
+    type SeedState = (
+        crate::plugin::SessionsHandle,
+        octarium_api::SessionKey,
+        ScopeStamp,
+        crate::plugin::SessionsPublication,
+    );
+    type MountedState = (HostBridge, Rc<super::worker::SessionBinding>, Signal<bool>);
+    thread_local! {
+        static SEED: RefCell<Option<SeedState>> = const { RefCell::new(None) };
+        static HARNESS: RefCell<Option<MountedState>> = const { RefCell::new(None) };
+    }
+    SEED.with(|slot| *slot.borrow_mut() = Some((handle, session.clone(), pub_scope, pub_val)));
+    HARNESS.with(|slot| *slot.borrow_mut() = None);
+
+    #[component]
+    fn SessionRenameHarness() -> impl IntoElement {
+        nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
+        let (handle, session, pub_scope, pub_val) =
+            SEED.with(|slot| slot.borrow_mut().take().unwrap());
+        let connected = signal(true);
+        let mut snap = snapshot();
+        snap.connected = computed(move || connected.get());
+        snap.connection_epoch = computed(|| 1);
+        let host = HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {})));
+        let binding = super::worker::SessionBinding::new(Some(handle));
+        binding.scope.set(pub_scope);
+        binding
+            .window
+            .store
+            .update(|store| store.apply(pub_val, false));
+
+        let plugin = SessionsPlugin::new();
+        let _ = plugin.state.set(binding.clone());
+        let mut registry = PluginRegistry::new();
+        registry.install(&plugin).unwrap();
+
+        let provider = registry.provider(SESSION_KIND).unwrap();
+        let instance =
+            provider.instantiate(crate::window::identity::resource(&session), host.clone());
+        let overlay = provider
+            .mount_shell_overlay(host.clone())
+            .expect("session rename overlay");
+        HARNESS.with(|slot| *slot.borrow_mut() = Some((host, binding, connected)));
+        let entries = Rc::new(instance.tab_menu_entries());
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "rename");
+        let open_entries = entries.clone();
+        let disabled_entries = entries;
+        let btn_ref = element_ref();
+        view()
+            .w_full()
+            .h_full()
+            .child(
+                nsh_base::button()
+                    .element_ref(&btn_ref)
+                    .accessibility_label(|| Some("Open session rename".into()))
+                    .disabled(move || (disabled_entries[0].disabled)())
+                    .on_press(move || (open_entries[0].on_select)(btn_ref)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label(|| Some("Toggle session connection".into()))
+                    .on_press(move || connected.update(|c| *c = !*c)),
+            )
+            .child(overlay)
+    }
+
+    let size = Size::new(Points(1000.0), Points(700.0));
+    let mut core = Core::new(ApproxTextEngine, size);
+    core.set_environment(nsh_core::element::Environment {
+        window: size,
+        os: nsh_core::platform::Os::MacOs,
+        idiom: nsh_core::platform::Idiom::Desktop,
+        ..Default::default()
+    });
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<SessionRenameHarness>(|| ()));
+
+    #[derive(Default)]
+    struct Capture {
+        labels: HashMap<NodeId, String>,
+        ids: HashMap<String, NodeId>,
+        input_values: HashMap<NodeId, String>,
+        disabled_state: HashMap<NodeId, bool>,
+        visible_text: HashMap<NodeId, String>,
+    }
+    impl Capture {
+        fn drain(&mut self, core: &mut Core<ApproxTextEngine>) {
+            for _ in 0..24 {
+                let mut events = Vec::new();
+                core.take_events(&mut events);
+                for event in events {
+                    match event {
+                        JsEvent::LayoutListener {
+                            host,
+                            id,
+                            listener,
+                            frame,
+                        } => {
+                            core.component_layout(host, id, &listener, frame);
+                        }
+                        JsEvent::Event(id, kind, payload) => {
+                            core.component_event(id, kind, &payload);
+                        }
+                        _ => {}
+                    }
+                }
+                core.run_component_tasks();
+                let Some(batch) = core.commit() else {
+                    continue;
+                };
+                for item in batch.items {
+                    match item {
+                        MountItem::ViewProps { id, props } => {
+                            self.ids.retain(|_, node| *node != id);
+                            if let Some(test_id) = props.test_id {
+                                self.ids.insert(test_id.to_string(), id);
+                            }
+                            if let Some(label) = props.accessibility.label {
+                                self.labels.insert(id, label.to_string());
+                            }
+                            self.disabled_state
+                                .insert(id, props.accessibility.state.disabled);
+                        }
+                        MountItem::AccessibilityLabel { id, label } => {
+                            if let Some(label) = label {
+                                self.labels.insert(id, label.to_string());
+                            } else {
+                                self.labels.remove(&id);
+                            }
+                        }
+                        MountItem::InputValue { id, text, .. } => {
+                            self.input_values.insert(id, text);
+                        }
+                        MountItem::Text { id, text, .. } => {
+                            self.visible_text.insert(id, text.text.to_string());
+                        }
+                        MountItem::Delete { id } => {
+                            self.labels.remove(&id);
+                            self.ids.retain(|_, node| *node != id);
+                            self.input_values.remove(&id);
+                            self.disabled_state.remove(&id);
+                            self.visible_text.remove(&id);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    let mut cap = Capture::default();
+    cap.drain(&mut core);
+
+    let (host, binding, connected) = HARNESS.with(|slot| slot.borrow_mut().take().unwrap());
+
+    let open_id = cap
+        .labels
+        .iter()
+        .find_map(|(id, label)| (label == "Open session rename").then_some(*id))
+        .expect("open button");
+    let toggle_conn_id = cap
+        .labels
+        .iter()
+        .find_map(|(id, label)| (label == "Toggle session connection").then_some(*id))
+        .expect("toggle connection button");
+
+    assert!(!cap.disabled_state[&open_id]);
+    assert!(core.component_event(toggle_conn_id, EventKind::Press, &EventPayload::None));
+    cap.drain(&mut core);
+    assert!(cap.disabled_state[&open_id]);
+    assert!(core.component_event(toggle_conn_id, EventKind::Press, &EventPayload::None));
+    cap.drain(&mut core);
+    assert!(!cap.disabled_state[&open_id]);
+
+    assert!(core.component_event(open_id, EventKind::Press, &EventPayload::None));
+    cap.drain(&mut core);
+
+    // ModalConfirm guard is active, dialog is open with initial title.
+    assert!(host.guards().is_active(GuardKind::ModalConfirm));
+    assert!(cap.disabled_state[&open_id]);
+    let input_id = *cap.ids.get("shared-name-input").unwrap_or_else(|| {
+        panic!(
+            "missing rename input field; ids={:?} labels={:?}",
+            cap.ids, cap.labels
+        )
+    });
+    assert_eq!(
+        cap.input_values.get(&input_id).map(String::as_str),
+        Some("Initial Title")
+    );
+
+    // Composition acquires GuardKind::ImeComposition.
+    assert!(core.component_event(
+        input_id,
+        EventKind::CompositionChange,
+        &EventPayload::Map(vec![
+            ("composing", PayloadValue::Bool(true)),
+            ("text", PayloadValue::Str("x".into())),
+        ]),
+    ));
+    cap.drain(&mut core);
+    assert!(host.guards().is_active(GuardKind::ImeComposition));
+    assert!(core.component_event(
+        input_id,
+        EventKind::CompositionChange,
+        &EventPayload::Map(vec![
+            ("composing", PayloadValue::Bool(false)),
+            ("text", PayloadValue::Str(String::new())),
+        ]),
+    ));
+    cap.drain(&mut core);
+    assert!(!host.guards().is_active(GuardKind::ImeComposition));
+
+    // Empty name -> Save disabled and submitting shows validation message.
+    core.input_changed(input_id, "   ", 1);
+    assert!(core.component_event(
+        input_id,
+        EventKind::ChangeText,
+        &EventPayload::Text {
+            text: "   ".into(),
+            count: 1,
+        },
+    ));
+    cap.drain(&mut core);
+    let save_id = cap
+        .labels
+        .iter()
+        .find_map(|(id, label)| (label == "Save").then_some(*id))
+        .expect("save button");
+    assert!(cap.disabled_state[&save_id]);
+    assert!(core.component_event(
+        input_id,
+        EventKind::SubmitEditing,
+        &EventPayload::Text {
+            text: "   ".into(),
+            count: 1,
+        },
+    ));
+    cap.drain(&mut core);
+    assert!(
+        cap.visible_text
+            .values()
+            .any(|t| t.contains("Enter a name before saving")),
+        "expected empty validation message, got {:?}",
+        cap.visible_text
+    );
+
+    // Valid name -> Save enabled and submits SetSessionTitle.
+    core.input_changed(input_id, "Renamed Session", 1);
+    assert!(core.component_event(
+        input_id,
+        EventKind::ChangeText,
+        &EventPayload::Text {
+            text: "Renamed Session".into(),
+            count: 1,
+        },
+    ));
+    cap.drain(&mut core);
+    assert!(!cap.disabled_state[&save_id]);
+    assert!(core.component_event(save_id, EventKind::Press, &EventPayload::None));
+    cap.drain(&mut core);
+    feature.poll(&mut worker_host);
+
+    let admitted = rt.block_on(async {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(admitted) = backend.try_next() {
+                return admitted;
+            }
+            assert!(Instant::now() < deadline, "rename command was not admitted");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    assert!(matches!(
+        &admitted.payload,
+        Command::SetSessionTitle { session: target, name }
+            if target == &session && name.as_deref() == Some("Renamed Session")
+    ));
+    admitted
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 12 }))
+        .unwrap();
+
+    // Poll until the spawned 30ms task / ticket settles and closes the modal.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while host.guards().is_active(GuardKind::ModalConfirm) {
+        assert!(
+            Instant::now() < deadline,
+            "session rename modal did not close"
+        );
+        rt.block_on(tokio::time::sleep(Duration::from_millis(10)));
+        cap.drain(&mut core);
+    }
+    assert!(!cap.labels.values().any(|l| l == "Rename session"));
+    drop((binding, connected));
+    feature.event(WorkerEvent::Shutdown, &mut worker_host);
+    feature.finished();
+}

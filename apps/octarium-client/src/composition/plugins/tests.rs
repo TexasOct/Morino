@@ -94,7 +94,7 @@ fn PluginProbe() -> impl IntoElement {
             .contains::<octarium_ui_text::markdown::ImageSourceHost>()
     );
     assert!(router.has_call("browser.links"));
-    assert_eq!(frame.mount_shell_overlays().len(), 1);
+    assert_eq!(frame.mount_shell_overlays().len(), 3);
     assert!(
         frame
             .registry()

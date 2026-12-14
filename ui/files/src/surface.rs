@@ -26,7 +26,7 @@ use octarium_ui_surface::{
     plugin::{
         DrawerSpec, GuardKind, GuardLease, GuardSnapshot, HostBridge, HostCommand, MountMode,
         OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
-        PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
+        PluginRegistry, ResourceKey, SurfaceSlot, TabMenuEntry, TabPresentation,
     },
 };
 use octarium_ui_syntax::service::SyntaxService;
@@ -350,6 +350,59 @@ impl PanelProvider for FileProvider {
         crate::view::files::close_summary(&crate::view::files::CloseSnapshot { documents })
     }
 
+    fn mount_shell_overlay(&self, host: HostBridge) -> Option<AnyElement> {
+        let state = shared_state(&self.state);
+        let mutations = state.mutations.active();
+
+        let modal_guard = Rc::new(RefCell::new(None::<GuardLease>));
+        let modal_host = host.clone();
+        effect(move || {
+            let active = mutations.with(|mutation| {
+                matches!(
+                    mutation.as_ref(),
+                    Some(crate::view::files::form::FileMutation::Delete { .. })
+                        | Some(crate::view::files::form::FileMutation::Rename {
+                            tab_guard: Some(_),
+                            ..
+                        })
+                )
+            });
+            if active {
+                if modal_guard.borrow().is_none() {
+                    *modal_guard.borrow_mut() =
+                        Some(modal_host.acquire_guard(GuardKind::ModalConfirm));
+                }
+            } else {
+                modal_guard.borrow_mut().take();
+            }
+        });
+
+        let ime_guard = Rc::new(RefCell::new(None::<GuardLease>));
+        let ime_host = host.clone();
+        effect(move || {
+            let composing = mutations.with(|mutation| {
+                matches!(
+                    mutation.as_ref(),
+                    Some(crate::view::files::form::FileMutation::Rename {
+                        tab_guard: Some(_),
+                        composing,
+                        ..
+                    }) if composing.get()
+                )
+            });
+            if composing {
+                if ime_guard.borrow().is_none() {
+                    *ime_guard.borrow_mut() =
+                        Some(ime_host.acquire_guard(GuardKind::ImeComposition));
+                }
+            } else {
+                ime_guard.borrow_mut().take();
+            }
+        });
+
+        Some(state.mutation_dialogs(host.snapshot.locale))
+    }
+
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
         let state = shared_state(&self.state);
         let fallback_workspace = host
@@ -478,6 +531,91 @@ impl PanelInstance for FileInstance {
         })
     }
 
+    fn tab_menu_entries(&self) -> Vec<TabMenuEntry> {
+        let (Some(workspace), Some(file)) = (self.workspace.clone(), self.file.clone()) else {
+            return Vec::new();
+        };
+        let disabled_state = self.state.clone();
+        let disabled_host = self.host.clone();
+        let disabled_workspace = workspace.clone();
+        let guards = self.host.guards().snapshot();
+        let select_state = self.state.clone();
+        let select_host = self.host.clone();
+        vec![TabMenuEntry {
+            id: "rename",
+            icon: "pencil",
+            label: UiText::message(MessageId::NavigatorRenameOpen),
+            disabled: Rc::new(move || {
+                let scope = disabled_state.scope.get();
+                let view_scope = disabled_state.view.get().scope;
+                let guard_snapshot = guards.get();
+                let blocked = guard_snapshot.is_active(GuardKind::NavigationBlock)
+                    || guard_snapshot.is_active(GuardKind::ModalConfirm)
+                    || guard_snapshot.is_active(GuardKind::ImeComposition);
+                !disabled_host.snapshot.connected.get()
+                    || blocked
+                    || disabled_state.mutations.active().with(|m| {
+                        m.as_ref()
+                            .is_some_and(crate::view::files::form::FileMutation::is_pending)
+                    })
+                    || scope.service.is_none()
+                    || scope.workspace.as_ref() != Some(&disabled_workspace)
+                    || view_scope.as_ref().is_none_or(|view_scope| {
+                        view_scope.workspace != disabled_workspace
+                            || view_scope.request != disabled_host.snapshot.connection_epoch.get()
+                    })
+            }),
+            on_select: Rc::new(move |trigger| {
+                let guards = select_host.guards().snapshot();
+                let blocked = !select_host.snapshot.connected.get_untracked()
+                    || guards.with_untracked(|g| {
+                        g.is_active(GuardKind::ImeComposition)
+                            || g.is_active(GuardKind::NavigationBlock)
+                            || g.is_active(GuardKind::ModalConfirm)
+                    });
+                let Some(scope) = select_state
+                    .view
+                    .with_untracked(|v| v.scope.clone())
+                    .filter(|s| {
+                        s.workspace == workspace
+                            && s.request == select_host.snapshot.connection_epoch.get_untracked()
+                    })
+                else {
+                    select_host.dispatch(HostCommand::ShowToast {
+                        message: crate::view::files::ResourceError::Stale.message(),
+                        level: FeedbackLevel::Warning,
+                    });
+                    return;
+                };
+                let guard_state = select_state.clone();
+                let guard_host = select_host.clone();
+                let guard_scope = scope.clone();
+                let guard = Rc::new(move || {
+                    let current_scope = guard_state.scope.get_untracked();
+                    let current_view = guard_state.view.with_untracked(|v| v.scope.clone());
+                    guard_host.snapshot.connected.get_untracked()
+                        && current_scope.service.is_some()
+                        && current_scope.workspace.as_ref() == Some(&guard_scope.workspace)
+                        && current_view.as_ref() == Some(&guard_scope)
+                });
+                if let Err(message) = select_state.open_mutation(
+                    crate::view::files::form::MutationStart::RenameTab {
+                        scope,
+                        file: file.clone(),
+                        guard,
+                    },
+                    trigger,
+                    blocked,
+                ) {
+                    select_host.dispatch(HostCommand::ShowToast {
+                        message,
+                        level: FeedbackLevel::Warning,
+                    });
+                }
+            }),
+        }]
+    }
+
     fn close_kind(&self) -> CloseKind {
         if !self.dirty.get_untracked() {
             return CloseKind::Direct;
@@ -586,14 +724,27 @@ impl PanelInstance for FilesDrawerInstance {
             feedback_host.dispatch(HostCommand::ShowToast { message, level });
         })));
         provide_context(self.state.inline_create(self.copy));
+        provide_context(self.state.inline_rename(self.copy));
+        provide_context(self.state.resource_mutators(self.guards));
         let create_composing = self.state.create.active();
+        let rename_mutations = self.state.mutations.active();
         let composing_guard = self.host.clone();
         let lease = Rc::new(RefCell::new(None::<GuardLease>));
         effect(move || {
-            let active = create_composing
+            let create_active = create_composing
                 .get()
                 .is_some_and(|form| form.composing.get());
-            if active {
+            let rename_active = rename_mutations.with(|mutation| {
+                matches!(
+                    mutation.as_ref(),
+                    Some(crate::view::files::form::FileMutation::Rename {
+                        tab_guard: None,
+                        composing,
+                        ..
+                    }) if composing.get()
+                )
+            });
+            if create_active || rename_active {
                 if lease.borrow().is_none() {
                     *lease.borrow_mut() =
                         Some(composing_guard.acquire_guard(GuardKind::ImeComposition));

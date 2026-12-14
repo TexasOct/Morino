@@ -1,7 +1,7 @@
 //! Optional presentation seam for a backend-owned native attachment. The default
 //! host uses the original native element unchanged; no input/runtime state lives
 //! here and backend APIs must stay in the application adapter.
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
 use nsh_core::prelude::*;
 
@@ -15,34 +15,16 @@ pub type ClipPresenter =
 #[derive(Clone)]
 pub struct ClipScope(pub Rc<ClipPresenter>);
 
-thread_local! {
-    /// Focus listeners for the native bodies currently being mounted. A
-    /// surface owns the pane boundary; the kit only carries the callback from
-    /// that boundary to the shared `present` seam.
-    static FOCUS_LISTENERS: RefCell<Vec<Rc<dyn Fn()>>> = const { RefCell::new(Vec::new()) };
-}
+/// The surface-owned focus boundary visible to native components mounted
+/// beneath it. It lives in the NSH context graph, so lazy regions (`when`,
+/// `each`, `dynamic`) keep their panel's boundary even when they mount long
+/// after the panel body was built.
+#[derive(Clone)]
+pub struct FocusListener(pub Rc<dyn Fn()>);
 
-/// Runs `build` with a surface-owned focus listener visible to every native
-/// presentation built inside it. A native component that reports `focused`
-/// therefore activates its pane without the owning feature writing a hook.
-pub fn with_focus_listener<R>(listener: Rc<dyn Fn()>, build: impl FnOnce() -> R) -> R {
-    struct Pop;
-
-    impl Drop for Pop {
-        fn drop(&mut self) {
-            FOCUS_LISTENERS.with(|stack| {
-                stack.borrow_mut().pop();
-            });
-        }
-    }
-
-    FOCUS_LISTENERS.with(|stack| stack.borrow_mut().push(listener));
-    let _pop = Pop;
-    build()
-}
-
-fn current_focus_listener() -> Option<Rc<dyn Fn()>> {
-    FOCUS_LISTENERS.with(|stack| stack.borrow().last().cloned())
+/// Provides the focus listener to native bodies built in the current owner.
+pub fn provide_focus_listener(listener: Rc<dyn Fn()>) {
+    crate::scope::provide_in_scope(FocusListener(listener));
 }
 
 pub fn clip_scope(
@@ -61,8 +43,8 @@ pub fn present(
     slot: View,
     default: impl FnOnce(NativeView) -> NativeView,
 ) -> AnyElement {
-    let native = match current_focus_listener() {
-        Some(listener) => native.on_native_event(move |event: &NativeEvent| {
+    let native = match crate::scope::from_scope::<FocusListener>() {
+        Some(FocusListener(listener)) => native.on_native_event(move |event: &NativeEvent| {
             if event.name.as_ref() == "focused" {
                 listener();
             }

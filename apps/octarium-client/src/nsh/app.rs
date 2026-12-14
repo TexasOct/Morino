@@ -93,6 +93,10 @@ pub(in crate::nsh) fn surface_shell(state: ShellState, copy: Locale) -> View {
 }
 
 fn surface_shell_view(state: ShellState, copy: Locale) -> View {
+    // Every internal component under the window inherits this scope. Panel
+    // boundaries and other internal wrappers extend it instead of installing
+    // their own ad-hoc context mechanisms.
+    octarium_ui_kit::scope::provide_scope(octarium_ui_kit::scope::UiScope::default());
     state.bind_overlays();
     let foreground = state.window_foreground;
     effect(move || {

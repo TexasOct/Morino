@@ -9,7 +9,7 @@
 //! - Native retained bodies report through their shared `focused` event; the
 //!   kit forwards it to the same boundary while the body mounts.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 
@@ -25,7 +25,7 @@ pub(crate) fn boundary(
     sink: Rc<dyn Fn(HostCommand)>,
     guards: GuardArbitrator,
     can_activate: impl Fn() -> bool + 'static,
-    mount: impl FnOnce() -> AnyElement,
+    mount: impl FnOnce() -> AnyElement + 'static,
 ) -> AnyElement {
     let activate: Rc<dyn Fn()> = Rc::new(move || {
         if !can_activate() || navigation_blocked(&guards) {
@@ -36,7 +36,21 @@ pub(crate) fn boundary(
     let focus = element_ref();
     let entering = activate.clone();
     focus.on_focus_in(move || entering());
-    let body = octarium_ui_kit::native::with_focus_listener(activate, mount);
+    // The region gives this body its own owner, so the focus listener context
+    // reaches lazy descendants (a composer's `each`, a browser's `when`) and
+    // is disposed with the body.
+    let mount = RefCell::new(Some(mount));
+    let body = when(
+        || true,
+        move || {
+            octarium_ui_kit::native::provide_focus_listener(activate.clone());
+            let mount = mount
+                .borrow_mut()
+                .take()
+                .expect("a focus boundary body mounts once");
+            mount()
+        },
+    );
     view()
         .flex_col()
         .flex_1()

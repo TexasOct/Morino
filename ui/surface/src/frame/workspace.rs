@@ -247,9 +247,11 @@ impl WorkspaceFrame {
             |slot| slot.key.clone(),
             move |slot, _| {
                 let key = slot.get_untracked().key;
-                let frame = frame.borrow();
-                let sink = frame.state.command_sink();
-                let guards = frame.state.guards().clone();
+                let (sink, guards) = {
+                    let frame = frame.borrow();
+                    (frame.state.command_sink(), frame.state.guards().clone())
+                };
+                let mount_frame = frame.clone();
                 let focus_slot = slot;
                 let body = crate::frame::focus::boundary(
                     key.resource.clone(),
@@ -257,6 +259,7 @@ impl WorkspaceFrame {
                     guards,
                     move || focus_slot.get_untracked().visible,
                     move || {
+                        let frame = mount_frame.borrow();
                         let slot_body = frame
                             .retained
                             .slot(&key)
@@ -1566,14 +1569,24 @@ impl WorkspaceFrame {
             .overflow_hidden()
             .child(header);
         if let Some(resource) = &card.inline
-            && let Some(instance) = self.state.instance_for_resource(resource)
+            && self.state.instance_for_resource(resource).is_some()
         {
+            let mount_frame = frame_ref.clone();
+            let mount_resource = resource.clone();
             body = body.child(crate::frame::focus::boundary(
                 resource.clone(),
                 sink,
                 focus_guards,
                 || true,
-                || instance.instance.mount(),
+                move || {
+                    let frame = mount_frame.borrow();
+                    frame
+                        .state
+                        .instance_for_resource(&mount_resource)
+                        .expect("projected inline instance")
+                        .instance
+                        .mount()
+                },
             ));
         }
         view()

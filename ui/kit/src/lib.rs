@@ -15,6 +15,7 @@ pub mod menu;
 pub mod native;
 pub mod occlusion;
 pub mod row;
+pub mod scope;
 pub mod style;
 pub mod surface;
 pub mod viewport;

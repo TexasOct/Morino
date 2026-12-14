@@ -13,6 +13,8 @@ use super::{StreamError, StreamProjection, content};
 pub(super) struct Tool {
     call: acp::ToolCall,
     id: String,
+    #[serde(default)]
+    turn_id: String,
     name: String,
     guardian_review: bool,
     call_key: String,
@@ -32,14 +34,24 @@ impl StreamProjection {
         if source_id.trim().is_empty() {
             return Err(StreamError::InvalidContent);
         }
+        let current_turn_id = self.turn.as_ref().map(|turn| turn.id.clone());
+        let mut reused_across_turns = false;
         if let Some(previous) = self.tool(&source_id)? {
-            if previous.call == call {
-                return Ok(Vec::new());
+            if previous.ended
+                && current_turn_id
+                    .as_deref()
+                    .is_some_and(|turn_id| !turn_id.is_empty() && previous.turn_id != turn_id)
+            {
+                reused_across_turns = true;
+            } else {
+                if previous.call == call {
+                    return Ok(Vec::new());
+                }
+                return self.tool_snapshot(source_id, call, false);
             }
-            return self.tool_snapshot(source_id, call, false);
         }
         let turn = self.turn.as_ref().ok_or(StreamError::NoActivePrompt)?;
-        let id = if self.replaying {
+        let id = if self.replaying && !reused_across_turns {
             self.key(&["history", "tool", &source_id])
         } else {
             self.key(&[&turn.id, "tool", &source_id])
@@ -73,6 +85,7 @@ impl StreamProjection {
             &Tool {
                 call: call.clone(),
                 id,
+                turn_id: turn.id.clone(),
                 name,
                 guardian_review,
                 call_key,
@@ -115,6 +128,9 @@ impl StreamProjection {
     ) -> Result<Vec<SessionEvent>, StreamError> {
         let mut tool = self.tool(&source_id)?.ok_or(StreamError::OrphanTool)?;
         if tool.ended && !self.replaying {
+            if call.status == tool.call.status {
+                return Err(StreamError::LateEndedToolUpdate);
+            }
             return Err(StreamError::ConflictingTool);
         }
         let id = tool.id.clone();

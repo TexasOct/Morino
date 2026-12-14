@@ -27,7 +27,7 @@ const TTL: Duration = octarium_api::HISTORY_RETENTION.ttl;
 // and retirement, but give construction and residency their own workspace cap.
 const INDEX_VIEWS: usize = 2;
 const INDEX_BYTES: u64 = 512 * 1024 * 1024;
-const INDEX_RECORDS: usize = 128 * 1024;
+pub(in crate::backend) const INDEX_RECORDS: usize = 128 * 1024;
 
 type Reader = Arc<Mutex<View>>;
 

@@ -242,6 +242,7 @@ struct RuntimeTrace {
     poll_barrier: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
     host_managed_queue: bool,
     refuse_dispatch_hold: bool,
+    fail_after_history_invalid_command: bool,
     dispatch_holds: Arc<std::sync::atomic::AtomicUsize>,
 }
 
@@ -434,6 +435,12 @@ impl RuntimeAdapter for FakeRuntime {
         session_id: &SessionId,
         command: octarium_agent_protocol::SessionIntent,
     ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
+        let after_anchor = matches!(
+            command,
+            octarium_agent_protocol::SessionIntent::ReadHistory {
+                anchor: octarium_agent_protocol::HistoryAnchor::After(_),
+            }
+        );
         // Test-only semantic trace tags exercise optional neutral controls;
         // the production Pi encoder deliberately does not implement them.
         let command = match command {
@@ -450,6 +457,9 @@ impl RuntimeAdapter for FakeRuntime {
             return Err(error);
         }
         let mut trace = self.trace.lock().unwrap();
+        if after_anchor && trace.fail_after_history_invalid_command {
+            return Err(RuntimeCommandError::InvalidCommand);
+        }
         let id = format!("issued-{}", trace.commands.len() + 1);
         trace
             .commands

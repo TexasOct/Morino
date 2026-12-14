@@ -70,18 +70,17 @@ impl StreamProjection {
                 }
             }
             acp::SessionUpdate::ToolCall(call) => {
-                self.turn.is_none()
-                    || self
-                        .tools
-                        .get::<bool>("imported-tools", &call.tool_call_id.to_string())
-                        .map_err(StreamError::Storage)?
-                        .unwrap_or(false)
+                if self.turn.is_none() {
+                    true
+                } else {
+                    let source_id = call.tool_call_id.to_string();
+                    self.imported_tools.contains(&source_id)
+                        && self.tool(&source_id)?.is_some_and(|tool| !tool.ended)
+                }
             }
             acp::SessionUpdate::ToolCallUpdate(update) => self
-                .tools
-                .get::<bool>("imported-tools", &update.tool_call_id.to_string())
-                .map_err(StreamError::Storage)?
-                .unwrap_or(false),
+                .imported_tools
+                .contains(&update.tool_call_id.to_string()),
             acp::SessionUpdate::Plan(_) => self.turn.is_none(),
             _ => false,
         })
@@ -153,7 +152,6 @@ impl StreamProjection {
         let mut batch = empty_history();
         let mut source = Vec::new();
         let mut positions = BTreeMap::<String, usize>::new();
-        let mut retained = 0usize;
         let fallback_keys = fallback_user_keys(&updates)?;
         let mut user_open: Option<(Option<String>, String)> = None;
         for position in 0..updates.len() {
@@ -168,6 +166,9 @@ impl StreamProjection {
                         .as_ref()
                         .is_some_and(|(previous, _)| previous == &source_id);
                     if !same_user {
+                        if let Some(turn) = &mut self.turn {
+                            flush_turn(turn, &mut batch, &mut positions)?;
+                        }
                         let id = if let Some(source_id) = &source_id {
                             self.key(&["history", "user", source_id])
                         } else {
@@ -183,6 +184,8 @@ impl StreamProjection {
                             receipt: 0,
                             id,
                             messages: BTreeMap::new(),
+                            approx_bytes: BTreeMap::new(),
+                            evicted: Vec::new(),
                             order: Vec::new(),
                             focus: None,
                             segment: 0,
@@ -216,13 +219,7 @@ impl StreamProjection {
                         .push(
                             serde_json::to_value(chunk).map_err(|_| StreamError::InvalidContent)?,
                         );
-                    store(
-                        &mut batch,
-                        &mut positions,
-                        &mut retained,
-                        id.clone(),
-                        message,
-                    )?;
+                    store(&mut batch, &mut positions, id.clone(), message)?;
                     user_open = Some((source_id, id));
                 }
                 acp::SessionUpdate::AgentMessageChunk(_)
@@ -237,6 +234,8 @@ impl StreamProjection {
                             receipt: 0,
                             id,
                             messages: BTreeMap::new(),
+                            approx_bytes: BTreeMap::new(),
+                            evicted: Vec::new(),
                             order: Vec::new(),
                             focus: None,
                             segment: 0,
@@ -244,11 +243,14 @@ impl StreamProjection {
                     }
                     // An ID-less assistant segment cannot span a tool boundary:
                     // merging it would move later text ahead of that tool.
+                    // Flush pending turn accumulators at tool boundaries so batch
+                    // ordering stays exact without O(N^2) per-chunk encoding.
                     if matches!(
                         update.update,
                         acp::SessionUpdate::ToolCall(_) | acp::SessionUpdate::ToolCallUpdate(_)
                     ) {
                         let turn = self.turn.as_mut().ok_or(StreamError::NoActivePrompt)?;
+                        flush_turn(turn, &mut batch, &mut positions)?;
                         turn.segment += 1;
                         turn.focus = None;
                     }
@@ -258,7 +260,7 @@ impl StreamProjection {
                                 if let SessionEntryKind::Message(message) = entry.kind {
                                     let id =
                                         entry.meta.id.clone().ok_or(StreamError::InvalidContent)?;
-                                    store(&mut batch, &mut positions, &mut retained, id, message)?;
+                                    store(&mut batch, &mut positions, id, message)?;
                                 }
                             }
                             event @ SessionEvent::PlanUpdated(_) => {
@@ -267,18 +269,12 @@ impl StreamProjection {
                             _ => {}
                         }
                     }
-                    if let Some(turn) = &self.turn {
-                        for (id, accumulated) in &turn.messages {
-                            let mut message = accumulated.clone();
-                            // Historical chunks alone prove no prompt outcome.
+                    if let Some(turn) = &mut self.turn
+                        && !turn.evicted.is_empty()
+                    {
+                        for (id, mut message) in turn.evicted.drain(..) {
                             message.state = None;
-                            store(
-                                &mut batch,
-                                &mut positions,
-                                &mut retained,
-                                id.clone(),
-                                message,
-                            )?;
+                            store(&mut batch, &mut positions, id, message)?;
                         }
                     }
                 }
@@ -291,6 +287,9 @@ impl StreamProjection {
                 }
                 _ => source.push(StreamEvent::Source(Event::Update(Box::new(update)))),
             }
+        }
+        if let Some(turn) = &mut self.turn {
+            flush_turn(turn, &mut batch, &mut positions)?;
         }
         let mut parent = None;
         for entry in &mut batch.entries {
@@ -325,8 +324,9 @@ impl StreamProjection {
                     && message
                         .raw
                         .value()
-                        .get("chunks")
-                        .is_some_and(serde_json::Value::is_array)
+                        .get("replayed")
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true)
                     && let Some(id) = &entry.meta.id
                 {
                     self.tools
@@ -335,6 +335,8 @@ impl StreamProjection {
                 }
             }
             turn.messages.clear();
+            turn.approx_bytes.clear();
+            turn.evicted.clear();
         }
         batch.leaf_id = parent.clone();
         self.parent = parent;
@@ -387,10 +389,27 @@ fn fallback_user_keys(
     Ok(keys)
 }
 
+fn flush_turn(
+    turn: &mut Turn,
+    batch: &mut HistoryBatch,
+    positions: &mut BTreeMap<String, usize>,
+) -> Result<(), StreamError> {
+    for (id, mut message) in turn.evicted.drain(..) {
+        message.state = None;
+        store(batch, positions, id, message)?;
+    }
+    for (id, accumulated) in &turn.messages {
+        let mut message = accumulated.clone();
+        // Historical chunks alone prove no prompt outcome.
+        message.state = None;
+        store(batch, positions, id.clone(), message)?;
+    }
+    Ok(())
+}
+
 fn store(
     batch: &mut HistoryBatch,
     positions: &mut BTreeMap<String, usize>,
-    retained: &mut usize,
     id: String,
     mut message: NormalizedMessage,
 ) -> Result<(), StreamError> {
@@ -407,19 +426,12 @@ fn store(
         meta: EntryMeta::new(Some(id.clone()), None, None, encoded),
         kind: SessionEntryKind::Message(message),
     };
-    let old = positions.get(&id).map_or(0, |index| {
-        crate::history::entry_bytes(&batch.entries[*index])
-    });
-    let bytes = retained
-        .saturating_sub(old)
-        .saturating_add(crate::history::entry_bytes(&entry));
     if let Some(index) = positions.get(&id) {
         batch.entries[*index] = entry;
     } else {
         positions.insert(id, batch.entries.len());
         batch.entries.push(entry);
     }
-    *retained = bytes;
     Ok(())
 }
 

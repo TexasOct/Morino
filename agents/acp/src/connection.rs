@@ -160,6 +160,7 @@ pub struct AcpConnection {
     pending: Arc<AtomicU64>,
     configuration: Arc<AtomicU64>,
     auto_approve: Arc<AtomicBool>,
+    space_notify: Arc<tokio::sync::Notify>,
     prompt_custody: AtomicBool,
     configuration_custody: AtomicBool,
     wake: Arc<Mutex<Option<EventWake>>>,
@@ -235,6 +236,7 @@ impl AcpConnection {
         let decision_slots = Arc::new(AtomicUsize::new(0));
         let event_lock = Arc::new(Mutex::new(()));
         let auto_approve = Arc::new(AtomicBool::new(false));
+        let space_notify = Arc::new(tokio::sync::Notify::new());
         let shared = Shared {
             events: events_tx,
             bytes: bytes.clone(),
@@ -250,6 +252,7 @@ impl AcpConnection {
             order: Arc::new(AtomicU64::new(1)),
             event_lock: event_lock.clone(),
             cancel_requested: cancel_requested.clone(),
+            space_notify: space_notify.clone(),
         };
         let terminal = closed.clone();
         let exiting = shared.clone();
@@ -330,6 +333,7 @@ impl AcpConnection {
                 pending,
                 configuration,
                 auto_approve,
+                space_notify,
                 prompt_custody: AtomicBool::new(false),
                 configuration_custody: AtomicBool::new(false),
                 wake,
@@ -588,12 +592,21 @@ impl AcpConnection {
 
     /// Drain accepted updates before terminal connection evidence. Never blocks.
     pub fn poll(&self) -> Vec<Event> {
+        self.poll_with_bytes()
+            .into_iter()
+            .map(|(event, _)| event)
+            .collect()
+    }
+
+    pub(crate) fn poll_with_bytes(&self) -> Vec<(Event, usize)> {
         let terminal = self.closed.lock().unwrap_or_else(|e| e.into_inner()).take();
         let lock = self.event_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut queued = Vec::new();
         while let Ok(event) = self.events.try_recv() {
             queued.push(event);
         }
+        let freed_bytes: usize = queued.iter().map(|event| event.bytes).sum();
+        let drained_ordinary = !queued.is_empty();
         queued.extend(std::mem::take(
             &mut *self
                 .permission_terminal
@@ -601,10 +614,15 @@ impl AcpConnection {
                 .unwrap_or_else(|e| e.into_inner()),
         ));
         queued.sort_unstable_by_key(|event| event.order);
+        if freed_bytes > 0 {
+            self.bytes.fetch_sub(freed_bytes, Ordering::AcqRel);
+        }
         drop(lock);
-        let mut result = Vec::new();
+        if drained_ordinary {
+            self.space_notify.notify_waiters();
+        }
+        let mut result = Vec::with_capacity(queued.len() + 3);
         for queued in queued {
-            self.bytes.fetch_sub(queued.bytes, Ordering::AcqRel);
             match &queued.event {
                 Event::PromptFinished { .. } => self.prompt_custody.store(false, Ordering::Release),
                 Event::ConfigurationFinished { .. } | Event::ModeFinished { .. } => {
@@ -618,13 +636,15 @@ impl AcpConnection {
                 }
                 _ => {}
             }
+            let bytes = queued.bytes;
             match &queued.event {
-                Event::Update(update) if update.session_id != self.session_id => {
-                    result.push(Event::ForeignSession {
+                Event::Update(update) if update.session_id != self.session_id => result.push((
+                    Event::ForeignSession {
                         session: update.session_id.clone(),
-                    })
-                }
-                _ => result.push(queued.event),
+                    },
+                    bytes,
+                )),
+                _ => result.push((queued.event, bytes)),
             }
         }
         if let Some(terminal) = terminal {
@@ -632,28 +652,31 @@ impl AcpConnection {
             // accepted evidence is included and ordered before Closed.
             if terminal.pending != 0 {
                 self.prompt_custody.store(false, Ordering::Release);
-                result.push(Event::PromptFinished {
-                    id: terminal.pending,
-                    result: Err(terminal
-                        .result
-                        .as_ref()
-                        .err()
-                        .cloned()
-                        .unwrap_or_else(|| "ACP connection closed before prompt finished".into())),
-                });
+                result.push((
+                    Event::PromptFinished {
+                        id: terminal.pending,
+                        result: Err(terminal.result.as_ref().err().cloned().unwrap_or_else(|| {
+                            "ACP connection closed before prompt finished".into()
+                        })),
+                    },
+                    0,
+                ));
             }
             if terminal.configuration != 0 {
                 self.configuration_custody.store(false, Ordering::Release);
-                result.push(Event::ConfigurationFinished {
-                    id: terminal.configuration,
-                    result: Err(ConfigurationError::Unknown {
-                        message: terminal.result.as_ref().err().cloned().unwrap_or_else(|| {
-                            "ACP connection closed before configuration finished".into()
+                result.push((
+                    Event::ConfigurationFinished {
+                        id: terminal.configuration,
+                        result: Err(ConfigurationError::Unknown {
+                            message: terminal.result.as_ref().err().cloned().unwrap_or_else(|| {
+                                "ACP connection closed before configuration finished".into()
+                            }),
                         }),
-                    }),
-                });
+                    },
+                    0,
+                ));
             }
-            result.push(Event::Closed(terminal.result));
+            result.push((Event::Closed(terminal.result), 0));
         }
         result
     }
@@ -663,6 +686,7 @@ impl AcpConnection {
     pub fn shutdown(&mut self, timeout: Duration) -> Result<(), ConnectionError> {
         self.commands.close();
         let _ = self.stop.try_send(());
+        self.space_notify.notify_waiters();
         if self.worker.is_none() {
             return Ok(());
         }

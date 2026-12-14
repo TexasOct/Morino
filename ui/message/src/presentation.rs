@@ -1642,6 +1642,15 @@ impl Presentation {
                     }
                 }
             }
+            if matching.is_none()
+                && matches!(item, TimelineItem::WorkDuration(_))
+                && index + 1 == timeline.len()
+                && revision.work_started_at.is_none()
+                && let Some(timer_key) = self.work_timer_key.take()
+                && let [atom] = atoms.as_mut_slice()
+            {
+                atom.row.key = timer_key;
+            }
             if matching.is_none() {
                 for handoff in revision.completed.iter().filter(|h| {
                     h.timeline_index == index
@@ -2793,6 +2802,8 @@ impl Presentation {
                 sources: vec![],
                 body: DisplayBody::LiveWorkTimer,
             });
+        } else {
+            self.work_timer_key = None;
         }
         for row in &mut rows {
             row.sent_at = reported_sent_at(row, conversation, &send_times);

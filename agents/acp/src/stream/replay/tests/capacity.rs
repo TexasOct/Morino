@@ -308,3 +308,140 @@ fn one_imported_message_still_has_a_working_set_limit() {
         Err(StreamError::Capacity)
     ));
 }
+
+#[test]
+fn large_multi_chunk_replay_keeps_compact_metadata_and_lossless_content() {
+    let mut values = Vec::new();
+    for _ in 0..400 {
+        let mut value = text("agent_message_chunk", &"a".repeat(1024));
+        value["messageId"] = json!("big-msg");
+        values.push(value);
+    }
+    let mut projection = StreamProjection::new(acp::SessionId::new("native"), "compact".into());
+    let (batch, _) = projection
+        .replay(updates(values), "authority".into())
+        .unwrap();
+    assert_eq!(batch.entries.len(), 1);
+    let octarium_domain::session::history::SessionEntryKind::Message(message) =
+        &batch.entries[0].kind
+    else {
+        panic!("expected message entry");
+    };
+    assert_eq!(message.plain_text().len(), 400 * 1024);
+    assert_eq!(message.raw.value()["replayed"], json!(true));
+    assert_eq!(message.raw.value()["chunkCount"], json!(400));
+    assert!(
+        message.raw.value().get("chunks").is_none(),
+        "replayed entries must not retain raw chunk arrays"
+    );
+}
+
+#[test]
+fn benign_trailing_updates_and_late_tool_metadata_are_ignored_without_poisoning_stream() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = crate::protocol::AcpAgentConfig::new("python3").args([
+        format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
+        "complete".into(),
+    ]);
+    let mut stream = AcpStream::connect(
+        config,
+        crate::connection::SessionOptions::new(directory.path()),
+        "benign-ignore".into(),
+    )
+    .unwrap();
+    stream
+        .prompt(vec![acp::ContentBlock::Text(acp::TextContent::new(
+            "first",
+        ))])
+        .unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut finished_first = false;
+    while !finished_first {
+        for event in stream.poll() {
+            match event {
+                StreamEvent::Refused(error) => panic!("unexpected refusal: {error}"),
+                StreamEvent::Source(Event::PromptFinished {
+                    id: 1,
+                    result: Ok(_),
+                }) => {
+                    finished_first = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(stream.projection.turn.is_none());
+
+    let session_id = stream.session_id().clone();
+    let late_tool_meta: acp::SessionNotification = serde_json::from_value(json!({
+        "sessionId": session_id,
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "tool-1",
+            "_meta": {"terminal_exit": {"terminal_id": "term-1", "exit_code": 0}}
+        }
+    }))
+    .unwrap();
+    let trailing_chunk: acp::SessionNotification = serde_json::from_value(json!({
+        "sessionId": stream.session_id(),
+        "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "trailing"}
+        }
+    }))
+    .unwrap();
+
+    stream
+        .sources
+        .push_back(Event::Update(Box::new(late_tool_meta)));
+    stream
+        .sources
+        .push_back(Event::Update(Box::new(trailing_chunk)));
+    stream.batch_open = true;
+
+    let drained = stream.poll();
+    assert!(!stream.poisoned);
+    assert!(
+        !drained
+            .iter()
+            .any(|event| matches!(event, StreamEvent::Refused(_)))
+    );
+    assert!(drained.iter().any(|event| matches!(
+        event,
+        StreamEvent::Ignored(StreamError::LateEndedToolUpdate)
+    )));
+    assert!(
+        drained
+            .iter()
+            .any(|event| matches!(event, StreamEvent::Ignored(StreamError::NoActivePrompt)))
+    );
+
+    stream
+        .prompt(vec![acp::ContentBlock::Text(acp::TextContent::new(
+            "second",
+        ))])
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut finished_second = false;
+    while !finished_second {
+        for event in stream.poll() {
+            match event {
+                StreamEvent::Refused(error) => panic!("unexpected refusal: {error}"),
+                StreamEvent::Source(Event::PromptFinished {
+                    id: 2,
+                    result: Ok(_),
+                }) => {
+                    finished_second = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!stream.poisoned);
+    stream.shutdown(std::time::Duration::from_secs(3)).unwrap();
+}

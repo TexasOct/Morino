@@ -11,6 +11,18 @@ use crate::sessions::service::CommandAttemptError;
 use crate::sessions::service::ExecutionFeedback;
 use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
+fn should_recover_head_from_refusal(command: &SessionIntent, feedback: &ExecutionFeedback) -> bool {
+    matches!(
+        command,
+        SessionIntent::ReadHistory {
+            anchor: octarium_agent_protocol::HistoryAnchor::After(_),
+        }
+    ) && matches!(
+        feedback,
+        ExecutionFeedback::Rejected(message) if message == "invalid runtime command"
+    )
+}
+
 pub(in crate::backend) struct DeferredHistoryRead {
     source: HistoryReadSource,
     context: u64,
@@ -67,9 +79,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     });
                 Ok(None)
             }
-            Err(CommandAttemptError::Refused(feedback)) => self
-                .refuse_history_read(id, context, feedback)
-                .map(|()| None),
+            Err(CommandAttemptError::Refused(feedback)) => {
+                if should_recover_head_from_refusal(&command, &feedback)
+                    && self.state.history.history_recovery.insert(id.clone())
+                {
+                    return self.send_history_read(
+                        id,
+                        SessionIntent::ReadHistory {
+                            anchor: octarium_agent_protocol::HistoryAnchor::Head,
+                        },
+                    );
+                }
+                self.refuse_history_read(id, context, feedback)
+                    .map(|()| None)
+            }
         }
     }
 
@@ -144,9 +167,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     self.state.history.deferred_history_reads.insert(id, read);
                 }
                 Err(CommandAttemptError::Refused(feedback)) => {
-                    let _ = self.refuse_history_read(&id, read.context, feedback);
-                    if !changed.contains(&id) {
-                        changed.push(id);
+                    if should_recover_head_from_refusal(&read.command, &feedback)
+                        && self.state.history.history_recovery.insert(id.clone())
+                    {
+                        let _ = self.send_history_read(
+                            &id,
+                            SessionIntent::ReadHistory {
+                                anchor: octarium_agent_protocol::HistoryAnchor::Head,
+                            },
+                        );
+                    } else {
+                        let _ = self.refuse_history_read(&id, read.context, feedback);
+                        if !changed.contains(&id) {
+                            changed.push(id);
+                        }
                     }
                 }
             }

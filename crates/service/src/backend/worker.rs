@@ -239,6 +239,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.refresh_session_read_registry(std::time::Instant::now());
         let mut history_probes = 8;
         let mut history_scan = 64;
+        let mut ended_history_checks: Vec<(SessionId, u64)> = Vec::new();
         while let Some(event) =
             self.take_admitted_runtime_event(&mut history_probes, &mut history_scan)
         {
@@ -379,8 +380,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                     settled,
                                     self.settled_now(),
                                 );
-                                if ended {
-                                    self.observe_ended_history(&id, generation);
+                                if ended
+                                    && !ended_history_checks.contains(&(id.clone(), generation))
+                                {
+                                    ended_history_checks.push((id.clone(), generation));
                                 }
                             }
                             if extension_arrived
@@ -477,6 +480,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if self.state.services.runtime.queued_events() == 0 {
             // No retained batch can resume, so its receipt ends here.
             self.state.history.preview_receipt_scopes.clear();
+        }
+        for (id, generation) in ended_history_checks {
+            self.observe_ended_history(&id, generation);
         }
         self.finish_queue_response_drains();
         if self.state.queue.queue_reconciliation.reclaim_withdrawn() {

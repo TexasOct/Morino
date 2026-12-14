@@ -507,6 +507,41 @@ fn capacity_failure_preserves_accepted_events_and_terminates_the_prompt() {
 }
 
 #[test]
+fn slow_draining_consumer_survives_burst_via_bounded_backpressure() {
+    let mut connection = open("flood");
+    let id = prompt(&connection);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut updates = 0usize;
+    let mut finished = false;
+    while !finished {
+        assert!(Instant::now() < deadline, "slow drain did not finish");
+        for event in connection.poll() {
+            match event {
+                Event::Update(_) => updates += 1,
+                Event::PromptFinished {
+                    id: observed,
+                    result: Ok(_),
+                } if observed == id => finished = true,
+                Event::Closed(Err(error)) => {
+                    panic!(
+                        "slow-draining consumer must not close under bounded backpressure: {error}"
+                    )
+                }
+                _ => {}
+            }
+        }
+        if !finished {
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+    assert!(
+        updates >= 300,
+        "expected all 300+ updates delivered under slow polling, got {updates}"
+    );
+    connection.shutdown(Duration::from_secs(3)).unwrap();
+}
+
+#[test]
 fn oversized_prompt_is_refused_without_reserving_a_receipt() {
     let mut connection = open("complete");
     let max_bytes = connection.input_policy().budget.unwrap().max_bytes;

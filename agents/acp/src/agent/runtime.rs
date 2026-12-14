@@ -495,6 +495,12 @@ impl Run {
                         detail: "ACP permission request was denied".into(),
                     }))
                 }
+                StreamEvent::Ignored(error) => {
+                    self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                        code: "acp_projection_ignored".into(),
+                        detail: error.to_string(),
+                    }))
+                }
                 StreamEvent::Refused(error) => {
                     self.pause_inputs(QueuePauseReason::InputRefused);
                     self.stopping = true;
@@ -920,15 +926,13 @@ impl SessionHost {
         }
         let history = stream.take_history();
         let retained_history = crate::storage::Store::default();
-        for entry in &history.entries {
-            retained_history
-                .put_entry(entry)
-                .map_err(|detail| AgentStartError::Transport {
-                    detail,
-                    phase: "acp_load",
-                    reason: "history_storage",
-                })?;
-        }
+        retained_history
+            .put_entries(&history.entries)
+            .map_err(|detail| AgentStartError::Transport {
+                detail,
+                phase: "acp_load",
+                reason: "history_storage",
+            })?;
         let mut run = Run {
             local: request.session.clone(),
             generation: 0,

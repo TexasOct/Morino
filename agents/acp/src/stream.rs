@@ -1,5 +1,5 @@
 //! ACP's typed updates enter the same domain stream as Pi and native Codex.
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use agent_client_protocol::{AcpAgentConfig, v1::schema as acp};
 use octarium_domain::session::{
@@ -28,6 +28,7 @@ pub enum StreamError {
     InvalidContent,
     OrphanTool,
     ConflictingTool,
+    LateEndedToolUpdate,
     Storage(String),
     Connection(ConnectionError),
 }
@@ -53,6 +54,9 @@ pub enum StreamEvent {
     /// Control-plane metadata and connection evidence stay separate from the
     /// transcript. Consumers never decode raw ACP to infer a tool outcome.
     Source(Event),
+    /// Non-fatal protocol noise ignored without terminating the session
+    /// (e.g., trailing updates after prompt completion or late metadata on an ended tool).
+    Ignored(StreamError),
     Refused(StreamError),
 }
 
@@ -80,6 +84,8 @@ struct Turn {
     receipt: u64,
     id: String,
     messages: BTreeMap<String, NormalizedMessage>,
+    approx_bytes: BTreeMap<String, usize>,
+    evicted: Vec<(String, NormalizedMessage)>,
     order: Vec<String>,
     focus: Option<String>,
     segment: u64,
@@ -95,6 +101,9 @@ pub struct StreamProjection {
     /// an accepted prompt receipt or synthesize a live turn lifecycle.
     imported_turn: Option<Turn>,
     tools: crate::storage::Store,
+    tool_cache: BTreeMap<String, (tools::Tool, bool)>,
+    tool_cache_order: VecDeque<String>,
+    imported_tools: HashSet<String>,
     parent: Option<String>,
     last_receipt: u64,
     usage_sequence: u64,
@@ -112,6 +121,9 @@ impl StreamProjection {
             turn: None,
             imported_turn: None,
             tools: crate::storage::Store::default(),
+            tool_cache: BTreeMap::new(),
+            tool_cache_order: VecDeque::new(),
+            imported_tools: HashSet::new(),
             parent: None,
             last_receipt: 0,
             usage_sequence: 0,
@@ -122,16 +134,46 @@ impl StreamProjection {
     }
 
     fn tool(&self, id: &str) -> Result<Option<tools::Tool>, StreamError> {
+        if let Some((tool, _)) = self.tool_cache.get(id) {
+            return Ok(Some(tool.clone()));
+        }
         self.tools.get("tools", id).map_err(StreamError::Storage)
     }
 
-    fn save_tool(&self, id: &str, tool: &tools::Tool) -> Result<(), StreamError> {
-        self.tools
-            .put("tools", id, tool)
-            .map_err(StreamError::Storage)?;
-        self.tools
-            .put("imported-tools", id, &tool.imported)
-            .map_err(StreamError::Storage)
+    fn save_tool(&mut self, id: &str, tool: &tools::Tool) -> Result<(), StreamError> {
+        const TOOL_HOT_CAPACITY: usize = 64;
+        if tool.imported {
+            self.imported_tools.insert(id.to_owned());
+        } else {
+            self.imported_tools.remove(id);
+        }
+        if tool.ended {
+            self.tool_cache.remove(id);
+            if let Some(pos) = self.tool_cache_order.iter().position(|entry| entry == id) {
+                self.tool_cache_order.remove(pos);
+            }
+            return self
+                .tools
+                .put("tools", id, tool)
+                .map_err(StreamError::Storage);
+        }
+        if !self.tool_cache.contains_key(id) {
+            while self.tool_cache.len() >= TOOL_HOT_CAPACITY {
+                let Some(oldest) = self.tool_cache_order.pop_front() else {
+                    break;
+                };
+                if let Some((evicted, dirty)) = self.tool_cache.remove(&oldest)
+                    && dirty
+                {
+                    self.tools
+                        .put("tools", &oldest, &evicted)
+                        .map_err(StreamError::Storage)?;
+                }
+            }
+            self.tool_cache_order.push_back(id.to_owned());
+        }
+        self.tool_cache.insert(id.to_owned(), (tool.clone(), true));
+        Ok(())
     }
 
     fn key(&self, parts: &[&str]) -> String {
@@ -216,6 +258,8 @@ impl StreamProjection {
             receipt,
             id,
             messages: BTreeMap::new(),
+            approx_bytes: BTreeMap::new(),
+            evicted: Vec::new(),
             order: Vec::new(),
             focus: None,
             segment: 0,
@@ -227,6 +271,29 @@ impl StreamProjection {
     pub fn notification(
         &mut self,
         notification: &acp::SessionNotification,
+    ) -> Result<Vec<SessionEvent>, StreamError> {
+        let mapped = matches!(
+            &notification.update,
+            acp::SessionUpdate::AgentMessageChunk(_)
+                | acp::SessionUpdate::AgentThoughtChunk(_)
+                | acp::SessionUpdate::ToolCall(_)
+                | acp::SessionUpdate::ToolCallUpdate(_)
+                | acp::SessionUpdate::Plan(_)
+        );
+        let raw_bytes = if mapped {
+            serde_json::to_vec(notification)
+                .map_err(|_| StreamError::InvalidContent)?
+                .len()
+        } else {
+            0
+        };
+        self.notification_with_bytes(notification, raw_bytes)
+    }
+
+    pub(crate) fn notification_with_bytes(
+        &mut self,
+        notification: &acp::SessionNotification,
+        raw_bytes: usize,
     ) -> Result<Vec<SessionEvent>, StreamError> {
         if notification.session_id != self.session {
             return Err(StreamError::ForeignSession);
@@ -260,11 +327,27 @@ impl StreamProjection {
         if !mapped {
             return Ok(Vec::new());
         }
-        self.reserve(
-            serde_json::to_vec(notification)
-                .map_err(|_| StreamError::InvalidContent)?
-                .len(),
-        )?;
+        self.reserve(raw_bytes)?;
+        if !self.replaying
+            && matches!(
+                &notification.update,
+                acp::SessionUpdate::ToolCall(_) | acp::SessionUpdate::ToolCallUpdate(_)
+            )
+        {
+            let segment_key = self
+                .turn
+                .as_ref()
+                .map(|turn| self.key(&[&turn.id, "segment", &turn.segment.to_string()]));
+            if let Some(turn) = &mut self.turn
+                && turn
+                    .focus
+                    .as_deref()
+                    .is_some_and(|focus| segment_key.as_deref() == Some(focus))
+            {
+                turn.segment += 1;
+                turn.focus = None;
+            }
+        }
         match &notification.update {
             acp::SessionUpdate::AgentMessageChunk(chunk) => self.chunk(chunk, false),
             acp::SessionUpdate::AgentThoughtChunk(chunk) => self.chunk(chunk, true),
@@ -313,15 +396,13 @@ impl StreamProjection {
             } else {
                 self.key(&[&turn_id, "message", &id.to_string()])
             }
-        } else if self.replaying {
+        } else {
             let segment = self
                 .turn
                 .as_ref()
                 .ok_or(StreamError::NoActivePrompt)?
                 .segment;
             self.key(&[&turn_id, "segment", &segment.to_string()])
-        } else {
-            self.key(&[&turn_id, "assistant"])
         };
         let normalized = content::block(&chunk.content)?;
         // Only a small hot set of accumulators stays in RAM. A producer can
@@ -341,22 +422,36 @@ impl StreamProjection {
             self.tools
                 .put_message(&oldest, message)
                 .map_err(StreamError::Storage)?;
+            if self.replaying {
+                turn.evicted.push((oldest.clone(), message.clone()));
+            }
             turn.messages.remove(&oldest);
+            turn.approx_bytes.remove(&oldest);
         }
         if !turn.messages.contains_key(&key)
             && let Some(message) = self.tools.message(&key).map_err(StreamError::Storage)?
         {
+            let initial_bytes = serde_json::to_vec(&crate::history::encode(&message))
+                .map_err(|_| StreamError::InvalidContent)?
+                .len();
+            turn.approx_bytes.insert(key.clone(), initial_bytes);
             turn.messages.insert(key.clone(), message);
         }
         if !turn.messages.contains_key(&key) {
             let mut message = NormalizedMessage::new(
                 MessageRole::Assistant,
                 Vec::new(),
-                json!({"protocol":"acp","messageId":chunk.message_id,"chunks":[]}),
+                json!({
+                    "protocol": "acp",
+                    "messageId": chunk.message_id,
+                    "replayed": self.replaying,
+                    "chunkCount": 0_u64,
+                }),
             );
             message.producer_message_id = Some(key.clone());
             // ACP content chunks do not report per-message lifecycle. The
             // prompt response settles these messages; tool status cannot.
+            turn.approx_bytes.insert(key.clone(), 256);
             turn.messages.insert(key.clone(), message);
             turn.order.push(key.clone());
         }
@@ -366,17 +461,34 @@ impl StreamProjection {
             .get_mut(&key)
             .ok_or(StreamError::InvalidContent)?;
         if self.replaying {
-            message.raw.value_mut()["chunks"]
-                .as_array_mut()
-                .ok_or(StreamError::InvalidContent)?
-                .push(serde_json::to_value(chunk).map_err(|_| StreamError::InvalidContent)?);
+            let raw = message.raw.value_mut();
+            raw["replayed"] = json!(true);
+            let count = raw["chunkCount"].as_u64().unwrap_or(0).saturating_add(1);
+            raw["chunkCount"] = json!(count);
         }
         if turn.focus.as_ref() != Some(&key) {
             events.push(SessionEvent::MessageStart {
                 message: message.clone(),
             });
-            turn.focus = Some(key);
+            turn.focus = Some(key.clone());
         }
+        let approx_delta = match &normalized {
+            ContentBlock::Text(text) | ContentBlock::Thinking(text) => text
+                .bytes()
+                .map(|byte| {
+                    if byte < 0x20 || byte == b'"' || byte == b'\\' {
+                        6
+                    } else {
+                        1
+                    }
+                })
+                .sum::<usize>()
+                .saturating_add(32),
+            _ => serde_json::to_vec(&normalized)
+                .map_err(|_| StreamError::InvalidContent)?
+                .len()
+                .saturating_add(32),
+        };
         if let ContentBlock::Text(text) = normalized {
             let append = matches!(
                 (message.blocks.last(), thinking),
@@ -408,12 +520,17 @@ impl StreamProjection {
             });
         }
         // Per-message safety is distinct from lifetime conversation history.
-        if serde_json::to_vec(&crate::history::encode(message))
-            .map_err(|_| StreamError::InvalidContent)?
-            .len()
-            > crate::connection::EVENT_BYTES
-        {
-            return Err(StreamError::Capacity);
+        // Only run exact full-message JSON encoding when approaching the byte cap.
+        let approx = turn.approx_bytes.entry(key).or_insert(256);
+        *approx = approx.saturating_add(approx_delta);
+        if *approx > crate::connection::EVENT_BYTES * 3 / 4 {
+            let exact = serde_json::to_vec(&crate::history::encode(message))
+                .map_err(|_| StreamError::InvalidContent)?
+                .len();
+            *approx = exact;
+            if exact > crate::connection::EVENT_BYTES {
+                return Err(StreamError::Capacity);
+            }
         }
         Ok(events)
     }
@@ -670,6 +787,7 @@ pub struct AcpStream {
     // One connection snapshot at a time. Incremental consumers may stop under
     // output pressure without dropping later control/terminal evidence.
     sources: VecDeque<Event>,
+    source_bytes: VecDeque<usize>,
     batch_open: bool,
     wake: Option<EventWake>,
     poisoned: bool,
@@ -725,6 +843,7 @@ impl AcpStream {
             projection,
             pending: replay_events.into(),
             sources: VecDeque::new(),
+            source_bytes: VecDeque::new(),
             batch_open: false,
             wake: None,
             poisoned: false,
@@ -842,7 +961,10 @@ impl AcpStream {
 
     pub(crate) fn begin_batch(&mut self) {
         if !self.batch_open {
-            self.sources.extend(self.connection.poll());
+            for (event, bytes) in self.connection.poll_with_bytes() {
+                self.sources.push_back(event);
+                self.source_bytes.push_back(bytes);
+            }
             self.batch_open = true;
         }
     }
@@ -902,6 +1024,7 @@ impl AcpStream {
             let Some(event) = self.sources.pop_front() else {
                 break;
             };
+            let bytes = self.source_bytes.pop_front().unwrap_or(0);
             if self.poisoned {
                 return Some(StreamEvent::Source(event));
             }
@@ -927,7 +1050,13 @@ impl AcpStream {
             };
             let imported = provenance.as_ref().copied().unwrap_or(false);
             let mapped = provenance.and_then(|_| match &event {
-                Event::Update(update) => self.projection.notification(update),
+                Event::Update(update) => {
+                    if bytes > 0 {
+                        self.projection.notification_with_bytes(update, bytes)
+                    } else {
+                        self.projection.notification(update)
+                    }
+                }
                 Event::PromptFinished { id, result } => self.projection.finish_prompt(*id, result),
                 _ => Ok(Vec::new()),
             });
@@ -940,6 +1069,15 @@ impl AcpStream {
                         }
                         event => StreamEvent::Session(event),
                     })),
+                Err(error)
+                    if matches!(&event, Event::Update(_))
+                        && matches!(
+                            error,
+                            StreamError::NoActivePrompt | StreamError::LateEndedToolUpdate
+                        ) =>
+                {
+                    self.pending.push_back(StreamEvent::Ignored(error));
+                }
                 Err(error) => {
                     if self.projection.turn.is_some()
                         && let Ok(mut completion) = self

@@ -906,3 +906,69 @@ fn late_canonical_after_empty_read_waits_for_the_next_applied_message_end() {
         "each body has exactly one canonical row"
     );
 }
+
+#[test]
+fn ended_message_paired_with_appended_entry_in_same_batch_skips_redundant_history_read() {
+    use octarium_agent_protocol::{AgentEnvelope, AgentEvent};
+    use octarium_domain::session::{
+        event::SessionEvent,
+        history::{EntryMeta, SessionEntry, SessionEntryKind},
+        message::{ContentBlock, MessageRole, NormalizedMessage},
+    };
+
+    let (mut h, key, generation) = started_for_projection();
+    h.settle_attached_settings(&key);
+    let reads_before = h.command_count("get_entries");
+
+    let mut msg = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text("paired body".into())],
+        Value::Null,
+    );
+    msg.producer_message_id = Some("acp-msg-1".into());
+
+    let mut history_msg = msg.clone();
+    history_msg.source_entry_id = Some("acp-msg-1".into());
+    let appended = SessionEntry {
+        meta: EntryMeta::new(Some("acp-msg-1".into()), None, None, Value::Null),
+        kind: SessionEntryKind::Message(history_msg),
+    };
+
+    h.worker.inner.pump();
+    h.trace.lock().unwrap().neutral_events.extend([
+        AgentEnvelope {
+            session_id: key.session.clone(),
+            generation,
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            kind: AgentEvent::Session(SessionEvent::MessageStart {
+                message: msg.clone(),
+            }),
+        },
+        AgentEnvelope {
+            session_id: key.session.clone(),
+            generation,
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            kind: AgentEvent::Session(SessionEvent::MessageEnd { message: msg }),
+        },
+        AgentEnvelope {
+            session_id: key.session.clone(),
+            generation,
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            kind: AgentEvent::Session(SessionEvent::EntryAppended { entry: appended }),
+        },
+    ]);
+    h.worker.state.services.runtime.request_poll();
+    h.run_jobs();
+    h.worker
+        .state
+        .services
+        .runtime
+        .drain(Duration::from_secs(10));
+    h.worker.inner.pump();
+
+    assert_eq!(
+        h.command_count("get_entries"),
+        reads_before,
+        "MessageEnd + paired EntryAppended in same poll batch must not fire redundant get_entries"
+    );
+}

@@ -716,3 +716,37 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
         && r["fields"]["disposition"] == "rejected"
         && r["context"] == history_context));
 }
+
+#[test]
+fn missing_after_history_refusal_recovers_with_head_read() {
+    let (mut h, key, _generation) = started_for_projection();
+    h.settle_attached_settings(&key);
+    h.trace.lock().unwrap().fail_after_history_invalid_command = true;
+    let commands_before = h.trace.lock().unwrap().commands.len();
+
+    let request = h
+        .worker
+        .send_history_read(
+            &key.session,
+            octarium_agent_protocol::SessionIntent::ReadHistory {
+                anchor: octarium_agent_protocol::HistoryAnchor::After("gen1-missing".into()),
+            },
+        )
+        .expect("synchronous InvalidCommand on After must fall back to Head")
+        .expect("head recovery receipt");
+
+    assert!(
+        h.worker
+            .state
+            .history
+            .history_recovery
+            .contains(&key.session),
+        "head recovery should mark history_recovery"
+    );
+    let trace = h.trace.lock().unwrap();
+    let new_commands = &trace.commands[commands_before..];
+    assert_eq!(new_commands.len(), 1);
+    assert_eq!(new_commands[0].1, request);
+    assert_eq!(new_commands[0].2["type"], "get_entries");
+    assert!(new_commands[0].2.get("after").is_none());
+}

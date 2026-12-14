@@ -9,28 +9,6 @@ use octarium_domain::session::{
 };
 use serde_json::{Value, json};
 
-/// Bound the retained normalized entry, not only the original wire record.
-/// Includes blocks, source evidence and the detached-history metadata envelope.
-pub(crate) fn entry_bytes(entry: &SessionEntry) -> usize {
-    struct Count(usize);
-    impl std::fmt::Write for Count {
-        fn write_str(&mut self, text: &str) -> std::fmt::Result {
-            self.0 = self.0.saturating_add(text.len());
-            if self.0 > crate::connection::EVENT_BYTES {
-                Err(std::fmt::Error)
-            } else {
-                Ok(())
-            }
-        }
-    }
-    let mut count = Count(0);
-    if std::fmt::write(&mut count, format_args!("{entry:?}")).is_err() {
-        crate::connection::EVENT_BYTES + 1
-    } else {
-        count.0
-    }
-}
-
 fn state(value: Option<ActivityState>) -> Value {
     value
         .map(|state| {

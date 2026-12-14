@@ -477,3 +477,137 @@ fn official_sdk_notifications_drive_the_domain_reducer_without_a_second_decoder(
         stream.shutdown(Duration::from_secs(3)).unwrap();
     }
 }
+
+#[test]
+fn live_idless_chunks_segment_across_tool_calls_without_merging_segments() {
+    let (mut projection, mut state) = projector();
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"before tool"}}),
+    );
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call","toolCallId":"t-seg","title":"Read","status":"in_progress"}),
+    );
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"t-seg","status":"completed"}),
+    );
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"after tool"}}),
+    );
+    for event in projection
+        .finish_prompt(1, &Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)))
+        .unwrap()
+    {
+        state.apply(event);
+    }
+    let assistant_texts: Vec<_> = state
+        .timeline
+        .iter()
+        .filter_map(|item| match item {
+            octarium_domain::TimelineItem::Message(msg)
+            | octarium_domain::TimelineItem::HistoryMessage(msg)
+                if msg.role == MessageRole::Assistant
+                    && msg
+                        .blocks
+                        .iter()
+                        .any(|b| matches!(b, ContentBlock::Text(_))) =>
+            {
+                Some(msg.plain_text())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(assistant_texts, vec!["before tool", "after tool"]);
+}
+
+#[test]
+fn reused_tool_call_id_across_live_turns_creates_distinct_activities() {
+    let (mut projection, mut state) = projector();
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call","toolCallId":"call_1","title":"First run","status":"completed"}),
+    );
+    for event in projection
+        .finish_prompt(1, &Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)))
+        .unwrap()
+    {
+        state.apply(event);
+    }
+
+    for event in projection
+        .begin_prompt(
+            2,
+            &[acp::ContentBlock::Text(acp::TextContent::new(
+                "second turn",
+            ))],
+        )
+        .unwrap()
+    {
+        state.apply(event);
+    }
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call","toolCallId":"call_1","title":"Second run","status":"completed"}),
+    );
+    for event in projection
+        .finish_prompt(2, &Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)))
+        .unwrap()
+    {
+        state.apply(event);
+    }
+
+    assert_eq!(state.activities.len(), 2);
+    assert!(
+        state
+            .activities
+            .values()
+            .all(|activity| activity.state == ActivityState::Succeeded)
+    );
+}
+
+#[test]
+fn late_metadata_on_ended_tool_returns_late_update_while_status_flip_conflicts() {
+    let (mut projection, mut state) = projector();
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call","toolCallId":"call_1","title":"Exec","status":"completed"}),
+    );
+
+    let late_meta = serde_json::from_value(json!({
+        "sessionId": "session",
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_1",
+            "_meta": {"terminal_exit": {"terminal_id": "term-1", "exit_code": 0}}
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        projection.notification(&late_meta).unwrap_err(),
+        StreamError::LateEndedToolUpdate
+    );
+
+    let status_flip = serde_json::from_value(json!({
+        "sessionId": "session",
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_1",
+            "status": "in_progress"
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        projection.notification(&status_flip).unwrap_err(),
+        StreamError::ConflictingTool
+    );
+}

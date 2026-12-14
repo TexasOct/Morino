@@ -83,6 +83,8 @@ pub struct TranscriptScrollAnchor {
     /// Shift the transcript by an upward reveal's height growth so a lower-half
     /// group keeps its bottom edge instead of growing off-screen downward.
     pub scroll_by: Rc<dyn Fn(f32)>,
+    /// Guarded scroll-to-end used during bottom-anchored collapse animations.
+    pub scroll_to_end: Rc<dyn Fn()>,
 }
 
 /// Reading-local derived state shared by every keyed row. Create once outside
@@ -493,7 +495,9 @@ fn standard_message(
             top_down_height.set(Some(h0));
             animating.set(true);
             let task_slot = Rc::clone(&reveal_task);
-            let list_ref = effect_anchor.as_ref().map(|anchor| anchor.list_ref);
+            let scroll_to_end = effect_anchor
+                .as_ref()
+                .map(|anchor| Rc::clone(&anchor.scroll_to_end));
             let started = std::time::Instant::now();
             const COLLAPSE_MS: f32 = 220.0;
             *task_slot.borrow_mut() = Some(spawn(async move {
@@ -507,16 +511,16 @@ fn standard_message(
                         batch(|| {
                             top_down_height.set(None);
                             animating.set(false);
-                            if let Some(list_ref) = &list_ref {
-                                list_ref.scroll_to_end(false);
+                            if let Some(scroll_to_end) = &scroll_to_end {
+                                scroll_to_end();
                             }
                         });
                         break;
                     }
                     batch(|| {
                         top_down_height.set(Some(height));
-                        if let Some(list_ref) = &list_ref {
-                            list_ref.scroll_to_end(false);
+                        if let Some(scroll_to_end) = &scroll_to_end {
+                            scroll_to_end();
                         }
                     });
                 }

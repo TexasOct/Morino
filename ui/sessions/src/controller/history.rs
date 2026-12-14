@@ -1355,44 +1355,69 @@ impl HistoryPager {
         }
         match intent.action {
             Navigation::JumpLatest => {
-                // Far navigation discards the paged prefix; the next tail
-                // request reopens the frozen window at the live boundary.
-                let previous_namespace = session.namespace;
-                let previous_pages = session.pages;
-                let previous_entries = session.entries.len() as u64;
-                session.read = ReadState::Idle;
-                session.error = None;
-                session.entries.clear();
-                session.parked.clear();
-                session.tail_detached = false;
-                session.chain = session.chain.saturating_add(1);
-                session.recovery = Recovery::Idle;
-                session.confirmed_source = None;
-                session.stale = false;
-                session.view = None;
-                session.pages = 0;
-                session.next_older = None;
-                session.revision = session.revision.saturating_add(1);
-                session.join = HistoryJoin::NoBoundary;
-                session.jump_pending = true;
-                session.excerpt_requires_fresh_pages = false;
-                session.invalidate_viewport();
-                session.navigation = NavigationView {
-                    anchor: None,
-                    following: true,
-                    latest_revision: intent.sequence,
-                };
-                self.transcripts.release_history(key);
-                logging::jump_latest(
-                    self.logger.as_ref(),
-                    &session.service,
-                    &session.key,
-                    session.incarnation,
-                    intent.sequence,
-                    previous_namespace,
-                    previous_pages,
-                    previous_entries,
-                );
+                if session.pages_unsupported && session.pages == 0 && !session.tail_detached {
+                    // When paging is unavailable and the live tail was never paged away,
+                    // keep the committed timeline entries rather than discarding older items.
+                    let previous_namespace = session.namespace;
+                    let previous_entries = session.entries.len() as u64;
+                    session.read = ReadState::Idle;
+                    session.error = None;
+                    session.clear_measurement();
+                    session.navigation = NavigationView {
+                        anchor: None,
+                        following: true,
+                        latest_revision: intent.sequence,
+                    };
+                    logging::jump_latest(
+                        self.logger.as_ref(),
+                        &session.service,
+                        &session.key,
+                        session.incarnation,
+                        intent.sequence,
+                        previous_namespace,
+                        0,
+                        previous_entries,
+                    );
+                } else {
+                    // Far navigation discards the paged prefix; the next tail
+                    // request reopens the frozen window at the live boundary.
+                    let previous_namespace = session.namespace;
+                    let previous_pages = session.pages;
+                    let previous_entries = session.entries.len() as u64;
+                    session.read = ReadState::Idle;
+                    session.error = None;
+                    session.entries.clear();
+                    session.parked.clear();
+                    session.tail_detached = false;
+                    session.chain = session.chain.saturating_add(1);
+                    session.recovery = Recovery::Idle;
+                    session.confirmed_source = None;
+                    session.stale = false;
+                    session.view = None;
+                    session.pages = 0;
+                    session.next_older = None;
+                    session.revision = session.revision.saturating_add(1);
+                    session.join = HistoryJoin::NoBoundary;
+                    session.jump_pending = true;
+                    session.excerpt_requires_fresh_pages = false;
+                    session.invalidate_viewport();
+                    session.navigation = NavigationView {
+                        anchor: None,
+                        following: true,
+                        latest_revision: intent.sequence,
+                    };
+                    self.transcripts.release_history(key);
+                    logging::jump_latest(
+                        self.logger.as_ref(),
+                        &session.service,
+                        &session.key,
+                        session.incarnation,
+                        intent.sequence,
+                        previous_namespace,
+                        previous_pages,
+                        previous_entries,
+                    );
+                }
             }
             Navigation::Follow(following) => {
                 let changed = session.navigation.following != following;

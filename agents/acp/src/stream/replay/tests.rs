@@ -389,3 +389,92 @@ fn large_aggregate_replay_is_lossless_and_foreign_replay_is_refused() {
         StreamError::ForeignSession
     );
 }
+
+#[test]
+fn reused_tool_call_id_across_replayed_turns_preserves_both_entries() {
+    let (_, batch, _) = project(
+        "attachment",
+        vec![
+            text("user_message_chunk", "turn 1"),
+            json!({"sessionUpdate":"tool_call","toolCallId":"call_1","title":"First","kind":"read","status":"completed","rawOutput":"out-1"}),
+            text("user_message_chunk", "turn 2"),
+            json!({"sessionUpdate":"tool_call","toolCallId":"call_1","title":"Second","kind":"read","status":"completed","rawOutput":"out-2"}),
+        ],
+    );
+    let msgs = messages(&batch);
+    let tool_calls: Vec<_> = msgs
+        .iter()
+        .filter(|msg| {
+            msg.role == MessageRole::Assistant
+                && matches!(msg.blocks.as_slice(), [ContentBlock::ToolCall { .. }])
+        })
+        .collect();
+    let tool_results: Vec<_> = msgs
+        .iter()
+        .filter(|msg| msg.role == MessageRole::ToolResult)
+        .collect();
+    assert_eq!(tool_calls.len(), 2);
+    assert_eq!(tool_results.len(), 2);
+    assert_ne!(tool_results[0].tool_call_id, tool_results[1].tool_call_id);
+    assert_eq!(
+        tool_results[0].blocks,
+        vec![ContentBlock::Text("out-1".into())]
+    );
+    assert_eq!(
+        tool_results[1].blocks,
+        vec![ContentBlock::Text("out-2".into())]
+    );
+}
+
+#[test]
+fn live_turn_reusing_ended_imported_tool_id_creates_fresh_live_tool() {
+    let (mut projection, batch, _) = project(
+        "attachment",
+        vec![
+            text("user_message_chunk", "imported"),
+            json!({"sessionUpdate":"tool_call","toolCallId":"call_1","title":"Old","kind":"read","status":"completed","rawOutput":"old-out"}),
+        ],
+    );
+    let imported_tool_id = batch
+        .entries
+        .iter()
+        .find_map(|entry| match &entry.kind {
+            SessionEntryKind::Message(msg) if msg.role == MessageRole::ToolResult => {
+                msg.tool_call_id.clone()
+            }
+            _ => None,
+        })
+        .unwrap();
+
+    projection
+        .begin_prompt(1, &[acp::ContentBlock::Text(acp::TextContent::new("live"))])
+        .unwrap();
+
+    let live_start = updates(vec![
+        json!({"sessionUpdate":"tool_call","toolCallId":"call_1","title":"New","kind":"read","status":"in_progress"}),
+    ])
+    .remove(0);
+    let start_events = projection.notification(&live_start).unwrap();
+    let live_tool_id = start_events
+        .iter()
+        .find_map(|event| match event {
+            SessionEvent::ToolStart { tool_call_id, .. } => Some(tool_call_id.clone()),
+            _ => None,
+        })
+        .expect("live turn must emit a fresh ToolStart when reusing an ended imported tool ID");
+    assert_ne!(live_tool_id, imported_tool_id);
+
+    let live_end = updates(vec![
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"call_1","status":"completed","rawOutput":"new-out"}),
+    ])
+    .remove(0);
+    let end_events = projection.notification(&live_end).unwrap();
+    assert!(end_events.iter().any(|event| matches!(
+        event,
+        SessionEvent::ToolEnd {
+            tool_call_id,
+            state: ActivityState::Succeeded,
+            ..
+        } if tool_call_id == &live_tool_id
+    )));
+}

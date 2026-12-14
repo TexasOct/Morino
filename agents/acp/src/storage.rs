@@ -35,9 +35,16 @@ impl Store {
         if state.is_none() {
             let file = NamedTempFile::new().map_err(|error| error.to_string())?;
             let connection = Connection::open(file.path()).map_err(|error| error.to_string())?;
-            connection.execute_batch("PRAGMA cache_size=-1024; PRAGMA temp_store=FILE;
-                CREATE TABLE facts (position INTEGER PRIMARY KEY, lane TEXT NOT NULL, id TEXT NOT NULL,
-                    payload TEXT NOT NULL, UNIQUE(lane,id));")
+            connection
+                .execute_batch(
+                    "PRAGMA synchronous=OFF;
+                     PRAGMA journal_mode=MEMORY;
+                     PRAGMA locking_mode=EXCLUSIVE;
+                     PRAGMA temp_store=MEMORY;
+                     PRAGMA cache_size=-4096;
+                     CREATE TABLE facts (position INTEGER PRIMARY KEY, lane TEXT NOT NULL, id TEXT NOT NULL,
+                         payload TEXT NOT NULL, UNIQUE(lane,id));",
+                )
                 .map_err(|error| error.to_string())?;
             *state = Some(Database {
                 connection,
@@ -141,6 +148,58 @@ impl Store {
         };
         self.put("history", id, &json!({"id":entry.meta.id,"parent":entry.meta.parent_id,
             "time":entry.meta.timestamp,"raw":entry.meta.raw,"message":crate::history::encode(message)}))
+    }
+
+    pub(crate) fn put_entries(&self, entries: &[SessionEntry]) -> Result<(), String> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        self.with(|connection| {
+            connection
+                .execute_batch("BEGIN IMMEDIATE")
+                .map_err(|error| error.to_string())?;
+            let result = (|| {
+                let mut statement = connection
+                    .prepare(
+                        "INSERT INTO facts(lane,id,payload) VALUES('history',?1,?2)
+                         ON CONFLICT(lane,id) DO UPDATE SET payload=excluded.payload",
+                    )
+                    .map_err(|error| error.to_string())?;
+                for entry in entries {
+                    let id = entry
+                        .meta
+                        .id
+                        .as_deref()
+                        .ok_or_else(|| "ACP history entry has no identity".to_owned())?;
+                    let octarium_domain::session::history::SessionEntryKind::Message(message) =
+                        &entry.kind
+                    else {
+                        return Err("ACP retained a non-message history entry".into());
+                    };
+                    let payload = serde_json::to_string(&json!({
+                        "id": entry.meta.id,
+                        "parent": entry.meta.parent_id,
+                        "time": entry.meta.timestamp,
+                        "raw": entry.meta.raw,
+                        "message": crate::history::encode(message),
+                    }))
+                    .map_err(|error| error.to_string())?;
+                    statement
+                        .execute(params![id, payload])
+                        .map_err(|error| error.to_string())?;
+                }
+                Ok(())
+            })();
+            match result {
+                Ok(()) => connection
+                    .execute_batch("COMMIT")
+                    .map_err(|error| error.to_string()),
+                Err(error) => {
+                    let _ = connection.execute_batch("ROLLBACK");
+                    Err(error)
+                }
+            }
+        })
     }
 
     pub(crate) fn entry(&self, id: &str) -> Result<Option<SessionEntry>, String> {

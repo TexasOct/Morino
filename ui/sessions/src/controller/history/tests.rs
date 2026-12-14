@@ -635,6 +635,42 @@ fn reaching_the_live_tail_keeps_the_paged_window() {
 }
 
 #[test]
+fn jump_latest_preserves_committed_entries_when_pages_are_unsupported_and_unpaged() {
+    let (service, key) = identity();
+    let mut pager = HistoryPager::default();
+    let mut lane = lane(&key, &service);
+    lane.navigation.following = false;
+    lane.entries = vec![entry("e-1", None), entry("e-2", Some("e-1"))];
+    lane.pages_unsupported = true;
+    pager.sessions.insert(key.clone(), lane);
+    assert_eq!(pager.sessions[&key].entries.len(), 2);
+
+    assert!(
+        pager
+            .navigate(
+                &key,
+                octarium_ui_message::navigation::NavigationIntent {
+                    namespace: 0,
+                    sequence: 9,
+                    action: octarium_ui_message::navigation::Navigation::JumpLatest,
+                }
+            )
+            .unwrap()
+    );
+    let lane = &pager.sessions[&key];
+    assert_eq!(
+        lane.entries.len(),
+        2,
+        "unpaged unsupported session must not drop older committed entries on JumpLatest"
+    );
+    assert!(lane.navigation.following);
+    assert_eq!(lane.navigation.latest_revision, 9);
+    assert_eq!(lane.navigation_sequence, 9);
+    assert_eq!(lane.pages, 0);
+    assert!(lane.pages_unsupported);
+}
+
+#[test]
 fn committed_projection_keeps_work_durations_at_their_segment_boundaries() {
     use std::time::{Duration, Instant};
 

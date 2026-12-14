@@ -113,10 +113,7 @@ agent 的输出被归一化为 `TimelineItem`：
 `Backend::supports_strict_history_anchor()`。读游标持久化在 store 的会话读游标里，
 `MarkRead { service, through }` 只在同一 service 内推进。
 
-分页源是可选的：只通过运行时导入历史、没有绑定原生分页端口的适配器（如 ACP）对
-`SessionHistoryPage` 回答 `Unsupported`。这是能力答复而不是读取失败——客户端收到后退役该会话的
-“更早消息”，不再显示可点击重试的“加载失败”，也不重复发问；否则已停在首条消息的会话会
-永远提示一个无法满足的加载。
+分页源是可选的：当原生适配器没有磁盘只读分页实现时，对于只通过运行时导入历史（`requires_runtime_history`）的适配器（如 ACP），后端会从 daemon 已确认保留的历史元数据快照（`RetainedHistoryPageSource`）按页惰性解码并提供有界更早页与书签页；而在既无原生分页也无可用保留历史的适配器或状态上，对 `SessionHistoryPage` 回答 `Unsupported`。这是能力答复而不是读取失败——客户端收到后退役该会话的“更早消息”，不再显示可点击重试的“加载失败”，也不重复发问；否则已停在首条消息的会话会永远提示一个无法满足的加载。
 
 打开会话时“本地窗口尾部”与读状态最新锚点的断口由一次有界回填补齐：只读一个固定视图，
 最多 8 页、5 秒预算，只对 `Busy` / `QueueFull` / `HistoryResetRequired` 重开一次；跨页

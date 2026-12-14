@@ -149,10 +149,26 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             })?;
         let catalog = fence.authority.clone().expect("admitted page authority");
         let runtime = &self.state.services.runtime;
-        let index_bookmark = required.is_some()
-            && catalog.supports_history_index()
-            && runtime.generation(&key.session).is_none()
-            && !runtime.is_starting(&key.session);
+        let runtime_attached =
+            runtime.generation(&key.session).is_some() || runtime.is_starting(&key.session);
+        let retained_fallback =
+            (before.is_none() && catalog.requires_runtime_history(&key.session)).then(|| {
+                let entries = self
+                    .state
+                    .sessions
+                    .sessions
+                    .get(&key.session)
+                    .map(|resource| {
+                        crate::backend::history::retained::snapshot_confirmed_entries(
+                            resource.conversation(),
+                            crate::backend::history::pages::INDEX_RECORDS,
+                        )
+                    })
+                    .unwrap_or_default();
+                (entries, runtime_attached)
+            });
+        let index_bookmark =
+            required.is_some() && catalog.supports_history_index() && !runtime_attached;
         let mut job = self
             .state
             .history
@@ -202,7 +218,26 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .spawn(Box::new(move || {
                 let result = job
                     .read_logged(
-                        |limits| catalog.open_history_pages(&root, &fence.native, limits),
+                        |limits| match catalog.open_history_pages(&root, &fence.native, limits) {
+                            Err(octarium_agent_protocol::HistoryPageError::Catalog(
+                                octarium_agent_protocol::AgentCatalogError::Unsupported,
+                            )) => {
+                                if let Some((entries, runtime_attached)) = retained_fallback
+                                    && (!entries.is_empty() || runtime_attached)
+                                {
+                                    return Ok(Box::new(
+                                        crate::backend::history::retained::RetainedHistoryPageSource::new(
+                                            entries,
+                                            catalog.clone(),
+                                        ),
+                                    ));
+                                }
+                                Err(octarium_agent_protocol::HistoryPageError::Catalog(
+                                    octarium_agent_protocol::AgentCatalogError::Unsupported,
+                                ))
+                            }
+                            other => other,
+                        },
                         index_bookmark.then_some(|limits| {
                             catalog.open_history_index(&root, &fence.native, limits)
                         }),

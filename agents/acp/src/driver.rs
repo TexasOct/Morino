@@ -48,6 +48,7 @@ pub(crate) struct Shared {
     pub permission_slots: Arc<AtomicUsize>,
     pub order: Arc<AtomicU64>,
     pub event_lock: Arc<Mutex<()>>,
+    pub space_notify: Arc<tokio::sync::Notify>,
 }
 
 impl Shared {
@@ -55,6 +56,7 @@ impl Shared {
         if !self.failed.swap(true, Ordering::AcqRel) {
             let _ = self.fatal.try_send(message.into());
         }
+        self.space_notify.notify_waiters();
         acp::Error::internal_error().data(message.to_owned())
     }
     pub(crate) fn signal(&self) {
@@ -176,6 +178,100 @@ impl Shared {
         drop(lock);
         self.signal();
         Ok(())
+    }
+
+    /// Bounded async backpressure for ordinary notifications: waits outside
+    /// `event_lock` up to `budget` for `poll()` to drain capacity before failing.
+    pub(crate) async fn emit_async(
+        &self,
+        mut event: Event,
+        bytes: usize,
+        budget: std::time::Duration,
+    ) -> Result<(), acp::Error> {
+        if bytes > MAX_UPDATE_BYTES {
+            return Err(self.fail("ACP update exceeds capacity"));
+        }
+        let deadline = std::time::Instant::now() + budget;
+        loop {
+            let notified = self.space_notify.notified();
+            tokio::pin!(notified);
+            let reason = {
+                let lock = self.event_lock.lock().unwrap_or_else(|e| e.into_inner());
+                if self.failed.load(Ordering::Acquire) {
+                    return Err(acp::Error::internal_error().data("ACP connection is closing"));
+                }
+                let previous = self.bytes.load(Ordering::Acquire);
+                if previous.saturating_add(bytes) > EVENT_BYTES {
+                    notified.as_mut().enable();
+                    drop(lock);
+                    "ACP event bytes exceed capacity"
+                } else {
+                    let order = self.order.fetch_add(1, Ordering::Relaxed);
+                    match self.events.try_send(Queued {
+                        event,
+                        bytes,
+                        order,
+                    }) {
+                        Ok(()) => {
+                            self.bytes.fetch_add(bytes, Ordering::AcqRel);
+                            drop(lock);
+                            self.signal();
+                            return Ok(());
+                        }
+                        Err(async_channel::TrySendError::Full(queued)) => {
+                            event = queued.event;
+                            notified.as_mut().enable();
+                            drop(lock);
+                            "ACP event queue is unavailable"
+                        }
+                        Err(async_channel::TrySendError::Closed(_)) => {
+                            return Err(self.fail("ACP event queue is unavailable"));
+                        }
+                    }
+                }
+            };
+            if std::time::Instant::now() >= deadline {
+                return Err(self.fail(reason));
+            }
+            let woke = futures_lite::future::race(
+                async {
+                    notified.await;
+                    true
+                },
+                async {
+                    async_io::Timer::at(deadline).await;
+                    false
+                },
+            )
+            .await;
+            if !woke {
+                // One final check after timeout in case poll drained concurrently.
+                let lock = self.event_lock.lock().unwrap_or_else(|e| e.into_inner());
+                if self.failed.load(Ordering::Acquire) {
+                    return Err(acp::Error::internal_error().data("ACP connection is closing"));
+                }
+                let previous = self.bytes.load(Ordering::Acquire);
+                if previous.saturating_add(bytes) <= EVENT_BYTES {
+                    let order = self.order.fetch_add(1, Ordering::Relaxed);
+                    if self
+                        .events
+                        .try_send(Queued {
+                            event,
+                            bytes,
+                            order,
+                        })
+                        .is_ok()
+                    {
+                        self.bytes.fetch_add(bytes, Ordering::AcqRel);
+                        drop(lock);
+                        self.signal();
+                        return Ok(());
+                    }
+                }
+                drop(lock);
+                return Err(self.fail(reason));
+            }
+        }
     }
 }
 
@@ -306,20 +402,27 @@ pub(crate) async fn run(
                 let bytes = serde_json::to_vec(&update)
                     .map_err(|_| updates.fail("ACP update cannot be serialized"))?
                     .len();
-                let mut replay = replay_updates.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(history) = replay.as_mut() {
-                    // Replay is stored on disk and can carry whole messages or
-                    // tool outputs that arrive in smaller pieces during a turn.
-                    if bytes > EVENT_BYTES {
-                        return Err(updates.fail("ACP loaded history record exceeds capacity"));
+                {
+                    let mut replay = replay_updates.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(history) = replay.as_mut() {
+                        // Replay is stored on disk and can carry whole messages or
+                        // tool outputs that arrive in smaller pieces during a turn.
+                        if bytes > EVENT_BYTES {
+                            return Err(updates.fail("ACP loaded history record exceeds capacity"));
+                        }
+                        history
+                            .push(&update)
+                            .map_err(|detail| updates.fail(&detail))?;
+                        return Ok(());
                     }
-                    history
-                        .push(&update)
-                        .map_err(|detail| updates.fail(&detail))?;
-                    return Ok(());
                 }
-                drop(replay);
-                updates.emit(Event::Update(Box::new(update)), bytes)
+                updates
+                    .emit_async(
+                        Event::Update(Box::new(update)),
+                        bytes,
+                        std::time::Duration::from_millis(500),
+                    )
+                    .await
             },
             acp::on_receive_notification!(),
         )

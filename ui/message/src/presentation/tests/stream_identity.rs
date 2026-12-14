@@ -302,3 +302,76 @@ fn opaque_json_uses_existing_disclosure_without_losing_source() {
         payload
     );
 }
+
+#[test]
+fn work_timer_hands_off_display_key_to_trailing_work_duration() {
+    let activities = BTreeMap::new();
+    let mut p = Presentation::default();
+    let timeline = [TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text("hello".into())],
+        json!({}),
+    ))];
+    let mut input = read(&timeline, &activities);
+    input.sources = TranscriptRevision::Canonical(1);
+    input.work_started_at = Some(std::time::Instant::now());
+    p.update_read(input, |_, _| true);
+
+    assert!(matches!(
+        p.rows.last().map(|r| &r.body),
+        Some(DisplayBody::LiveWorkTimer)
+    ));
+    let timer_key = p.rows.last().unwrap().key;
+
+    let finished_timeline = [
+        timeline[0].clone(),
+        TimelineItem::WorkDuration(std::time::Duration::from_secs(2)),
+    ];
+    let mut settled = read(&finished_timeline, &activities);
+    settled.sources = TranscriptRevision::Canonical(2);
+    settled.work_started_at = None;
+    p.update_read(settled, |_, _| true);
+
+    let last = p.rows.last().unwrap();
+    assert!(matches!(last.body, DisplayBody::WorkDuration(_)));
+    assert_eq!(
+        last.key, timer_key,
+        "settling live work timer into WorkDuration must reuse DisplayKey without splicing"
+    );
+}
+
+#[test]
+fn ended_work_timer_without_duration_clears_work_timer_key() {
+    let activities = BTreeMap::new();
+    let mut p = Presentation::default();
+    let timeline = [TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text("hello".into())],
+        json!({}),
+    ))];
+    let mut input = read(&timeline, &activities);
+    input.sources = TranscriptRevision::Canonical(1);
+    input.work_started_at = Some(std::time::Instant::now());
+    p.update_read(input, |_, _| true);
+    let old_timer_key = p.rows.last().unwrap().key;
+
+    let mut aborted = read(&timeline, &activities);
+    aborted.sources = TranscriptRevision::Canonical(2);
+    aborted.work_started_at = None;
+    p.update_read(aborted, |_, _| true);
+    assert!(p.work_timer_key.is_none());
+
+    let later_timeline = [
+        timeline[0].clone(),
+        TimelineItem::WorkDuration(std::time::Duration::from_secs(1)),
+    ];
+    let mut later = read(&later_timeline, &activities);
+    later.sources = TranscriptRevision::Canonical(3);
+    later.work_started_at = None;
+    p.update_read(later, |_, _| true);
+    assert_ne!(
+        p.rows.last().unwrap().key,
+        old_timer_key,
+        "a later unrelated turn must not inherit a cleared work timer key"
+    );
+}

@@ -472,7 +472,8 @@ impl PanelInstance for TerminalInstance {
             self.state.close_activity(self.request);
             return Ok(None);
         }
-        backend.admit_close(self.request)
+        let prompt = matches!(self.close_kind(), CloseKind::Confirm(_));
+        backend.admit_close(self.request, prompt)
     }
 
     fn handle_action(&self, action: &str, payload: &serde_json::Value) {

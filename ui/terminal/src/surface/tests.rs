@@ -85,6 +85,7 @@ impl CloseJob for MockCloseJob {
 
 struct MockBackend {
     decisions: Rc<RefCell<Vec<&'static str>>>,
+    prompts: Rc<RefCell<Vec<bool>>>,
     progress: Rc<RefCell<CloseProgress>>,
     running: bool,
 }
@@ -121,7 +122,12 @@ impl super::worker::TerminalBackend for MockBackend {
         !self.running
     }
 
-    fn admit_close(&self, _request: u64) -> Result<Option<Box<dyn CloseJob>>, String> {
+    fn admit_close(
+        &self,
+        _request: u64,
+        prompt: bool,
+    ) -> Result<Option<Box<dyn CloseJob>>, String> {
+        self.prompts.borrow_mut().push(prompt);
         Ok(Some(Box::new(MockCloseJob {
             decided: self.decisions.clone(),
             progress: self.progress.clone(),
@@ -152,9 +158,11 @@ fn the_terminal_plugin_owns_guard_presentation_and_close_custody() {
 
     let plugin = TerminalPlugin::new();
     let decisions = Rc::new(RefCell::new(Vec::new()));
+    let prompts = Rc::new(RefCell::new(Vec::new()));
     let progress = Rc::new(RefCell::new(CloseProgress::Pending));
     let binding = super::worker::TerminalBinding::new(Some(Rc::new(MockBackend {
         decisions: decisions.clone(),
+        prompts: prompts.clone(),
         progress: progress.clone(),
         running: true,
     })));
@@ -174,6 +182,7 @@ fn the_terminal_plugin_owns_guard_presentation_and_close_custody() {
 
     let job = instance.begin_close().unwrap().expect("backend close job");
     assert_eq!(job.poll(), CloseProgress::Pending);
+    assert_eq!(*prompts.borrow(), [true]);
     job.confirm().unwrap();
     assert_eq!(*decisions.borrow(), ["confirm"]);
 
@@ -354,7 +363,11 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
         fn unopened(&self, _request: u64) -> bool {
             false
         }
-        fn admit_close(&self, _request: u64) -> Result<Option<Box<dyn CloseJob>>, String> {
+        fn admit_close(
+            &self,
+            _request: u64,
+            _prompt: bool,
+        ) -> Result<Option<Box<dyn CloseJob>>, String> {
             Ok(None)
         }
     }

@@ -45,7 +45,7 @@ pub(super) trait TerminalBackend: 'static {
     fn active_bindings(&self) -> Vec<BindingView>;
     fn close_state(&self, request: u64) -> Option<TerminalState>;
     fn unopened(&self, request: u64) -> bool;
-    fn admit_close(&self, request: u64) -> Result<Option<Box<dyn CloseJob>>, String>;
+    fn admit_close(&self, request: u64, prompt: bool) -> Result<Option<Box<dyn CloseJob>>, String>;
 }
 
 impl<O: BindingOwner + 'static> TerminalBackend for TerminalHandle<O> {
@@ -87,11 +87,11 @@ impl<O: BindingOwner + 'static> TerminalBackend for TerminalHandle<O> {
         self.retained(request).is_none()
     }
 
-    fn admit_close(&self, request: u64) -> Result<Option<Box<dyn CloseJob>>, String> {
+    fn admit_close(&self, request: u64, prompt: bool) -> Result<Option<Box<dyn CloseJob>>, String> {
         let Some(binding) = self.retained(request) else {
             return Ok(None);
         };
-        binding.close(request)
+        binding.close(request, prompt)
     }
 }
 

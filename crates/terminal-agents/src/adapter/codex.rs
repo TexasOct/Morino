@@ -36,12 +36,17 @@ impl TerminalAgentAdapter for Codex {
     fn version_supported(&self, version: &str) -> bool {
         // Interrupt is the newest configured hook (introduced in 0.150.0).
         version_at_least(version, "codex-cli ", [0, 150, 0])
+            || version_at_least(version, "", [0, 150, 0])
     }
 
     fn activity_from_program(&self, version: &str) -> bool {
         // Verified against codex-cli 0.174.0: idle, working and done.
         version_at_least(version, "codex-cli ", [0, 174, 0])
             || version_at_least(version, "", [0, 174, 0])
+    }
+
+    fn inject_hooks(&self, version: &str) -> bool {
+        !self.activity_from_program(version)
     }
 
     fn configure(&self, launch: &mut LaunchContext<'_>) -> Result<(), String> {
@@ -204,5 +209,24 @@ mod tests {
         let groups = json!([{"hooks": [{"type": "command"}]}]);
         let text = toml_groups(&groups, "/tmp/it's here");
         assert!(text.contains(r#"command="/tmp/it's here""#));
+    }
+
+    #[test]
+    fn skips_hook_injection_for_modern_codex_versions() {
+        let adapter = adapter(TerminalAgentKind::Codex);
+        for legacy in [
+            "codex-cli 0.150.0",
+            "codex-cli 0.166.0",
+            "codex-cli 0.173.9",
+        ] {
+            assert!(adapter.version_supported(legacy), "{legacy}");
+            assert!(adapter.inject_hooks(legacy), "{legacy}");
+        }
+        for modern in ["codex-cli 0.174.0", "codex-cli 0.177.4", "0.177.4"] {
+            assert!(!adapter.inject_hooks(modern), "{modern}");
+        }
+        assert!(adapter.version_supported("codex-cli 0.174.0"));
+        assert!(adapter.version_supported("codex-cli 0.177.4"));
+        assert!(adapter.version_supported("0.177.4"));
     }
 }

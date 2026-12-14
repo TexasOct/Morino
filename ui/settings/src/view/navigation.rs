@@ -125,6 +125,7 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                     .on_composition_change(move |event: &Composition| {
                         search_composing.set(event.composing)
                     })
+                    .disabled_style(|s| s.opacity(1.0))
                     .disabled(move || {
                         composing.get() || picker_open.get() || syntax_picker_open.get()
                     }),
@@ -182,6 +183,7 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
                         .modern_type(typography::SIDEBAR_FOOTER)
                         .px(px(space::SM))
                         .accessibility_label(move || Some(copy.text(T::SettingsReturn).into()))
+                        .disabled_style(|s| s.opacity(1.0))
                         .disabled(move || blocked.get())
                         .on_press(move || {
                             if !blocked.get() {
@@ -236,6 +238,7 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                     .px(px(dimension::SETTINGS_NAV_ROW_INSET_X))
                     .py(px(6.5))
                     .style_when(compact, |s| s.min_h(px(dimension::MOBILE_TOUCH)))
+                    .disabled_style(|s| s.opacity(1.0))
                     .disabled(move || blocked.get())
                     .accessibility_label(move || Some(copy.text(item.caption()).into()))
                     .on_press(move || {
@@ -294,6 +297,7 @@ fn group(panel: SettingsPanel, items: &'static [Page], caption: T) -> impl IntoE
                                     .text_color(style::color(ColorRole::Text))
                             })
                     })
+                    .disabled_style(|s| s.opacity(1.0))
                     .disabled(move || blocked.get())
                     .style_when(
                         move || !section_matches(copy, section, &search.get()),
@@ -400,6 +404,7 @@ fn category_heading(panel: &SettingsPanel, page: Page) -> impl IntoElement {
             labeled_button(ButtonTone::Ghost, ButtonSize::Compact, "undo-2")
                 .min_h(px(26.0))
                 .text_color(style::color(ColorRole::Quiet))
+                .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || blocked.get())
                 .accessibility_label(move || {
                     Some(
@@ -565,6 +570,7 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
                                 Some(copy.text(T::SettingsRetrySave).into())
                             })
                             .style_when(move || !feedback.get().can_save(), |s| s.hidden())
+                            .disabled_style(|s| s.opacity(1.0))
                             .disabled(move || blocked.get())
                             .on_press(move || save.save())
                             .child(text(move || copy.text(T::SettingsRetrySave))),

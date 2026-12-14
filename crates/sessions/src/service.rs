@@ -156,6 +156,8 @@ pub enum ExecutionFeedback {
     Unsupported {
         capability: octarium_agent_protocol::Capability,
     },
+    /// The runtime refused the command before execution.
+    Rejected(String),
     /// The process could not be started.
     StartFailed(String),
 }
@@ -168,9 +170,10 @@ impl From<RuntimeCommandError> for ExecutionFeedback {
             RuntimeCommandError::Backpressure { .. } => Self::Backpressure,
             RuntimeCommandError::Disconnected { .. } => Self::Disconnected,
             RuntimeCommandError::Unsupported { capability } => Self::Unsupported { capability },
-            RuntimeCommandError::InvalidCommand | RuntimeCommandError::Rejected { .. } => {
-                Self::StartFailed(String::from("invalid runtime command"))
+            RuntimeCommandError::InvalidCommand => {
+                Self::Rejected(String::from("invalid runtime command"))
             }
+            RuntimeCommandError::Rejected { message, .. } => Self::Rejected(message),
         }
     }
 }

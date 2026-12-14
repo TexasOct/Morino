@@ -22,6 +22,7 @@ use crate::driver::{self, Command, Shared};
 pub(crate) const EVENT_CAPACITY: usize = 128;
 pub(crate) const EVENT_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_UPDATE_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_PROMPT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -38,7 +39,7 @@ impl SessionOptions {
         Self {
             workspace: workspace.into(),
             resume: None,
-            startup_timeout: Duration::from_secs(30),
+            startup_timeout: Duration::from_secs(45),
             permission_consumer: Default::default(),
             history_scope: None,
         }
@@ -367,7 +368,7 @@ impl AcpConnection {
         let bytes = serde_json::to_vec(&content)
             .map_err(|error| ConnectionError::Transport(error.to_string()))?
             .len();
-        if bytes > MAX_UPDATE_BYTES {
+        if bytes > MAX_PROMPT_BYTES {
             return Err(ConnectionError::PromptTooLarge);
         }
         if self.prompt_custody.swap(true, Ordering::AcqRel) {
@@ -420,7 +421,7 @@ impl AcpConnection {
                 .agent_capabilities
                 .prompt_capabilities
                 .image,
-            Some(PromptContentBudget::new(MAX_UPDATE_BYTES, 27, 41)),
+            Some(PromptContentBudget::new(MAX_PROMPT_BYTES, 27, 41)),
         )
     }
 

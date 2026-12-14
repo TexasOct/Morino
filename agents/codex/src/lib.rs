@@ -48,15 +48,17 @@ impl CodexConfig {
             ..Self::default()
         }
     }
-    /// Use the default native workspace-write policy (not unrestricted access).
-    /// No approval is generated automatically; unexpected requests stay scoped
-    /// to the existing explicit extension UI channel.
+    /// Use the user's normal Codex configuration and defaults (without overriding
+    /// sandbox, approvalPolicy, approvalsReviewer, or sandbox_workspace_write
+    /// settings). Approval and permission requests are surfaced through the
+    /// explicit extension UI channel and are never auto-approved.
     pub fn with_workspace_write(mut self) -> Self {
         self.workspace_write = true;
         self
     }
-    /// Restrict this host to native read-only, including when resuming.
-    /// The default permits workspace writes; neither option auto-approves.
+    /// Restrict this host to native read-only (`sandbox: "read-only"`,
+    /// `approvalPolicy: "never"`, `approvalsReviewer: "user"`), including when
+    /// resuming.
     pub fn with_read_only(mut self) -> Self {
         self.workspace_write = false;
         self

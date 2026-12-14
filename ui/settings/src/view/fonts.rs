@@ -215,21 +215,24 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                                 None => {}
                                             }
                                         })
-                                        .trigger(octarium_ui_component::input::select_trigger(
-                                            "case-sensitive",
-                                            move || {
-                                                feedback
-                                                    .get()
-                                                    .preferences
-                                                    .fonts
-                                                    .get(target)
-                                                    .map_or_else(
-                                                        || copy.text(inherit),
-                                                        str::to_owned,
-                                                    )
-                                            },
-                                            move || expanded.get(),
-                                        )),
+                                        .trigger(
+                                            octarium_ui_component::input::select_trigger(
+                                                "case-sensitive",
+                                                move || {
+                                                    feedback
+                                                        .get()
+                                                        .preferences
+                                                        .fonts
+                                                        .get(target)
+                                                        .map_or_else(
+                                                            || copy.text(inherit),
+                                                            str::to_owned,
+                                                        )
+                                                },
+                                                move || expanded.get(),
+                                            )
+                                            .disabled_style(|s| s.opacity(1.0)),
+                                        ),
                                 )
                                 .child(
                                     input()
@@ -237,6 +240,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                         .label(move || copy.text(title))
                                         .placeholder(move || copy.text(T::SettingsFontEntry))
                                         .value(move || draft.get())
+                                        .disabled_style(|s| s.opacity(1.0))
                                         .disabled(move || {
                                             search_composing.get()
                                                 || picker_open.get()
@@ -276,6 +280,11 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                         "check",
                     )
                     .accessibility_label(move || Some(copy.text(T::SessionSettingsApply).into()))
+                    .disabled_style(move |s| {
+                        s.opacity(move || {
+                            style::availability_opacity(draft.get().trim().is_empty(), 1.0)
+                        })
+                    })
                     .disabled(move || interaction_blocked.get() || draft.get().trim().is_empty())
                     .on_press(move || {
                         if !interaction_blocked.get() {
@@ -292,6 +301,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                         "close",
                     )
                     .accessibility_label(move || Some(copy.text(T::SessionCancel).into()))
+                    .disabled_style(|s| s.opacity(1.0))
                     .disabled(move || interaction_blocked.get())
                     .on_press(move || {
                         if !interaction_blocked.get() {
@@ -359,6 +369,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                             .into(),
                         )
                     })
+                    .disabled_style(|s| s.opacity(1.0))
                     .disabled(move || interaction_blocked.get())
                     .on_press(move || {
                         if !interaction_blocked.get() {
@@ -446,6 +457,9 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
         )
         .test_id(&format!("{prefix}-font-size-{suffix}"))
         .accessibility_label(move || Some(label(generic, terminal).into()))
+        .disabled_style(move |s| {
+            s.opacity(move || style::availability_opacity(size() == limit, 1.0))
+        })
         .disabled(move || blocked.get() || composing.get() || size() == limit)
         .on_press(move || {
             let size = size();
@@ -477,6 +491,7 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
                 .test_id(&format!("{prefix}-font-size-input"))
                 .label(move || label(T::SettingsFontSize, T::SettingsTerminalFontSize))
                 .value(move || draft.get().unwrap_or_else(|| size().to_string()))
+                .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || blocked.get())
                 .submit_behavior(SubmitBehavior::Submit)
                 .on_change(move |value: &str| draft.set(Some(value.to_owned())))

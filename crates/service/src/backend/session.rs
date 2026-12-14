@@ -62,17 +62,24 @@ enum AgentAdmission {
 /// Maps an execution refusal onto the API error vocabulary. Refusals are typed
 /// and carry no fabricated receipt.
 pub(super) fn feedback_error(session: &SessionKey, feedback: ExecutionFeedback) -> BackendError {
-    let code = match feedback {
-        ExecutionFeedback::NotOpen => ErrorCode::NotOpen,
-        ExecutionFeedback::Starting => ErrorCode::Starting,
-        ExecutionFeedback::Stopping => ErrorCode::Stopping,
-        ExecutionFeedback::Busy => ErrorCode::Busy,
-        ExecutionFeedback::Backpressure => ErrorCode::Backpressure,
-        ExecutionFeedback::Disconnected => ErrorCode::NotRunning,
-        ExecutionFeedback::StartFailed(_) => ErrorCode::WorkerFailed,
-        ExecutionFeedback::Unsupported { .. } => ErrorCode::Unsupported,
+    let (code, detail) = match feedback {
+        ExecutionFeedback::Rejected(detail) => (ErrorCode::Rejected, detail),
+        other => {
+            let code = match other {
+                ExecutionFeedback::NotOpen => ErrorCode::NotOpen,
+                ExecutionFeedback::Starting => ErrorCode::Starting,
+                ExecutionFeedback::Stopping => ErrorCode::Stopping,
+                ExecutionFeedback::Busy => ErrorCode::Busy,
+                ExecutionFeedback::Backpressure => ErrorCode::Backpressure,
+                ExecutionFeedback::Disconnected => ErrorCode::NotRunning,
+                ExecutionFeedback::StartFailed(_) => ErrorCode::WorkerFailed,
+                ExecutionFeedback::Unsupported { .. } => ErrorCode::Unsupported,
+                ExecutionFeedback::Rejected(_) => unreachable!(),
+            };
+            (code, format!("{other:?}"))
+        }
     };
-    let mut error = BackendError::new(code, format!("{feedback:?}"));
+    let mut error = BackendError::new(code, detail);
     error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
         session.clone(),
     )));

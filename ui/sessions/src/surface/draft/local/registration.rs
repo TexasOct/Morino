@@ -7,7 +7,7 @@ use nsh_core::keymap::When;
 use octarium_api::ServiceId;
 use octarium_domain::workspace::ProjectId;
 use octarium_ui_surface::frame::dialog;
-use octarium_ui_theme::style::{ModernStyled, space, typography};
+use octarium_ui_theme::style::{self, ModernStyled, space, typography};
 use std::{path::PathBuf, time::Duration};
 
 pub use octarium_ui_runtime::draft::RegistrationHost;
@@ -180,8 +180,8 @@ impl LocalDraft {
                 }
             }),
         };
-        let blocked =
-            move || composing.get() || !path.with(|v| std::path::Path::new(v.trim()).is_absolute());
+        let unavailable = move || !path.with(|v| std::path::Path::new(v.trim()).is_absolute());
+        let blocked = move || composing.get() || unavailable();
         let send = Rc::new(move || {
             if editing.get_untracked() && !blocked() {
                 submit(Some(PathBuf::from(path.get_untracked().trim())));
@@ -255,6 +255,11 @@ impl LocalDraft {
                                 )
                                 .child(
                                     dialog::text_action(|| dialog::Action::Primary)
+                                        .disabled_style(move |s| {
+                                            s.opacity(move || {
+                                                style::availability_opacity(unavailable(), 1.0)
+                                            })
+                                        })
                                         .disabled(blocked)
                                         .on_press(move || click())
                                         .child(text(move || tr(MessageId::NavigatorAddProject))),

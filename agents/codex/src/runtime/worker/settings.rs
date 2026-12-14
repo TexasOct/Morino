@@ -74,15 +74,19 @@ impl Worker {
             .settings_baseline
             .as_ref()
             .ok_or("missing Codex settings authority")?;
-        for field in [
-            "approvalPolicy",
-            "approvalsReviewer",
-            "sandboxPolicy",
-            "activePermissionProfile",
-            "modelProvider",
-        ] {
-            if settings[field] != baseline[field] {
-                return Err(format!("Codex settings changed native authority: {field}"));
+        if settings["modelProvider"] != baseline["modelProvider"] {
+            return Err("Codex settings changed native authority: modelProvider".into());
+        }
+        if !self.workspace_write {
+            for field in [
+                "approvalPolicy",
+                "approvalsReviewer",
+                "sandboxPolicy",
+                "activePermissionProfile",
+            ] {
+                if settings[field] != baseline[field] {
+                    return Err(format!("Codex settings changed native authority: {field}"));
+                }
             }
         }
         let canonical = |value: &Value| {
@@ -94,6 +98,18 @@ impl Worker {
             || canonical(&settings["cwd"]) != canonical(&baseline["cwd"])
         {
             return Err("Codex settings changed working directory".into());
+        }
+        if self.workspace_write
+            && let Some(baseline) = self.settings_baseline.as_mut()
+        {
+            for field in [
+                "approvalPolicy",
+                "approvalsReviewer",
+                "sandboxPolicy",
+                "activePermissionProfile",
+            ] {
+                baseline[field] = settings[field].clone();
+            }
         }
         // Notifications carry no mutation ID. Admit one mutation at a time,
         // require its correlated acknowledgement, and never use cached evidence.

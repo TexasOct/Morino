@@ -130,6 +130,7 @@ pub(super) fn row_menu(
                 ))
                 .child(dynamic(move || {
                     let guarded = rename_state.clone();
+                    let styled = rename_state.clone();
                     let select = rename_state.clone();
                     menu_item(
                         Some("pencil"),
@@ -137,6 +138,14 @@ pub(super) fn row_menu(
                         None,
                     )
                     .disabled(move || !row_can_rename(&guarded, naming_state, &row.get()))
+                    .disabled_style(move |s| {
+                        s.opacity(move || {
+                            style::availability_opacity(
+                                !row_can_rename_with(&styled, naming_state, &row.get(), false),
+                                1.0,
+                            )
+                        })
+                    })
                     .on_select(move || {
                         let captured = row.get_untracked();
                         if !row_can_rename(&select, naming_state, &captured) {
@@ -202,27 +211,20 @@ pub(super) fn row_menu(
                     move || {
                         let state = remove_project.clone();
                         let enabled = state.clone();
+                        let styled = state.clone();
                         menu_item(
                             Some("trash"),
                             tr(copy, MessageId::NavigatorRemoveProject),
                             None,
                         )
-                        .disabled(move || {
-                            let r = row.get();
-                            match &r.target {
-                                Target::Project(project)
-                                    if r.diagnostic.is_none() && r.occurrence == 0 =>
-                                {
-                                    !project_actions::can_remove(
-                                        &enabled,
-                                        r.request,
-                                        r.service.as_ref(),
-                                        project,
-                                        &r.title,
-                                    )
-                                }
-                                _ => true,
-                            }
+                        .disabled(move || !row_can_remove(&enabled, &row.get(), true))
+                        .disabled_style(move |s| {
+                            s.opacity(move || {
+                                style::availability_opacity(
+                                    !row_can_remove(&styled, &row.get(), false),
+                                    1.0,
+                                )
+                            })
                         })
                         .on_select(move || {
                             let captured = row.get_untracked();
@@ -246,6 +248,7 @@ pub(super) fn row_menu(
                         let enabled = archive_state.clone();
                         let archive_state = archive_state.clone();
                         dynamic(move || {
+                            let styled = enabled.clone();
                             let enabled = enabled.clone();
                             let archive_state = archive_state.clone();
                             menu_item(
@@ -253,18 +256,14 @@ pub(super) fn row_menu(
                                 tr(copy, MessageId::NavigatorArchiveWorkspace),
                                 None,
                             )
-                            .disabled(move || {
-                                let r = row.get();
-                                match &r.target {
-                                    Target::Workspace(project, key)
-                                        if r.diagnostic.is_none() && r.occurrence == 0 =>
-                                    {
-                                        !archive::can_archive(
-                                            &enabled, r.request, &r.service, project, key,
-                                        )
-                                    }
-                                    _ => true,
-                                }
+                            .disabled(move || !row_can_archive(&enabled, &row.get(), true))
+                            .disabled_style(move |s| {
+                                s.opacity(move || {
+                                    style::availability_opacity(
+                                        !row_can_archive(&styled, &row.get(), false),
+                                        1.0,
+                                    )
+                                })
                             })
                             .on_select(move || {
                                 let captured = row.get_untracked();
@@ -336,28 +335,98 @@ pub(super) fn row_has_actions(
         }
 }
 
+fn row_can_remove(state: &ShellState, row: &Row, include_ime: bool) -> bool {
+    match &row.target {
+        Target::Project(project) if row.diagnostic.is_none() && row.occurrence == 0 => {
+            if include_ime {
+                project_actions::can_remove(
+                    state,
+                    row.request,
+                    row.service.as_ref(),
+                    project,
+                    &row.title,
+                )
+            } else {
+                project_actions::can_remove_ignoring_ime(
+                    state,
+                    row.request,
+                    row.service.as_ref(),
+                    project,
+                    &row.title,
+                )
+            }
+        }
+        _ => false,
+    }
+}
+
+fn row_can_archive(state: &ShellState, row: &Row, include_ime: bool) -> bool {
+    match &row.target {
+        Target::Workspace(project, key) if row.diagnostic.is_none() && row.occurrence == 0 => {
+            if include_ime {
+                archive::can_archive(state, row.request, &row.service, project, key)
+            } else {
+                archive::can_archive_ignoring_ime(state, row.request, &row.service, project, key)
+            }
+        }
+        _ => false,
+    }
+}
+
 fn row_can_rename(state: &ShellState, naming_state: naming::NamingState, row: &Row) -> bool {
+    row_can_rename_with(state, naming_state, row, true)
+}
+
+fn row_can_rename_with(
+    state: &ShellState,
+    naming_state: naming::NamingState,
+    row: &Row,
+    include_ime: bool,
+) -> bool {
     if row.diagnostic.is_some() || row.occurrence != 0 {
         return false;
     }
     match &row.target {
-        Target::Project(project) => naming::project_rename_capture(
-            state,
-            naming_state,
-            row.request,
-            row.service.clone(),
-            project,
-            &row.title,
-        )
-        .is_some(),
+        Target::Project(project) => {
+            let capture = if include_ime {
+                naming::project_rename_capture(
+                    state,
+                    naming_state,
+                    row.request,
+                    row.service.clone(),
+                    project,
+                    &row.title,
+                )
+            } else {
+                naming::project_rename_capture_ignoring_ime(
+                    state,
+                    naming_state,
+                    row.request,
+                    row.service.clone(),
+                    project,
+                    &row.title,
+                )
+            };
+            capture.is_some()
+        }
         Target::Workspace(project, key) => {
-            naming::can_rename_workspace(state, naming_state, row.request, &row.service, key)
-                && state.link.model.with(|model| {
-                    model
-                        .workspaces
-                        .iter()
-                        .any(|current| &current.key == key && &current.project_id == project)
-                })
+            let can = if include_ime {
+                naming::can_rename_workspace(state, naming_state, row.request, &row.service, key)
+            } else {
+                naming::can_rename_workspace_ignoring_ime(
+                    state,
+                    naming_state,
+                    row.request,
+                    &row.service,
+                    key,
+                )
+            };
+            can && state.link.model.with(|model| {
+                model
+                    .workspaces
+                    .iter()
+                    .any(|current| &current.key == key && &current.project_id == project)
+            })
         }
         Target::NewWorkspace(_) => false,
     }

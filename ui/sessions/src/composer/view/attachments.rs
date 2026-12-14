@@ -96,11 +96,13 @@ pub(super) fn tray(state: Composer, copy: Translations) -> impl IntoElement {
                 move |capture, _| {
                     let captured = capture.get_untracked();
                     let gate = state.clone();
+                    let avail = state.clone();
                     let remove = state.clone();
                     let notify = notify.clone();
                     let enabled_capture = captured.clone();
+                    let avail_capture = captured.clone();
                     let remove_capture = captured;
-                    composer_attachment_tile(
+                    attachment_tile(
                         copy,
                         move || capture.get().attachment,
                         move || {
@@ -109,6 +111,12 @@ pub(super) fn tray(state: Composer, copy: Translations) -> impl IntoElement {
                                 || gate.model().with(|model| {
                                     model.request() != enabled_capture.connection_request
                                 })
+                        },
+                        move || {
+                            avail.attachment_remove_unavailable(
+                                &avail_capture.source,
+                                avail_capture.connection_request,
+                            )
                         },
                         move || {
                             let result = remove_capture
@@ -166,6 +174,16 @@ pub fn composer_attachment_tile(
     copy: Translations,
     attachment: impl Fn() -> AttachmentView + Copy + 'static,
     disabled: impl Fn() -> bool + 'static,
+    remove: impl Fn() + 'static,
+) -> impl IntoElement {
+    attachment_tile(copy, attachment, disabled, || false, remove)
+}
+
+fn attachment_tile(
+    copy: Translations,
+    attachment: impl Fn() -> AttachmentView + Copy + 'static,
+    disabled: impl Fn() -> bool + 'static,
+    unavailable: impl Fn() -> bool + 'static,
     remove: impl Fn() + 'static,
 ) -> impl IntoElement {
     let open = signal(false);
@@ -257,6 +275,9 @@ pub fn composer_attachment_tile(
                                 )
                                 .into(),
                             )
+                        })
+                        .disabled_style(move |s| {
+                            s.opacity(move || style::availability_opacity(unavailable(), 1.0))
                         })
                         .disabled(disabled)
                         .on_press(remove),

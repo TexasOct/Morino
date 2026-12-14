@@ -7,6 +7,7 @@ pub(in crate::nsh) mod commands;
 pub(in crate::nsh) mod desktop;
 pub(in crate::nsh) mod layout;
 pub(in crate::nsh) mod material;
+pub(in crate::nsh) mod notifications;
 pub(in crate::nsh) mod overlays;
 pub(in crate::nsh) mod shortcuts;
 pub(in crate::nsh) mod titlebar;
@@ -24,13 +25,12 @@ use octarium_ui_theme::design::FeedbackLevel;
 use super::app_host::{AppHost, ClientLink};
 use crate::persistence::layout::SurfaceLayoutStore;
 
-pub(in crate::nsh) type Notice = Signal<Option<(UiText, FeedbackLevel)>>;
 pub(super) type PendingWindowClose = Rc<RefCell<Option<(Rc<dyn Fn()>, Rc<dyn Fn()>)>>>;
 
 #[derive(Clone)]
 pub(in crate::nsh) struct ShellState {
     pub(super) owner: Owner,
-    pub notice: Notice,
+    pub notifications: notifications::WindowNotifications,
     presentation: Option<octarium_ui_store::ClientStore>,
     layout_store: Option<SurfaceLayoutStore>,
     pub(super) layouts: Rc<RefCell<HashMap<String, FrameLayoutDocument>>>,
@@ -52,19 +52,19 @@ impl ShellState {
     #[cfg(test)]
     pub fn new(
         copy: super::app::Locale,
-        notice: Notice,
+        notifications: notifications::WindowNotifications,
         host: AppHost,
         connect: impl FnOnce(
             &mut AppHost,
             &mut HostSnapshot,
         ) -> (ClientLink, Option<SurfaceLayoutStore>),
     ) -> Self {
-        Self::with_presentation(copy, notice, host, None, connect)
+        Self::with_presentation(copy, notifications, host, None, connect)
     }
 
     pub fn with_presentation(
         copy: super::app::Locale,
-        notice: Notice,
+        notifications: notifications::WindowNotifications,
         mut host: AppHost,
         presentation: Option<octarium_ui_store::ClientStore>,
         connect: impl FnOnce(
@@ -96,7 +96,7 @@ impl ShellState {
             .service::<octarium_ui_surface::plugin::WorkspaceVcsService>();
         let empty = frame.layout_document();
         let shell = Self {
-            notice,
+            notifications,
             presentation,
             layout_store: store,
             layouts: Rc::new(RefCell::new(HashMap::new())),
@@ -131,12 +131,12 @@ impl ShellState {
     }
 
     pub(super) fn refresh(&self, frame: &mut WorkspaceFrame) {
-        if let Some(feedback) = frame.state_mut().take_toasts().pop() {
-            self.notice.set(Some(feedback));
+        for (message, level) in frame.state_mut().take_toasts() {
+            self.notifications.publish_at(message, level);
         }
-        if let Some((_, reason)) = frame.state_mut().take_close_errors().pop() {
-            self.notice
-                .set(Some((UiText::verbatim(reason), FeedbackLevel::Error)));
+        for (_, reason) in frame.state_mut().take_close_errors() {
+            self.notifications
+                .publish_at(UiText::verbatim(reason), FeedbackLevel::Error);
         }
         if let Some(path) = frame.state_mut().take_workspace_switch() {
             commands::handle_workspace_switch(&self.link, &path);
@@ -181,12 +181,17 @@ impl ShellState {
         self.vcs.as_deref().map(|service| service.0.as_ref())
     }
 
-    pub fn blocked(&self) -> bool {
+    pub fn unavailable(&self) -> bool {
         let guards = self.guards.snapshot().get();
         guards.is_active(octarium_ui_surface::plugin::GuardKind::NavigationBlock)
             || guards.is_active(octarium_ui_surface::plugin::GuardKind::ModalConfirm)
-            || guards.is_active(octarium_ui_surface::plugin::GuardKind::ImeComposition)
             || self.read(|s| s.close_queue().pending() != 0)
+    }
+
+    pub fn blocked(&self) -> bool {
+        let guards = self.guards.snapshot().get();
+        self.unavailable()
+            || guards.is_active(octarium_ui_surface::plugin::GuardKind::ImeComposition)
     }
 
     pub fn checkpoint_for_install(&self) -> Result<(), String> {

@@ -83,6 +83,13 @@ pub(super) fn toolbar(
 
                 let (scope, root, _, _) = row.get_untracked();
                 let key = root.key;
+                let available_without_ime = {
+                    let scope = scope.clone();
+                    let key = key.clone();
+                    computed(move || {
+                        model.with(|model| refresh_available_without_ime(model, &scope, &key))
+                    })
+                };
                 let available = {
                     let scope = scope.clone();
                     let key = key.clone();
@@ -134,6 +141,14 @@ pub(super) fn toolbar(
                                             label(copy, field_id(preferences().field))
                                         )
                                     })
+                                    .disabled_style(move |s| {
+                                        s.opacity(move || {
+                                            style::availability_opacity(
+                                                !available_without_ime.get(),
+                                                1.0,
+                                            )
+                                        })
+                                    })
                                     .disabled(move || !available.get())
                                     .child(text(move || label(copy, field_id(preferences().field))))
                                     .gap(px(space::XS))
@@ -158,6 +173,14 @@ pub(super) fn toolbar(
                                         move || label(copy, field_id(field)),
                                         move || preferences().field == field,
                                     )
+                                    .disabled_style(move |s| {
+                                        s.opacity(move || {
+                                            style::availability_opacity(
+                                                !available_without_ime.get(),
+                                                1.0,
+                                            )
+                                        })
+                                    })
                                     .disabled(move || !available.get())
                                     .on_select(move || {
                                         dispatch.with(|dispatch| {
@@ -171,6 +194,14 @@ pub(super) fn toolbar(
                             .child(
                                 octarium_ui_component::menu::reactive_menu_item(None, move || {
                                     label(copy, direction_id(preferences().direction))
+                                })
+                                .disabled_style(move |s| {
+                                    s.opacity(move || {
+                                        style::availability_opacity(
+                                            !available_without_ime.get(),
+                                            1.0,
+                                        )
+                                    })
                                 })
                                 .disabled(move || !available.get())
                                 .on_select(move || {
@@ -214,6 +245,14 @@ pub(super) fn toolbar(
                                             label(copy, MessageId::FileCreateDirectoryUnsupported)
                                         )
                                     }
+                                })
+                                .disabled_style(move |s| {
+                                    s.opacity(move || {
+                                        style::availability_opacity(
+                                            !available_without_ime.get() || !can_create(),
+                                            1.0,
+                                        )
+                                    })
                                 })
                                 .disabled(move || !available.get() || !can_create())
                                 .on_press(move || {
@@ -265,6 +304,11 @@ pub(super) fn toolbar(
                                         .text_color(style::color(ColorRole::Accent))
                                 },
                             )
+                            .disabled_style(move |s| {
+                                s.opacity(move || {
+                                    style::availability_opacity(!available_without_ime.get(), 1.0)
+                                })
+                            })
                             .disabled(move || !available.get())
                             .on_press(move || {
                                 dispatch.with(|dispatch| {
@@ -284,6 +328,11 @@ pub(super) fn toolbar(
                             .flex_none()
                             .active(|s| s.bg(nsh_core::element::AdaptiveColor::TRANSPARENT))
                             .label(refresh_label)
+                            .disabled_style(move |s| {
+                                s.opacity(move || {
+                                    style::availability_opacity(!available_without_ime.get(), 1.0)
+                                })
+                            })
                             .disabled(move || !available.get())
                             .on_press(move || {
                                 dispatch.with(|dispatch| dispatch(FilesAction::Refresh))

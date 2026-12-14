@@ -103,14 +103,14 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
     let handle = state.handle.clone();
     let available = handle.is_some();
     let sending = state.drafts.busy;
-    let disabled = move || {
+    let unavailable = computed(move || {
         !available
             || sending.get()
-            || blocked.get()
             || awaiting.get().is_some()
             || scope.with(|s| s.workspace.is_none() || s.service.is_none())
             || store.with(|s| s.creating.is_some())
-    };
+    });
+    let disabled = move || blocked.get() || unavailable.get();
     view()
         .flex_row()
         .items_center()
@@ -121,6 +121,11 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
                 .trigger(
                     style::disclosure_action("chevron-down")
                         .label(move || tr(MessageId::ShellChooseSession))
+                        .disabled_style(move |s| {
+                            s.opacity(move || {
+                                style::availability_opacity(choices.with(Vec::is_empty), 1.0)
+                            })
+                        })
                         .disabled(move || blocked.get() || choices.with(Vec::is_empty)),
                 )
                 .child(each(
@@ -145,6 +150,9 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
         .child(
             style::disclosure_action("plus")
                 .label(move || tr(MessageId::ShellCreateSession))
+                .disabled_style(move |s| {
+                    s.opacity(move || style::availability_opacity(unavailable.get(), 1.0))
+                })
                 .disabled(disabled)
                 .on_press(move || {
                     if disabled() {

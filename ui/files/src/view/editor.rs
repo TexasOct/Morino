@@ -256,14 +256,15 @@ fn retained_document_surface(
     let retry = dispatch(owner, snapshot, custody.signal, copy, presentation.surface);
     let independent = matches!(presentation.surface, Surface::Independent(..));
     let single = presentation.single;
-    let may_retry = move || {
+    let may_retry_without_ime = move || {
         let document = row.get();
         let visible = match presentation.surface {
             Surface::Independent(binding, _) => binding.with(|host| host.is_active()),
             _ => snapshot.with(|view| view.active.as_ref() == Some(&document.file)),
         };
-        !document.loaded && !document.loading && visible && !custody.signal.get()
+        !document.loaded && !document.loading && visible
     };
+    let may_retry = move || may_retry_without_ime() && !custody.signal.get();
     view()
         .flex_col()
         .flex_1()
@@ -335,6 +336,11 @@ fn retained_document_surface(
                                 "refresh-cw",
                             )
                             .accessibility_label(move || Some(label().into()))
+                            .disabled_style(move |s| {
+                                s.opacity(move || {
+                                    style::availability_opacity(!may_retry_without_ime(), 1.0)
+                                })
+                            })
                             .disabled(move || !may_retry())
                             .on_press(move || {
                                 if untracked(may_retry)
@@ -592,6 +598,9 @@ fn loaded_document_surface(
                             )
                         })
                         .selected(move || !showing_preview.get())
+                        .disabled_style(move |s| {
+                            s.opacity(move || style::availability_opacity(!current(), 1.0))
+                        })
                         .disabled(move || composing.get() || !current())
                         .on_press(move || {
                             if preview_available.get_untracked()
@@ -620,6 +629,9 @@ fn loaded_document_surface(
                             )
                         })
                         .selected(move || showing_preview.get())
+                        .disabled_style(move |s| {
+                            s.opacity(move || style::availability_opacity(!current(), 1.0))
+                        })
                         .disabled(move || composing.get() || !current())
                         .on_press(move || {
                             if preview_available.get_untracked()
@@ -640,6 +652,14 @@ fn loaded_document_surface(
                         octarium_i18n::message::UiText::message(MessageId::FileSave),
                         EditorAction::Save,
                     )
+                    .disabled_style(move |s| {
+                        s.opacity(move || {
+                            style::availability_opacity(
+                                !row.get().dirty || row.get().saving || !current(),
+                                1.0,
+                            )
+                        })
+                    })
                     .disabled(move || {
                         composing.get() || !row.get().dirty || row.get().saving || !current()
                     }),
@@ -649,6 +669,11 @@ fn loaded_document_surface(
                         UiText::message(MessageId::FileCheckDisk),
                         EditorAction::CheckDisk,
                     )
+                    .disabled_style(move |s| {
+                        s.opacity(move || {
+                            style::availability_opacity(row.get().saving || !current(), 1.0)
+                        })
+                    })
                     .disabled(move || composing.get() || row.get().saving || !current()),
                 )
                 .child(
@@ -656,6 +681,14 @@ fn loaded_document_surface(
                         UiText::message(MessageId::FileRetryOpen),
                         EditorAction::RetryLoad,
                     )
+                    .disabled_style(move |s| {
+                        s.opacity(move || {
+                            style::availability_opacity(
+                                row.get().editable || row.get().saving || !current(),
+                                1.0,
+                            )
+                        })
+                    })
                     .disabled(move || {
                         composing.get() || row.get().editable || row.get().saving || !current()
                     }),
@@ -665,6 +698,9 @@ fn loaded_document_surface(
                         octarium_i18n::message::UiText::message(MessageId::FileClose),
                         EditorAction::Close,
                     )
+                    .disabled_style(move |s| {
+                        s.opacity(move || style::availability_opacity(!current(), 1.0))
+                    })
                     .disabled(move || composing.get() || !current()),
                 )
         }))
@@ -1003,10 +1039,18 @@ fn image_document_surface(
                         UiText::message(MessageId::FileCheckDisk),
                         EditorAction::CheckDisk,
                     )
+                    .disabled_style(move |s| {
+                        s.opacity(move || {
+                            style::availability_opacity(row.get().saving || !current(), 1.0)
+                        })
+                    })
                     .disabled(move || composing.get() || row.get().saving || !current()),
                 )
                 .child(
                     button(UiText::message(MessageId::FileClose), EditorAction::Close)
+                        .disabled_style(move |s| {
+                            s.opacity(move || style::availability_opacity(!current(), 1.0))
+                        })
                         .disabled(move || composing.get() || !current()),
                 )
         }))
@@ -1186,6 +1230,7 @@ fn document_action_button(
         )
     })
     .on_press(move || action(row.get_untracked(), intent))
+    .disabled_style(move |s| s.opacity(move || style::availability_opacity(!current(), 1.0)))
     .disabled(move || composing.get() || !current())
 }
 

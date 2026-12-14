@@ -7,7 +7,7 @@ use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_component::{
     badge::host_dot,
-    button::{ButtonSize, ButtonTone, button},
+    button::{ButtonSize, ButtonTone, button, with_availability},
     dialog::{backdrop, card, close_button, notice, overlay},
     input::{search_field_frame, search_inner_input},
 };
@@ -67,8 +67,29 @@ pub(in crate::nsh) fn can_archive(
     project: &ProjectId,
     key: &WorkspaceKey,
 ) -> bool {
+    can_archive_with(state, state.blocked(), request, service, project, key)
+}
+
+pub(in crate::nsh) fn can_archive_ignoring_ime(
+    state: &Workspace,
+    request: u64,
+    service: &Option<ServiceId>,
+    project: &ProjectId,
+    key: &WorkspaceKey,
+) -> bool {
+    can_archive_with(state, state.unavailable(), request, service, project, key)
+}
+
+fn can_archive_with(
+    state: &Workspace,
+    blocked: bool,
+    request: u64,
+    service: &Option<ServiceId>,
+    project: &ProjectId,
+    key: &WorkspaceKey,
+) -> bool {
     state.link.connection.is_some()
-        && !state.blocked()
+        && !blocked
         && service.as_ref().is_some_and(|service| {
             state.link.model.with(|m| {
                 m.can_archive_workspace(request, service, project, key)
@@ -273,7 +294,7 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                             .truncate(),
                                         ),
                                 )
-                                .child(
+                                .child(with_availability(
                                     close_button()
                                         .disabled(move || {
                                             restore_blocked.get() || search_composing.get()
@@ -282,7 +303,8 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                             Some(tr(MessageId::SessionListClose).into())
                                         })
                                         .on_press(dismiss_close),
-                                ),
+                                    restore_blocked,
+                                )),
                         )
                         .child(
                             view()

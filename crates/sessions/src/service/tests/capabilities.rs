@@ -566,3 +566,45 @@ fn delivered_prompt_receipt_is_exact_version_full_lease_and_native_id_without_im
         (delivered, lease, receipt)
     );
 }
+
+#[test]
+fn runtime_command_rejection_maps_to_rejected_feedback_with_original_detail() {
+    let mut h = Harness::new();
+    let id = SessionId::new("rejected-feedback");
+    h.open(&id.0);
+    h.run_start(&id);
+    let message = "ACP prompt exceeds maximum payload size";
+    h.service.test_runtime().lock().unwrap().send_error = Some(RuntimeCommandError::Rejected {
+        code: Some("acp_prompt_refused".into()),
+        message: message.into(),
+    });
+    assert_eq!(
+        h.service.send_command(
+            &id,
+            SessionIntent::Prompt {
+                text: "hello".into(),
+                images: vec![],
+                delivery: PromptDelivery::Now,
+            }
+        ),
+        Err(ExecutionFeedback::Rejected(message.into()))
+    );
+    assert_eq!(
+        h.service.last_feedback(&id),
+        Some(&ExecutionFeedback::Rejected(message.into()))
+    );
+    h.service.test_runtime().lock().unwrap().send_error = Some(RuntimeCommandError::InvalidCommand);
+    assert_eq!(
+        h.service.send_command(
+            &id,
+            SessionIntent::Prompt {
+                text: "hello".into(),
+                images: vec![],
+                delivery: PromptDelivery::Now,
+            }
+        ),
+        Err(ExecutionFeedback::Rejected(String::from(
+            "invalid runtime command"
+        )))
+    );
+}

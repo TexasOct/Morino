@@ -20,6 +20,11 @@ references and subprocess lifetime.
 ## Boundaries
 
 - Emits the same `SessionEvent` vocabulary as Pi and ACP; no product branch above.
+- Default (`CodexConfig::with_workspace_write`) preserves Codex's own `config.toml` and
+  native defaults (`sandbox`, `approvalPolicy`, `approvalsReviewer`, `sandbox_workspace_write.*`)
+  and surfaces command, file-change, and permission approval requests via `ExtensionRequest`.
+- Explicit read-only (`CodexConfig::with_read_only`) enforces `sandbox: "read-only"`,
+  `approvalPolicy: "never"`, and `approvalsReviewer: "user"` on start, resume, and settings updates.
 - Native identity is opaque and stable across process restarts; resume uses public
   history, never private files.
 - Changing agent from an existing session opens a separate tab; it does not reinterpret

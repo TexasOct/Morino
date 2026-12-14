@@ -343,14 +343,22 @@ fn root_refresh_button_stays_borderless_and_keeps_keyboard_feedback_in_both_them
         assert!(!ui.styles[&root].outline.is_visible());
         ui.update(|model| model.update(|model| model.composing = true));
         assert!(ui.accessibility[&root].state.disabled);
-        assert_eq!(
-            ui.styles[&root].opacity,
-            octarium_ui_theme::design::state::DISABLED_OPACITY
-        );
+        assert_eq!(ui.styles[&root].opacity, 1.0);
         let _ = ui
             .core
             .component_event(root, EventKind::Press, &EventPayload::None);
         INTENTS.with(|intents| assert!(intents.borrow().is_empty()));
+        ui.update(|model| {
+            model.update(|model| {
+                model.composing = false;
+                model.connected = false;
+            })
+        });
+        assert!(ui.accessibility[&root].state.disabled);
+        assert_eq!(
+            ui.styles[&root].opacity,
+            octarium_ui_theme::design::state::DISABLED_OPACITY
+        );
     }
 }
 #[test]

@@ -17,10 +17,9 @@ pub(super) fn install_command_drain(shell: &ShellState, wake: Signal<u64>) {
             current.mutate(|frame| {
                 for result in frame.state_mut().drain_commands() {
                     if let Err(error) = result {
-                        current.notice.set(Some((
-                            UiText::verbatim(error.to_string()),
-                            FeedbackLevel::Error,
-                        )));
+                        current
+                            .notifications
+                            .publish_at(UiText::verbatim(error.to_string()), FeedbackLevel::Error);
                     }
                 }
             });

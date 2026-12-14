@@ -265,6 +265,14 @@ pub fn naming_dialog(
                                                     let label = dismiss_label.clone();
                                                     move || Some(label().into())
                                                 })
+                                                .disabled_style(|s| {
+                                                    s.opacity(move || {
+                                                        style::availability_opacity(
+                                                            !cancellable.get() && !composing.get(),
+                                                            1.0,
+                                                        )
+                                                    })
+                                                })
                                                 .disabled(move || !cancellable.get())
                                                 .on_press(request_dismiss)
                                                 .child(text(move || dismiss_label())),
@@ -280,6 +288,15 @@ pub fn naming_dialog(
                                                     move || !check_visible.get(),
                                                     |s| s.hidden(),
                                                 )
+                                                .disabled_style(|s| {
+                                                    s.opacity(move || {
+                                                        style::availability_opacity(
+                                                            !check_enabled.get()
+                                                                && !composing.get(),
+                                                            1.0,
+                                                        )
+                                                    })
+                                                })
                                                 .disabled(move || !check_enabled.get())
                                                 .on_press({
                                                     let current = current.clone();

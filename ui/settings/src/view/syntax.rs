@@ -649,24 +649,27 @@ fn options(panel: SettingsPanel, dark: bool) -> impl IntoElement {
                 None => {}
             }
         })
-        .trigger(octarium_ui_component::input::select_trigger(
-            "code",
-            move || {
-                let Some(id) = stored_id(&feedback.get().preferences.syntax, dark) else {
-                    return copy.text(T::SyntaxDefault);
-                };
-                catalog
-                    .get()
-                    .and_then(|view| {
-                        view.themes
-                            .into_iter()
-                            .find(|theme| theme.id == id)
-                            .map(|theme| theme.name)
-                    })
-                    .unwrap_or(id)
-            },
-            move || expanded.get(),
-        ))
+        .trigger(
+            octarium_ui_component::input::select_trigger(
+                "code",
+                move || {
+                    let Some(id) = stored_id(&feedback.get().preferences.syntax, dark) else {
+                        return copy.text(T::SyntaxDefault);
+                    };
+                    catalog
+                        .get()
+                        .and_then(|view| {
+                            view.themes
+                                .into_iter()
+                                .find(|theme| theme.id == id)
+                                .map(|theme| theme.name)
+                        })
+                        .unwrap_or(id)
+                },
+                move || expanded.get(),
+            )
+            .disabled_style(|s| s.opacity(1.0)),
+        )
 }
 
 pub(super) fn resource_section(panel: SettingsPanel) -> impl IntoElement {
@@ -753,6 +756,9 @@ fn action_buttons(
         .child(
             labeled_button(ButtonTone::Surface, ButtonSize::Medium, "refresh-cw")
                 .accessibility_label(move || Some(copy.text(T::SettingsSyntaxReload).into()))
+                .disabled_style(move |s| {
+                    s.opacity(move || style::availability_opacity(reload_busy.get().is_busy(), 1.0))
+                })
                 .disabled(move || composing.get() || reload_busy.get().is_busy())
                 .on_press(move || {
                     if composing.get() || reload_busy.get().is_busy() {
@@ -777,6 +783,11 @@ fn action_buttons(
                 let import_panel = import_panel.clone();
                 labeled_button(ButtonTone::AccentSoft, ButtonSize::Medium, "import")
                     .accessibility_label(move || Some(copy.text(T::SettingsSyntaxImport).into()))
+                    .disabled_style(move |s| {
+                        s.opacity(move || {
+                            style::availability_opacity(import_busy.get().is_busy(), 1.0)
+                        })
+                    })
                     .disabled(move || composing.get() || import_busy.get().is_busy())
                     .on_press(move || {
                         if composing.get() || import_busy.get().is_busy() {

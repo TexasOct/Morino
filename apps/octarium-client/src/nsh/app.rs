@@ -17,9 +17,8 @@ use crate::persistence::{layout::SurfaceLayoutStore, preferences::client_directo
 use crate::runtime::Status;
 use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId as T};
-use octarium_ui_component::button::toolbar_icon_button;
 use octarium_ui_theme::style::{
-    self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography,
+    self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, typography,
 };
 
 use super::{
@@ -125,7 +124,6 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     let model = state.link.model;
     let empty = state.clone();
     let idle = state.clone();
-    let notice = state.notice;
     let drag = host::Drag::install();
     let gap = move || {
         px(if compact.get() {
@@ -157,39 +155,6 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
             copy,
             nav_width,
             naming::resume_button(state.clone(), copy).into_element(),
-        ))
-        .child(when(
-            move || notice.with(Option::is_some),
-            move || {
-                view()
-                    .flex_row()
-                    .items_center()
-                    .px(px(space::SM))
-                    .child(
-                        view()
-                            .flex_1()
-                            .child(octarium_ui_component::surface::pane_notice(
-                                notice.with_untracked(|n| {
-                                    n.as_ref()
-                                        .map_or(ColorRole::Body, |(_, level)| level.color())
-                                }),
-                                move || {
-                                    notice.with(|n| {
-                                        n.as_ref()
-                                            .map(|(text, _)| {
-                                                copy.with(|i| i.borrow_mut().render(text))
-                                            })
-                                            .unwrap_or_default()
-                                    })
-                                },
-                            )),
-                    )
-                    .child(
-                        toolbar_icon_button("x", dimension::TITLEBAR_ACTION)
-                            .accessibility_label(move || Some(tr(copy, T::NoticeDismiss).into()))
-                            .on_press(move || notice.set(None)),
-                    )
-            },
         ))
         .child(
             view()
@@ -303,6 +268,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
         .child(naming::modal(state.clone(), copy))
         .child(archive::modal(state.clone(), copy))
         .child(project_actions::modal(state.clone(), copy))
+        .child(state.notifications.host(copy))
 }
 
 #[component]
@@ -319,8 +285,10 @@ pub(in crate::nsh) fn app_view() -> impl IntoElement {
     nsh_core::element::set_tokens(style::tokens());
     let updates = super::updates::install();
     let ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let notice = signal(None);
-    let installed = super::preferences::install(ready.clone(), notice);
+    let notifications = super::shell::notifications::WindowNotifications::with_observer(Rc::new(
+        crate::logging::ui_feedback,
+    ));
+    let installed = super::preferences::install(ready.clone(), notifications);
     super::updates::attach(&installed.settings, &updates);
     let copy = installed.copy;
     let host = AppHost::new(installed.settings.clone());
@@ -328,7 +296,7 @@ pub(in crate::nsh) fn app_view() -> impl IntoElement {
     let presentation = super::process::presentation_store().ok();
     let state = ShellState::with_presentation(
         copy,
-        notice,
+        notifications,
         host,
         presentation.clone(),
         |host, snapshot| {
@@ -386,15 +354,20 @@ mod tests {
         )
         .read_only();
         let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
-        let state = ShellState::new(copy, signal(None), AppHost::new(settings), |_, _| {
-            (
-                ClientLink {
-                    model: signal(crate::runtime::Snapshot::connecting(1)),
-                    connection: None,
-                },
-                None,
-            )
-        });
+        let state = ShellState::new(
+            copy,
+            crate::nsh::shell::notifications::WindowNotifications::new(),
+            AppHost::new(settings),
+            |_, _| {
+                (
+                    ClientLink {
+                        model: signal(crate::runtime::Snapshot::connecting(1)),
+                        connection: None,
+                    },
+                    None,
+                )
+            },
+        );
         surface_shell(state, copy)
     }
 
@@ -457,15 +430,20 @@ mod tests {
         host.register_service(Rc::new(octarium_ui_surface::plugin::WorkspaceVcsService(
             git_state.clone(),
         )));
-        let state = ShellState::new(copy, signal(None), host, |_, _| {
-            (
-                ClientLink {
-                    model: signal(snap),
-                    connection: None,
-                },
-                None,
-            )
-        });
+        let state = ShellState::new(
+            copy,
+            crate::nsh::shell::notifications::WindowNotifications::new(),
+            host,
+            |_, _| {
+                (
+                    ClientLink {
+                        model: signal(snap),
+                        connection: None,
+                    },
+                    None,
+                )
+            },
+        );
         let modals = ShellModals::install(&state, copy);
         let status_state = state.clone();
         let naming_state = modals.naming;
@@ -809,5 +787,82 @@ mod tests {
         assert!(app.has_test_id("shell-titlebar-worktree-chip"));
         assert!(app.texts.values().any(|t| t == "feat/phase-2"));
         assert!(app.texts.values().any(|t| t == "repo-wt"));
+    }
+
+    #[component]
+    fn ToastOverlayShell() -> impl IntoElement {
+        nsh_core::element::set_tokens(style::tokens());
+        let copy = signal_with(
+            Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+            SignalEquals::Never,
+        )
+        .read_only();
+        let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
+        let notifications = crate::nsh::shell::notifications::WindowNotifications::new();
+        let state = ShellState::new(copy, notifications, AppHost::new(settings), |_, _| {
+            (
+                ClientLink {
+                    model: signal(crate::runtime::Snapshot::connecting(1)),
+                    connection: None,
+                },
+                None,
+            )
+        });
+        let _modals = ShellModals::install(&state, copy);
+        let publish_state = state.clone();
+        view()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .child(surface_shell_view(state, copy))
+            .child(
+                view()
+                    .h(px(0.0))
+                    .overflow_hidden()
+                    .optional_label(Some("Test publish toast".into()))
+                    .on_press(move || {
+                        publish_state.notifications.publish_at(
+                            octarium_i18n::message::UiText::verbatim("Floating error toast"),
+                            octarium_ui_theme::design::FeedbackLevel::Error,
+                        );
+                    }),
+            )
+    }
+
+    #[test]
+    fn publishing_toast_renders_floating_overlay_without_shifting_workspace() {
+        let mut app = Harness::without_motion(&Root::new::<ToastOverlayShell>(|| ()), 1180., 780.);
+        let nav = app.ids["workspace-navigation"];
+        let workspace_row = app.parents[&nav];
+        let before_y = abs_y(&app, workspace_row);
+        let before_h = app.frames[&workspace_row].size.height.0;
+        let host = app.ids["global-toast-host"];
+        assert!(!app.texts.values().any(|t| t == "Floating error toast"));
+        assert!(!app.labels.contains_key(&en(T::NoticeDismiss)));
+
+        app.press("Test publish toast");
+
+        assert!(app.has_test_id("global-toast-host"));
+        assert!(app.has_test_id("toast-level-error"));
+        assert!(!app.labels.contains_key(&en(T::NoticeDismiss)));
+        let toast_text = *app
+            .texts
+            .iter()
+            .find(|(_, text)| *text == "Floating error toast")
+            .expect("floating toast text")
+            .0;
+        let mut cursor = Some(toast_text);
+        let mut inside_host = false;
+        while let Some(id) = cursor {
+            if id == host {
+                inside_host = true;
+                break;
+            }
+            cursor = app.parents.get(&id).copied();
+        }
+        assert!(inside_host, "toast text must mount under global-toast-host");
+        assert_eq!(abs_y(&app, workspace_row), before_y);
+        assert_eq!(app.frames[&workspace_row].size.height.0, before_h);
+        assert!(app.frames[&host].origin.y.0 > before_y);
     }
 }

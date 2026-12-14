@@ -83,14 +83,11 @@ impl InstalledPreferences {
 
 pub(super) fn install(
     local_ready: Arc<AtomicBool>,
-    notice: super::shell::Notice,
+    notifications: super::shell::notifications::WindowNotifications,
 ) -> InstalledPreferences {
     provide_context(octarium_ui_settings::view::SettingsFeedback(Rc::new(
         move |message, level| {
-            notice.set(Some((
-                octarium_i18n::message::UiText::verbatim(message),
-                level,
-            )));
+            notifications.publish_at(octarium_i18n::message::UiText::verbatim(message), level);
         },
     )));
     // Settings owns selection and scheduling; the client only says how the one

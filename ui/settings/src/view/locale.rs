@@ -58,15 +58,18 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                 };
                 choose.choose_locale(locale);
             })
-            .trigger(select_trigger(
-                "globe",
-                move || {
-                    copy.text(label(LocalePreference::from_persisted(
-                        feedback.get().preferences.locale_override.as_deref(),
-                    )))
-                },
-                move || expanded.get(),
-            )),
+            .trigger(
+                select_trigger(
+                    "globe",
+                    move || {
+                        copy.text(label(LocalePreference::from_persisted(
+                            feedback.get().preferences.locale_override.as_deref(),
+                        )))
+                    },
+                    move || expanded.get(),
+                )
+                .disabled_style(|s| s.opacity(1.0)),
+            ),
     ))
 }
 

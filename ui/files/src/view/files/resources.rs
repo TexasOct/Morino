@@ -469,6 +469,9 @@ pub(super) fn context(
         }
     })
     .open(move || Some(is_open()))
+    .disabled_style(move |s| {
+        s.opacity(move || style::availability_opacity(model.with(|m| !m.connected()), 1.0))
+    })
     .disabled(move || model.with(|m| !m.connected() || m.files_composing()))
     .on_open_change(move |event: &nsh_base::ContextMenuEvents| {
         if let nsh_base::ContextMenuEvents::OpenChange(next, _) = event {

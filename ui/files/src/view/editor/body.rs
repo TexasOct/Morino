@@ -350,9 +350,18 @@ pub(super) fn mode_bar(
         .child(when(
             move || row.with(|document| document.image.is_none()),
             move || {
-                button(UiText::message(MessageId::FileSave), EditorAction::Save).disabled(
-                    move || composing.get() || !row.get().dirty || row.get().saving || !current(),
-                )
+                button(UiText::message(MessageId::FileSave), EditorAction::Save)
+                    .disabled_style(move |s| {
+                        s.opacity(move || {
+                            style::availability_opacity(
+                                !row.get().dirty || row.get().saving || !current(),
+                                1.0,
+                            )
+                        })
+                    })
+                    .disabled(move || {
+                        composing.get() || !row.get().dirty || row.get().saving || !current()
+                    })
             },
         ))
         .child(
@@ -360,6 +369,9 @@ pub(super) fn mode_bar(
                 UiText::message(MessageId::FileCheckDisk),
                 EditorAction::CheckDisk,
             )
+            .disabled_style(move |s| {
+                s.opacity(move || style::availability_opacity(row.get().saving || !current(), 1.0))
+            })
             .disabled(move || composing.get() || row.get().saving || !current()),
         )
         .child(when(
@@ -369,6 +381,11 @@ pub(super) fn mode_bar(
                     UiText::message(MessageId::FileRetryOpen),
                     EditorAction::RetryLoad,
                 )
+                .disabled_style(move |s| {
+                    s.opacity(move || {
+                        style::availability_opacity(row.get().saving || !current(), 1.0)
+                    })
+                })
                 .disabled(move || composing.get() || row.get().saving || !current())
             },
         ))
@@ -384,6 +401,9 @@ pub(super) fn mode_bar(
                     )
                     .accessibility_label(move || {
                         Some(copy.with(|i18n| i18n.borrow_mut().tr(target, &[])).into())
+                    })
+                    .disabled_style(move |s| {
+                        s.opacity(move || style::availability_opacity(!current(), 1.0))
                     })
                     .disabled(move || composing.get() || !current())
                     .on_press(move || {

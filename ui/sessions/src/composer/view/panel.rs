@@ -80,6 +80,8 @@ pub fn panel<R: IntoElement>(
     let deferred_hint = state.clone();
     let stop_gate = state.clone();
     let stop_disabled = computed(move || stop_gate.stop_disabled());
+    let stop_unavailable_gate = state.clone();
+    let stop_unavailable = computed(move || stop_unavailable_gate.stop_unavailable());
     let stop_visible = state.clone();
     let stop_visible = computed(move || {
         stop_visible
@@ -213,6 +215,11 @@ pub fn panel<R: IntoElement>(
                                     super::tr(copy, MessageId::SessionStopAccessibility, &[])
                                         .into(),
                                 )
+                            })
+                            .disabled_style(move |s| {
+                                s.opacity(move || {
+                                    style::availability_opacity(stop_unavailable.get(), 1.0)
+                                })
                             })
                             .disabled(move || stop_disabled.get())
                             .on_press(move || stop.stop_active_work())

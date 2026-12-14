@@ -71,14 +71,33 @@ fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_be
             let settings = await_settings(handle, session, |s| {
                 s.confirmed_lease.is_some() && s.operation.is_none()
             });
-            assert_eq!(
-                settings.session_settings.unwrap().input.unwrap().images,
-                mode == "images"
-            );
+            let input_policy = settings.session_settings.unwrap().input.unwrap();
+            assert_eq!(input_policy.images, mode == "images");
+            if mode == "images" {
+                let large_image = PromptImage {
+                    mime_type: "image/png".into(),
+                    data: "YQ==".repeat(512 * 1024).into(),
+                    display_name: Some("large.png".into()),
+                };
+                let large = retry(|| {
+                    handle.command(Command::PromptWithImages {
+                        session: session.clone(),
+                        text: String::new(),
+                        images: vec![large_image.clone()],
+                        mode: PromptMode::Prompt,
+                    })
+                });
+                let result = large.wait_timeout(Duration::from_secs(5)).unwrap();
+                assert!(
+                    matches!(result, RequestPoll::Ready(Ok(CommandResult::Delivered(_)))),
+                    "large >1 MiB image prompt: {result:?}"
+                );
+            }
+            let max_bytes = input_policy.budget.unwrap().max_bytes;
             let oversized = retry(|| {
                 handle.command(Command::PromptWithImages {
                     session: session.clone(),
-                    text: "x".repeat(1024 * 1024),
+                    text: "x".repeat(max_bytes),
                     images: vec![],
                     mode: PromptMode::Prompt,
                 })

@@ -192,7 +192,7 @@ impl StreamProjection {
         }
         let raw = serde_json::to_value(prompt).map_err(|_| StreamError::InvalidContent)?;
         let bytes = raw.to_string().len();
-        if bytes > crate::connection::MAX_UPDATE_BYTES {
+        if bytes > crate::connection::MAX_PROMPT_BYTES {
             return Err(StreamError::Capacity);
         }
         let blocks = prompt

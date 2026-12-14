@@ -282,6 +282,7 @@ fn build_splitter(
                     (false, Axis::Vertical) => handle.top(px(0.0)).h(move || px(grip().1)),
                     (true, _) => handle,
                 })
+                .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || blocked.get())
                 .on_drag_start(start)
                 .on_drag_move(move |offset: &Points| drag_move(offset.0, false))

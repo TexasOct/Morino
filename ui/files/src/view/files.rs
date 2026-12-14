@@ -432,7 +432,7 @@ fn tree_row(
         let (scope, item, _, _) = row.get();
         selected_target.with(|target| target.as_ref() == Some(&ResourceTarget::new(scope, &item)))
     });
-    let available = {
+    let ready_without_ime = {
         let scope = scope.clone();
         computed(move || {
             model.with(|model| {
@@ -441,7 +441,6 @@ fn tree_row(
                     && model.files().scope.as_ref() == Some(&scope)
                     && model.files().cached_tree.is_none()
                     && model.connected()
-                    && !model.files_composing()
                     && model.files().tree.as_ref().is_some_and(|root| {
                         let (_, item, _, _) = row.get();
                         CreateTarget::new(scope.clone(), &item).matches(root)
@@ -449,6 +448,8 @@ fn tree_row(
             })
         })
     };
+    let available =
+        computed(move || ready_without_ime.get() && model.with(|model| !model.files_composing()));
     let dispatch = {
         let submit = submit.clone();
         let scope = scope.clone();
@@ -517,6 +518,14 @@ fn tree_row(
                     selected: selected.get(),
                     expanded: directory.get().then(|| row.get().1.expanded),
                     ..nsh_core::AccessibilityState::default()
+                })
+                .disabled_style(move |s| {
+                    s.opacity(move || {
+                        style::availability_opacity(
+                            !ready_without_ime.get() || !(directory.get() || file.get()),
+                            1.0,
+                        )
+                    })
                 })
                 .disabled(move || !available.get() || !(directory.get() || file.get()))
                 .label(move || {
@@ -613,19 +622,26 @@ fn dot_entry_opacity(name: &str) -> f32 {
     }
 }
 
-fn refresh_available(
+fn refresh_available_without_ime(
     model: &FilesModel,
     scope: &FilesScope,
     key: &crate::TreeProjectionKey,
 ) -> bool {
     model.connected()
-        && !model.files_composing()
         && model.request() == scope.request
         && model.selected() == Some(&scope.workspace)
         && model.files().scope.as_ref() == Some(scope)
         && model.files().tree.as_ref().is_some_and(|root| {
             &root.key == key && matches!(root.kind, TreeProjectionKind::Directory)
         })
+}
+
+fn refresh_available(
+    model: &FilesModel,
+    scope: &FilesScope,
+    key: &crate::TreeProjectionKey,
+) -> bool {
+    refresh_available_without_ime(model, scope, key) && !model.files_composing()
 }
 
 #[cfg(test)]

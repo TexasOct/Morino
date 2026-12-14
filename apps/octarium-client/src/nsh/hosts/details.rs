@@ -6,6 +6,7 @@ use octarium_api::{
 };
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::MessageId;
+use octarium_ui_component::button::with_availability;
 use octarium_ui_surface::frame::dialog::{self, Action};
 use octarium_ui_theme::style::{ModernStyled, typography};
 use octarium_ui_workspace::{
@@ -149,6 +150,10 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                     move || blocked() || disabled
                                 },
                                 {
+                                    let disabled = scope.is_none();
+                                    move || manager.busy.get() || disabled
+                                },
+                                {
                                     let scope = scope.clone();
                                     move || {
                                         if let Some(scope) = scope.clone() {
@@ -168,6 +173,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                     MessageId::NavigatorHostRetry,
                                     retry_name,
                                     move || blocked() || connecting,
+                                    move || manager.busy.get() || connecting,
                                     move || {
                                         if let Some(conn) = &retry {
                                             let _ = conn.reconnect();
@@ -194,6 +200,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                 copy,
                                 MessageId::NavigatorHostEdit,
                                 blocked,
+                                move || manager.busy.get(),
                                 move || manager.show(Page::Edit(edit.clone())),
                             ))
                             .child(scope.clone().map(|scope| {
@@ -201,6 +208,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                     copy,
                                     MessageId::NavigatorHostRenameAdvertised,
                                     blocked,
+                                    move || manager.busy.get(),
                                     move || {
                                         manager.edit_name(
                                             edit_target.clone(),
@@ -223,6 +231,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                     },
                                     name.clone(),
                                     move || blocked() || connecting || unsupported,
+                                    move || manager.busy.get() || connecting || unsupported,
                                     move || {
                                         if let Some(connection) = &connection {
                                             if connected {
@@ -246,7 +255,11 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
             }
         }
         if matches!(target, HostTarget::Local) {
-            body = body.child(manager.secure_listener.row(state, copy, blocked));
+            body = body.child(
+                manager
+                    .secure_listener
+                    .row(state, manager.busy, copy, blocked),
+            );
         }
         if let Some(error) = row.and_then(|r| r.error.as_ref()).filter(|_| !connected) {
             body = body.child(text(error.clone()).modern_secondary());
@@ -295,10 +308,13 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
             body = body.children(projects.into_iter().map(|project| {
                 let target = target.clone();
                 let id = project.id.clone();
-                dialog::action("folder", Action::Neutral)
-                    .disabled(blocked)
-                    .on_press(move || manager.show(Page::Project(target.clone(), id.clone())))
-                    .child(text(project.title.clone()).truncate())
+                with_availability(
+                    dialog::action("folder", Action::Neutral)
+                        .disabled(blocked)
+                        .on_press(move || manager.show(Page::Project(target.clone(), id.clone())))
+                        .child(text(project.title.clone()).truncate()),
+                    computed(move || manager.busy.get()),
+                )
             }));
         } else {
             body = body.child(
@@ -322,6 +338,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                     copy,
                     MessageId::NavigatorHostBack,
                     blocked,
+                    move || manager.busy.get(),
                     move || manager.show(Page::List),
                 ))
                 .child(action(
@@ -332,6 +349,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                         MessageId::NavigatorHostArchivedProjects
                     },
                     blocked,
+                    move || manager.busy.get(),
                     move || {
                         manager.error.set(None);
                         manager.show_archived.set(!archived);
@@ -343,6 +361,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                         copy,
                         MessageId::NavigatorAddProjectFolder,
                         blocked,
+                        move || manager.busy.get(),
                         move || {
                             let scope = scope.clone();
                             let state = state.clone();
@@ -394,6 +413,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
             copy,
             MessageId::NavigatorHostBack,
             blocked,
+            move || manager.busy.get(),
             move || manager.show(Page::Details(back.clone())),
         ));
         let Some((row, project)) =
@@ -430,20 +450,23 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
             let state = state.clone();
             let key = workspace.key.clone();
             let connected = row.connected;
-            dialog::action("folder", Action::Neutral)
-                .disabled(move || blocked() || !connected)
-                .on_press(move || {
-                    manager.close();
-                    if !state.blocked()
-                        && let Some(connection) = &state.link.connection
-                        && connection
-                            .select_with_hints(key.clone(), Vec::new())
-                            .is_ok()
-                    {
-                        state.overlay.set(false);
-                    }
-                })
-                .child(text(workspace.title.clone()).truncate())
+            with_availability(
+                dialog::action("folder", Action::Neutral)
+                    .disabled(move || blocked() || !connected)
+                    .on_press(move || {
+                        manager.close();
+                        if !state.blocked()
+                            && let Some(connection) = &state.link.connection
+                            && connection
+                                .select_with_hints(key.clone(), Vec::new())
+                                .is_ok()
+                        {
+                            state.overlay.set(false);
+                        }
+                    })
+                    .child(text(workspace.title.clone()).truncate()),
+                computed(move || manager.busy.get() || !connected),
+            )
         }));
         let mut buttons = buttons;
         if workspaces.is_empty()
@@ -455,6 +478,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                 copy,
                 MessageId::NavigatorHostOpenProject,
                 blocked,
+                move || manager.busy.get(),
                 move || {
                     manager.close();
                     state.open_draft_for(WorkspaceDraftProjectSelection {
@@ -478,6 +502,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                     copy,
                     MessageId::NavigatorRenameProject,
                     blocked,
+                    move || manager.busy.get(),
                     move || {
                         manager.edit_name(
                             rename.0.clone(),
@@ -495,6 +520,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                         MessageId::NavigatorHostRestoreProject
                     },
                     blocked,
+                    move || manager.busy.get(),
                     move || {
                         manager.enqueue_host(
                             scope.clone().send(

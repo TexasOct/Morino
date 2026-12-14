@@ -778,6 +778,9 @@ fn editor(
                         .accessibility_label(move || {
                             Some(tr(MessageId::WorkspaceDraftCheckSend).into())
                         })
+                        .disabled_style(move |s| {
+                            s.opacity(move || style::availability_opacity(disabled.get(), 1.0))
+                        })
                         .disabled(move || disabled.get() || composing.get())
                         .child(text(move || tr(MessageId::WorkspaceDraftCheckSend)))
                         .on_press(move || press())

@@ -419,7 +419,6 @@ fn completed(duration: Duration, success: bool) {
 
 /// Record delivery metadata only. Authored text can contain user data and must
 /// never enter durable logs, including when a burst waits for the next toast slot.
-#[cfg(test)]
 pub(crate) fn ui_feedback(level: octarium_ui_theme::design::FeedbackLevel, queued: bool) {
     emit(&UI_FEEDBACK, |fields| {
         fields.label("outcome", if queued { "queued" } else { "admitted" });

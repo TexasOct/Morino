@@ -222,25 +222,52 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                                             set(nightly);
                                         }
                                     })
-                                    .trigger(select_trigger(
-                                        "settings-2",
-                                        move || {
-                                            if updates.with(|model| model.nightly_channel)
-                                                == Some(true)
-                                            {
-                                                "Nightly".into()
-                                            } else {
-                                                "Stable".into()
-                                            }
-                                        },
-                                        move || expanded.get(),
-                                    ))
+                                    .trigger(
+                                        select_trigger(
+                                            "settings-2",
+                                            move || {
+                                                if updates.with(|model| model.nightly_channel)
+                                                    == Some(true)
+                                                {
+                                                    "Nightly".into()
+                                                } else {
+                                                    "Stable".into()
+                                                }
+                                            },
+                                            move || expanded.get(),
+                                        )
+                                        .disabled_style(
+                                            move |s| {
+                                                s.opacity(move || {
+                                                    style::availability_opacity(
+                                                        updates.with(|model| {
+                                                            model.status.busy()
+                                                                || model
+                                                                    .set_nightly_channel
+                                                                    .is_none()
+                                                        }),
+                                                        1.0,
+                                                    )
+                                                })
+                                            },
+                                        ),
+                                    )
                             })
                         }))
                         .child(
                             button(ButtonTone::Secondary, ButtonSize::Default)
                                 .accessibility_label(move || {
                                     Some(copy.text(T::SettingsUpdatesCheck).into())
+                                })
+                                .disabled_style(move |s| {
+                                    s.opacity(move || {
+                                        style::availability_opacity(
+                                            updates.with(|model| {
+                                                model.check.is_none() || model.status.busy()
+                                            }),
+                                            1.0,
+                                        )
+                                    })
                                 })
                                 .disabled(move || {
                                     blocked.get()
@@ -270,6 +297,14 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                     };
                     button(ButtonTone::Primary, ButtonSize::Default)
                         .accessibility_label(move || Some(label().into()))
+                        .disabled_style(move |s| {
+                            s.opacity(move || {
+                                style::availability_opacity(
+                                    updates.with(|model| model.primary.is_none()),
+                                    1.0,
+                                )
+                            })
+                        })
                         .disabled(move || {
                             blocked.get() || updates.with(|model| model.primary.is_none())
                         })
@@ -293,6 +328,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                         let label = move || copy.text(action.label);
                         button(ButtonTone::Ghost, ButtonSize::Compact)
                             .accessibility_label(move || Some(label().into()))
+                            .disabled_style(|s| s.opacity(1.0))
                             .disabled(move || blocked.get())
                             .on_press(move || (action.run)())
                             .child(text(label))
@@ -327,6 +363,14 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
                     }
                 },
             )
+            .disabled_style(move |s| {
+                s.opacity(move || {
+                    style::availability_opacity(
+                        updates.with(|model| model.set_automatic.is_none()),
+                        1.0,
+                    )
+                })
+            })
             .child(
                 text(move || copy.text(T::SettingsUpdatesAutomatic))
                     .modern_type(typography::SETTINGS_ROW)

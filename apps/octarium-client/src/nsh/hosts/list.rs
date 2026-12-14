@@ -53,6 +53,7 @@ pub(super) fn local_row(
             copy,
             MessageId::NavigatorHostDetails,
             blocked,
+            move || manager.busy.get(),
             move || manager.inspect(HostTarget::Local),
         )))
 }
@@ -84,6 +85,7 @@ pub(super) fn attached_row(
                 copy,
                 MessageId::NavigatorHostDetails,
                 blocked,
+                move || manager.busy.get(),
                 move || manager.inspect(HostTarget::Attached),
             ))),
     )
@@ -166,18 +168,21 @@ pub(super) fn profile_list(
                                         copy,
                                         MessageId::NavigatorHostDetails,
                                         blocked,
+                                        move || manager.busy.get(),
                                         move || manager.inspect(target.clone()),
                                     ))
                                     .child(action(
                                         copy,
                                         MessageId::NavigatorHostEdit,
                                         blocked,
+                                        move || manager.busy.get(),
                                         move || manager.show(Page::Edit(edit.clone())),
                                     ))
                                     .child(action(
                                         copy,
                                         MessageId::NavigatorHostDelete,
                                         blocked,
+                                        move || manager.busy.get(),
                                         move || manager.show(Page::Remove(remove.clone())),
                                     )),
                             )
@@ -190,6 +195,7 @@ pub(super) fn profile_list(
         copy,
         MessageId::NavigatorHostAdd,
         blocked,
+        move || manager.busy.get(),
         move || manager.show(Page::Add),
     )))
 }

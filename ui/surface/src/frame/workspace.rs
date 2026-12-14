@@ -19,7 +19,7 @@ use octarium_ui_component::menu::{
     fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator, reactive_menu_item,
 };
 use octarium_ui_theme::{
-    design::dimension,
+    design::{dimension, state},
     occlusion::{Popup, context_menu, modal as occlusion_modal},
     style::{self, ColorRole, ModernStyled, shape, space},
 };
@@ -475,6 +475,7 @@ impl WorkspaceFrame {
                             .into(),
                     )
                 })
+                .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || blocked.get())
                 .on_press(focus);
             if let Some(decoration) = decoration {
@@ -644,6 +645,7 @@ impl WorkspaceFrame {
                 })
                 .child(
                     style::tab_close()
+                        .disabled_style(|s| s.opacity(state::TAB_CLOSE_OPACITY))
                         .disabled(move || blocked.get())
                         .accessibility_label(move || {
                             let tab_name =
@@ -727,6 +729,7 @@ impl WorkspaceFrame {
                 }
             };
             let tab_menu = context_menu(|_| {})
+                .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || blocked.get())
                 .popup_style(|s| s.modern_menu_card())
                 .trigger(row)
@@ -735,12 +738,16 @@ impl WorkspaceFrame {
                     reactive_menu_item(Some("x"), move || {
                         locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceCloseTab, &[]))
                     })
+                    .disabled_style(|s| s.opacity(1.0))
                     .disabled(move || blocked.get())
                     .on_select(close_ctx),
                 )
                 .child(
                     reactive_menu_item(None, move || {
                         locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceCloseOtherTabs, &[]))
+                    })
+                    .disabled_style(move |s| {
+                        s.opacity(move || style::availability_opacity(tab_count <= 1, 1.0))
                     })
                     .disabled(move || blocked.get() || tab_count <= 1)
                     .on_select(close_others_ctx),
@@ -750,6 +757,7 @@ impl WorkspaceFrame {
                     reactive_menu_item(Some("columns-2"), move || {
                         locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceSplitHorizontal, &[]))
                     })
+                    .disabled_style(|s| s.opacity(1.0))
                     .disabled(move || blocked.get())
                     .on_select(split_right_ctx),
                 )
@@ -757,6 +765,7 @@ impl WorkspaceFrame {
                     reactive_menu_item(Some("rows-2"), move || {
                         locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceSplitVertical, &[]))
                     })
+                    .disabled_style(|s| s.opacity(1.0))
                     .disabled(move || blocked.get())
                     .on_select(split_down_ctx),
                 );
@@ -811,6 +820,9 @@ impl WorkspaceFrame {
                         .label(move || {
                             locale.with(|i| i.borrow_mut().tr(MessageId::ShellAddTab, &[]))
                         })
+                        .disabled_style(move |s| {
+                            s.opacity(move || style::availability_opacity(!has_add_entries, 1.0))
+                        })
                         .disabled(move || blocked.get() || !has_add_entries)
                         .style_when(
                             move || add_open.get(),
@@ -850,9 +862,16 @@ impl WorkspaceFrame {
                                 };
                                 let sink = add_sink.clone();
                                 let id = entry.id;
+                                let entry_disabled = entry.disabled;
                                 rows.push(
                                     menu_item_with_leading(leading, text)
-                                        .disabled(entry.disabled || blocked.get_untracked())
+                                        .disabled_style(move |s| {
+                                            s.opacity(style::availability_opacity(
+                                                entry_disabled,
+                                                1.0,
+                                            ))
+                                        })
+                                        .disabled(entry_disabled || blocked.get_untracked())
                                         .on_select(move || {
                                             sink(HostCommand::InvokeAddMenu { kind, id, leaf });
                                         })
@@ -875,6 +894,7 @@ impl WorkspaceFrame {
                                             .text_color(style::color(ColorRole::Quiet)),
                                         label_text,
                                     )
+                                    .disabled_style(|s| s.opacity(1.0))
                                     .disabled(blocked.get_untracked())
                                     .on_select(move || {
                                         sink(HostCommand::FocusLeaf(leaf));
@@ -978,6 +998,7 @@ impl WorkspaceFrame {
                             locale
                                 .with(|i| i.borrow_mut().tr(MessageId::WorkspacePanelOptions, &[]))
                         })
+                        .disabled_style(|s| s.opacity(1.0))
                         .disabled(move || blocked.get())
                         .style_when(
                             move || options_open.get(),
@@ -995,6 +1016,7 @@ impl WorkspaceFrame {
                                     i.borrow_mut().tr(MessageId::WorkspaceSplitHorizontal, &[])
                                 })
                             })
+                            .disabled_style(|s| s.opacity(1.0))
                             .disabled(move || blocked.get())
                             .on_select(split_right),
                         )
@@ -1004,6 +1026,7 @@ impl WorkspaceFrame {
                                     i.borrow_mut().tr(MessageId::WorkspaceSplitVertical, &[])
                                 })
                             })
+                            .disabled_style(|s| s.opacity(1.0))
                             .disabled(move || blocked.get())
                             .on_select(split_down),
                         )
@@ -1027,6 +1050,9 @@ impl WorkspaceFrame {
                                     })
                                 },
                             )
+                            .disabled_style(move |s| {
+                                s.opacity(move || style::availability_opacity(!can_toggle_max, 1.0))
+                            })
                             .disabled(move || blocked.get() || !can_toggle_max)
                             .on_select(toggle_max),
                         )
@@ -1037,6 +1063,11 @@ impl WorkspaceFrame {
                                     i.borrow_mut().tr(MessageId::WorkspaceCloseOtherTabs, &[])
                                 })
                             })
+                            .disabled_style(move |s| {
+                                s.opacity(move || {
+                                    style::availability_opacity(!can_close_others, 1.0)
+                                })
+                            })
                             .disabled(move || blocked.get() || !can_close_others)
                             .on_select(close_others),
                         )
@@ -1044,6 +1075,9 @@ impl WorkspaceFrame {
                             reactive_menu_item(Some("x"), move || {
                                 locale
                                     .with(|i| i.borrow_mut().tr(MessageId::WorkspaceClosePane, &[]))
+                            })
+                            .disabled_style(move |s| {
+                                s.opacity(move || style::availability_opacity(!can_close_pane, 1.0))
                             })
                             .disabled(move || blocked.get() || !can_close_pane)
                             .on_select(close_pane),
@@ -1215,7 +1249,6 @@ impl WorkspaceFrame {
                     .border_color(style::neutral(style::surface::DRAWER_TAB_EDGE))
                     .pointer_events(PointerEvents::None)
                     .accessibility_elements_hidden(true)
-                    .style_when(move || blocked.get(), |s| s.hidden())
                     .test_id("drawer-tab-indicator"),
             );
         for segment in &stage.segments {
@@ -1226,6 +1259,7 @@ impl WorkspaceFrame {
             tabs = tabs.child(
                 style::sliding_segment(segment.icon)
                     .selected(active)
+                    .disabled_style(|s| s.opacity(1.0))
                     .disabled(move || blocked.get())
                     .accessibility_label(move || {
                         Some(locale.with(|i| i.borrow_mut().tr(title_id, &[])).into())
@@ -1426,6 +1460,7 @@ fn drawer_resize_grip(
                                         }),
                                 ),
                         )
+                        .disabled_style(|s| s.opacity(1.0))
                         .disabled(move || blocked.get())
                         .on_state_change(move |state: &ResizeHandleState| interaction.set(*state))
                         .on_drag_start(move || {

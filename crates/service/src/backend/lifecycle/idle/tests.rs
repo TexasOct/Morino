@@ -1191,7 +1191,7 @@ fn replacing_unsent_prompt_does_not_renew_deadline_before_late_exact_stop() {
     h.worker.pump();
     assert!(matches!(original.try_poll().unwrap(), RequestPoll::Pending));
     // The first deadline was admitted before this public observation. Advancing
-    // to this bound+30 must expire it, even if a later payload replaces it.
+    // to this bound+START_TIMEOUT must expire it, even if a later payload replaces it.
     let first_observed = Instant::now();
     let latest = h
         .backend
@@ -1210,7 +1210,7 @@ fn replacing_unsent_prompt_does_not_renew_deadline_before_late_exact_stop() {
         job();
     }
     h.worker
-        .advance_prompts(first_observed + Duration::from_secs(30));
+        .advance_prompts(first_observed + crate::sessions::service::START_TIMEOUT);
     assert!(
         matches!(latest.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
     );
@@ -1321,8 +1321,9 @@ fn prompts_wait_for_reserved_retirement_and_foreign_stop_cannot_restart() {
     assert_eq!(h.trace.lock().unwrap().stops.len(), 1);
     // A foreign acknowledgement cannot authorize continuation. Both observers
     // of the same retained latest payload receive the original stop failure.
-    h.worker
-        .advance_prompts(Instant::now() + Duration::from_secs(31));
+    h.worker.advance_prompts(
+        Instant::now() + crate::sessions::service::START_TIMEOUT + Duration::from_secs(1),
+    );
     for observer in &observers[1..] {
         assert!(
             matches!(observer.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::UnknownOutcome)

@@ -88,10 +88,12 @@ pub(crate) fn valid_thread_settings(params: &Value) -> bool {
             settings["approvalsReviewer"].as_str(),
             Some("user" | "auto_review" | "guardian_subagent")
         )
-        && matches!(
+        && (matches!(
             settings["approvalPolicy"].as_str(),
-            Some("never" | "untrusted" | "on-request")
-        )
+            Some("never" | "untrusted" | "on-request" | "on-failure")
+        ) || settings["approvalPolicy"]
+            .get("granular")
+            .is_some_and(Value::is_object))
         && matches!(
             settings["sandboxPolicy"]["type"].as_str(),
             Some("readOnly" | "workspaceWrite" | "dangerFullAccess" | "externalSandbox")

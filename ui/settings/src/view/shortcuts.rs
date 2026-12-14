@@ -90,6 +90,7 @@ fn row(panel: SettingsPanel, action: Shortcut, divided: bool) -> impl IntoElemen
                                         .into(),
                                     )
                                 })
+                                .disabled_style(|s| s.opacity(1.0))
                                 .disabled(move || blocked.get()),
                         )
                         .child(

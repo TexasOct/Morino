@@ -431,11 +431,16 @@ struct Pending {
     settings_readback: Option<Value>,
     settings_model: Option<String>,
 }
+enum ApprovalKind {
+    Decision,
+    Permissions { permissions: Value, scope: String },
+}
 struct Approval {
     token: String,
     server_id: Value,
     turn: String,
     deadline: Instant,
+    kind: ApprovalKind,
 }
 struct PendingWrite {
     bytes: Vec<u8>,
@@ -806,7 +811,9 @@ impl Worker {
                     && self.startup.is_none()
                     && matches!(
                         method,
-                        "item/commandExecution/requestApproval" | "item/fileChange/requestApproval"
+                        "item/commandExecution/requestApproval"
+                            | "item/fileChange/requestApproval"
+                            | "item/permissions/requestApproval"
                     )
                     && self.approval.is_none()
                 {
@@ -826,18 +833,42 @@ impl Worker {
                     }
                     let token = format!("codex-approval-{}-{}", self.emitter.generation, self.next);
                     self.next += 1;
-                    let action = if method == "item/commandExecution/requestApproval" {
-                        params["command"]
-                            .as_str()
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| {
-                                "Command details unavailable; decline this request".into()
-                            })
-                    } else {
-                        format!(
-                            "File changes outside sandbox. Reason: {}",
-                            params["reason"].as_str().unwrap_or("not supplied")
-                        )
+                    let (action, kind) = match method {
+                        "item/commandExecution/requestApproval" => (
+                            params["command"]
+                                .as_str()
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| {
+                                    "Command details unavailable; decline this request".into()
+                                }),
+                            ApprovalKind::Decision,
+                        ),
+                        "item/fileChange/requestApproval" => (
+                            format!(
+                                "File changes outside sandbox. Reason: {}",
+                                params["reason"].as_str().unwrap_or("not supplied")
+                            ),
+                            ApprovalKind::Decision,
+                        ),
+                        "item/permissions/requestApproval" => {
+                            let permissions = params
+                                .get("permissions")
+                                .filter(|value| value.is_object())
+                                .cloned()
+                                .ok_or("Codex permission request has invalid permissions")?;
+                            let scope = match params.get("scope").and_then(Value::as_str) {
+                                Some("session") => "session",
+                                _ => "turn",
+                            }
+                            .to_owned();
+                            let formatted = serde_json::to_string_pretty(&permissions)
+                                .map_err(|error| error.to_string())?;
+                            (
+                                format!("Additional permissions ({scope}): {formatted}"),
+                                ApprovalKind::Permissions { permissions, scope },
+                            )
+                        }
+                        _ => unreachable!(),
                     };
                     let summary = format!(
                         "Codex approval\n{}\nWorking directory: {}\nReason: {}",
@@ -853,6 +884,7 @@ impl Worker {
                         server_id: frame["id"].clone(),
                         turn: turn.into(),
                         deadline: Instant::now() + Duration::from_secs(120),
+                        kind,
                     });
                     *self.physical.approval.lock_or_recover() = Some(token.clone());
                     self.session_events(vec![SessionEvent::ExtensionRequest(
@@ -1292,7 +1324,11 @@ impl Worker {
     fn cancel_approval(&mut self) -> Result<(), String> {
         if let Some(approval) = self.approval.take() {
             *self.physical.approval.lock_or_recover() = None;
-            self.queue(json!({"id":approval.server_id,"result":{"decision":"cancel"}}))?;
+            let result = match approval.kind {
+                ApprovalKind::Decision => json!({"decision": "cancel"}),
+                ApprovalKind::Permissions { .. } => json!({"permissions": {}, "scope": "turn"}),
+            };
+            self.queue(json!({"id": approval.server_id, "result": result}))?;
             self.session_events(vec![SessionEvent::ExtensionRequestResolved {
                 id: approval.token,
             }])?;
@@ -1311,18 +1347,30 @@ impl Worker {
             .as_ref()
             .is_some_and(|projection| projection.turn.as_deref() == Some(&approval.turn))
             && Instant::now() < approval.deadline;
-        let decision = if valid {
-            match reply.answer {
-                ExtensionAnswer::Confirmed(true) => "accept",
-                ExtensionAnswer::Confirmed(false) => "decline",
-                _ => "cancel",
-            }
-        } else {
-            "cancel"
-        };
         let approval = self.approval.take().unwrap();
         *self.physical.approval.lock_or_recover() = None;
-        self.queue(json!({"id":approval.server_id,"result":{"decision":decision}}))?;
+        let result = match approval.kind {
+            ApprovalKind::Decision => {
+                let decision = if valid {
+                    match reply.answer {
+                        ExtensionAnswer::Confirmed(true) => "accept",
+                        ExtensionAnswer::Confirmed(false) => "decline",
+                        _ => "cancel",
+                    }
+                } else {
+                    "cancel"
+                };
+                json!({"decision": decision})
+            }
+            ApprovalKind::Permissions { permissions, scope } => {
+                if valid && matches!(reply.answer, ExtensionAnswer::Confirmed(true)) {
+                    json!({"permissions": permissions, "scope": scope})
+                } else {
+                    json!({"permissions": {}, "scope": "turn"})
+                }
+            }
+        };
+        self.queue(json!({"id": approval.server_id, "result": result}))?;
         self.session_events(vec![SessionEvent::ExtensionRequestResolved {
             id: approval.token,
         }])

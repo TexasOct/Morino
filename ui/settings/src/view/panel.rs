@@ -558,6 +558,7 @@ impl SettingsPanel {
         let open = self.open;
         let blocked = Rc::new(blocked);
         let unavailable = blocked.clone();
+        let unavailable_style = blocked.clone();
         let interaction_blocked = self.interaction_blocked();
         let copy = self.copy;
         octarium_ui_component::button::labeled_button(
@@ -565,6 +566,9 @@ impl SettingsPanel {
             octarium_ui_component::button::ButtonSize::Default,
             "settings",
         )
+        .disabled_style(move |s| {
+            s.opacity(move || style::availability_opacity(unavailable_style(), 1.0))
+        })
         .disabled(move || unavailable() || interaction_blocked.get())
         .accessibility_label(move || Some(copy.text(T::SettingsTitle).into()))
         .selected(move || open.get())
@@ -691,6 +695,7 @@ impl SettingsPanel {
                 s.bg(style::hover_surface())
                     .border_color(style::color(ColorRole::Muted))
             })
+            .disabled_style(|s| s.opacity(1.0))
             .disabled(move || composing.get())
             .selected(move || feedback.get().preferences.appearance == value)
             .selected_style(|s| {

@@ -41,6 +41,7 @@ fn option(panel: SettingsPanel, value: ThemePreset) -> impl IntoElement {
         .bg(AdaptiveColor::TRANSPARENT)
         .border_color(AdaptiveColor::TRANSPARENT)
         .hover(|s| s.bg(style::color(ColorRole::Hover)))
+        .disabled_style(|s| s.opacity(1.0))
         .disabled(move || blocked.get())
         .selected(move || feedback.get().preferences.theme_preset == value)
         .selected_style(|s| {

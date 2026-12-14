@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 const requestedMode = process.argv[2] ?? "normal";
 const startupWarning = requestedMode === "rich-startup-warning";
 const mode = startupWarning ? "rich" : requestedMode;
+const readOnly = mode.includes("read-only");
 const send = value => process.stdout.write(JSON.stringify(value) + "\n");
 const reply = (request, result) => send({ id: request.id, result });
 let initialized = false, thread = false, turn, turnCount = 0, selectedModel="fixture-model",effort="medium",name=null;
@@ -31,13 +32,16 @@ for await (const line of read) {
       process.stderr.write("fixture startup warning\n");
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    const readOnly = mode.includes("read-only");
-    assert.equal(request.params.sandbox, readOnly ? "read-only" : "workspace-write");
-    assert.equal(request.params.approvalPolicy, "never");
-    assert.equal(request.params.approvalsReviewer, "user");
-    if (!readOnly) {
-      assert.equal(request.params.config["sandbox_workspace_write.network_access"], false);
-      assert.deepEqual(request.params.config["sandbox_workspace_write.writable_roots"], []);
+    if (readOnly) {
+      assert.equal(request.params.sandbox, "read-only");
+      assert.equal(request.params.approvalPolicy, "never");
+      assert.equal(request.params.approvalsReviewer, "user");
+    } else {
+      assert.equal(request.params.sandbox, undefined);
+      assert.equal(request.params.approvalPolicy, undefined);
+      assert.equal(request.params.approvalsReviewer, undefined);
+      assert.equal(request.params.config?.["sandbox_workspace_write.network_access"], undefined);
+      assert.equal(request.params.config?.["sandbox_workspace_write.writable_roots"], undefined);
     }
     fs.appendFileSync("native-startup-requests.jsonl", JSON.stringify(request) + "\n");
     stateFile = request.params.cwd + "/native-fixture-history.json";
@@ -48,8 +52,8 @@ for await (const line of read) {
     send({ method: "remoteControl/status/changed", params: { installationId: "fixture", serverName: "local", status: "disabled", environmentId: null } });
     send({ method: "thread/started", params: { thread: { id: "native-thread", cwd: request.params.cwd } } });
     const effective = { thread: { id: "native-thread", cwd: request.params.cwd, ephemeral: false, name }, cwd: request.params.cwd,
-      model: selectedModel=(request.method === "thread/resume" && mode.startsWith("settings-") ? selectedModel : request.params.model??selectedModel), reasoningEffort:effort=(request.method === "thread/resume" && mode.startsWith("settings-") ? effort : request.params.config?.model_reasoning_effort??effort), modelProvider: "fixture", approvalPolicy: "never", approvalsReviewer: "user",
-      sandbox: { type: mode === "unsafe" ? "dangerFullAccess" : readOnly ? "readOnly" : "workspaceWrite", writableRoots: [], networkAccess: false } };
+      model: selectedModel=(request.method === "thread/resume" && mode.startsWith("settings-") ? selectedModel : request.params.model??selectedModel), reasoningEffort:effort=(request.method === "thread/resume" && mode.startsWith("settings-") ? effort : request.params.config?.model_reasoning_effort??effort), modelProvider: "fixture", approvalPolicy: readOnly ? "never" : "on-request", approvalsReviewer: "user",
+      sandbox: { type: mode.startsWith("unsafe") ? "dangerFullAccess" : readOnly ? "readOnly" : "workspaceWrite", writableRoots: [], networkAccess: false } };
     // Effective authority is independent of the requested policy.
     if (fs.existsSync("effective-policy.json")) Object.assign(effective, JSON.parse(fs.readFileSync("effective-policy.json", "utf8")));
     effectiveSandbox = effective.sandbox;
@@ -64,8 +68,8 @@ for await (const line of read) {
     if (settingsMode === "settings-model-no-effort" && request.params.model !== undefined) effort = null;
     const params = { threadId: mode === "settings-foreign" ? "foreign" : "native-thread", threadSettings: {
       model: mode === "settings-model-drift" ? "unexpected-model" : selectedModel, effort: mode === "settings-null-effort" ? null : effort, modelProvider: mode === "settings-provider" ? "foreign" : "fixture",
-      cwd: mode === "settings-cwd" ? "/" : process.cwd(), approvalPolicy: "never", approvalsReviewer: "user",
-      sandboxPolicy: mode === "settings-unsafe" ? { type: "dangerFullAccess" } : structuredClone(effectiveSandbox),
+      cwd: mode === "settings-cwd" ? "/" : process.cwd(), approvalPolicy: settingsMode === "settings-policy-update" ? "untrusted" : readOnly ? "never" : "on-request", approvalsReviewer: settingsMode === "settings-policy-update" ? "auto_review" : "user",
+      sandboxPolicy: ["settings-unsafe", "settings-policy-update"].includes(settingsMode) ? { type: "dangerFullAccess" } : structuredClone(effectiveSandbox),
       collaborationMode: { mode: "default", settings: { model: selectedModel, reasoning_effort: effort } }
     } };
     send({ method: "thread/goal/cleared", params: { threadId: "native-thread" } });
@@ -192,7 +196,11 @@ for await (const line of read) {
     notify("item/agentMessage/delta", { turnId: turn, itemId: "answer", delta: "Codex fixture reply" });
     if (mode.endsWith("approval")) {
       const id = mode.includes("string") ? "99" : 99;
-      send({ id, method: "item/commandExecution/requestApproval", params: { threadId: "native-thread", turnId: turn, itemId: "command", startedAtMs: 1 } });
+      if (mode.startsWith("permissions-")) {
+        send({ id, method: "item/permissions/requestApproval", params: { threadId: "native-thread", turnId: turn, itemId: "perm", cwd: process.cwd(), reason: "Need network access", permissions: { network: { enabled: true } }, startedAtMs: 1 } });
+      } else {
+        send({ id, method: "item/commandExecution/requestApproval", params: { threadId: "native-thread", turnId: turn, itemId: "command", startedAtMs: 1 } });
+      }
       if (mode.startsWith("resolved-")) {
         // Neither a different native ID type nor a foreign thread owns this dialog.
         send({ method: "serverRequest/resolved", params: { threadId: "other-thread", requestId: id } });
@@ -245,8 +253,13 @@ for await (const line of read) {
     send({ method: "turn/completed", params: { threadId: "native-thread", turn: { id: turn, status: "interrupted", items: [] } } });
   } else if (request.id === 99 || request.id === "99") {
     assert.ok(!mode.startsWith("resolved-"), "resolved approval must not receive a reply");
-    assert.deepEqual(request.result, { decision: mode.includes("read-only") ? "cancel" : "decline" });
-    fs.writeFileSync("approval-cancelled", "yes");
-    send({ method: "turn/completed", params: { threadId: "native-thread", turn: { id: turn, status: "interrupted", items: [] } } });
+    if (mode.startsWith("permissions-")) {
+      fs.writeFileSync("permissions-reply.json", JSON.stringify(request.result));
+      send({ method: "turn/completed", params: { threadId: "native-thread", turn: { id: turn, status: "completed", items: [] } } });
+    } else {
+      assert.deepEqual(request.result, { decision: mode.includes("read-only") ? "cancel" : "decline" });
+      fs.writeFileSync("approval-cancelled", "yes");
+      send({ method: "turn/completed", params: { threadId: "native-thread", turn: { id: turn, status: "interrupted", items: [] } } });
+    }
   } else throw new Error("Unexpected fixture request");
 }

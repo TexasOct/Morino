@@ -217,15 +217,16 @@ impl PreparedAgent {
             .prefix("octarium-agent-")
             .tempdir_in("/tmp")
             .map_err(|e| e.to_string())?;
-        let socket = directory.path().join("events");
-        let token = random_hex()?;
-        let receiver = hooks::Receiver::bind(&socket, token.clone(), kind)?;
         let version = probe_version(&executable, directory.path(), cancelled)?;
         let supported = behavior.version_supported(&version);
         let program_activity = supported && behavior.activity_from_program(&version);
+        let inject_hooks = supported && behavior.inject_hooks(&version);
         let mut arguments = Vec::new();
         let mut environment = Vec::new();
-        if supported {
+        let (receiver, directory) = if inject_hooks {
+            let socket = directory.path().join("events");
+            let token = random_hex()?;
+            let receiver = hooks::Receiver::bind(&socket, token.clone(), kind)?;
             let mut launch = LaunchContext::new(
                 directory.path(),
                 &socket,
@@ -235,7 +236,10 @@ impl PreparedAgent {
                 &mut environment,
             );
             behavior.configure(&mut launch)?;
-        }
+            (Some(receiver), Some(directory))
+        } else {
+            (None, None)
+        };
         if let Some(resume) = resume {
             arguments.extend(behavior.resume_arguments(resume)?);
         }
@@ -244,9 +248,9 @@ impl PreparedAgent {
             executable,
             arguments,
             environment,
-            receiver: Some(receiver),
+            receiver,
             program_activity,
-            _directory: Some(directory),
+            _directory: directory,
             supported,
             restore_context: None,
         })
@@ -812,6 +816,46 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pi.arguments().last().unwrap(), "--continue");
+    }
+
+    #[test]
+    fn modern_codex_launches_and_resumes_without_hook_injection() {
+        let helper = Path::new("/bin/true");
+        let root = tempfile::tempdir().unwrap();
+        let executable = version_script(root.path(), "codex-cli 0.177.4");
+
+        let mut fresh =
+            PreparedAgent::prepare_program(TerminalAgentKind::Codex, executable.clone(), helper)
+                .unwrap();
+        assert!(fresh.supported());
+        assert!(fresh.program_activity);
+        assert!(fresh.receiver.is_none());
+        assert!(fresh._directory.is_none());
+        assert!(fresh.arguments().is_empty());
+        assert!(fresh.environment().is_empty());
+        assert!(fresh.drain().is_empty());
+
+        let resumed = PreparedAgent::prepare_program_with(
+            TerminalAgentKind::Codex,
+            executable,
+            helper,
+            Some(&TerminalAgentResume::Session("thread-1".into())),
+            &|| false,
+        )
+        .unwrap();
+        assert!(resumed.supported());
+        assert!(resumed.program_activity);
+        assert!(resumed.receiver.is_none());
+        assert!(resumed._directory.is_none());
+        assert!(resumed.environment().is_empty());
+        assert_eq!(
+            resumed
+                .arguments()
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            ["resume", "thread-1"]
+        );
     }
 
     #[test]

@@ -133,6 +133,13 @@ pub(crate) trait TerminalAgentAdapter: Send + Sync {
     fn activity_from_program(&self, _version: &str) -> bool {
         false
     }
+    /// Whether this CLI version requires Octarium to inject hook/extension
+    /// flags on argv/env. Modern Codex (>= 0.174.0) reports native activity via
+    /// OSC 7501; injecting deprecated `-c hooks.*` flags produces startup
+    /// warnings and per-launch hook-trust prompts.
+    fn inject_hooks(&self, _version: &str) -> bool {
+        true
+    }
     fn configure(&self, launch: &mut LaunchContext<'_>) -> Result<(), String>;
     fn resume_arguments(&self, target: &TerminalAgentResume) -> Result<Vec<OsString>, String>;
     fn configure_restore(

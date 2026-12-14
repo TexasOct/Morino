@@ -308,7 +308,7 @@ fn explicit_agent_targets_translate_only_the_wire_and_retire_with_the_inventory(
         host.send(
             &local,
             prompt(
-                format!("/agent:new {}", "x".repeat(1024 * 1024 - 37)),
+                format!("/agent:new {}", "x".repeat(16 * 1024 * 1024 - 37)),
                 Vec::new()
             )
         )

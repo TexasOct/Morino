@@ -35,6 +35,7 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                     }
                 },
             )
+            .disabled_style(|s| s.opacity(1.0))
             .child(
                 text(move || copy.text(T::SettingsMaterial))
                     .modern_type(style::typography::SETTINGS_TITLE)
@@ -70,6 +71,7 @@ pub(super) fn controls(panel: SettingsPanel) -> impl IntoElement {
                                 feedback.get().preferences.materials.intensity.percent(),
                             ))
                         })
+                        .disabled_style(|s| s.opacity(1.0))
                         .disabled(move || blocked.get() || unavailable.get())
                         .accessibility_label(move || {
                             Some(copy.text(T::SettingsMaterialIntensity).into())

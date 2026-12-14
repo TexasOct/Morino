@@ -3,6 +3,7 @@
 use nsh_core::prelude::*;
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::{MessageId, UiValue};
+use octarium_ui_component::button::with_availability;
 use octarium_ui_surface::frame::dialog::{self, Action};
 use octarium_ui_theme::style::{ColorRole, ModernStyled, space, typography};
 use octarium_ui_workspace::snapshot::HostChange;
@@ -29,12 +30,12 @@ pub(super) fn profile_form(
     blocked: impl Fn() -> bool + Copy + 'static,
 ) -> View {
     let deleting = matches!(&page, Page::Remove(_));
-    let unavailable = move || {
-        blocked()
-            || (!deleting
-                && (manager.name.get().trim().is_empty()
-                    || manager.address.get().trim().is_empty()))
+    let form_incomplete = move || {
+        !deleting
+            && (manager.name.get().trim().is_empty() || manager.address.get().trim().is_empty())
     };
+    let unavailable = move || blocked() || form_incomplete();
+    let intrinsically_unavailable = move || manager.busy.get() || form_incomplete();
     let submit = {
         let page = page.clone();
         move || {
@@ -92,9 +93,16 @@ pub(super) fn profile_form(
                 copy,
                 MessageId::NavigatorCancel,
                 blocked,
+                move || manager.busy.get(),
                 move || manager.show(Page::List),
             ))
-            .child(action(copy, confirm, unavailable, submit)),
+            .child(action(
+                copy,
+                confirm,
+                unavailable,
+                intrinsically_unavailable,
+                submit,
+            )),
     )
 }
 
@@ -131,16 +139,16 @@ pub(super) fn name_form(
     };
     let current = state.link.model;
     let (captured, captured_target) = (scope.clone(), target.clone());
-    let unavailable = move || {
-        blocked()
-            || manager.name.with(|name| name.trim().is_empty())
+    let name_invalid = computed(move || {
+        manager.name.with(|name| name.trim().is_empty())
             || current.with(|m| {
                 HostScope::capture(captured_target.row(&m.daemons)).as_ref() != Some(&captured)
             })
-    };
+    });
+    let unavailable = move || blocked() || name_invalid.get();
+    let intrinsically_unavailable = move || manager.busy.get() || name_invalid.get();
     let submit = {
         let next = next.clone();
-        let unavailable = unavailable.clone();
         move || {
             if unavailable() {
                 return;
@@ -174,9 +182,16 @@ pub(super) fn name_form(
                 copy,
                 MessageId::NavigatorCancel,
                 blocked,
+                move || manager.busy.get(),
                 move || manager.show(next.clone()),
             ))
-            .child(action(copy, MessageId::SettingsSave, unavailable, submit)),
+            .child(action(
+                copy,
+                MessageId::SettingsSave,
+                unavailable,
+                intrinsically_unavailable,
+                submit,
+            )),
     )
 }
 
@@ -222,9 +237,16 @@ pub(super) fn action(
     copy: Locale,
     label: MessageId,
     disabled: impl Fn() -> bool + 'static,
+    unavailable: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    labeled_action(label, move || localize(copy, label), disabled, press)
+    labeled_action(
+        label,
+        move || localize(copy, label),
+        disabled,
+        unavailable,
+        press,
+    )
 }
 
 pub(super) fn connection_action(
@@ -232,6 +254,7 @@ pub(super) fn connection_action(
     label: MessageId,
     host: String,
     disabled: impl Fn() -> bool + 'static,
+    unavailable: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
     labeled_action(
@@ -243,6 +266,7 @@ pub(super) fn connection_action(
             })
         },
         disabled,
+        unavailable,
         press,
     )
 }
@@ -251,6 +275,7 @@ fn labeled_action(
     label: MessageId,
     title: impl Fn() -> String + Clone + 'static,
     disabled: impl Fn() -> bool + 'static,
+    unavailable: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
     let (icon, tone) = match label {
@@ -275,11 +300,15 @@ fn labeled_action(
         _ => ("close", Action::Neutral),
     };
     let accessibility = title.clone();
-    dialog::action(icon, tone)
-        .accessibility_label(move || Some(accessibility().into()))
-        .disabled(disabled)
-        .on_press(press)
-        .child(text(title))
+    let unavailable = computed(unavailable);
+    with_availability(
+        dialog::action(icon, tone)
+            .accessibility_label(move || Some(accessibility().into()))
+            .disabled(disabled)
+            .on_press(press)
+            .child(text(title)),
+        unavailable,
+    )
 }
 
 pub(super) fn localize(copy: Locale, id: MessageId) -> String {

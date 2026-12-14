@@ -247,7 +247,7 @@ fn explicit_read_only_start_resume_and_unexpected_approval_remain_restricted() {
 }
 
 #[test]
-fn default_workspace_write_is_requested_on_start_and_resume() {
+fn default_mode_defers_policy_to_codex_on_start_and_resume() {
     let (root, mut host, session, wake) = host("normal");
     let selection = RecordedSelection {
         model: Some(ModelIdentity::new("codex", "fixture-other")),
@@ -284,76 +284,165 @@ fn default_workspace_write_is_requested_on_start_and_resume() {
     assert_eq!(requests[0]["method"], "thread/start");
     assert_eq!(requests[1]["method"], "thread/resume");
     for request in requests {
-        assert_eq!(request["params"]["sandbox"], "workspace-write");
+        assert!(request["params"].get("sandbox").is_none());
+        assert!(request["params"].get("approvalPolicy").is_none());
+        assert!(request["params"].get("approvalsReviewer").is_none());
+        assert!(
+            request["params"]["config"]
+                .get("sandbox_workspace_write.network_access")
+                .is_none()
+        );
+        assert!(
+            request["params"]["config"]
+                .get("sandbox_workspace_write.writable_roots")
+                .is_none()
+        );
         assert_eq!(request["params"]["model"], "fixture-other");
         assert_eq!(
             request["params"]["config"]["model_reasoning_effort"],
             "high"
         );
-        assert_eq!(request["params"]["approvalPolicy"], "never");
-        assert_eq!(request["params"]["approvalsReviewer"], "user");
     }
 }
 
 #[test]
-fn effective_write_policy_mismatches_are_refused_on_start_and_resume() {
-    let mismatches = [
-        serde_json::json!({"sandbox":{"type":"readOnly"}}),
+fn default_mode_accepts_normal_codex_effective_policies() {
+    let accepted = [
+        serde_json::json!({"approvalPolicy":"on-request"}),
+        serde_json::json!({"approvalPolicy":"untrusted","approvalsReviewer":"auto_review"}),
+        serde_json::json!({"approvalPolicy":"on-failure","sandbox":{"type":"workspaceWrite","networkAccess":true,"writableRoots":["/"]}}),
         serde_json::json!({"sandbox":{"type":"dangerFullAccess"}}),
         serde_json::json!({"sandbox":{"type":"externalSandbox"}}),
-        serde_json::json!({"sandbox":{"type":"workspaceWrite","networkAccess":true}}),
-        serde_json::json!({"sandbox":{"type":"workspaceWrite","networkAccess":null}}),
-        serde_json::json!({"sandbox":{"type":"workspaceWrite","writableRoots":null}}),
-        serde_json::json!({"sandbox":{"type":"workspaceWrite","writableRoots":["relative-root"]}}),
-        serde_json::json!({"sandbox":{"type":"workspaceWrite","writableRoots":["/"]}}),
-        serde_json::json!({"sandbox":{"type":"workspaceWrite","writableRoots":["/nonexistent-octarium-policy-root"]}}),
+        serde_json::json!({"sandbox":{"type":"readOnly"}}),
+    ];
+    for policy in accepted {
+        let (root, mut host, session, _) = host("normal");
+        std::fs::write(
+            root.path().join("effective-policy.json"),
+            policy.to_string(),
+        )
+        .unwrap();
+        host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+            .unwrap_or_else(|error| panic!("policy {policy} should be accepted: {error}"));
+        assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
+    }
+}
+
+#[test]
+fn malformed_or_ephemeral_policies_and_read_only_escalations_are_refused() {
+    let normal_mismatches = [
+        serde_json::json!({"sandbox":null}),
+        serde_json::json!({"sandbox":{"type":"unknownSandbox"}}),
+        serde_json::json!({"thread":{"ephemeral":true}}),
+    ];
+    let read_only_mismatches = [
+        serde_json::json!({"sandbox":{"type":"workspaceWrite"}}),
+        serde_json::json!({"sandbox":{"type":"dangerFullAccess"}}),
+        serde_json::json!({"sandbox":{"type":"externalSandbox"}}),
+        serde_json::json!({"sandbox":{"type":"readOnly","networkAccess":true}}),
+        serde_json::json!({"sandbox":{"type":"readOnly","networkAccess":null}}),
         serde_json::json!({"approvalPolicy":"on-request"}),
         serde_json::json!({"approvalsReviewer":"auto_review"}),
         serde_json::json!({"approvalsReviewer":null}),
         serde_json::json!({"sandbox":null}),
         serde_json::json!({"thread":{"ephemeral":true}}),
     ];
-    for resume in [false, true] {
-        for mismatch in &mismatches {
-            let (root, mut host, session, wake) = host("normal");
-            let mut native = None;
-            if resume {
-                native = Some(
-                    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
-                        .unwrap()
-                        .native
-                        .locator,
+    for (mode, mismatches) in [
+        ("normal", normal_mismatches.as_slice()),
+        ("read-only", read_only_mismatches.as_slice()),
+    ] {
+        for resume in [false, true] {
+            for mismatch in mismatches {
+                let (root, mut host, session, wake) = host(mode);
+                let mut native = None;
+                if resume {
+                    native = Some(
+                        host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+                            .unwrap()
+                            .native
+                            .locator,
+                    );
+                    host.send(&session, prompt()).unwrap();
+                    wait(&mut host, &wake, settled);
+                    assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
+                    host.poll();
+                }
+                let saved = std::fs::read(root.path().join("native-fixture-history.json")).ok();
+                std::fs::write(
+                    root.path().join("effective-policy.json"),
+                    mismatch.to_string(),
+                )
+                .unwrap();
+                let mut launch = AgentLaunchRequest::new(session.clone(), root.path());
+                if resume {
+                    launch = launch.resuming(native.unwrap());
+                }
+                let error = host
+                    .start(launch)
+                    .expect_err("effective policy mismatch must refuse startup");
+                assert!(
+                    error.to_string().contains("policy"),
+                    "mode={mode}, resume={resume}, mismatch={mismatch}, error={error}"
                 );
-                host.send(&session, prompt()).unwrap();
-                wait(&mut host, &wake, settled);
-                assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
-                host.poll();
+                assert_eq!(host.status(&session), AgentStatus::NotRunning);
+                assert_eq!(
+                    std::fs::read(root.path().join("native-fixture-history.json")).ok(),
+                    saved.or_else(|| Some(br#"{"history":[],"turnCount":0}"#.to_vec())),
+                    "native fixture history is unchanged on policy refusal"
+                );
+                assert!(!root.path().join(".octarium").exists());
             }
-            let saved = std::fs::read(root.path().join("native-fixture-history.json")).ok();
-            std::fs::write(
-                root.path().join("effective-policy.json"),
-                mismatch.to_string(),
-            )
-            .unwrap();
-            let mut launch = AgentLaunchRequest::new(session.clone(), root.path());
-            if resume {
-                launch = launch.resuming(native.unwrap());
-            }
-            let error = host
-                .start(launch)
-                .expect_err("effective policy mismatch must refuse startup");
-            assert!(
-                error.to_string().contains("policy"),
-                "resume={resume}, mismatch={mismatch}, error={error}"
-            );
-            assert_eq!(host.status(&session), AgentStatus::NotRunning);
-            assert_eq!(
-                std::fs::read(root.path().join("native-fixture-history.json")).ok(),
-                saved.or_else(|| Some(br#"{"history":[],"turnCount":0}"#.to_vec())),
-                "native fixture history is unchanged on policy refusal"
-            );
-            assert!(!root.path().join(".octarium").exists());
         }
+    }
+}
+
+#[test]
+fn permissions_request_approval_grants_or_declines_via_extension_ui() {
+    for grant in [true, false] {
+        let (root, mut host, session, wake) = host("permissions-approval");
+        host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+            .unwrap();
+        host.send(&session, prompt()).unwrap();
+        let events = wait(&mut host, &wake, |events| {
+            events.iter().any(|event| {
+                matches!(
+                    &event.kind,
+                    AgentEvent::Session(SessionEvent::ExtensionRequest(_))
+                )
+            })
+        });
+        let request = events
+            .iter()
+            .find_map(|event| match &event.kind {
+                AgentEvent::Session(SessionEvent::ExtensionRequest(request)) => Some(request),
+                _ => None,
+            })
+            .unwrap();
+        let title = request.title.as_deref().unwrap_or_default();
+        assert!(title.contains("Additional permissions (turn):"), "{title}");
+        assert!(title.contains("Need network access"), "{title}");
+        host.extension_response_typed(
+            &session,
+            ExtensionReply {
+                id: request.id.clone(),
+                answer: intent::ExtensionAnswer::Confirmed(grant),
+            },
+        )
+        .unwrap();
+        wait(&mut host, &wake, settled);
+        let reply: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.path().join("permissions-reply.json")).unwrap(),
+        )
+        .unwrap();
+        if grant {
+            assert_eq!(
+                reply,
+                serde_json::json!({"permissions":{"network":{"enabled":true}},"scope":"turn"})
+            );
+        } else {
+            assert_eq!(reply, serde_json::json!({"permissions":{},"scope":"turn"}));
+        }
+        host.stop(&session, Duration::from_secs(1));
     }
 }
 
@@ -364,8 +453,7 @@ fn installed_codex_initializes_both_explicit_read_only_and_default_write_policy(
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("codex-home");
         std::fs::create_dir(&home).unwrap();
-        // Hostile inherited write settings must be overridden for this thread,
-        // not accepted merely because the effective type is workspaceWrite.
+        // Default mode honors inherited user settings; explicit read-only overrides them.
         let config_text = "approvals_reviewer = \"auto_review\"\n[sandbox_workspace_write]\nnetwork_access = true\nwritable_roots = [\"/\"]\n[analytics]\nenabled = false\n[feedback]\nenabled = false\n";
         std::fs::write(home.join("config.toml"), config_text).unwrap();
         let launcher = root.path().join("codex-isolated");

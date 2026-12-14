@@ -288,9 +288,11 @@ session_id: key.session.clone(),
     assert_eq!(h.command_count("prompt"), before);
     // The actual stop producer stays held; a foreign state projection is not
     // proof that the quarantined process has completed its stop.
-    h.worker
-        .inner
-        .advance_prompts(std::time::Instant::now() + Duration::from_secs(31));
+    h.worker.inner.advance_prompts(
+        std::time::Instant::now()
+            + crate::sessions::service::START_TIMEOUT
+            + Duration::from_secs(1),
+    );
     let terminal = prompt.try_poll().unwrap();
     assert!(
         matches!(&terminal, RequestPoll::Ready(Err(error)) if error.code == ErrorCode::DeadlineExceeded),

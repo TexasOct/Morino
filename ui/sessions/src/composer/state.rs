@@ -520,8 +520,8 @@ impl Composer {
         self.flush_send();
     }
 
-    pub fn session_settings_disabled(&self, intent: &SettingsSubmission) -> bool {
-        self.permission_source().is_none()
+    pub fn session_settings_unavailable(&self, intent: &SettingsSubmission) -> bool {
+        self.attachment_add_source().is_none()
             || self.settings_awaiting.get().is_some()
             || (intent.input.switches_agent()
                 && (self.deferred_send.with(Option::is_some)
@@ -532,6 +532,10 @@ impl Composer {
                         || !row.session_settings.advertised(&intent.input)
                 })
             })
+    }
+
+    pub fn session_settings_disabled(&self, intent: &SettingsSubmission) -> bool {
+        self.permission_source().is_none() || self.session_settings_unavailable(intent)
     }
 
     pub fn session_settings(&self, mut intent: SettingsSubmission) {
@@ -1096,13 +1100,13 @@ impl Composer {
         })
     }
 
-    pub fn queue_disabled(
+    pub fn queue_unavailable(
         &self,
         target: &crate::controller::StopTarget,
         item: &octarium_api::identity::QueueItemId,
         action: octarium_api::commands::QueueItemAction,
     ) -> bool {
-        self.permission_source().is_none()
+        self.attachment_add_source().is_none()
             || !self.edits.with(Vec::is_empty)
             || self.awaiting_queue.get().is_some()
             || self.current.with(|current| {
@@ -1115,6 +1119,15 @@ impl Composer {
                     })
                 })
             })
+    }
+
+    pub fn queue_disabled(
+        &self,
+        target: &crate::controller::StopTarget,
+        item: &octarium_api::identity::QueueItemId,
+        action: octarium_api::commands::QueueItemAction,
+    ) -> bool {
+        self.permission_source().is_none() || self.queue_unavailable(target, item, action)
     }
     pub fn change_queue_item(
         &self,
@@ -1145,13 +1158,16 @@ impl Composer {
         }
     }
 
-    pub fn stop_disabled(&self) -> bool {
-        self.composing.get()
-            || self.handoff_pending()
+    pub fn stop_unavailable(&self) -> bool {
+        self.handoff_pending_for_attachment()
             || self.awaiting_stop.get().is_some()
             || self
                 .current
                 .with(|current| current.as_ref().is_none_or(|row| !row.stop.enabled))
+    }
+
+    pub fn stop_disabled(&self) -> bool {
+        self.composing.get() || self.handoff_pending() || self.stop_unavailable()
     }
 
     pub fn stop_active_work(&self) {
@@ -1187,6 +1203,12 @@ impl Composer {
             }
             Err(error) => self.model.update(|model| model.set_error(error)),
         }
+    }
+
+    pub fn attachment_remove_unavailable(&self, source: &Option<Proposal>, request: u64) -> bool {
+        self.attachment_add_disabled()
+            || self.attachment_add_source() != *source
+            || self.model.with(|model| model.request() != request)
     }
 
     pub fn attachment_remove_disabled(&self) -> bool {

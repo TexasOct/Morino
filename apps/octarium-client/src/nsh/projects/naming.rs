@@ -155,7 +155,35 @@ pub(in crate::nsh) fn can_rename_workspace(
     service: &Option<ServiceId>,
     key: &WorkspaceKey,
 ) -> bool {
-    !state.blocked()
+    can_rename_workspace_with(state, state.blocked(), naming_state, request, service, key)
+}
+
+pub(in crate::nsh) fn can_rename_workspace_ignoring_ime(
+    state: &Workspace,
+    naming_state: NamingState,
+    request: u64,
+    service: &Option<ServiceId>,
+    key: &WorkspaceKey,
+) -> bool {
+    can_rename_workspace_with(
+        state,
+        state.unavailable(),
+        naming_state,
+        request,
+        service,
+        key,
+    )
+}
+
+fn can_rename_workspace_with(
+    state: &Workspace,
+    blocked: bool,
+    naming_state: NamingState,
+    request: u64,
+    service: &Option<ServiceId>,
+    key: &WorkspaceKey,
+) -> bool {
+    !blocked
         && !naming_state.active()
         && state.link.connection.is_some()
         && state.link.model.with(|model| {
@@ -216,7 +244,46 @@ pub(in crate::nsh) fn project_rename_capture(
     project: &ProjectId,
     title: &str,
 ) -> Option<ProjectCapture> {
-    if state.blocked() || naming_state.active() || state.link.connection.is_none() {
+    project_rename_capture_with(
+        state,
+        state.blocked(),
+        naming_state,
+        request,
+        service,
+        project,
+        title,
+    )
+}
+
+pub(in crate::nsh) fn project_rename_capture_ignoring_ime(
+    state: &Workspace,
+    naming_state: NamingState,
+    request: u64,
+    service: Option<ServiceId>,
+    project: &ProjectId,
+    title: &str,
+) -> Option<ProjectCapture> {
+    project_rename_capture_with(
+        state,
+        state.unavailable(),
+        naming_state,
+        request,
+        service,
+        project,
+        title,
+    )
+}
+
+fn project_rename_capture_with(
+    state: &Workspace,
+    blocked: bool,
+    naming_state: NamingState,
+    request: u64,
+    service: Option<ServiceId>,
+    project: &ProjectId,
+    title: &str,
+) -> Option<ProjectCapture> {
+    if blocked || naming_state.active() || state.link.connection.is_none() {
         return None;
     }
     let service = service?;

@@ -398,9 +398,11 @@ fn first_prompt_delivery_deadline_and_replaced_runtime_report_typed_terminal_out
         let mut guard = runtime.lock().unwrap();
         let prompt = admit_test_prompt(&mut h, &key, "guarded unsent");
         if deadline {
-            h.worker
-                .inner
-                .advance_prompts(std::time::Instant::now() + Duration::from_secs(31));
+            h.worker.inner.advance_prompts(
+                std::time::Instant::now()
+                    + crate::sessions::service::START_TIMEOUT
+                    + Duration::from_secs(1),
+            );
         } else {
             // The adapter creates a replacement generation; the service still
             // owns its original lease and must refuse the actual send.
@@ -1058,4 +1060,37 @@ fn first_prompt_dropped_handle_and_subscription_preserve_owned_delivery_and_quer
     h.drain_runtime();
     assert_eq!(h.command_count("prompt"), 1);
     assert_eq!(h.trace.lock().unwrap().start_calls, 1);
+}
+
+#[test]
+fn runtime_command_rejection_preserves_rejected_code_and_detail_without_worker_failed() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "rejected-prompt");
+    let detail = "Targeted command is not in the current Agent inventory";
+    h.worker
+        .state
+        .services
+        .runtime
+        .test_runtime()
+        .lock()
+        .unwrap()
+        .send_error = Some(octarium_agent_protocol::AgentCommandError::Rejected {
+        code: Some("command_not_available".into()),
+        message: detail.into(),
+    });
+    let prompt = admit_test_prompt(&mut h, &key, "rejected");
+    h.worker.inner.pump();
+    let RequestPoll::Ready(Err(error)) = prompt.try_poll().unwrap() else {
+        panic!("expected definite rejection");
+    };
+    assert_eq!(error.code, ErrorCode::Rejected);
+    assert_eq!(error.detail, detail);
+    assert_ne!(error.code, ErrorCode::WorkerFailed);
+    assert!(!error.detail.contains("invalid runtime command"));
+    assert_eq!(
+        h.worker.state.services.runtime.last_feedback(&key.session),
+        Some(&crate::sessions::service::ExecutionFeedback::Rejected(
+            detail.into()
+        ))
+    );
 }

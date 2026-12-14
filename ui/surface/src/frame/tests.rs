@@ -6,15 +6,14 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     rc::Rc,
 };
 
 use nsh_core::{
-    ApproxTextEngine, Core,
-    element::Root,
-    element::reactive::Runtime,
-    prelude::{AnyElement, IntoElement, Memo, Points, component, computed, signal, view},
+    AccessibilityRole, ApproxTextEngine, Core, MountItem, NodeId,
+    element::{Root, Styled, reactive::Runtime},
+    prelude::*,
 };
 use octarium_i18n::message::UiText;
 
@@ -1113,6 +1112,126 @@ fn the_workspace_frame_renders_its_layers_in_a_core_harness() {
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<FrameHarness>(|| ()));
     core.commit().unwrap();
+}
+
+#[component]
+fn ImeCompositionChromeHarness() -> impl IntoElement {
+    let composing = signal(false);
+    let recorder = Rc::new(Recorder::default());
+    let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+    let registry = mock_registry(&recorder, &outcome);
+    let mut frame = FrameState::new(
+        registry,
+        test_snapshot(),
+        FrameServices::default(),
+        [0.0, 0.0, 1000.0, 600.0],
+    );
+    frame
+        .open_panel(
+            SurfaceSlot::Tiling,
+            ResourceKey::new("mock.inline", "i1"),
+            PlacementHint::ActivePane,
+        )
+        .unwrap();
+    frame
+        .open_panel(
+            SurfaceSlot::Tiling,
+            ResourceKey::new("mock.retained", "r1"),
+            PlacementHint::SplitRight,
+        )
+        .unwrap();
+    frame.show_drawer("mock.drawer.a").unwrap();
+    let guards = frame.guards().clone();
+    let lease = Rc::new(RefCell::new(None::<crate::plugin::GuardLease>));
+    effect(move || {
+        if composing.get() {
+            let mut slot = lease.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(guards.acquire(GuardKind::ImeComposition));
+            }
+        } else {
+            lease.borrow_mut().take();
+        }
+    });
+    view()
+        .flex_col()
+        .w_full()
+        .h_full()
+        .child(
+            nsh_base::button()
+                .accessibility_label("Toggle IME")
+                .on_press(move || composing.update(|v| *v = !*v)),
+        )
+        .child(crate::frame::WorkspaceFrame::new(frame).render())
+}
+
+#[test]
+fn ime_composition_disables_tabs_without_dimming_or_hiding_drawer_indicator() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(1000.0), Points(600.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<ImeCompositionChromeHarness>(|| ()));
+
+    let mut toggle_id: Option<NodeId> = None;
+    let mut indicator_id: Option<NodeId> = None;
+    let mut tab_ids: Vec<NodeId> = Vec::new();
+    let mut disabled_by_id: HashMap<NodeId, bool> = HashMap::new();
+    let mut opacity_by_id: HashMap<NodeId, f32> = HashMap::new();
+    let mut frames_by_id: HashMap<NodeId, nsh_core::Bounds<Points>> = HashMap::new();
+
+    for (transition, expect_disabled) in [(false, false), (true, true), (true, false)] {
+        if transition {
+            let id = toggle_id.expect("toggle button mounted");
+            assert!(core.component_event(
+                id,
+                nsh_core::EventKind::Press,
+                &nsh_core::EventPayload::None
+            ));
+            core.run_component_tasks();
+        }
+        for item in core.commit().unwrap().items {
+            match item {
+                MountItem::ViewProps { id, props } => {
+                    if props.accessibility.label.as_deref() == Some("Toggle IME") {
+                        toggle_id = Some(id);
+                    }
+                    if props.test_id.as_deref() == Some("drawer-tab-indicator") {
+                        indicator_id = Some(id);
+                    }
+                    if props.accessibility.role == AccessibilityRole::Tab {
+                        if !tab_ids.contains(&id) {
+                            tab_ids.push(id);
+                        }
+                        disabled_by_id.insert(id, props.accessibility.state.disabled);
+                    }
+                }
+                MountItem::ViewStyle { id, style } => {
+                    opacity_by_id.insert(id, style.opacity);
+                }
+                MountItem::Frame { id, frame } => {
+                    frames_by_id.insert(id, frame);
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(tab_ids.len(), 4, "2 pane tabs and 2 drawer tabs");
+        for &id in &tab_ids {
+            assert_eq!(disabled_by_id[&id], expect_disabled);
+            assert_eq!(
+                opacity_by_id[&id], 1.0,
+                "tabs must not dim during GuardKind::ImeComposition"
+            );
+        }
+        let indicator = indicator_id.expect("drawer-tab-indicator mounted");
+        let indicator_frame = frames_by_id[&indicator];
+        assert!(
+            indicator_frame.size.width.0 > 0.0 && indicator_frame.size.height.0 > 0.0,
+            "drawer-tab-indicator must stay visible during IME composition"
+        );
+        assert_eq!(opacity_by_id[&indicator], 1.0);
+    }
 }
 
 #[test]

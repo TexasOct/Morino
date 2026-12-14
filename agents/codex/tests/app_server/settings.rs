@@ -175,7 +175,7 @@ fn settings_reject_effective_mismatch_refusal_and_security_or_identity_drift() {
     for mode in [
         "settings-mismatch",
         "settings-refused",
-        "settings-unsafe",
+        "settings-unsafe-read-only",
         "settings-foreign",
         "settings-provider",
         "settings-cwd",
@@ -462,15 +462,15 @@ fn settings_after_resume_preserve_each_effective_policy_and_native_session() {
         for request in requests.iter().filter(|r| {
             ["thread/start", "thread/resume"].contains(&r["method"].as_str().unwrap_or_default())
         }) {
-            assert_eq!(
-                request["params"]["sandbox"],
-                if mode.contains("read-only") {
-                    "read-only"
-                } else {
-                    "workspace-write"
-                }
-            );
-            assert_eq!(request["params"]["approvalPolicy"], "never");
+            if mode.contains("read-only") {
+                assert_eq!(request["params"]["sandbox"], "read-only");
+                assert_eq!(request["params"]["approvalPolicy"], "never");
+                assert_eq!(request["params"]["approvalsReviewer"], "user");
+            } else {
+                assert!(request["params"].get("sandbox").is_none());
+                assert!(request["params"].get("approvalPolicy").is_none());
+                assert!(request["params"].get("approvalsReviewer").is_none());
+            }
         }
     }
 }
@@ -493,4 +493,33 @@ fn effective_settings_event_without_correlated_ack_cannot_complete_setter() {
     assert!(!events.iter().any(|event| matches!(&event.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(setter.as_str()) && r.success)));
     assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
     assert!(host.poll().iter().any(|event| matches!(&event.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(setter.as_str()) && !r.success)));
+}
+
+#[test]
+fn normal_mode_accepts_legitimate_policy_updates_during_settings_change() {
+    let (root, mut host, session, wake) = host("settings-policy-update");
+    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+        .unwrap();
+    let receipt = host
+        .send(
+            &session,
+            SessionIntent::SetThinking {
+                level: ThinkingLevel::High,
+            },
+        )
+        .unwrap();
+    assert_success(
+        &response(&mut host, &wake, receipt.as_str()),
+        receipt.as_str(),
+    );
+    let model = host
+        .send(
+            &session,
+            SessionIntent::SetModel {
+                model: ModelIdentity::new("codex", "fixture-other"),
+            },
+        )
+        .unwrap();
+    assert_success(&response(&mut host, &wake, model.as_str()), model.as_str());
+    assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
 }

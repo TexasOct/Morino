@@ -236,6 +236,7 @@ fn connection_rows(state: Composer, copy: Translations) -> impl IntoElement {
             // advertisements update. Capture the full immutable intent at activation,
             // never retarget a queued intent or infer an action from its label.
             let disabled = state.clone();
+            let avail = state.clone();
             let press = state.clone();
             view().gap(px(space::XXS)).child(
                 style::row()
@@ -245,6 +246,14 @@ fn connection_rows(state: Composer, copy: Translations) -> impl IntoElement {
                     })
                     .role(AccessibilityRole::Button)
                     .w(auto())
+                    .disabled_style(move |s| {
+                        s.opacity(move || {
+                            style::availability_opacity(
+                                avail.session_settings_unavailable(&scope.get().submission()),
+                                1.0,
+                            )
+                        })
+                    })
                     .disabled(move || disabled.session_settings_disabled(&scope.get().submission()))
                     .on_press(move || press.session_settings(scope.get_untracked().submission()))
                     .child(

@@ -16,6 +16,7 @@ use list::{attached_row, local_row, profile_list};
 use manager::Page;
 use nsh_core::{keymap::When, prelude::*};
 use octarium_i18n::message::MessageId;
+use octarium_ui_component::button::with_availability;
 use octarium_ui_surface::{
     frame::dialog,
     plugin::{GuardKind, GuardLease},
@@ -128,7 +129,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                 .px(px(dimension::DIALOG_INSET))
                                 .pt(px(dimension::DIALOG_INSET))
                                 .child(dialog::heading("server", page_title).flex_1())
-                                .child(
+                                .child(with_availability(
                                     dialog::close_button()
                                         .element_ref(&close)
                                         .accessibility_label(move || {
@@ -136,7 +137,8 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                         })
                                         .disabled(move || manager.busy.get() || composing())
                                         .on_press(dismiss),
-                                ),
+                                    computed(move || manager.busy.get()),
+                                )),
                         )
                         .child(
                             style::quiet_scroll().flex_shrink(1.0).min_h(px(0.0)).child(
@@ -172,6 +174,7 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                                     copy,
                                                     MessageId::NavigatorHostProfilesReload,
                                                     move || manager.busy.get() || composing(),
+                                                    move || manager.busy.get(),
                                                     {
                                                         let reload = reload.clone();
                                                         move || manager.reload(&reload)
@@ -284,7 +287,7 @@ mod tests {
             app::{Locale, surface_shell},
             app_host::{AppHost, ClientLink},
             harness::Harness,
-            shell::ShellState,
+            shell::{ShellState, notifications::WindowNotifications},
         },
         runtime::Connection,
     };
@@ -309,15 +312,20 @@ mod tests {
         nsh_core::element::set_tokens(octarium_ui_theme::style::tokens());
         let copy = test_copy();
         let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
-        let state = ShellState::new(copy, signal(None), AppHost::new(settings), |_, _| {
-            (
-                ClientLink {
-                    model: signal(Snapshot::connecting(1)),
-                    connection: None,
-                },
-                None,
-            )
-        });
+        let state = ShellState::new(
+            copy,
+            WindowNotifications::new(),
+            AppHost::new(settings),
+            |_, _| {
+                (
+                    ClientLink {
+                        model: signal(Snapshot::connecting(1)),
+                        connection: None,
+                    },
+                    None,
+                )
+            },
+        );
         surface_shell(state, copy)
     }
 
@@ -327,22 +335,27 @@ mod tests {
         let copy = test_copy();
         let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
         let connection = TEST_CONNECTION.with(|slot| slot.borrow_mut().take().unwrap());
-        let state = ShellState::new(copy, signal(None), AppHost::new(settings), |_, _| {
-            let model = signal(Snapshot::connecting(1));
-            let reader = connection.clone();
-            set_interval(Duration::from_millis(16), move || {
-                if let Some(next) = reader.take() {
-                    model.set(next);
-                }
-            });
-            (
-                ClientLink {
-                    model,
-                    connection: Some(connection),
-                },
-                None,
-            )
-        });
+        let state = ShellState::new(
+            copy,
+            WindowNotifications::new(),
+            AppHost::new(settings),
+            |_, _| {
+                let model = signal(Snapshot::connecting(1));
+                let reader = connection.clone();
+                set_interval(Duration::from_millis(16), move || {
+                    if let Some(next) = reader.take() {
+                        model.set(next);
+                    }
+                });
+                (
+                    ClientLink {
+                        model,
+                        connection: Some(connection),
+                    },
+                    None,
+                )
+            },
+        );
         surface_shell(state, copy)
     }
 
@@ -353,50 +366,55 @@ mod tests {
         let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
         let root = TEST_DRAFT_ROOT.with(|slot| slot.borrow_mut().take().unwrap());
         let connection = TEST_CONNECTION.with(|slot| slot.borrow_mut().take().unwrap());
-        let state = ShellState::new(copy, signal(None), AppHost::new(settings), |host, _| {
-            let mut snap = Snapshot::connecting(1);
-            snap.connected = true;
-            snap.status = octarium_ui_workspace::snapshot::Status::SelectWorkspace;
-            let model = signal(snap);
-            let hosts = computed(|| {
-                let registry = ServiceId {
-                    backend: BackendId::parse("local").unwrap(),
-                    epoch: 1,
-                };
-                let project = octarium_domain::workspace::ProjectId::from_persisted_path(
-                    std::path::Path::new("/project"),
+        let state = ShellState::new(
+            copy,
+            WindowNotifications::new(),
+            AppHost::new(settings),
+            |host, _| {
+                let mut snap = Snapshot::connecting(1);
+                snap.connected = true;
+                snap.status = octarium_ui_workspace::snapshot::Status::SelectWorkspace;
+                let model = signal(snap);
+                let hosts = computed(|| {
+                    let registry = ServiceId {
+                        backend: BackendId::parse("local").unwrap(),
+                        epoch: 1,
+                    };
+                    let project = octarium_domain::workspace::ProjectId::from_persisted_path(
+                        std::path::Path::new("/project"),
+                    )
+                    .unwrap();
+                    vec![DraftHost {
+                        registration: None,
+                        label: "Local".into(),
+                        registry: registry.clone(),
+                        projects: vec![(
+                            "Project".into(),
+                            DraftOrigin {
+                                workspace: None,
+                                request: 1,
+                                registry,
+                                project,
+                            },
+                        )],
+                    }]
+                });
+                let local = LocalDraft::open(root, hosts);
+                host.register_service(local);
+                host.register_service(Rc::new(DraftCatalog {
+                    origin: computed(|| None),
+                    discover: Rc::new(|_, _| Err("offline".into())),
+                    branches: Rc::new(|_| Err("offline".into())),
+                }));
+                (
+                    ClientLink {
+                        model,
+                        connection: Some(connection),
+                    },
+                    None,
                 )
-                .unwrap();
-                vec![DraftHost {
-                    registration: None,
-                    label: "Local".into(),
-                    registry: registry.clone(),
-                    projects: vec![(
-                        "Project".into(),
-                        DraftOrigin {
-                            workspace: None,
-                            request: 1,
-                            registry,
-                            project,
-                        },
-                    )],
-                }]
-            });
-            let local = LocalDraft::open(root, hosts);
-            host.register_service(local);
-            host.register_service(Rc::new(DraftCatalog {
-                origin: computed(|| None),
-                discover: Rc::new(|_, _| Err("offline".into())),
-                branches: Rc::new(|_| Err("offline".into())),
-            }));
-            (
-                ClientLink {
-                    model,
-                    connection: Some(connection),
-                },
-                None,
-            )
-        });
+            },
+        );
         surface_shell(state, copy)
     }
 

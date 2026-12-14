@@ -386,8 +386,8 @@ pub fn git_panel_localized(
     let newer_submit = submit.clone();
     let effect_submit = submit.clone();
     let files = submit;
-    let disabled =
-        computed(move || blocked.get() || model.with(|m| m.loading || m.scope.is_none()));
+    let unavailable = computed(move || model.with(|m| m.loading || m.scope.is_none()));
+    let disabled = computed(move || blocked.get() || unavailable.get());
 
     // Clear paging edge guards once a read settles, and flush deferred
     // tab-refresh, jump-to-top, or edge-load requests once ready.
@@ -662,6 +662,11 @@ pub fn git_panel_localized(
                         let row = commit.get_untracked();
                         let identity = Rc::new(HistoryIdentity(row.0, row.2));
                         let enabled_identity = identity.clone();
+                        let style_identity = identity.clone();
+                        let row_unavailable = computed(move || {
+                            unavailable.get()
+                                || !model.with(|m| history_available(m, &style_identity))
+                        });
                         let head_commit = move || head::is_head(model, &commit.get().2.commit.oid);
                         let selected =
                             move || model.with(|m| m.target.as_ref() == Some(&commit.get().2));
@@ -688,6 +693,18 @@ pub fn git_panel_localized(
                                     )
                                     .into(),
                                 )
+                            })
+                            .disabled_style(move |s| {
+                                s.opacity(move || {
+                                    style::availability_opacity(row_unavailable.get(), 1.0)
+                                })
+                                .text_color(move || {
+                                    style::color(if row_unavailable.get() {
+                                        style::ColorRole::Quiet
+                                    } else {
+                                        style::ColorRole::Text
+                                    })
+                                })
                             })
                             .disabled(move || {
                                 disabled.get()
@@ -922,6 +939,9 @@ pub fn git_panel_localized(
                 )
                 .w_full()
                 .justify_center()
+                .disabled_style(move |s| {
+                    s.opacity(move || style::availability_opacity(unavailable.get(), 1.0))
+                })
                 .disabled(move || disabled.get())
                 .accessibility_label(move || {
                     Some(
@@ -1053,6 +1073,11 @@ pub fn git_panel_localized(
                         }))
                         .child(
                             tiled::icon_action("refresh-cw", copy, MessageId::GitRefresh)
+                                .disabled_style(move |s| {
+                                    s.opacity(move || {
+                                        style::availability_opacity(unavailable.get(), 1.0)
+                                    })
+                                })
                                 .disabled(move || disabled.get())
                                 .on_press(move || {
                                     if disabled.get_untracked() {
@@ -1146,6 +1171,7 @@ pub fn git_panel_localized(
                                     .child(
                                         compact_git_segment("files")
                                             .selected(move || active_tab.get() == GitTab::Changes)
+                                            .disabled_style(|s| s.opacity(1.0))
                                             .disabled(move || blocked.get())
                                             .accessibility_label(move || {
                                                 Some(tr(copy, MessageId::GitTabChanges).into())
@@ -1164,6 +1190,7 @@ pub fn git_panel_localized(
                                     .child(
                                         compact_git_segment("clock")
                                             .selected(move || active_tab.get() == GitTab::Log)
+                                            .disabled_style(|s| s.opacity(1.0))
                                             .disabled(move || blocked.get())
                                             .accessibility_label(move || {
                                                 Some(tr(copy, MessageId::GitLog).into())
@@ -1226,6 +1253,7 @@ pub fn git_panel_localized(
                                             )
                                             .modern_type(typography::TAB)
                                             .text_color(style::color(ColorRole::Accent))
+                                            .disabled_style(|s| s.opacity(1.0))
                                             .disabled(move || blocked.get())
                                             .accessibility_label(move || {
                                                 Some(tr(copy, MessageId::GitBackToLatest).into())
@@ -1398,6 +1426,7 @@ fn commit_detail(
         (Some(attached.summary), Some(attached.header))
     });
     let ready = header.as_ref().map(|header| header.ready);
+    let unavailable = computed(move || model.with(|m| m.loading || m.scope.is_none()));
     let retry_diff = files.clone();
     let show_files = signal(true);
     let flat = signal(false);
@@ -1480,6 +1509,7 @@ fn commit_detail(
                     };
                     let available = Rc::new(available);
                     let enabled = available.clone();
+                    let style_enabled = available.clone();
                     let label = key.clone();
 
                     view()
@@ -1504,6 +1534,14 @@ fn commit_detail(
                                         label
                                     ),
                                     _ => label.clone(),
+                                })
+                                .disabled_style(move |s| {
+                                    s.opacity(move || {
+                                        style::availability_opacity(
+                                            unavailable.get() || (!directory && !style_enabled()),
+                                            1.0,
+                                        )
+                                    })
                                 })
                                 .disabled(move || disabled.get() || (!directory && !enabled()))
                                 .on_press({

@@ -1,5 +1,5 @@
 //! Original API observers for the runtime host's single unsent prompt slot.
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use octarium_api::{
     BackendError, CommandResult, ErrorCode,
@@ -382,7 +382,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 generation: None,
                 retirement,
                 bootstrap: None,
-                deadline: retirement.map(|_| Instant::now() + Duration::from_secs(30)),
+                deadline: retirement
+                    .map(|_| Instant::now() + crate::sessions::service::START_TIMEOUT),
                 observers: vec![],
             })
             .observers
@@ -583,7 +584,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 attached: None,
                 history: None,
             });
-            slot.deadline.get_or_insert(now + Duration::from_secs(30));
+            slot.deadline
+                .get_or_insert(now + crate::sessions::service::START_TIMEOUT);
             self.state
                 .services
                 .runtime

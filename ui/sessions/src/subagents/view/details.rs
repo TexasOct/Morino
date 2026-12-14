@@ -142,6 +142,16 @@ impl Details {
                     octarium_ui_component::button::ButtonSize::Default,
                     "refresh-cw",
                 )
+                .disabled_style(move |s| {
+                    s.opacity(move || {
+                        style::availability_opacity(
+                            self.current.get().is_none_or(|current| {
+                                !inspection_available(&current.source, &current.selected)
+                            }),
+                            1.0,
+                        )
+                    })
+                })
                 .disabled(move || {
                     composing.get()
                         || self.current.get().is_none_or(|current| {
@@ -507,6 +517,7 @@ fn segment(
 ) -> impl IntoElement {
     style::segmented_option(icon)
         .selected(move || selected.get() == value)
+        .disabled_style(|s| s.opacity(1.0))
         .disabled(move || composing.get())
         .accessibility_label(move || Some(SharedString::from(tr(copy, label))))
         .child(text(move || tr(copy, label)))

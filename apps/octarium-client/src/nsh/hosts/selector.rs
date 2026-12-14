@@ -107,9 +107,9 @@ pub(in crate::nsh) fn host_menu_pill(
     let connection = state.link.connection.clone();
     let reconnect_unavailable = connection.is_none();
     let reconnect = connection.clone();
-    let notice = state.notice;
+    let notifications = state.notifications;
     let report_error = move |message: String| {
-        notice.try_set(Some((UiText::verbatim(message), FeedbackLevel::Error)));
+        notifications.try_publish_at(UiText::verbatim(message), FeedbackLevel::Error);
     };
     let replies = stored(RefCell::new(
         Vec::<(ProfileId, Receiver<Result<(), String>>)>::new(),
@@ -161,6 +161,7 @@ pub(in crate::nsh) fn host_menu_pill(
         .test_id("sidebar-host-trigger")
         .accessibility_label(move || Some(tr(MessageId::NavigatorHostMenuTitle).into()))
         .disabled(move || blocked.get())
+        .disabled_style(|s| s.opacity(1.0))
         .flex_row()
         .items_center()
         .w_full()
@@ -370,6 +371,7 @@ pub(in crate::nsh) fn host_menu_pill(
                             group = group.child(
                                 menu_item(Some(icon), label, None)
                                     .disabled(move || blocked.get())
+                                    .disabled_style(|s| s.opacity(1.0))
                                     .on_select(move || {
                                         if blocked.get() {
                                             return;
@@ -409,6 +411,7 @@ pub(in crate::nsh) fn host_menu_pill(
                 .child(dynamic(move || {
                     menu_item(Some("settings-2"), tr(MessageId::NavigatorHostManage), None)
                         .disabled(move || blocked.get())
+                        .disabled_style(|s| s.opacity(1.0))
                         .on_select(move || {
                             if !blocked.get_untracked() {
                                 manage.open();

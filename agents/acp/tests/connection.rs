@@ -509,9 +509,10 @@ fn capacity_failure_preserves_accepted_events_and_terminates_the_prompt() {
 #[test]
 fn oversized_prompt_is_refused_without_reserving_a_receipt() {
     let mut connection = open("complete");
+    let max_bytes = connection.input_policy().budget.unwrap().max_bytes;
     assert_eq!(
         connection.prompt(vec![ContentBlock::Text(TextContent::new(
-            "x".repeat(1024 * 1024)
+            "x".repeat(max_bytes)
         ))]),
         Err(ConnectionError::PromptTooLarge)
     );
@@ -520,6 +521,29 @@ fn oversized_prompt_is_refused_without_reserving_a_receipt() {
         events
             .iter()
             .any(|event| matches!(event, Event::PromptFinished { result: Ok(_), .. }))
+    });
+    connection.shutdown(Duration::from_secs(3)).unwrap();
+}
+
+#[test]
+fn image_prompt_over_one_mib_succeeds_within_prompt_budget() {
+    let mut connection = open("images");
+    let id = connection
+        .prompt(vec![ContentBlock::Image(ImageContent::new(
+            "YQ==".repeat(512 * 1024),
+            "image/png",
+        ))])
+        .unwrap();
+    wait(&connection, |events| {
+        events.iter().any(|event| {
+            matches!(
+                event,
+                Event::PromptFinished {
+                    id: observed,
+                    result: Ok(_),
+                } if *observed == id
+            )
+        })
     });
     connection.shutdown(Duration::from_secs(3)).unwrap();
 }

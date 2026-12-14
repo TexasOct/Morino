@@ -488,6 +488,9 @@ fn launch(
             if !behavior.version_supported(&version) {
                 return Err("unsupported CLI version".into());
             }
+            if !behavior.inject_hooks(&version) {
+                return Ok(());
+            }
             let mut stream = UnixStream::connect(socket).map_err(|e| e.to_string())?;
             stream
                 .set_read_timeout(Some(Duration::from_millis(300)))

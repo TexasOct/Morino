@@ -43,10 +43,10 @@ struct Choices {
 }
 
 impl Choices {
-    fn current(&self, captured: &Capture) -> bool {
+    fn current_with_source(&self, captured: &Capture, source: Option<Proposal>) -> bool {
         let state = &self.state;
         captured.source.is_some()
-            && state.permission_source() == captured.source
+            && source == captured.source
             && state.model().with(|model| {
                 model.connected()
                     && model.request() == captured.connection_request
@@ -65,8 +65,17 @@ impl Choices {
             })
     }
 
+    fn current(&self, captured: &Capture) -> bool {
+        self.current_with_source(captured, self.state.permission_source())
+    }
+
     fn enabled(&self, captured: &Capture) -> bool {
         self.custody.with(|custody| custody.pending.is_none()) && self.current(captured)
+    }
+
+    fn available(&self, captured: &Capture) -> bool {
+        self.custody.with(|custody| custody.pending.is_none())
+            && self.current_with_source(captured, self.state.attachment_add_source())
     }
 
     fn decide(&self, captured: &Capture, decision: PermissionDecision) {
@@ -270,6 +279,8 @@ fn permission_row(capture: ReadSignal<Capture>, choices: Choices) -> impl IntoEl
                         let option_id = option.get_untracked().id;
                         let gate_original = original.clone();
                         let gate = choices.clone();
+                        let avail_original = original.clone();
+                        let avail = choices.clone();
                         let submit = choices.clone();
                         let icon = match option.get_untracked().kind {
                             PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways => {
@@ -282,6 +293,7 @@ fn permission_row(capture: ReadSignal<Capture>, choices: Choices) -> impl IntoEl
                             move || option.get().label,
                             icon,
                             move || !gate.enabled(&gate_original),
+                            move || !avail.available(&avail_original),
                             move || {
                                 submit.decide(
                                     &original,
@@ -402,6 +414,7 @@ fn choice_button(
     label: impl Fn() -> String + Clone + 'static,
     icon: &str,
     disabled: impl Fn() -> bool + 'static,
+    unavailable: impl Fn() -> bool + 'static,
     press: impl Fn() + 'static,
 ) -> impl IntoElement {
     // All responses are explicit peers; never style one as preselected.
@@ -416,6 +429,7 @@ fn choice_button(
     .rounded(px(style::shape::COMPOSER_CONTROL))
     .text_color(style::color(ColorRole::Text))
     .accessibility_label(move || Some(accessible().into()))
+    .disabled_style(move |s| s.opacity(move || style::availability_opacity(unavailable(), 1.0)))
     .disabled(disabled)
     .on_press(press)
     .child(text(label).min_w(px(0.0)).modern_type(typography::UI))

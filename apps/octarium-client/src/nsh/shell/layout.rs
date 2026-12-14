@@ -47,7 +47,6 @@ pub(super) fn install_effects(
             .as_ref()
             .and_then(|id| previous.borrow().get(id).cloned());
         *last.borrow_mut() = id;
-        current.notice.set(None);
         current.overlay.set(false);
         current.mutate(|frame| {
             if frame

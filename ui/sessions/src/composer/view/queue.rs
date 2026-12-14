@@ -293,6 +293,8 @@ fn action(
 ) -> nsh_core::element::View {
     let gate = state.clone();
     let enabled = capture.clone();
+    let avail_gate = state.clone();
+    let avail_capture = capture.clone();
     view()
         .flex_none()
         .tooltip(octarium_ui_component::menu::tooltip(move || {
@@ -312,6 +314,16 @@ fn action(
             .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
             .h(px(dimension::CONTROL_HEIGHT))
             .accessibility_label(move || Some(tr(copy, label, &[]).into()))
+            .disabled_style(move |s| {
+                s.opacity(move || {
+                    style::availability_opacity(
+                        avail_capture.target.as_ref().is_none_or(|target| {
+                            avail_gate.queue_unavailable(target, &avail_capture.card.item, action)
+                        }),
+                        1.0,
+                    )
+                })
+            })
             .disabled(move || {
                 enabled
                     .target

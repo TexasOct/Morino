@@ -3,7 +3,7 @@
 use crate::{
     nsh::{
         app::{Locale, tr},
-        shell::{Notice, ShellState as Workspace},
+        shell::{ShellState as Workspace, notifications::WindowNotifications},
     },
     runtime::WorkspaceHandle,
 };
@@ -16,11 +16,11 @@ use octarium_ui_theme::design::FeedbackLevel;
 use octarium_ui_theme::style::{ModernStyled, dimension};
 use std::{sync::mpsc::TryRecvError, time::Duration};
 
-fn finish(pending: Signal<bool>, notice: Notice, result: Result<(), String>) {
+fn finish(pending: Signal<bool>, notifications: WindowNotifications, result: Result<(), String>) {
     if pending.try_set(false)
         && let Err(reason) = result
     {
-        notice.try_set(Some((UiText::verbatim(reason), FeedbackLevel::Error)));
+        notifications.try_publish_at(UiText::verbatim(reason), FeedbackLevel::Error);
     }
 }
 
@@ -32,7 +32,7 @@ pub(in crate::nsh) fn create(
 ) -> impl IntoElement {
     let model = state.link.model;
     let pending = signal(false);
-    let notice = state.notice;
+    let notifications = state.notifications;
     let overlay = state.overlay;
     let target = project.clone();
     let available =
@@ -91,7 +91,7 @@ pub(in crate::nsh) fn create(
                     }
                 }
                 .await;
-                finish(pending, notice, result);
+                finish(pending, notifications, result);
             })
         });
     });

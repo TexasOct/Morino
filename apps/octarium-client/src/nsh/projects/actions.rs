@@ -83,8 +83,29 @@ pub(in crate::nsh) fn can_remove(
     project: &ProjectId,
     title: &str,
 ) -> bool {
+    can_remove_with(state, state.blocked(), request, service, project, title)
+}
+
+pub(in crate::nsh) fn can_remove_ignoring_ime(
+    state: &Workspace,
+    request: u64,
+    service: Option<&ServiceId>,
+    project: &ProjectId,
+    title: &str,
+) -> bool {
+    can_remove_with(state, state.unavailable(), request, service, project, title)
+}
+
+fn can_remove_with(
+    state: &Workspace,
+    blocked: bool,
+    request: u64,
+    service: Option<&ServiceId>,
+    project: &ProjectId,
+    title: &str,
+) -> bool {
     state.link.connection.is_some()
-        && !state.blocked()
+        && !blocked
         && capture(state, request, service, project, title).is_some()
 }
 

@@ -6,7 +6,7 @@ use octarium_api::ServiceId;
 use octarium_i18n::message::MessageId;
 use octarium_ui_component::control::switch;
 use octarium_ui_surface::frame::dialog;
-use octarium_ui_theme::style::{ColorRole, ModernStyled, space, typography};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space, typography};
 use octarium_ui_workspace::{
     runtime::LocalTlsReply,
     snapshot::{DaemonEndpointSummary, LOCAL_DAEMON_ROW},
@@ -129,6 +129,7 @@ impl Setting {
     pub(super) fn row(
         self,
         state: &Workspace,
+        busy: Signal<bool>,
         copy: Locale,
         blocked: impl Fn() -> bool + Copy + 'static,
     ) -> impl IntoElement {
@@ -159,6 +160,14 @@ impl Setting {
                         }
                     },
                 )
+                .disabled_style(move |s| {
+                    s.opacity(move || {
+                        style::availability_opacity(
+                            busy.get() || !matches!(display.get(), Status::Ready(_)),
+                            1.0,
+                        )
+                    })
+                })
                 .child(
                     text(move || tr(MessageId::NavigatorHostSecureListener))
                         .modern_type(typography::SETTINGS_TITLE),

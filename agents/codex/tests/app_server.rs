@@ -258,7 +258,7 @@ fn failed_protocol_preserves_every_accepted_receipt_before_exit() {
 
 #[test]
 fn unsafe_effective_policy_and_silent_start_are_refused_with_bounded_cleanup() {
-    for mode in ["unsafe", "silent"] {
+    for mode in ["unsafe-read-only", "silent"] {
         let (root, mut host, session, _) = host(mode);
         let start = Instant::now();
         assert!(

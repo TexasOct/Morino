@@ -150,3 +150,55 @@ fn retained_history_spills_large_normalized_content_without_a_session_lifetime_l
     assert_eq!(store.entries(Some("large-2")).unwrap().unwrap(), full[3..]);
     assert!(store.entries(Some("missing")).unwrap().is_none());
 }
+
+#[test]
+fn stream_prompt_error_preserves_disconnected_and_backpressure_classification() {
+    use octarium_agent_protocol::AgentCommandError;
+
+    let session = octarium_domain::SessionId::new("acp-stream-error");
+    assert!(matches!(
+        super::stream_prompt_error(
+            crate::StreamError::Connection(crate::ConnectionError::Closed),
+            &session
+        ),
+        AgentCommandError::Disconnected { session_id } if session_id == session
+    ));
+    assert!(matches!(
+        super::stream_prompt_error(
+            crate::StreamError::Connection(crate::ConnectionError::Backpressure),
+            &session
+        ),
+        AgentCommandError::Backpressure { session_id, .. } if session_id == session
+    ));
+    assert!(matches!(
+        super::stream_prompt_error(
+            crate::StreamError::Connection(crate::ConnectionError::PromptTooLarge),
+            &session
+        ),
+        AgentCommandError::Rejected {
+            code: Some(code),
+            message,
+        } if code == "acp_refused" && message.contains("PromptTooLarge")
+    ));
+    assert!(matches!(
+        super::stream_prompt_error(crate::StreamError::Busy, &session),
+        AgentCommandError::Rejected {
+            code: Some(code),
+            message,
+        } if code == "acp_prompt_refused" && !message.is_empty()
+    ));
+    assert!(matches!(
+        super::stream_prompt_error(crate::StreamError::Capacity, &session),
+        AgentCommandError::Rejected {
+            code: Some(code),
+            message,
+        } if code == "acp_prompt_refused" && !message.is_empty()
+    ));
+    assert!(matches!(
+        super::stream_prompt_error(crate::StreamError::InvalidContent, &session),
+        AgentCommandError::Rejected {
+            code: Some(code),
+            message,
+        } if code == "acp_prompt_refused" && !message.is_empty()
+    ));
+}

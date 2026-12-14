@@ -5,12 +5,21 @@ use super::*;
 #[test]
 fn launcher_process() {
     if let Some(socket) = std::env::var_os("OCTARIUM_TEST_LAUNCH_SOCKET") {
+        let kind = match std::env::var("OCTARIUM_TEST_LAUNCH_KIND").as_deref() {
+            Ok("codex") => Kind::Codex,
+            _ => Kind::Pi,
+        };
+        let args = if kind == Kind::Codex {
+            vec!["resume".into(), "thread-1".into()]
+        } else {
+            vec!["--session".into(), "two words".into()]
+        };
         let _ = launch(
-            Kind::Pi,
+            kind,
             Path::new(&socket),
             std::env::var_os("OCTARIUM_TEST_LAUNCH_TOKEN").unwrap(),
             Path::new(&std::env::var_os("OCTARIUM_TEST_LAUNCH_BIN").unwrap()),
-            vec!["--session".into(), "two words".into()],
+            args,
         );
         panic!("exec should not return");
     }
@@ -238,4 +247,52 @@ fn bash_stays_a_real_login_shell_and_forwards_after_path_reset() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("login-ok"), "{text}");
     assert!(text.lines().any(|line| line == "pi"), "{text}");
+}
+
+#[test]
+fn modern_codex_shell_launch_skips_hook_injection_and_socket_registration() {
+    let root = tempfile::tempdir().unwrap();
+    let helper = root.path().join("helper");
+    fs::write(
+        &helper,
+        format!(
+            "#!/bin/sh\nexport OCTARIUM_TEST_LAUNCH_KIND=codex OCTARIUM_TEST_LAUNCH_SOCKET=\"$2\" OCTARIUM_TEST_LAUNCH_TOKEN=\"$3\" OCTARIUM_TEST_LAUNCH_BIN=\"$4\"\nexec {} --exact shell::tests::launcher_process --nocapture\n",
+            quote(std::env::current_exe().unwrap().as_os_str())
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+    let cli = root.path().join("codex");
+    fs::write(
+        &cli,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.177.4'; exit; fi\nprintf '%s\\n' \"$@\" > args\n",
+    )
+    .unwrap();
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+    let integration = ShellIntegration::prepare(&helper).unwrap();
+    let search = std::env::join_paths([
+        root.path().to_path_buf(),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/bin"),
+    ])
+    .unwrap();
+    let status = Command::new(integration.directory.path().join("bin/codex"))
+        .env_remove("OCTARIUM_CODEX_BIN")
+        .env("PATH", search)
+        .current_dir(root.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let shell = unsafe { libc::getsid(0) } as u32;
+    let group = Some(unsafe { libc::getpgrp() });
+    assert!(
+        integration.accept(shell, group).is_none(),
+        "modern codex must not register a hook observer endpoint"
+    );
+    let arguments = fs::read_to_string(root.path().join("args")).unwrap();
+    let arguments: Vec<_> = arguments.lines().collect();
+    assert_eq!(arguments, ["resume", "thread-1"]);
 }

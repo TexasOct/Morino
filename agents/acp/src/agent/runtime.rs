@@ -21,7 +21,7 @@ use crate::{
 };
 
 const CAPACITY: usize = 4096;
-const LAUNCH_CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(5);
+const LAUNCH_CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(15);
 // A single Closed observation can settle 16 permission cards and 16 pending
 // decisions, then publish lifecycle evidence. Keep that burst together; the
 // stream retains all later observations until the next semantic poll.
@@ -1149,10 +1149,7 @@ impl AgentRuntimeHost for SessionHost {
                 let id = run
                     .stream
                     .prompt_with_original(wire, content)
-                    .map_err(|error| AgentCommandError::Rejected {
-                        code: Some("acp_prompt_refused".into()),
-                        message: error.to_string(),
-                    })?;
+                    .map_err(|error| stream_prompt_error(error, session))?;
                 run.bootstrap_history = None;
                 run.active = Some(id);
                 run.streaming = true;
@@ -1627,6 +1624,28 @@ fn command_error(error: ConnectionError, session: &SessionId) -> AgentCommandErr
         _ => AgentCommandError::Rejected {
             code: Some("acp_refused".into()),
             message: error.to_string(),
+        },
+    }
+}
+
+fn stream_prompt_error(error: crate::StreamError, session: &SessionId) -> AgentCommandError {
+    match error {
+        crate::StreamError::Connection(conn) => command_error(conn, session),
+        crate::StreamError::Busy => AgentCommandError::Rejected {
+            code: Some("acp_prompt_refused".into()),
+            message: "ACP stream already has an active prompt".into(),
+        },
+        crate::StreamError::Capacity => AgentCommandError::Rejected {
+            code: Some("acp_prompt_refused".into()),
+            message: "ACP prompt exceeds maximum payload size".into(),
+        },
+        crate::StreamError::InvalidContent => AgentCommandError::Rejected {
+            code: Some("acp_prompt_refused".into()),
+            message: "ACP prompt contains invalid content".into(),
+        },
+        other => AgentCommandError::Rejected {
+            code: Some("acp_prompt_refused".into()),
+            message: other.to_string(),
         },
     }
 }

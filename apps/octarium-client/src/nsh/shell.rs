@@ -35,7 +35,7 @@ pub(in crate::nsh) struct ShellState {
     layout_store: Option<SurfaceLayoutStore>,
     pub(super) layouts: Rc<RefCell<HashMap<String, FrameLayoutDocument>>>,
     guards: octarium_ui_surface::plugin::GuardArbitrator,
-    git_state: Option<Rc<octarium_ui_git::surface::GitState>>,
+    vcs: Option<Rc<octarium_ui_surface::plugin::WorkspaceVcsService>>,
     pub(super) frame: Rc<RefCell<WorkspaceFrame>>,
     pub(super) revision: Signal<u64>,
     pub(super) pending_window_close: PendingWindowClose,
@@ -89,11 +89,11 @@ impl ShellState {
         let writer = store.as_ref().map(SurfaceLayoutStore::writer);
         let frame = host.into_frame_with_layout(snapshot, [0.0, 0.0, 0.0, 0.0], None);
         let guards = frame.state().guards().clone();
-        let git_state = frame
+        let vcs = frame
             .state()
             .services()
             .services
-            .service::<octarium_ui_git::surface::GitState>();
+            .service::<octarium_ui_surface::plugin::WorkspaceVcsService>();
         let empty = frame.layout_document();
         let shell = Self {
             notice,
@@ -101,7 +101,7 @@ impl ShellState {
             layout_store: store,
             layouts: Rc::new(RefCell::new(HashMap::new())),
             guards,
-            git_state,
+            vcs,
             owner: Owner::current(),
             frame: Rc::new(RefCell::new(frame)),
             revision: signal(0),
@@ -177,8 +177,8 @@ impl ShellState {
         &self.guards
     }
 
-    pub fn git_state(&self) -> Option<&octarium_ui_git::surface::GitState> {
-        self.git_state.as_deref()
+    pub fn vcs(&self) -> Option<&dyn octarium_ui_surface::plugin::WorkspaceVcsProvider> {
+        self.vcs.as_deref().map(|service| service.0.as_ref())
     }
 
     pub fn blocked(&self) -> bool {
@@ -193,8 +193,8 @@ impl ShellState {
         self.checkpoint_before_install(self.layout_store.as_ref())
     }
 
-    pub fn browser_links_modal(&self) -> AnyElement {
-        octarium_ui_browser::surface::links_modal(self.frame.borrow().state().host_bridge())
+    pub fn shell_overlays(&self) -> Vec<AnyElement> {
+        self.frame.borrow().state().mount_shell_overlays()
     }
 
     pub fn mount(&self) -> impl IntoElement {

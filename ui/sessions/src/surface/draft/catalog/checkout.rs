@@ -2,12 +2,8 @@
 use super::*;
 use crate::composer::view::composer_pill_picker;
 
-#[derive(Clone, PartialEq, Eq)]
-pub struct DraftBranch {
-    pub name: String,
-    pub oid: String,
-    pub current: bool,
-}
+pub use octarium_ui_runtime::draft::DraftBranch;
+
 pub struct BranchQuery {
     pub poll: Box<dyn Fn() -> Option<Result<Vec<DraftBranch>, String>>>,
 }
@@ -158,6 +154,7 @@ impl Controls {
                 dynamic(move || {
                     style::icon(if isolated.get() { "worktree" } else { "folder" })
                         .size(px(style::dimension::MENU_ICON))
+                        .text_color(style::color(style::ColorRole::Muted))
                 })
                 .into_element()
             },
@@ -215,6 +212,7 @@ impl Controls {
             || {
                 style::icon("git-branch")
                     .size(px(style::dimension::MENU_ICON))
+                    .text_color(style::color(style::ColorRole::Muted))
                     .into_element()
             },
         );

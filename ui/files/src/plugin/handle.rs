@@ -1,29 +1,29 @@
 //! UI-facing command handle for the Files runtime plugin.
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::Mutex;
 use std::{
     collections::HashMap,
     sync::{Arc, atomic::Ordering, mpsc::SyncSender},
 };
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 use octarium_api::files::operations::FileCreateObservation;
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_domain::files::FileOperationError;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 use octarium_sync::PoisonExt;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 use octarium_ui_runtime::scope::ScopeStamp;
 use octarium_ui_runtime::scope::Scoped;
 use octarium_ui_runtime::worker::RuntimeEnv;
 
 use super::publication::{FilesPublication, Publisher};
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 use super::runtime::refused;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 use crate::browser::{FileBrowser, FilesAction, FilesScope};
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 use crate::create::coordinator::{self, Admission, Coordinator};
 use crate::{
     browser::FilesIntent,
@@ -33,18 +33,18 @@ use crate::{
     runtime::{FileCreateCapture, FileTreePreferencesStore, FilesWorkspaceOwner},
 };
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone)]
 pub struct FileCreateTicket(pub(super) Arc<Mutex<TestCreateState>>, Admission);
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) enum TestCreateState {
     Queued,
     Started(coordinator::Ticket),
     Refused(BackendError),
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 impl FileCreateTicket {
     pub fn withdraw(&self) -> bool {
         self.1.withdraw()
@@ -60,7 +60,7 @@ impl FileCreateTicket {
     }
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) struct QueuedTestCreate<O: FilesWorkspaceOwner>(
     pub(super)  Option<(
         FileCreateCapture,
@@ -72,17 +72,17 @@ pub(super) struct QueuedTestCreate<O: FilesWorkspaceOwner>(
     )>,
 );
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) struct PhantomOwner<O>(std::marker::PhantomData<fn() -> O>);
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 impl<O> Default for PhantomOwner<O> {
     fn default() -> Self {
         Self(std::marker::PhantomData)
     }
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 impl<O: FilesWorkspaceOwner> Drop for QueuedTestCreate<O> {
     fn drop(&mut self) {
         if let Some((_, _, _, admission, ticket, _)) = self.0.take() {
@@ -97,13 +97,13 @@ impl<O: FilesWorkspaceOwner> Drop for QueuedTestCreate<O> {
 pub(super) enum FilesCommand<O: FilesWorkspaceOwner> {
     Intent(FilesIntent),
     PrepareCreate(FileCreateCapture, QueuedPreparation),
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     CreateForTest(QueuedTestCreate<O>),
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     SetAttachedForTest(FilesScope, ServiceId, Arc<O>),
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     InstallBrowserForTest(FilesScope, FileBrowser),
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     SeedTreeForTest(crate::TreeProjectionItem),
     #[doc(hidden)]
     _Phantom(std::marker::PhantomData<fn() -> O>),
@@ -119,11 +119,11 @@ pub struct FilesHandle<O: FilesWorkspaceOwner> {
     pub(super) file_create_ingress: Admissions,
     pub(super) preferences: Arc<std::sync::Mutex<Option<Arc<dyn FileTreePreferencesStore>>>>,
     pub(super) publisher: Publisher,
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) file_create_probe: Coordinator,
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) refresh_attempts: Arc<Mutex<Vec<FilesIntent>>>,
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) submitted_intents: Arc<Mutex<Vec<FilesIntent>>>,
 }
 
@@ -137,11 +137,11 @@ impl<O: FilesWorkspaceOwner> Clone for FilesHandle<O> {
             file_create_ingress: self.file_create_ingress.clone(),
             preferences: self.preferences.clone(),
             publisher: self.publisher.clone(),
-            #[cfg(feature = "test-support")]
+            #[cfg(any(test, feature = "test-support"))]
             file_create_probe: self.file_create_probe.clone(),
-            #[cfg(feature = "test-support")]
+            #[cfg(any(test, feature = "test-support"))]
             refresh_attempts: self.refresh_attempts.clone(),
-            #[cfg(feature = "test-support")]
+            #[cfg(any(test, feature = "test-support"))]
             submitted_intents: self.submitted_intents.clone(),
         }
     }
@@ -195,7 +195,7 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
     }
 
     pub fn submit(&self, intent: FilesIntent) -> Result<(), String> {
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         if matches!(intent.action, FilesAction::Refresh) {
             self.refresh_attempts.lock_or_recover().push(intent.clone());
         }
@@ -204,7 +204,7 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
         {
             return Err("Files observation changed".into());
         }
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         self.submitted_intents
             .lock_or_recover()
             .push(intent.clone());
@@ -244,9 +244,9 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
         let request = self.env.request.clone();
         let stop = self.env.stop.clone();
         let notify = self.env.worker_notify.clone();
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         let submitted = self.submitted_intents.clone();
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         let refresh_attempts = self.refresh_attempts.clone();
         target.register(
             mutation,
@@ -262,7 +262,7 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
                 !stop.load(Ordering::Acquire) && request.load(Ordering::Acquire) == expected
             },
             move |refresh| {
-                #[cfg(feature = "test-support")]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     if matches!(refresh.action, FilesAction::Refresh) {
                         refresh_attempts.lock_or_recover().push(refresh.clone());
@@ -301,7 +301,7 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
         result
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prepare_file_root(
         &self,
         capture: FileCreateCapture,
@@ -309,7 +309,7 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
         self.prepare_file_directory(capture, String::new())
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn create_file(
         &self,
         capture: FileCreateCapture,
@@ -347,7 +347,7 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
         result
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn probe_file_create_reply(
         &self,
         probe: impl FnOnce(&FileCreateObservation) + Send + 'static,
@@ -360,46 +360,46 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
         self.file_create_ingress.withdraw();
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn file_create_ingress(&self) -> &Admissions {
         &self.file_create_ingress
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn take_refresh_attempts(&self) -> Vec<FilesIntent> {
         std::mem::take(&mut *self.refresh_attempts.lock_or_recover())
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn take_submitted_intents(&self) -> Vec<FilesIntent> {
         std::mem::take(&mut *self.submitted_intents.lock_or_recover())
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn publish_for_test(&self, scope: ScopeStamp, publication: FilesPublication) {
         self.publisher.publish_for_test(scope, publication);
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_attached_for_test(&self, scope: FilesScope, service: ServiceId, owner: Arc<O>) {
         let _ = self
             .commands
             .try_send(FilesCommand::SetAttachedForTest(scope, service, owner));
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn install_browser_for_test(&self, scope: FilesScope, browser: FileBrowser) {
         let _ = self
             .commands
             .try_send(FilesCommand::InstallBrowserForTest(scope, browser));
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn insert_editor_for_test(&self, workspace: WorkspaceKey, editor: Editor) {
         octarium_sync::PoisonExt::lock_or_recover(&*self.editors).insert(workspace, editor);
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn seed_tree_for_test(&self, tree: crate::TreeProjectionItem) {
         let _ = self.commands.try_send(FilesCommand::SeedTreeForTest(tree));
     }

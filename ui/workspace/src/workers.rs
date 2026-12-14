@@ -97,28 +97,24 @@ fn reborrow<'a>(event: &WorkerEvent<'a>) -> WorkerEvent<'a> {
             control,
         } => WorkerEvent::SelectStarted {
             request: *request,
-            workspace: *workspace,
+            workspace,
             control: *control,
         },
-        WorkerEvent::ScopeAttached { scope } => WorkerEvent::ScopeAttached { scope: *scope },
-        WorkerEvent::ScopeRevealed { scope } => WorkerEvent::ScopeRevealed { scope: *scope },
+        WorkerEvent::ScopeAttached { scope } => WorkerEvent::ScopeAttached { scope },
+        WorkerEvent::ScopeRevealed { scope } => WorkerEvent::ScopeRevealed { scope },
         WorkerEvent::ScopeDetached { scope, reason } => WorkerEvent::ScopeDetached {
-            scope: *scope,
+            scope,
             reason: *reason,
         },
-        WorkerEvent::PrewarmStart { target } => WorkerEvent::PrewarmStart { target: *target },
-        WorkerEvent::PrewarmPoll { workspace, service } => WorkerEvent::PrewarmPoll {
-            workspace: *workspace,
-            service: *service,
-        },
-        WorkerEvent::PrewarmCancel { workspace, service } => WorkerEvent::PrewarmCancel {
-            workspace: *workspace,
-            service: *service,
-        },
-        WorkerEvent::CatalogUpdated { catalog } => {
-            WorkerEvent::CatalogUpdated { catalog: *catalog }
+        WorkerEvent::PrewarmStart { target } => WorkerEvent::PrewarmStart { target },
+        WorkerEvent::PrewarmPoll { workspace, service } => {
+            WorkerEvent::PrewarmPoll { workspace, service }
         }
-        WorkerEvent::Archived { key } => WorkerEvent::Archived { key: *key },
+        WorkerEvent::PrewarmCancel { workspace, service } => {
+            WorkerEvent::PrewarmCancel { workspace, service }
+        }
+        WorkerEvent::CatalogUpdated { catalog } => WorkerEvent::CatalogUpdated { catalog },
+        WorkerEvent::Archived { key } => WorkerEvent::Archived { key },
         WorkerEvent::LocaleChanged(locale) => WorkerEvent::LocaleChanged(*locale),
         WorkerEvent::Shutdown => WorkerEvent::Shutdown,
     }

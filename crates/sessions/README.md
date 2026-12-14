@@ -12,7 +12,7 @@ Per-session runtime coordination and retained state, independent of any UI toolk
 | `runtime/host.rs` | `SessionRuntimeHost`, the execution seam onto an agent runtime |
 | `service/` | `RuntimeService`: startup, prompt, queue, poll, stop, idle, inspection, validation, dispatch |
 | `agents.rs` | the session-to-agent access seam |
-| `test_support.rs` | optional (`test-support` feature) fixtures |
+| `tests/support/test_support.rs` | optional (`test-support` feature) fixtures |
 
 ## Boundaries
 

@@ -226,3 +226,157 @@ impl Creations {
         latest_error
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use octarium_api::{
+        Backend, BackendError, BackendHandle, BackendId, Cancellation, Capabilities, Command,
+        CommandResult, ErrorCode, Query, QueryResult, RequestHandle, RequestId, ServiceId,
+        SessionKey, SnapshotSubscription, Wake, WorkspaceKey,
+        requests::{Completion, RequestQueue, RequestReceiver},
+    };
+    use octarium_domain::{SessionId, workspace::WorkspaceId};
+    use octarium_sync::PoisonExt;
+
+    use super::*;
+
+    struct Transport {
+        service: ServiceId,
+        queue: RequestQueue<Command, CommandResult>,
+        receiver: Mutex<RequestReceiver<Command, CommandResult>>,
+        commands: Mutex<Vec<Command>>,
+    }
+
+    impl Transport {
+        fn new(epoch: u128) -> Arc<Self> {
+            let service = ServiceId {
+                backend: BackendId::parse("creation-custody").unwrap(),
+                epoch,
+            };
+            let (queue, receiver) = RequestQueue::bounded(service.clone(), 32.try_into().unwrap());
+            Arc::new(Self {
+                service,
+                queue,
+                receiver: Mutex::new(receiver),
+                commands: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn next(&self) -> Completion<CommandResult> {
+            self.receiver.lock().unwrap().try_recv().unwrap().completion
+        }
+    }
+
+    impl Backend for Transport {
+        fn identity(&self) -> ServiceId {
+            self.service.clone()
+        }
+
+        fn capabilities(&self) -> Capabilities {
+            panic!("no capability lookup needed")
+        }
+
+        fn command(&self, command: Command) -> Result<RequestHandle<CommandResult>, BackendError> {
+            self.commands.lock().unwrap().push(command.clone());
+            self.queue.submit(command)
+        }
+
+        fn query(&self, _: Query) -> Result<RequestHandle<QueryResult>, BackendError> {
+            panic!("creation must not query replacement authority")
+        }
+
+        fn snapshot_subscribe(
+            &self,
+            _: Vec<octarium_api::identity::ResourceKey>,
+            _: Option<Wake>,
+        ) -> Result<SnapshotSubscription, BackendError> {
+            panic!("no observation needed")
+        }
+
+        fn cancel(&self, _: &RequestId) -> Result<Cancellation, BackendError> {
+            panic!("no cancel needed")
+        }
+    }
+
+    fn key() -> SessionKey {
+        SessionKey {
+            workspace: WorkspaceKey {
+                backend: BackendId::parse("creation-custody").unwrap(),
+                workspace: WorkspaceId::parse("one").unwrap(),
+            },
+            session: SessionId::new("original"),
+        }
+    }
+
+    #[test]
+    fn first_prompt_is_admitted_on_the_creation_backend_after_navigation() {
+        let original = Transport::new(7);
+        let replacement = Transport::new(8);
+        let backend: BackendHandle = original.clone();
+        let key = key();
+        let receipt = Default::default();
+        let first = FirstSession {
+            initial: Default::default(),
+            text: "original prompt".into(),
+            images: Vec::new(),
+            receipt: Arc::clone(&receipt),
+        };
+        let mut creations = Creations::default();
+        creations
+            .begin(
+                key.workspace.clone(),
+                10,
+                Some(first),
+                (1, 1),
+                Some(&key.workspace),
+                Some((&key.workspace, &backend)),
+            )
+            .unwrap();
+        let creation = original.next();
+        creation.begin_execution().unwrap();
+        creation
+            .complete(Ok(CommandResult::SessionCreated(key.clone())))
+            .unwrap();
+        let mut settled = false;
+        let mut created = None;
+        assert!(creations.poll_registered(2, |update| {
+            assert_eq!(original.commands.lock_or_recover().len(), 1);
+            match update {
+                CreationUpdate::Settled(10) => settled = true,
+                CreationUpdate::Created(10, session) => {
+                    assert!(settled);
+                    created = Some(session);
+                }
+                _ => panic!("unexpected creation update"),
+            }
+        }));
+        assert_eq!(created.as_ref(), Some(&key));
+        let commands = original.commands.lock_or_recover();
+        assert!(
+            matches!(&commands[0], Command::CreateSessionInitialized { workspace, .. } if workspace == &key.workspace)
+        );
+        assert!(
+            matches!(&commands[1], Command::Prompt { session, text, .. } if session == &key && text == "original prompt")
+        );
+        drop(commands);
+        assert!(replacement.commands.lock_or_recover().is_empty());
+
+        let prompt = original.next();
+        prompt.begin_execution().unwrap();
+        prompt
+            .complete(Err(BackendError::new(
+                ErrorCode::UnknownOutcome,
+                "interrupted",
+            )))
+            .unwrap();
+        assert!(creations.poll_first_prompts(2).is_none());
+        assert_eq!(*receipt.lock_or_recover(), Some(false));
+        assert!(!creations.poll_registered(2, |_| panic!("duplicate creation update")));
+        assert!(creations.poll_first_prompts(2).is_none());
+        assert_eq!(original.commands.lock_or_recover().len(), 2);
+        assert!(replacement.commands.lock_or_recover().is_empty());
+        assert_ne!(original.identity(), replacement.identity());
+    }
+}

@@ -256,7 +256,7 @@ fn queued_rename_is_refused_without_sending_when_stopping_or_losing_its_worker()
 
 #[test]
 fn unresolved_backend_capacity_refuses_without_evicting_any_original() {
-    let mut worker = crate::runtime::tests::session_closing::worker();
+    let mut worker = crate::runtime::tests::worker();
     let mut retained = Vec::new();
     const MAX_UNRESOLVED_RENAMES: usize = 8;
     for index in 0..MAX_UNRESOLVED_RENAMES {

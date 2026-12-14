@@ -49,7 +49,7 @@ mod provisioning;
 use octarium_ui_runtime::tasks::{self, TaskRunner};
 
 #[cfg(test)]
-use octarium_api::{BackendId, Command, CommandResult, RequestHandle};
+use octarium_api::{BackendId, Command, CommandResult};
 #[cfg(test)]
 pub(crate) mod tests;
 pub(crate) mod workspace;

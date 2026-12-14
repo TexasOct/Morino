@@ -14,6 +14,7 @@ impl WriteCompletion {
         }
     }
 }
+
 impl Drop for WriteCompletion {
     fn drop(&mut self) {
         // Close, startup failure, fatal write, and unwind all settle the original

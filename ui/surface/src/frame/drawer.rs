@@ -42,6 +42,8 @@ pub struct DrawerStage {
     pub segments: Vec<DrawerSegment>,
     pub visible: bool,
     pub width: f32,
+    pub min_width: f32,
+    pub max_width: f32,
     pub reveal_fraction: f32,
 }
 
@@ -75,9 +77,9 @@ impl DrawerStage {
             })
             .collect();
         let active_spec = state.active.and_then(|id| registry.drawer(id));
-        let width = active_spec
-            .map(|spec| drawer_width(&spec, state, viewport_width, maximized))
-            .unwrap_or(0.0);
+        let (width, min_width, max_width) = active_spec
+            .map(|spec| drawer_geometry(&spec, state, viewport_width, mode, maximized))
+            .unwrap_or((0.0, 0.0, 0.0));
         let visible = state.active.is_some()
             && match mode {
                 DrawerLayoutMode::Docked => state.docked_open,
@@ -88,6 +90,8 @@ impl DrawerStage {
             segments,
             visible,
             width,
+            min_width,
+            max_width,
             reveal_fraction: state.reveal.clamp(0.0, 1.0),
         }
     }
@@ -102,16 +106,26 @@ impl DrawerStage {
     }
 }
 
-fn drawer_width(
+fn drawer_geometry(
     spec: &DrawerSpec,
     state: &DrawerState,
     viewport_width: f32,
+    mode: DrawerLayoutMode,
     maximized: bool,
-) -> f32 {
+) -> (f32, f32, f32) {
     let active = state.active;
     let has_open_kind = move |kind: &'static str| active == Some(kind);
     let context = DrawerWidthContext::new(viewport_width, maximized, has_open_kind);
     let range: DrawerWidthRange = spec.width(&context);
+    let min_w = range.min_width;
+    let max_w = if mode == DrawerLayoutMode::Docked {
+        range
+            .max_width
+            .min((viewport_width - octarium_ui_theme::design::dimension::WORKSPACE_MIN).max(min_w))
+    } else {
+        range.max_width
+    };
     let requested = state.width.unwrap_or(range.default_width);
-    range.clamp(requested)
+    let width = range.clamp(requested).clamp(min_w, max_w);
+    (width, min_w, max_w)
 }

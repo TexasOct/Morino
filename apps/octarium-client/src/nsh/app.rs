@@ -15,7 +15,7 @@ use super::{
 };
 use crate::persistence::{layout::SurfaceLayoutStore, preferences::client_directory};
 use crate::runtime::Status;
-use nsh_core::{element::desktop, prelude::*};
+use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId as T};
 use octarium_ui_component::button::toolbar_icon_button;
 use octarium_ui_theme::style::{
@@ -95,7 +95,7 @@ pub(in crate::nsh) fn surface_shell(state: ShellState, copy: Locale) -> View {
 
 fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     state.bind_overlays();
-    let links_modal = state.browser_links_modal();
+    let shell_overlays = state.shell_overlays();
     let theme = use_context::<super::preferences::ShellTheme>().expect("shell preferences");
     shortcuts::install(&state, theme.shortcuts);
     let family = theme.family;
@@ -107,9 +107,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     );
     let dark = theme.dark;
     let workspace_opacity = computed(move || style::canvas_opacity(surface_mode.get(), dark.get()));
-    provide_context(octarium_ui_terminal::view::TerminalBackgroundOpacity(
-        workspace_opacity,
-    ));
+    style::install_canvas_opacity(workspace_opacity);
     let width = state.width;
     let compact = state.compact;
     let user_nav = state.nav_user_width;
@@ -301,7 +299,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
         )
         .child(state.confirmation(copy))
         .child(hosts::modal(state.clone(), copy))
-        .child(links_modal)
+        .children(shell_overlays)
         .child(naming::modal(state.clone(), copy))
         .child(archive::modal(state.clone(), copy))
         .child(project_actions::modal(state.clone(), copy))
@@ -314,7 +312,6 @@ pub fn App() -> impl IntoElement {
 
 pub(in crate::nsh) fn app_view() -> impl IntoElement {
     adopt_nsh_runtime();
-    octarium_ui_terminal::install_background_runtime(crate::async_runtime::runtime().clone());
     nsh_core::element::set_tokens(style::tokens());
     let updates = super::updates::install();
     let ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -322,7 +319,8 @@ pub(in crate::nsh) fn app_view() -> impl IntoElement {
     let installed = super::preferences::install(ready.clone(), notice);
     super::updates::attach(&installed.settings, &updates);
     let copy = installed.copy;
-    let host = AppHost::with_services(installed.settings, installed.file_tree, installed.syntax);
+    let host = AppHost::new(installed.settings.clone());
+    installed.register_services(&host);
     let presentation = super::process::presentation_store().ok();
     let state = ShellState::with_presentation(
         copy,
@@ -452,7 +450,9 @@ mod tests {
         let meta = TEST_META.with(|slot| slot.borrow_mut().take());
         let git_state = Rc::new(octarium_ui_git::surface::GitState::detached_for_test());
         let host = AppHost::new(settings);
-        host.register_service(git_state.clone());
+        host.register_service(Rc::new(octarium_ui_surface::plugin::WorkspaceVcsService(
+            git_state.clone(),
+        )));
         let state = ShellState::new(copy, signal(None), host, |_, _| {
             (
                 ClientLink {

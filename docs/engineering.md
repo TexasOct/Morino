@@ -159,12 +159,15 @@ python3 packaging/distribute.py --client-host gpui \
 | crate 级 | `<package>/tests/` | `cargo nextest run -p <package>` |
 | module 级 | `src/**` 的 `#[cfg(test)]` | `cargo nextest run -p <package> --lib` |
 
-- 只有根 `tests/` 可以拉起 `octarium-daemon` 或 `octarium-supervisor` 进程。`src/` 下的测试
-  出现 `OCTARIUM_TEST_DAEMON` 就是放错了层。
+- 只有根 `tests/` 可以拉起 `octarium-daemon` 或 `octarium-supervisor` 进程。`apps/octarium-client/src/` 下的单测禁止出现 `OCTARIUM_TEST_DAEMON` 或 `LocalDaemon::start`（由架构测试守卫）。
+- 各 `ui/*` 插件 crate 自持自己的插件运行期与 surface 测试，可通过 `cargo test -p octarium-ui-<name> --lib` 独立运行，不依赖客户端装配或 daemon 二进制。
+- `apps/octarium-client` 的单测仅覆盖插件装配（`composition/plugins.rs`）、daemon 管理与多连接池、IPC/持久化/更新/壳层单测，以及耦合宿主源码的 GPUI 探针；不再承载具体 feature 插件内部行为测试或真实 daemon 进程测试。
+- 根 `tests/`（`octarium-service-tests`）承接真实 daemon / 多进程服务级套件（如 `multi_daemon`、`daemon_profiles`、`files`、`pty` 等）以及跨 crate 的复杂应用与原生窗口测试（`composer_metrics`、`window_reentry`）。
 - 服务级用例经 `octarium_service_tests::{daemon_binary, supervisor_binary}` 取产物路径。
   `CARGO_BIN_EXE_*` 只在产物所在包内有效，跨包读不到。
 - crate 级只走该包公开 API。需要放宽可见性时，优先加带文档的方法；纯测试接缝用
   `service-tests` feature 收口。
+- 测试专用的门面、fixture 与无头 harness（如 `service_tests.rs`、`test_support.rs`、`fixtures.rs`、`harness.rs`）统一放在各包的 `<package>/tests/support/` 目录，不留在生产 `src/` 目录中。
 - 用 fixture 而不是真实产品做单测；真实 provider 的对照是单独记录的证据，不是 crate 契约。
 - 一个测试只验证一个可观测行为；避免"大而全"的集成测试替代单元边界。
 - 项目自有 JavaScript 一律 ESM `.mjs`。Node 控件放在各自 crate 的 `tests/node/`。

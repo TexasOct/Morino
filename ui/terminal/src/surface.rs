@@ -5,7 +5,6 @@ mod worker;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::Duration,
 };
 
 use nsh_core::prelude::*;
@@ -18,13 +17,12 @@ use octarium_ui_surface::{
     },
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, GuardKind, GuardLease, HostBridge, HostCommand,
-        MountMode, OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
-        PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
+        MountMode, OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PluginRegistry,
+        ResourceKey, SurfaceSlot, TabPresentation,
     },
 };
 use octarium_ui_theme::{brand::agent_icon, design::FeedbackLevel, style};
 
-pub use worker::TerminalLauncher;
 use worker::{SharedState, TerminalBinding, shared_state};
 
 use crate::view::{
@@ -34,10 +32,6 @@ use crate::view::{
 
 /// The panel kind.
 pub const TERMINAL_KIND: &str = "terminal";
-
-/// Live terminal font preferences registered in `FrameServices` by the client host.
-#[derive(Clone, Copy)]
-pub struct TerminalFontService(pub Memo<TerminalFont>);
 
 /// Installs the Terminal panel.
 #[derive(Default)]
@@ -110,7 +104,7 @@ impl PanelProvider for TerminalProvider {
                     id: kind.name(),
                     section: AddMenuSection::Agent,
                     order: order as u16,
-                    icon: AddMenuIcon::Element(agent_icon(*kind).into_element()),
+                    icon: AddMenuIcon::Element(Box::new(agent_icon(*kind).into_element())),
                     label: UiText::verbatim(agent_product_name(*kind)),
                     disabled,
                 }),
@@ -135,9 +129,7 @@ impl PanelProvider for TerminalProvider {
         };
         let state = shared_state(&self.state);
         host.dispatch(HostCommand::FocusLeaf(leaf));
-        let dispatch_host = host.clone();
-        let sink: Rc<dyn Fn(HostCommand)> = Rc::new(move |cmd| dispatch_host.dispatch(cmd));
-        if let Err(error) = state.open_terminal(&sink, agent) {
+        if let Err(error) = state.open_terminal(&host, agent) {
             host.dispatch(HostCommand::ShowToast {
                 message: UiText::verbatim(error),
                 level: FeedbackLevel::Error,
@@ -221,17 +213,20 @@ impl PanelInstance for TerminalInstance {
                 .and_then(|backend| backend.binding(request)),
             SignalEquals::Never,
         );
-        if binding_signal.with_untracked(Option::is_none) && state.backend.is_some() {
-            let poll_state = state.clone();
-            set_interval(Duration::from_millis(16), move || {
-                if !TerminalDock::can_reclaim(poll_state.mounts.composing().get_untracked()) {
+        if state.backend.is_some() {
+            let watch_state = state.clone();
+            effect(move || {
+                let _ = watch_state.binding_version.get();
+                if binding_signal.with_untracked(Option::is_some) {
                     return;
                 }
-                if let Some(next) = poll_state
+                if !TerminalDock::can_reclaim(watch_state.mounts.composing().get_untracked()) {
+                    return;
+                }
+                if let Some(next) = watch_state
                     .backend
                     .as_ref()
                     .and_then(|backend| backend.binding(request))
-                    && binding_signal.with_untracked(|old| old.as_ref() != Some(&next))
                 {
                     binding_signal.set(Some(next));
                 }
@@ -253,20 +248,23 @@ impl PanelInstance for TerminalInstance {
                     if let Some(backend) = &state.backend {
                         let _ = backend.launch_if_idle(req);
                     }
-                    let workspace = binding.scope.workspace().clone();
                     let mount = state.mounts.mount(req);
                     let composing = mount.composing();
                     let visible = host.snapshot.visible;
                     let focused = host.snapshot.focused;
                     let compact = host.snapshot.compact;
                     let copy = host.snapshot.locale;
-                    let font_service = host
-                        .service::<TerminalFontService>()
-                        .map(|service| service.0);
+                    let prefs =
+                        host.service::<octarium_ui_surface::plugin::ClientPreferencesService>();
                     let font_tokens = host.snapshot.font_tokens;
                     let font = computed(move || {
-                        if let Some(service) = font_service {
-                            service.get()
+                        if let Some(prefs) = &prefs {
+                            let (size, line_height) = prefs.mono_typography.get();
+                            TerminalFont {
+                                family: Some(prefs.mono_font_family.get()),
+                                size: Some(f64::from(size)),
+                                line_height_scale: line_height,
+                            }
                         } else {
                             let mono = font_tokens.get().mono;
                             TerminalFont {
@@ -297,7 +295,6 @@ impl PanelInstance for TerminalInstance {
                         }),
                     };
                     let open_file_host = host.clone();
-                    let open_file_ws = workspace.clone();
                     let toast_host = host.clone();
                     let close_host = host.clone();
                     let leaf_id = host.snapshot.leaf_id;
@@ -306,22 +303,7 @@ impl PanelInstance for TerminalInstance {
                         binding,
                         |leaf: TerminalLeaf| {
                             leaf.with_file_open(Rc::new(move |target| {
-                                let Some(path_str) = target.path.to_str() else {
-                                    return false;
-                                };
-                                open_file_host.dispatch(HostCommand::OpenPanel {
-                                    slot: SurfaceSlot::Tiling,
-                                    resource: ResourceKey::new(
-                                        "file",
-                                        serde_json::json!({
-                                            "workspace": open_file_ws,
-                                            "file": path_str,
-                                        })
-                                        .to_string(),
-                                    ),
-                                    placement: PlacementHint::ReuseOrActive,
-                                });
-                                true
+                                open_file_link(&open_file_host, target)
                             }))
                             .with_focus(focus_bridge)
                             .with_composing(composing)
@@ -425,7 +407,7 @@ impl PanelInstance for TerminalInstance {
             "focus" | "select" => {
                 if let Some(request) = payload.as_u64() {
                     self.host.dispatch(HostCommand::FocusPanel(ResourceKey::new(
-                        crate::view::KIND_NAME,
+                        TERMINAL_KIND,
                         request.to_string(),
                     )));
                 }
@@ -434,13 +416,16 @@ impl PanelInstance for TerminalInstance {
                 let agent: Option<TerminalAgentKind> = payload
                     .get("agent")
                     .and_then(|agent| serde_json::from_value(agent.clone()).ok());
-                let host = self.host.clone();
-                let sink: Rc<dyn Fn(HostCommand)> = Rc::new(move |cmd| host.dispatch(cmd));
-                let _ = self.state.open_terminal(&sink, agent);
+                let _ = self.state.open_terminal(&self.host, agent);
             }
             _ => {}
         }
     }
+}
+
+fn open_file_link(host: &HostBridge, target: &octarium_ui_text::markdown::FileTarget) -> bool {
+    host.service::<octarium_ui_text::markdown::FileOpenHost>()
+        .is_some_and(|service| (service.open)(target))
 }
 
 #[cfg(test)]

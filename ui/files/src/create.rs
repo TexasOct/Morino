@@ -25,6 +25,9 @@ pub use exchange::{
 use receipts::Progress;
 pub(crate) use receipts::Settlement;
 #[cfg(test)]
+#[path = "../tests/support/create_requests.rs"]
+pub(crate) mod test_requests;
+#[cfg(test)]
 mod tests;
 pub mod window;
 

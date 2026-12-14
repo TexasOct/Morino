@@ -15,6 +15,11 @@ name = "backend_owner"
 path = "cases/backend_owner.rs"
 
 [[test]]
+harness = false
+name    = "composer_metrics"
+path    = "cases/composer_metrics.rs"
+
+[[test]]
 name = "daemon_endpoint"
 path = "cases/daemon_endpoint.rs"
 
@@ -35,6 +40,10 @@ name = "handshake"
 path = "cases/handshake.rs"
 
 [[test]]
+name = "multi_daemon"
+path = "cases/multi_daemon.rs"
+
+[[test]]
 name = "pty"
 path = "cases/pty.rs"
 
@@ -45,6 +54,11 @@ path = "cases/runtime.rs"
 [[test]]
 name = "secure_listener"
 path = "cases/secure_listener.rs"
+
+[[test]]
+harness = false
+name    = "window_reentry"
+path    = "cases/window_reentry.rs"
 
 [dependencies]
 octarium-client = { path = "../apps/octarium-client", features = ["service-tests"] }
@@ -63,7 +77,7 @@ octarium-ui-git.workspace       = true
 octarium-ui-ipc.workspace       = true
 octarium-ui-message.workspace   = true
 octarium-ui-runtime.workspace   = true
-octarium-ui-sessions.workspace  = true
+octarium-ui-sessions           = { workspace = true, features = ["test-support"] }
 octarium-ui-settings.workspace  = true
 octarium-ui-terminal            = { workspace = true, features = ["test-support"] }
 octarium-ui-theme.workspace     = true
@@ -72,3 +86,48 @@ octarium-wire.workspace         = true
 serde_json.workspace            = true
 tempfile.workspace              = true
 tokio.workspace                 = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+alacritty_terminal.workspace = true
+nsh-core.workspace           = true
+objc2              = "0.6.5"
+objc2-app-kit      = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSAttributedString",
+    "NSBitmapImageRep",
+    "NSColor",
+    "NSCursor",
+    "NSEvent",
+    "NSFont",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImageRep",
+    "NSLayoutManager",
+    "NSParagraphStyle",
+    "NSResponder",
+    "NSScrollView",
+    "NSText",
+    "NSTextContainer",
+    "NSTextInputClient",
+    "NSTextStorage",
+    "NSTextView",
+    "NSView",
+    "NSWindow",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+objc2-foundation   = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSAttributedString",
+    "NSData",
+    "NSDictionary",
+    "NSGeometry",
+    "NSNotification",
+    "NSObjCRuntime",
+    "NSObject",
+    "NSRange",
+    "NSString",
+    "objc2-core-foundation",
+] }

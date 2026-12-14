@@ -70,8 +70,8 @@ pub(super) fn row_menu(
                                     row.get()
                                         .summary
                                         .as_ref()
-                                        .and_then(|s| s.git.as_ref())
-                                        .and_then(|g| g.branch.as_ref())
+                                        .and_then(|s| s.vcs.as_ref())
+                                        .and_then(|v| v.branch.as_ref())
                                         .is_some()
                                 },
                                 move || {
@@ -80,8 +80,8 @@ pub(super) fn row_menu(
                                         move || {
                                             row.get()
                                                 .summary
-                                                .and_then(|s| s.git)
-                                                .and_then(|g| g.branch)
+                                                .and_then(|s| s.vcs)
+                                                .and_then(|v| v.branch)
                                                 .unwrap_or_default()
                                         },
                                     )
@@ -108,14 +108,14 @@ pub(super) fn row_menu(
                                 move || {
                                     context_meta_row(
                                         move || tr(copy, MessageId::NavigatorContextWorktree),
-                                        move || match row.get().summary.and_then(|s| s.git) {
-                                            Some(git) if git.linked_worktree => git
+                                        move || match row.get().summary.and_then(|s| s.vcs) {
+                                            Some(vcs) if vcs.linked_worktree => vcs
                                                 .worktree
                                                 .file_name()
                                                 .and_then(|name| name.to_str())
                                                 .map(str::to_owned)
                                                 .unwrap_or_else(|| {
-                                                    git.worktree.display().to_string()
+                                                    vcs.worktree.display().to_string()
                                                 }),
                                             _ => tr(copy, MessageId::NavigatorWorktreeMain),
                                         },

@@ -83,7 +83,7 @@ impl BackendOwner {
         Ok(registry)
     }
 
-    #[cfg(any(test, feature = "service-tests"))]
+    #[cfg(feature = "service-tests")]
     pub(in crate::runtime) fn connect(
         &mut self,
     ) -> Result<(octarium_api::snapshots::RegistrySnapshot, ServiceId), Failure> {

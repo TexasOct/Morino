@@ -25,7 +25,7 @@ use super::exchange::{
 
 #[cfg(test)]
 mod tests;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 use super::exchange::FileCreateOriginal;
 
 /// An exact Files lane with the workspace acquisition retained until the job settles.
@@ -150,7 +150,7 @@ impl Admissions {
         Ok(ticket)
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_waiting<T>(&self, inspect: impl FnOnce(&[Admission]) -> T) -> T {
         inspect(&self.waiting.lock_or_recover())
     }
@@ -218,7 +218,7 @@ impl Admission {
             Err(withdrawn())
         }
     }
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn admit_for_test(&self) -> Result<(), BackendError> {
         self.admit()
     }
@@ -296,7 +296,7 @@ impl Ticket {
 struct Inner {
     active: Mutex<HashSet<BackendId>>,
     preparations: Mutex<Option<Pool>>,
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     execute_reply: Mutex<Option<ExecuteReplyProbe>>,
 }
 /// At most eight running jobs, one per backend. No hidden queue or retry.
@@ -311,7 +311,7 @@ impl Coordinator {
         self.1.withdraw();
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn probe_execute_reply(&self, probe: ExecuteReplyProbe) {
         assert!(
             self.0
@@ -326,7 +326,7 @@ impl Coordinator {
     /// The exact acquired workspace stays alive through capture, Execute and
     /// the result. Callers withdraw Admission when their captured UI
     /// scope retires; this does not cancel a dispatch already admitted.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn create(
         &self,
         workspace: AcquiredDirectory,
@@ -351,7 +351,7 @@ impl Coordinator {
 
     /// Explicit user-requested observation, never fresh execution. BackendOwner
     /// may have changed; the supplied control must still serve this exact backend.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn inspect(
         &self,
         intent: FileOperationIntent,
@@ -366,7 +366,7 @@ impl Coordinator {
         })
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn create_with(
         &self,
         backend: BackendId,
@@ -389,18 +389,18 @@ impl Coordinator {
                 &admission,
                 prepared,
                 || Ok(()),
-                #[cfg(feature = "test-support")]
+                #[cfg(any(test, feature = "test-support"))]
                 None,
             )
         })
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_idle(&self) -> bool {
         self.0.active.lock().unwrap().is_empty()
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn hold_execution_slot(&self, backend: BackendId) -> Result<impl Drop, BackendError> {
         self.reserve(backend)
     }
@@ -424,7 +424,7 @@ impl Coordinator {
         })
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     fn spawn(
         &self,
         permit: Permit,
@@ -467,7 +467,7 @@ impl Drop for Completion {
         }
     }
 }
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 type ExecuteReplyProbe = Box<dyn FnOnce(&FileCreateObservation) + Send>;
 
 /// Both creation entry points consume the prepared grant on this single path.
@@ -477,7 +477,7 @@ fn execute_prepared(
     admission: &Admission,
     prepared: PreparedFileCreate,
     before_admit: impl FnOnce() -> Result<(), BackendError>,
-    #[cfg(feature = "test-support")] probe: Option<ExecuteReplyProbe>,
+    #[cfg(any(test, feature = "test-support"))] probe: Option<ExecuteReplyProbe>,
 ) -> Result<(), BackendError> {
     let intent = prepared.original().intent().clone();
     if &intent.key.backend != backend {
@@ -490,7 +490,7 @@ fn execute_prepared(
     admission.admit()?;
     ticket.remember(intent);
     let observation = observation(prepared.execute());
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(probe) = probe {
         probe(&observation);
     }
@@ -633,7 +633,7 @@ impl RootTicket {
         }
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn confirm(&self, name: String) -> Result<(), BackendError> {
         self.confirm_kind(name, FileCreateKind::File)
     }
@@ -669,7 +669,7 @@ impl PreparationTicket {
     }
     /// Enqueue one explicit confirmation. This does not admit dispatch.
     /// Invalid names and executor Busy retain the same capture, without auto-retry.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn confirm(&self, name: String) -> Result<(), BackendError> {
         self.confirm_kind(name, FileCreateKind::File)
     }
@@ -715,7 +715,7 @@ impl Coordinator {
     /// The workspace is borrowed so reservation / pool-start failure cannot drop
     /// the caller's last acquired owner on the GUI thread. Its clone is deposited
     /// directly into a prestarted worker slot; all clone destruction is off-UI.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prepare_root(
         &self,
         workspace: &AcquiredDirectory,
@@ -725,7 +725,7 @@ impl Coordinator {
         self.prepare_root_for(workspace, expected, admission, CAPTURE_LIFETIME)
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prepare_root_for(
         &self,
         workspace: &AcquiredDirectory,
@@ -1028,7 +1028,7 @@ impl Job {
                 state.progress.error = None;
                 state.progress.execution = Some(execution.clone());
             }
-            #[cfg(feature = "test-support")]
+            #[cfg(any(test, feature = "test-support"))]
             let probe = self.coordinator.0.execute_reply.lock().unwrap().take();
             let result = execute_prepared(
                 &execution,
@@ -1036,7 +1036,7 @@ impl Job {
                 &self.ticket.0.admission,
                 prepared,
                 || check_deadline(deadline),
-                #[cfg(feature = "test-support")]
+                #[cfg(any(test, feature = "test-support"))]
                 probe,
             );
             drop(permit);

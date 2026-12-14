@@ -59,10 +59,10 @@ pub(in crate::nsh) fn titlebar(
     let back = state.clone();
     let page = computed(move || back.read(|s| s.main_page().map(|k| k.resource.kind)));
     let showing_page = computed(move || page.get().is_some());
-    let git_state = state.clone();
+    let vcs_state = state.clone();
     let facts = computed(move || {
         let workspace = model.with(|m| m.selected.clone())?;
-        git_state.git_state()?.summary_for(&workspace)
+        vcs_state.vcs()?.summary_for(&workspace)
     });
     let branch = move || facts.get().and_then(|facts| facts.branch);
     let worktree = move || {

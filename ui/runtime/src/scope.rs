@@ -1,16 +1,21 @@
 //! Scope identity and per-feature publication slots.
 
 use std::{
-    any::Any,
+    any::{Any, TypeId},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
-use octarium_api::{BackendError, ServiceId, WorkspaceKey};
+use octarium_api::{BackendError, BackendHandle, ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
-use octarium_ui_ipc::request::{RequestError, Requests};
+use octarium_transport::OutputConnector;
+use octarium_ui_ipc::{
+    lease::LeaseScope,
+    request::{RequestError, Requests},
+};
 use octarium_ui_store::ClientStore;
+use octarium_wire::catalog::WireBootstrap;
 use tokio::sync::Notify;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +116,49 @@ impl<T> PublicationSlot<T> {
     pub fn clear(&self) {
         let _ = self.latest.lock_or_recover().take();
     }
+}
+
+pub type SharedResourceInit = Box<
+    dyn FnOnce(&Arc<Requests>, Option<Arc<dyn OutputConnector>>) -> Arc<dyn Any + Send + Sync>
+        + Send,
+>;
+
+/// Client-neutral workspace and transport capability access consumed by UI
+/// feature plugins to implement their own workspace-owner traits.
+pub trait WorkspaceAccess: Send + Sync + 'static {
+    fn key(&self) -> &WorkspaceKey;
+    fn workspace_root(&self) -> &Path;
+    fn service_id(&self) -> &ServiceId;
+    fn daemon_service_id(&self) -> Result<ServiceId, String>;
+    fn retired(&self) -> bool;
+    fn is_live(&self) -> bool;
+    fn is_invalidated(&self) -> bool;
+    fn output_scope(&self) -> &Arc<LeaseScope>;
+    fn requests(&self) -> &Arc<Requests>;
+    fn bootstrap(&self) -> WireBootstrap;
+    fn backend(&self) -> BackendHandle;
+    fn cached_session_keys(&self) -> Vec<SessionKey>;
+    fn client_shared_resource(
+        &self,
+        type_id: TypeId,
+        init: SharedResourceInit,
+    ) -> Arc<dyn Any + Send + Sync>;
+}
+
+/// Cache and clone one client-scoped capability built from the shared request
+/// lane and optional output connector.
+pub fn shared_client_resource<T: Clone + Send + Sync + 'static>(
+    workspace: &impl WorkspaceAccess,
+    init: impl FnOnce(&Arc<Requests>, Option<Arc<dyn OutputConnector>>) -> T + Send + 'static,
+) -> T {
+    let boxed = workspace.client_shared_resource(
+        TypeId::of::<T>(),
+        Box::new(move |requests, connector| Arc::new(init(requests, connector))),
+    );
+    (*boxed)
+        .downcast_ref::<T>()
+        .expect("shared_client_resource initialized with consistent type")
+        .clone()
 }
 
 #[cfg(test)]

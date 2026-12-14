@@ -34,3 +34,4 @@ serde_json.workspace = true
 [dev-dependencies]
 octarium-store.workspace     = true
 octarium-transport.workspace = true
+tempfile.workspace           = true

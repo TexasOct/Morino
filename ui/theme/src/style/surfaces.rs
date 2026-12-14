@@ -61,6 +61,17 @@ pub fn install_surface_mode(mode: Memo<SurfaceMode>, intensity: Memo<MaterialInt
     provide_context(ShellMaterial { mode, intensity });
 }
 
+#[derive(Clone, Copy)]
+struct CanvasOpacity(Memo<f32>);
+
+pub fn install_canvas_opacity(opacity: Memo<f32>) {
+    provide_context(CanvasOpacity(opacity));
+}
+
+pub fn current_canvas_opacity() -> Option<Memo<f32>> {
+    use_context::<CanvasOpacity>().map(|opacity| opacity.0)
+}
+
 fn resolved(
     role: SurfaceRole,
     border: bool,

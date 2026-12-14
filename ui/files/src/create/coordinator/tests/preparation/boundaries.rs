@@ -3,14 +3,14 @@ use super::*;
 
 #[test]
 fn preparation_capacity_is_separate_bounded_and_reclaimed_without_sending_execute() {
-    let directory = tempfile::tempdir().unwrap();
     let coordinator = Coordinator::default();
     let mut peers = vec![];
-    let mut workspaces = vec![];
+    let mut dirs = vec![];
+    let mut leases = vec![];
     let mut tickets = vec![];
     for index in 0..MAX_ACTIVE + 1 {
         let backend = BackendId::parse(format!("preparation-{index}")).unwrap();
-        let peer = acquired_peer_at(backend.clone(), |request| {
+        let peer = ScriptedRequests::new(backend.clone(), |request| {
             if request.name.as_str() != OPERATION_FILE_CREATE {
                 return None;
             }
@@ -30,31 +30,21 @@ fn preparation_capacity_is_separate_bounded_and_reclaimed_without_sending_execut
             backend: backend.clone(),
             workspace: workspace().workspace,
         };
-        let workspace = Arc::new(
-            RemoteWorkspace::acquire_for_test(&peer.control, key, directory.path().into()).unwrap(),
-        );
+        let (dir, lease) = peer.acquired(key, Arc::new(AtomicUsize::new(0)));
         let expected = ServiceId {
             backend: backend.clone(),
             epoch: 7,
         };
         if index < MAX_ACTIVE {
             let ticket = coordinator
-                .prepare_root(
-                    &acquired_directory(workspace.clone()),
-                    expected.clone(),
-                    Admission::default(),
-                )
+                .prepare_root(&dir, expected.clone(), Admission::default())
                 .unwrap();
             ready(&ticket);
             tickets.push(ticket);
             let rejected = Admission::default();
             assert_eq!(
                 coordinator
-                    .prepare_root(
-                        &acquired_directory(workspace.clone()),
-                        expected,
-                        rejected.clone()
-                    )
+                    .prepare_root(&dir, expected, rejected.clone())
                     .err()
                     .unwrap()
                     .code,
@@ -72,11 +62,7 @@ fn preparation_capacity_is_separate_bounded_and_reclaimed_without_sending_execut
             let rejected = Admission::default();
             assert_eq!(
                 coordinator
-                    .prepare_root(
-                        &acquired_directory(workspace.clone()),
-                        expected.clone(),
-                        rejected.clone()
-                    )
+                    .prepare_root(&dir, expected.clone(), rejected.clone())
                     .err()
                     .unwrap()
                     .code,
@@ -86,34 +72,29 @@ fn preparation_capacity_is_separate_bounded_and_reclaimed_without_sending_execut
             tickets[0].withdraw();
             finished(&tickets[0]);
             let next = coordinator
-                .prepare_root(
-                    &acquired_directory(workspace.clone()),
-                    expected,
-                    Admission::default(),
-                )
+                .prepare_root(&dir, expected, Admission::default())
                 .unwrap();
             ready(&next);
             tickets.push(next);
         }
         peers.push(peer);
-        workspaces.push(workspace);
+        dirs.push(dir);
+        leases.push(lease);
     }
     for ticket in &tickets {
         ticket.withdraw();
         finished(ticket);
     }
-    drop(workspaces);
-    drop(peers);
+    drop((dirs, leases, peers));
 }
 
 #[test]
 fn withdrawal_during_capture_and_observer_drop_never_retarget_or_execute() {
-    let directory = tempfile::tempdir().unwrap();
     let coordinator = Coordinator::default();
     let (entered, waiting) = mpsc::channel();
     let (release, released) = mpsc::channel();
     let released = Mutex::new(released);
-    let peer = acquired_peer(move |request| {
+    let peer = peer(move |request| {
         if request.name.as_str() != OPERATION_FILE_CREATE {
             return None;
         }
@@ -126,14 +107,10 @@ fn withdrawal_during_capture_and_observer_drop_never_retarget_or_execute() {
         released.lock().unwrap().recv().unwrap();
         Some(capture_reply(scope))
     });
-    let workspace = acquire(&peer, directory.path());
+    let (dir, _lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
     let fence = AdmissionFence::default();
     let ticket = coordinator
-        .prepare_root(
-            &acquired_directory(workspace.clone()),
-            service(),
-            fence.admission().unwrap(),
-        )
+        .prepare_root(&dir, service(7), fence.admission().unwrap())
         .unwrap();
     waiting.recv_timeout(Duration::from_secs(2)).unwrap();
     fence.close();
@@ -146,22 +123,22 @@ fn withdrawal_during_capture_and_observer_drop_never_retarget_or_execute() {
 
     // An abandoned ticket is not an implicit cancellation. Its slot expires on
     // the worker; the last acquired Arc never gets dropped by the GUI observer.
-    drop((workspace, peer));
+    drop((dir, _lease, peer));
     let captures = Arc::new(AtomicUsize::new(0));
     let executes = Arc::new(AtomicUsize::new(0));
     let peer = counting_peer(captures.clone(), executes.clone());
-    let workspace = acquire(&peer, directory.path());
-    let weak = Arc::downgrade(&workspace);
+    let (dir, lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
+    let weak = Arc::downgrade(&lease);
     let ticket = coordinator
         .prepare_root_for(
-            &acquired_directory(workspace.clone()),
-            service(),
+            &dir,
+            service(7),
             Admission::default(),
             Duration::from_millis(150),
         )
         .unwrap();
     ready(&ticket);
-    drop((workspace, ticket, coordinator));
+    drop((dir, lease, ticket, coordinator));
     let deadline = Instant::now() + Duration::from_secs(5);
     while weak.upgrade().is_some() {
         assert!(
@@ -176,7 +153,6 @@ fn withdrawal_during_capture_and_observer_drop_never_retarget_or_execute() {
 
 #[test]
 fn lost_confirmation_reply_recovers_by_inspecting_the_original_never_recapturing() {
-    let directory = tempfile::tempdir().unwrap();
     let coordinator = Coordinator::default();
     let (entered, waiting) = mpsc::channel();
     let (release, released) = mpsc::channel();
@@ -185,7 +161,7 @@ fn lost_confirmation_reply_recovers_by_inspecting_the_original_never_recapturing
     let executes = Arc::new(AtomicUsize::new(0));
     let count_captures = captures.clone();
     let count_executes = executes.clone();
-    let peer = acquired_peer(move |request| {
+    let peer = peer(move |request| {
         if request.name.as_str() != OPERATION_FILE_CREATE {
             return None;
         }
@@ -206,21 +182,15 @@ fn lost_confirmation_reply_recovers_by_inspecting_the_original_never_recapturing
             _ => panic!("original lane never reconnects or replays"),
         })
     });
-    let workspace = acquire(&peer, directory.path());
+    let (dir, _lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
     let ticket = coordinator
-        .prepare_root(
-            &acquired_directory(workspace.clone()),
-            service(),
-            Admission::default(),
-        )
+        .prepare_root(&dir, service(7), Admission::default())
         .unwrap();
     ready(&ticket);
     ticket.confirm("original.rs".into()).unwrap();
     let receipt = waiting.recv_timeout(Duration::from_secs(2)).unwrap();
     let execution = ticket.progress().execution.unwrap();
-    peer.control
-        .client()
-        .disconnect("lost two-stage original reply");
+    peer.disconnect("lost two-stage original reply");
     release.send(()).unwrap();
     let result = finish(&execution);
     assert!(result.error.is_none());
@@ -231,11 +201,11 @@ fn lost_confirmation_reply_recovers_by_inspecting_the_original_never_recapturing
     let original = result.original.unwrap();
     assert_eq!(original, receipt.intent);
     finished(&ticket);
-    drop((workspace, ticket, peer));
+    drop((dir, _lease, ticket, peer));
 
     let key = receipt.intent.key.clone();
     let expected = key.clone();
-    let replacement = self::super::super::peer(move |request| {
+    let replacement = self::peer(move |request| {
         if request.name.as_str() != OPERATION_FILE_CREATE {
             return None;
         }
@@ -247,10 +217,11 @@ fn lost_confirmation_reply_recovers_by_inspecting_the_original_never_recapturing
         assert_eq!(key.to_api().unwrap(), expected);
         Some(original_reply(&receipt))
     });
+    let replacement_requests = replacement.requests.clone();
     let result = finish(
         &coordinator
             .inspect(original, move |original| {
-                replacement.control.inspect_file_create(original)
+                original.inspect_on(&replacement_requests)
             })
             .unwrap(),
     );

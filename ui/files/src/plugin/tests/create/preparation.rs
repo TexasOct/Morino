@@ -1,8 +1,8 @@
 //! Root naming consumes only the exact observation captured before the form.
 use octarium_api::ErrorCode;
-use octarium_ui_files::create::coordinator::{PreparationPhase, PreparationProgress, RootTicket};
 
 use super::*;
+use crate::create::coordinator::{PreparationPhase, PreparationProgress, RootTicket};
 
 fn until(
     ticket: &RootTicket,
@@ -32,7 +32,7 @@ fn queued_root_capture_checks_exact_scope_and_settles_unsent_teardown() {
         ticket.confirm("early.rs".into()).unwrap_err().code,
         ErrorCode::Busy
     );
-    harness.connection.select(workspace()).unwrap();
+    harness.select();
     harness.pump();
     assert_eq!(
         ticket.progress().err().unwrap().code,
@@ -41,7 +41,7 @@ fn queued_root_capture_checks_exact_scope_and_settles_unsent_teardown() {
 
     let captures = Arc::new(AtomicUsize::new(0));
     let count = captures.clone();
-    let peer = peer(Arc::new(AtomicUsize::new(0)), move |request| {
+    let peer = peer(move |request| {
         if request.name.as_str() == OPERATION_FILE_CREATE {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("stale root preparation must not capture");
@@ -49,18 +49,14 @@ fn queued_root_capture_checks_exact_scope_and_settles_unsent_teardown() {
         None
     });
     let mut harness = Harness::new();
-    harness.install(&peer);
+    harness.install(&peer, Arc::new(AtomicUsize::new(0)));
     for case in 0..4 {
         let mut target = capture();
         match case {
             0 => target.scope.incarnation += 1,
             1 => target.service = service(7),
             2 => target.scope.workspace.workspace = WorkspaceId::parse("replacement").unwrap(),
-            _ => {
-                let _ = harness.worker.withdraw_workspace_bindings(
-                    octarium_ui_runtime::scope::DetachReason::LinkLost,
-                );
-            }
+            _ => harness.withdraw(DetachReason::Stopped),
         }
         let ticket = harness.files.prepare_file_root(target).unwrap();
         harness.pump();
@@ -87,7 +83,7 @@ fn ready_root_confirmation_uses_captured_daemon_epoch_and_never_retargets_after_
         let executes = Arc::new(AtomicUsize::new(0));
         let count_captures = captures.clone();
         let count_executes = executes.clone();
-        let peer = peer(Arc::new(AtomicUsize::new(0)), move |request| {
+        let peer = peer(move |request| {
             if request.name.as_str() != OPERATION_FILE_CREATE {
                 return None;
             }
@@ -117,7 +113,7 @@ fn ready_root_confirmation_uses_captured_daemon_epoch_and_never_retargets_after_
             })
         });
         let mut harness = Harness::new();
-        harness.install(&peer);
+        harness.install(&peer, Arc::new(AtomicUsize::new(0)));
         let ticket = harness.files.prepare_file_root(capture()).unwrap();
         harness.pump();
         let ready = until(&ticket, |progress| {
@@ -129,7 +125,7 @@ fn ready_root_confirmation_uses_captured_daemon_epoch_and_never_retargets_after_
             "workspace epoch 41 must not replace daemon epoch"
         );
         if navigate {
-            harness.connection.select(workspace()).unwrap();
+            harness.select();
             assert!(ticket.confirm("chosen.rs".into()).is_err());
             let result = until(&ticket, |progress| {
                 progress.phase == PreparationPhase::Finished
@@ -156,10 +152,10 @@ fn ready_root_confirmation_uses_captured_daemon_epoch_and_never_retargets_after_
 
 #[test]
 fn form_withdrawal_during_root_capture_releases_its_runtime_slot_without_mutation() {
-    let (entered, waiting) = mpsc::channel();
-    let (release, released) = mpsc::channel();
+    let (entered, waiting) = mpsc_pair();
+    let (release, released) = mpsc_pair();
     let released = Mutex::new(released);
-    let peer = peer(Arc::new(AtomicUsize::new(0)), move |request| {
+    let peer = peer(move |request| {
         if request.name.as_str() != OPERATION_FILE_CREATE {
             return None;
         }
@@ -173,7 +169,7 @@ fn form_withdrawal_during_root_capture_releases_its_runtime_slot_without_mutatio
         Some(captured(scope))
     });
     let mut harness = Harness::new();
-    harness.install(&peer);
+    harness.install(&peer, Arc::new(AtomicUsize::new(0)));
     let ticket = harness.files.prepare_file_root(capture()).unwrap();
     harness.pump();
     waiting.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -196,7 +192,7 @@ fn form_withdrawal_during_root_capture_releases_its_runtime_slot_without_mutatio
 fn same_service_owner_replacement_refuses_the_queued_original_scope() {
     let captures = Arc::new(AtomicUsize::new(0));
     let count = captures.clone();
-    let peer = peer(Arc::new(AtomicUsize::new(0)), move |request| {
+    let peer = peer(move |request| {
         if request.name.as_str() == OPERATION_FILE_CREATE {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("a replacement observation must not capture the queued target");
@@ -204,43 +200,21 @@ fn same_service_owner_replacement_refuses_the_queued_original_scope() {
         None
     });
     let mut harness = Harness::new();
-    harness.install(&peer);
-    let original = harness
-        .worker
-        .observation
-        .as_ref()
-        .unwrap()
-        .workspace
-        .clone();
+    harness.install(&peer, Arc::new(AtomicUsize::new(0)));
+    let original = harness.owner.clone().unwrap();
     let ticket = harness
         .files
         .prepare_file_directory(capture(), "src".into())
         .unwrap();
 
-    // Worker::select withdraws before reacquisition and advances Files incarnation
+    // Navigation withdraws before reacquisition and advances Files incarnation
     // even when workspace key and acquired service identity compare equal.
-    let _ = harness
-        .worker
-        .withdraw_workspace_bindings(DetachReason::Navigate);
-    harness.install(&peer);
+    harness.withdraw(DetachReason::Unselected);
     let mut replacement_scope = capture().scope;
     replacement_scope.incarnation += 1;
-    let replacement = harness
-        .worker
-        .observation
-        .as_ref()
-        .unwrap()
-        .workspace
-        .clone();
-    harness
-        .files
-        .set_attached_for_test(replacement_scope, capture().service, replacement.clone());
+    harness.install_with(&peer, replacement_scope, Arc::new(AtomicUsize::new(0)));
+    let replacement = harness.owner.clone().unwrap();
     assert!(!Arc::ptr_eq(&original, &replacement));
-    assert_eq!(harness.worker.model.service, Some(capture().service));
-    assert_eq!(
-        harness.worker.model.selected,
-        Some(capture().scope.workspace)
-    );
 
     harness.pump();
     assert_eq!(

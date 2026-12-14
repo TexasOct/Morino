@@ -193,3 +193,328 @@ fn a_feature_wake_before_the_connection_keeps_its_publication() {
     assert_eq!(observed.value.error.as_deref(), Some("ahead"));
     assert!(slot.try_take().is_none());
 }
+
+struct DummyTransport;
+
+impl octarium_transport::Transport for DummyTransport {
+    fn send(&mut self, _frame: &[u8]) -> Result<(), octarium_transport::TransportError> {
+        Ok(())
+    }
+
+    fn receive(&mut self) -> Result<Vec<u8>, octarium_transport::TransportError> {
+        Err(octarium_transport::TransportError::Closed)
+    }
+}
+
+fn dummy_requests() -> Arc<octarium_ui_ipc::request::Requests> {
+    use octarium_protocol::{Epoch, Limits, ServerIdentity};
+    use octarium_ui_ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests};
+    let lane = Arc::new(ControlLane::new(Box::new(DummyTransport), |_| Vec::new()));
+    let outbound = Arc::new(Outbound::new(
+        Box::new(DummyTransport),
+        Limits::default(),
+        lane,
+    ));
+    Arc::new(Requests::new(
+        outbound,
+        ServerIdentity {
+            backend_id: "sessions-plugin".to_owned(),
+            epoch: Epoch(1),
+            hostname: None,
+        },
+    ))
+}
+
+struct MockOwner {
+    key: WorkspaceKey,
+    service: octarium_api::ServiceId,
+    backend: BackendHandle,
+    requests: Arc<octarium_ui_ipc::request::Requests>,
+}
+
+impl SessionsWorkspaceOwner for MockOwner {
+    fn key(&self) -> &WorkspaceKey {
+        &self.key
+    }
+
+    fn backend(&self) -> BackendHandle {
+        self.backend.clone()
+    }
+
+    fn detail_workspace(&self) -> DetailWorkspace<'_> {
+        DetailWorkspace {
+            requests: &self.requests,
+            key: &self.key,
+            service: &self.service,
+            retired: false,
+        }
+    }
+
+    fn is_invalidated(&self) -> bool {
+        false
+    }
+}
+
+fn noop_error_map(_error: octarium_ui_ipc::request::RequestError) -> octarium_api::BackendError {
+    octarium_api::BackendError::new(octarium_api::ErrorCode::Closed, "dummy")
+}
+
+#[test]
+fn stale_session_rename_and_missing_acquired_workspace_are_refused() {
+    use crate::controller::{
+        naming::{RenamePhase as Phase, SessionCapture},
+        workspace::client::tests::CommandBackend,
+    };
+    use octarium_api::Backend;
+    use octarium_domain::{RuntimeState, SessionId, SessionSummary};
+    use octarium_ui_runtime::scope::ScopeAttachment;
+    use std::{any::Any, time::Duration};
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let backend = CommandBackend::new(16);
+    let session = backend.session("session-a");
+    let service = backend.identity();
+    backend.publish_session(
+        SessionSummary {
+            id: SessionId::new("session-a"),
+            session_file: None,
+            workspace_root: PathBuf::from("/workspace"),
+            name: Some("Session A".into()),
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: RuntimeState::Running,
+            unread_activity: false,
+        },
+        false,
+        None,
+    );
+
+    let capture = SessionCapture {
+        request: 3,
+        service: service.clone(),
+        session,
+        opening_incarnation: 1,
+    };
+
+    // Stale request is refused synchronously by SessionsHandle::rename_session.
+    let env = RuntimeEnv {
+        request: Arc::new(AtomicU64::new(3)),
+        stop: Arc::new(AtomicBool::new(false)),
+        worker_notify: Arc::new(Notify::new()),
+        ui_wake: Arc::new(Notify::new()),
+        client_directory: PathBuf::from(temp.path()),
+    };
+    let (handle, mut feature) = build::<MockOwner>(&env, rt.handle().clone(), None);
+    let mut host = Host {
+        request: 3,
+        ..Default::default()
+    };
+    assert_eq!(
+        handle
+            .rename_session(
+                SessionCapture {
+                    request: capture.request + 1,
+                    ..capture.clone()
+                },
+                "New name".into(),
+            )
+            .err()
+            .as_deref(),
+        Some("The captured session observation changed")
+    );
+
+    // Without ScopeAttached (missing acquired workspace), the observation has not
+    // attached so the worker rejects the queued rename cleanly.
+    let ticket = handle
+        .rename_session(capture.clone(), "New name".into())
+        .unwrap();
+    feature.poll(&mut host);
+    assert!(matches!(
+        ticket.phase(),
+        Phase::Failed(message) if message == "The captured session observation changed"
+    ));
+
+    // Attach workspace observation so the session row is live, then verify
+    // stale service/incarnation captures fail while matching observation succeeds
+    // until active workspace custody is lost.
+    let requests = dummy_requests();
+    let owner: Arc<dyn Any + Send + Sync> = Arc::new(MockOwner {
+        key: backend.workspace.clone(),
+        service: service.clone(),
+        backend: backend.clone(),
+        requests: requests.clone(),
+    });
+    let root = PathBuf::from("/workspace");
+    let scope = ScopeAttachment {
+        request: 3,
+        incarnation: 1,
+        service: &service,
+        daemon_service: &service,
+        workspace: &backend.workspace,
+        root: &root,
+        requests: &requests,
+        owner: &owner,
+        store: None,
+        reconnecting: false,
+        hints: &(),
+        map_request_error: noop_error_map,
+    };
+    feature.event(WorkerEvent::Connected, &mut host);
+    feature.event(WorkerEvent::ScopeAttached { scope: &scope }, &mut host);
+    feature.poll(&mut host);
+
+    for stale in [
+        SessionCapture {
+            service: octarium_api::ServiceId {
+                epoch: capture.service.epoch + 1,
+                ..capture.service.clone()
+            },
+            ..capture.clone()
+        },
+        SessionCapture {
+            opening_incarnation: capture.opening_incarnation + 1,
+            ..capture.clone()
+        },
+    ] {
+        let ticket = handle.rename_session(stale, "New name".into()).unwrap();
+        feature.poll(&mut host);
+        assert!(matches!(
+            ticket.phase(),
+            Phase::Failed(message) if message == "The captured session observation changed"
+        ));
+    }
+
+    // Even before any async completion, clean shutdown refuses undrained tickets.
+    feature.event(WorkerEvent::Shutdown, &mut host);
+    assert!(feature.settled());
+    feature.finished();
+    std::thread::sleep(Duration::from_millis(1));
+}
+
+#[test]
+fn session_rename_uses_the_acquired_original_and_completes_on_applied_receipt() {
+    use crate::controller::{
+        naming::{RenamePhase as Phase, SessionCapture},
+        workspace::client::tests::CommandBackend,
+    };
+    use octarium_api::{Backend, Command, CommandResult};
+    use octarium_domain::{RuntimeState, SessionId, SessionSummary};
+    use octarium_ui_runtime::scope::ScopeAttachment;
+    use std::{
+        any::Any,
+        time::{Duration, Instant},
+    };
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let backend = CommandBackend::new(16);
+    let session = backend.session("session-a");
+    let service = backend.identity();
+    backend.publish_session(
+        SessionSummary {
+            id: SessionId::new("session-a"),
+            session_file: None,
+            workspace_root: PathBuf::from("/workspace"),
+            name: Some("Session A".into()),
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: RuntimeState::Running,
+            unread_activity: false,
+        },
+        false,
+        None,
+    );
+
+    let env = RuntimeEnv {
+        request: Arc::new(AtomicU64::new(3)),
+        stop: Arc::new(AtomicBool::new(false)),
+        worker_notify: Arc::new(Notify::new()),
+        ui_wake: Arc::new(Notify::new()),
+        client_directory: PathBuf::from(temp.path()),
+    };
+    let (handle, mut feature) = build::<MockOwner>(&env, rt.handle().clone(), None);
+    let mut host = Host {
+        request: 3,
+        ..Default::default()
+    };
+    let requests = dummy_requests();
+    let owner: Arc<dyn Any + Send + Sync> = Arc::new(MockOwner {
+        key: backend.workspace.clone(),
+        service: service.clone(),
+        backend: backend.clone(),
+        requests: requests.clone(),
+    });
+    let root = PathBuf::from("/workspace");
+    let scope = ScopeAttachment {
+        request: 3,
+        incarnation: 1,
+        service: &service,
+        daemon_service: &service,
+        workspace: &backend.workspace,
+        root: &root,
+        requests: &requests,
+        owner: &owner,
+        store: None,
+        reconnecting: false,
+        hints: &(),
+        map_request_error: noop_error_map,
+    };
+    feature.event(WorkerEvent::Connected, &mut host);
+    feature.event(WorkerEvent::ScopeAttached { scope: &scope }, &mut host);
+    feature.poll(&mut host);
+
+    let capture = SessionCapture {
+        request: 3,
+        service,
+        session: session.clone(),
+        opening_incarnation: 1,
+    };
+    let ticket = handle
+        .rename_session(capture.clone(), "Renamed".into())
+        .unwrap();
+    feature.poll(&mut host);
+
+    let admitted = rt.block_on(async {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(admitted) = backend.try_next() {
+                return admitted;
+            }
+            assert!(Instant::now() < deadline, "rename command was not admitted");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    assert!(matches!(
+        &admitted.payload,
+        Command::SetSessionTitle { session: target, name }
+            if target == &session && name.as_deref() == Some("Renamed")
+    ));
+    admitted
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 9 }))
+        .unwrap();
+
+    rt.block_on(async {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if ticket.phase() == Phase::Completed {
+                return;
+            }
+            assert!(Instant::now() < deadline, "rename ticket did not settle");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+
+    feature.event(WorkerEvent::Shutdown, &mut host);
+    assert!(feature.settled());
+    feature.finished();
+}

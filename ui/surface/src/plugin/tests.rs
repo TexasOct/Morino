@@ -762,3 +762,90 @@ fn drawer_width_policies_are_dynamic() {
     assert_eq!(spec.width(&maximized).default_width, 500.0);
     assert_eq!(spec.width(&normal).clamp(900.0), 400.0);
 }
+
+#[test]
+fn rpc_router_dispatches_registered_calls_and_rejects_unknown_methods() {
+    use super::{DaemonTransport, PendingRpc, RpcRouter, next_rpc_id};
+    use nsh_core::prelude::{SignalEquals, signal_with};
+
+    in_owner(|| {
+        let router = RpcRouter::new();
+        assert!(!router.has_call("demo.echo"));
+        let missing = router.call("demo.echo", serde_json::json!({}));
+        let err = missing.settle().expect("settled error").unwrap_err();
+        assert_eq!(err.code, "unsupported");
+
+        router.register_call("demo.echo", |params| {
+            let reply = signal_with(Some(Ok(params)), SignalEquals::Never);
+            PendingRpc::new(next_rpc_id(), reply.read_only(), Rc::new(|| {}))
+        });
+        assert!(router.has_call("demo.echo"));
+        let settled = router
+            .call("demo.echo", serde_json::json!({"ok": true}))
+            .settle()
+            .expect("settled reply")
+            .expect("ok reply");
+        assert_eq!(settled["ok"], serde_json::json!(true));
+    });
+}
+
+#[test]
+fn frame_tracks_main_page_occlusion_and_mounts_provider_overlays() {
+    use super::{
+        MountMode, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint, SurfaceSlot,
+    };
+    use crate::frame::{FrameServices, FrameState};
+
+    struct OverlayProvider {
+        occludes: bool,
+    }
+
+    struct DummyInstance;
+    impl PanelInstance for DummyInstance {
+        fn mount(&self) -> AnyElement {
+            view().into_element()
+        }
+    }
+
+    impl PanelProvider for OverlayProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new("demo.page", SurfaceSlot::MainPage, MountMode::Inline)
+                .occludes_native(self.occludes)
+        }
+
+        fn mount_shell_overlay(&self, _host: super::HostBridge) -> Option<AnyElement> {
+            Some(view().into_element())
+        }
+
+        fn instantiate(
+            &self,
+            _resource: ResourceKey,
+            _host: super::HostBridge,
+        ) -> Box<dyn PanelInstance> {
+            Box::new(DummyInstance)
+        }
+    }
+
+    in_owner(|| {
+        let mut registry = super::PluginRegistry::new();
+        registry
+            .register_provider(Rc::new(OverlayProvider { occludes: true }))
+            .unwrap();
+        let mut frame = FrameState::new(
+            registry,
+            super::test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 800.0, 600.0],
+        );
+        assert!(!frame.main_page_occludes_native());
+        assert_eq!(frame.mount_shell_overlays().len(), 1);
+        frame
+            .open_panel(
+                SurfaceSlot::MainPage,
+                ResourceKey::new("demo.page", "main"),
+                PlacementHint::ReuseOrActive,
+            )
+            .unwrap();
+        assert!(frame.main_page_occludes_native());
+    });
+}

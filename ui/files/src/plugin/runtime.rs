@@ -21,7 +21,7 @@ use octarium_ui_runtime::{
 };
 use octarium_ui_store::{ClientStore, LayoutRecord, PaneTree, Selector, TabContent};
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 use super::handle::TestCreateState;
 use super::{
     archive,
@@ -96,6 +96,7 @@ impl PrewarmEntry for FilesPrewarm {
 }
 
 impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         env: RuntimeEnv,
         host: H,
@@ -304,7 +305,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
                         self.revalidate_create_scope(&capture, host)
                     });
                 }
-                #[cfg(feature = "test-support")]
+                #[cfg(any(test, feature = "test-support"))]
                 Ok(FilesCommand::CreateForTest(mut queued)) => {
                     let (capture, parent, name, admission, ticket, _) =
                         queued.0.take().expect("consume queued create once");
@@ -327,7 +328,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
                         }
                     };
                 }
-                #[cfg(feature = "test-support")]
+                #[cfg(any(test, feature = "test-support"))]
                 Ok(FilesCommand::SetAttachedForTest(scope, service, owner)) => {
                     self.attached = Some(Attached {
                         service,
@@ -336,12 +337,12 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
                     });
                     self.view.scope = Some(scope);
                 }
-                #[cfg(feature = "test-support")]
+                #[cfg(any(test, feature = "test-support"))]
                 Ok(FilesCommand::InstallBrowserForTest(scope, browser)) => {
                     self.view.scope = Some(scope);
                     self.files.install_browser_for_test(browser);
                 }
-                #[cfg(feature = "test-support")]
+                #[cfg(any(test, feature = "test-support"))]
                 Ok(FilesCommand::SeedTreeForTest(tree)) => {
                     self.view.tree = Some(tree);
                 }

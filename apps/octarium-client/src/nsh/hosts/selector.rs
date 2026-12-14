@@ -20,8 +20,9 @@ use octarium_ui_theme::{
     occlusion::menu,
     style::{self, ColorRole, ModernStyled, dimension, space, typography, weight},
 };
-use octarium_ui_workspace::snapshot::{
-    ATTACHED_DAEMON_ROW, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState, Snapshot, Status,
+use octarium_ui_workspace::{
+    hosts::{HostMenuAction as HostAction, host_menu_entries, profile_action},
+    snapshot::ATTACHED_DAEMON_ROW,
 };
 
 use super::{editor::localize, manager::HostManager};
@@ -30,103 +31,6 @@ use crate::{
     nsh::{app::Locale, shell::ShellState},
     runtime::DAEMON_DISCONNECTED,
 };
-
-#[derive(Clone, PartialEq, Eq)]
-struct HostMenuEntry {
-    idx: usize,
-    key: String,
-    name: String,
-    local: bool,
-    online: bool,
-    connecting: bool,
-    verified: bool,
-    observation_unavailable: bool,
-    activity_stale: bool,
-    action: Option<HostAction>,
-    workspaces: usize,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum HostAction {
-    Connect,
-    Disconnect,
-    Retry,
-}
-
-fn profile_action(row: &DaemonRow) -> Option<HostAction> {
-    row.id.as_ref()?;
-    if row.key == LOCAL_DAEMON_ROW || (row.primary && !row.connected) {
-        return None;
-    }
-    if row.connected || row.connecting {
-        Some(HostAction::Disconnect)
-    } else if !row.connect_supported {
-        None
-    } else if row.reconnect.active
-        || row.reconnect.exhausted
-        || (row.error.is_some() && row.verified_backend.is_some())
-    {
-        Some(HostAction::Retry)
-    } else {
-        Some(HostAction::Connect)
-    }
-}
-
-fn host_menu_entries(m: &Snapshot, fallback_name: &str) -> Vec<HostMenuEntry> {
-    if m.daemons.is_empty() {
-        return vec![HostMenuEntry {
-            idx: 0,
-            key: LOCAL_DAEMON_ROW.into(),
-            name: m
-                .server_hostname
-                .clone()
-                .unwrap_or_else(|| fallback_name.to_owned()),
-            local: true,
-            online: m.connected,
-            connecting: false,
-            verified: false,
-            observation_unavailable: false,
-            activity_stale: false,
-            action: None,
-            workspaces: m.workspaces.len(),
-        }];
-    }
-    m.daemons
-        .iter()
-        .enumerate()
-        .map(|(idx, d)| {
-            let local = d.key == LOCAL_DAEMON_ROW;
-            let workspaces = if d.primary && d.workspaces.is_empty() {
-                m.workspaces.len()
-            } else {
-                d.workspaces.len()
-            };
-            HostMenuEntry {
-                idx,
-                key: d.key.clone(),
-                name: d
-                    .hostname
-                    .clone()
-                    .or_else(|| d.primary.then(|| m.server_hostname.clone()).flatten())
-                    .unwrap_or_else(|| d.label.clone()),
-                local,
-                online: d.connected,
-                connecting: d.connecting,
-                verified: d.verified_backend.is_some(),
-                observation_unavailable: d.connected
-                    && m.status == Status::ObservationUnavailable
-                    && m.selected.as_ref().is_some_and(|key| {
-                        d.service
-                            .as_ref()
-                            .is_some_and(|service| service.backend == key.backend)
-                    }),
-                activity_stale: d.member_feed == MemberFeedState::Stale,
-                action: profile_action(d),
-                workspaces,
-            }
-        })
-        .collect()
-}
 
 fn host_menu_row(
     icon: impl IntoElement,

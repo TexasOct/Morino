@@ -35,17 +35,15 @@ use tokio::{
     io::ReadBuf,
     sync::{Notify, mpsc, watch},
 };
-#[cfg(test)]
-mod fixture;
+
 mod foreground;
-mod input;
+pub mod input;
 mod live_osc;
 mod program_status;
-pub(crate) use input::WriteCompletion;
 mod replay;
 mod resume_osc;
-#[cfg(test)]
-mod tracking;
+
+use input::WriteCompletion;
 use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
 use octarium_sync::PoisonExt;
 
@@ -54,6 +52,7 @@ pub(crate) struct AgentLaunch {
     pub resume_only: bool,
     pub admission: octarium_service::TerminalAgentAdmission,
 }
+
 const OUTPUT_BYTES: usize = 1 << 20;
 const READ_BYTES: usize = 64 << 10;
 const WRITE_BYTES: usize = 16 << 10;
@@ -64,6 +63,7 @@ enum Input {
     Write(input::Write),
     Resize(WirePtySize),
 }
+
 struct Output {
     first: u64,
     bytes: VecDeque<u8>,
@@ -72,6 +72,7 @@ struct Output {
     status: WirePtyStatus,
     finished: Option<Instant>,
 }
+
 struct Terminal {
     workspace: WorkspaceKey,
     service: ServiceId,
@@ -87,17 +88,20 @@ struct Terminal {
     worker: Mutex<Option<Worker>>,
     agent: Mutex<Option<octarium_service::TerminalAgentReporter>>,
 }
+
 #[derive(Default)]
 struct State {
     stopping: bool,
     next: u64,
     terminals: HashMap<u64, Arc<Terminal>>,
 }
+
 #[derive(Default)]
 pub struct PtyService {
     state: Mutex<State>,
     resume_root: Option<PathBuf>,
 }
+
 impl PtyService {
     pub(crate) fn with_resume_root(resume_root: PathBuf) -> Self {
         Self {
@@ -1652,6 +1656,11 @@ fn schema(value: u32) -> Result<(), WireBackendError> {
     }
 }
 
+#[cfg(test)]
+#[path = "../../tests/support/pty_fixture.rs"]
+mod fixture;
+#[cfg(test)]
+mod tracking;
 #[cfg(test)]
 mod tests {
     use super::*;

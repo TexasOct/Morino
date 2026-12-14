@@ -1,0 +1,276 @@
+//! Pure multi-daemon host menu and offline-host projections.
+
+use octarium_api::BackendId;
+
+use crate::snapshot::{
+    DaemonEndpointSummary, DaemonRow, LOCAL_DAEMON_ROW, MemberFeedState, Snapshot, Status,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostMenuEntry {
+    pub idx: usize,
+    pub key: String,
+    pub name: String,
+    pub local: bool,
+    pub online: bool,
+    pub connecting: bool,
+    pub verified: bool,
+    pub observation_unavailable: bool,
+    pub activity_stale: bool,
+    pub action: Option<HostMenuAction>,
+    pub workspaces: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HostMenuAction {
+    Connect,
+    Disconnect,
+    Retry,
+}
+
+pub fn profile_action(row: &DaemonRow) -> Option<HostMenuAction> {
+    row.id.as_ref()?;
+    if row.key == LOCAL_DAEMON_ROW || (row.primary && !row.connected) {
+        return None;
+    }
+    if row.connected || row.connecting {
+        Some(HostMenuAction::Disconnect)
+    } else if !row.connect_supported {
+        None
+    } else if row.reconnect.active
+        || row.reconnect.exhausted
+        || (row.error.is_some() && row.verified_backend.is_some())
+    {
+        Some(HostMenuAction::Retry)
+    } else {
+        Some(HostMenuAction::Connect)
+    }
+}
+
+pub fn host_menu_entries(model: &Snapshot, fallback_name: &str) -> Vec<HostMenuEntry> {
+    if model.daemons.is_empty() {
+        return vec![HostMenuEntry {
+            idx: 0,
+            key: LOCAL_DAEMON_ROW.into(),
+            name: model
+                .server_hostname
+                .clone()
+                .unwrap_or_else(|| fallback_name.to_owned()),
+            local: true,
+            online: model.connected,
+            connecting: false,
+            verified: false,
+            observation_unavailable: false,
+            activity_stale: false,
+            action: None,
+            workspaces: model.workspaces.len(),
+        }];
+    }
+    model
+        .daemons
+        .iter()
+        .enumerate()
+        .map(|(idx, row)| {
+            let local = row.key == LOCAL_DAEMON_ROW;
+            let workspaces = if row.primary && row.workspaces.is_empty() {
+                model.workspaces.len()
+            } else {
+                row.workspaces.len()
+            };
+            HostMenuEntry {
+                idx,
+                key: row.key.clone(),
+                name: row
+                    .hostname
+                    .clone()
+                    .or_else(|| row.primary.then(|| model.server_hostname.clone()).flatten())
+                    .unwrap_or_else(|| row.label.clone()),
+                local,
+                online: row.connected,
+                connecting: row.connecting,
+                verified: row.verified_backend.is_some(),
+                observation_unavailable: row.connected
+                    && model.status == Status::ObservationUnavailable
+                    && model.selected.as_ref().is_some_and(|key| {
+                        row.service
+                            .as_ref()
+                            .is_some_and(|service| service.backend == key.backend)
+                    }),
+                activity_stale: row.member_feed == MemberFeedState::Stale,
+                action: profile_action(row),
+                workspaces,
+            }
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OfflineEndpoint {
+    Local,
+    Remote { host: String, port: u16 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OfflineHost {
+    pub key: String,
+    pub label: String,
+    pub connecting: bool,
+    pub endpoint: OfflineEndpoint,
+    pub backend: Option<BackendId>,
+}
+
+pub fn offline_hosts(model: &Snapshot) -> Vec<OfflineHost> {
+    model
+        .daemons
+        .iter()
+        .filter(|row| !row.connected)
+        .map(|row| {
+            let endpoint = match &row.endpoint {
+                DaemonEndpointSummary::Unix { .. } => OfflineEndpoint::Local,
+                DaemonEndpointSummary::Remote { host, port } => OfflineEndpoint::Remote {
+                    host: host.clone(),
+                    port: *port,
+                },
+            };
+            let label = if row.label.is_empty() {
+                row.hostname.clone().unwrap_or_else(|| row.key.clone())
+            } else {
+                row.label.clone()
+            };
+            let backend = row
+                .service
+                .as_ref()
+                .map(|service| service.backend.clone())
+                .or_else(|| row.verified_backend.clone());
+            OfflineHost {
+                key: row.key.clone(),
+                label,
+                connecting: row.connecting,
+                endpoint,
+                backend,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use octarium_api::{ServiceId, WorkspaceKey};
+    use octarium_domain::workspace::{ProjectId, WorkspaceId};
+    use octarium_ui_runtime::profile::ProfileId;
+
+    use super::*;
+    use crate::snapshot::{ReconnectSnapshot, WorkspaceRow};
+
+    fn daemon_row(key: &str, primary: bool, connected: bool) -> DaemonRow {
+        DaemonRow {
+            id: Some(ProfileId::parse(if primary { "primary" } else { key }).unwrap()),
+            key: key.into(),
+            label: format!("Label-{key}"),
+            primary,
+            endpoint: if primary {
+                DaemonEndpointSummary::Unix {
+                    socket: "/tmp/local.sock".into(),
+                }
+            } else {
+                DaemonEndpointSummary::Remote {
+                    host: format!("{key}.host"),
+                    port: 9443,
+                }
+            },
+            service: None,
+            hostname: None,
+            verified_backend: None,
+            connecting: false,
+            connected,
+            connect_supported: true,
+            member_feed: MemberFeedState::Unknown,
+            link_health: None,
+            reconnect: ReconnectSnapshot::default(),
+            error: None,
+            registry_version: None,
+            projects: Vec::new(),
+            workspaces: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn host_menu_entries_falls_back_to_primary_entry_when_daemons_empty() {
+        let mut model = Snapshot::connecting(1);
+        model.connected = true;
+        let entries = host_menu_entries(&model, "Fallback");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].key, LOCAL_DAEMON_ROW);
+        assert_eq!(entries[0].name, "Fallback");
+        assert!(entries[0].local);
+        assert!(entries[0].online);
+        assert_eq!(entries[0].action, None);
+
+        model.server_hostname = Some("mac.local".into());
+        assert_eq!(host_menu_entries(&model, "Fallback")[0].name, "mac.local");
+    }
+
+    #[test]
+    fn host_menu_entries_and_offline_hosts_reflect_actions_status_and_staleness() {
+        let backend_connect = BackendId::parse("b-connect").unwrap();
+        let backend_disc = BackendId::parse("b-disc").unwrap();
+        let service_disc = ServiceId {
+            backend: backend_disc.clone(),
+            epoch: 2,
+        };
+        let mut model = Snapshot::connecting(3);
+        model.status = Status::ObservationUnavailable;
+        model.selected = Some(WorkspaceKey {
+            backend: backend_disc.clone(),
+            workspace: WorkspaceId::parse("w-1").unwrap(),
+        });
+        model.workspaces.push(WorkspaceRow {
+            key: model.selected.clone().unwrap(),
+            title: "W".into(),
+            project: "P".into(),
+            project_id: ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap(),
+            checkout: None,
+            naming: None,
+        });
+
+        let mut local = daemon_row(LOCAL_DAEMON_ROW, true, true);
+        local.service = Some(service_disc);
+        local.hostname = Some("local.mac".into());
+        local.member_feed = MemberFeedState::Stale;
+
+        let remote_connect = daemon_row("remote-a", false, false);
+        let mut remote_retry = daemon_row("remote-b", false, false);
+        remote_retry.label = String::new();
+        remote_retry.hostname = Some("retry.local".into());
+        remote_retry.verified_backend = Some(backend_connect.clone());
+        remote_retry.error = Some("lost".into());
+
+        let mut remote_live = daemon_row("remote-live", false, true);
+        remote_live.verified_backend = Some(backend_disc);
+
+        model.daemons = vec![local, remote_connect, remote_retry, remote_live];
+
+        let entries = host_menu_entries(&model, "Fallback");
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0].action, None);
+        assert!(entries[0].observation_unavailable);
+        assert!(entries[0].activity_stale);
+        assert_eq!(entries[0].workspaces, 1);
+        assert_eq!(entries[1].action, Some(HostMenuAction::Connect));
+        assert_eq!(entries[2].action, Some(HostMenuAction::Retry));
+        assert_eq!(entries[3].action, Some(HostMenuAction::Disconnect));
+
+        let offline = offline_hosts(&model);
+        assert_eq!(offline.len(), 2);
+        assert_eq!(offline[0].key, "remote-a");
+        assert_eq!(
+            offline[0].endpoint,
+            OfflineEndpoint::Remote {
+                host: "remote-a.host".into(),
+                port: 9443
+            }
+        );
+        assert_eq!(offline[1].label, "retry.local");
+        assert_eq!(offline[1].backend, Some(backend_connect));
+    }
+}

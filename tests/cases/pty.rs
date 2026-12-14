@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use octarium_api::ErrorCode;
 use octarium_protocol::OUTPUT_WINDOW_BYTES;
+use octarium_ui_terminal::binding::BindingOwner as _;
 use octarium_ui_terminal::daemon::test_support::OutputEvent;
 use octarium_ui_terminal::{
     daemon::test_support::{self, OutputProbe},

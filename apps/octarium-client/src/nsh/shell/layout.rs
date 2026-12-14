@@ -5,7 +5,6 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     num::NonZeroU64,
-    rc::Rc,
     time::Duration,
 };
 
@@ -21,31 +20,6 @@ use super::ShellState;
 use crate::persistence::layout::{LayoutCheckpoint, SurfaceLayoutStore};
 
 const MAIN_WINDOW: WindowId = WindowId(NonZeroU64::MIN);
-
-fn workspace_available(model: &crate::runtime::Snapshot, key: &WorkspaceKey) -> bool {
-    model.workspaces.iter().any(|row| &row.key == key)
-        || model
-            .daemons
-            .iter()
-            .filter(|daemon| daemon.connected)
-            .any(|daemon| daemon.workspaces.iter().any(|row| &row.key == key))
-}
-
-fn first_available_workspace(model: &crate::runtime::Snapshot) -> Option<WorkspaceKey> {
-    model
-        .workspaces
-        .first()
-        .map(|row| row.key.clone())
-        .or_else(|| {
-            model
-                .daemons
-                .iter()
-                .filter(|daemon| daemon.connected)
-                .flat_map(|daemon| &daemon.workspaces)
-                .next()
-                .map(|row| row.key.clone())
-        })
-}
 
 pub(super) fn install_effects(
     shell: &ShellState,
@@ -168,8 +142,8 @@ fn install_startup_workspace_navigation(shell: &ShellState) {
                 .value
                 .workspace;
             let chosen = saved
-                .filter(|key| workspace_available(m, key))
-                .or_else(|| first_available_workspace(m));
+                .filter(|key| m.workspace_available(key))
+                .or_else(|| m.first_available_workspace());
             Some(chosen)
         });
         if let Some(chosen) = candidate {

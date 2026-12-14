@@ -9,7 +9,10 @@ use crate::{
             draft_panel_with_ref,
         },
     },
-    controller::{creation::FirstSession, mailbox::SessionMailbox},
+    controller::{
+        creation::{FirstPromptReceipt, FirstSession},
+        mailbox::SessionMailbox,
+    },
     store::SessionsStore,
     window::{
         draft::{self, DraftSettlement, PendingDraft},
@@ -22,6 +25,7 @@ use crate::{
 use nsh_core::prelude::*;
 use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiText};
+use octarium_sync::PoisonExt;
 use octarium_ui_runtime::scope::ScopeStamp;
 use octarium_ui_surface::plugin::{GuardKind, HostBridge, HostCommand};
 use octarium_ui_theme::{design::FeedbackLevel, style};
@@ -58,6 +62,12 @@ struct Follow {
     handoff: Handoff,
 }
 
+struct PendingWorkspaceSession {
+    workspace: WorkspaceKey,
+    select_request: u64,
+    first: FirstSession,
+}
+
 fn observation(scope: &ScopeStamp) -> Observation<'_> {
     Observation {
         request: scope.request,
@@ -70,6 +80,7 @@ fn observation(scope: &ScopeStamp) -> Observation<'_> {
 pub(super) struct Drafts {
     documents: RefCell<HashMap<WorkspaceKey, Document>>,
     follow: RefCell<Option<Follow>>,
+    pending_workspace: RefCell<Option<PendingWorkspaceSession>>,
     unsettled: Cell<usize>,
     pub busy: Signal<bool>,
     pub reading: Signal<Option<SessionKey>>,
@@ -82,6 +93,7 @@ impl Drafts {
         Self {
             documents: Default::default(),
             follow: Default::default(),
+            pending_workspace: Default::default(),
             unsettled: Cell::new(0),
             busy: signal(false),
             reading: signal(None),
@@ -139,6 +151,86 @@ impl Drafts {
             images,
             receipt: receipt.clone(),
         };
+        self.submit_first(scope, leaf, mailbox, first)
+    }
+
+    pub fn queue_workspace_first_session(
+        &self,
+        workspace: WorkspaceKey,
+        select_request: u64,
+        first: FirstSession,
+    ) {
+        if let Some(previous) =
+            self.pending_workspace
+                .borrow_mut()
+                .replace(PendingWorkspaceSession {
+                    workspace,
+                    select_request,
+                    first,
+                })
+        {
+            *previous.first.receipt.lock_or_recover() = Some(false);
+        }
+    }
+
+    pub fn poll_workspace_creation(
+        &self,
+        scope: &ScopeStamp,
+        mailbox: &SessionMailbox,
+    ) -> Option<String> {
+        let action = {
+            let pending = self.pending_workspace.borrow();
+            let entry = pending.as_ref()?;
+            if scope.request < entry.select_request {
+                None
+            } else if scope.request == entry.select_request
+                && scope.workspace.as_ref() == Some(&entry.workspace)
+            {
+                if scope
+                    .service
+                    .as_ref()
+                    .is_some_and(|s| s.backend == entry.workspace.backend)
+                {
+                    Some(true)
+                } else {
+                    None
+                }
+            } else {
+                Some(false)
+            }
+        }?;
+        let pending = self.pending_workspace.borrow_mut().take()?;
+        if !action {
+            *pending.first.receipt.lock_or_recover() = Some(false);
+            return None;
+        }
+        let receipt = pending.first.receipt.clone();
+        if let Err(err) = self.submit_first(scope.clone(), 0, mailbox, pending.first) {
+            *receipt.lock_or_recover() = Some(false);
+            return Some(err);
+        }
+        None
+    }
+
+    fn submit_first(
+        &self,
+        scope: ScopeStamp,
+        leaf: u64,
+        mailbox: &SessionMailbox,
+        first: FirstSession,
+    ) -> Result<(), String> {
+        let Some(key) = scope.workspace.as_ref() else {
+            return Ok(());
+        };
+        if self.busy.get_untracked()
+            || !scope
+                .service
+                .as_ref()
+                .is_some_and(|s| s.backend == key.backend)
+        {
+            return Ok(());
+        }
+        let receipt = first.receipt.clone();
         let submission = mailbox.try_create(key.clone(), Some(first))?;
         let mut docs = self.documents.borrow_mut();
         let doc = docs.entry(key.clone()).or_default();
@@ -393,11 +485,20 @@ fn editor(
                 style::quiet_scroll_x().w_full().min_w(px(0.)).child(
                     view()
                         .flex_row()
+                        .flex_none()
                         .items_center()
-                        .gap(px(style::space::SM))
-                        .child(doc.clone().host_picker(&host, settings))
-                        .child(doc.picker(&host, settings, registration.add))
-                        .child(agent)
+                        .gap(px(style::space::XS))
+                        .child(
+                            view()
+                                .flex_none()
+                                .child(doc.clone().host_picker(&host, settings)),
+                        )
+                        .child(view().flex_none().child(doc.picker(
+                            &host,
+                            settings,
+                            registration.add,
+                        )))
+                        .child(view().flex_none().child(agent))
                         .child(checkout),
                 ),
             )
@@ -447,17 +548,12 @@ fn editor(
     let store = state.window.store;
     let available = state.handle.is_some();
     let draft = local.clone();
+    let creator = local
+        .as_ref()
+        .and_then(|_| host.service::<local::DraftWorkspaceCreator>());
+    let creator_for_disabled = creator.clone();
     let inspect_draft = local.clone();
     let inspect = computed(move || inspect_draft.as_ref().is_some_and(|d| d.inspecting()));
-    let key_is_local = key.is_none();
-    let unsupported = computed(move || {
-        key_is_local
-            && !inspect.get()
-            && entries.with(|es| {
-                es.iter()
-                    .any(|e| matches!(e.attachment, WorkspaceDraftAttachment::TextFile { .. }))
-            })
-    });
     let target = key.clone();
     let occlusion = use_context::<octarium_ui_theme::occlusion::Occlusion>();
     let disabled = computed(move || {
@@ -471,13 +567,13 @@ fn editor(
             return true;
         }
         if let Some(doc) = &draft {
-            if !doc.can_submit() {
-                return true;
-            }
             if inspect.get() {
-                return false;
+                return !doc.can_submit();
             }
-            if checkout_ready.is_some_and(|ready| !ready.get()) {
+            if creator_for_disabled.is_none()
+                || doc.origin().is_none()
+                || checkout_ready.is_some_and(|ready| !ready.get())
+            {
                 return true;
             }
         } else if !available
@@ -503,6 +599,7 @@ fn editor(
         let key = key.clone();
         let error = error.clone();
         let local = local.clone();
+        let creator = creator.clone();
         Rc::new(move || {
             if disabled.get_untracked() || composing.get_untracked() || busy.get_untracked() {
                 return;
@@ -517,14 +614,56 @@ fn editor(
             if !editor.ready_for_text(&text) {
                 return;
             }
+            let Some(mut initial) = settings.initial(images.get_untracked()) else {
+                return;
+            };
             if let Some(local) = &local {
-                local.submit();
+                let Some(creator) = &creator else { return };
+                let Some(origin) = local.origin() else { return };
+                let attachments = entries
+                    .get_untracked()
+                    .into_iter()
+                    .map(|item| item.attachment)
+                    .collect();
+                let payload = WorkspaceDraftPayload { text, attachments };
+                if payload.is_empty() {
+                    return;
+                }
+                let title = draft::initial_title(&payload.text);
+                initial.name = Some(title.clone());
+                let (prompt_text, prompt_images) = match payload.into_first_prompt() {
+                    Ok(prompt) => prompt,
+                    Err(message) => {
+                        error(message.to_string());
+                        return;
+                    }
+                };
+                let first = FirstSession {
+                    initial,
+                    text: prompt_text,
+                    images: prompt_images,
+                    receipt: FirstPromptReceipt::default(),
+                };
+                let creation = local::DraftWorkspaceCreation {
+                    origin,
+                    title,
+                    worktree_base: settings.worktree_base(),
+                };
+                let drafts_state = state.clone();
+                local.start_workspace_send(
+                    creator.clone(),
+                    creation,
+                    move |workspace_key, select_request| {
+                        drafts_state.drafts.queue_workspace_first_session(
+                            workspace_key,
+                            select_request,
+                            first,
+                        );
+                    },
+                );
                 return;
             }
             let Some(handle) = &state.handle else { return };
-            let Some(initial) = settings.initial(images.get_untracked()) else {
-                return;
-            };
             let current = scope.get_untracked();
             if key.is_some()
                 && current.workspace == key
@@ -607,14 +746,10 @@ fn editor(
         .child(controls)
         .child(settings.hint(images))
         .child(when(
-            move || inspect.get() || unsupported.get(),
+            move || inspect.get(),
             move || {
                 octarium_ui_component::surface::pane_notice(style::ColorRole::Warning, move || {
-                    tr(if inspect.get() {
-                        MessageId::WorkspaceDraftSendUnknown
-                    } else {
-                        MessageId::WorkspaceDraftSendFiles
-                    })
+                    tr(MessageId::WorkspaceDraftSendUnknown)
                 })
             },
         ))

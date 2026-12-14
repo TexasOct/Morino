@@ -7,7 +7,7 @@ use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::{MessageId, UiValue};
 use octarium_ui_component::dialog::confirm_dialog;
 use octarium_ui_surface::plugin::{GuardKind, GuardLease};
-use octarium_ui_workspace::snapshot::{DaemonEndpointSummary, RemoveProject};
+use octarium_ui_workspace::snapshot::RemoveProject;
 
 use crate::{
     nsh::{app::Locale, shell::ShellState as Workspace},
@@ -63,23 +63,16 @@ pub(in crate::nsh) fn capture(
     title: &str,
 ) -> Option<TargetProject> {
     let service = service?;
-    state.link.model.with(|model| {
-        if model.request != request || !model.matches_registry(request, service) {
-            return None;
-        }
-        let version = model
-            .projects_for_backend(&service.backend)
-            .iter()
-            .find(|row| &row.id == project)?
-            .version
-            .clone()?;
-        Some(TargetProject {
-            request,
-            service: service.clone(),
-            project: project.clone(),
-            title: title.to_owned(),
-            version,
-        })
+    let remove = state
+        .link
+        .model
+        .with(|model| model.project_removal_target(request, service, project))?;
+    Some(TargetProject {
+        request: remove.request,
+        service: remove.service,
+        project: remove.project,
+        title: title.to_owned(),
+        version: remove.version,
     })
 }
 
@@ -100,13 +93,10 @@ pub(in crate::nsh) fn can_open(state: &Workspace, service: Option<&ServiceId>) -
         return false;
     };
     cfg!(target_os = "macos")
-        && state.link.model.with(|model| {
-            model.daemons.iter().any(|host| {
-                host.connected
-                    && host.service.as_ref() == Some(service)
-                    && matches!(host.endpoint, DaemonEndpointSummary::Unix { .. })
-            })
-        })
+        && state
+            .link
+            .model
+            .with(|model| model.is_local_daemon_connected(service))
 }
 
 pub(in crate::nsh) fn open_in_finder(

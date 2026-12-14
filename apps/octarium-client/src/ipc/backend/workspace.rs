@@ -64,6 +64,64 @@ impl octarium_ui_workspace::WorkspaceLease for RemoteWorkspace {
     }
 }
 
+impl octarium_ui_runtime::scope::WorkspaceAccess for RemoteWorkspace {
+    fn key(&self) -> &WorkspaceKey {
+        self.key()
+    }
+
+    fn workspace_root(&self) -> &Path {
+        self.workspace_root()
+    }
+
+    fn service_id(&self) -> &ServiceId {
+        self.service_id()
+    }
+
+    fn daemon_service_id(&self) -> Result<ServiceId, String> {
+        RemoteWorkspace::daemon_service_id(self).map_err(|error| error.to_string())
+    }
+
+    fn retired(&self) -> bool {
+        self.retired()
+    }
+
+    fn is_live(&self) -> bool {
+        self.invalidation().is_none()
+    }
+
+    fn is_invalidated(&self) -> bool {
+        self.invalidation().is_some()
+    }
+
+    fn output_scope(&self) -> &Arc<octarium_ui_ipc::lease::LeaseScope> {
+        self.output_scope()
+    }
+
+    fn requests(&self) -> &Arc<octarium_ui_ipc::request::Requests> {
+        self.requests()
+    }
+
+    fn bootstrap(&self) -> WireBootstrap {
+        self.bootstrap()
+    }
+
+    fn backend(&self) -> BackendHandle {
+        self.backend()
+    }
+
+    fn cached_session_keys(&self) -> Vec<octarium_api::SessionKey> {
+        self.cached_session_keys()
+    }
+
+    fn client_shared_resource(
+        &self,
+        type_id: std::any::TypeId,
+        init: octarium_ui_runtime::scope::SharedResourceInit,
+    ) -> Arc<dyn std::any::Any + Send + Sync> {
+        self.client().shared_resource_any(type_id, init)
+    }
+}
+
 impl RemoteWorkspace {
     pub fn client(&self) -> &Arc<RemoteClient> {
         &self.client

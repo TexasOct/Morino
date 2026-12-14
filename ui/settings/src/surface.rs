@@ -35,6 +35,10 @@ impl OctariumPlugin for SettingsPlugin {
     }
 
     fn register(&self, registry: &mut PluginRegistry) {
+        let prefs = self.panel.client_preferences();
+        registry.on_frame_ready(move |host| {
+            host.services().register(Rc::new(prefs));
+        });
         let provider = SettingsProvider {
             panel: self.panel.clone(),
         };
@@ -52,6 +56,7 @@ impl PanelProvider for SettingsProvider {
     fn descriptor(&self) -> PanelDescriptor {
         PanelDescriptor::new(SETTINGS_KIND, SurfaceSlot::MainPage, MountMode::Inline)
             .persisted(false)
+            .occludes_native(true)
     }
 
     fn merge_key(&self, _resource: &ResourceKey) -> Option<String> {

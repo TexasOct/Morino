@@ -9,9 +9,22 @@
 //! Data plane: [`DaemonBridge::open_stream`] for raw bytes (PTY output, large
 //! file transfers) without JSON encoding.
 
-use std::{cell::Cell, fmt, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    fmt,
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use nsh_core::prelude::{ReadSignal, SignalEquals, signal_with};
+
+static NEXT_RPC_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Return a monotonically increasing identifier for transport RPC handles.
+pub fn next_rpc_id() -> u64 {
+    NEXT_RPC_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 /// A control-plane failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -312,6 +325,62 @@ impl DaemonBridge {
 impl Default for DaemonBridge {
     fn default() -> Self {
         Self::disconnected()
+    }
+}
+
+/// One method handler registered on [`RpcRouter`].
+pub type RpcCallHandler = Rc<dyn Fn(serde_json::Value) -> PendingRpc>;
+
+/// Business-agnostic method router implementing [`DaemonTransport`].
+#[derive(Clone, Default)]
+pub struct RpcRouter {
+    calls: Rc<RefCell<HashMap<&'static str, RpcCallHandler>>>,
+}
+
+impl RpcRouter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register_call(
+        &self,
+        method: &'static str,
+        handler: impl Fn(serde_json::Value) -> PendingRpc + 'static,
+    ) {
+        self.calls.borrow_mut().insert(method, Rc::new(handler));
+    }
+
+    pub fn has_call(&self, method: &str) -> bool {
+        self.calls.borrow().contains_key(method)
+    }
+}
+
+impl DaemonTransport for RpcRouter {
+    fn call(&self, method: &str, params: serde_json::Value) -> PendingRpc {
+        let handler = self.calls.borrow().get(method).cloned();
+        match handler {
+            Some(handler) => handler(params),
+            None => PendingRpc::failed(RpcError::new(
+                "unsupported",
+                format!("unsupported rpc method: {method}"),
+            )),
+        }
+    }
+
+    fn subscribe(&self, topic: &str, _params: serde_json::Value) -> RpcSubscription {
+        let events = signal_with(Vec::new(), SignalEquals::Never);
+        RpcSubscription::new(0, topic, events.read_only(), Rc::new(|| {}))
+    }
+
+    fn open_stream(
+        &self,
+        endpoint: &str,
+        _params: serde_json::Value,
+    ) -> Result<Box<dyn BinaryStream>, RpcError> {
+        Err(RpcError::new(
+            "unsupported",
+            format!("binary stream not implemented: {endpoint}"),
+        ))
     }
 }
 

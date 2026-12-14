@@ -11,8 +11,8 @@ use octarium_ui_runtime::{
 use octarium_ui_surface::{
     frame::close::CloseJob,
     plugin::{
-        HostCommand, PlacementHint, ResourceKey, SurfaceSlot, Worker, WorkerCx, WorkerHandle,
-        WorkerRegistry,
+        HostBridge, HostCommand, PlacementHint, ResourceKey, SurfaceSlot, Worker, WorkerCx,
+        WorkerHandle, WorkerRegistry,
     },
 };
 
@@ -79,6 +79,7 @@ pub(super) struct TerminalBinding {
     pub backend: Option<Rc<dyn TerminalBackend>>,
     pub mounts: WindowMounts,
     pub scope: Signal<ScopeStamp>,
+    pub binding_version: Signal<u64>,
 }
 
 impl TerminalBinding {
@@ -87,12 +88,13 @@ impl TerminalBinding {
             backend,
             mounts: WindowMounts::default(),
             scope: signal(ScopeStamp::default()),
+            binding_version: signal(0),
         })
     }
 
     pub(super) fn open_terminal(
         &self,
-        sink: &Rc<dyn Fn(HostCommand)>,
+        host: &HostBridge,
         agent: Option<TerminalAgentKind>,
     ) -> Result<u64, String> {
         let Some(backend) = &self.backend else {
@@ -100,7 +102,9 @@ impl TerminalBinding {
         };
         let binding = backend.create(agent)?;
         let request = binding.request;
-        sink(HostCommand::OpenPanel {
+        self.binding_version
+            .update(|version| *version = version.wrapping_add(1));
+        host.dispatch(HostCommand::OpenPanel {
             slot: SurfaceSlot::Tiling,
             resource: ResourceKey::new(TERMINAL_KIND, request.to_string()),
             placement: PlacementHint::ActivePane,
@@ -112,22 +116,8 @@ impl TerminalBinding {
         if self.scope.with_untracked(|old| !old.matches(scope)) {
             self.scope.set(scope.clone());
         }
-    }
-}
-
-/// Service-container launcher for creating new shell or agent terminal tabs.
-#[derive(Clone)]
-pub struct TerminalLauncher {
-    binding: Rc<TerminalBinding>,
-}
-
-impl TerminalLauncher {
-    pub fn open_terminal(
-        &self,
-        sink: &Rc<dyn Fn(HostCommand)>,
-        agent: Option<TerminalAgentKind>,
-    ) -> Result<u64, String> {
-        self.binding.open_terminal(sink, agent)
+        self.binding_version
+            .update(|version| *version = version.wrapping_add(1));
     }
 }
 
@@ -162,15 +152,15 @@ impl<O: BindingOwner + Send + Sync + 'static> Worker for TerminalWorker<O> {
             .services
             .service::<SurfaceUpdates>()
             .expect("surface publication readers");
+        if let Ok(runtime_handle) = tokio::runtime::Handle::try_current() {
+            crate::install_background_runtime(runtime_handle);
+        }
         let (handle, feature) = crate::plugin::build::<O>(env);
         let state = TerminalBinding::new(Some(Rc::new(handle)));
         assert!(
             self.state.set(state.clone()).is_ok(),
             "start workers before restoring panels"
         );
-        cx.services.register(Rc::new(TerminalLauncher {
-            binding: state.clone(),
-        }));
         updates.register(move |scope| state.poll(scope));
         Box::new(PluginWorker::new(Box::new(feature))).start(cx)
     }

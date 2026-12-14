@@ -109,13 +109,15 @@ fn LinksModalHarness() -> impl IntoElement {
     snap.connection_epoch = computed(move || epoch.get());
     snap.connected = computed(move || connected.get());
 
-    let plugin = BrowserPlugin::new();
+    let mut registry = PluginRegistry::new();
+    registry.install(&BrowserPlugin::new()).unwrap();
+    let provider = registry.provider(BROWSER_KIND).unwrap();
     let deps = HostDependencies::new(Rc::new(|_| {}));
-    deps.services
-        .register(Rc::new(super::BrowserStateService(plugin.state())));
     let host = HostBridge::new(snap, deps);
 
-    let modal = super::links_modal(host);
+    let modal = provider
+        .mount_shell_overlay(host)
+        .expect("browser shell overlay");
     let installed = nsh_core::prelude::use_context::<crate::view::links::Links>();
     assert!(installed.is_some());
     modal
@@ -129,5 +131,37 @@ fn links_modal_installs_context_and_tracks_live_scope() {
     );
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<LinksModalHarness>(|| ()));
+    core.commit().unwrap();
+}
+
+#[test]
+fn frame_ready_registers_browser_links_rpc_on_router() {
+    use octarium_ui_surface::{
+        frame::{FrameServices, FrameState},
+        plugin::RpcRouter,
+    };
+
+    #[component]
+    fn FrameReadyHarness() -> impl IntoElement {
+        let mut registry = PluginRegistry::new();
+        registry.install(&BrowserPlugin::new()).unwrap();
+        let router = RpcRouter::new();
+        let services = FrameServices::default();
+        services.services.register(Rc::new(router.clone()));
+        services.services.register(Rc::new(
+            octarium_ui_ipc::request::WorkspaceRequestLane::new(|_| None),
+        ));
+        let frame = FrameState::new(registry, snapshot(), services, [0.0, 0.0, 900.0, 700.0]);
+        assert!(router.has_call("browser.links"));
+        assert_eq!(frame.mount_shell_overlays().len(), 1);
+        nsh_core::prelude::view()
+    }
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(900.0), Points(700.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<FrameReadyHarness>(|| ()));
     core.commit().unwrap();
 }

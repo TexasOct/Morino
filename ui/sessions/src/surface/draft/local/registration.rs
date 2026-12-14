@@ -3,18 +3,14 @@
 use super::*;
 use crate::composer::view::PickerAction;
 use nsh_core::keymap::When;
+#[cfg(test)]
 use octarium_api::ServiceId;
 use octarium_domain::workspace::ProjectId;
 use octarium_ui_surface::frame::dialog;
 use octarium_ui_theme::style::{ModernStyled, space, typography};
 use std::{path::PathBuf, time::Duration};
 
-#[derive(Clone, PartialEq, Eq)]
-pub struct RegistrationHost {
-    pub request: u64,
-    pub registry: ServiceId,
-    pub local: bool,
-}
+pub use octarium_ui_runtime::draft::RegistrationHost;
 type Poll = Box<dyn FnMut() -> Result<Option<ProjectId>, String>>;
 type Register = dyn Fn(RegistrationHost, PathBuf) -> Result<Poll, String>;
 pub struct DraftRegistration(pub Rc<Register>);
@@ -231,7 +227,8 @@ impl LocalDraft {
                         .p(px(space::MD))
                         .child(
                             text(move || tr(MessageId::WorkspaceDraftProjectPath))
-                                .modern_type(typography::BODY),
+                                .modern_type(typography::BODY)
+                                .text_color(style::color(style::ColorRole::Text)),
                         )
                         .child(
                             text(move || tr(MessageId::WorkspaceDraftProjectPathHint))

@@ -15,7 +15,7 @@ pub mod copy;
 pub mod create;
 pub mod editor;
 mod file_access;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub use file_access::FileAccess;
 pub mod mutate;
 pub mod navigator;

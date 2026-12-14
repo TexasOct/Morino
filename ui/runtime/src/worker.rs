@@ -198,7 +198,7 @@ mod tests {
         assert_eq!(worker.id(), std::any::type_name::<Quiet>());
         assert!(worker.settled());
         assert_eq!(worker.next_deadline(), None);
-        assert_eq!(worker.poll(&mut Host::default()), false);
+        assert!(!worker.poll(&mut Host::default()));
         let workspace = workspace();
         worker.event(
             WorkerEvent::SelectStarted {

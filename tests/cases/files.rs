@@ -24,6 +24,7 @@ use octarium_client::{
 };
 use octarium_service_tests::process::SpawnedDaemon;
 use octarium_ui_files::DirectoryReplica;
+use octarium_ui_files::runtime::FilesWorkspaceOwner as _;
 
 struct Fixture {
     _daemon: SpawnedDaemon,

@@ -18,18 +18,22 @@ pub enum WorkspaceOpening {
     Observing,
 }
 
+pub type RegistrationCurrentFn = std::rc::Rc<dyn Fn(u64, &ServiceId) -> bool>;
+pub type OpenRegisteredWorkspaceFn =
+    std::rc::Rc<dyn Fn(u64, ServiceId, &WorkspaceKey, ProjectId) -> Result<u64, String>>;
+pub type WorkspaceOpeningFn = std::rc::Rc<dyn Fn(u64, &WorkspaceKey) -> WorkspaceOpening>;
+
 /// What first-send reads and asks of the window that hosts the Sessions pane.
 ///
 /// Owned closures instead of a trait the window implements: the pane holds facts
 /// and asks through them.
 #[derive(Clone)]
 pub struct FirstWorkspaceApi {
-    pub registration_current: std::rc::Rc<dyn Fn(u64, &ServiceId) -> bool>,
+    pub registration_current: RegistrationCurrentFn,
     pub draft_page_active: std::rc::Rc<dyn Fn() -> bool>,
     pub navigation_blocked: std::rc::Rc<dyn Fn() -> bool>,
-    pub open_registered_workspace:
-        std::rc::Rc<dyn Fn(u64, ServiceId, &WorkspaceKey, ProjectId) -> Result<u64, String>>,
-    pub workspace_opening: std::rc::Rc<dyn Fn(u64, &WorkspaceKey) -> WorkspaceOpening>,
+    pub open_registered_workspace: OpenRegisteredWorkspaceFn,
+    pub workspace_opening: WorkspaceOpeningFn,
     pub submit_first_session: std::rc::Rc<dyn Fn(FirstSession) -> bool>,
     pub report_creation_error: std::rc::Rc<dyn Fn(String)>,
 }

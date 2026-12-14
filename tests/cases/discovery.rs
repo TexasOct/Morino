@@ -5,12 +5,25 @@ use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 use std::{thread, time::Duration};
 
 use octarium_api::{Command, CommandResult, ErrorCode, Query, QueryResult, RequestHandle};
-use octarium_client::service_tests::{
-    ClientDraftPersistenceHost, Connection, SessionDetail, assert_background_activity_row,
-};
+use octarium_client::service_tests::{ClientDraftPersistenceHost, Connection, SessionDetail};
 use octarium_client::{LocalDaemon, MAX_SUBSCRIPTION_EVENTS, RemoteError, RemoteWorkspace};
 use octarium_service_tests::process::SpawnedDaemon;
 use octarium_ui_ipc::async_runtime;
+
+fn assert_background_activity_row(
+    snapshot: octarium_ui_workspace::snapshot::Snapshot,
+    key: &octarium_api::WorkspaceKey,
+) {
+    let activity = snapshot
+        .member_activity
+        .get(key)
+        .expect("background workspace in activity snapshot");
+    assert!(
+        activity.running > 0
+            || activity.activity == octarium_api::observe::summary::Activity::Active,
+        "a live turn keeps the workspace active whether it streams or waits"
+    );
+}
 
 #[test]
 fn unix_daemon_browser_links_sync_and_survive_restart() {

@@ -6,6 +6,7 @@
 use std::{collections::BTreeMap, fmt, rc::Rc};
 
 use crate::plugin::{
+    HostBridge,
     descriptor::{DrawerSpec, PanelDescriptor, SurfaceSlot},
     r#trait::{OctariumPlugin, PanelProvider},
 };
@@ -44,6 +45,7 @@ pub struct PluginRegistry {
     plugins: Vec<&'static str>,
     providers: BTreeMap<&'static str, Rc<dyn PanelProvider>>,
     drawers: BTreeMap<&'static str, DrawerSpec>,
+    frame_ready_hooks: Vec<Box<dyn FnOnce(HostBridge)>>,
 }
 
 impl PluginRegistry {
@@ -60,6 +62,17 @@ impl PluginRegistry {
         self.plugins.push(id);
         plugin.register(self);
         Ok(())
+    }
+
+    /// Schedule a one-shot hook invoked once the Surface frame is constructed.
+    pub fn on_frame_ready(&mut self, hook: impl FnOnce(HostBridge) + 'static) {
+        self.frame_ready_hooks.push(Box::new(hook));
+    }
+
+    pub(crate) fn notify_frame_ready(&mut self, host: HostBridge) {
+        for hook in self.frame_ready_hooks.drain(..) {
+            hook(host.clone());
+        }
     }
 
     /// Register one provider, checking its descriptor against the catalog.

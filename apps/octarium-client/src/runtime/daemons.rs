@@ -19,11 +19,7 @@ use std::task::Waker;
 pub(super) use crate::daemon::DEAD_LINK_MISSES;
 pub(super) use crate::daemon::is_dead_link;
 #[cfg(test)]
-use crate::{
-    LinkHealth, LinkHealthSnapshot,
-    daemon::ProfileError,
-    runtime::{snapshot::MemberFeedState, *},
-};
+use crate::{LinkHealth, LinkHealthSnapshot, daemon::ProfileError, runtime::*};
 #[cfg(test)]
 use commands::Command;
 

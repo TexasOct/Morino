@@ -16,6 +16,7 @@ use crate::{
     nsh::{app::Locale, shell::ShellState},
 };
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn profile_form(
     body: View,
     manager: HostManager,
@@ -106,6 +107,7 @@ fn remove_body(body: View, copy: Locale, record: &ProfileRecord) -> View {
         ))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn name_form(
     body: View,
     state: &ShellState,

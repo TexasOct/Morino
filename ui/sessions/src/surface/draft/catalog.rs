@@ -1,7 +1,8 @@
 //! Read the selected project's advertised settings through the workspace worker.
 use super::*;
 use crate::composer::view::{
-    ComposerPickerKind, ComposerPickerOption, ComposerPickerSearch, settings_picker,
+    ComposerPickerKind, ComposerPickerOption, ComposerPickerSearch, composer_pill_picker,
+    settings_picker,
 };
 use crate::window::draft::agent_label;
 use octarium_api::{
@@ -21,13 +22,7 @@ pub struct SettingsQuery {
     pub poll: Box<dyn Fn() -> Option<Result<ProjectAgentSettings, String>>>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub struct DraftOrigin {
-    pub workspace: Option<WorkspaceKey>,
-    pub request: u64,
-    pub registry: ServiceId,
-    pub project: ProjectId,
-}
+pub use octarium_ui_runtime::draft::DraftOrigin;
 pub type Discover = dyn Fn(DraftOrigin, Option<String>) -> Result<SettingsQuery, String>;
 /// The workspace owner supplies project identity and the registry transport.
 pub struct DraftCatalog {
@@ -99,6 +94,10 @@ impl Controls {
     }
     pub(super) fn reset(self) {
         self.target.set(None);
+    }
+    pub fn worktree_base(self) -> Option<String> {
+        self.target
+            .with_untracked(|t| t.as_ref().and_then(|t| t.worktree_base.clone()))
     }
 
     #[cfg(test)]
@@ -254,23 +253,61 @@ impl Controls {
             target,
             ..
         } = self;
+        let loading = move || discovery.with(|d| matches!(d, Discovery::Loading));
+        let unavailable = move || {
+            discovery.with(|d| {
+                let Discovery::Ready(s) = d else {
+                    return true;
+                };
+                match kind {
+                    ComposerPickerKind::Agent => s.agents.is_empty(),
+                    ComposerPickerKind::Model => s.settings.models.is_empty(),
+                    _ => target.with(|t| thinking_levels(&s.settings, t.as_ref()).is_empty()),
+                }
+            })
+        };
+        if kind == ComposerPickerKind::Agent {
+            let agent_mark = computed(move || {
+                target
+                    .get()
+                    .and_then(|t| octarium_ui_theme::brand::agent_mark(&agent_label(&t.agent)))
+            });
+            return composer_pill_picker(
+                || ComposerPickerKind::Agent,
+                copy,
+                ComposerPickerSearch::new(),
+                move || loading() || unavailable(),
+                move || tr(copy, MessageId::WorkspaceDraftAgent),
+                move || {
+                    if loading() {
+                        tr(copy, MessageId::ComposerLoadingChoices)
+                    } else {
+                        target
+                            .get()
+                            .map(|t| agent_label(&t.agent))
+                            .unwrap_or_else(|| tr(copy, MessageId::WorkspaceDraftAgent))
+                    }
+                },
+                move || agent_choices(discovery, &self, copy),
+                move || agent_mark.get().is_some(),
+                move || {
+                    dynamic(move || match agent_mark.get() {
+                        Some(mark) => octarium_ui_theme::brand::composer_mark(mark)
+                            .text_color(style::color(style::ColorRole::Body))
+                            .into_element(),
+                        None => view().into_element(),
+                    })
+                    .into_element()
+                },
+            )
+            .into_element();
+        }
         settings_picker(
             kind,
             copy,
             ComposerPickerSearch::new(),
-            move || discovery.with(|d| matches!(d, Discovery::Loading)),
-            move || {
-                discovery.with(|d| {
-                    let Discovery::Ready(s) = d else {
-                        return true;
-                    };
-                    match kind {
-                        ComposerPickerKind::Agent => s.agents.is_empty(),
-                        ComposerPickerKind::Model => s.settings.models.is_empty(),
-                        _ => target.with(|t| thinking_levels(&s.settings, t.as_ref()).is_empty()),
-                    }
-                })
-            },
+            loading,
+            unavailable,
             move || match kind {
                 ComposerPickerKind::Agent => target
                     .get()
@@ -295,5 +332,6 @@ impl Controls {
                 _ => thinking_choices(discovery, &self),
             },
         )
+        .into_element()
     }
 }

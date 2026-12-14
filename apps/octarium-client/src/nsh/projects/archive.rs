@@ -20,7 +20,7 @@ use octarium_ui_theme::{
     style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
     viewport,
 };
-use octarium_ui_workspace::snapshot::Snapshot;
+use octarium_ui_workspace::archive::{ArchiveProjection, ArchivedEntry};
 
 use crate::{
     nsh::{app::Locale, shell::ShellState as Workspace},
@@ -60,29 +60,6 @@ impl ArchiveState {
     }
 }
 
-#[derive(Clone)]
-struct ArchiveHostChip {
-    idx: usize,
-    key: String,
-    name: String,
-    online: bool,
-    count: usize,
-}
-
-#[derive(Clone)]
-struct ArchivedEntry {
-    request: u64,
-    service: ServiceId,
-    version: RegistryVersion,
-    key: WorkspaceKey,
-    name: String,
-    project: String,
-    host_idx: usize,
-    host_key: String,
-    host_name: String,
-    host_online: bool,
-}
-
 pub(in crate::nsh) fn can_archive(
     state: &Workspace,
     request: u64,
@@ -94,11 +71,8 @@ pub(in crate::nsh) fn can_archive(
         && !state.blocked()
         && service.as_ref().is_some_and(|service| {
             state.link.model.with(|m| {
-                m.matches_registry(request, service)
-                    && m.registry_version.is_some()
-                    && m.workspaces
-                        .iter()
-                        .any(|row| &row.key == key && &row.project_id == project)
+                m.can_archive_workspace(request, service, project, key)
+                    .is_some()
             })
         })
 }
@@ -110,16 +84,17 @@ pub(in crate::nsh) fn archive_workspace(
     project: &ProjectId,
     key: WorkspaceKey,
 ) {
-    if !can_archive(state, request, &service, project, &key) {
+    if state.link.connection.is_none() || state.blocked() {
         return;
     }
-    let (Some(service), Some(version)) = (
-        service,
-        state
-            .link
-            .model
-            .with_untracked(|m| m.registry_version.clone()),
-    ) else {
+    let Some(service) = service else {
+        return;
+    };
+    let Some(version) = state
+        .link
+        .model
+        .with_untracked(|m| m.can_archive_workspace(request, &service, project, &key))
+    else {
         return;
     };
     send(state, request, service, Some((key, version, true)));
@@ -148,109 +123,13 @@ fn send(
 }
 
 pub(in crate::nsh) fn refresh_archives(state: &Workspace) {
-    let scope = state.link.model.with_untracked(|m| {
-        m.registry_service
-            .clone()
-            .filter(|s| m.matches_registry(m.request, s))
-            .map(|s| (m.request, s))
-    });
-    if let Some((request, service)) = scope {
+    if let Some((request, service)) = state
+        .link
+        .model
+        .with_untracked(|m| m.current_registry_scope())
+    {
         send(state, request, service, None);
     }
-}
-
-fn collect_archive_state(
-    m: &Snapshot,
-    fallback_host: &str,
-) -> (
-    Vec<ArchiveHostChip>,
-    Vec<ArchivedEntry>,
-    bool,
-    Option<String>,
-) {
-    let primary_host = m
-        .daemons
-        .iter()
-        .find(|d| d.primary)
-        .and_then(|d| d.hostname.clone().or_else(|| Some(d.label.clone())))
-        .or_else(|| m.server_hostname.clone())
-        .unwrap_or_else(|| fallback_host.to_owned());
-    let primary_key = m
-        .daemons
-        .iter()
-        .find(|d| d.primary)
-        .map(|d| d.key.clone())
-        .unwrap_or_else(|| "local".to_owned());
-    let primary_idx = m.daemons.iter().position(|d| d.primary).unwrap_or(0);
-
-    let scope = m
-        .registry_service
-        .clone()
-        .filter(|s| m.matches_registry(m.request, s))
-        .map(|s| (m.request, s));
-    let loading =
-        m.archive.scope != scope || (m.archive.version.is_none() && m.archive.error.is_none());
-    let error = m.archive.error.clone();
-
-    let mut entries = Vec::new();
-    if let (Some((request, service)), Some(version)) =
-        (m.archive.scope.clone(), m.archive.version.clone())
-    {
-        for row in &m.archive.rows {
-            let project = m
-                .projects
-                .iter()
-                .find(|p| p.id == row.project_id)
-                .map(|p| p.title.clone())
-                .unwrap_or_else(|| row.project_id.to_string());
-            entries.push(ArchivedEntry {
-                request,
-                service: service.clone(),
-                version: version.clone(),
-                key: WorkspaceKey {
-                    backend: service.backend.clone(),
-                    workspace: row.id.clone(),
-                },
-                name: row.name.clone(),
-                project,
-                host_idx: primary_idx,
-                host_key: primary_key.clone(),
-                host_name: primary_host.clone(),
-                host_online: m.connected,
-            });
-        }
-    }
-
-    let chips = if m.daemons.is_empty() {
-        vec![ArchiveHostChip {
-            idx: 0,
-            key: primary_key,
-            name: primary_host,
-            online: m.connected,
-            count: entries.len(),
-        }]
-    } else {
-        m.daemons
-            .iter()
-            .enumerate()
-            .map(|(idx, d)| {
-                let count = entries.iter().filter(|e| e.host_key == d.key).count();
-                ArchiveHostChip {
-                    idx,
-                    key: d.key.clone(),
-                    name: d
-                        .hostname
-                        .clone()
-                        .or_else(|| d.primary.then(|| m.server_hostname.clone()).flatten())
-                        .unwrap_or_else(|| d.label.clone()),
-                    online: d.connected,
-                    count,
-                }
-            })
-            .collect()
-    };
-
-    (chips, entries, loading, error)
 }
 
 pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement {
@@ -273,14 +152,7 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
     let controls_height = signal(92.0_f32);
     let list_height = signal(240.0_f32);
 
-    let scope = computed(move || {
-        model.with(|m| {
-            m.registry_service
-                .clone()
-                .filter(|s| m.matches_registry(m.request, s))
-                .map(|s| (m.request, s))
-        })
-    });
+    let scope = computed(move || model.with(|m| m.current_registry_scope()));
     effect(move || {
         scope.get();
         archive.close();
@@ -372,31 +244,20 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                         .child(
                                             text(move || {
                                                 let fallback = tr(MessageId::CoreUnavailable);
-                                                let host = match host_filter.get() {
-                                                    Some(key) => model.with(|m| {
-                                                        collect_archive_state(m, &fallback)
-                                                            .0
-                                                            .into_iter()
-                                                            .find(|c| c.key == key)
-                                                            .map(|c| c.name)
-                                                            .unwrap_or_else(|| {
-                                                                tr(MessageId::NavigatorHostAll)
-                                                            })
-                                                    }),
-                                                    None => tr(MessageId::NavigatorHostAll),
-                                                };
-                                                let count = model.with(|m| {
-                                                    let (_, entries, _, _) =
-                                                        collect_archive_state(m, &fallback);
-                                                    entries
-                                                        .iter()
-                                                        .filter(|e| {
-                                                            host_filter
-                                                                .get()
-                                                                .as_ref()
-                                                                .is_none_or(|k| &e.host_key == k)
-                                                        })
-                                                        .count()
+                                                let all_hosts = tr(MessageId::NavigatorHostAll);
+                                                let selected_host = host_filter.get();
+                                                let (host, count) = model.with(|m| {
+                                                    let projection =
+                                                        ArchiveProjection::from_snapshot(m, &fallback);
+                                                    (
+                                                        projection.host_label(
+                                                            selected_host.as_deref(),
+                                                            &all_hosts,
+                                                        ),
+                                                        projection.count_for_host(
+                                                            selected_host.as_deref(),
+                                                        ),
+                                                    )
                                                 });
                                                 tr_args(
                                                     MessageId::NavigatorArchiveSubtitle,
@@ -467,9 +328,9 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                 )
                                 .child(dynamic(move || {
                                     let fallback = tr(MessageId::CoreUnavailable);
-                                    let (chips, entries, _, _) =
-                                        model.with(|m| collect_archive_state(m, &fallback));
-                                    let total = entries.len();
+                                    let projection = model
+                                        .with(|m| ArchiveProjection::from_snapshot(m, &fallback));
+                                    let total = projection.entries.len();
                                     let active = host_filter.get();
                                     let mut bar = view()
                                         .flex_row()
@@ -483,7 +344,7 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                             active.is_none(),
                                             move || host_filter.set(None),
                                         ));
-                                    for chip in chips {
+                                    for chip in projection.chips {
                                         let key = chip.key.clone();
                                         let select_key = chip.key.clone();
                                         let is_active = active.as_ref().is_some_and(|k| k == &key);
@@ -511,10 +372,11 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                     })
                                     .child(dynamic(move || {
                                         let fallback = tr(MessageId::CoreUnavailable);
-                                        let (_, entries, loading, error) =
-                                            model.with(|m| collect_archive_state(m, &fallback));
+                                        let projection = model.with(|m| {
+                                            ArchiveProjection::from_snapshot(m, &fallback)
+                                        });
                                         let mut content = view().flex_col().gap(px(space::SM));
-                                        if loading {
+                                        if projection.loading {
                                             return content
                                                 .child(notice(
                                                     "loader-circle",
@@ -523,46 +385,32 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                                 ))
                                                 .into_element();
                                         }
-                                        let failed = error.is_some();
-                                        if let Some(error) = error {
+                                        let failed = projection.error.is_some();
+                                        if let Some(error) = projection.error.clone() {
                                             content = content.child(notice(
                                                 "alert-circle",
                                                 move || error.clone(),
                                                 ColorRole::Danger,
                                             ));
                                         }
-                                        let needle = query.get().trim().to_lowercase();
+                                        let raw_query = query.get();
                                         let selected_host = host_filter.get();
-                                        let filtered: Vec<ArchivedEntry> = entries
-                                            .into_iter()
-                                            .filter(|entry| {
-                                                selected_host
-                                                    .as_ref()
-                                                    .is_none_or(|k| &entry.host_key == k)
-                                            })
-                                            .filter(|entry| {
-                                                needle.is_empty()
-                                                    || entry.name.to_lowercase().contains(&needle)
-                                                    || entry
-                                                        .project
-                                                        .to_lowercase()
-                                                        .contains(&needle)
-                                                    || entry
-                                                        .host_name
-                                                        .to_lowercase()
-                                                        .contains(&needle)
-                                            })
-                                            .collect();
+                                        let filtered: Vec<ArchivedEntry> = projection
+                                            .into_filtered_entries(
+                                                selected_host.as_deref(),
+                                                &raw_query,
+                                            );
                                         if filtered.is_empty() {
                                             if failed {
                                                 return content.into_element();
                                             }
-                                            let (icon, message) =
-                                                if !needle.is_empty() || selected_host.is_some() {
-                                                    ("search", MessageId::NavigatorArchiveNoMatches)
-                                                } else {
-                                                    ("inbox", MessageId::NavigatorArchiveEmpty)
-                                                };
+                                            let (icon, message) = if !raw_query.trim().is_empty()
+                                                || selected_host.is_some()
+                                            {
+                                                ("search", MessageId::NavigatorArchiveNoMatches)
+                                            } else {
+                                                ("inbox", MessageId::NavigatorArchiveEmpty)
+                                            };
                                             return content
                                                 .child(notice(
                                                     icon,

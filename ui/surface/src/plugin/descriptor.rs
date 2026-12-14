@@ -111,6 +111,8 @@ pub struct PanelDescriptor {
     pub mount_mode: MountMode,
     pub persisted: bool,
     pub requires_backend: bool,
+    /// Whether this main page occludes retained native surfaces beneath the shell.
+    pub occludes_native: bool,
     /// Close aggregation order: smaller first (session 10, terminal 20, file 30, other 100).
     pub close_order_weight: i32,
     /// Fallback panel when a tiling leaf would otherwise be empty (session).
@@ -128,6 +130,7 @@ impl PanelDescriptor {
             mount_mode,
             persisted: false,
             requires_backend: false,
+            occludes_native: false,
             close_order_weight: 100,
             primary_candidate: false,
             label: None,
@@ -164,6 +167,11 @@ impl PanelDescriptor {
 
     pub fn with_drawer(mut self, drawer: DrawerSpec) -> Self {
         self.drawer = Some(drawer);
+        self
+    }
+
+    pub fn occludes_native(mut self, occludes: bool) -> Self {
+        self.occludes_native = occludes;
         self
     }
 }

@@ -54,7 +54,7 @@ impl Publisher {
         true
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn publish_for_test(&self, scope: ScopeStamp, publication: FilesPublication) {
         *self.latest.lock_or_recover() = Scoped {
             scope: scope.clone(),

@@ -59,10 +59,11 @@ impl LocalDraft {
                 if state.sending.try_get().is_none() {
                     return;
                 }
+                let ok = result.is_ok();
                 batch(|| {
                     match loaded {
-                        Ok(Some(doc)) if doc.draft == id => {
-                            *state.slot.borrow_mut() = Some((store, id, doc.revision));
+                        Ok(Some(doc)) if doc.draft == id || (ok && doc.intent.is_none()) => {
+                            *state.slot.borrow_mut() = Some((store, doc.draft, doc.revision));
                             state.pending.set(doc.intent.map(Into::into));
                             state.content.set(doc.content);
                             state.feedback.set(result.err());
@@ -78,7 +79,7 @@ impl LocalDraft {
         });
         self.installed.set(true);
     }
-    fn origin(&self) -> Option<DraftOrigin> {
+    pub(in crate::surface) fn origin(&self) -> Option<DraftOrigin> {
         let selected = self
             .pending
             .get()

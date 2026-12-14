@@ -1,50 +1,10 @@
 use super::super::*;
 use octarium_sync::PoisonExt;
-use octarium_ui_workspace::prewarm::Completion;
+use octarium_ui_workspace::prewarm::{Completion, PrewarmResources};
 
 pub(in crate::runtime) struct Ready {
     pub(super) observation: Observation,
-    resources: Option<Resources>,
-}
-
-struct Resources {
-    features_settled: bool,
-    deadline: Instant,
-}
-
-impl Ready {
-    fn settled(&self) -> bool {
-        self.resources
-            .as_ref()
-            .is_some_and(|resources| resources.features_settled)
-    }
-}
-
-impl Resources {
-    fn start(
-        observation: &Observation,
-        store: Option<&octarium_ui_store::ClientStore>,
-        workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
-        turn: &mut super::super::lifecycle::WorkerTurn<'_>,
-    ) -> Self {
-        let owner: Arc<dyn std::any::Any + Send + Sync> = observation.workspace.clone();
-        let target = octarium_ui_runtime::scope::PrewarmTarget {
-            service: &observation.service,
-            workspace: observation.workspace.key(),
-            root: observation.workspace.workspace_root(),
-            requests: observation.workspace.requests(),
-            owner: &owner,
-            store,
-        };
-        workers.event(
-            octarium_ui_runtime::worker::WorkerEvent::PrewarmStart { target: &target },
-            turn,
-        );
-        Self {
-            features_settled: false,
-            deadline: Instant::now() + Duration::from_secs(2),
-        }
-    }
+    resources: Option<PrewarmResources>,
 }
 
 impl Worker {
@@ -74,7 +34,7 @@ impl Worker {
         } = self;
         let workers = workspace_runtime.workers_mut();
         let candidates = octarium_ui_workspace::prewarm::candidates(
-            workspace_rows(model),
+            model.all_connected_workspaces(),
             |backend_id| model.projects_for_backend(backend_id),
             |backend_id| {
                 let control = daemons
@@ -116,36 +76,26 @@ impl Worker {
                     ui_wake,
                 };
                 if ready.resources.is_none() {
-                    ready.resources = Some(Resources::start(
-                        &ready.observation,
-                        presentation.get(),
+                    let owner: Arc<dyn std::any::Any + Send + Sync> =
+                        ready.observation.workspace.clone();
+                    let target = octarium_ui_runtime::scope::PrewarmTarget {
+                        service: &ready.observation.service,
+                        workspace: ready.observation.workspace.key(),
+                        root: ready.observation.workspace.workspace_root(),
+                        requests: ready.observation.workspace.requests(),
+                        owner: &owner,
+                        store: presentation.get(),
+                    };
+                    ready.resources = Some(PrewarmResources::start(&target, workers, &mut turn));
+                }
+                Some(ready.resources.as_mut().is_none_or(|resources| {
+                    resources.poll(
+                        ready.observation.workspace.key(),
+                        &ready.observation.service,
                         workers,
                         &mut turn,
-                    ));
-                }
-                let Some(resources) = ready.resources.as_mut() else {
-                    return Some(ready.settled());
-                };
-                if Instant::now() >= resources.deadline {
-                    workers.event(
-                        octarium_ui_runtime::worker::WorkerEvent::PrewarmCancel {
-                            workspace: ready.observation.workspace.key(),
-                            service: &ready.observation.service,
-                        },
-                        &mut turn,
-                    );
-                    resources.features_settled = true;
-                    return Some(ready.settled());
-                }
-                workers.event(
-                    octarium_ui_runtime::worker::WorkerEvent::PrewarmPoll {
-                        workspace: ready.observation.workspace.key(),
-                        service: &ready.observation.service,
-                    },
-                    &mut turn,
-                );
-                resources.features_settled = !workers.poll(&mut turn);
-                Some(ready.settled())
+                    )
+                }))
             },
             |key| {
                 model
@@ -164,12 +114,11 @@ impl Worker {
                 ui_wake,
             };
             for ready in evicted {
-                if ready.resources.is_some() {
-                    workers.event(
-                        octarium_ui_runtime::worker::WorkerEvent::PrewarmCancel {
-                            workspace: ready.observation.workspace.key(),
-                            service: &ready.observation.service,
-                        },
+                if let Some(mut resources) = ready.resources {
+                    resources.cancel(
+                        ready.observation.workspace.key(),
+                        &ready.observation.service,
+                        workers,
                         &mut turn,
                     );
                 }
@@ -218,7 +167,9 @@ impl Worker {
         daemon: ServiceId,
         result: Result<Arc<RemoteWorkspace>, Failure>,
     ) -> bool {
-        let current_daemon = workspace_rows(&self.model)
+        let current_daemon = self
+            .model
+            .all_connected_workspaces()
             .any(|row| row.key == key)
             .then(|| {
                 self.daemons
@@ -273,14 +224,4 @@ impl Connection {
             self.wake_worker();
         }
     }
-}
-
-fn workspace_rows(model: &Snapshot) -> impl Iterator<Item = &snapshot::WorkspaceRow> {
-    model.workspaces.iter().chain(
-        model
-            .daemons
-            .iter()
-            .filter(|daemon| daemon.connected)
-            .flat_map(|daemon| &daemon.workspaces),
-    )
 }

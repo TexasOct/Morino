@@ -17,7 +17,7 @@ use octarium_domain::settings::file_tree::FileTreePreferences;
 use octarium_ui_ipc::request::Requests;
 
 use crate::browser::FilesScope;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub use crate::plugin::FileCreateTicket;
 pub use crate::plugin::{FilesFeature, FilesHandle, FilesPublication, build};
 
@@ -30,6 +30,40 @@ pub trait FilesWorkspaceOwner: Send + Sync + 'static {
     fn supports_directory_patches(&self) -> bool;
     fn register_file_creation(&self) -> crate::create::FileCreateTarget;
     fn cached_session_keys(&self) -> Vec<SessionKey>;
+}
+
+impl<W: octarium_ui_runtime::scope::WorkspaceAccess> FilesWorkspaceOwner for W {
+    fn key(&self) -> &WorkspaceKey {
+        octarium_ui_runtime::scope::WorkspaceAccess::key(self)
+    }
+
+    fn workspace_root(&self) -> &Path {
+        octarium_ui_runtime::scope::WorkspaceAccess::workspace_root(self)
+    }
+
+    fn daemon_service_id(&self) -> Result<ServiceId, String> {
+        octarium_ui_runtime::scope::WorkspaceAccess::daemon_service_id(self)
+    }
+
+    fn requests(&self) -> &Arc<Requests> {
+        octarium_ui_runtime::scope::WorkspaceAccess::requests(self)
+    }
+
+    fn supports_directory_patches(&self) -> bool {
+        crate::browser::supports_directory_patches(&self.bootstrap())
+    }
+
+    fn register_file_creation(&self) -> crate::create::FileCreateTarget {
+        crate::create::FileCreateTarget::new(
+            self.requests().clone(),
+            self.key().clone(),
+            &self.bootstrap(),
+        )
+    }
+
+    fn cached_session_keys(&self) -> Vec<SessionKey> {
+        octarium_ui_runtime::scope::WorkspaceAccess::cached_session_keys(self)
+    }
 }
 
 /// Host handle for reading and persisting file-tree preferences.

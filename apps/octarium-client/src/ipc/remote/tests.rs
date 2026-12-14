@@ -170,7 +170,7 @@ fn test_client_with_lane(
         outbound,
         output_scopes,
         output_connector: None,
-        shared_resource: std::sync::OnceLock::new(),
+        shared_resources: std::sync::Mutex::new(std::collections::HashMap::new()),
         session,
         requests,
         control_lane,

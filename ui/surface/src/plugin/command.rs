@@ -79,6 +79,7 @@ pub enum HostCommand {
     CancelTabDrag,
     ShowDrawer(&'static str),
     CloseDrawer,
+    ResizeDrawer(f32),
     ToggleMaximizeSelf,
     CloseSelf,
     SwitchWorkspace(String),

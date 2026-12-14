@@ -1229,7 +1229,7 @@ fn runtime_does_not_import_migrated_features() {
         for word in tokens(prod) {
             assert!(
                 !migrated.contains(&word.as_str()),
-                "{} must not import migrated feature crate {word}; bind feature owners in adapters.rs",
+                "{} must not import migrated feature crate {word}; bind feature owners in the plugin crates via WorkspaceAccess",
                 path.display()
             );
         }

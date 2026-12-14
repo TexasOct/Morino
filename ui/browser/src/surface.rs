@@ -32,10 +32,6 @@ use crate::{
 /// The panel kind.
 pub const BROWSER_KIND: &str = tab::KIND;
 
-/// Shared URL state service registered into `FrameServices` for the shell's links modal.
-#[derive(Clone)]
-pub struct BrowserStateService(pub BrowserWindowState);
-
 /// Installs the Browser panel. The plugin owns its URL table.
 #[derive(Default)]
 pub struct BrowserPlugin {
@@ -46,16 +42,87 @@ impl BrowserPlugin {
     pub fn new() -> Self {
         Self::default()
     }
-
-    /// Return the plugin's shared URL table (must be called under a reactive runtime).
-    pub fn state(&self) -> BrowserWindowState {
-        shared_state(&self.state)
-    }
 }
 
 fn shared_state(slot: &Rc<RefCell<Option<BrowserWindowState>>>) -> BrowserWindowState {
     let mut slot = slot.borrow_mut();
     slot.get_or_insert_with(BrowserWindowState::default).clone()
+}
+
+fn register_links_rpc(host: HostBridge) {
+    let (Some(router), Some(lanes)) = (
+        host.service::<octarium_ui_surface::plugin::RpcRouter>(),
+        host.service::<octarium_ui_ipc::request::WorkspaceRequestLane>(),
+    ) else {
+        return;
+    };
+    router.register_call("browser.links", move |params| {
+        let workspace: Option<WorkspaceKey> = params
+            .get("workspace")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        let action: Option<octarium_api::workspace::BrowserLinksAction> = params
+            .get("action")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        let (Some(workspace), Some(action)) = (workspace, action) else {
+            return octarium_ui_surface::plugin::PendingRpc::failed(
+                octarium_ui_surface::plugin::RpcError::new(
+                    "invalid_params",
+                    "invalid browser.links parameters",
+                ),
+            );
+        };
+        let Some(requests) = lanes.get(&workspace) else {
+            return octarium_ui_surface::plugin::PendingRpc::failed(
+                octarium_ui_surface::plugin::RpcError::unavailable(),
+            );
+        };
+        let result = nsh_core::prelude::signal_with(
+            None::<Result<serde_json::Value, octarium_ui_surface::plugin::RpcError>>,
+            nsh_core::prelude::SignalEquals::Never,
+        );
+        let cancelled = Rc::new(std::cell::Cell::new(false));
+        let done = cancelled.clone();
+        let reply = result;
+        let task = nsh_core::prelude::spawn(async move {
+            let joined = octarium_ui_ipc::async_runtime::spawn_with_timeout(
+                std::time::Duration::from_secs(8),
+                async move { crate::ipc::browser_links(&requests, &workspace, action).await },
+            )
+            .await;
+            if done.get() {
+                return;
+            }
+            let mapped = match joined {
+                Err(error) => Err(octarium_ui_surface::plugin::RpcError::new(
+                    "worker",
+                    error.to_string(),
+                )),
+                Ok(Err(elapsed)) => Err(octarium_ui_surface::plugin::RpcError::new(
+                    "timeout",
+                    elapsed.to_string(),
+                )),
+                Ok(Ok(Err(error))) => Err(octarium_ui_surface::plugin::RpcError::new(
+                    "rpc",
+                    error.to_string(),
+                )),
+                Ok(Ok(Ok(links))) => serde_json::to_value(links).map_err(|error| {
+                    octarium_ui_surface::plugin::RpcError::new("encode", error.to_string())
+                }),
+            };
+            let _ = reply.try_set(Some(mapped));
+        });
+        let task_slot = Rc::new(RefCell::new(Some(task)));
+        octarium_ui_surface::plugin::PendingRpc::new(
+            octarium_ui_surface::plugin::next_rpc_id(),
+            result.read_only(),
+            Rc::new(move || {
+                cancelled.set(true);
+                if let Some(task) = task_slot.borrow_mut().take() {
+                    task.cancel();
+                }
+            }),
+        )
+    });
 }
 
 fn live_workspace(host: &HostBridge) -> Option<WorkspaceKey> {
@@ -119,19 +186,12 @@ fn browser_api(state: BrowserWindowState, host: &HostBridge) -> BrowserApi {
 }
 
 /// Install the shell-level [`links::Links`] context and mount its modal.
-///
-/// Must be called under the shell's reactive `Owner` before mounting pane
-/// bodies so every `BrowserInstance` discovers `Links` via `use_context`.
-pub fn links_modal(host: HostBridge) -> AnyElement {
+fn links_modal_with_state(state: BrowserWindowState, host: HostBridge) -> AnyElement {
     let links = links::Links::install();
     let feedback_host = host.clone();
     provide_context(BrowserFeedback(Rc::new(move |message, level| {
         feedback_host.dispatch(HostCommand::ShowToast { message, level });
     })));
-    let state = host
-        .service::<BrowserStateService>()
-        .map(|service| service.0.clone())
-        .unwrap_or_default();
     let api = browser_api(state, &host);
     links.modal(api, host.snapshot.locale).into_element()
 }
@@ -142,6 +202,7 @@ impl OctariumPlugin for BrowserPlugin {
     }
 
     fn register(&self, registry: &mut PluginRegistry) {
+        registry.on_frame_ready(register_links_rpc);
         registry
             .register_provider(Rc::new(BrowserProvider {
                 state: self.state.clone(),
@@ -182,12 +243,13 @@ impl PanelProvider for BrowserProvider {
         });
     }
 
+    fn mount_shell_overlay(&self, host: HostBridge) -> Option<AnyElement> {
+        Some(links_modal_with_state(shared_state(&self.state), host))
+    }
+
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
         let id = tab::tab_id(&resource).unwrap_or_default();
-        let state = host
-            .service::<BrowserStateService>()
-            .map(|service| service.0.clone())
-            .unwrap_or_else(|| shared_state(&self.state));
+        let state = shared_state(&self.state);
         let workspace = live_workspace(&host);
         let feedback_host = host.clone();
         let feedback: Rc<dyn Fn(UiText, FeedbackLevel)> = Rc::new(move |message, level| {

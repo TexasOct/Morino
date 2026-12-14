@@ -15,7 +15,7 @@ crate; its graph excludes the backend execution crates.
 | --- | --- |
 | `main.rs` | the single client entry for macOS and iOS; `cfg(target_os)` selects the platform runner, and the `appkit`/`gpui` features select the desktop host |
 | `lib.rs` | `Connection`, `RemoteClient`, `RemoteWorkspace`, `RemoteBackend` framing boundary, plus the crate-root NSH entries (`App`, `native`, `app_components`) the generated `nsh` hosts and runners call |
-| [`composition/`](src/composition.rs) | L5 plugin-catalog wiring, runtime connection bootstrap, `DaemonTransport` bridge, and workspace capability/service adapters (`plugins.rs`, `services.rs`, `adapters.rs`, `daemon_bridge.rs`) |
+| [`composition/`](src/composition.rs) | L5 plugin-catalog installation (`plugins.rs`), connection draft service adapters (`services.rs`), and business-agnostic `RpcRouter` + `WorkspaceRequestLane` bridge (`daemon_bridge.rs`) |
 | [`persistence/`](src/persistence.rs) | client-local bootstrap and persistence: Schema V2 `SurfaceLayoutStore` (`layout.rs`) and local preferences/syntax/draft adapters (`preferences.rs`) |
 | `management.rs` | the one seam onto local daemon management: `octarium-daemon-manager` on desktop, attach-only value types on mobile |
 | `ipc/` | framing, control/provisioning commands, remote workspace backends (`backend/`), and socket/TLS dial primitives (`dial/`) without daemon policy knowledge |
@@ -66,8 +66,10 @@ cargo check -p octarium-client --target aarch64-apple-ios-sim
 python3 packaging/ios_sim_package.py    # build, sign, install and launch on the iPhone simulator
 ```
 
-Tests that start a real daemon run through the fixture:
+Tests that start a real daemon or exercise cross-crate AppKit application behavior live in the root `octarium-service-tests` package and run through the fixture:
 
 ```sh
-python3 scripts/test_client_daemon.py --test client_ui
+python3 scripts/test_client_daemon.py -- cargo nextest run -p octarium-service-tests
 ```
+
+`cargo nextest run -p octarium-client --lib` runs standalone without spawning a daemon binary (plugin assembly, daemon management/pool, IPC, persistence, updates, and shell unit tests).

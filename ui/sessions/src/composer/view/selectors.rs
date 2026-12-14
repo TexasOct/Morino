@@ -298,7 +298,11 @@ fn selector(
                     dynamic(move || {
                         brand().map_or_else(
                             || view().into_element(),
-                            |mark| octarium_ui_theme::brand::composer_mark(mark).into_element(),
+                            |mark| {
+                                octarium_ui_theme::brand::composer_mark(mark)
+                                    .text_color(style::color(ColorRole::Body))
+                                    .into_element()
+                            },
                         )
                     })
                     .into_element()
@@ -612,6 +616,7 @@ fn picker_with_options(
     let open = signal(false);
     let opening = signal(0_u64);
     let trigger = style::menu_trigger()
+        .text_color(style::color(ColorRole::Body))
         .h(px(dimension::COMPOSER_ACCESSORY))
         .accessibility_state(move || AccessibilityState {
             disabled: loading(),
@@ -707,7 +712,8 @@ fn picker_with_options(
                             style::icon("chevron-down")
                                 .style_when(loading, |s| s.hidden())
                                 .w(px(dimension::COMPOSER_PICKER_ICON))
-                                .h(px(dimension::COMPOSER_PICKER_ICON)),
+                                .h(px(dimension::COMPOSER_PICKER_ICON))
+                                .text_color(style::color(ColorRole::Muted)),
                         ),
                 )
                 .child(each(
@@ -943,11 +949,13 @@ fn picker_with_options(
                                             .child(
                                                 text(move || tr(copy, action.label, &[]))
                                                     .flex_1()
-                                                    .modern_type(typography::PICKER_OPTION),
+                                                    .modern_type(typography::PICKER_OPTION)
+                                                    .text_color(style::color(ColorRole::Text)),
                                             )
                                             .child(
                                                 style::icon(action.icon)
-                                                    .size(px(dimension::MENU_ICON)),
+                                                    .size(px(dimension::MENU_ICON))
+                                                    .text_color(style::color(ColorRole::Muted)),
                                             ),
                                     ),
                             )

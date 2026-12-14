@@ -6,6 +6,7 @@ mod directory;
 mod settings;
 
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/test_support.rs"]
 pub mod test_support;
 
 #[cfg(test)]

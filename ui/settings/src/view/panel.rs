@@ -499,6 +499,18 @@ impl SettingsPanel {
                 .map(str::to_owned)
         })
     }
+
+    /// Build the neutral client-preferences projection exposed across `FrameServices`.
+    pub fn client_preferences(&self) -> octarium_ui_surface::plugin::ClientPreferencesService {
+        octarium_ui_surface::plugin::ClientPreferencesService {
+            ui_font_family: self.font_family(FontTarget::Ui),
+            resolved_ui_font_family: self.resolved_ui_font_family(),
+            editor_font_family: self.font_family(FontTarget::File),
+            mono_font_family: self.font_family(FontTarget::Terminal),
+            mono_typography: self.terminal_typography(),
+            shortcuts: self.shortcuts(),
+        }
+    }
     pub(super) fn choose_shortcuts(
         &self,
         patch: octarium_domain::settings::shortcuts::ShortcutPatch,

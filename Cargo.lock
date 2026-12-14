@@ -5112,7 +5112,6 @@ dependencies = [
  "libc",
  "nsh-base",
  "nsh-core",
- "nsh-engine",
  "nsh-ios-app",
  "nsh-platform-gpui",
  "nsh-platform-ios",
@@ -5374,7 +5373,12 @@ dependencies = [
 name = "octarium-service-tests"
 version = "0.1.0"
 dependencies = [
+ "alacritty_terminal",
  "libc",
+ "nsh-core",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "octarium-api",
  "octarium-bootstrap",
  "octarium-client",
@@ -5554,6 +5558,7 @@ dependencies = [
  "octarium-wire",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 
@@ -5647,9 +5652,11 @@ dependencies = [
  "octarium-api",
  "octarium-domain",
  "octarium-sync",
+ "octarium-transport",
  "octarium-ui-ipc",
  "octarium-ui-store",
  "octarium-ui-surface",
+ "octarium-wire",
  "serde",
  "tokio",
 ]
@@ -5671,11 +5678,13 @@ dependencies = [
  "octarium-i18n",
  "octarium-logging",
  "octarium-pi",
+ "octarium-protocol",
  "octarium-service",
  "octarium-sessions",
  "octarium-store",
  "octarium-sync",
  "octarium-test-support",
+ "octarium-transport",
  "octarium-ui-component",
  "octarium-ui-ipc",
  "octarium-ui-message",

@@ -129,7 +129,6 @@ impl Worker {
         version: RegistryVersion,
         workers: &mut octarium_ui_workspace::workers::WorkspaceWorkers,
     ) -> Result<(), String> {
-        use octarium_ui_store::{FlushOutcome, Patch, Selector};
         let control = self.daemons.control_for_service(&self.backend, service)?;
         let registry = control.registry_snapshot_at(service).map_err(detail)?;
         let lane = control.registry_client_at(service).map_err(detail)?;
@@ -155,13 +154,8 @@ impl Worker {
             };
             guards.extend(workers.prepare_archive(key, &mut turn)?);
         }
-        if let Some(store) = self.presentation.get()
-            && !matches!(
-                store.flush(Duration::from_secs(2)),
-                FlushOutcome::Durable { .. }
-            )
-        {
-            return Err("Unable to save client state before removing the project".into());
+        if let Some(store) = self.presentation.get() {
+            registry_archive::flush_before_project_removal(store)?;
         }
         let (keys, selected) = removal.commit(
             &self.workspace_lanes,
@@ -184,13 +178,7 @@ impl Worker {
         }
         if let Some(store) = self.presentation.get() {
             for key in keys {
-                let epoch = store.read(&Selector::layout(key.clone())).value.epoch;
-                store
-                    .submit(Patch::ClearWorkspaceReferences {
-                        workspace: key,
-                        epoch,
-                    })
-                    .map_err(detail)?;
+                registry_archive::sync_archived_layout(store, key, true)?;
             }
         }
         Ok(())
@@ -258,20 +246,7 @@ impl Worker {
             self.clear_archived_selection(key, workers);
         }
         if let Some(store) = self.presentation.get() {
-            use octarium_ui_store::{Patch, Selector};
-            let epoch = store.read(&Selector::layout(key.clone())).value.epoch;
-            let patch = if archived {
-                Patch::ClearWorkspaceReferences {
-                    workspace: key.clone(),
-                    epoch,
-                }
-            } else {
-                Patch::EnableWorkspaceLayout {
-                    workspace: key.clone(),
-                    epoch,
-                }
-            };
-            store.submit(patch).map_err(|e| {
+            registry_archive::sync_archived_layout(store, key.clone(), archived).map_err(|e| {
                 format!("Registry change completed; local layout update failed: {e}")
             })?;
         }

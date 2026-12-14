@@ -1221,3 +1221,155 @@ fn conversation_forwards_link_media_hosts_and_wires_composer_focus() {
     let _ = core.commit();
     assert!(CONTEXTS_OK.get());
 }
+
+#[tokio::test]
+async fn local_draft_workspace_send_clears_payload_on_success_and_keeps_draft_on_error() {
+    use crate::composer::view::DraftAttachment;
+    use crate::surface::{DraftHost, DraftOrigin, DraftWorkspaceCreator, LocalDraft};
+    use nsh_core::prelude::untracked;
+    use octarium_api::workspace::drafts::WorkspaceDraftAttachment;
+
+    let root = tempfile::tempdir().unwrap();
+    thread_local! {
+        static TEST_ROOT: RefCell<std::path::PathBuf> = RefCell::default();
+        static CREATED: RefCell<Option<(octarium_api::WorkspaceKey, u64)>> = RefCell::default();
+        static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    TEST_ROOT.set(root.path().to_path_buf());
+    CREATED.set(None);
+    DONE.set(false);
+
+    #[component]
+    fn SendHarness() -> impl IntoElement {
+        let hosts = computed(|| {
+            let registry = octarium_api::ServiceId {
+                backend: key().workspace.backend,
+                epoch: 5,
+            };
+            let proj = octarium_domain::workspace::ProjectId::from_persisted_path(
+                std::path::Path::new("/project-direct-send"),
+            )
+            .unwrap();
+            vec![DraftHost {
+                registration: None,
+                label: "Host".into(),
+                registry: registry.clone(),
+                projects: vec![(
+                    "DirectProject".into(),
+                    DraftOrigin {
+                        workspace: None,
+                        request: 1,
+                        registry,
+                        project: proj,
+                    },
+                )],
+            }]
+        });
+        let local = LocalDraft::open(TEST_ROOT.with_borrow(Clone::clone), hosts);
+        let phase = nsh_core::prelude::signal(0_u8);
+        let expected_ws = key().workspace;
+        nsh_core::prelude::effect(move || {
+            let ready = local.ready.get();
+            let sending = local.sending.get();
+            match phase.get() {
+                0 if ready && !sending => {
+                    untracked(|| {
+                        let proj = octarium_domain::workspace::ProjectId::from_persisted_path(
+                            std::path::Path::new("/project-direct-send"),
+                        )
+                        .unwrap();
+                        assert!(local.select_project(
+                            octarium_api::workspace::drafts::WorkspaceDraftProjectSelection {
+                                backend: key().workspace.backend,
+                                project: proj,
+                            }
+                        ));
+                        local.text("create workspace prompt".into());
+                        local.attachments(&[DraftAttachment {
+                            occurrence: 1,
+                            attachment: WorkspaceDraftAttachment::TextFile {
+                                name: "notes.txt".into(),
+                                text: "contents".into(),
+                            },
+                        }]);
+                        let origin = local.origin().expect("origin ready");
+                        let failing = Rc::new(DraftWorkspaceCreator(Rc::new(|_| {
+                            Box::pin(async { Err("daemon offline".to_owned()) })
+                        })));
+                        local.start_workspace_send(
+                            failing,
+                            super::DraftWorkspaceCreation {
+                                origin,
+                                title: "create workspace prompt".into(),
+                                worktree_base: None,
+                            },
+                            |ws, req| CREATED.set(Some((ws, req))),
+                        );
+                        phase.set(1);
+                    });
+                }
+                1 if !sending => {
+                    untracked(|| {
+                        assert!(CREATED.with_borrow(Option::is_none));
+                        assert_eq!(
+                            local.feedback.get_untracked().as_deref(),
+                            Some("daemon offline")
+                        );
+                        let (kept_text, kept_entries) = local.initial();
+                        assert_eq!(kept_text, "create workspace prompt");
+                        assert_eq!(kept_entries.len(), 1);
+
+                        let origin = local.origin().expect("origin ready");
+                        let ws_reply = expected_ws.clone();
+                        let succeeding = Rc::new(DraftWorkspaceCreator(Rc::new(move |_| {
+                            let ws = ws_reply.clone();
+                            Box::pin(async move { Ok((ws, 42)) })
+                        })));
+                        local.start_workspace_send(
+                            succeeding,
+                            super::DraftWorkspaceCreation {
+                                origin,
+                                title: "create workspace prompt".into(),
+                                worktree_base: None,
+                            },
+                            |ws, req| CREATED.set(Some((ws, req))),
+                        );
+                        phase.set(2);
+                    });
+                }
+                2 if !sending => {
+                    untracked(|| {
+                        assert_eq!(
+                            CREATED.with_borrow(Clone::clone),
+                            Some((expected_ws.clone(), 42))
+                        );
+                        assert_eq!(local.feedback.get_untracked(), None);
+                        let (cleared_text, cleared_entries) = local.initial();
+                        assert!(cleared_text.is_empty());
+                        assert!(cleared_entries.is_empty());
+                        phase.set(3);
+                        DONE.set(true);
+                    });
+                }
+                _ => {}
+            }
+        });
+        nsh_core::prelude::view()
+    }
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(900.), Points(700.)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<SendHarness>(|| ()));
+    for _ in 0..100 {
+        core.run_component_tasks();
+        let _ = core.commit();
+        if DONE.get() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("workspace direct send test did not settle");
+}

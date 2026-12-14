@@ -36,7 +36,7 @@ impl DockMenuSection {
 /// The leading artwork for one Dock menu row.
 pub enum DockMenuIcon {
     Named(&'static str),
-    Element(AnyElement),
+    Element(Box<AnyElement>),
 }
 
 /// One contribution to the add menu, supplied by the kind that owns it.
@@ -72,7 +72,7 @@ pub fn render(
             let label = copy.with(|i18n| i18n.borrow_mut().render(&entry.label));
             let row = match entry.icon {
                 DockMenuIcon::Named(icon) => crate::menu::action(icon, label),
-                DockMenuIcon::Element(icon) => crate::menu::action_with_icon(icon, label),
+                DockMenuIcon::Element(icon) => crate::menu::action_with_icon(*icon, label),
             };
             let kind = entry.kind;
             let id = entry.id;

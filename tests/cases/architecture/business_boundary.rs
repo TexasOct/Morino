@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::scanner::{client_root, code_only, source};
+use super::scanner::{client_root, code_only, masked_source, member_path, source};
 
 fn rust_files(root: &Path, files: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(root) else {
@@ -100,4 +100,121 @@ fn the_client_model_trait_coupling_is_a_ratchet() {
         }
     }
     assert!(found.is_empty(), "plugin models in client code: {found:?}");
+}
+
+#[test]
+fn app_host_names_no_feature_plugin_crates() {
+    let code = code_only(&source(&client_root().join("src/nsh/app_host.rs")));
+    for forbidden in [
+        "octarium_ui_files",
+        "octarium_ui_terminal",
+        "octarium_ui_git",
+        "octarium_ui_browser",
+        "octarium_ui_sessions",
+        "post_frame",
+    ] {
+        assert!(
+            !code.contains(forbidden),
+            "app_host.rs must remain feature-plugin agnostic, found {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn client_nsh_app_does_not_reach_into_terminal_or_files() {
+    let raw = source(&client_root().join("src/nsh/app.rs"));
+    let production = raw.split("#[cfg(test)]").next().unwrap_or_default();
+    let code = code_only(production);
+    for forbidden in ["octarium_ui_terminal", "octarium_ui_files"] {
+        assert!(
+            !code.contains(forbidden),
+            "nsh/app.rs must not bypass Surface contracts via {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn terminal_plugin_does_not_hardcode_file_panel_kind() {
+    let code = masked_source(
+        &source(&member_path("octarium-ui-terminal").join("src/surface.rs")),
+        false,
+    );
+    assert!(
+        !code.contains("\"file\""),
+        "ui/terminal surface plugin must delegate file opening via FileOpenHost rather than hardcoding \"file\""
+    );
+}
+
+#[test]
+fn daemon_bridge_stays_business_agnostic() {
+    let raw = source(&client_root().join("src/composition/daemon_bridge.rs"));
+    let code = code_only(&raw);
+    for forbidden in [
+        "octarium_ui_browser",
+        "octarium_ui_git",
+        "octarium_ui_files",
+        "octarium_ui_terminal",
+        "octarium_ui_sessions",
+        "octarium_ui_settings",
+        "\"browser.links\"",
+    ] {
+        assert!(
+            !code.contains(forbidden),
+            "composition/daemon_bridge.rs must remain business-agnostic, found {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn composition_plugins_only_installs_plugins() {
+    let raw = source(&client_root().join("src/composition/plugins.rs"));
+    let prod = raw.split("#[cfg(test)]").next().unwrap_or_default();
+    let code = code_only(prod);
+    for forbidden in [
+        "TerminalFontService",
+        "FileFontService",
+        "BrowserStateService",
+        "FontTarget",
+    ] {
+        assert!(
+            !code.contains(forbidden),
+            "composition/plugins.rs must only install plugins and workers, found {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn shell_and_sidebar_stay_feature_crate_agnostic() {
+    let mut files = vec![
+        client_root().join("src/nsh/shell.rs"),
+        client_root().join("src/nsh/sidebar.rs"),
+    ];
+    rust_files(&client_root().join("src/nsh/shell"), &mut files);
+    rust_files(&client_root().join("src/nsh/sidebar"), &mut files);
+    for path in files {
+        if is_test(&path) {
+            continue;
+        }
+        let raw = source(&path);
+        let prod = raw.split("#[cfg(test)]").next().unwrap_or_default();
+        let code = code_only(prod);
+        for forbidden in [
+            "octarium_ui_git",
+            "octarium_ui_browser",
+            "octarium_ui_files",
+            "octarium_ui_terminal",
+        ] {
+            assert!(
+                !code.contains(forbidden),
+                "{} must consume neutral Surface contracts instead of {forbidden}",
+                path.display()
+            );
+        }
+    }
+    let overlays = source(&client_root().join("src/nsh/shell/overlays.rs"));
+    let overlays_prod = overlays.split("#[cfg(test)]").next().unwrap_or_default();
+    assert!(
+        !code_only(overlays_prod).contains("octarium_ui_settings"),
+        "nsh/shell/overlays.rs must query PanelDescriptor::occludes_native via FrameState::main_page_occludes_native"
+    );
 }

@@ -20,7 +20,7 @@ impl Connection {
         )
     }
 
-    #[cfg(any(test, feature = "service-tests"))]
+    #[cfg(feature = "service-tests")]
     pub(crate) fn start_in(
         profile: crate::management::LocalProfile,
         client_directory: std::path::PathBuf,

@@ -16,7 +16,7 @@ use octarium_domain::workspace::WorkspaceFileId;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_surface::{
     frame::{
-        close::{CloseJob, CloseKind},
+        close::{CloseJob, CloseKind, ClosePromptItem},
         navigation_blocked,
     },
     plugin::{
@@ -45,9 +45,11 @@ pub const FILE_KIND: &str = "file";
 /// The Files drawer kind.
 pub const FILES_DRAWER_KIND: &str = "octarium.files";
 
-/// Live file font family registered in `FrameServices` by the client host.
-#[derive(Clone, Copy)]
-pub struct FileFontService(pub Memo<String>);
+/// File-tree disclosure preferences registered in `FrameServices` by the host.
+#[derive(Clone)]
+pub struct FileTreePreferencesService(
+    pub std::sync::Arc<dyn crate::runtime::FileTreePreferencesStore>,
+);
 
 /// Installs the File editor panel and Files drawer.
 #[derive(Default)]
@@ -60,57 +62,62 @@ impl FilesPlugin {
         Self::default()
     }
 
-    /// Expose workspace media loading and file link opening via Surface services.
-    pub fn install_link_services(&self, host: HostBridge) {
-        let services = host.services().clone();
-        let connected = host.snapshot.connected;
-        let active_workspace = host.snapshot.workspace_id;
-        let observe_slot = self.state.clone();
-        let scope_slot = self.state.clone();
-        let requests_slot = self.state.clone();
-        let scope_fn = Rc::new(move || {
-            let workspace = scope_slot
-                .get()
-                .and_then(|binding| binding.scope.get_untracked().workspace)
-                .or_else(|| {
-                    active_workspace
-                        .get_untracked()
-                        .and_then(|id| serde_json::from_str::<WorkspaceKey>(&id).ok())
-                });
-            workspace
-                .map(|ws| format!("{}:{}", ws.backend.as_str(), ws.workspace.as_str()).into())
-                .unwrap_or_default()
-        });
-        let image_host = ImageSourceHost::with_dynamic_scope(
-            "",
-            scope_fn,
-            register_image_loader(
-                true,
-                move || {
-                    if !connected.get_untracked() {
-                        return None;
-                    }
-                    let binding = observe_slot.get()?;
-                    let scope = binding.scope.get_untracked();
-                    let workspace = scope.workspace?;
-                    scope.service?;
-                    let root = binding.view.get_untracked().workspace_root;
-                    Some((workspace, root))
-                },
-                move |workspace| requests_slot.get()?.image_requests(workspace),
-            ),
-        );
-        services.register(Rc::new(image_host));
-
-        let open_slot = self.state.clone();
-        let open_host = host.clone();
-        let file_host = FileOpenHost {
-            label: SharedString::from("files"),
-            anchor: None,
-            open: Rc::new(move |target| open_file_link(&open_slot, &open_host, target)),
-        };
-        services.register(Rc::new(file_host));
+    #[cfg(test)]
+    pub(super) fn install_link_services(&self, host: HostBridge) {
+        install_link_services(&self.state, host);
     }
+}
+
+/// Expose workspace media loading and file link opening via Surface services.
+fn install_link_services(state: &SharedState, host: HostBridge) {
+    let services = host.services().clone();
+    let connected = host.snapshot.connected;
+    let active_workspace = host.snapshot.workspace_id;
+    let observe_slot = state.clone();
+    let scope_slot = state.clone();
+    let requests_slot = state.clone();
+    let scope_fn = Rc::new(move || {
+        let workspace = scope_slot
+            .get()
+            .and_then(|binding| binding.scope.get_untracked().workspace)
+            .or_else(|| {
+                active_workspace
+                    .get_untracked()
+                    .and_then(|id| serde_json::from_str::<WorkspaceKey>(&id).ok())
+            });
+        workspace
+            .map(|ws| format!("{}:{}", ws.backend.as_str(), ws.workspace.as_str()).into())
+            .unwrap_or_default()
+    });
+    let image_host = ImageSourceHost::with_dynamic_scope(
+        "",
+        scope_fn,
+        register_image_loader(
+            true,
+            move || {
+                if !connected.get_untracked() {
+                    return None;
+                }
+                let binding = observe_slot.get()?;
+                let scope = binding.scope.get_untracked();
+                let workspace = scope.workspace?;
+                scope.service?;
+                let root = binding.view.get_untracked().workspace_root;
+                Some((workspace, root))
+            },
+            move |workspace| requests_slot.get()?.image_requests(workspace),
+        ),
+    );
+    services.register(Rc::new(image_host));
+
+    let open_slot = state.clone();
+    let open_host = host;
+    let file_host = FileOpenHost {
+        label: SharedString::from("files"),
+        anchor: None,
+        open: Rc::new(move |target| open_file_link(&open_slot, &open_host, target)),
+    };
+    services.register(Rc::new(file_host));
 }
 
 fn normalize_path(path: &std::path::Path) -> Option<std::path::PathBuf> {
@@ -253,6 +260,8 @@ impl OctariumPlugin for FilesPlugin {
                 state: self.state.clone(),
             }))
             .expect("the files drawer kind is registered once");
+        let link_state = self.state.clone();
+        registry.on_frame_ready(move |host| install_link_services(&link_state, host));
     }
 }
 
@@ -315,6 +324,14 @@ impl PanelProvider for FileProvider {
 
     fn merge_key(&self, resource: &ResourceKey) -> Option<String> {
         Some(resource.key.clone())
+    }
+
+    fn close_summary(&self, targets: &[&dyn PanelInstance]) -> Option<ClosePromptItem> {
+        let documents = targets
+            .iter()
+            .map(|panel| !matches!(panel.close_kind(), CloseKind::Direct))
+            .collect();
+        crate::view::files::close_summary(&crate::view::files::CloseSnapshot { documents })
     }
 
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
@@ -410,8 +427,11 @@ impl PanelInstance for FileInstance {
             self.state.line_jump,
             self.host.snapshot.locale,
         );
-        if let Some(file_font) = self.host.service::<FileFontService>() {
-            let family = file_font.0;
+        if let Some(prefs) = self
+            .host
+            .service::<octarium_ui_surface::plugin::ClientPreferencesService>()
+        {
+            let family = prefs.editor_font_family;
             return view()
                 .flex_col()
                 .flex_1()
@@ -443,7 +463,16 @@ impl PanelInstance for FileInstance {
     }
 
     fn close_kind(&self) -> CloseKind {
-        CloseKind::Direct
+        if !self.dirty.get_untracked() {
+            return CloseKind::Direct;
+        }
+        let connected = self.host.snapshot.connected.get_untracked();
+        let prompt = crate::view::files::file_close_prompt(&self.name, connected);
+        if connected {
+            CloseKind::Decide(prompt)
+        } else {
+            CloseKind::Confirm(prompt)
+        }
     }
 
     fn begin_close(&self) -> Result<Option<Box<dyn CloseJob>>, String> {

@@ -162,18 +162,8 @@ objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
 
 
 [[test]]
-harness = false
-name    = "window_reentry"
-path    = "tests/window_reentry.rs"
-
-[[test]]
 name = "architecture"
 path = "../../tests/cases/architecture.rs"
-
-[[test]]
-harness = false
-name    = "composer_metrics"
-path    = "tests/composer_metrics.rs"
 
 [[test]]
 harness           = false
@@ -195,9 +185,5 @@ required-features = ["gpui-probes"]
 [dev-dependencies]
 octarium-ui-files    = { workspace = true, features = ["test-support"] }
 octarium-ui-git      = { workspace = true, features = ["test-support"] }
-octarium-ui-message  = { workspace = true, features = ["test-support"] }
-octarium-ui-sessions = { workspace = true, features = ["test-support"] }
 octarium-ui-terminal = { workspace = true, features = ["test-support"] }
-# Provider-free interaction probe: real engine queue/commit, no native runner.
-nsh-engine.workspace = true
 octarium-store       = { workspace = true, features = ["test-support"] }

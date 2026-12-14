@@ -568,7 +568,7 @@ impl FrameState {
         services: FrameServices,
         viewport: [f32; 4],
     ) -> Self {
-        Self {
+        let mut frame = Self {
             registry,
             snapshot,
             services,
@@ -591,7 +591,10 @@ impl FrameState {
             modals: Vec::new(),
             pending_workspace: None,
             drag: crate::frame::drag::DragCoordinator::default(),
-        }
+        };
+        let host = frame.host_bridge();
+        frame.registry.notify_frame_ready(host);
+        frame
     }
 
     pub fn registry(&self) -> &PluginRegistry {
@@ -678,6 +681,23 @@ impl FrameState {
 
     pub fn main_page(&self) -> Option<&InstanceKey> {
         self.main_page.as_ref()
+    }
+
+    /// Whether the active main page declares that it occludes native panels.
+    pub fn main_page_occludes_native(&self) -> bool {
+        self.main_page
+            .as_ref()
+            .and_then(|key| self.registry.descriptor(key.resource.kind))
+            .is_some_and(|descriptor| descriptor.occludes_native)
+    }
+
+    /// Collect shell-level overlays declared by installed panel providers.
+    pub fn mount_shell_overlays(&self) -> Vec<nsh_core::prelude::AnyElement> {
+        let host = self.host_bridge();
+        self.registry
+            .providers()
+            .filter_map(|provider| provider.mount_shell_overlay(host.clone()))
+            .collect()
     }
 
     pub fn close_queue(&self) -> &CloseQueue {
@@ -898,11 +918,15 @@ impl FrameState {
             let bounds = visible
                 .then(|| rects.get(&instance.leaf).copied())
                 .flatten();
+            let focused = match instance.slot {
+                SurfaceSlot::MainPage => visible,
+                _ => visible && instance.leaf == active,
+            };
             facts.insert(
                 instance.key.clone(),
                 InstanceFacts {
                     visible,
-                    focused: visible && instance.leaf == active,
+                    focused,
                     bounds,
                     maximized,
                     header_visible: !(compact
@@ -1464,11 +1488,10 @@ impl FrameState {
                 },
             );
         }
-        if self.drawer.active != Some(id) {
-            self.drawer.width = None;
-            if let Some(previous) = self.drawer.active {
-                self.remove_drawer_instances(previous);
-            }
+        if self.drawer.active != Some(id)
+            && let Some(previous) = self.drawer.active
+        {
+            self.remove_drawer_instances(previous);
         }
         self.drawer.active = Some(id);
         self.drawer.docked_open = true;
@@ -1482,7 +1505,6 @@ impl FrameState {
         self.drawer.active = None;
         self.drawer.docked_open = false;
         self.drawer.overlay_open = false;
-        self.drawer.width = None;
         self.drawer.reveal = 1.0;
         if let Some(id) = active {
             self.remove_drawer_instances(id);
@@ -1755,6 +1777,12 @@ impl FrameState {
             HostCommand::ShowDrawer(id) => self.show_drawer(id),
             HostCommand::CloseDrawer => {
                 self.close_drawer();
+                Ok(())
+            }
+            HostCommand::ResizeDrawer(width) => {
+                if width.is_finite() {
+                    self.set_drawer_width(Some(width));
+                }
                 Ok(())
             }
             HostCommand::ToggleMaximizeSelf => {

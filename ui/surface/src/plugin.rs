@@ -9,6 +9,7 @@ mod descriptor;
 mod event;
 mod guard;
 mod native;
+mod preferences;
 mod registry;
 mod request;
 mod resource;
@@ -24,8 +25,8 @@ pub use bridge::{
 };
 pub use command::{HostCommand, ModalRequest, PlacementHint};
 pub use daemon::{
-    BinaryStream, DaemonBridge, DaemonTransport, LinkFacts, PendingRpc, RpcError, RpcEvent,
-    RpcSubscription,
+    BinaryStream, DaemonBridge, DaemonTransport, LinkFacts, PendingRpc, RpcCallHandler, RpcError,
+    RpcEvent, RpcRouter, RpcSubscription, next_rpc_id,
 };
 pub use demand::{DemandHandle, DemandKey, DemandLedger};
 pub use descriptor::{
@@ -35,6 +36,7 @@ pub use descriptor::{
 pub use event::{DomainEvent, EventBus, EventSubscription};
 pub use guard::{GuardArbitrator, GuardKind, GuardLease, GuardSnapshot};
 pub use native::{NativeBodyCx, NativeHost};
+pub use preferences::ClientPreferencesService;
 pub use registry::{PluginRegistry, RegistryError};
 pub use request::RequestBus;
 pub use resource::ResourceKey;
@@ -45,7 +47,9 @@ pub use r#trait::{
 };
 pub use worker::{Worker, WorkerCx, WorkerHandle, WorkerRegistry};
 pub use worker_daemon::{DaemonWorker, SendBinaryStream, WorkerReply};
-pub use workspace::WorkspaceOpen;
+pub use workspace::{
+    WorkspaceOpen, WorkspaceVcsProvider, WorkspaceVcsService, WorkspaceVcsSummary,
+};
 
 #[cfg(test)]
 mod tests;

@@ -228,3 +228,83 @@ fn image_and_model_are_sent_separately_from_the_caption() {
     assert_eq!(first.images.len(), 1);
     assert_eq!(first.images[0].display_name.as_deref(), Some("sample.png"));
 }
+
+#[test]
+fn queue_workspace_first_session_waits_for_matching_attached_scope_and_abandons_when_superseded() {
+    let runtime = Runtime::default();
+    let _enter = runtime.enter();
+    let target = key().workspace;
+    let service = octarium_api::ServiceId {
+        backend: target.backend.clone(),
+        epoch: 9,
+    };
+    let drafts = Drafts::new();
+    let (mailbox, inbox) = crate::controller::mailbox::channel();
+    let receipt = FirstPromptReceipt::default();
+    let first = FirstSession {
+        initial: Default::default(),
+        text: "hello workspace".into(),
+        images: Vec::new(),
+        receipt: receipt.clone(),
+    };
+    drafts.queue_workspace_first_session(target.clone(), 12, first);
+
+    // Older request keeps waiting.
+    let stale_scope = ScopeStamp {
+        request: 11,
+        service: Some(service.clone()),
+        workspace: Some(target.clone()),
+    };
+    assert_eq!(drafts.poll_workspace_creation(&stale_scope, &mailbox), None);
+    assert!(inbox.take_creation().is_none());
+    assert!(receipt.lock_or_recover().is_none());
+
+    // Matching request still opening (service == None) keeps waiting.
+    let opening_scope = ScopeStamp {
+        request: 12,
+        service: None,
+        workspace: Some(target.clone()),
+    };
+    assert_eq!(
+        drafts.poll_workspace_creation(&opening_scope, &mailbox),
+        None
+    );
+    assert!(inbox.take_creation().is_none());
+    assert!(receipt.lock_or_recover().is_none());
+
+    // Attached matching scope submits FirstSession immediately.
+    let attached_scope = ScopeStamp {
+        request: 12,
+        service: Some(service.clone()),
+        workspace: Some(target.clone()),
+    };
+    assert_eq!(
+        drafts.poll_workspace_creation(&attached_scope, &mailbox),
+        None
+    );
+    let creation = inbox.take_creation().expect("first session submitted");
+    assert_eq!(creation.workspace, target);
+    assert_eq!(creation.first.unwrap().text, "hello workspace");
+    assert!(drafts.busy.get());
+
+    // Superseded queued workspace marks its receipt failed without submitting.
+    let receipt2 = FirstPromptReceipt::default();
+    let first2 = FirstSession {
+        initial: Default::default(),
+        text: "superseded".into(),
+        images: Vec::new(),
+        receipt: receipt2.clone(),
+    };
+    drafts.queue_workspace_first_session(target.clone(), 20, first2);
+    let superseded_scope = ScopeStamp {
+        request: 21,
+        service: Some(service),
+        workspace: Some(target),
+    };
+    assert_eq!(
+        drafts.poll_workspace_creation(&superseded_scope, &mailbox),
+        None
+    );
+    assert!(inbox.take_creation().is_none());
+    assert_eq!(*receipt2.lock_or_recover(), Some(false));
+}

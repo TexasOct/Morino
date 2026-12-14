@@ -23,6 +23,7 @@ pub(crate) mod exit_probe;
         )
     )
 ))]
+#[path = "../tests/support/updates_fixture.rs"]
 mod fixture;
 #[cfg(all(
     target_os = "macos",
@@ -258,22 +259,6 @@ impl Updates {
             snapshot,
             admission: Mutex::default(),
         }))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn fixture_available() -> Self {
-        let (raw, signature) = fixture::MAC;
-        let candidate = fixture::policy(false)
-            .verify(raw, signature, "2026-01-01T00:00:00Z".parse().unwrap())
-            .unwrap()
-            .candidate
-            .unwrap();
-        let service = Self::new(None);
-        service
-            .0
-            .snapshot
-            .send_modify(|s| s.status = Status::Available(candidate));
-        service
     }
 
     pub(crate) fn snapshot(&self) -> Snapshot {

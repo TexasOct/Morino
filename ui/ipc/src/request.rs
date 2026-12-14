@@ -99,6 +99,25 @@ pub struct Requests {
     request_counter: RequestCounter,
 }
 
+pub type WorkspaceRequestLookup =
+    Arc<dyn Fn(&octarium_api::WorkspaceKey) -> Option<Arc<Requests>> + Send + Sync>;
+
+/// Neutral lookup service providing the active request lane for a workspace.
+#[derive(Clone)]
+pub struct WorkspaceRequestLane(pub WorkspaceRequestLookup);
+
+impl WorkspaceRequestLane {
+    pub fn new(
+        lookup: impl Fn(&octarium_api::WorkspaceKey) -> Option<Arc<Requests>> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(lookup))
+    }
+
+    pub fn get(&self, workspace: &octarium_api::WorkspaceKey) -> Option<Arc<Requests>> {
+        (self.0)(workspace)
+    }
+}
+
 impl Drop for Requests {
     fn drop(&mut self) {
         self.control_lane.owner_dropped();

@@ -36,6 +36,7 @@ pub mod execution_reservations;
 mod services;
 
 #[cfg(test)]
+#[path = "../tests/support/test_support.rs"]
 mod test_support;
 #[cfg(test)]
 mod tests;

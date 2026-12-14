@@ -21,8 +21,10 @@ impl Drop for RestoreClips {
 
 /// Deferred Dock rows must capture clipping before leaving the construction
 /// scope, then enter it under their own retained owner (never a wrapper owner).
+#[cfg(test)]
 #[derive(Clone)]
 pub(in crate::nsh) struct CapturedClips(Clips);
+#[cfg(test)]
 impl CapturedClips {
     pub(in crate::nsh) fn enter(&self) -> RestoreClips {
         let restore = RestoreClips(use_context::<Clips>().unwrap_or_default());
@@ -31,6 +33,7 @@ impl CapturedClips {
     }
 }
 
+#[cfg(test)]
 pub(in crate::nsh) fn capture_clips() -> Option<CapturedClips> {
     use_context::<Presentation>().map(|_| CapturedClips(use_context::<Clips>().unwrap_or_default()))
 }

@@ -28,6 +28,7 @@ pub(in crate::runtime) struct AddProject {
 }
 
 impl Connection {
+    #[cfg(feature = "service-tests")]
     pub(crate) fn workspace_lane(
         &self,
         workspace: &WorkspaceKey,

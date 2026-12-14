@@ -317,23 +317,6 @@ static SESSION_READING: EventSpec = EventSpec::new(
     ],
 );
 
-pub(crate) fn session_reading_ready(
-    selection_id: u64,
-    pane: u64,
-    source: &'static str,
-    duration: Duration,
-) {
-    if let Some(logger) = logger() {
-        logger.emit(&SESSION_READING, &LogContext::new(), |fields| {
-            fields
-                .unsigned("selection_id", selection_id)
-                .unsigned("pane", pane)
-                .label("source", source)
-                .unsigned("duration_us", duration.as_micros() as u64);
-        });
-    }
-}
-
 static INVENTORY: &[&EventSpec] = &[
     &WORKSPACE_SELECTION,
     &SESSION_READING,
@@ -406,14 +389,6 @@ fn install(logger: Logger) {
     let _ = LOGGER.set(logger);
 }
 
-#[cfg(test)]
-pub(crate) fn start_workspace_probe() -> Option<LoggingGuard> {
-    std::env::var_os("OCTARIUM_WORKSPACE_PROBE_LOG")?;
-    let guard = start_logging(options().with_files(false)).expect("workspace probe logging");
-    install(guard.logger());
-    Some(guard)
-}
-
 /// The installed logger, when diagnostics were admitted at startup.
 pub(crate) fn logger() -> Option<Logger> {
     LOGGER.get().cloned()
@@ -444,6 +419,7 @@ fn completed(duration: Duration, success: bool) {
 
 /// Record delivery metadata only. Authored text can contain user data and must
 /// never enter durable logs, including when a burst waits for the next toast slot.
+#[cfg(test)]
 pub(crate) fn ui_feedback(level: octarium_ui_theme::design::FeedbackLevel, queued: bool) {
     emit(&UI_FEEDBACK, |fields| {
         fields.label("outcome", if queued { "queued" } else { "admitted" });

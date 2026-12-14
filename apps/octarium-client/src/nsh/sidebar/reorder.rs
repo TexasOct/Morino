@@ -13,12 +13,9 @@ use octarium_domain::workspace::ProjectId;
 use octarium_ui_store::{
     Patch, ProjectKey, ProjectListOrderIntent, ProjectOrderIntent, Revision, Selector,
 };
-use octarium_ui_workspace::{
-    controller::{
-        ProjectScope,
-        order::{Grouping, MoveProject, MoveWithinProject, OrderView, ProjectListView},
-    },
-    snapshot::Snapshot,
+use octarium_ui_workspace::controller::{
+    ProjectScope,
+    order::{Grouping, MoveProject, MoveWithinProject, OrderView, ProjectListView},
 };
 
 use super::model::{Mode, Row, Target};
@@ -280,24 +277,6 @@ impl WorkspaceOrder {
     }
 }
 
-fn registry_for_row(
-    model: &Snapshot,
-    request: u64,
-    service: &ServiceId,
-) -> Option<Option<RegistryVersion>> {
-    if model.matches_registry(request, service) {
-        return Some(model.registry_version.clone());
-    }
-    if model.connected && model.request == request {
-        return model
-            .daemons
-            .iter()
-            .find(|d| !d.primary && d.connected && d.service.as_ref() == Some(service))
-            .map(|d| d.registry_version.clone());
-    }
-    None
-}
-
 fn visible_projects_for_row(row: &Row, rows: &[Row]) -> Option<(ServiceId, Vec<ProjectKey>)> {
     let service = row.service.clone()?;
     let visible = rows
@@ -475,7 +454,7 @@ impl DragFlight {
         let registry = state
             .link
             .model
-            .with_untracked(|m| registry_for_row(m, row.request, &service))?;
+            .with_untracked(|m| m.registry_version_for_row(row.request, &service))?;
         let saved = state
             .presentation()?
             .read(&Selector::project_order(service.backend.clone()));

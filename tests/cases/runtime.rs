@@ -25,6 +25,7 @@ use octarium_ui_git::{
     runtime::GitHandle,
 };
 use octarium_ui_ipc::async_runtime;
+use octarium_ui_sessions::runtime::SessionsWorkspaceOwner as _;
 use octarium_ui_workspace::snapshot::{Snapshot, Status};
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 
@@ -1593,7 +1594,7 @@ fn prewarmed_detail_can_seed_reading_before_window_demand() {
         if let Some(snapshot) = controller.workspace_observation().snapshot {
             details.poll_prewarm_details(
                 snapshot,
-                &reader.session_detail_workspace(),
+                &reader.detail_workspace(),
                 std::slice::from_ref(&session),
                 std::task::Waker::noop(),
             );

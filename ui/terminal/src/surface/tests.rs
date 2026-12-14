@@ -250,3 +250,48 @@ fn a_close_job_is_polled_once_per_frame_as_a_task() {
         TaskPoll::Ready(CloseProgress::Closed)
     );
 }
+
+#[test]
+fn terminal_file_links_delegate_through_file_open_service() {
+    use octarium_ui_surface::plugin::HostCommand;
+    use octarium_ui_text::markdown::{FileOpenHost, FileTarget};
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+
+    let commands: Rc<RefCell<Vec<HostCommand>>> = Rc::default();
+    let recorded_commands = commands.clone();
+    let host = HostBridge::new(
+        snapshot(),
+        HostDependencies::new(Rc::new(move |cmd| {
+            recorded_commands.borrow_mut().push(cmd);
+        })),
+    );
+    let target = FileTarget {
+        original: "src/main.rs#L12".into(),
+        path: "src/main.rs".into(),
+        line: Some(12),
+        column: None,
+    };
+
+    assert!(!super::open_file_link(&host, &target));
+    assert!(commands.borrow().is_empty());
+
+    let opened: Rc<RefCell<Vec<std::path::PathBuf>>> = Rc::default();
+    let recorded_paths = opened.clone();
+    host.services().register(Rc::new(FileOpenHost {
+        label: "files".into(),
+        anchor: None,
+        open: Rc::new(move |file| {
+            recorded_paths.borrow_mut().push(file.path.clone());
+            true
+        }),
+    }));
+
+    assert!(super::open_file_link(&host, &target));
+    assert_eq!(
+        opened.borrow().as_slice(),
+        &[std::path::PathBuf::from("src/main.rs")]
+    );
+    assert!(commands.borrow().is_empty());
+}

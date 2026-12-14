@@ -9,7 +9,11 @@ use crate::frame::{
 use crate::plugin::{
     AddMenuIcon, DragPolicy, HostCommand, InstanceKey, PlacementHint, SurfaceSlot,
 };
-use nsh_core::{geometry::Axis, keymap::When, overlay::Align, prelude::*};
+use nsh_base::{HandleEdge, ResizeHandleState, resize_handle};
+use nsh_core::{
+    AccessibilityActionDef, AccessibilityValue, geometry::Axis, keymap::When, overlay::Align,
+    prelude::*,
+};
 use octarium_i18n::message::MessageId;
 use octarium_ui_component::menu::{
     fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator, reactive_menu_item,
@@ -98,7 +102,10 @@ impl WorkspaceFrame {
         if chrome_changed {
             self.chrome_version = self.chrome_version.wrapping_add(1);
         }
-        let drawer_changed = self.layers.drawer != next.drawer || self.last_main_page != main_page;
+        let drawer_changed = self.layers.drawer.mode != next.drawer.mode
+            || self.layers.drawer.visible != next.drawer.visible
+            || self.layers.drawer.segments != next.drawer.segments
+            || self.last_main_page != main_page;
         if drawer_changed {
             self.drawer_version = self.drawer_version.wrapping_add(1);
         }
@@ -121,6 +128,11 @@ impl WorkspaceFrame {
 
     pub fn retained(&self) -> &RetainedLayerHost {
         &self.retained
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drawer_version(&self) -> u64 {
+        self.drawer_version
     }
 
     /// Apply commands plugins queued, then re-project.
@@ -373,7 +385,7 @@ impl WorkspaceFrame {
                     let frame = drawer.borrow();
                     let stage = &frame.layers.drawer;
                     if stage.visible && frame.state.main_page().is_none() {
-                        frame.drawer_layer(stage)
+                        frame.drawer_layer(stage, drawer.clone(), revision)
                     } else {
                         view().hidden()
                     }
@@ -834,7 +846,7 @@ impl WorkspaceFrame {
                                         .h(px(dimension::MENU_ICON))
                                         .text_color(style::color(ColorRole::Quiet))
                                         .into_element(),
-                                    AddMenuIcon::Element(el) => el,
+                                    AddMenuIcon::Element(el) => *el,
                                 };
                                 let sink = add_sink.clone();
                                 let id = entry.id;
@@ -1080,15 +1092,27 @@ impl WorkspaceFrame {
             .child(body)
     }
 
-    fn drawer_layer(&self, stage: &DrawerStage) -> View {
+    fn drawer_layer(
+        &self,
+        stage: &DrawerStage,
+        frame_ref: Rc<RefCell<Self>>,
+        revision: ReadSignal<u64>,
+    ) -> View {
         let content = self.drawer_content(stage);
+        let width_frame = frame_ref.clone();
+        let live_width = computed(move || {
+            revision.get();
+            width_frame.borrow().layers.drawer.effective_width()
+        });
         match stage.mode {
             DrawerLayoutMode::Docked => view()
+                .relative()
                 .flex_none()
                 .h(relative(1.0))
-                .w(px(stage.effective_width()))
+                .w(move || px(live_width.get()))
                 .overflow_hidden()
-                .child(content),
+                .child(content)
+                .child(drawer_resize_grip(frame_ref, revision, live_width)),
             DrawerLayoutMode::Overlay => {
                 let sink = self.state.command_sink();
                 view()
@@ -1116,7 +1140,7 @@ impl WorkspaceFrame {
                             .right(px(0.0))
                             .top(px(0.0))
                             .bottom(px(0.0))
-                            .w(px(stage.effective_width()))
+                            .w(move || px(live_width.get()))
                             .child(content),
                     )
             }
@@ -1259,4 +1283,174 @@ impl WorkspaceFrame {
         }
         content
     }
+}
+
+fn drawer_resize_grip(
+    frame_ref: Rc<RefCell<WorkspaceFrame>>,
+    revision: ReadSignal<u64>,
+    width: Memo<f32>,
+) -> impl IntoElement {
+    let interaction = signal(ResizeHandleState::Idle);
+    let drag_origin = signal(None::<f32>);
+    let (sink, locale, guards) = {
+        let frame = frame_ref.borrow();
+        (
+            frame.state.command_sink(),
+            frame.state.snapshot().locale,
+            frame.state.guards().clone(),
+        )
+    };
+    let changes = guards.snapshot();
+    let blocked_frame = frame_ref.clone();
+    let blocked = computed(move || {
+        revision.get();
+        changes.get();
+        blocked_frame.borrow().state.close_queue().pending() > 0
+            || super::navigation_blocked(&guards)
+    });
+    let clamp_frame = frame_ref.clone();
+    let bounds = move || {
+        let frame = clamp_frame.borrow();
+        let stage = &frame.layers.drawer;
+        (stage.min_width, stage.max_width)
+    };
+    let clamp = {
+        let bounds = bounds.clone();
+        move |proposed: f32| {
+            let (min_w, max_w) = bounds();
+            if max_w >= min_w {
+                proposed.clamp(min_w, max_w)
+            } else {
+                proposed.max(0.0)
+            }
+        }
+    };
+    let a11y_bounds = bounds;
+    let a11y_clamp = clamp.clone();
+    let move_clamp = clamp.clone();
+    let end_clamp = clamp;
+    let a11y_sink = sink.clone();
+    let move_sink = sink.clone();
+    let end_sink = sink;
+    let highlighted = move || !blocked.get() && interaction.get() != ResizeHandleState::Idle;
+    let dragging = move || drag_origin.get().is_some();
+
+    style::resize_target()
+        .disabled_style(|s| s.opacity(1.0))
+        .group_named("drawer-resize")
+        .absolute()
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .left(px(0.0))
+        .z_index(4)
+        .w(px(dimension::DRAWER_RESIZE_TARGET))
+        .disabled(move || blocked.get())
+        .optional_label(move || {
+            Some(
+                locale
+                    .with(|i| i.borrow_mut().tr(MessageId::ShellResizeInspector, &[]))
+                    .into(),
+            )
+        })
+        .accessibility_value(move || {
+            revision.get();
+            let (min_w, max_w) = a11y_bounds();
+            Some(AccessibilityValue {
+                min: Some(min_w),
+                max: Some(max_w),
+                now: Some(width.get()),
+                ..Default::default()
+            })
+        })
+        .accessibility_actions(vec![
+            AccessibilityActionDef {
+                name: "increment".into(),
+                label: None,
+            },
+            AccessibilityActionDef {
+                name: "decrement".into(),
+                label: None,
+            },
+        ])
+        .on_accessibility_action(move |action: &str| {
+            if blocked.get_untracked() {
+                return;
+            }
+            let delta = match action {
+                "increment" => dimension::RESIZE_STEP,
+                "decrement" => -dimension::RESIZE_STEP,
+                _ => return,
+            };
+            let target = a11y_clamp(width.get_untracked() + delta);
+            a11y_sink(HostCommand::ResizeDrawer(target));
+        })
+        .child(
+            view()
+                .w_full()
+                .h_full()
+                .accessibility_elements_hidden(true)
+                .child(
+                    resize_handle()
+                        .edge(HandleEdge::Leading)
+                        .w(px(dimension::DRAWER_RESIZE_TARGET))
+                        .child(
+                            view()
+                                .pointer_events(PointerEvents::None)
+                                .relative()
+                                .w_full()
+                                .h_full()
+                                .justify_center()
+                                .items_start()
+                                .pl(px(2.0))
+                                .child(
+                                    view()
+                                        .w(px(2.0))
+                                        .h(px(24.0))
+                                        .rounded_full()
+                                        .bg(style::tint(ColorRole::Text, 0.14))
+                                        .style_when(highlighted, |s| {
+                                            s.w(px(3.0))
+                                                .h(px(32.0))
+                                                .bg(style::tint(ColorRole::Text, 0.45))
+                                        })
+                                        .style_when(dragging, |s| {
+                                            s.w(px(3.5))
+                                                .h(px(40.0))
+                                                .bg(style::color(ColorRole::Accent))
+                                        })
+                                        .group_focus_visible_named("drawer-resize", |s| {
+                                            s.bg(style::color(ColorRole::Focus))
+                                                .outline(px(dimension::BORDER))
+                                                .outline_offset(px(1.0))
+                                                .outline_color(style::color(ColorRole::Focus))
+                                        }),
+                                ),
+                        )
+                        .disabled(move || blocked.get())
+                        .on_state_change(move |state: &ResizeHandleState| interaction.set(*state))
+                        .on_drag_start(move || {
+                            if !blocked.get_untracked() {
+                                drag_origin.set(Some(width.get_untracked()));
+                            }
+                        })
+                        .on_drag_move(move |offset: &Points| {
+                            if !blocked.get_untracked()
+                                && let Some(origin) = drag_origin.get_untracked()
+                                && offset.0.is_finite()
+                            {
+                                move_sink(HostCommand::ResizeDrawer(move_clamp(origin - offset.0)));
+                            }
+                        })
+                        .on_drag_end(move |offset: &Points| {
+                            let allowed = !blocked.get_untracked();
+                            if allowed
+                                && let Some(origin) = drag_origin.get_untracked()
+                                && offset.0.is_finite()
+                            {
+                                end_sink(HostCommand::ResizeDrawer(end_clamp(origin - offset.0)));
+                            }
+                            drag_origin.set(None);
+                        }),
+                ),
+        )
 }

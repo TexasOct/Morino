@@ -96,9 +96,16 @@ fn is_generated_include(invocation: &str, environment: &str, filename: &str) -> 
         && words == tokens("include!(concat!(env!()))")
 }
 
+fn is_test_or_support_gate(attr: &str) -> bool {
+    attr.contains("cfg(test)")
+        || attr.contains("feature = \"service-tests\"")
+        || attr.contains("feature = \"test-support\"")
+        || attr.contains("feature = \"ota-preview\"")
+}
+
 // A module's name equals its file name, so production code declares `mod foo;`
 // beside `foo.rs`. `#[path]` remaps that identity and is reserved for test
-// modules (`#[cfg(test)]`, `tests/`, `*/tests.rs`).
+// modules (`#[cfg(test)]`, `service-tests`/`test-support` seams, `tests/`, `*/tests.rs`).
 fn path_registrations_without_test_gate(input: &str) -> Vec<String> {
     let code = masked_source(input, false);
     let lines: Vec<&str> = code.lines().collect();
@@ -108,13 +115,27 @@ fn path_registrations_without_test_gate(input: &str) -> Vec<String> {
         if !trimmed.starts_with("#[path") {
             continue;
         }
-        let gated = lines[..index]
-            .iter()
-            .rev()
-            .map(|line| line.trim())
-            .take_while(|line| line.starts_with("#["))
-            .any(|line| line.contains("cfg(test)"));
-        if !gated {
+        let mut attr_lines = Vec::new();
+        let mut i = index;
+        let mut in_multiline_attr = false;
+        while i > 0 {
+            i -= 1;
+            let prev = lines[i].trim();
+            if prev.is_empty() && !in_multiline_attr {
+                continue;
+            }
+            if prev.starts_with("#[") {
+                attr_lines.push(prev);
+                in_multiline_attr = false;
+            } else if prev.ends_with(")]") || prev.ends_with(']') || in_multiline_attr {
+                attr_lines.push(prev);
+                in_multiline_attr = true;
+            } else {
+                break;
+            }
+        }
+        let joined = attr_lines.into_iter().rev().collect::<Vec<_>>().join(" ");
+        if !is_test_or_support_gate(&joined) {
             ungated.push(format!("{}: {trimmed}", index + 1));
         }
     }

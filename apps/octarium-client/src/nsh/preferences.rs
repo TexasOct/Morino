@@ -64,8 +64,21 @@ fn preferred_languages() -> Vec<String> {
 pub(super) struct InstalledPreferences {
     pub settings: SettingsPanel,
     pub copy: Locale,
-    pub file_tree: Option<Arc<dyn octarium_ui_files::runtime::FileTreePreferencesStore>>,
-    pub syntax: Option<octarium_ui_syntax::service::SyntaxService>,
+    file_tree: Option<Arc<dyn octarium_ui_files::runtime::FileTreePreferencesStore>>,
+    syntax: Option<octarium_ui_syntax::service::SyntaxService>,
+}
+
+impl InstalledPreferences {
+    pub fn register_services(&self, host: &super::app_host::AppHost) {
+        if let Some(preferences) = &self.file_tree {
+            host.register_service(Rc::new(
+                octarium_ui_files::surface::FileTreePreferencesService(preferences.clone()),
+            ));
+        }
+        if let Some(syntax) = &self.syntax {
+            host.register_service(Rc::new(syntax.clone()));
+        }
+    }
 }
 
 pub(super) fn install(

@@ -46,7 +46,7 @@ pub(crate) struct Connection {
     pub(in crate::runtime) projects: SyncSender<workspace::AddProject>,
     /// Active workspace lanes, keyed by backend + workspace so cross-daemon
     /// image and file readers resolve the owning daemon directly.
-    pub(in crate::runtime) workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
+    pub(crate) workspace_lanes: Arc<WorkspaceOwner<RemoteWorkspace>>,
 }
 
 /// The feature handles one connection owns, named explicitly.

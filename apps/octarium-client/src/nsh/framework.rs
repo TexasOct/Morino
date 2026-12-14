@@ -36,7 +36,7 @@ pub(crate) mod ios;
 pub(crate) enum Host {
     /// NSH's own AppKit runner. Compiled in every macOS build so shared code
     /// keeps one exhaustive match; only an `appkit` build constructs it.
-    #[cfg_attr(not(feature = "appkit"), allow(dead_code))]
+    #[cfg_attr(any(not(feature = "appkit"), feature = "gpui"), allow(dead_code))]
     AppKit,
     /// The GPUI Fast runner composing the same NSH app root.
     #[cfg(feature = "gpui")]

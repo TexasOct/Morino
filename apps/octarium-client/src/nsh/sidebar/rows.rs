@@ -176,8 +176,8 @@ fn row_metadata(row: ReadSignal<Row>, copy: Locale) -> impl IntoElement {
     let project_name = move || row.with(|r| r.summary.as_ref()?.project.clone());
     let branch = move || {
         row.with(|row| {
-            row.summary.as_ref()?.git.as_ref().map(|git| {
-                git.branch
+            row.summary.as_ref()?.vcs.as_ref().map(|vcs| {
+                vcs.branch
                     .clone()
                     .unwrap_or_else(|| tr(copy, MessageId::NavigatorDetachedHead))
             })
@@ -185,11 +185,11 @@ fn row_metadata(row: ReadSignal<Row>, copy: Locale) -> impl IntoElement {
     };
     let worktree = move || {
         row.with(|row| {
-            let git = row.summary.as_ref()?.git.as_ref()?;
-            git.linked_worktree.then(|| {
-                git.worktree
+            let vcs = row.summary.as_ref()?.vcs.as_ref()?;
+            vcs.linked_worktree.then(|| {
+                vcs.worktree
                     .file_name()
-                    .unwrap_or(git.worktree.as_os_str())
+                    .unwrap_or(vcs.worktree.as_os_str())
                     .to_string_lossy()
                     .into_owned()
             })
@@ -260,9 +260,9 @@ pub(super) fn row_label(row: &Row, copy: Locale) -> String {
             };
             let mut parts = vec![row.title.as_str(), status_text.as_str()];
             let branch = summary
-                .git
+                .vcs
                 .as_ref()
-                .and_then(|git| git.branch.as_deref())
+                .and_then(|vcs| vcs.branch.as_deref())
                 .unwrap_or_default();
             if !branch.is_empty() {
                 parts.push(branch);

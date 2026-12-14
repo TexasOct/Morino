@@ -1,6 +1,6 @@
-//! The workspace capability a feature may reach the frame through.
+//! Workspace capabilities exposed across the surface frame.
 
-use std::{path::PathBuf, rc::Rc};
+use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
 /// A request to make a directory available as a project.
 ///
@@ -21,3 +21,29 @@ impl WorkspaceOpen {
         (self.0)(path)
     }
 }
+
+/// Neutral per-workspace repository summary projected for shell chrome.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceVcsSummary {
+    pub branch: Option<String>,
+    pub worktree: PathBuf,
+    pub linked_worktree: bool,
+}
+
+/// Read-only workspace VCS summary provider registered into `FrameServices`.
+pub trait WorkspaceVcsProvider: 'static {
+    fn summaries(&self) -> HashMap<octarium_api::WorkspaceKey, WorkspaceVcsSummary>;
+    fn summary_for(&self, workspace: &octarium_api::WorkspaceKey) -> Option<WorkspaceVcsSummary>;
+    fn observed_summary(
+        &self,
+        connected: bool,
+        request: u64,
+        registry_request: Option<u64>,
+        selected: Option<&octarium_api::WorkspaceKey>,
+        registry_service: Option<&octarium_api::ServiceId>,
+    ) -> Option<(octarium_api::WorkspaceKey, WorkspaceVcsSummary)>;
+}
+
+/// Type-safe wrapper registering [`WorkspaceVcsProvider`] into `FrameServices`.
+#[derive(Clone)]
+pub struct WorkspaceVcsService(pub Rc<dyn WorkspaceVcsProvider>);

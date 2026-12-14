@@ -153,3 +153,32 @@ impl ArchiveLane for Requests {
             .map_err(|error| error.to_string())
     }
 }
+
+pub fn flush_before_project_removal(store: &octarium_ui_store::ClientStore) -> Result<(), String> {
+    use octarium_ui_store::FlushOutcome;
+    if !matches!(
+        store.flush(std::time::Duration::from_secs(2)),
+        FlushOutcome::Durable { .. }
+    ) {
+        return Err("Unable to save client state before removing the project".into());
+    }
+    Ok(())
+}
+
+pub fn sync_archived_layout(
+    store: &octarium_ui_store::ClientStore,
+    workspace: WorkspaceKey,
+    archived: bool,
+) -> Result<(), String> {
+    use octarium_ui_store::{Patch, Selector};
+    let epoch = store.read(&Selector::layout(workspace.clone())).value.epoch;
+    let patch = if archived {
+        Patch::ClearWorkspaceReferences { workspace, epoch }
+    } else {
+        Patch::EnableWorkspaceLayout { workspace, epoch }
+    };
+    store
+        .submit(patch)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}

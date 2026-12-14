@@ -8,7 +8,11 @@ use std::{
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
 
+pub mod archive;
 pub mod controller;
+pub mod draft;
+pub mod hosts;
+pub mod navigator;
 pub mod observation;
 pub mod prewarm;
 pub mod provisioning;

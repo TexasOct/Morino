@@ -20,7 +20,7 @@ mod tests;
 
 use crate::{
     backend::{
-        pty::WriteCompletion,
+        pty::input::WriteCompletion,
         state::{DaemonState, pty_output::OutputLease},
     },
     ipc::unix::UnixHalf,

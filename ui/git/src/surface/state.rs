@@ -151,3 +151,51 @@ impl GitState {
         self.store.update(|store| store.view = GitView::default());
     }
 }
+
+fn to_vcs_summary(
+    summary: WorkspaceGitSummary,
+) -> octarium_ui_surface::plugin::WorkspaceVcsSummary {
+    octarium_ui_surface::plugin::WorkspaceVcsSummary {
+        branch: summary.branch,
+        worktree: summary.worktree,
+        linked_worktree: summary.linked_worktree,
+    }
+}
+
+impl octarium_ui_surface::plugin::WorkspaceVcsProvider for GitState {
+    fn summaries(&self) -> HashMap<WorkspaceKey, octarium_ui_surface::plugin::WorkspaceVcsSummary> {
+        GitState::summaries(self)
+            .into_iter()
+            .map(|(key, summary)| (key, to_vcs_summary(summary)))
+            .collect()
+    }
+
+    fn summary_for(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> Option<octarium_ui_surface::plugin::WorkspaceVcsSummary> {
+        GitState::summary_for(self, workspace).map(to_vcs_summary)
+    }
+
+    fn observed_summary(
+        &self,
+        connected: bool,
+        request: u64,
+        registry_request: Option<u64>,
+        selected: Option<&WorkspaceKey>,
+        registry_service: Option<&ServiceId>,
+    ) -> Option<(
+        WorkspaceKey,
+        octarium_ui_surface::plugin::WorkspaceVcsSummary,
+    )> {
+        GitState::observed_summary(
+            self,
+            connected,
+            request,
+            registry_request,
+            selected,
+            registry_service,
+        )
+        .map(|(key, summary)| (key, to_vcs_summary(summary)))
+    }
+}

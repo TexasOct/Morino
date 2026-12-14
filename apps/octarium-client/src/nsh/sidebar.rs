@@ -94,11 +94,11 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
     let rows = computed(move || {
         disclosure_revision.get();
         let selection = host_filter.get();
-        let git_state = row_state.git_state();
-        let git_summaries = git_state.map(octarium_ui_git::surface::GitState::summaries);
+        let vcs_state = row_state.vcs();
+        let vcs_summaries = vcs_state.map(|vcs| vcs.summaries());
         model.with(|m| {
-            let git_observed = git_state.and_then(|git| {
-                git.observed_summary(
+            let vcs_observed = vcs_state.and_then(|vcs| {
+                vcs.observed_summary(
                     m.connected,
                     m.request,
                     m.registry_request,
@@ -109,8 +109,8 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
             rows_proj.borrow_mut().rows(
                 m,
                 RowFacts {
-                    git_summaries,
-                    git_observed,
+                    vcs_summaries,
+                    vcs_observed,
                 },
                 mode.get(),
                 row_state.presentation(),
@@ -277,8 +277,7 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                                             .truncate(),
                                     ),
                                 ),
-                        )
-                        .child(projects::register(state.clone(), copy)),
+                        ),
                 )
                 .child(when(
                     move || empty.get(),

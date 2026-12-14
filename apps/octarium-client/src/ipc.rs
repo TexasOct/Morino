@@ -3,16 +3,11 @@
 //! Blocking calls belong on the caller's background executor; workspace tokens
 //! and cancellation admission remain memory-only. This module never opens a
 //! backend store or constructs an agent runtime.
-pub(crate) mod backend;
+pub mod backend;
 mod connect;
 mod control;
 mod dial;
-#[cfg(test)]
-#[path = "ipc/tests/files.rs"]
-mod file_tests;
-#[cfg(any(test, feature = "service-tests"))]
-pub(crate) mod fixtures;
-pub(crate) mod remote;
+pub mod remote;
 
 pub use backend::{RemoteBackend, RemoteWorkspace};
 pub use connect::{BusinessConnection, BusinessConnector};
@@ -30,3 +25,10 @@ pub use remote::{
     CALL_TIMEOUT, Invalidation, InvalidationReason, LinkHealth, LinkHealthSnapshot,
     MAX_SUBSCRIPTION_EVENTS, RemoteClient, RemoteError, RemoteSubscription, SubscriptionFrame,
 };
+
+#[cfg(test)]
+#[path = "ipc/tests/files.rs"]
+mod file_tests;
+#[cfg(any(test, feature = "service-tests"))]
+#[path = "../tests/support/ipc_fixtures.rs"]
+pub(crate) mod fixtures;

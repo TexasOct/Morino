@@ -176,6 +176,176 @@ impl Snapshot {
         self.projects = projects;
         self.workspaces = workspaces;
     }
+
+    pub fn current_registry_scope(&self) -> Option<(u64, ServiceId)> {
+        let service = self.registry_service.as_ref()?;
+        self.matches_registry(self.request, service)
+            .then(|| (self.request, service.clone()))
+    }
+
+    pub fn registry_version_for_row(
+        &self,
+        request: u64,
+        service: &ServiceId,
+    ) -> Option<Option<RegistryVersion>> {
+        if self.matches_registry(request, service) {
+            return Some(self.registry_version.clone());
+        }
+        if self.connected && self.request == request {
+            return self
+                .daemons
+                .iter()
+                .find(|d| !d.primary && d.connected && d.service.as_ref() == Some(service))
+                .map(|d| d.registry_version.clone());
+        }
+        None
+    }
+
+    pub fn all_connected_workspaces(&self) -> impl Iterator<Item = &WorkspaceRow> {
+        self.workspaces.iter().chain(
+            self.daemons
+                .iter()
+                .filter(|daemon| daemon.connected)
+                .flat_map(|daemon| &daemon.workspaces),
+        )
+    }
+
+    pub fn workspace_available(&self, key: &WorkspaceKey) -> bool {
+        self.all_connected_workspaces().any(|row| &row.key == key)
+    }
+
+    pub fn has_workspace(&self, key: &WorkspaceKey) -> bool {
+        self.workspaces.iter().any(|row| &row.key == key)
+            || self
+                .daemons
+                .iter()
+                .any(|daemon| daemon.workspaces.iter().any(|row| &row.key == key))
+    }
+
+    pub fn first_available_workspace(&self) -> Option<WorkspaceKey> {
+        self.all_connected_workspaces()
+            .next()
+            .map(|row| row.key.clone())
+    }
+
+    pub fn unique_workspace_for_project_path(
+        &self,
+        path: &std::path::Path,
+    ) -> Option<WorkspaceKey> {
+        let backend = self
+            .selected
+            .as_ref()
+            .map(|key| key.backend.clone())
+            .or_else(|| self.workspaces.first().map(|row| row.key.backend.clone()))?;
+        let mut rows = self
+            .workspaces
+            .iter()
+            .filter(|row| row.key.backend == backend && row.project_id.as_path() == path);
+        let row = rows.next()?;
+        rows.next().is_none().then(|| row.key.clone())
+    }
+
+    pub fn project_create_scope(
+        &self,
+        backend: Option<&BackendId>,
+        project: &ProjectId,
+    ) -> Option<(u64, ServiceId)> {
+        if let Some(backend) = backend {
+            let row = self.daemon_for_backend(backend)?;
+            let service = row.service.as_ref()?;
+            (row.connected && row.projects.iter().any(|p| !p.archived && &p.id == project))
+                .then(|| (self.request, service.clone()))
+        } else {
+            let (request, service) = self.current_registry_scope()?;
+            self.projects_for_backend(&service.backend)
+                .iter()
+                .any(|row| !row.archived && &row.id == project)
+                .then_some((request, service))
+        }
+    }
+
+    pub fn project_removal_target(
+        &self,
+        request: u64,
+        service: &ServiceId,
+        project: &ProjectId,
+    ) -> Option<RemoveProject> {
+        if self.request != request || !self.matches_registry(request, service) {
+            return None;
+        }
+        let version = self
+            .projects_for_backend(&service.backend)
+            .iter()
+            .find(|row| &row.id == project)?
+            .version
+            .clone()?;
+        Some(RemoveProject {
+            request,
+            service: service.clone(),
+            project: project.clone(),
+            version,
+        })
+    }
+
+    pub fn can_archive_workspace(
+        &self,
+        request: u64,
+        service: &ServiceId,
+        project: &ProjectId,
+        key: &WorkspaceKey,
+    ) -> Option<RegistryVersion> {
+        if !self.matches_registry(request, service) {
+            return None;
+        }
+        let version = self.registry_version.clone()?;
+        self.workspaces
+            .iter()
+            .any(|row| &row.key == key && &row.project_id == project)
+            .then_some(version)
+    }
+
+    pub fn daemon_display_name(&self, backend: &BackendId) -> String {
+        self.daemons
+            .iter()
+            .find(|d| {
+                d.service
+                    .as_ref()
+                    .is_some_and(|service| &service.backend == backend)
+            })
+            .and_then(|d| {
+                d.hostname
+                    .clone()
+                    .or_else(|| d.primary.then(|| self.server_hostname.clone()).flatten())
+                    .or_else(|| Some(d.label.clone()))
+            })
+            .or_else(|| {
+                self.registry_service
+                    .as_ref()
+                    .filter(|service| &service.backend == backend)
+                    .and(self.server_hostname.as_ref())
+                    .cloned()
+            })
+            .unwrap_or_else(|| backend.as_str().to_owned())
+    }
+
+    pub fn daemon_index_for_backend(&self, backend: &BackendId) -> usize {
+        self.daemons
+            .iter()
+            .position(|d| {
+                d.service
+                    .as_ref()
+                    .is_some_and(|service| &service.backend == backend)
+            })
+            .unwrap_or(0)
+    }
+
+    pub fn is_local_daemon_connected(&self, service: &ServiceId) -> bool {
+        self.daemons.iter().any(|host| {
+            host.connected
+                && host.service.as_ref() == Some(service)
+                && matches!(host.endpoint, DaemonEndpointSummary::Unix { .. })
+        })
+    }
 }
 
 /// The latest published core model. `take` moves it out so coalescing never
@@ -237,5 +407,172 @@ mod tests {
         model.selected = Some(selected.clone());
         model.registry(&backend, &RegistrySnapshot::default());
         assert_eq!(model.selected, Some(selected));
+    }
+
+    fn test_service(backend: &str, epoch: u128) -> ServiceId {
+        ServiceId {
+            backend: BackendId::parse(backend).unwrap(),
+            epoch,
+        }
+    }
+
+    fn test_workspace_row(service: &ServiceId, id: &str, project_path: &str) -> WorkspaceRow {
+        let project_id =
+            ProjectId::from_persisted_path(std::path::Path::new(project_path)).unwrap();
+        WorkspaceRow {
+            key: WorkspaceKey {
+                backend: service.backend.clone(),
+                workspace: octarium_domain::workspace::WorkspaceId::parse(id).unwrap(),
+            },
+            title: id.to_owned(),
+            project: "Project".into(),
+            project_id,
+            checkout: None,
+            naming: None,
+        }
+    }
+
+    #[test]
+    fn snapshot_authority_and_multi_daemon_queries_match_client_semantics() {
+        let primary = test_service("primary", 1);
+        let secondary = test_service("secondary", 2);
+        let p_alpha = ProjectId::from_persisted_path(std::path::Path::new("/tmp/alpha")).unwrap();
+        let p_beta = ProjectId::from_persisted_path(std::path::Path::new("/tmp/beta")).unwrap();
+        let ws_primary = test_workspace_row(&primary, "ws-p", "/tmp/alpha");
+        let ws_secondary_live = test_workspace_row(&secondary, "ws-s-live", "/tmp/beta");
+        let ws_secondary_offline =
+            test_workspace_row(&test_service("offline", 3), "ws-s-off", "/tmp/beta");
+        let reg_version = RegistryVersion {
+            generation: "4".into(),
+            revision: 9,
+        };
+
+        let mut model = Snapshot::connecting(12);
+        model.connected = true;
+        model.registry_service = Some(primary.clone());
+        model.registry_request = Some(12);
+        model.registry_version = Some(reg_version.clone());
+        model.server_hostname = Some("mac.local".into());
+        model.projects = vec![ProjectRow {
+            id: p_alpha.clone(),
+            title: "Alpha".into(),
+            archived: false,
+            version: Some(reg_version.clone()),
+        }];
+        model.workspaces = vec![ws_primary.clone()];
+        model.daemons = vec![
+            DaemonRow {
+                id: None,
+                key: "local".into(),
+                label: "Local".into(),
+                primary: true,
+                endpoint: DaemonEndpointSummary::Unix {
+                    socket: "/tmp/local.sock".into(),
+                },
+                service: Some(primary.clone()),
+                hostname: None,
+                verified_backend: None,
+                connecting: false,
+                connected: true,
+                connect_supported: true,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: ReconnectSnapshot::default(),
+                error: None,
+                registry_version: Some(reg_version.clone()),
+                projects: model.projects.clone(),
+                workspaces: model.workspaces.clone(),
+            },
+            DaemonRow {
+                id: None,
+                key: "remote".into(),
+                label: "Remote".into(),
+                primary: false,
+                endpoint: DaemonEndpointSummary::Remote {
+                    host: "remote.host".into(),
+                    port: 9000,
+                },
+                service: Some(secondary.clone()),
+                hostname: Some("remote.local".into()),
+                verified_backend: None,
+                connecting: false,
+                connected: true,
+                connect_supported: true,
+                member_feed: MemberFeedState::Live,
+                link_health: None,
+                reconnect: ReconnectSnapshot::default(),
+                error: None,
+                registry_version: Some(reg_version.clone()),
+                projects: vec![ProjectRow {
+                    id: p_beta.clone(),
+                    title: "Beta".into(),
+                    archived: false,
+                    version: Some(reg_version.clone()),
+                }],
+                workspaces: vec![ws_secondary_live.clone()],
+            },
+            DaemonRow {
+                id: None,
+                key: "offline".into(),
+                label: "Offline".into(),
+                primary: false,
+                endpoint: DaemonEndpointSummary::Remote {
+                    host: "off.host".into(),
+                    port: 9001,
+                },
+                service: Some(test_service("offline", 3)),
+                hostname: None,
+                verified_backend: None,
+                connecting: false,
+                connected: false,
+                connect_supported: false,
+                member_feed: MemberFeedState::Unknown,
+                link_health: None,
+                reconnect: ReconnectSnapshot::default(),
+                error: None,
+                registry_version: None,
+                projects: Vec::new(),
+                workspaces: vec![ws_secondary_offline.clone()],
+            },
+        ];
+
+        assert_eq!(model.current_registry_scope(), Some((12, primary.clone())));
+        assert!(model.workspace_available(&ws_primary.key));
+        assert!(model.workspace_available(&ws_secondary_live.key));
+        assert!(!model.workspace_available(&ws_secondary_offline.key));
+        assert!(model.has_workspace(&ws_secondary_offline.key));
+        assert_eq!(
+            model.first_available_workspace(),
+            Some(ws_primary.key.clone())
+        );
+        assert_eq!(
+            model.unique_workspace_for_project_path(std::path::Path::new("/tmp/alpha")),
+            Some(ws_primary.key.clone())
+        );
+        assert_eq!(
+            model.project_create_scope(Some(&secondary.backend), &p_beta),
+            Some((12, secondary.clone()))
+        );
+        assert_eq!(
+            model.project_create_scope(None, &p_alpha),
+            Some((12, primary.clone()))
+        );
+        assert!(
+            model
+                .project_removal_target(12, &primary, &p_alpha)
+                .is_some()
+        );
+        assert_eq!(
+            model.can_archive_workspace(12, &primary, &p_alpha, &ws_primary.key),
+            Some(reg_version)
+        );
+        assert_eq!(model.daemon_display_name(&primary.backend), "mac.local");
+        assert_eq!(
+            model.daemon_display_name(&secondary.backend),
+            "remote.local"
+        );
+        assert_eq!(model.daemon_index_for_backend(&secondary.backend), 1);
+        assert!(model.is_local_daemon_connected(&primary));
+        assert!(!model.is_local_daemon_connected(&secondary));
     }
 }

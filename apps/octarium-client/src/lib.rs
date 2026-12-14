@@ -26,10 +26,8 @@ mod management;
 mod persistence;
 /// Headless surface for the workspace service-level suites.
 #[cfg(feature = "service-tests")]
+#[path = "../tests/support/service_tests.rs"]
 pub mod service_tests;
-// Test-only daemon owner; keeps spawned daemons from outliving a failing test.
-#[cfg(test)]
-pub(crate) mod test_daemon;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod updates;
 

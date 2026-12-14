@@ -124,6 +124,7 @@ pub fn editor_body(
 }
 
 /// One retained file tab body mounted inside a Surface tiling container.
+#[allow(clippy::too_many_arguments)]
 pub fn single_file_body(
     target: (
         Option<octarium_api::WorkspaceKey>,

@@ -3,17 +3,21 @@
 Foundational, low-coupling workspace framework crate for the Octarium client.
 
 The production Worker uses `selection` to correlate foreground completions with
-an admitted request and workspace, and `prewarm` to manage background opens,
-observation retention, and promotion to the foreground. `runtime` provides
-`WorkspaceHandle` / `WorkspaceRuntime` covering workspace archive,
-project/workspace rename, workspace creation, host settings, local TLS, and draft
-worktrees. `workers::WorkspaceWorkers` owns the mounted
+an admitted request and workspace, and `prewarm` (`Prewarm`, `PrewarmResources`) to
+manage background opens, feature warmup settling, observation retention, and
+promotion to the foreground. `runtime` provides `WorkspaceHandle` /
+`WorkspaceRuntime` covering workspace archive, project/workspace rename,
+workspace creation, host settings, local TLS, and draft worktrees.
+`workers::WorkspaceWorkers` owns the mounted
 [`octarium_ui_runtime::worker::WorkerPlugin`](../runtime/README.md) list and
 dispatches lifecycle events to it through the client's `WorkerHost`; the runtime
-never holds a feature registry or a global handle table.
-`controller`, `observation`, and `snapshot` own workspace ordering, registry
-projection, and observation state. The app supplies
-daemon routing, task scheduling, and narrow host adapters.
+never holds a feature registry or a global handle table. `controller`, `observation`, `snapshot` (multi-daemon registry/workspace
+authority queries), `draft` (pre-workspace draft host/origin projections and
+receipt helpers), `hosts` (host menu and offline-host projections), `navigator`
+(project/workspace tree and activity projection), and `archive` (multi-host
+archive chip and entry projection) own workspace ordering, registry projection,
+and observation state. The app supplies daemon routing, task scheduling, and
+narrow host adapters.
 
 `WorkspaceOwner` shares a weak index keyed by the full workspace identity.
 It checks the original daemon identity, workspace key, and observation snapshot
@@ -36,9 +40,9 @@ and read-only receipt inspection across navigation. Project and workspace
 rename validation lives beside it, with the projected rows under `registry`.
 The private `naming`
 module verifies receipts and decides whether the observed registry covers a rename
-or needs a patch or readback. `registry/archive.rs` checks versions and chooses the original
-workspace or control lane for archives and removal. The app projects registry
-updates and coordinates editor and layout cleanup.
+or needs a patch or readback. `registry/archive.rs` checks versions, flushes and updates archive layout durability,
+and chooses the original workspace or control lane for archives and removal. The
+app projects registry updates and coordinates editor and layout cleanup.
 
 `provisioning` prepares the Reserve and Execute exchanges and correlates their
 receipts with the complete captured originals. Inspect is read-only and grants

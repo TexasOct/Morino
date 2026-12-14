@@ -97,6 +97,17 @@ where
     runtime().spawn_blocking(f)
 }
 
+pub fn spawn_with_timeout<F>(
+    timeout: std::time::Duration,
+    future: F,
+) -> JoinHandle<Result<F::Output, tokio::time::error::Elapsed>>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    runtime().spawn(async move { tokio::time::timeout(timeout, future).await })
+}
+
 pub fn block_on<F: Future>(future: F) -> F::Output {
     if Handle::try_current().is_ok() {
         tokio::task::block_in_place(|| runtime().block_on(future))

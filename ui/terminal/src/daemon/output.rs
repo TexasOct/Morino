@@ -26,6 +26,7 @@ mod input;
 pub(super) use input::InputWriter;
 pub(crate) use octarium_ui_ipc::lease::{LeaseScope as OutputScope, LeaseScopes as OutputScopes};
 #[cfg(feature = "test-support")]
+#[path = "../../tests/support/daemon_output_fixture.rs"]
 pub mod fixture;
 
 type Wake = Arc<dyn Fn() + Send + Sync>;

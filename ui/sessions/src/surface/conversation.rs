@@ -61,7 +61,7 @@ impl ConversationContext {
                 || {
                     let feedback = host.clone();
                     ComposerHostContext {
-                        owner: owner.clone(),
+                        owner,
                         published,
                         project: Rc::new(|model, id, retired| {
                             HostModel::project(
@@ -168,10 +168,10 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
 
     let handle = context.binding.handle.clone();
     let live = handle.is_some();
+    type FocusStamp = (u64, octarium_api::ServiceId, Option<u64>);
+
     if let Some(focus_handle) = handle.clone() {
-        let last_focused: std::rc::Rc<
-            std::cell::RefCell<Option<(u64, octarium_api::ServiceId, Option<u64>)>>,
-        > = Default::default();
+        let last_focused: std::rc::Rc<std::cell::RefCell<Option<FocusStamp>>> = Default::default();
         effect(move || {
             if !reading_visible.get() || !connected.get() {
                 return;

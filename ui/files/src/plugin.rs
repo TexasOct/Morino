@@ -21,7 +21,7 @@ pub mod runtime;
 #[cfg(test)]
 mod tests;
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub use self::handle::FileCreateTicket;
 pub use self::{
     handle::{FilesHandle, FilesPublications},
@@ -40,7 +40,7 @@ where
 {
     let file_creates = Coordinator::default();
     let file_create_ingress = file_creates.ingress();
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     let file_create_probe = file_creates.clone();
     let editors = Arc::new(Mutex::new(HashMap::new()));
     let requests = Arc::new(Mutex::new(HashMap::new()));
@@ -56,11 +56,11 @@ where
         file_create_ingress: file_create_ingress.clone(),
         preferences: preferences.clone(),
         publisher: publisher.clone(),
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         file_create_probe,
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         refresh_attempts: Arc::new(Mutex::new(Vec::new())),
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         submitted_intents: Arc::new(Mutex::new(Vec::new())),
     };
     let feature = FilesFeature::new(

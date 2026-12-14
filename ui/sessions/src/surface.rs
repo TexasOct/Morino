@@ -2,17 +2,16 @@
 mod closing;
 mod conversation;
 mod draft;
-pub use draft::catalog::{BranchQuery, DraftBranch, DraftCatalog, DraftOrigin, SettingsQuery};
-pub use draft::local::{
-    DraftHost, DraftHostChoice, DraftHostManage, DraftRegistration, DraftSubmission, LocalDraft,
-    RegistrationHost,
-};
 mod launcher;
 mod worker;
-use worker::{SessionBinding, SharedState, shared_state};
 
-use std::{cell::RefCell, rc::Rc};
-
+use crate::subagents::view::{Inspect, Scope, Source, subagents_panel_localized};
+use crate::window::{identity, tab::SessionTab};
+pub use draft::catalog::{BranchQuery, DraftBranch, DraftCatalog, DraftOrigin, SettingsQuery};
+pub use draft::local::{
+    DraftHost, DraftHostChoice, DraftHostManage, DraftRegistration, DraftSubmission,
+    DraftWorkspaceCreation, DraftWorkspaceCreator, LocalDraft, RegistrationHost,
+};
 use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed, effect};
 use octarium_api::SessionKey;
 use octarium_i18n::message::{MessageId, UiText};
@@ -28,9 +27,8 @@ use octarium_ui_surface::{
     },
 };
 use octarium_ui_theme::design::FeedbackLevel;
-
-use crate::subagents::view::{Inspect, Scope, Source, subagents_panel_localized};
-use crate::window::{identity, tab::SessionTab};
+use std::{cell::RefCell, rc::Rc};
+use worker::{SessionBinding, SharedState, shared_state};
 
 /// The drawer id and panel kind.
 pub const SUBAGENTS_DRAWER_KIND: &str = "octarium.subagents";
@@ -128,12 +126,24 @@ impl PanelProvider for DraftProvider {
         })
     }
 }
+fn provide_composer_preferences(host: &HostBridge) {
+    if let Some(prefs) = host.service::<octarium_ui_surface::plugin::ClientPreferencesService>() {
+        nsh_core::prelude::provide_context(crate::composer::view::ComposerFont(
+            prefs.resolved_ui_font_family,
+        ));
+        nsh_core::prelude::provide_context(crate::composer::view::ComposerShortcuts(
+            prefs.shortcuts,
+        ));
+    }
+}
+
 struct DraftPage {
     state: Rc<SessionBinding>,
     host: HostBridge,
 }
 impl PanelInstance for DraftPage {
     fn mount(&self) -> AnyElement {
+        provide_composer_preferences(&self.host);
         draft::page(self.state.clone(), self.host.clone(), None)
     }
 }
@@ -156,6 +166,7 @@ impl PanelProvider for SessionProvider {
     }
 
     fn mount_empty(&self, host: HostBridge, leaf: u64) -> Option<AnyElement> {
+        provide_composer_preferences(&host);
         Some(draft::page(shared_state(&self.state), host, Some(leaf)))
     }
 
@@ -333,6 +344,7 @@ struct SessionInstance {
 
 impl PanelInstance for SessionInstance {
     fn mount(&self) -> AnyElement {
+        provide_composer_preferences(&self.host);
         let Some(key) = self.key.clone() else {
             let copy = self.host.snapshot.locale;
             return octarium_ui_component::surface::pane_notice(

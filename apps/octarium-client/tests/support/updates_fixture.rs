@@ -10,12 +10,12 @@ pub(super) const KEYS: &[[u8; 32]] = &[[
     0x4b, 0x1f, 0x93, 0x94, 0x3f, 0xd2, 0x84, 0x6b, 0x95, 0x92, 0xcb, 0x38, 0x66, 0xa1, 0xb0, 0x7b,
 ]];
 pub(super) const MAC: (&[u8], &[u8]) = (
-    include_bytes!("fixtures/macos/latest.json"),
-    include_bytes!("fixtures/macos/latest.json.sig"),
+    include_bytes!("updates_fixtures/macos/latest.json"),
+    include_bytes!("updates_fixtures/macos/latest.json.sig"),
 );
 pub(super) const IOS: (&[u8], &[u8]) = (
-    include_bytes!("fixtures/ios/latest.json"),
-    include_bytes!("fixtures/ios/latest.json.sig"),
+    include_bytes!("updates_fixtures/ios/latest.json"),
+    include_bytes!("updates_fixtures/ios/latest.json.sig"),
 );
 pub(super) const DOWNLOAD: &str = "https://github.com/TexasOct/minipi-ui/releases";
 pub(super) const ARCHIVES: &str = "https://github.com/TexasOct/minipi-ui/releases/download/";

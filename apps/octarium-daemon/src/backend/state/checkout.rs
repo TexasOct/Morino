@@ -86,7 +86,7 @@ impl DaemonState {
     ) -> Result<ManagedCheckout, WireBackendError> {
         let key = WorkspaceKey {
             backend: self.service.backend.clone(),
-            workspace: workspace,
+            workspace,
         };
         let cancel = GitCancellation::default();
         let controller = GitController::open(key, project.as_path(), options(), &cancel)

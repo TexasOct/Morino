@@ -25,9 +25,7 @@ use crate::{
     },
     editor::Editor,
     plugin::{FilesHandle, FilesPublications},
-    runtime::{
-        DraftPersistenceHost, FileCreateCapture, FileTreePreferencesStore, FilesWorkspaceOwner,
-    },
+    runtime::{DraftPersistenceHost, FileCreateCapture, FilesWorkspaceOwner},
     view::files::{CreateTarget, FileCopy},
 };
 
@@ -397,19 +395,14 @@ pub(super) fn shared_state(slot: &SharedState) -> Rc<FilesBinding> {
 }
 
 impl FilesPlugin {
-    pub fn register_worker<O, H>(
-        &self,
-        registry: &mut WorkerRegistry,
-        host: H,
-        preferences: Option<Arc<dyn FileTreePreferencesStore>>,
-    ) where
+    pub fn register_worker<O, H>(&self, registry: &mut WorkerRegistry, host: H)
+    where
         O: FilesWorkspaceOwner,
         H: DraftPersistenceHost<O>,
     {
         let worker = FilesWorker::<O, H> {
             state: self.state.clone(),
             host,
-            preferences,
             owner: PhantomData,
         };
         assert!(!registry.register("octarium.files", worker));
@@ -419,7 +412,6 @@ impl FilesPlugin {
 struct FilesWorker<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> {
     state: SharedState,
     host: H,
-    preferences: Option<Arc<dyn FileTreePreferencesStore>>,
     owner: PhantomData<O>,
 }
 
@@ -433,8 +425,8 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> Worker for FilesWorker<
             .service::<SurfaceUpdates>()
             .expect("surface publication readers");
         let (handle, feature) = crate::plugin::build::<O, H>(env, self.host);
-        if let Some(preferences) = self.preferences {
-            handle.install_preferences(preferences);
+        if let Some(preferences) = cx.services.service::<super::FileTreePreferencesService>() {
+            handle.install_preferences(preferences.0.clone());
         }
         let state = FilesBinding::new(Some(Rc::new(handle)));
         assert!(

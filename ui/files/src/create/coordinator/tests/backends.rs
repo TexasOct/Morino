@@ -1,47 +1,11 @@
 //! Concurrent authenticated lanes share the coordinator, not custody identity.
 use super::*;
 
-fn peer_at(
-    backend: &BackendId,
-    operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
-) -> ScriptedControl {
-    let backend = backend.clone();
-    let mut bootstrap = bootstrap();
-    bootstrap.service.backend = WireBackendId {
-        value: backend.as_str().into(),
-    };
-    ScriptedControl::with_registry_at(
-        WireClientImport {
-            schema: WIRE_SCHEMA_VERSION,
-            backend: bootstrap.service.backend.clone(),
-            format: CLIENT_IMPORT_FORMAT.into(),
-            bytes: vec![],
-        },
-        bootstrap.service.clone(),
-        move |request| {
-            if request.name.as_str() == OPERATION_BOOTSTRAP {
-                return Some(completed(bootstrap.clone()));
-            }
-            operations(request)
-        },
-    )
-}
-fn prepared_at(
-    peer: &ScriptedControl,
-    backend: &BackendId,
-) -> octarium_ui_files::create::PreparedFileCreate {
-    let mut bootstrap = bootstrap();
-    bootstrap.service.backend = WireBackendId {
-        value: backend.as_str().into(),
-    };
-    octarium_ui_files::create::FileCreateTarget::new(
-        peer.control.client().requests().clone(),
-        WorkspaceKey {
-            backend: backend.clone(),
-            workspace: workspace().workspace,
-        },
-        &bootstrap,
-    )
+fn prepared_at(peer: &ScriptedRequests, backend: &BackendId) -> PreparedFileCreate {
+    peer.target(WorkspaceKey {
+        backend: backend.clone(),
+        workspace: workspace().workspace,
+    })
     .capture_file_directory(
         &ServiceId {
             backend: backend.clone(),
@@ -64,7 +28,7 @@ fn a_blocked_backend_does_not_block_or_mix_another_backend_original() {
     let released = Mutex::new(released);
     let calls_a = Arc::new(AtomicUsize::new(0));
     let count_a = calls_a.clone();
-    let peer_a = peer_at(&a, move |request| {
+    let peer_a = ScriptedRequests::new(a.clone(), move |request| {
         if request.name.as_str() != OPERATION_FILE_CREATE {
             return None;
         }
@@ -84,7 +48,7 @@ fn a_blocked_backend_does_not_block_or_mix_another_backend_original() {
     });
     let calls_b = Arc::new(AtomicUsize::new(0));
     let count_b = calls_b.clone();
-    let peer_b = peer_at(&b, move |request| {
+    let peer_b = ScriptedRequests::new(b.clone(), move |request| {
         if request.name.as_str() != OPERATION_FILE_CREATE {
             return None;
         }
@@ -138,7 +102,7 @@ fn a_blocked_backend_does_not_block_or_mix_another_backend_original() {
 fn an_inspection_on_a_foreign_backend_never_sends_the_original_key() {
     let a = BackendId::parse("daemon-a").unwrap();
     let b = BackendId::parse("daemon-b").unwrap();
-    let peer_a = peer_at(&a, |request| {
+    let peer_a = ScriptedRequests::new(a.clone(), |request| {
         if request.name.as_str() != OPERATION_FILE_CREATE {
             return None;
         }
@@ -152,7 +116,7 @@ fn an_inspection_on_a_foreign_backend_never_sends_the_original_key() {
     let original = prepared_at(&peer_a, &a).original().intent().clone();
     let calls = Arc::new(AtomicUsize::new(0));
     let seen = calls.clone();
-    let peer_b = peer_at(&b, move |request| {
+    let peer_b = ScriptedRequests::new(b, move |request| {
         if request.name.as_str() == OPERATION_FILE_CREATE {
             seen.fetch_add(1, Ordering::SeqCst);
             panic!("foreign backend must not receive the original key");
@@ -160,9 +124,10 @@ fn an_inspection_on_a_foreign_backend_never_sends_the_original_key() {
         None
     });
     let coordinator = Coordinator::default();
+    let requests_b = peer_b.requests.clone();
     let ticket = coordinator
         .inspect(original.clone(), move |original| {
-            peer_b.control.inspect_file_create(original)
+            original.inspect_on(&requests_b)
         })
         .unwrap();
     let progress = finish(&ticket);

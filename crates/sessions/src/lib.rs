@@ -25,6 +25,7 @@ pub mod service;
 
 #[cfg_attr(not(test), allow(dead_code))]
 #[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/test_support.rs"]
 mod test_support;
 
 pub use resource::{

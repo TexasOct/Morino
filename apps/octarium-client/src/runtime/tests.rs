@@ -1,5 +1,53 @@
-//! In-crate fixtures for the runtime state machines that stay module-level.
-pub(crate) mod files_create;
-pub(crate) mod rename;
-pub(crate) mod session_closing;
-mod session_creation;
+//! In-crate fixtures for client workspace and daemon management tests.
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64},
+    mpsc,
+};
+
+use octarium_domain::settings::locale::SupportedLocale;
+
+use crate::runtime::*;
+
+mod rename;
+
+pub(in crate::runtime) fn worker() -> Worker {
+    let env = octarium_ui_runtime::worker::RuntimeEnv {
+        request: Arc::new(AtomicU64::new(1)),
+        stop: Arc::new(AtomicBool::new(false)),
+        worker_notify: Arc::default(),
+        ui_wake: Arc::default(),
+        client_directory: std::path::PathBuf::new(),
+    };
+    let (_, workspace_runtime) = WorkspaceRuntime::install(&env, Default::default());
+    Worker {
+        backend: BackendOwner::new(
+            crate::management::LocalProfile::attach(std::path::PathBuf::new()),
+            std::path::PathBuf::new(),
+        ),
+        daemons: daemons::DaemonPool::default(),
+        actions: Arc::default(),
+        latest: Arc::default(),
+        ui_wake: env.ui_wake,
+        request: env.request,
+        stop: env.stop,
+        observation: None,
+        observation_incarnation: 0,
+        has_observed_content: false,
+        model: Snapshot::connecting(1),
+        reconnect: ReconnectState::default(),
+        retained_service: None,
+        retain_content: false,
+        pane_intents: mpsc::sync_channel(1).1,
+        project_roots: mpsc::sync_channel(1).1,
+        workspace_runtime: Some(workspace_runtime),
+        workspace_lanes: Arc::default(),
+        locale: Arc::new(Mutex::new(SupportedLocale::default())),
+        locale_applied: SupportedLocale::default(),
+        presentation: Arc::default(),
+        tasks: tasks::TaskRunner::default(),
+        task_outcomes: Arc::default(),
+        prewarm: Default::default(),
+        prewarm_window_ready: Arc::default(),
+    }
+}

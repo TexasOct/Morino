@@ -3,83 +3,6 @@ use super::*;
 
 mod boundaries;
 
-fn acquired_peer(
-    operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
-) -> ScriptedControl {
-    acquired_peer_at(backend(), operations)
-}
-fn acquired_peer_at(
-    backend: BackendId,
-    operations: impl Fn(&OperationRequest) -> Option<Outcome> + Send + 'static,
-) -> ScriptedControl {
-    use octarium_wire::{
-        catalog::{OPERATION_WORKSPACE_ACQUIRE, OPERATION_WORKSPACE_RELEASE},
-        lifecycle::{OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE},
-    };
-    let mut bootstrap = bootstrap();
-    bootstrap.service.backend = WireBackendId {
-        value: backend.as_str().into(),
-    };
-    let workspace = WorkspaceKey {
-        backend,
-        workspace: workspace().workspace,
-    };
-    ScriptedControl::with_registry_at(
-        WireClientImport {
-            schema: WIRE_SCHEMA_VERSION,
-            backend: bootstrap.service.backend.clone(),
-            format: CLIENT_IMPORT_FORMAT.into(),
-            bytes: vec![],
-        },
-        bootstrap.service.clone(),
-        move |request| match request.name.as_str() {
-            OPERATION_BOOTSTRAP => Some(completed(bootstrap.clone())),
-            OPERATION_WORKSPACE_ACQUIRE => Some(completed(
-                octarium_wire::catalog::WireWorkspacePoll::Ready {
-                    ticket: 1,
-                    service: bootstrap.service.clone(),
-                    workspace: WireWorkspaceKey::from(&workspace),
-                },
-            )),
-            OPERATION_SUBSCRIBE => {
-                let subscription = request.arguments["subscription"].as_u64().unwrap();
-                Some(completed(WireSubscribeReply {
-                    subscription,
-                    result: WireSubscribeResult::Snapshot {
-                        snapshot: Box::new(WireSubscriptionSnapshot {
-                            subscription,
-                            workspace: WireWorkspaceKey::from(&workspace),
-                            service: bootstrap.service.clone(),
-                            revision: 1,
-                            registry: WireRegistrySnapshot {
-                                version: None,
-                                archived_projects: vec![],
-                                host_name: None,
-                                projects: vec![],
-                                workspaces: vec![],
-                                workspace_naming: Default::default(),
-                            },
-                            terminal_agents: vec![],
-                            queue_recoveries: vec![],
-                            sessions: vec![],
-                        }),
-                    },
-                }))
-            }
-            OPERATION_UNSUBSCRIBE => Some(completed(octarium_wire::lifecycle::WireUnsubscribed {
-                subscription: request.arguments["subscription"].as_u64().unwrap(),
-                removed: true,
-            })),
-            OPERATION_WORKSPACE_RELEASE => Some(completed(octarium_wire::catalog::WireRetired {
-                workspace: WireWorkspaceKey::from(&workspace),
-            })),
-            _ => operations(request),
-        },
-    )
-}
-fn acquire(peer: &ScriptedControl, root: &std::path::Path) -> Arc<RemoteWorkspace> {
-    Arc::new(RemoteWorkspace::acquire_for_test(&peer.control, workspace(), root.into()).unwrap())
-}
 fn until(
     ticket: &PreparationTicket,
     predicate: impl Fn(&PreparationProgress) -> bool,
@@ -98,16 +21,19 @@ fn until(
         std::thread::yield_now();
     }
 }
+
 fn ready(ticket: &PreparationTicket) -> PreparationProgress {
     until(ticket, |progress| progress.phase == PreparationPhase::Ready)
 }
+
 fn finished(ticket: &PreparationTicket) -> PreparationProgress {
     until(ticket, |progress| {
         progress.phase == PreparationPhase::Finished
     })
 }
-fn counting_peer(captures: Arc<AtomicUsize>, executes: Arc<AtomicUsize>) -> ScriptedControl {
-    acquired_peer(move |request| {
+
+fn counting_peer(captures: Arc<AtomicUsize>, executes: Arc<AtomicUsize>) -> ScriptedRequests {
+    peer(move |request| {
         if request.name.as_str() != OPERATION_FILE_CREATE {
             return None;
         }
@@ -137,18 +63,13 @@ fn counting_peer(captures: Arc<AtomicUsize>, executes: Arc<AtomicUsize>) -> Scri
 
 #[test]
 fn invalid_name_and_executor_busy_keep_the_original_root_capture() {
-    let directory = tempfile::tempdir().unwrap();
     let coordinator = Coordinator::default();
     let captures = Arc::new(AtomicUsize::new(0));
     let executes = Arc::new(AtomicUsize::new(0));
     let peer = counting_peer(captures.clone(), executes.clone());
-    let workspace = acquire(&peer, directory.path());
+    let (dir, _lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
     let ticket = coordinator
-        .prepare_root(
-            &acquired_directory(workspace.clone()),
-            service(),
-            Admission::default(),
-        )
+        .prepare_root(&dir, service(7), Admission::default())
         .unwrap();
     let initial = ready(&ticket);
     assert_eq!(initial.authority, Some(authority()));
@@ -192,16 +113,15 @@ fn invalid_name_and_executor_busy_keep_the_original_root_capture() {
 #[test]
 fn expiry_and_withdrawal_do_not_recapture_or_execute() {
     for expire in [false, true] {
-        let directory = tempfile::tempdir().unwrap();
         let coordinator = Coordinator::default();
         let captures = Arc::new(AtomicUsize::new(0));
         let executes = Arc::new(AtomicUsize::new(0));
         let peer = counting_peer(captures.clone(), executes.clone());
-        let workspace = acquire(&peer, directory.path());
+        let (dir, _lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
         let ticket = coordinator
             .prepare_root_for(
-                &acquired_directory(workspace.clone()),
-                service(),
+                &dir,
+                service(7),
                 Admission::default(),
                 if expire {
                     Duration::from_millis(120)
@@ -221,11 +141,7 @@ fn expiry_and_withdrawal_do_not_recapture_or_execute() {
         assert_eq!(executes.load(Ordering::SeqCst), 0);
         // The fixed pool remains reusable; no stale backend reservation leaks.
         let another = coordinator
-            .prepare_root(
-                &acquired_directory(workspace.clone()),
-                service(),
-                Admission::default(),
-            )
+            .prepare_root(&dir, service(7), Admission::default())
             .unwrap();
         ready(&another);
         another.withdraw();
@@ -235,14 +151,13 @@ fn expiry_and_withdrawal_do_not_recapture_or_execute() {
 
 #[test]
 fn a_late_capture_reply_is_not_ready_and_never_starts_a_replacement_capture() {
-    let directory = tempfile::tempdir().unwrap();
     let coordinator = Coordinator::default();
     let (entered, waiting) = mpsc::channel();
     let (release, released) = mpsc::channel();
     let released = Mutex::new(released);
     let captures = Arc::new(AtomicUsize::new(0));
     let count = captures.clone();
-    let peer = acquired_peer(move |request| {
+    let peer = peer(move |request| {
         if request.name.as_str() != OPERATION_FILE_CREATE {
             return None;
         }
@@ -258,14 +173,9 @@ fn a_late_capture_reply_is_not_ready_and_never_starts_a_replacement_capture() {
             _ => panic!("expired capture must never execute or inspect"),
         })
     });
-    let workspace = acquire(&peer, directory.path());
+    let (dir, _lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
     let ticket = coordinator
-        .prepare_root_for(
-            &acquired_directory(workspace.clone()),
-            service(),
-            Admission::default(),
-            Duration::ZERO,
-        )
+        .prepare_root_for(&dir, service(7), Admission::default(), Duration::ZERO)
         .unwrap();
     waiting.recv_timeout(Duration::from_secs(2)).unwrap();
     release.send(()).unwrap();
@@ -278,12 +188,11 @@ fn a_late_capture_reply_is_not_ready_and_never_starts_a_replacement_capture() {
 
 #[test]
 fn admitted_confirmation_retains_workspace_and_original_after_form_owners_drop() {
-    let directory = tempfile::tempdir().unwrap();
     let coordinator = Coordinator::default();
     let (entered, waiting) = mpsc::channel();
     let (release, released) = mpsc::channel();
     let released = Mutex::new(released);
-    let peer = acquired_peer(move |request| {
+    let peer = peer(move |request| {
         if request.name.as_str() != OPERATION_FILE_CREATE {
             return None;
         }
@@ -299,15 +208,11 @@ fn admitted_confirmation_retains_workspace_and_original_after_form_owners_drop()
             _ => panic!("no implicit inspection"),
         })
     });
-    let workspace = acquire(&peer, directory.path());
-    let weak = Arc::downgrade(&workspace);
+    let (dir, lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
+    let weak = Arc::downgrade(&lease);
     let admission = Admission::default();
     let ticket = coordinator
-        .prepare_root(
-            &acquired_directory(workspace.clone()),
-            service(),
-            admission.clone(),
-        )
+        .prepare_root(&dir, service(7), admission.clone())
         .unwrap();
     ready(&ticket);
     ticket.confirm("retained.rs".into()).unwrap();
@@ -315,7 +220,7 @@ fn admitted_confirmation_retains_workspace_and_original_after_form_owners_drop()
     assert!(!ticket.withdraw());
     assert!(!admission.withdraw());
     let execution = ticket.progress().execution.unwrap();
-    drop((workspace, ticket, coordinator));
+    drop((dir, lease, ticket, coordinator));
     assert!(weak.upgrade().is_some());
     release.send(()).unwrap();
     let progress = finish(&execution);
@@ -328,18 +233,18 @@ fn admitted_confirmation_retains_workspace_and_original_after_form_owners_drop()
     }
     assert!(matches!(
         progress.observation,
-        Some(FileCreateObservation::Record { record }) if matches!(record.status, FileOperationStatus::Completed { .. })    ));
+        Some(FileCreateObservation::Record { record }) if matches!(record.status, FileOperationStatus::Completed { .. })
+    ));
 }
 
 #[test]
 fn frozen_selected_parent_is_captured_once_before_name_only_confirmation() {
-    let directory = tempfile::tempdir().unwrap();
     let coordinator = Coordinator::default();
     let captures = Arc::new(AtomicUsize::new(0));
     let executes = Arc::new(AtomicUsize::new(0));
     let capture_count = captures.clone();
     let execute_count = executes.clone();
-    let peer = acquired_peer(move |request| {
+    let peer = peer(move |request| {
         if request.name.as_str() != OPERATION_FILE_CREATE {
             return None;
         }
@@ -363,11 +268,11 @@ fn frozen_selected_parent_is_captured_once_before_name_only_confirmation() {
             _ => panic!("no automatic recovery or recapture"),
         })
     });
-    let workspace = acquire(&peer, directory.path());
+    let (dir, _lease) = peer.acquired(workspace(), Arc::new(AtomicUsize::new(0)));
     let ticket = coordinator
         .prepare_directory(
-            &acquired_directory(workspace.clone()),
-            service(),
+            &dir,
+            service(7),
             "src/linked-folder".into(),
             Admission::default(),
         )

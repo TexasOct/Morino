@@ -254,7 +254,7 @@ impl Runtime {
         )
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn install_browser_for_test(&mut self, browser: FileBrowser) {
         self.browser = Some(browser);
     }

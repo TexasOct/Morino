@@ -223,14 +223,17 @@ pub fn composer_attachment_tile(
                                 AttachmentContent::Failed(_) => style::icon("triangle-alert")
                                     .w(px(dimension::CONTROL_HEIGHT))
                                     .h(px(dimension::CONTROL_HEIGHT))
+                                    .text_color(style::color(style::ColorRole::Danger))
                                     .into_element(),
                                 AttachmentContent::Text(_) => style::icon("file-text")
                                     .w(px(dimension::CONTROL_HEIGHT))
                                     .h(px(dimension::CONTROL_HEIGHT))
+                                    .text_color(style::color(style::ColorRole::Muted))
                                     .into_element(),
                                 AttachmentContent::Image(_) => style::icon("image")
                                     .w(px(dimension::CONTROL_HEIGHT))
                                     .h(px(dimension::CONTROL_HEIGHT))
+                                    .text_color(style::color(style::ColorRole::Muted))
                                     .into_element(),
                             })
                             .into_element()
@@ -304,16 +307,22 @@ fn preview(
     let content = match attachment.content {
         AttachmentContent::Image(_) => {
             text(move || tr(copy, MessageId::ComposerAttachmentSourceUnavailable, &[]))
+                .text_color(style::color(style::ColorRole::Muted))
                 .into_element()
         }
         AttachmentContent::Text(file) => text(file.text.to_string())
             .selectable(true)
             .w_full()
+            .text_color(style::color(style::ColorRole::Body))
             .into_element(),
         AttachmentContent::Loading => {
-            text(move || tr(copy, MessageId::ComposerAttachmentLoading, &[])).into_element()
+            text(move || tr(copy, MessageId::ComposerAttachmentLoading, &[]))
+                .text_color(style::color(style::ColorRole::Muted))
+                .into_element()
         }
-        AttachmentContent::Failed(_) => style::icon("triangle-alert").into_element(),
+        AttachmentContent::Failed(_) => style::icon("triangle-alert")
+            .text_color(style::color(style::ColorRole::Danger))
+            .into_element(),
     };
     let cancel = close.clone();
     octarium_ui_theme::occlusion::modal();

@@ -59,6 +59,9 @@ impl std::fmt::Debug for Subscription {
 
 type Subscribed = (Rc<Cell<bool>>, Option<ScopeId>, Registered);
 
+type PendingDelivery = Box<dyn FnOnce(&EventBus)>;
+type Subscriber<E> = Rc<dyn Fn(&E)>;
+
 /// Handlers the window registered, keyed by the event they answer.
 ///
 /// One request handler per event type: a second registration replaces the
@@ -70,7 +73,7 @@ pub struct EventBus {
     handlers: RefCell<HashMap<TypeId, Registered>>,
     subscribers: RefCell<HashMap<TypeId, Vec<Subscribed>>>,
     /// Facts queued by [`Self::publish`], delivered by [`Self::drain`].
-    pending: RefCell<Vec<Box<dyn FnOnce(&EventBus)>>>,
+    pending: RefCell<Vec<PendingDelivery>>,
     draining: Cell<bool>,
 }
 
@@ -188,7 +191,7 @@ impl EventBus {
     }
 
     fn deliver<E: 'static>(&self, event: &E) {
-        let handlers: Vec<Rc<dyn Fn(&E)>> = {
+        let handlers: Vec<Subscriber<E>> = {
             let mut subscribers = self.subscribers.borrow_mut();
             subscribers
                 .get_mut(&TypeId::of::<E>())
@@ -196,7 +199,7 @@ impl EventBus {
                     list.retain(|(active, _, _)| active.get());
                     list.iter()
                         .filter_map(|(_, _, handler)| {
-                            handler.downcast_ref::<Rc<dyn Fn(&E)>>().cloned()
+                            handler.downcast_ref::<Subscriber<E>>().cloned()
                         })
                         .collect()
                 })

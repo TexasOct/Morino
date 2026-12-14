@@ -11,7 +11,7 @@ use octarium_api::{
 
 use super::{DrainResult, EVENT_BUDGET, EVENT_QUOTA, SessionController};
 
-pub(super) mod client;
+pub(crate) mod client;
 use client::{ClientObservation, WorkspaceClient};
 
 #[derive(Default)]

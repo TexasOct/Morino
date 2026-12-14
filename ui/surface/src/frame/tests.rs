@@ -667,8 +667,13 @@ fn drawer_segments_width_policy_and_compact_presentation() {
         frame.set_drawer_width(Some(100.0));
         assert_eq!(frame.drawer_stage().width, 200.0, "clamped to policy min");
 
+        // Switching to another drawer retains the stored user width (clamped to B's policy).
         frame.show_drawer("mock.drawer.b").unwrap();
-        assert_eq!(frame.drawer_stage().width, 500.0, "other policy default");
+        assert_eq!(
+            frame.drawer_stage().width,
+            300.0,
+            "switching preserves stored width clamped to active policy min"
+        );
         frame.set_drawer_width(Some(450.0));
         frame.show_drawer("mock.drawer.b").unwrap();
         assert_eq!(
@@ -676,8 +681,17 @@ fn drawer_segments_width_policy_and_compact_presentation() {
             450.0,
             "same drawer keeps its width"
         );
+        frame
+            .apply_command(None, HostCommand::ResizeDrawer(360.0))
+            .unwrap();
+        frame.show_drawer("mock.drawer.a").unwrap();
+        assert_eq!(
+            frame.drawer_stage().width,
+            360.0,
+            "switching drawers via HostCommand::ResizeDrawer preserves width"
+        );
         frame.set_drawer_reveal(0.5);
-        assert_eq!(frame.drawer_stage().effective_width(), 225.0);
+        assert_eq!(frame.drawer_stage().effective_width(), 180.0);
 
         frame.set_viewport([0.0, 0.0, 800.0, 600.0]);
         assert_eq!(frame.drawer_stage().mode, DrawerLayoutMode::Overlay);
@@ -691,6 +705,13 @@ fn drawer_segments_width_policy_and_compact_presentation() {
             0,
             "closing disposes the drawer instance"
         );
+        frame.show_drawer("mock.drawer.a").unwrap();
+        assert_eq!(
+            frame.drawer_stage().width,
+            360.0,
+            "reopening preserves user width"
+        );
+        frame.close_drawer();
     });
 }
 
@@ -951,6 +972,16 @@ fn workspace_frame_projects_every_layer() {
         workspace.state_mut().set_drawer_width(Some(222.0));
         workspace.restore_layout(&document).unwrap();
         assert_eq!(workspace.layout_document(), document);
+
+        // Resizing drawer width updates live width without bumping drawer_version (no remount).
+        let version_before = workspace.drawer_version();
+        workspace
+            .state_mut()
+            .apply_command(None, HostCommand::ResizeDrawer(345.0))
+            .unwrap();
+        workspace.sync();
+        assert_eq!(workspace.layers().drawer.width, 345.0);
+        assert_eq!(workspace.drawer_version(), version_before);
     });
 }
 

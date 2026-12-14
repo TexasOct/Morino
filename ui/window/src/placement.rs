@@ -32,6 +32,8 @@ impl Placements {
 
 pub type Destinations = crate::window::drag::TabOrder<TabItem>;
 
+pub type LogicalResourceLookup = std::rc::Rc<dyn Fn(&ResourceId) -> Option<ResourceId>>;
+
 #[derive(Clone, Default)]
 pub struct Placements {
     pub destinations: HashMap<(WorkspaceKey, LeafId), Destinations>,
@@ -46,7 +48,7 @@ pub struct Placements {
     /// Kind-owned logical identity. The app installs its tab-kind registry here;
     /// the window never matches resource kinds itself. A closure, not a bare
     /// function, so it can reach the installed plugin host.
-    pub logical: Option<std::rc::Rc<dyn Fn(&ResourceId) -> Option<ResourceId>>>,
+    pub logical: Option<LogicalResourceLookup>,
 }
 
 impl PartialEq for Placements {

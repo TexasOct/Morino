@@ -24,6 +24,7 @@ mod exchange;
 use exchange::{self as pty, output::attach::Attachments};
 mod output;
 #[cfg(feature = "test-support")]
+#[path = "../tests/support/daemon_test_support.rs"]
 pub mod test_support;
 #[allow(unused_imports, reason = "output lease aliases used by terminal tests")]
 pub(crate) use output::{OutputScope, OutputScopes};

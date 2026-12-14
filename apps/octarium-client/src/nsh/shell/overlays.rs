@@ -25,14 +25,7 @@ impl ShellState {
                     ..Default::default()
                 });
                 // Native editors on the draft page own input themselves.
-                (
-                    action,
-                    sidebar
-                        || floating
-                        || s.main_page().is_some_and(|k| {
-                            k.resource.kind == octarium_ui_settings::surface::SETTINGS_KIND
-                        }),
-                )
+                (action, sidebar || floating || s.main_page_occludes_native())
             });
             cover.set(covered);
             if matches!(

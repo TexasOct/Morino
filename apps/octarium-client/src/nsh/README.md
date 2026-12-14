@@ -27,7 +27,7 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 | `process.rs` | 进程级状态：渲染的 profile、启动注册与偏好存储 |
 | `launch.rs` | daemon 注册和参数解析 |
 | `preferences.rs` | 偏好信号投影、语言、主题、字体目录和语法资源，读写委托 [`persistence/preferences.rs`](../persistence/preferences.rs) |
-| `harness.rs` | 客户端与 GPUI 共用的无头 NSH 挂载测试 |
+| `../../tests/support/nsh_harness.rs` | 客户端与 GPUI 共用的无头 NSH 挂载测试 |
 
 ## 边界
 

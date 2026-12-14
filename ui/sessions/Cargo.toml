@@ -39,8 +39,10 @@ anyhow.workspace                  = true
 octarium-agent-protocol.workspace = true
 octarium-host.workspace           = true
 octarium-pi                       = { workspace = true, features = ["test-support"] }
+octarium-protocol.workspace       = true
 octarium-service.workspace        = true
 octarium-sessions.workspace       = true
 octarium-store.workspace          = true
 octarium-test-support.workspace   = true
+octarium-transport.workspace      = true
 tempfile.workspace                = true

@@ -32,7 +32,10 @@ fn until(mut ready: impl FnMut() -> bool) {
 }
 fn scope() -> FilesScope {
     FilesScope {
-        workspace: crate::runtime::tests::session_closing::key().workspace,
+        workspace: WorkspaceKey {
+            backend: BackendId::parse("close-custody").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("one").unwrap(),
+        },
         request: 1,
         incarnation: 1,
     }
@@ -108,7 +111,7 @@ fn bootstrap_preference_failure_is_projected_without_replacing_tree_error() {
     let preferences = Preferences::start(|| Err("preference bootstrap refused".into())).unwrap();
     let local = preferences.local_state();
     until(|| matches!(preferences.take(), Some(Update::Error(_))));
-    let mut worker = crate::runtime::tests::session_closing::worker();
+    let mut worker = crate::runtime::tests::worker();
     let files = install_files(&mut worker);
     files.install_preferences(Arc::new(
         crate::persistence::preferences::LocalFileTreePreferences(local),
@@ -172,7 +175,7 @@ fn retryable_preference_recovery_clears_preferences_error_and_hydrates_file_tree
     preferences.activate();
     until(|| matches!(preferences.take(), Some(Update::Error(_))));
     let local = preferences.local_state();
-    let mut worker = crate::runtime::tests::session_closing::worker();
+    let mut worker = crate::runtime::tests::worker();
     let files = install_files(&mut worker);
     files.install_preferences(Arc::new(
         crate::persistence::preferences::LocalFileTreePreferences(local.clone()),
@@ -226,7 +229,7 @@ fn writer_failure_survives_actor_progress_and_keeps_exact_admission_diagnostic()
     let preferences = Preferences::start(move || Ok(original)).unwrap();
     until(|| matches!(preferences.take(), Some(Update::Loaded(_))));
     let local = preferences.local_state();
-    let mut worker = crate::runtime::tests::session_closing::worker();
+    let mut worker = crate::runtime::tests::worker();
     let files = install_files(&mut worker);
     files.install_preferences(Arc::new(
         crate::persistence::preferences::LocalFileTreePreferences(local.clone()),
@@ -273,7 +276,7 @@ fn runtime_rapid_preference_intents_compose_from_owner_and_reject_stale_targets(
     let preferences = Preferences::start(move || Ok(original)).unwrap();
     until(|| matches!(preferences.take(), Some(Update::Loaded(_))));
     let local = preferences.local_state();
-    let mut worker = crate::runtime::tests::session_closing::worker();
+    let mut worker = crate::runtime::tests::worker();
     let files = install_files(&mut worker);
     files.install_preferences(Arc::new(
         crate::persistence::preferences::LocalFileTreePreferences(local.clone()),

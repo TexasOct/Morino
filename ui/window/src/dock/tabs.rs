@@ -157,27 +157,14 @@ fn row<H: DockStripHost>(
     key: H::Key,
 ) -> impl IntoElement {
     let state = host.row(key.clone());
-    let unavailable = {
-        let state = state;
-        move || state.get().unavailable
-    };
+    let unavailable = move || state.get().unavailable;
     let disabled = {
         let host = host.clone();
         computed(move || !interactive.get() || unavailable() || host.menu_blocked())
     };
-    let close_disabled = {
-        let state = state;
-        let disabled = disabled;
-        computed(move || disabled.get() || state.get().close_disabled)
-    };
-    let selected = {
-        let state = state;
-        computed(move || state.get().selected)
-    };
-    let active = {
-        let state = state;
-        computed(move || state.get().active)
-    };
+    let close_disabled = computed(move || disabled.get() || state.get().close_disabled);
+    let selected = computed(move || state.get().selected);
+    let active = computed(move || state.get().active);
     let tab_ref = element_ref();
     host.register_tab(key.clone(), tab_ref);
     effect({
@@ -196,7 +183,6 @@ fn row<H: DockStripHost>(
     let body = {
         let press_host = host.clone();
         let decoration_host = host.clone();
-        let state = state;
         let press = key.clone();
         let decoration = key.clone();
         host.wrap(
@@ -335,7 +321,6 @@ fn row<H: DockStripHost>(
                     }
                 })
                 .child({
-                    let state = state;
                     style::tab_close()
                         .disabled_style(|s| {
                             s.opacity(move || {

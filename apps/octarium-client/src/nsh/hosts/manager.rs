@@ -277,10 +277,11 @@ pub(super) fn endpoint_text(endpoint: &ProfileEndpoint) -> String {
 pub(in crate::nsh) fn offline_choices(
     m: &Snapshot,
     copy: Locale,
-) -> Vec<octarium_ui_sessions::surface::DraftHostChoice> {
-    m.daemons
-        .iter()
-        .filter(|row| !row.connected)
+) -> Vec<octarium_ui_runtime::draft::DraftHostChoice> {
+    use octarium_ui_workspace::hosts::{OfflineEndpoint, offline_hosts};
+
+    offline_hosts(m)
+        .into_iter()
         .map(|row| {
             let status = localize(
                 copy,
@@ -290,29 +291,15 @@ pub(in crate::nsh) fn offline_choices(
                     MessageId::NavigatorHostOffline
                 },
             );
-            let endpoint = match &row.endpoint {
-                octarium_ui_workspace::snapshot::DaemonEndpointSummary::Unix { .. } => {
-                    localize(copy, MessageId::NavigatorHostLocal)
-                }
-                octarium_ui_workspace::snapshot::DaemonEndpointSummary::Remote { host, port } => {
-                    format!("{host}:{port}")
-                }
+            let endpoint = match row.endpoint {
+                OfflineEndpoint::Local => localize(copy, MessageId::NavigatorHostLocal),
+                OfflineEndpoint::Remote { host, port } => format!("{host}:{port}"),
             };
-            let label = if row.label.is_empty() {
-                row.hostname.clone().unwrap_or_else(|| row.key.clone())
-            } else {
-                row.label.clone()
-            };
-            let backend = row
-                .service
-                .as_ref()
-                .map(|s| s.backend.clone())
-                .or_else(|| row.verified_backend.clone());
-            octarium_ui_sessions::surface::DraftHostChoice {
-                key: row.key.clone(),
-                label,
+            octarium_ui_runtime::draft::DraftHostChoice {
+                key: row.key,
+                label: row.label,
                 description: Some(format!("{status} · {endpoint}")),
-                backend,
+                backend: row.backend,
             }
         })
         .collect()

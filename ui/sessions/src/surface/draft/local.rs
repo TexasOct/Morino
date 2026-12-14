@@ -15,6 +15,7 @@ pub use delivery::DraftSubmission;
 pub use registration::{DraftRegistration, RegistrationHost};
 type Slot = Rc<RefCell<Option<(WorkspaceDraftStore, WorkspaceDraftId, u64)>>>;
 pub struct LocalDraft {
+    owner: Owner,
     hosts: Memo<Vec<DraftHost>>,
     chosen_host: Signal<Option<octarium_api::BackendId>>,
     slot: Slot,
@@ -22,8 +23,8 @@ pub struct LocalDraft {
     installed: Signal<bool>,
     pending: Signal<Option<delivery::Pending>>,
     queued: RefCell<Option<DraftSubmission>>,
-    pub(super) sending: Signal<bool>,
-    pub(super) feedback: Signal<Option<String>>,
+    pub(in crate::surface) sending: Signal<bool>,
+    pub(in crate::surface) feedback: Signal<Option<String>>,
     pub(super) projects: Memo<Vec<(String, DraftOrigin)>>,
     pub(in crate::surface) ready: Signal<bool>,
     pub(in crate::surface) error: Signal<Option<String>>,
@@ -32,26 +33,18 @@ pub struct LocalDraft {
     pub(in crate::surface) selection: Signal<Option<WorkspaceDraftProjectSelection>>,
 }
 
-#[derive(Clone, PartialEq)]
-pub struct DraftHost {
-    pub registration: Option<RegistrationHost>,
-    pub label: String,
-    pub registry: octarium_api::ServiceId,
-    pub projects: Vec<(String, DraftOrigin)>,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct DraftHostChoice {
-    pub key: String,
-    pub label: String,
-    pub description: Option<String>,
-    pub backend: Option<octarium_api::BackendId>,
-}
+pub use octarium_ui_runtime::draft::{DraftHost, DraftHostChoice, DraftWorkspaceCreation};
 
 pub struct DraftHostManage {
     pub add: Rc<dyn Fn()>,
     pub offline: Memo<Vec<DraftHostChoice>>,
 }
+
+pub type DraftWorkspaceCreateFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(WorkspaceKey, u64), String>>>>;
+pub type DraftWorkspaceCreateFn = Rc<dyn Fn(DraftWorkspaceCreation) -> DraftWorkspaceCreateFuture>;
+
+pub struct DraftWorkspaceCreator(pub DraftWorkspaceCreateFn);
 
 impl LocalDraft {
     pub fn open(root: std::path::PathBuf, hosts: Memo<Vec<DraftHost>>) -> Rc<Self> {
@@ -63,6 +56,7 @@ impl LocalDraft {
             })
         });
         let state = Rc::new(Self {
+            owner: Owner::current(),
             hosts,
             chosen_host: signal(None),
             projects,
@@ -208,9 +202,53 @@ impl LocalDraft {
     pub(in crate::surface) fn text(&self, text: String) {
         self.update(|d| d.payload.text = text);
     }
-    pub(super) fn attachments(&self, entries: &[DraftAttachment]) {
+    pub(in crate::surface) fn attachments(&self, entries: &[DraftAttachment]) {
         self.update(|d| {
             d.payload.attachments = entries.iter().map(|e| e.attachment.clone()).collect()
+        });
+    }
+    pub(in crate::surface) fn clear_payload(&self) {
+        self.update(|d| {
+            d.payload.text.clear();
+            d.payload.attachments.clear();
+        });
+    }
+    pub(in crate::surface) fn start_workspace_send(
+        self: &Rc<Self>,
+        creator: Rc<DraftWorkspaceCreator>,
+        creation: DraftWorkspaceCreation,
+        on_created: impl FnOnce(WorkspaceKey, u64) + 'static,
+    ) {
+        if self.sending.get_untracked() {
+            return;
+        }
+        self.feedback.set(None);
+        self.sending.set(true);
+        let state = self.clone();
+        let future = (creator.0)(creation);
+        let mut on_created = Some(on_created);
+        self.owner.run(|| {
+            spawn(async move {
+                let result = future.await;
+                if state.sending.try_get().is_none() {
+                    return;
+                }
+                batch(|| match result {
+                    Ok((workspace_key, select_request)) => {
+                        if let Some(callback) = on_created.take() {
+                            callback(workspace_key, select_request);
+                        }
+                        state.sending.set(false);
+                        state.error.set(None);
+                        state.feedback.set(None);
+                        state.clear_payload();
+                    }
+                    Err(err) => {
+                        state.feedback.set(Some(err));
+                        state.sending.set(false);
+                    }
+                });
+            });
         });
     }
     pub fn select_project(&self, selection: WorkspaceDraftProjectSelection) -> bool {
@@ -540,6 +578,7 @@ impl LocalDraft {
             || {
                 style::icon("folder")
                     .size(px(style::dimension::MENU_ICON))
+                    .text_color(style::color(style::ColorRole::Muted))
                     .into_element()
             },
             add,

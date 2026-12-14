@@ -18,7 +18,7 @@ use octarium_ui_runtime::{
 };
 use octarium_ui_surface::{
     frame::{FrameLayoutDocument, FrameServices, FrameState, WorkspaceFrame},
-    plugin::{DaemonBridge, HostBridge, HostSnapshot, PluginRegistry},
+    plugin::{HostSnapshot, PluginRegistry},
 };
 use std::{
     rc::Rc,
@@ -29,40 +29,18 @@ use std::{
 pub struct AppHost {
     registry: PluginRegistry,
     services: FrameServices,
-    post_frame: Option<Box<dyn FnOnce(HostBridge)>>,
 }
 
 impl AppHost {
     /// A host with every built-in plugin installed and no backend attached.
     pub fn new(settings: octarium_ui_settings::view::panel::SettingsPanel) -> Self {
-        Self::with_services(settings, None, None)
-    }
-
-    pub fn with_services(
-        settings: octarium_ui_settings::view::panel::SettingsPanel,
-        file_tree_preferences: Option<
-            Arc<dyn octarium_ui_files::runtime::FileTreePreferencesStore>,
-        >,
-        syntax: Option<octarium_ui_syntax::service::SyntaxService>,
-    ) -> Self {
-        use nsh_core::prelude::provide_context;
-        use octarium_ui_sessions::composer::view::{ComposerFont, ComposerShortcuts};
         let mut registry = PluginRegistry::new();
         let services = FrameServices::default();
-        if let Some(syntax) = syntax {
-            services.services.register(Rc::new(syntax));
-        }
         octarium_ui_theme::occlusion::Occlusion::install();
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         super::preferences::provide(&settings);
-        provide_context(ComposerShortcuts(settings.shortcuts()));
-        provide_context(ComposerFont(settings.resolved_ui_font_family()));
-        let post_frame = install_plugins(&mut registry, &services, settings, file_tree_preferences);
-        Self {
-            registry,
-            services,
-            post_frame: Some(post_frame),
-        }
+        install_plugins(&mut registry, &services, settings);
+        Self { registry, services }
     }
 
     /// Start the plugin workers on the same connection as the workspace.
@@ -124,7 +102,7 @@ impl AppHost {
                 };
             }
         };
-        self.services.daemon = daemon_bridge(&connection, model);
+        self.services.daemon = daemon_bridge(&connection, model, &self.services.services);
         install_connection_services(&self.services, &connection, model);
         let locale = snapshot.locale;
         let localized = connection.clone();
@@ -175,19 +153,9 @@ impl AppHost {
         self.services.services.register(service);
     }
 
-    /// Attach the client's one generic backend transport.
-    #[allow(dead_code)]
-    pub fn with_daemon(mut self, daemon: DaemonBridge) -> Self {
-        self.services.daemon = daemon;
-        self
-    }
-
     /// Build the frame this host mounts.
-    pub fn into_frame(mut self, snapshot: HostSnapshot, viewport: [f32; 4]) -> WorkspaceFrame {
+    pub fn into_frame(self, snapshot: HostSnapshot, viewport: [f32; 4]) -> WorkspaceFrame {
         let state = FrameState::new(self.registry, snapshot, self.services, viewport);
-        if let Some(post_frame) = self.post_frame.take() {
-            post_frame(state.host_bridge());
-        }
         WorkspaceFrame::new(state)
     }
 
@@ -208,11 +176,6 @@ impl AppHost {
             let _ = frame.restore_layout(&document);
         }
         frame
-    }
-
-    /// Serialize exactly the V2 document owned by the surface frame.
-    pub fn layout_json(frame: &WorkspaceFrame) -> String {
-        frame.layout_document().to_json()
     }
 }
 

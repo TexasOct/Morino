@@ -13,7 +13,7 @@ one instance per window's resolved locale.
 | `catalog/` | embedded catalogs and lookup |
 | `format/` | number, date and list formatting |
 | `diagnostics.rs` | missing-key and fallback diagnostics |
-| `test_support.rs` | catalog assertions for views |
+| `tests/support/test_support.rs` | catalog assertions for views |
 
 ## Boundaries
 

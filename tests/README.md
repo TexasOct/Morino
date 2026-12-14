@@ -1,19 +1,20 @@
 # octarium-service-tests
 
-Service-level suites. Every case here spans our own processes: the desktop
-client, a real `octarium-daemon`, or a real `octarium-supervisor`. Cases that
-need only one package's public API belong in that package's `tests/` directory;
-cases that need only private internals belong in its `src/`.
+Service-level and complex application suites. Cases here span our own processes (the desktop client, a real `octarium-daemon`, or a real `octarium-supervisor`) or exercise cross-crate AppKit window and native view behavior. Cases that need only one package's public API belong in that package's `tests/` directory; cases that need only private internals belong in its `src/`.
 
 **Layer**: test-only workspace member. Nothing depends on it.
 
 | Case | Drives |
 | --- | --- |
 | `cases/architecture.rs` | source-level guards across `apps/`, `crates/`, `ui/`, `agents/` |
+| `cases/composer_metrics.rs` | cross-crate macOS AppKit composer editing, metrics, and IME behavior |
 | `cases/daemon_endpoint.rs` | protocol and transport against a real daemon binary |
+| `cases/daemon_profiles.rs` | daemon profile registration and first-trust connection custody |
 | `cases/files.rs` | files tree and Git overview streams over a real daemon |
+| `cases/multi_daemon.rs` | multi-daemon pool, profile detach, and remote TCP workspace isolation |
 | `cases/pty.rs` | PTY lanes, output credit and agent resume over a real daemon |
 | `cases/secure_listener.rs` | the opt-in local TLS listener lifecycle |
+| `cases/window_reentry.rs` | cross-crate macOS AppKit terminal window reentry and PTY lifecycle |
 
 ## Verify
 

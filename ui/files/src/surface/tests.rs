@@ -376,3 +376,68 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
     ));
     assert!(binding.line_jump.get_untracked().is_none());
 }
+
+#[test]
+fn files_plugin_registers_link_services_on_frame_ready_and_reports_dirty_close_custody() {
+    use octarium_ui_surface::frame::{FrameServices, FrameState, close::CloseKind};
+    use octarium_ui_text::markdown::{FileOpenHost, ImageSourceHost};
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+
+    let mut registry = PluginRegistry::new();
+    let plugin = FilesPlugin::new();
+    registry.install(&plugin).unwrap();
+
+    let services = FrameServices::default();
+    let frame = FrameState::new(
+        registry,
+        snapshot(),
+        services.clone(),
+        [0.0, 0.0, 1280.0, 800.0],
+    );
+    assert!(services.services.contains::<ImageSourceHost>());
+    assert!(services.services.contains::<FileOpenHost>());
+    drop(frame);
+
+    let (_editor, scope) = crate::editor::tests::mounted_documents(&["src/dirty.rs"]);
+    let binding = FilesBinding::new(None);
+    binding.dirty_files.set(std::collections::HashMap::from([(
+        (
+            scope.workspace.clone(),
+            WorkspaceFileId::new("src/dirty.rs").unwrap(),
+        ),
+        true,
+    )]));
+    let _ = plugin.state.set(binding);
+
+    let connected = nsh_core::prelude::signal(true);
+    let mut snap = snapshot();
+    snap.connected = computed(move || connected.get());
+    let host = HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {})));
+    let provider = FileProvider {
+        state: plugin.state.clone(),
+    };
+    let dirty_key = crate::plugin::identity::tab_key(
+        &scope.workspace,
+        &WorkspaceFileId::new("src/dirty.rs").unwrap(),
+    );
+    let clean_key = crate::plugin::identity::tab_key(
+        &scope.workspace,
+        &WorkspaceFileId::new("src/clean.rs").unwrap(),
+    );
+
+    let dirty_panel = provider.instantiate(dirty_key, host.clone());
+    let clean_panel = provider.instantiate(clean_key, host);
+    assert_eq!(clean_panel.close_kind(), CloseKind::Direct);
+    assert!(matches!(dirty_panel.close_kind(), CloseKind::Decide(_)));
+
+    connected.set(false);
+    assert!(matches!(dirty_panel.close_kind(), CloseKind::Confirm(_)));
+    assert!(
+        provider
+            .close_summary(&[dirty_panel.as_ref(), clean_panel.as_ref()])
+            .is_some()
+    );
+    assert!(provider.close_summary(&[clean_panel.as_ref()]).is_none());
+}

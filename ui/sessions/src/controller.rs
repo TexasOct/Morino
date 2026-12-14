@@ -58,7 +58,7 @@ pub use permissions::{DecisionIntent, PermissionTarget, PermissionView};
 mod queue;
 pub use queue::{QueueCard, QueueIntent, QueueView, StopIntent, StopTarget, StopView};
 pub mod transport;
-mod workspace;
+pub(crate) mod workspace;
 pub use workspace::WorkspaceObservation;
 
 /// Readable authoritative cards before custody/connection projection grants actions.

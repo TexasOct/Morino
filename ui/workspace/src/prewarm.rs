@@ -1,13 +1,72 @@
 //! Owns background workspace opens and their handoff to foreground selection.
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    time::{Duration, Instant},
+};
 
 use octarium_api::{BackendId, ServiceId, WorkspaceKey};
+use octarium_ui_runtime::{
+    scope::PrewarmTarget,
+    worker::{WorkerEvent, WorkerHost},
+};
 
 use crate::registry::{ProjectRow, WorkspaceRow};
 use crate::selection::{Opening, SelectionRequest};
+use crate::workers::WorkspaceWorkers;
 
 const CONCURRENT: usize = 2;
 const RETAINED: usize = 4;
+pub const PREWARM_SETTLE_TIMEOUT: Duration = Duration::from_secs(2);
+
+pub struct PrewarmResources {
+    features_settled: bool,
+    deadline: Instant,
+}
+
+impl PrewarmResources {
+    pub fn start(
+        target: &PrewarmTarget<'_>,
+        workers: &mut WorkspaceWorkers,
+        host: &mut dyn WorkerHost,
+    ) -> Self {
+        workers.event(WorkerEvent::PrewarmStart { target }, host);
+        Self {
+            features_settled: false,
+            deadline: Instant::now() + PREWARM_SETTLE_TIMEOUT,
+        }
+    }
+
+    pub fn settled(&self) -> bool {
+        self.features_settled
+    }
+
+    pub fn poll(
+        &mut self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        workers: &mut WorkspaceWorkers,
+        host: &mut dyn WorkerHost,
+    ) -> bool {
+        if Instant::now() >= self.deadline {
+            self.cancel(workspace, service, workers, host);
+            return true;
+        }
+        workers.event(WorkerEvent::PrewarmPoll { workspace, service }, host);
+        self.features_settled = !workers.poll(host);
+        self.features_settled
+    }
+
+    pub fn cancel(
+        &mut self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        workers: &mut WorkspaceWorkers,
+        host: &mut dyn WorkerHost,
+    ) {
+        workers.event(WorkerEvent::PrewarmCancel { workspace, service }, host);
+        self.features_settled = true;
+    }
+}
 
 /// Rank reachable workspaces by activity, preserving registry order on ties.
 /// The first row for a workspace key determines eligibility.

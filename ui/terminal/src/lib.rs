@@ -43,6 +43,7 @@ pub mod termini;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 // The PTY fixture stays available to the crate's tests.
 #[cfg(test)]
+#[path = "../tests/support/test_support.rs"]
 pub mod test_support;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod view;

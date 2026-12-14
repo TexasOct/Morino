@@ -84,6 +84,10 @@ impl Worker for GitWorker {
             "start workers before restoring panels"
         );
         cx.services.register(state.state.clone());
+        cx.services
+            .register(Rc::new(octarium_ui_surface::plugin::WorkspaceVcsService(
+                state.state.clone(),
+            )));
         let scope = state.scope;
         let demand = self.demands.snapshot();
         effect(move || {

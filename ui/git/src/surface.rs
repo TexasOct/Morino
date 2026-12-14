@@ -16,8 +16,8 @@ use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_surface::{
     frame::close::{CloseJob, CloseKind},
     plugin::{
-        DemandHandle, DemandKey, DrawerSpec, DrawerWidthRange, GuardKind, HostBridge, HostCommand,
-        MountMode, OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
+        DemandHandle, DemandKey, DrawerSpec, GuardKind, HostBridge, HostCommand, MountMode,
+        OctariumPlugin, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
         PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
     },
 };
@@ -94,25 +94,13 @@ struct GitDrawerProvider {
 
 impl PanelProvider for GitDrawerProvider {
     fn descriptor(&self) -> PanelDescriptor {
-        let policy = Rc::new(
-            |context: &octarium_ui_surface::plugin::DrawerWidthContext| {
-                if context.viewport_width < 1200.0 {
-                    DrawerWidthRange::new(320.0, 240.0, 480.0)
-                } else {
-                    DrawerWidthRange::new(380.0, 280.0, 560.0)
-                }
-            },
-        );
         PanelDescriptor::new(GIT_DRAWER_KIND, SurfaceSlot::RightDrawer, MountMode::Inline)
-            .with_drawer(
-                DrawerSpec::new(
-                    GIT_DRAWER_KIND,
-                    MessageId::ShellInspectorGit,
-                    "git-branch",
-                    20,
-                )
-                .with_width_policy(policy),
-            )
+            .with_drawer(DrawerSpec::new(
+                GIT_DRAWER_KIND,
+                MessageId::ShellInspectorGit,
+                "git-branch",
+                20,
+            ))
     }
 
     fn merge_key(&self, _resource: &ResourceKey) -> Option<String> {

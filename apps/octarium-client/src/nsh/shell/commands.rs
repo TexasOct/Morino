@@ -33,29 +33,17 @@ pub(super) fn handle_workspace_switch(link: &ClientLink, path: &str) {
         return;
     };
     let target = std::path::Path::new(path);
-    let existing = link.model.with_untracked(|m| {
-        let backend = m
-            .selected
-            .as_ref()
-            .map(|key| key.backend.clone())
-            .or_else(|| m.workspaces.first().map(|row| row.key.backend.clone()))?;
-        let mut rows = m
-            .workspaces
-            .iter()
-            .filter(|row| row.key.backend == backend && row.project_id.as_path() == target);
-        let row = rows.next()?;
-        rows.next().is_none().then(|| row.key.clone())
-    });
+    let existing = link
+        .model
+        .with_untracked(|m| m.unique_workspace_for_project_path(target));
     match existing {
         Some(key) => {
             let _ = connection.select_with_hints(key, Vec::new());
         }
         None => {
-            if let Some((request, service)) = link.model.with_untracked(|m| {
-                let service = m.registry_service.as_ref()?;
-                m.matches_registry(m.request, service)
-                    .then(|| (m.request, service.clone()))
-            }) {
+            if let Some((request, service)) =
+                link.model.with_untracked(|m| m.current_registry_scope())
+            {
                 let _ = connection.add_project(target.to_path_buf(), request, service);
             }
         }

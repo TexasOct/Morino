@@ -160,7 +160,9 @@ pub struct RemoteClient {
     outbound: Arc<Outbound>,
     output_scopes: Arc<LeaseScopes>,
     output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
-    shared_resource: std::sync::OnceLock<Box<dyn std::any::Any + Send + Sync>>,
+    shared_resources: std::sync::Mutex<
+        std::collections::HashMap<std::any::TypeId, Arc<dyn std::any::Any + Send + Sync>>,
+    >,
     session: octarium_transport::Session,
     pub(super) requests: Arc<Requests>,
     control_lane: Arc<ControlLane>,
@@ -223,7 +225,7 @@ impl RemoteClient {
             outbound: lane.outbound,
             output_scopes,
             output_connector,
-            shared_resource: std::sync::OnceLock::new(),
+            shared_resources: std::sync::Mutex::new(std::collections::HashMap::new()),
             session: lane.session,
             requests: lane.requests,
             control_lane: lane.control_lane,
@@ -455,14 +457,40 @@ impl RemoteClient {
         (id, stream)
     }
 
+    pub(crate) fn shared_resource_any(
+        &self,
+        type_id: std::any::TypeId,
+        init: octarium_ui_runtime::scope::SharedResourceInit,
+    ) -> Arc<dyn std::any::Any + Send + Sync> {
+        {
+            let guard = self
+                .shared_resources
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if let Some(existing) = guard.get(&type_id) {
+                return Arc::clone(existing);
+            }
+        }
+        let created = init(&self.requests, self.output_connector.clone());
+        let mut guard = self
+            .shared_resources
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        Arc::clone(guard.entry(type_id).or_insert(created))
+    }
+
+    #[cfg(feature = "service-tests")]
     pub(crate) fn shared_resource<T: Clone + Send + Sync + 'static>(
         &self,
-        init: impl FnOnce(&Arc<Requests>, Option<Arc<dyn octarium_transport::OutputConnector>>) -> T,
+        init: impl FnOnce(&Arc<Requests>, Option<Arc<dyn octarium_transport::OutputConnector>>) -> T
+        + Send
+        + 'static,
     ) -> T {
-        let boxed = self
-            .shared_resource
-            .get_or_init(|| Box::new(init(&self.requests, self.output_connector.clone())));
-        boxed
+        let boxed = self.shared_resource_any(
+            std::any::TypeId::of::<T>(),
+            Box::new(move |requests, connector| Arc::new(init(requests, connector))),
+        );
+        (*boxed)
             .downcast_ref::<T>()
             .expect("shared_resource initialized with consistent type")
             .clone()

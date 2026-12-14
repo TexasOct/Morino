@@ -37,7 +37,7 @@ impl AddMenuSection {
 /// Leading artwork for one `+` menu entry.
 pub enum AddMenuIcon {
     Named(&'static str),
-    Element(AnyElement),
+    Element(Box<AnyElement>),
 }
 
 /// One extensible contribution to a tiling pane's `+` menu.
@@ -130,6 +130,11 @@ pub trait PanelProvider: 'static {
 
     /// Optional content for a connected workspace without an open panel.
     fn mount_empty(&self, _host: HostBridge, _leaf: u64) -> Option<AnyElement> {
+        None
+    }
+
+    /// Optional overlay chrome mounted under the shell's root overlay layer.
+    fn mount_shell_overlay(&self, _host: HostBridge) -> Option<AnyElement> {
         None
     }
 

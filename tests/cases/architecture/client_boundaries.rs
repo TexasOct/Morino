@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use super::scanner::{client_root, code_only, is_test_module_file, rust_files, source, tokens};
+use super::scanner::{
+    client_root, code_only, is_test_module_file, masked_source, rust_files, source, tokens,
+};
 
 fn production_files(relative: &str) -> Vec<PathBuf> {
     let base = client_root().join("src").join(relative);
@@ -37,6 +39,7 @@ fn reorganized_legacy_files_and_facades_are_removed() {
     let src = client_root().join("src");
     for retired in [
         "adapters.rs",
+        "composition/adapters.rs",
         "preferences.rs",
         "preferences",
         "ipc/dial/connector.rs",
@@ -149,4 +152,97 @@ fn git_workspace_summary_logic_stays_in_ui_git() {
         !titlebar.contains("GitPresence"),
         "titlebar.rs must not inspect raw GitPresence states"
     );
+}
+
+#[test]
+fn client_lib_tests_never_spawn_daemon_binaries() {
+    for path in rust_files(&client_root().join("src")) {
+        if path.ends_with("src/ipc/dial/daemon.rs") {
+            continue;
+        }
+        let code = masked_source(&source(&path), false);
+        for forbidden in ["OCTARIUM_TEST_DAEMON", "LocalDaemon::start"] {
+            assert!(
+                !code.contains(forbidden),
+                "{} must not reference `{forbidden}`; move real-daemon suites to root tests/",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn client_runtime_tests_do_not_own_feature_plugin_internals() {
+    let mut files = rust_files(&client_root().join("src/runtime"));
+    files.push(client_root().join("src/runtime.rs"));
+    for path in files {
+        let code = code_only(&source(&path));
+        for forbidden in [
+            "octarium_ui_files::create::coordinator",
+            "octarium_ui_git::plugin::install",
+            "octarium_ui_sessions::plugin::build",
+            "octarium_ui_sessions::controller::creation",
+            "octarium_ui_sessions::controller::naming",
+        ] {
+            assert!(
+                !code.contains(forbidden),
+                "{} must not depend on `{forbidden}`; keep feature plugin tests in their own ui/* crate",
+                path.display()
+            );
+        }
+    }
+
+    for path in rust_files(&client_root().join("src/runtime/tests")) {
+        let code = code_only(&source(&path));
+        assert!(
+            !code.contains("octarium_ui_files::plugin::build"),
+            "{} must stay workspace-and-daemon-only without building ui/files plugin internals",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn client_src_keeps_test_support_definitions_in_tests_dir() {
+    let client = client_root();
+    for moved in [
+        "src/service_tests.rs",
+        "src/ipc/fixtures.rs",
+        "src/nsh/harness.rs",
+        "src/updates/fixture.rs",
+        "src/updates/fixtures",
+    ] {
+        assert!(
+            !client.join(moved).exists(),
+            "test-only definition must stay outside src/: {moved}"
+        );
+    }
+}
+
+#[test]
+fn client_src_never_implements_feature_workspace_owner_traits() {
+    let forbidden = [
+        "BindingOwner",
+        "FilesWorkspaceOwner",
+        "SessionsWorkspaceOwner",
+        "FileCreateTarget",
+        "PtyLane",
+        "PtyOpener",
+        "DetailWorkspace",
+    ];
+    for path in rust_files(&client_root().join("src"))
+        .into_iter()
+        .filter(|path| !is_test_module_file(path))
+    {
+        let content = source(&path);
+        let prod = content.split("#[cfg(test)]").next().unwrap_or_default();
+        let words = tokens(&code_only(prod));
+        for symbol in forbidden {
+            assert!(
+                !words.iter().any(|word| word == symbol),
+                "{} must not reference feature workspace-owner symbol `{symbol}`; bind owners in the plugin crates via WorkspaceAccess",
+                path.display()
+            );
+        }
+    }
 }

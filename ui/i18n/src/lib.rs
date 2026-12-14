@@ -5,6 +5,7 @@ pub mod format;
 pub mod message;
 
 #[cfg(test)]
+#[path = "../tests/support/test_support.rs"]
 mod test_support;
 
 use catalog::Catalog;

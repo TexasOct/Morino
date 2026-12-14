@@ -10,10 +10,12 @@ pub(super) fn member_dir(member: &str) -> &str {
     member.strip_prefix("octarium-").unwrap_or(member)
 }
 
+#[allow(dead_code)]
 pub(super) fn member_source(member: &str, relative: &str) -> PathBuf {
     member_path(member).join("src").join(relative)
 }
 
+#[allow(dead_code)]
 pub(super) const MEMBER_GROUPS: [&str; 4] = ["apps", "crates", "ui", "agents"];
 
 pub(super) fn workspace_root() -> PathBuf {
@@ -185,6 +187,7 @@ pub(super) fn is_test_module_file(path: &Path) -> bool {
 }
 
 // Production sources of every crate and app, excluding test-module files.
+#[allow(dead_code)]
 pub(super) fn production_rust_files(workspace: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for group in MEMBER_GROUPS {

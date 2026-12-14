@@ -99,3 +99,68 @@ fn session_reply_maps_a_registry_applied_receipt_to_completion() {
         assert!(matches!(session_phase(result), Phase::Unknown(_)));
     }
 }
+
+fn session_row(key: SessionKey, incarnation: Option<u64>) -> SessionRow {
+    SessionRow::from_record(crate::reading::row::RowRecord {
+        reading_namespace: 0,
+        key,
+        title: "Session A".into(),
+        state: octarium_domain::RuntimeState::Running,
+        revision: 1,
+        generation: Some(1),
+        incarnation,
+        transcript: Default::default(),
+        composer: Default::default(),
+        completion: Default::default(),
+        agent: Default::default(),
+        session_settings: Default::default(),
+        subagents: Default::default(),
+        stop: Default::default(),
+        queue: Default::default(),
+        recovery_status: String::new(),
+        permissions: Vec::new(),
+        permission_timeout: None,
+        history_error: None,
+    })
+}
+
+#[test]
+fn session_capture_requires_original_observation_but_not_an_agent() {
+    let capture = capture();
+    let sessions = vec![session_row(
+        capture.session.clone(),
+        Some(capture.opening_incarnation),
+    )];
+    let live_scope = Some((&capture.service, &capture.session.workspace));
+    assert!(capture.current(capture.request, live_scope, &sessions));
+
+    let mut stale_request = capture.clone();
+    stale_request.request += 1;
+    assert!(!stale_request.current(capture.request, live_scope, &sessions));
+
+    let mut stale_service = capture.clone();
+    stale_service.service.epoch += 1;
+    assert!(!stale_service.current(capture.request, live_scope, &sessions));
+
+    let mut stale_incarnation = capture.clone();
+    stale_incarnation.opening_incarnation += 1;
+    assert!(!stale_incarnation.current(capture.request, live_scope, &sessions));
+
+    let mut wrong_backend = capture.clone();
+    wrong_backend.session.workspace.backend = BackendId::parse("other").unwrap();
+    assert!(!wrong_backend.current(capture.request, live_scope, &sessions));
+
+    let other_workspace = WorkspaceKey {
+        backend: capture.service.backend.clone(),
+        workspace: WorkspaceId::parse("other").unwrap(),
+    };
+    assert!(!capture.current(
+        capture.request,
+        Some((&capture.service, &other_workspace)),
+        &sessions,
+    ));
+    assert!(!capture.current(capture.request, None, &sessions));
+
+    let duplicate = vec![sessions[0].clone(), sessions[0].clone()];
+    assert!(!capture.current(capture.request, live_scope, &duplicate));
+}

@@ -47,4 +47,5 @@ pub(crate) use octarium_telemetry as instrumentation;
 #[cfg(test)]
 mod instrumentation_tests;
 #[cfg(test)]
+#[path = "../tests/support/test_support.rs"]
 mod test_support;

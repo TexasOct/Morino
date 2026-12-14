@@ -96,7 +96,6 @@ impl Store {
             .collect()
     }
 
-    #[allow(dead_code)]
     pub(crate) fn rgba(&self, id: u64) -> Option<Arc<Vec<u8>>> {
         let entries = self.entries.lock_or_recover();
         entries
@@ -107,7 +106,6 @@ impl Store {
 }
 
 /// Decode one captured image sequence into RGBA pixels.
-#[allow(dead_code)]
 pub(crate) fn decode(
     kind: crate::capture::ImageKind,
     payload: &[u8],

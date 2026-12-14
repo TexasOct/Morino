@@ -28,6 +28,7 @@ pub(crate) enum Host {
 impl From<crate::nsh::framework::Host> for Host {
     fn from(host: crate::nsh::framework::Host) -> Self {
         match host {
+            #[cfg(not(feature = "gpui"))]
             crate::nsh::framework::Host::AppKit => Self::AppKit,
             #[cfg(feature = "gpui")]
             crate::nsh::framework::Host::Gpui => Self::GpuiFast,

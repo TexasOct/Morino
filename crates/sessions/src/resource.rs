@@ -24,6 +24,16 @@
 //! It also never parses Pi protocol payloads. Transport decoding stays in
 //! `src/pi`; [`SessionResource::route_runtime_event`] consumes already
 //! normalized [`RuntimeEvent`] values and applies only model-side effects.
+mod admission;
+mod commands;
+mod history;
+mod observation;
+mod provenance;
+mod routing;
+pub mod settings;
+mod state;
+mod task;
+mod workspace;
 
 use std::{
     collections::HashSet,
@@ -32,16 +42,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::{
+    domain::{ConversationDrafts, ConversationState, RuntimeState, SessionId, SessionSummary},
+    runtime::{RuntimeEvent, RuntimeEventKind},
+};
+pub use admission::RuntimePreviewAdmissionError;
+pub use commands::command_name;
 use octarium_agent_protocol::AgentResponse as RpcResponse;
 use octarium_domain::session::event::SessionEvent;
 pub(crate) use octarium_domain::session::presentation::{
     ClosePhase, CloseRequest, ComposerMode, StopDirective,
 };
-
-use crate::{
-    domain::{ConversationDrafts, ConversationState, RuntimeState, SessionId, SessionSummary},
-    runtime::{RuntimeEvent, RuntimeEventKind},
-};
+pub use provenance::{BlockIdentity, TranscriptRevision};
 
 /// Permission token for the runtime generation currently owned by a resource.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,73 +106,6 @@ impl fmt::Display for RuntimeAttachError {
 }
 
 impl std::error::Error for RuntimeAttachError {}
-
-/// Identity of the timeline row a scroll view is anchored to.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(not(test), allow(dead_code))]
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) struct ScrollAnchor {
-    /// Stable identity of the anchored timeline item. Item identity is the
-    /// authoritative part of the anchor.
-    pub(crate) item_id: String,
-    /// Offset of the anchored row from the top of the viewport, in pixels.
-    ///
-    /// This is a best-effort hint, not a restoration contract. Wrapped rows,
-    /// font metrics, and a changed viewport can make the old pixel offset land
-    /// somewhere else, so the panel's scroller is free to clamp or discard it
-    /// and keep only the anchored row visible.
-    pub(crate) offset: f32,
-}
-
-/// Logical scroll intent for one session timeline.
-///
-/// This test-only logical anchor checks that resource identity survives focus
-/// changes. The retained panel's `MessageScrollerState` owns the live viewport;
-/// this model does not restore a row or promise any pixel-offset persistence.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(not(test), allow(dead_code))]
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) struct TimelineScrollState {
-    follow_tail: bool,
-    anchor: Option<ScrollAnchor>,
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-#[cfg(any(test, feature = "test-support"))]
-impl Default for TimelineScrollState {
-    fn default() -> Self {
-        Self {
-            follow_tail: true,
-            anchor: None,
-        }
-    }
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-#[cfg(any(test, feature = "test-support"))]
-impl TimelineScrollState {
-    /// True while the viewport tracks new timeline items.
-    pub(crate) fn is_following_tail(&self) -> bool {
-        self.follow_tail
-    }
-
-    /// The anchored row, if the viewport is detached from the tail.
-    pub(crate) fn anchor(&self) -> Option<&ScrollAnchor> {
-        self.anchor.as_ref()
-    }
-
-    /// Detaches from the tail and pins the viewport to one timeline row.
-    ///
-    /// `offset` is a soft hint for the row's on-screen position. The row
-    /// identity decides which item is kept in view.
-    pub(crate) fn anchor_to(&mut self, item_id: impl Into<String>, offset: f32) {
-        self.follow_tail = false;
-        self.anchor = Some(ScrollAnchor {
-            item_id: item_id.into(),
-            offset,
-        });
-    }
-}
 
 /// Transient per-session presentation state.
 ///
@@ -279,17 +224,6 @@ struct WorkspacePreparation {
     generation: Option<u64>,
     needs_decision: bool,
     approved: bool,
-}
-
-/// Test-only progress simulation; the controller uses supervisor stop outcomes.
-#[cfg_attr(not(test), allow(dead_code))]
-#[cfg(any(test, feature = "test-support"))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CloseProgress {
-    NotClosing,
-    Stopping { remaining: Duration },
-    ForceStopRequired { generation: u64 },
-    Released,
 }
 
 pub(crate) const DEFAULT_STOP_GRACE: Duration = Duration::from_millis(750);
@@ -435,27 +369,12 @@ pub struct SessionResource {
     /// Queue admission tolerates same-owner live appends, not history replacement.
     queue_source_revision: u64,
     presentation: PresentationState,
-    #[cfg_attr(not(test), allow(dead_code))]
-    #[cfg(any(test, feature = "test-support"))]
-    scroll: TimelineScrollState,
     close: ClosePhase,
     workspace_preparation: Option<WorkspacePreparation>,
     stop_grace: Duration,
 }
 
-mod admission;
-pub use admission::RuntimePreviewAdmissionError;
-mod commands;
-pub use commands::command_name;
-mod history;
-mod observation;
-mod provenance;
-mod routing;
-pub mod settings;
-pub use provenance::{BlockIdentity, TranscriptRevision};
-mod state;
-mod task;
-mod workspace;
-
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;

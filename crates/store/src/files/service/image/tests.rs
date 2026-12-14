@@ -77,7 +77,7 @@ fn image_read_rejects_symlink_substitution_before_open() {
 }
 #[test]
 fn image_resource_is_readonly_and_rejects_stale_loads() {
-    use crate::files::{FileResource, FileResourceCommand};
+    use crate::files::{FileResource, resource::FileResourceCommand};
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("photo.png"), "bytes").unwrap();
     let service = WorkspaceService::new(root.path()).unwrap();

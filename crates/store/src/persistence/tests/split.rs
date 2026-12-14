@@ -33,30 +33,6 @@ fn workspace_reference_names_are_bounded_and_control_free() {
     assert!(!valid_workspace_reference("line\nbreak"));
 }
 
-#[test]
-fn registered_workspace_validation_requires_a_matching_live_resolver() {
-    let dir = tempdir().unwrap();
-    let (source, workspace, _) = rich_v3(dir.path());
-    let published = plan_generation(&source, "gen-one", backend_id()).unwrap();
-    let resolver = super::FakeResolver::new(dir.path());
-    // The fake resolver has a fresh identity, so it does not match the registry.
-    assert!(matches!(
-        crate::persistence::state::backend_state::validate_registered_workspace(
-            &published.backend_state,
-            &workspace,
-            &resolver,
-        ),
-        Err(crate::persistence::BackendStateError::WorkspaceIdentityMismatch)
-    ));
-    let matching = super::FakeResolver::for_workspace(dir.path(), workspace.clone());
-    crate::persistence::state::backend_state::validate_registered_workspace(
-        &published.backend_state,
-        &workspace,
-        &matching,
-    )
-    .unwrap();
-}
-
 /// Build a v3 document with a project, workspace, selection, dock snapshot and
 /// a distinct appearance/locale so migration can assert each owner.
 fn rich_v3(root: &Path) -> (UiStateV3, WorkspaceId, ProjectId) {
@@ -416,7 +392,7 @@ fn drafts_are_copied_into_the_generation_without_touching_rollback_input() {
         text: "unsaved body".into(),
         baseline_text: None,
         baseline_fingerprint: None,
-        line_ending: crate::files::LineEnding::Lf,
+        line_ending: octarium_domain::files::LineEnding::Lf,
         source_state: DraftSourceState::Dirty,
     };
     drafts.save(&draft).unwrap();
@@ -600,7 +576,7 @@ fn file_draft_adapter_enforces_scoped_keys() {
         text: "hello".into(),
         baseline_text: None,
         baseline_fingerprint: None,
-        line_ending: crate::files::LineEnding::Lf,
+        line_ending: octarium_domain::files::LineEnding::Lf,
         source_state: DraftSourceState::Dirty,
     };
     assert_eq!(

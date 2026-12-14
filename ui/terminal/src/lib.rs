@@ -3,7 +3,6 @@
 //!
 //! iOS runs the in-tree terminal body only: the AppKit grid's paint and copy
 //! helpers are macOS's, so the iOS build compiles a subset of this crate.
-#![cfg_attr(target_os = "ios", allow(dead_code))]
 //!
 //! [`controller`] is the worker-owned custody for one terminal observation:
 //! the parser, every blocking PTY call, launch/attach/close receipts fenced by

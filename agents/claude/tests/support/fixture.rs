@@ -51,36 +51,6 @@ impl Fixture {
     pub fn request(&self) -> AgentLaunchRequest {
         AgentLaunchRequest::new(SessionId::new(SESSION), &self.workspace)
     }
-
-    /// Run one turn through the real host so a native transcript exists.
-    #[allow(dead_code)]
-    pub fn transcript(mode: &str, prompt: &str) -> Self {
-        let fixture = Self::new(mode);
-        let mut host = ClaudeHost::new(fixture.config.clone());
-        host.start(fixture.request()).expect("started");
-        host.send(
-            &SessionId::new(SESSION),
-            octarium_agent_protocol::SessionIntent::Prompt {
-                text: prompt.into(),
-                images: Vec::new(),
-                delivery: octarium_agent_protocol::intent::PromptDelivery::Now,
-            },
-        )
-        .expect("prompt accepted");
-        drain_until(
-            &mut host,
-            |event| {
-                matches!(
-                    event,
-                    AgentEvent::Session(
-                        octarium_domain::session::event::SessionEvent::AgentSettled
-                    )
-                )
-            },
-            "settled turn",
-        );
-        fixture
-    }
 }
 
 pub fn drain_until(

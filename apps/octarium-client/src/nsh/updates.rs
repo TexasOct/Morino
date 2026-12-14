@@ -8,7 +8,16 @@ use octarium_ui_settings::view::{
     updates::{ReleasePhase, UpdateAction, UpdateStatus, UpdateView},
 };
 
-use crate::updates::{Candidate, CheckError, ReleaseId, Snapshot, Status, Updates};
+#[cfg(any(
+    test,
+    all(
+        target_os = "macos",
+        target_arch = "aarch64",
+        not(feature = "ota-preview")
+    )
+))]
+use crate::updates::CheckError;
+use crate::updates::{Candidate, ReleaseId, Snapshot, Status, Updates};
 
 pub(super) fn install() -> Updates {
     let updates = Updates::for_app();
@@ -66,8 +75,19 @@ fn view(updates: &Updates, snapshot: Snapshot) -> UpdateView {
         Status::Idle => UpdateStatus::Idle,
         Status::Checking => UpdateStatus::Checking,
         Status::UpToDate => UpdateStatus::Current,
+        #[cfg(any(
+            test,
+            all(
+                target_os = "macos",
+                target_arch = "aarch64",
+                not(feature = "ota-preview")
+            )
+        ))]
         Status::Error(CheckError::Offline) => UpdateStatus::Offline,
-        Status::Error(_) => UpdateStatus::Failed,
+        Status::Error(error) => {
+            let _ = error;
+            UpdateStatus::Failed
+        }
         Status::Available(candidate) => {
             release(updates, &mut model, candidate, ReleasePhase::Available)
         }

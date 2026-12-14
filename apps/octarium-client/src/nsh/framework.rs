@@ -23,9 +23,11 @@ pub(crate) mod tray;
 #[cfg(target_os = "macos")]
 pub mod native;
 
-#[cfg(all(target_os = "macos", feature = "appkit"))]
+#[cfg(all(target_os = "macos", feature = "appkit", not(feature = "gpui")))]
 pub(crate) mod appkit;
-#[cfg(all(target_os = "macos", feature = "gpui"))]
+#[cfg(all(target_os = "macos", feature = "gpui-probes"))]
+pub mod gpui;
+#[cfg(all(target_os = "macos", feature = "gpui", not(feature = "gpui-probes")))]
 pub(crate) mod gpui;
 #[cfg(target_os = "ios")]
 pub(crate) mod ios;
@@ -34,9 +36,8 @@ pub(crate) mod ios;
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Host {
-    /// NSH's own AppKit runner. Compiled in every macOS build so shared code
-    /// keeps one exhaustive match; only an `appkit` build constructs it.
-    #[cfg_attr(any(not(feature = "appkit"), feature = "gpui"), allow(dead_code))]
+    /// NSH's own AppKit runner.
+    #[cfg(not(feature = "gpui"))]
     AppKit,
     /// The GPUI Fast runner composing the same NSH app root.
     #[cfg(feature = "gpui")]
@@ -47,6 +48,7 @@ pub(crate) enum Host {
 impl Host {
     pub(crate) const fn logging(self) -> crate::logging::Host {
         match self {
+            #[cfg(not(feature = "gpui"))]
             Self::AppKit => crate::logging::Host::AppKit,
             #[cfg(feature = "gpui")]
             Self::Gpui => crate::logging::Host::Gpui,

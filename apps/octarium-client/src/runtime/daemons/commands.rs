@@ -9,12 +9,12 @@ use crate::{
 
 pub(super) type DialReply = SyncSender<Result<(), String>>;
 
-#[allow(dead_code)]
 pub(in crate::runtime) enum Command {
     Connect {
         id: ProfileId,
         result: SyncSender<Result<(), String>>,
     },
+    #[cfg(feature = "service-tests")]
     AddUrlAndConnect {
         id: ProfileId,
         label: String,
@@ -24,6 +24,7 @@ pub(in crate::runtime) enum Command {
     Disconnect {
         id: ProfileId,
     },
+    #[cfg(any(test, feature = "service-tests"))]
     Reload,
     LoadProfiles {
         result: SyncSender<Result<crate::daemon::ProfileCatalog, String>>,
@@ -46,7 +47,11 @@ fn mailbox_command(command: Command) -> PaneIntent {
         command,
         |command, worker| worker.dispatch_daemon_command(command),
         |command| match command {
-            Command::Connect { result, .. } | Command::AddUrlAndConnect { result, .. } => {
+            Command::Connect { result, .. } => {
+                let _ = result.try_send(Err("The worker stopped before connecting".into()));
+            }
+            #[cfg(feature = "service-tests")]
+            Command::AddUrlAndConnect { result, .. } => {
                 let _ = result.try_send(Err("The worker stopped before connecting".into()));
             }
             Command::LoadProfiles { result, .. } | Command::EditProfiles { result, .. } => {
@@ -139,7 +144,7 @@ impl Connection {
         Ok(receiver)
     }
 
-    #[allow(dead_code)]
+    #[cfg(feature = "service-tests")]
     pub(crate) fn add_daemon_url(
         &self,
         id: crate::daemon::ProfileId,
@@ -167,7 +172,7 @@ impl Connection {
         Ok(())
     }
 
-    #[allow(dead_code)]
+    #[cfg(feature = "service-tests")]
     pub(crate) fn reload_daemons(&self) -> Result<(), String> {
         self.panes
             .try_send(mailbox_command(Command::Reload))

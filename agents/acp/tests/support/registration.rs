@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use agent_client_protocol::AcpAgentConfig;
 pub use octarium_acp::agent::KEY;
-use octarium_acp::agent::{AcpHost, AutoApproveSpec, Catalog, Product};
+use octarium_acp::agent::{AcpHost, Catalog, Product};
 use octarium_agent_protocol::*;
 pub const DISPLAY_NAME: &str = "ACP adapter fixture";
 pub const PRODUCT: Product = Product::new(
@@ -51,22 +51,10 @@ impl AgentFactory for Factory {
     }
 }
 pub fn registration(config: AcpAgentConfig) -> AgentRegistration {
-    let catalog = Catalog::new(PRODUCT, config.clone());
-    AgentRegistration::new(
-        Arc::new(Profile),
-        Arc::new(Factory(config, catalog.clone())),
-    )
-    .with_catalog(Arc::new(catalog))
+    registration_with_product(config, PRODUCT)
 }
 
-#[allow(dead_code)]
-pub fn registration_with_auto_approve(config: AcpAgentConfig) -> AgentRegistration {
-    let product = PRODUCT.with_auto_approve(
-        AutoApproveSpec::new("turbo", "Turbo")
-            .with_description("Run all commands without restrictions.")
-            .with_companion_mode("auto")
-            .with_restricted_modes(&["plan"]),
-    );
+pub fn registration_with_product(config: AcpAgentConfig, product: Product) -> AgentRegistration {
     let catalog = Catalog::new(product, config.clone());
     AgentRegistration::new(
         Arc::new(Profile),

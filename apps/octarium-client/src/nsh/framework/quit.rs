@@ -5,6 +5,7 @@
 //! exits only after `applicationShouldTerminate:` answers; that bridge hands
 //! the request back to the app so the shutdown can finish first.
 
+#[cfg(not(feature = "gpui"))]
 use nsh_core::element::desktop;
 
 use super::Host;
@@ -13,6 +14,7 @@ use super::Host;
 /// terminates it. The app turns it into the same shutdown as its tray command.
 pub(crate) fn bind(host: Host, request: impl Fn() -> bool + Send + 'static) {
     match host {
+        #[cfg(not(feature = "gpui"))]
         Host::AppKit => drop(request),
         #[cfg(feature = "gpui")]
         Host::Gpui => drop(nsh_core::element::run_on_main_thread(move || {
@@ -24,6 +26,7 @@ pub(crate) fn bind(host: Host, request: impl Fn() -> bool + Send + 'static) {
 /// Withdraws a quit this app asked for and has not handed off yet.
 pub(crate) fn cancel(host: Host) {
     match host {
+        #[cfg(not(feature = "gpui"))]
         Host::AppKit => desktop::cancel_quit_request(),
         #[cfg(feature = "gpui")]
         Host::Gpui => drop(nsh_core::element::run_on_main_thread(
@@ -73,6 +76,7 @@ pub(crate) fn stop_event_loop() -> bool {
 /// future pending because its event loop owns the exit.
 pub(crate) async fn end(host: Host) {
     match host {
+        #[cfg(not(feature = "gpui"))]
         Host::AppKit => {
             desktop::quit();
             std::future::pending::<()>().await

@@ -65,7 +65,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     /// Retain the intent behind Backend's opening/source validation.
-    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn hold_prompt(&mut self, id: &SessionId, text: String, queue: bool, mode: ComposerMode) {
         self.hold_prompt_with_images(id, text, Vec::new(), queue, mode);

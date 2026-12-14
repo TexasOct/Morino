@@ -8,11 +8,14 @@ use octarium_api::{
     files::SaveTarget,
     identity::{FileKey, WorkspaceKey},
 };
-use octarium_domain::workspace::{ProjectId, WorkspaceFileId, WorkspaceId};
+use octarium_domain::{
+    files::LineEnding,
+    workspace::{ProjectId, WorkspaceFileId, WorkspaceId},
+};
 use tempfile::tempdir;
 
 use super::FileServiceAdapter;
-use crate::files::service::{LineEnding, WorkspaceService};
+use crate::files::service::WorkspaceService;
 
 fn adapter(root: &std::path::Path) -> (FileServiceAdapter, WorkspaceKey) {
     let workspace_id = WorkspaceId::parse("ws-one").unwrap();

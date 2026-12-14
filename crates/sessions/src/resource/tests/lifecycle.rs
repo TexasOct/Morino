@@ -1,7 +1,7 @@
 use super::{
-    ClosePhase, CloseProgress, CloseRequest, CloseStateError, ComposerMode, DEFAULT_STOP_GRACE,
-    Duration, EventRejection, Instant, PiEvent, RoutedEvent, RuntimeAttachError, RuntimeEventKind,
-    RuntimeState, StopDirective, event, pi_event, queue_update, resource,
+    ClosePhase, CloseRequest, CloseStateError, ComposerMode, DEFAULT_STOP_GRACE, EventRejection,
+    Instant, PiEvent, RoutedEvent, RuntimeAttachError, RuntimeEventKind, RuntimeState,
+    StopDirective, event, pi_event, queue_update, resource,
 };
 
 #[test]
@@ -40,10 +40,6 @@ fn idle_close_releases_immediately_and_rejects_late_events() {
     );
     assert!(resource.is_disposed());
     assert!(matches!(resource.close_phase(), ClosePhase::Closed));
-    assert!(matches!(
-        resource.poll_close(Instant::now()),
-        CloseProgress::Released
-    ));
     assert_eq!(resource.request_close(now), CloseRequest::AlreadyClosing);
     assert_eq!(
         resource.route_runtime_event((pi_event("session-1", 1, PiEvent::AgentStart)).into()),
@@ -66,7 +62,6 @@ fn canceling_an_active_close_leaves_everything_unchanged() {
     let mut resource = resource("session-1");
     resource.attach_runtime(1).unwrap();
     resource.drafts_mut().prompt = "half typed".into();
-    resource.scroll_mut().anchor_to("entry-3", 8.0);
     resource.set_composer_mode(ComposerMode::FollowUp);
 
     let now = Instant::now();
@@ -82,7 +77,6 @@ fn canceling_an_active_close_leaves_everything_unchanged() {
     assert_eq!(resource.runtime_state(), &RuntimeState::Starting);
     assert_eq!(resource.drafts().prompt, "half typed");
     assert_eq!(resource.composer_mode(), ComposerMode::FollowUp);
-    assert_eq!(resource.scroll().anchor().unwrap().offset, 8.0);
 
     assert!(resource.cancel_close());
     assert_eq!(resource.close_phase(), ClosePhase::Open);
@@ -91,7 +85,6 @@ fn canceling_an_active_close_leaves_everything_unchanged() {
     assert_eq!(resource.runtime_state(), &RuntimeState::Starting);
     assert_eq!(resource.drafts().prompt, "half typed");
     assert_eq!(resource.composer_mode(), ComposerMode::FollowUp);
-    assert_eq!(resource.scroll().anchor().unwrap().offset, 8.0);
     assert_eq!(resource.request_close(now), CloseRequest::AwaitDecision);
 
     let restored = resource.cancel_close();
@@ -117,20 +110,17 @@ fn stop_and_close_waits_for_its_bounded_deadline_then_requires_a_forced_stop() {
         StopDirective::Stop { generation: 1 }
     );
     assert_eq!(resource.runtime_state(), &RuntimeState::Stopping);
-    assert!(matches!(
-        resource.poll_close(requested),
-        CloseProgress::Stopping { .. }
-    ));
+    let ClosePhase::Stopping {
+        generation,
+        deadline,
+    } = resource.close_phase()
+    else {
+        panic!("expected a bounded stop phase");
+    };
+    assert_eq!(generation, 1);
+    assert_eq!(deadline, requested + DEFAULT_STOP_GRACE);
 
     let after_deadline = requested + DEFAULT_STOP_GRACE;
-    assert_eq!(
-        resource.poll_close(after_deadline),
-        CloseProgress::ForceStopRequired { generation: 1 }
-    );
-    assert_eq!(
-        resource.poll_close(after_deadline + DEFAULT_STOP_GRACE),
-        CloseProgress::ForceStopRequired { generation: 1 }
-    );
     assert_eq!(
         resource.confirm_stop_and_close(after_deadline).unwrap(),
         StopDirective::AlreadyStopping
@@ -156,7 +146,6 @@ fn stop_and_close_waits_for_its_bounded_deadline_then_requires_a_forced_stop() {
     assert!(resource.note_stopped(1));
     assert_eq!(resource.close_phase(), ClosePhase::Closed);
     assert!(!resource.note_stopped(1));
-    assert_eq!(resource.poll_close(after_deadline), CloseProgress::Released);
     assert_eq!(
         resource.route_runtime_event((pi_event("session-1", 1, PiEvent::AgentStart)).into()),
         RoutedEvent::Rejected(EventRejection::Disposed)
@@ -165,7 +154,7 @@ fn stop_and_close_waits_for_its_bounded_deadline_then_requires_a_forced_stop() {
 
 #[test]
 fn a_graceful_stop_inside_its_deadline_releases_after_note_stopped() {
-    let mut resource = resource("session-1").with_stop_grace(Duration::from_millis(5));
+    let mut resource = resource("session-1");
     resource.attach_runtime(1).unwrap();
     let now = Instant::now();
     assert_eq!(resource.request_close(now), CloseRequest::AwaitDecision);
@@ -219,17 +208,13 @@ fn stopping_never_lands_in_an_undecided_state() {
         resource.confirm_stop_and_close(now),
         Err(CloseStateError::NoDecisionPending)
     );
-    assert!(matches!(
-        resource.poll_close(now),
-        CloseProgress::NotClosing
-    ));
     assert_eq!(resource.close_phase(), ClosePhase::Open);
 }
 
 #[test]
 fn attach_is_rejected_while_a_close_decision_is_pending() {
     let mut resource = resource("session-1");
-    let first = resource.attach_runtime(1).unwrap();
+    resource.attach_runtime(1).unwrap();
     let now = Instant::now();
     assert_eq!(resource.request_close(now), CloseRequest::AwaitDecision);
     assert!(matches!(
@@ -252,7 +237,7 @@ fn attach_is_rejected_while_a_close_decision_is_pending() {
         resource.attach_runtime(2),
         Err(RuntimeAttachError::AlreadyAttached { generation: 1 })
     );
-    assert!(resource.detach_runtime(first));
+    resource.note_exit(Some(0));
     assert!(resource.attach_runtime(2).is_ok());
     assert_eq!(resource.runtime_generation(), Some(2));
 }
@@ -324,14 +309,15 @@ fn stale_callbacks_cannot_detach_or_close_a_replacement() {
         ),
         RoutedEvent::RuntimeExited { code: Some(0) }
     );
-    // Already detached by the exit; a second detach for the same lease is a
-    // no-op rather than an error.
-    assert!(!resource.detach_runtime(first));
-
+    // Already detached by the exit; a late exit for the superseded generation
+    // must not clear the replacement.
     let second = resource.attach_runtime(2).unwrap();
-    // A late detach for the superseded generation must not clear the
-    // replacement.
-    assert!(!resource.detach_runtime(first));
+    assert_eq!(
+        resource.route_runtime_event(
+            (event("session-1", 1, RuntimeEventKind::Exited { code: Some(0) })).into()
+        ),
+        RoutedEvent::Rejected(EventRejection::StaleGeneration)
+    );
     assert!(resource.has_runtime());
     assert_eq!(resource.runtime_generation(), Some(2));
 

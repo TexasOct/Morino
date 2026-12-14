@@ -281,7 +281,7 @@ fn live_command_inventory_replaces_atomically_and_cannot_cross_a_generation() {
         version,
         "matching reads do not invent a replacement"
     );
-    assert!(resource.detach_runtime(super::super::RuntimeLease { generation: 1 }));
+    resource.note_exit(Some(0));
     resource.attach_runtime(2).unwrap();
     assert!(resource.command_inventory().is_none());
 }

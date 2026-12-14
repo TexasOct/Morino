@@ -38,7 +38,7 @@ mod runtime;
 pub use nsh::App;
 
 /// App-local components are also registered by NSH's generated native host.
-#[cfg(all(target_os = "macos", feature = "appkit"))]
+#[cfg(all(target_os = "macos", feature = "appkit", not(feature = "gpui")))]
 #[nsh_core::prelude::native_components(macos)]
 pub fn app_components(components: &nsh_platform_macos::Components) {
     nsh::framework::appkit::register_components(components);

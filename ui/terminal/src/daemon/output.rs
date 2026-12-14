@@ -23,9 +23,7 @@ use super::{PtyLane, PtyOutput};
 
 mod input;
 pub(super) use input::InputWriter;
-pub(crate) use octarium_ui_core::ipc::lease::{
-    LeaseScope as OutputScope, LeaseScopes as OutputScopes,
-};
+pub(crate) use octarium_ui_core::ipc::lease::LeaseScope as OutputScope;
 #[cfg(feature = "test-support")]
 #[path = "../../tests/support/daemon_output_fixture.rs"]
 pub mod fixture;

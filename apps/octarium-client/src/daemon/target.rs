@@ -10,19 +10,6 @@ use std::sync::Arc;
 
 use super::{ProfileEndpoint, ProfileError, ProfileRecord};
 
-/// How client startup and reconnect may reach a daemon endpoint.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DialPolicy {
-    /// Try an existing local daemon first and start via supervisor if needed.
-    DesktopManaged,
-    /// Connect only to an already-running daemon socket; never start a process.
-    AttachOnly,
-    /// Attach over TCP without local process management.
-    Remote,
-    #[cfg(test)]
-    Connector,
-}
-
 /// Target specification captured by the client daemon access layer.
 #[derive(Clone)]
 pub(crate) enum DaemonTarget {
@@ -91,17 +78,6 @@ impl DaemonTarget {
                 })
             }
             _ => Err(ProfileError::Unsupported),
-        }
-    }
-
-    pub(crate) fn policy(&self) -> DialPolicy {
-        match self {
-            #[cfg(not(any(target_os = "ios", target_os = "android")))]
-            Self::Local(profile) if profile.launch().is_some() => DialPolicy::DesktopManaged,
-            Self::Local(_) => DialPolicy::AttachOnly,
-            Self::Remote { .. } => DialPolicy::Remote,
-            #[cfg(test)]
-            Self::Connector(_) => DialPolicy::Connector,
         }
     }
 

@@ -1,20 +1,14 @@
 //! Authenticated socket fixture shared by IPC and App bootstrap tests.
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the service-tests feature exposes only the daemon fixture"
-    )
-)]
 
+#[cfg(test)]
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use std::{
     os::unix::{
         fs::PermissionsExt,
         net::{UnixListener, UnixStream},
-    },
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
     },
     thread,
     time::Duration,
@@ -31,9 +25,11 @@ use octarium_wire::{
     ids::WireServiceId,
 };
 
+#[cfg(test)]
 use crate::ClientControl;
 
 // Real owner-only socket/token and production connect_socket; no daemon process.
+#[cfg(test)]
 pub(crate) struct ScriptedControl {
     pub(crate) control: ClientControl,
     pub(crate) socket: std::path::PathBuf,
@@ -41,6 +37,7 @@ pub(crate) struct ScriptedControl {
     server: Option<thread::JoinHandle<()>>,
     _socket_directory: tempfile::TempDir,
 }
+#[cfg(test)]
 impl ScriptedControl {
     pub(crate) fn new(
         artifact: octarium_wire::registry::WireClientImport,
@@ -360,6 +357,7 @@ fn serve_script(
         }
     }
 }
+#[cfg(test)]
 impl Drop for ScriptedControl {
     fn drop(&mut self) {
         self.control.client().disconnect("owned fixture complete");

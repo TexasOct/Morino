@@ -6,8 +6,7 @@
 //! session logging inventory in `octarium-telemetry`.
 
 use octarium_domain as domain;
-#[cfg_attr(not(test), allow(dead_code))]
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use octarium_pi as pi;
 #[cfg(test)]
 use octarium_store::workspaces;
@@ -23,7 +22,6 @@ pub mod resource;
 pub mod runtime;
 pub mod service;
 
-#[cfg_attr(not(test), allow(dead_code))]
 #[cfg(any(test, feature = "test-support"))]
 #[path = "../tests/support/test_support.rs"]
 mod test_support;

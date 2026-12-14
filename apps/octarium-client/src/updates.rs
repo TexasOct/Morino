@@ -96,23 +96,20 @@ impl Candidate {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CheckError {
-    #[cfg_attr(
-        not(all(
+    #[cfg(any(
+        test,
+        all(
             target_os = "macos",
             target_arch = "aarch64",
             not(feature = "ota-preview")
-        )),
-        allow(dead_code)
-    )]
+        )
+    ))]
     Offline,
-    #[cfg_attr(
-        not(all(
-            target_os = "macos",
-            target_arch = "aarch64",
-            not(feature = "ota-preview")
-        )),
-        allow(dead_code)
-    )]
+    #[cfg(all(
+        target_os = "macos",
+        target_arch = "aarch64",
+        any(test, not(feature = "ota-preview"))
+    ))]
     Unavailable,
     Invalid,
     Signature,

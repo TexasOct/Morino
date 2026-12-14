@@ -10,24 +10,11 @@ use octarium_sync::PoisonExt;
 use crate::runtime::{TerminalFactory, TerminalRuntime, TerminalStartError};
 
 struct State<R> {
-    #[allow(
-        dead_code,
-        reason = "Retained launch state is kept for native terminal integration"
-    )]
     logging: Option<(octarium_logging::Logger, octarium_logging::LogContext)>,
-    #[allow(
-        dead_code,
-        reason = "Retained launch state is kept for native terminal integration"
-    )]
     started: Instant,
     result: Option<Result<Arc<R>, String>>,
     no_process: bool,
     closing: bool,
-    #[allow(
-        dead_code,
-        reason = "Retained launch state is kept for native terminal integration"
-    )]
-    waiter: Option<std::task::Waker>,
 }
 pub struct StartSettlement<R: TerminalRuntime>(Arc<(Mutex<State<R>>, Condvar)>);
 impl<R: TerminalRuntime> Clone for StartSettlement<R> {
@@ -47,13 +34,6 @@ impl<R: TerminalRuntime> StartSettlement<R> {
             .as_ref()
             .is_some_and(|result| result.as_ref().is_ok_and(|runtime| !runtime.exited()))
     }
-    #[allow(
-        dead_code,
-        reason = "Retained launch state is kept for native terminal integration"
-    )]
-    pub(crate) fn closing(&self) -> bool {
-        self.0.0.lock_or_recover().closing
-    }
     /// Physical completion is independent of launch/shutdown success.
     pub fn cleanup_finished(&self) -> bool {
         let result = self.0.0.lock_or_recover().result.clone();
@@ -63,17 +43,6 @@ impl<R: TerminalRuntime> StartSettlement<R> {
             None => false,
         }
     }
-    #[allow(
-        dead_code,
-        reason = "Retained launch state is kept for native terminal integration"
-    )]
-    pub(crate) fn pending() -> Self {
-        Self::pending_with_logging(None)
-    }
-    #[allow(
-        dead_code,
-        reason = "Retained launch state is kept for native terminal integration"
-    )]
     pub(crate) fn pending_with_logging(
         logging: Option<(octarium_logging::Logger, octarium_logging::LogContext)>,
     ) -> Self {
@@ -84,7 +53,6 @@ impl<R: TerminalRuntime> StartSettlement<R> {
                 result: None,
                 no_process: false,
                 closing: false,
-                waiter: None,
             }),
             Condvar::new(),
         )))
@@ -93,10 +61,6 @@ impl<R: TerminalRuntime> StartSettlement<R> {
     pub(crate) fn complete(&self, result: Result<Arc<R>, String>) {
         self.complete_classified(result, "unknown", "unknown");
     }
-    #[allow(
-        dead_code,
-        reason = "Retained launch state is kept for native terminal integration"
-    )]
     pub(crate) fn complete_classified(
         &self,
         result: Result<Arc<R>, String>,
@@ -141,26 +105,7 @@ impl<R: TerminalRuntime> StartSettlement<R> {
             );
         }
         state.result = Some(result);
-        if let Some(waiter) = state.waiter.take() {
-            waiter.wake();
-        }
         self.0.1.notify_all();
-    }
-    #[allow(
-        dead_code,
-        reason = "Retained launch state is kept for native terminal integration"
-    )]
-    pub(crate) async fn result(&self) -> Result<Arc<R>, String> {
-        std::future::poll_fn(|cx| {
-            let mut state = self.0.0.lock_or_recover();
-            if let Some(result) = &state.result {
-                std::task::Poll::Ready(result.clone())
-            } else {
-                state.waiter = Some(cx.waker().clone());
-                std::task::Poll::Pending
-            }
-        })
-        .await
     }
     pub fn request_close(&self) {
         let mut state = self.0.0.lock_or_recover();

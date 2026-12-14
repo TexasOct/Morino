@@ -8,14 +8,3 @@ pub fn codex_config() -> AcpAgentConfig {
             .unwrap_or_else(|| "codex-acp".into()),
     )
 }
-
-/// The registration control never opens a real agy session.
-#[allow(dead_code)]
-pub fn agy_config() -> AcpAgentConfig {
-    AcpAgentConfig::new(
-        std::env::var_os("OCTARIUM_AGY_PATH")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| "agy".into()),
-    )
-    .arg("acp")
-}

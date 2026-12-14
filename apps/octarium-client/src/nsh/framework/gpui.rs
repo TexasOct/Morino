@@ -6,6 +6,8 @@ use nsh_platform_gpui::{AppOptions, AppSource, Components, Root};
 use objc2::MainThreadMarker;
 
 mod native;
+#[cfg(feature = "gpui-probes")]
+pub mod probes;
 pub(super) mod quit;
 use self::native::FocusGate;
 pub(crate) mod presentation;

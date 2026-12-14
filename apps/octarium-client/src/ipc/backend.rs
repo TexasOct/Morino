@@ -18,78 +18,43 @@ mod permission_tests;
 #[path = "backend/tests/query_tests.rs"]
 mod query_tests;
 
-// Test and shared-observation imports exposed within `ipc::backend`.
-#[allow(unused_imports)]
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex, atomic::Ordering},
-    time::{Duration, Instant},
-};
 #[cfg(test)]
-#[allow(unused_imports)]
-use std::{sync::atomic::AtomicBool, thread};
+mod test_imports {
+    pub(super) use std::{
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
+        thread,
+        time::Duration,
+    };
 
-#[allow(unused_imports)]
-use octarium_api::{
-    Backend, BackendError, ErrorCode, ServiceId, WorkspaceKey,
-    events::{BackendEvent, SubscriptionSource},
-    identity::EventCursor,
-};
-#[allow(unused_imports)]
-use octarium_domain::workspace::ProjectId;
-#[allow(unused_imports)]
-use octarium_wire::{catalog::WireBootstrap, ids::WireWorkspaceKey};
+    pub(super) use octarium_api::{
+        Backend, BackendError, Command, CommandResult, ErrorCode, Query, QueryResult,
+        RequestHandle, ServiceId, WorkspaceKey,
+        events::{BackendEvent, SubscriptionSource},
+        identity::EventCursor,
+        requests::RequestSequence,
+    };
+    pub(super) use octarium_sync::PoisonExt;
+    pub(super) use octarium_ui_workspace::transport::{
+        commands::QueuedCommand, query_queue::Queries, recovery::Recoveries,
+    };
+    pub(super) use octarium_wire::{
+        ids::WireWorkspaceKey,
+        lifecycle::{WireSubscribeResult, WireSubscriptionEventBody},
+    };
 
-#[cfg(test)]
-#[allow(unused_imports)]
-use octarium_api::{
-    BackendSnapshot, Cancellation, Capabilities, Command, CommandResult, Query, QueryResult,
-    RequestHandle, SnapshotSubscription, Wake, events::EventWakes, identity::ResourceKey,
-    requests::RequestSequence, snapshots::SessionSnapshot, terminal_agents::TerminalAgentSnapshot,
-};
-#[cfg(test)]
-#[allow(unused_imports)]
-use octarium_domain::session::{
-    permission::{PermissionConsumer, PermissionConsumerGuard},
-    subagents::{
-        SubagentInspectionRequest, SubagentInspectionTarget,
-        observation::{ObservationInspectRequest, ObservationSteerRequest, ObservationTarget},
-    },
-};
-#[cfg(test)]
-#[allow(unused_imports)]
-use octarium_sync::PoisonExt;
-#[cfg(test)]
-#[allow(unused_imports)]
-use octarium_ui_core::ipc::{lease::LeaseScope, request::RequestError};
-#[cfg(test)]
-#[allow(unused_imports)]
-use octarium_ui_workspace::transport::{
-    commands::{Commands, QueuedCommand},
-    query_queue::Queries,
-    recovery::Recoveries,
-};
-#[cfg(test)]
-#[allow(unused_imports)]
-use octarium_wire::lifecycle::{
-    WireCancellation, WireSubscribeResult, WireSubscriptionEventBody, WireSubscriptionResource,
-};
-
-#[allow(unused_imports)]
-use super::{
-    connect::BusinessConnector,
-    remote::{Invalidation, InvalidationReason, RemoteClient, RemoteError, RemoteSubscription},
-};
-#[allow(unused_imports)]
-use remote_backend::{
-    all_subscription_resources, apply_event, event_loop_async, publish_observation, request_failed,
-    validate_fresh_snapshot,
-};
-#[allow(unused_imports)]
-use workspace::{KeyAcquisition, log_selection_result};
+    pub(super) use super::remote_backend::{
+        all_subscription_resources, apply_event, event_loop_async, publish_observation,
+        request_failed, validate_fresh_snapshot,
+    };
+    pub(super) use crate::ipc::remote::{Invalidation, InvalidationReason, RemoteError};
+}
 
 #[cfg(test)]
 mod tests {
+    use super::test_imports::*;
     use super::*;
     #[cfg(unix)]
     mod command_order;

@@ -62,7 +62,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .is_some_and(|receipt| receipt.kind == "get_state" && receipt.context == context)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_pending_command(&self, id: &SessionId, request: &str) -> Option<&PendingCommand> {
         self.sessions

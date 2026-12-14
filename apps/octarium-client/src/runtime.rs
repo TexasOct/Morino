@@ -33,9 +33,10 @@ use crate::{ClientControl, RemoteWorkspace};
 
 mod connection;
 pub(crate) use connection::Connection;
+#[cfg(feature = "service-tests")]
+pub use connection::Feature;
 use connection::{Action, ProvisionedWorkspace};
-#[allow(unused_imports)]
-pub use connection::{ClientInstaller, Feature, FeatureOwner};
+pub use connection::{ClientInstaller, FeatureOwner};
 
 mod daemons;
 pub(crate) use daemons::ProfileChange;

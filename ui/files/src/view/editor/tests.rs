@@ -177,49 +177,6 @@ fn disposing_document_owner_does_not_read_disposed_local_composition() {
 }
 
 #[test]
-fn document_composition_lease_clears_live_parent_and_cannot_release_replacement() {
-    use nsh_core::element::reactive::{Runtime, create_root};
-    let runtime = Runtime::default();
-    let _entered = runtime.enter();
-    let (parent, (pin, custody)) = create_root(|| {
-        let pin = signal(false);
-        (pin, CompositionPin::new(pin))
-    });
-    let (old_owner, old) = parent.run(|| create_root(|| custody.lease()));
-    old(true);
-    assert!(pin.get());
-    old(false);
-    assert!(!pin.get());
-    old(true);
-    old_owner.dispose();
-    assert!(
-        !pin.get(),
-        "retiring a composing document releases a live shell pin"
-    );
-    let (retired_owner, retired) = parent.run(|| create_root(|| custody.lease()));
-    let (next_owner, next) = parent.run(|| create_root(|| custody.lease()));
-    retired(true);
-    next(true);
-    retired_owner.dispose();
-    assert!(
-        pin.get(),
-        "an old document cannot clear its replacement's marked text"
-    );
-    retired(false);
-    retired(true);
-    assert!(pin.get());
-    next(false);
-    assert!(!pin.get());
-    next(true);
-    assert!(
-        pin.get(),
-        "hiding a retained body does not release its lease"
-    );
-    next_owner.dispose();
-    assert!(!pin.get());
-    parent.dispose();
-}
-#[test]
 fn native_input_change_reaches_workspace_buffer_and_ime_blocks_close_until_committed() {
     let (editor, _) = mounted_editor();
     let mut ui = Mounted::new(editor.clone());

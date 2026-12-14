@@ -2,11 +2,6 @@
 //! appearance category; each other category is its own page section over the
 //! same panel and selection.
 
-#![allow(
-    dead_code,
-    reason = "category controls exist before every external owner mounts its side"
-)]
-
 mod fonts;
 mod locale;
 mod material;

@@ -45,7 +45,6 @@ impl WorkerSpawner {
         }))
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn queued(queue: Arc<std::sync::Mutex<std::collections::VecDeque<WorkerJob>>>) -> Self {
         Self(Arc::new(move |job| {

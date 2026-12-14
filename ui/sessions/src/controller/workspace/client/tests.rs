@@ -12,7 +12,7 @@ use octarium_api::{
     Command, CommandResult, ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle,
     RequestId, ServiceId, SessionKey, SnapshotSubscription, Wake, WorkspaceKey,
     events::{BackendEvent, EventHub},
-    identity::{EventCursor, ResourceKey, RuntimeLease},
+    identity::{EventCursor, ResourceKey},
     requests::{
         AdmittedRequest, Completion, RequestQueue, RequestReceiver, RequestSequence,
         RetainedOutcome,
@@ -202,22 +202,7 @@ pub(crate) struct CommandBackend {
     pub(in crate::controller) command_scopes: Mutex<Vec<Option<octarium_logging::OperationOrigin>>>,
 }
 
-#[allow(
-    dead_code,
-    reason = "harness for the reference-only controller tests; the compiled subset uses a smaller surface"
-)]
 impl CommandBackend {
-    pub(in crate::controller) fn publish_recoveries(
-        &self,
-        recoveries: Vec<octarium_api::commands::QueueRecoverySnapshot>,
-    ) {
-        self.hub
-            .publish(|snapshot| {
-                snapshot.queue_recoveries = recoveries;
-                BackendEvent::QueueRecoveriesChanged
-            })
-            .unwrap();
-    }
     pub(in crate::controller) fn mutate_session(
         &self,
         id: &SessionId,
@@ -317,23 +302,6 @@ impl CommandBackend {
             workspace: self.workspace.clone(),
             session: SessionId::new(id),
         }
-    }
-    pub(crate) fn lease(&self, id: &str, generation: u64) -> RuntimeLease {
-        RuntimeLease {
-            service: self.service.clone(),
-            session: self.session(id),
-            generation,
-        }
-    }
-    pub(crate) fn next(&self) -> AdmittedRequest<Command, CommandResult> {
-        self.try_next().expect("expected an admitted command")
-    }
-    /// Drop the actual receiver backing the service queue. This produces a
-    /// synchronous Closed admission while retaining already-issued completions.
-    pub(crate) fn close_command_admission(&self) {
-        let (_sender, disconnected) =
-            RequestQueue::bounded(self.service.clone(), NonZeroUsize::new(1).unwrap());
-        *self.receiver.lock().unwrap() = disconnected;
     }
     pub(crate) fn try_next(&self) -> Option<AdmittedRequest<Command, CommandResult>> {
         let admitted = self.receiver.lock().unwrap().try_recv().ok()?;

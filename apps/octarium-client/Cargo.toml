@@ -175,12 +175,13 @@ path = "../../tests/cases/architecture.rs"
 harness           = false
 name              = "gpui_native_edit"
 path              = "tests/gpui_native_edit/main.rs"
-required-features = ["gpui"]
+required-features = ["gpui-probes"]
 
 [[test]]
-harness = false
-name    = "gpui_native_navigation"
-path    = "tests/gpui_native_navigation/main.rs"
+harness           = false
+name              = "gpui_native_navigation"
+path              = "tests/gpui_native_navigation/main.rs"
+required-features = ["gpui-probes"]
 
 [[test]]
 harness           = false

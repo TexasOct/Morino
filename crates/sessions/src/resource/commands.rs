@@ -68,25 +68,6 @@ impl SessionResource {
         true
     }
 
-    /// Fixture-only prompt inventory uses the same canonical owner as discovery.
-    #[cfg_attr(not(test), allow(dead_code))]
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn cache_prompt_commands(&mut self, names: impl IntoIterator<Item = String>) {
-        let inventory = octarium_agent_protocol::response::CommandInventory {
-            commands: names
-                .into_iter()
-                .map(|name| octarium_agent_protocol::response::AgentCommand {
-                    name,
-                    description: None,
-                    input_hint: None,
-                    source: "prompt".into(),
-                })
-                .collect(),
-            ..Default::default()
-        };
-        assert!(self.adopt_command_inventory(inventory, false));
-    }
-
     /// Remember the display form of the prompt this submission will expand.
     /// `version` identifies the exact unsent slot so a refusal can withdraw it.
     pub fn note_command_submission(&mut self, version: u64, name: &str) {

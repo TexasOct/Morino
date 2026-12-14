@@ -2,13 +2,16 @@ mod batch_approval;
 
 use std::sync::Arc;
 
-use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::{
+    files::{LineEnding, resource::FileResourceOperation},
+    workspace::{WorkspaceFileId, WorkspaceId},
+};
 
 use super::{
     CloseDecision, ConflictDecision, FileResource, FileResourceActionError, FileResourceCommand,
-    FileResourceOperation, FileResourceState, FileSaveTarget, RecreateDecision,
+    FileResourceState, FileSaveTarget, RecreateDecision,
 };
-use crate::files::service::{EditableText, FileFingerprint, FileOperationError, LineEnding};
+use crate::files::service::{EditableText, FileFingerprint, FileOperationError};
 
 fn fingerprint(size: u64, modified_nanos: u128) -> FileFingerprint {
     FileFingerprint {

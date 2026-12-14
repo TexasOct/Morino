@@ -386,22 +386,19 @@ fn locked_store_refuses_a_competing_writer_and_uses_private_files() {
 }
 
 #[test]
-fn dial_policy_distinguishes_desktop_managed_attach_only_remote_and_connector() {
+fn target_kinds_keep_local_socket_scope_and_reject_unsupported_profiles() {
     let attached = DaemonTarget::attach("/tmp/attach-only.sock");
-    assert_eq!(attached.policy(), DialPolicy::AttachOnly);
     assert_eq!(
         attached.local_socket(),
         Some(std::path::Path::new("/tmp/attach-only.sock"))
     );
 
     let remote = DaemonTarget::remote("127.0.0.1", 7000, Some("b1".into()));
-    assert_eq!(remote.policy(), DialPolicy::Remote);
     assert!(remote.local_socket().is_none());
 
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         let managed = DaemonTarget::from_local_profile(managed_profile_from_environment());
-        assert_eq!(managed.policy(), DialPolicy::DesktopManaged);
         assert!(managed.is_default_local_socket());
     }
 
@@ -419,8 +416,8 @@ fn dial_policy_distinguishes_desktop_managed_attach_only_remote_and_connector() 
     assert_eq!(
         DaemonTarget::from_profile_record(&unix_record)
             .unwrap()
-            .policy(),
-        DialPolicy::AttachOnly
+            .local_socket(),
+        Some(std::path::Path::new("/tmp/saved.sock"))
     );
 
     let remote_record = ProfileRecord {
@@ -429,11 +426,11 @@ fn dial_policy_distinguishes_desktop_managed_attach_only_remote_and_connector() 
         configuration: ProfileDraft::from_url("Remote", "tcp://127.0.0.1:9000").unwrap(),
         expected_backend: None,
     };
-    assert_eq!(
+    assert!(
         DaemonTarget::from_profile_record(&remote_record)
             .unwrap()
-            .policy(),
-        DialPolicy::Remote
+            .local_socket()
+            .is_none()
     );
 
     let pinned_quic = ProfileRecord {

@@ -375,13 +375,11 @@ struct StopOperation {
     result: Option<Result<(), BackendError>>,
     absent: Option<BackendError>,
     unsubmitted: bool,
-    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     execution: Arc<AtomicU64>,
 }
 
 /// Facts about the original exact-stop owner. 0=queued, 1=entered, 2=returned.
-#[cfg_attr(not(test), allow(dead_code))]
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug)]
 pub struct TestStopObservation {
@@ -486,7 +484,6 @@ pub struct RuntimeService<A> {
     /// A claimed poll must leave one maintenance turn after its guard finishes
     /// before drain schedules another producer over the completion barrier.
     poll_maintenance: Option<u64>,
-    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     poll_after_submit: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Producer enqueue notifications are counted independently of frame tokens.
@@ -499,7 +496,6 @@ pub struct RuntimeService<A> {
     unsubmitted_stops: VecDeque<(SessionId, u64)>,
     stops: HashMap<(SessionId, u64), StopOperation>,
     stop_order: VecDeque<(SessionId, u64)>,
-    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     test_stop_dispatch: Option<(RuntimeLease, std::sync::mpsc::SyncSender<WorkerJob>)>,
     start_tx: Sender<ProducerResult<StartDelivery>>,
@@ -547,7 +543,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_test_logger(&mut self, logger: octarium_logging::Logger) {
         self.logger = Some(logger);
@@ -600,7 +595,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             poll_rx,
             poll_in_flight: false,
             poll_maintenance: None,
-            #[cfg_attr(not(test), allow(dead_code))]
             #[cfg(any(test, feature = "test-support"))]
             poll_after_submit: None,
             event_wake_epoch: Arc::new(AtomicU64::new(0)),
@@ -612,7 +606,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             unsubmitted_stops: VecDeque::new(),
             stops: HashMap::new(),
             stop_order: VecDeque::new(),
-            #[cfg_attr(not(test), allow(dead_code))]
             #[cfg(any(test, feature = "test-support"))]
             test_stop_dispatch: None,
             start_tx,
@@ -932,7 +925,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         })
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "runtime-test-support"))]
     pub fn test_runtime(&self) -> Arc<Mutex<A>> {
         Arc::clone(&self.runtime)

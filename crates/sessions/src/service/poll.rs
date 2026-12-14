@@ -30,7 +30,6 @@ pub(super) enum PollOutcome {
 }
 
 impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
-    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_producer_sequence(&mut self, next: u64) {
         let mut state = self
@@ -42,7 +41,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         state.next = next;
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_unowned_poll(&self) -> Result<(), BackendError> {
         self.poll_tx
@@ -211,7 +209,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             // after this point sets it again and survives the older claim.
             state.unresolved = false;
         }
-        #[cfg_attr(not(test), allow(dead_code))]
         #[cfg(any(test, feature = "test-support"))]
         let after_submit = self.poll_after_submit.take();
         self.poll_executor.spawn(Box::new(move || {
@@ -231,7 +228,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     value: (polled_epoch, outcome),
                 })
                 .is_ok();
-            #[cfg_attr(not(test), allow(dead_code))]
             #[cfg(any(test, feature = "test-support"))]
             if let Some(after_submit) = after_submit {
                 after_submit();

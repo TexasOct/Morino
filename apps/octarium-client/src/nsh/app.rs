@@ -60,9 +60,10 @@ pub(in crate::nsh) fn tr(copy: Locale, id: T) -> String {
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(not(test), allow(dead_code))]
 struct ShellModals {
+    #[cfg(test)]
     naming: naming::NamingState,
+    #[cfg(test)]
     removal: project_actions::Removal,
 }
 
@@ -83,7 +84,12 @@ impl ShellModals {
         provide_context(archive);
         provide_context(naming);
         provide_context(removal);
-        Self { naming, removal }
+        Self {
+            #[cfg(test)]
+            naming,
+            #[cfg(test)]
+            removal,
+        }
     }
 }
 

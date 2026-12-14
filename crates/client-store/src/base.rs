@@ -9,10 +9,6 @@ pub mod kv;
 mod private_blob;
 pub mod private_directory;
 
-#[allow(
-    unused_imports,
-    reason = "base facade used by store domains, ui crates, and tests"
-)]
 pub use draft_io::{
     lock_document, private_directory, private_directory_with_sync, sync_directory,
     verify_private_directory,

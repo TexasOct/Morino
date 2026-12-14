@@ -2,7 +2,6 @@ use domain::{ContentBlock, MessageRole, NormalizedMessage};
 use octarium_domain::session::message as domain;
 use serde_json::json;
 
-use super::*;
 use crate::conversation::WireNormalizedMessage;
 
 fn roundtrip(message: &NormalizedMessage) -> NormalizedMessage {
@@ -118,11 +117,11 @@ fn notice_duration_uses_existing_wire_bounds_and_unknown_tags_are_refused() {
     );
     let mut invalid = encoded.clone();
     invalid["summary"][0]["elapsed_ms"] = (crate::clock::MAX_WIRE_ELAPSED_MS + 1).into();
-    assert!(serde_json::from_value::<WireMessageNotice>(invalid).is_err());
+    assert!(serde_json::from_value::<domain::MessageNotice>(invalid).is_err());
     let mut unknown = encoded.clone();
     unknown["kind"] = "future_notice_kind".into();
-    assert!(serde_json::from_value::<WireMessageNotice>(unknown).is_err());
+    assert!(serde_json::from_value::<domain::MessageNotice>(unknown).is_err());
     let mut unknown = encoded;
     unknown["summary"][0]["kind"] = "future_fact".into();
-    assert!(serde_json::from_value::<WireMessageNotice>(unknown).is_err());
+    assert!(serde_json::from_value::<domain::MessageNotice>(unknown).is_err());
 }

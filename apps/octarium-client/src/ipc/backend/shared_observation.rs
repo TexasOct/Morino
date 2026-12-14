@@ -1,7 +1,24 @@
 //! Bind shared lease custody to one daemon origin.
-use octarium_ui_workspace::shared_observation::{Lease, OpenError, SharedObservations};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use super::*;
+use octarium_api::WorkspaceKey;
+use octarium_domain::workspace::ProjectId;
+use octarium_ui_workspace::shared_observation::{Lease, OpenError, SharedObservations};
+use octarium_wire::{catalog::WireBootstrap, ids::WireWorkspaceKey};
+
+use super::{
+    RemoteWorkspace,
+    remote_backend::all_subscription_resources,
+    workspace::{KeyAcquisition, log_selection_result},
+};
+use crate::ipc::{
+    connect::BusinessConnector,
+    remote::{RemoteClient, RemoteError},
+};
 
 const ACQUIRE_DEADLINE: Duration = Duration::from_secs(65);
 const RELEASE_DEADLINE: Duration = Duration::from_secs(5);

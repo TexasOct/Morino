@@ -6,6 +6,35 @@ mod fixture;
 use std::time::Duration;
 
 use fixture::{Fixture, SESSION};
+
+/// Run one turn through the real host so a native transcript exists.
+fn transcript(mode: &str, prompt: &str) -> Fixture {
+    let fixture = Fixture::new(mode);
+    let mut host = octarium_claude::ClaudeHost::new(fixture.config.clone());
+    host.start(fixture.request()).expect("started");
+    host.send(
+        &SessionId::new(SESSION),
+        SessionIntent::Prompt {
+            text: prompt.into(),
+            images: Vec::new(),
+            delivery: octarium_agent_protocol::intent::PromptDelivery::Now,
+        },
+    )
+    .expect("prompt accepted");
+    fixture::drain_until(
+        &mut host,
+        |event| {
+            matches!(
+                event,
+                octarium_agent_protocol::AgentEvent::Session(
+                    octarium_domain::session::event::SessionEvent::AgentSettled
+                )
+            )
+        },
+        "settled turn",
+    );
+    fixture
+}
 use octarium_agent_protocol::{
     AgentCatalog, AgentLaunchRequest, AgentRuntimeHost, HistoryAnchor, HistoryOpenLimits,
     HistoryPageLimits, NativeSessionRef, SessionIntent,
@@ -15,7 +44,7 @@ use octarium_domain::SessionId;
 
 #[test]
 fn saved_sessions_are_scoped_to_the_recorded_workspace() {
-    let fixture = Fixture::transcript("rich", "hello there");
+    let fixture = transcript("rich", "hello there");
     let catalog = ClaudeCatalog::new(fixture.config.clone());
     assert_eq!(
         catalog.storage_root(&fixture.workspace).expect("root"),
@@ -51,7 +80,7 @@ fn saved_sessions_are_scoped_to_the_recorded_workspace() {
 
 #[test]
 fn opening_a_saved_session_hydrates_the_native_transcript() {
-    let fixture = Fixture::transcript("rich", "use a tool");
+    let fixture = transcript("rich", "use a tool");
     let catalog = ClaudeCatalog::new(fixture.config.clone());
     let saved = catalog
         .saved_sessions(&fixture.workspace, &fixture.workspace)
@@ -92,7 +121,7 @@ fn opening_a_saved_session_hydrates_the_native_transcript() {
 
 #[test]
 fn history_pages_walk_backwards_with_stable_continuations() {
-    let fixture = Fixture::transcript("rich", "use a tool");
+    let fixture = transcript("rich", "use a tool");
     let catalog = ClaudeCatalog::new(fixture.config.clone());
     let saved = catalog
         .saved_sessions(&fixture.workspace, &fixture.workspace)
@@ -233,7 +262,7 @@ fn history_pages_walk_backwards_with_stable_continuations() {
 
 #[test]
 fn captured_bytes_are_validated_by_their_own_identity() {
-    let fixture = Fixture::transcript("rich", "hello");
+    let fixture = transcript("rich", "hello");
     let catalog = ClaudeCatalog::new(fixture.config.clone());
     let saved = catalog
         .saved_sessions(&fixture.workspace, &fixture.workspace)
@@ -336,7 +365,7 @@ fn the_offline_catalog_reads_models_and_confirmed_effort_without_a_turn() {
 
 #[test]
 fn read_history_intent_is_available_through_the_live_host() {
-    let fixture = Fixture::transcript("rich", "hello");
+    let fixture = transcript("rich", "hello");
     let mut host = octarium_claude::ClaudeHost::new(fixture.config.clone());
     host.start(fixture.request()).expect("started");
     let receipt = host
@@ -370,7 +399,7 @@ fn read_history_intent_is_available_through_the_live_host() {
 
 #[test]
 fn claude_pages_certify_native_uuid_links_and_exclude_split_and_unknown_records() {
-    let fixture = Fixture::transcript("rich", "hello");
+    let fixture = transcript("rich", "hello");
     let catalog = ClaudeCatalog::new(fixture.config.clone());
     let saved = catalog
         .saved_sessions(&fixture.workspace, &fixture.workspace)

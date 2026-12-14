@@ -80,6 +80,7 @@ pub(crate) fn in_tree_grid() -> bool {
 /// grid never claims a scrollback surface it cannot drive.
 static TERMINI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
+#[cfg(target_os = "macos")]
 pub(crate) fn termini_enabled() -> bool {
     TERMINI.get().copied().unwrap_or(false)
 }

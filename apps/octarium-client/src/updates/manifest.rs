@@ -28,13 +28,16 @@ pub(super) enum Target {
         asset_ids: bool,
         nightly_build: Option<u64>,
     },
-    #[cfg_attr(
-        not(any(
-            test,
-            all(feature = "ota-preview", target_os = "ios", target_abi = "sim")
-        )),
-        allow(dead_code)
-    )]
+    #[cfg(any(
+        test,
+        all(
+            feature = "ota-preview",
+            any(
+                all(target_os = "macos", target_arch = "aarch64"),
+                all(target_os = "ios", target_abi = "sim")
+            )
+        )
+    ))]
     Ios {
         build: u64,
         store_prefix: &'static str,
@@ -239,6 +242,16 @@ impl Policy {
                 });
                 (meta.build, Some(manual), dmg)
             }
+            #[cfg(any(
+                test,
+                all(
+                    feature = "ota-preview",
+                    any(
+                        all(target_os = "macos", target_arch = "aarch64"),
+                        all(target_os = "ios", target_abi = "sim")
+                    )
+                )
+            ))]
             Target::Ios { store_prefix, .. } => {
                 let build = meta.build.filter(|b| *b > 0).ok_or(CheckError::Invalid)?;
                 let asset = platforms.get("ios").ok_or(CheckError::Invalid)?;
@@ -266,6 +279,16 @@ impl Policy {
                 ..
             } => version_order != Ordering::Less && build > Some(local),
             Target::Mac { .. } => version_order == Ordering::Greater,
+            #[cfg(any(
+                test,
+                all(
+                    feature = "ota-preview",
+                    any(
+                        all(target_os = "macos", target_arch = "aarch64"),
+                        all(target_os = "ios", target_abi = "sim")
+                    )
+                )
+            ))]
             Target::Ios { build: local, .. } => {
                 version_order.then_with(|| build.cmp(&Some(local))) == Ordering::Greater
             }

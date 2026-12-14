@@ -2,9 +2,9 @@ use octarium_api::{BackendId, SessionKey, WorkspaceKey, snapshots::SessionSnapsh
 
 use super::{
     ComposerMode, IdentityError, OpenTabRegistry, OpenTabResult, Path, PathBuf, PiEvent,
-    RestorePathError, RestoredPathStatus, RoutedEvent, RuntimeState, ScrollAnchor, SessionId,
-    SessionResource, WorkspaceFileId, WorkspaceId, WorkspaceRestoreResolver, WorkspaceTabKey,
-    message_end, pi_event, queue_update, resource, summary, tempdir,
+    RestorePathError, RestoredPathStatus, RoutedEvent, RuntimeState, SessionId, SessionResource,
+    WorkspaceFileId, WorkspaceId, WorkspaceRestoreResolver, WorkspaceTabKey, message_end, pi_event,
+    queue_update, resource, summary, tempdir,
 };
 
 /// Minimal authoritative observation for one session; callers vary only the
@@ -121,10 +121,6 @@ fn independent_sessions_keep_independent_state() {
     assert_eq!(first.drafts().prompt, "first draft");
     assert_eq!(second.drafts().prompt, "second draft");
 
-    first.scroll_mut().anchor_to("entry-1", 12.0);
-    assert!(!first.scroll().is_following_tail());
-    assert!(second.scroll().is_following_tail());
-
     first.set_composer_mode(ComposerMode::FollowUp);
     assert_eq!(second.composer_mode(), ComposerMode::Steer);
 
@@ -200,7 +196,6 @@ fn duplicate_open_focuses_the_retained_resource() {
             .expect("the resource is registered");
         opened.attach_runtime(4).unwrap();
         opened.drafts_mut().prompt = "half typed".into();
-        opened.scroll_mut().anchor_to("entry-7", 12.0);
         opened.set_composer_mode(ComposerMode::FollowUp);
         opened.set_active(false);
     }
@@ -213,13 +208,6 @@ fn duplicate_open_focuses_the_retained_resource() {
             assert_eq!(retained.runtime_generation(), Some(4));
             assert_eq!(retained.drafts().prompt, "half typed");
             assert_eq!(retained.composer_mode(), ComposerMode::FollowUp);
-            assert_eq!(
-                retained.scroll().anchor().cloned(),
-                Some(ScrollAnchor {
-                    item_id: "entry-7".into(),
-                    offset: 12.0
-                })
-            );
             assert!(!retained.is_active());
             // Reopening focuses the existing resource; it must not attach a
             // second runtime generation.
@@ -237,8 +225,8 @@ fn catalog_identity_is_read_only_while_mutable_fields_have_setters() {
     let mut resource = resource("session-1");
     resource.set_observed_name(Some("Renamed".into()));
     resource.set_session_file(Some(PathBuf::from("/sessions/session-1.jsonl")));
-    resource.set_unread_activity(true);
-    resource.set_last_activity(42);
+    resource.summary.unread_activity = true;
+    resource.summary.last_activity = 42;
 
     assert_eq!(resource.summary().name.as_deref(), Some("Renamed"));
     assert_eq!(
@@ -389,14 +377,14 @@ fn title_activity_and_runtime_changes_keep_history_source() {
     let source = resource.history_source();
 
     resource.set_observed_name(Some("Renamed".into()));
-    resource.set_unread_activity(true);
-    resource.set_last_activity(42);
+    resource.summary.unread_activity = true;
+    resource.summary.last_activity = 42;
     assert!(resource.history_source().same_source(&source));
 
     // Runtime ownership changes are fenced by the lease, not by source identity.
-    let lease = resource.attach_runtime(1).unwrap();
+    resource.attach_runtime(1).unwrap();
     assert!(resource.history_source().same_source(&source));
-    assert!(resource.detach_runtime(lease));
+    resource.note_exit(Some(0));
     assert!(resource.history_source().same_source(&source));
 }
 

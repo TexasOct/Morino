@@ -21,8 +21,6 @@ mod tests;
 pub(crate) use link::DEAD_LINK_MISSES;
 pub(crate) use link::{DaemonLink, is_dead_link};
 pub(crate) use target::DaemonTarget;
-#[cfg(test)]
-pub(crate) use target::DialPolicy;
 pub use target::default_socket_path;
 #[cfg(target_os = "ios")]
 pub(crate) use target::ios_offline_preview;

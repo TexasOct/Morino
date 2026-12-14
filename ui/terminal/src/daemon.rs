@@ -26,8 +26,8 @@ mod output;
 #[cfg(feature = "test-support")]
 #[path = "../tests/support/daemon_test_support.rs"]
 pub mod test_support;
-#[allow(unused_imports, reason = "output lease aliases used by terminal tests")]
-pub(crate) use output::{OutputScope, OutputScopes};
+#[cfg(test)]
+pub(crate) use output::OutputScope;
 
 /// The request and output capabilities of one authenticated control lane.
 /// Each opener retains these handles and the workspace grant it was given.

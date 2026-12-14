@@ -1,13 +1,19 @@
 use std::sync::Arc;
 
-use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::{
+    files::LineEnding,
+    workspace::{WorkspaceFileId, WorkspaceId},
+};
 
 use super::{FileIoExecutor, FileIoOutcome, FileIoRequest, FileOpenRequest};
 #[cfg(unix)]
 use crate::files::service::WorkspaceError;
 use crate::files::{
-    resource::{FileLoadRequest, FileSaveRequest, FileSaveTarget, FileStatRequest},
-    service::{FileOperationError, LineEnding, WorkspaceService},
+    resource::{
+        FileLoadRequest, FileResourceCommand, FileResourceState, FileSaveRequest, FileSaveTarget,
+        FileStatRequest,
+    },
+    service::{FileOperationError, WorkspaceService},
 };
 
 /// A save request whose logical text uses `\n`, as the editor produces it.
@@ -497,7 +503,7 @@ fn physical_save_logging_preserves_write_and_stale_adoption_authority_and_privac
     let load = resource.begin_load().unwrap();
     resource.finish_load(load.generation, Ok(loaded.clone()));
     resource.observe_dirty(true);
-    let crate::files::FileResourceCommand::Save(request) = resource
+    let FileResourceCommand::Save(request) = resource
         .begin_save(|| "PRIVATE_CONTENT_SENTINEL".into())
         .unwrap()
     else {
@@ -511,7 +517,7 @@ fn physical_save_logging_preserves_write_and_stale_adoption_authority_and_privac
     assert!(result.is_ok());
     assert!(matches!(
         resource.finish_save(generation + 1, result.clone(), false),
-        crate::files::FileResourceCommand::IgnoredStale
+        FileResourceCommand::IgnoredStale
     ));
     resource.finish_save(generation, result, false);
     assert_eq!(
@@ -602,9 +608,7 @@ fn captured_two_real_saves_attempt() -> Option<()> {
     let second = context("new");
     resource.set_log_context(first.clone());
     resource.observe_dirty(true);
-    let crate::files::FileResourceCommand::Save(write1) =
-        resource.begin_save(|| "one".into()).unwrap()
-    else {
+    let FileResourceCommand::Save(write1) = resource.begin_save(|| "one".into()).unwrap() else {
         panic!("first real save")
     };
     let generation1 = write1.generation;
@@ -620,9 +624,7 @@ fn captured_two_real_saves_attempt() -> Option<()> {
     resource.finish_save(generation1, result1.clone(), false);
     resource.set_log_context(second.clone());
     resource.observe_dirty(true);
-    let crate::files::FileResourceCommand::Save(write2) =
-        resource.begin_save(|| "two".into()).unwrap()
-    else {
+    let FileResourceCommand::Save(write2) = resource.begin_save(|| "two".into()).unwrap() else {
         panic!("second real save")
     };
     let generation2 = write2.generation;
@@ -636,14 +638,14 @@ fn captured_two_real_saves_attempt() -> Option<()> {
     };
     assert!(matches!(
         resource.finish_save(generation1, result1.clone(), false),
-        crate::files::FileResourceCommand::IgnoredStale
+        FileResourceCommand::IgnoredStale
     ));
     assert!(matches!(
         resource.finish_save(999, result1, false),
-        crate::files::FileResourceCommand::IgnoredStale
+        FileResourceCommand::IgnoredStale
     ));
     resource.finish_save(generation2, result2, false);
-    assert_eq!(resource.state(), &crate::files::FileResourceState::Clean);
+    assert_eq!(resource.state(), &FileResourceState::Clean);
     let report = guard.shutdown(std::time::Duration::from_millis(500));
     assert!(report.is_completed());
     let health = report.health();

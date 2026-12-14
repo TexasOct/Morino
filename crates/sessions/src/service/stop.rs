@@ -142,7 +142,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .map(|_| generation)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_idle_stop_pending(&self, id: &SessionId, generation: u64) -> bool {
         self.sessions
@@ -154,7 +153,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 .is_some_and(|operation| !operation.unsubmitted && operation.result.is_none())
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_observe_stop(&self, lease: &RuntimeLease) -> Option<TestStopObservation> {
         if lease.service != self.service {
@@ -177,7 +175,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     /// Capture one original job by exact owner; ordinary polls never use this seam.
-    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_capture_next_stop(
         &mut self,
@@ -314,7 +311,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 result: None,
                 absent: None,
                 unsubmitted: true,
-                #[cfg_attr(not(test), allow(dead_code))]
                 #[cfg(any(test, feature = "test-support"))]
                 execution: Arc::new(AtomicU64::new(0)),
             },
@@ -382,10 +378,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .get_mut(&(id.clone(), generation))
             .expect("owned stop")
             .unsubmitted = false;
-        #[cfg_attr(not(test), allow(dead_code))]
         #[cfg(any(test, feature = "test-support"))]
         let execution = Arc::clone(&self.stops[&(id.clone(), generation)].execution);
-        #[cfg_attr(not(test), allow(dead_code))]
         #[cfg(any(test, feature = "test-support"))]
         let capture = if self.test_stop_dispatch.as_ref().is_some_and(|(lease, _)| {
             lease.service == self.service
@@ -401,7 +395,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             None
         };
         let job: WorkerJob = Box::new(move || {
-            #[cfg_attr(not(test), allow(dead_code))]
             #[cfg(any(test, feature = "test-support"))]
             execution.store(1, Ordering::SeqCst);
             let result = match runtime.lock() {
@@ -491,11 +484,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
             drop(runtime);
             drop(producer);
-            #[cfg_attr(not(test), allow(dead_code))]
             #[cfg(any(test, feature = "test-support"))]
             execution.store(2, Ordering::SeqCst);
         });
-        #[cfg_attr(not(test), allow(dead_code))]
         #[cfg(any(test, feature = "test-support"))]
         if let Some(sender) = capture {
             sender

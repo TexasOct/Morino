@@ -113,7 +113,7 @@ mod tests {
     }
 
     thread_local! {
-        static SEEN: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        static SEEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     }
 
     #[component]

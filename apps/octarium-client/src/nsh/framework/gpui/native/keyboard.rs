@@ -9,7 +9,7 @@ use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSView};
 pub(super) struct Keyboard(Retained<AnyObject>);
 
 impl Keyboard {
-    #[allow(dead_code)]
+    #[cfg(feature = "gpui-probes")]
     pub(super) fn new(
         view: Retained<NSView>,
         on_click: impl Fn(&NSView, &NSEvent) + 'static,
@@ -17,7 +17,6 @@ impl Keyboard {
         Self::with_key_handler(view, on_click, |_| {})
     }
 
-    #[allow(dead_code)]
     pub(super) fn with_key_handler(
         view: Retained<NSView>,
         on_click: impl Fn(&NSView, &NSEvent) + 'static,
@@ -107,7 +106,6 @@ impl Drop for Keyboard {
     }
 }
 
-#[allow(unused)]
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;

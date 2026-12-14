@@ -24,9 +24,8 @@ pub mod subagents;
 
 pub use history_preview::*;
 
+#[cfg(test)]
 mod notice;
-#[allow(unused_imports, reason = "notice aliases used by conversation tests")]
-pub(crate) use notice::*;
 mod patch;
 pub use patch::*;
 
@@ -59,49 +58,16 @@ impl From<WirePromptImage> for octarium_domain::session::PromptImage {
     }
 }
 
-#[allow(
-    unused_imports,
-    reason = "wire DTO aliases used by wire structs and tests"
-)]
 pub(crate) use octarium_domain::session::activity::ActivityItem as WireActivityItem;
-#[allow(
-    unused_imports,
-    reason = "wire DTO aliases used by wire structs and tests"
-)]
-pub(crate) use octarium_domain::session::conversation::{
-    CompactionItem as WireCompactionItem, TimelineItem as WireTimelineItem,
-};
-#[allow(
-    unused_imports,
-    reason = "wire DTO aliases used by wire structs and tests"
-)]
-pub(crate) use octarium_domain::session::hook::{
-    HookEntry as WireHookEntry, HookObservation as WireHookObservation,
-};
-#[allow(
-    unused_imports,
-    reason = "wire DTO aliases used by wire structs and tests"
-)]
+pub(crate) use octarium_domain::session::conversation::TimelineItem as WireTimelineItem;
+pub(crate) use octarium_domain::session::hook::HookObservation as WireHookObservation;
 pub(crate) use octarium_domain::session::message::{
-    ExtensionNotificationLevel as WireExtensionNotificationLevel,
-    ExtensionRequest as WireExtensionRequest, MessageBlock as WireContentBlock,
-    MessageDuration as WireMessageDuration, NormalizedMessage as WireNormalizedMessage,
-    PayloadCoverage as WirePayloadCoverage,
+    ExtensionRequest as WireExtensionRequest, NormalizedMessage as WireNormalizedMessage,
 };
-#[allow(
-    unused_imports,
-    reason = "wire DTO aliases used by wire structs and tests"
-)]
 pub(crate) use octarium_domain::session::projection::{
-    StreamingMessage as WireStreamingMessage, StreamingText as WireStreamingText,
-    WorkCompletion as WireWorkCompletion,
+    StreamingMessage as WireStreamingMessage, WorkCompletion as WireWorkCompletion,
 };
-#[allow(
-    unused_imports,
-    reason = "wire DTO aliases used by wire structs and tests"
-)]
 pub(crate) use octarium_domain::session::provenance::{
-    BlockIdentity as WireBlockIdentity, CompletionHandoff as WireCompletionHandoff,
     StreamEpoch as WireStreamEpoch, TranscriptSnapshot as WireTranscriptSnapshot,
 };
 
@@ -189,20 +155,8 @@ impl From<&WireSessionLiveness> for WireSessionLivenessSnapshot {
     }
 }
 
-#[allow(
-    unused_imports,
-    reason = "wire DTO aliases used by wire structs and tests"
-)]
-pub(crate) use octarium_domain::session::plan::{
-    PlanStep as WirePlanStep, SessionPlan as WireSessionPlan,
-};
-#[allow(
-    unused_imports,
-    reason = "wire DTO aliases used by wire structs and tests"
-)]
-pub(crate) use octarium_domain::session::usage::{
-    UsageObservation as WireUsageObservation, UsageSnapshot as WireUsageSnapshot,
-};
+pub(crate) use octarium_domain::session::plan::SessionPlan as WireSessionPlan;
+pub(crate) use octarium_domain::session::usage::UsageSnapshot as WireUsageSnapshot;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireConversationDrafts {
@@ -759,43 +713,11 @@ impl<'a> From<&'a domain_history::HistoryBatch> for BorrowedHistoryBatch<'a> {
     }
 }
 
-#[allow(
-    unused_imports,
-    reason = "wire DTO aliases used by wire structs, tests, and sibling modules"
-)]
 mod dto_aliases {
-    pub(crate) use octarium_domain::session::message::MessageRole as WireMessageRole;
-
-    pub(crate) use octarium_domain::session::message::CompactionBoundary as WireCompactionBoundary;
-
-    pub(crate) use octarium_domain::session::history::CanonicalEntryKind as WireCanonicalEntryKind;
-
-    pub(crate) use octarium_domain::session::activity::ActivityKind as WireActivityKind;
-    pub(crate) use octarium_domain::session::activity::ActivityState as WireActivityState;
-    pub(crate) use octarium_domain::session::activity::DetachedActivityKind as WireDetachedActivityKind;
-    pub(crate) use octarium_domain::session::activity::DetachedActivityState as WireDetachedActivityState;
     pub(crate) use octarium_domain::session::conversation::ConversationPhase as WireConversationPhase;
-    pub(crate) use octarium_domain::session::conversation::DiagnosticOrigin as WireDiagnosticOrigin;
-    pub(crate) use octarium_domain::session::conversation::MarkerKind as WireMarkerKind;
-    pub(crate) use octarium_domain::session::conversation::TimelineSource as WireTimelineSource;
-    pub(crate) use octarium_domain::session::hook::HookEntryKind as WireHookEntryKind;
-    pub(crate) use octarium_domain::session::hook::HookState as WireHookState;
-    pub(crate) use octarium_domain::session::message::ExtensionMethod as WireExtensionMethod;
-    pub(crate) use octarium_domain::session::message::HistoryReconciliation as WireHistoryReconciliation;
-    pub(crate) use octarium_domain::session::message::MessageVisibility as WireMessageVisibility;
-    pub(crate) use octarium_domain::session::plan::PlanStepStatus as WirePlanStepStatus;
-    pub(crate) use octarium_domain::session::tool::TerminalOrigin as WireTerminalOrigin;
-    pub(crate) use octarium_domain::session::tool::ToolCategory as WireToolCategory;
-
-    pub(crate) use octarium_domain::session::activity::DetachedActivitySnapshot as WireDetachedActivitySnapshot;
-    pub(crate) use octarium_domain::session::activity::ToolActivityProjection as WireToolActivityProjection;
     pub(crate) use octarium_domain::session::conversation::ExtensionWidgetState as WireExtensionWidgetState;
-    pub(crate) use octarium_domain::session::conversation::TimelineMarker as WireTimelineMarker;
-    pub(crate) use octarium_domain::session::conversation::UnknownTimelineItem as WireUnknownTimelineItem;
+    pub(crate) use octarium_domain::session::history::CanonicalEntryKind as WireCanonicalEntryKind;
     pub(crate) use octarium_domain::session::hook::HookRetention as WireHookRetention;
-    pub(crate) use octarium_domain::session::tool::TerminalObservation as WireTerminalObservation;
-    pub(crate) use octarium_domain::session::tool::ToolPresentation as WireToolPresentation;
-    pub(crate) use octarium_domain::session::usage::TokenUsage as WireTokenUsage;
 }
 pub(crate) use dto_aliases::*;
 

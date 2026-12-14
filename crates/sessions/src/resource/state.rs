@@ -1,13 +1,3 @@
-#[cfg_attr(not(test), allow(dead_code))]
-#[cfg(any(test, feature = "test-support"))]
-use std::time::Duration;
-
-#[cfg_attr(not(test), allow(dead_code))]
-#[cfg(any(test, feature = "test-support"))]
-use super::CloseProgress;
-#[cfg_attr(not(test), allow(dead_code))]
-#[cfg(any(test, feature = "test-support"))]
-use super::TimelineScrollState;
 use super::{
     ClosePhase, CloseRequest, CloseStateError, ComposerMode, ConversationDrafts, ConversationState,
     DEFAULT_STOP_GRACE, Instant, PathBuf, PresentationState, RuntimeAttachError, RuntimeLease,
@@ -48,20 +38,10 @@ impl SessionResource {
             prompt_history_revision: 0,
             queue_source_revision: 0,
             presentation: PresentationState::default(),
-            #[cfg_attr(not(test), allow(dead_code))]
-            #[cfg(any(test, feature = "test-support"))]
-            scroll: TimelineScrollState::default(),
             close: ClosePhase::Open,
             workspace_preparation: None,
             stop_grace: DEFAULT_STOP_GRACE,
         }
-    }
-
-    #[cfg_attr(not(test), allow(dead_code))]
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_stop_grace(mut self, grace: Duration) -> Self {
-        self.stop_grace = grace;
-        self
     }
 
     pub fn with_logger(mut self, logger: Option<octarium_logging::Logger>) -> Self {
@@ -232,20 +212,6 @@ impl SessionResource {
         self.summary.session_file = session_file;
     }
 
-    /// Sets or clears the unread catalog badge.
-    #[cfg_attr(not(test), allow(dead_code))]
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_unread_activity(&mut self, unread: bool) {
-        self.summary.unread_activity = unread;
-    }
-
-    /// Records the last observed activity timestamp for the catalog.
-    #[cfg_attr(not(test), allow(dead_code))]
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_last_activity(&mut self, last_activity: u64) {
-        self.summary.last_activity = last_activity;
-    }
-
     /// True when a submitted prompt uses steering/follow-up delivery and its
     /// matching draft slot. Startup blocks close, but before a turn begins its
     /// first prompt still uses plain delivery and the prompt draft.
@@ -361,28 +327,6 @@ impl SessionResource {
         self.permission_timeout.as_ref()
     }
 
-    /// Forgets the attached runtime after the process is gone.
-    ///
-    /// Only detaches when `lease` still names the attached generation, so a
-    /// completion for a superseded runtime cannot detach its replacement. The
-    /// generation high-water mark is kept so late events from the old runtime
-    /// still fail the generation check.
-    #[cfg_attr(not(test), allow(dead_code))]
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn detach_runtime(&mut self, lease: RuntimeLease) -> bool {
-        if self.runtime.attached && self.runtime.generation == lease.generation {
-            self.permissions.clear();
-            self.queue_state = None;
-            self.clear_command_inventory();
-            self.runtime.attached = false;
-            self.conversation.retire_previews();
-            self.transcript_revision.retire();
-            true
-        } else {
-            false
-        }
-    }
-
     /// Normalized conversation projection of this session.
     pub fn conversation(&self) -> &ConversationState {
         &self.conversation
@@ -475,18 +419,6 @@ impl SessionResource {
     pub fn mounts_conversation(&self) -> bool {
         self.presentation.is_active()
             && matches!(self.close, ClosePhase::Open | ClosePhase::Decision { .. })
-    }
-
-    #[cfg_attr(not(test), allow(dead_code))]
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn scroll(&self) -> &TimelineScrollState {
-        &self.scroll
-    }
-
-    #[cfg_attr(not(test), allow(dead_code))]
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn scroll_mut(&mut self) -> &mut TimelineScrollState {
-        &mut self.scroll
     }
 
     /// Parent conversation work, including pending settings and runtime startup.
@@ -614,32 +546,6 @@ impl SessionResource {
             ClosePhase::ForceStopping { .. } => Ok(StopDirective::AlreadyStopping),
             ClosePhase::Open => Err(CloseStateError::NoDecisionPending),
             ClosePhase::Closed => Err(CloseStateError::Released),
-        }
-    }
-
-    /// Reports whether the graceful deadline elapsed in isolated tests.
-    #[cfg_attr(not(test), allow(dead_code))]
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn poll_close(&mut self, now: Instant) -> CloseProgress {
-        match self.close {
-            ClosePhase::Stopping {
-                generation,
-                deadline,
-            } => {
-                if now >= deadline {
-                    self.close = ClosePhase::ForceStopping { generation };
-                    CloseProgress::ForceStopRequired { generation }
-                } else {
-                    CloseProgress::Stopping {
-                        remaining: deadline.saturating_duration_since(now),
-                    }
-                }
-            }
-            ClosePhase::ForceStopping { generation } => {
-                CloseProgress::ForceStopRequired { generation }
-            }
-            ClosePhase::Closed => CloseProgress::Released,
-            ClosePhase::Open | ClosePhase::Decision { .. } => CloseProgress::NotClosing,
         }
     }
 

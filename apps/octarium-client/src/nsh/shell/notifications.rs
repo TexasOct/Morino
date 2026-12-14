@@ -15,11 +15,6 @@ use octarium_ui_kit::{
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ToastId {
     Message(u64),
-    #[allow(dead_code)]
-    Persistent {
-        group: u64,
-        item: u64,
-    },
 }
 
 pub type FeedbackObserver = Rc<dyn Fn(FeedbackLevel, bool)>;
@@ -57,23 +52,6 @@ impl WindowNotifications {
         }
     }
 
-    /// Model publications unrelated to errors must not repeat a persistent toast.
-    /// Observing None rearms the same message for a later, distinct failure.
-    #[allow(dead_code)]
-    pub fn observe_error(self, error: impl Fn() -> Option<String> + 'static) {
-        let last = std::cell::RefCell::new(None);
-        effect(move || {
-            let current = error();
-            if *last.borrow() == current {
-                return;
-            }
-            *last.borrow_mut() = current.clone();
-            if let Some(message) = current {
-                self.publish_at(UiText::Verbatim(message), FeedbackLevel::Error);
-            }
-        });
-    }
-
     pub fn publish_at(self, message: UiText, level: FeedbackLevel) {
         if message.is_empty() {
             return;
@@ -101,46 +79,6 @@ impl WindowNotifications {
         }
     }
 
-    #[allow(dead_code)]
-    pub fn publish(self, message: UiText) {
-        self.publish_at(message, FeedbackLevel::Info);
-    }
-
-    #[allow(dead_code)]
-    pub fn push_persistent(self, group: u64, item: u64, content: ToastContent) {
-        let level = content.level;
-        self.observer.with(|observer| {
-            if let Some(observe) = observer {
-                observe(level, false);
-            }
-        });
-        self.manager.with(|manager| {
-            manager.push(
-                ToastId::Persistent { group, item },
-                content,
-                ToastOptions::timeout(None),
-                nsh_core::time::now(),
-            );
-        });
-        self.revision.update(|r| *r = r.wrapping_add(1));
-    }
-
-    #[allow(dead_code)]
-    pub fn dismiss_persistent(self, group: u64, item: u64) {
-        self.dismiss(ToastId::Persistent { group, item });
-    }
-
-    #[allow(dead_code)]
-    pub fn pending_len(self) -> usize {
-        self.pending.with(|pending| pending.borrow().len())
-    }
-
-    #[allow(dead_code)]
-    pub fn bump_revision(self) {
-        self.revision
-            .update(|revision| *revision = revision.wrapping_add(1));
-    }
-
     pub fn flush_pending(self) -> bool {
         let mut changed = false;
         let mut revision = self.revision.get_untracked();
@@ -161,12 +99,7 @@ impl WindowNotifications {
                 revision = revision.wrapping_add(1);
                 manager.push(
                     ToastId::Message(revision),
-                    ToastContent {
-                        level,
-                        message,
-                        detail: None,
-                        action: None,
-                    },
+                    ToastContent { level, message },
                     ToastOptions::timeout(Some(Duration::from_secs(5))),
                     nsh_core::time::now(),
                 );
@@ -180,16 +113,6 @@ impl WindowNotifications {
         changed
     }
 
-    #[allow(dead_code)]
-    fn dismiss(self, id: ToastId) {
-        if self
-            .manager
-            .with(|manager| manager.dismiss(&id, nsh_core::time::now()))
-        {
-            self.revision.update(|r| *r = r.wrapping_add(1));
-        }
-    }
-
     pub fn host(self, copy: ReadSignal<Rc<RefCell<I18n>>>) -> impl IntoElement {
         let manager = self.manager;
         host(
@@ -197,10 +120,9 @@ impl WindowNotifications {
             copy,
             move || {
                 manager.with(|m| {
-                    // Keep persistent recovery reachable even during transient bursts.
                     let recent = m.visible(3).map(|(id, _, _)| *id).collect::<Vec<_>>();
                     m.iter()
-                        .filter(|(id, content, _)| content.action.is_some() || recent.contains(id))
+                        .filter(|(id, _, _)| recent.contains(id))
                         .map(|(id, content, phase)| (*id, content.clone(), phase))
                         .collect()
                 })
@@ -217,27 +139,10 @@ impl WindowNotifications {
     }
 }
 
-#[derive(Clone)]
-pub struct ToastAction {
-    pub label: UiText,
-    pub enabled: Rc<dyn Fn() -> bool>,
-    pub invoke: Rc<dyn Fn()>,
-}
-
-impl PartialEq for ToastAction {
-    fn eq(&self, other: &Self) -> bool {
-        self.label == other.label
-            && Rc::ptr_eq(&self.enabled, &other.enabled)
-            && Rc::ptr_eq(&self.invoke, &other.invoke)
-    }
-}
-
 #[derive(Clone, PartialEq)]
 pub struct ToastContent {
     pub level: FeedbackLevel,
     pub message: UiText,
-    pub detail: Option<UiText>,
-    pub action: Option<ToastAction>,
 }
 
 /// Mount one stack in the current window. Deliver rows in paint order; `tick`
@@ -295,30 +200,15 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
                         .transition_status(move || item.get().2)
                         .accessibility_label(move || {
                             let content = item.get().1;
-                            let mut label =
-                                format!("{}: {}", content.level.label(), render(&content.message));
-                            if let Some(detail) = content.detail {
-                                label.push('\n');
-                                label.push_str(&render(&detail));
-                            }
-                            Some(label.into())
+                            Some(
+                                format!("{}: {}", content.level.label(), render(&content.message))
+                                    .into(),
+                            )
                         })
-                        .swipe_direction(move || {
-                            // Swiping is the toast's own pointer gesture: it has
-                            // always claimed its touches, so a press over a native
-                            // slot reaches it through the coverage hole. Only an
-                            // actionable toast keeps its place for its recovery.
-                            item.get()
-                                .1
-                                .action
-                                .is_none()
-                                .then_some(SwipeDirection::Right)
-                        })
+                        .swipe_direction(move || Some(SwipeDirection::Right))
                         .on_dismiss_request(move || {
-                            if item.get().1.action.is_none() {
-                                dismiss(item.get().0);
-                                sync();
-                            }
+                            dismiss(item.get().0);
+                            sync();
                         })
                         .modern_overlay_card()
                         .p(px(space::MD))
@@ -349,30 +239,6 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
                                         .min_w(px(0.0)),
                                 ),
                         )
-                        .child(dynamic(move || match item.get().1.detail {
-                            Some(detail) => text(render(&detail)).modern_secondary().into_element(),
-                            None => view().into_element(),
-                        }))
-                        .child(dynamic(move || match item.get().1.action {
-                            Some(action) => {
-                                let enabled = action.enabled;
-                                let invoke = action.invoke;
-                                octarium_ui_kit::button::labeled_button(
-                                    octarium_ui_kit::button::ButtonTone::Secondary,
-                                    octarium_ui_kit::button::ButtonSize::Default,
-                                    "refresh-cw",
-                                )
-                                .accessibility_label({
-                                    let label = action.label.clone();
-                                    move || Some(render(&label).into())
-                                })
-                                .disabled(move || !enabled())
-                                .on_press(move || invoke())
-                                .child(text(move || render(&action.label)))
-                                .into_element()
-                            }
-                            None => view().into_element(),
-                        }))
                 },
             );
             if regional {

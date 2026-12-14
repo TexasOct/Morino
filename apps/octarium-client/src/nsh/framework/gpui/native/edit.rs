@@ -16,7 +16,6 @@ pub(super) fn install() {
     }
 }
 
-#[allow(dead_code)]
 pub(super) fn install_on_main() {
     if MainThreadMarker::new().is_some() {
         install();
@@ -109,7 +108,6 @@ fn is_stock_edit(menu: &NSMenu) -> bool {
 }
 
 #[cfg(test)]
-#[allow(unused)]
 mod tests {
     use objc2::MainThreadOnly;
     use objc2_app_kit::NSMenuItem;

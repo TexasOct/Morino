@@ -8,9 +8,9 @@ use serde_json::json;
 use tempfile::tempdir;
 
 use super::{
-    ClosePhase, CloseProgress, CloseRequest, CloseStateError, ComposerMode, DEFAULT_STOP_GRACE,
-    EventRejection, RoutedEvent, RuntimeAttachError, ScrollAnchor, SessionResource, StopDirective,
-    WorkspaceSwitchCommit, WorkspaceSwitchError, WorkspaceSwitchPrepare,
+    ClosePhase, CloseRequest, CloseStateError, ComposerMode, DEFAULT_STOP_GRACE, EventRejection,
+    RoutedEvent, RuntimeAttachError, SessionResource, StopDirective, WorkspaceSwitchCommit,
+    WorkspaceSwitchError, WorkspaceSwitchPrepare,
 };
 use crate::{
     domain::{

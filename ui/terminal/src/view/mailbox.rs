@@ -143,7 +143,6 @@ impl Mailbox {
 }
 
 /// The decoded images of a mounted terminal (empty when it has none).
-#[allow(dead_code)]
 pub fn images(mount: u64) -> Option<Arc<crate::images::Store>> {
     let mailbox = registry().lock().ok()?.get(&mount)?.upgrade()?;
     (!mailbox.slot.lock().ok()?.revoked)

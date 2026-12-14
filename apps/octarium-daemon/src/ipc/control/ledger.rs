@@ -288,12 +288,6 @@ impl Ledger {
         inner.entries.retain(|(owner, _), _| *owner != origin);
         inner.order.retain(|(owner, _)| *owner != origin);
     }
-
-    /// Release a retained outcome once its caller has observed it.
-    #[allow(dead_code)]
-    pub fn forget(&self, origin: u64, id: &RequestId) {
-        self.abandon(origin, id);
-    }
 }
 
 impl Inner {

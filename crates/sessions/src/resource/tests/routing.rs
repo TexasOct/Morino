@@ -73,18 +73,16 @@ fn agent_end_and_compaction_preserve_busy_until_actual_settlement() {
 }
 
 #[test]
-fn settled_runtime_release_retains_the_logical_scroll_anchor() {
+fn settled_runtime_release_retains_the_kept_draft() {
     let mut resource = resource("idle-release");
     resource.attach_runtime(1).unwrap();
     resource.drafts_mut().prompt = "kept draft".to_owned();
-    resource.scroll_mut().anchor_to("row-1", 4.0);
     resource.route_runtime_event((pi_event("idle-release", 1, PiEvent::AgentSettled)).into());
     // The idle-release worker applies this same resource transition after its
     // exact generation stop acknowledgement; timer/worker coverage stays in UI.
     resource.note_exit(None);
     assert_eq!(resource.runtime_state(), &RuntimeState::Dormant);
     assert_eq!(resource.drafts().prompt, "kept draft");
-    assert_eq!(resource.scroll().anchor().unwrap().item_id.clone(), "row-1");
 }
 
 #[test]
@@ -189,7 +187,7 @@ fn attaching_a_second_runtime_is_rejected() {
         Err(RuntimeAttachError::AlreadyAttached { generation: 1 })
     );
 
-    assert!(resource.detach_runtime(lease));
+    resource.note_exit(Some(0));
     assert!(!resource.has_runtime());
     assert!(resource.attach_runtime(2).is_ok());
 }
@@ -243,7 +241,6 @@ fn inactive_resources_keep_applying_model_updates() {
     resource.attach_runtime(1).unwrap();
     resource.set_active(false);
     resource.drafts_mut().prompt = "keep me".into();
-    resource.scroll_mut().anchor_to("entry-1", 5.0);
     resource.set_expanded("entry-1", true);
 
     assert_eq!(
@@ -254,7 +251,6 @@ fn inactive_resources_keep_applying_model_updates() {
     assert!(!resource.is_active());
     assert!(!resource.mounts_conversation());
     assert_eq!(resource.drafts().prompt, "keep me");
-    assert_eq!(resource.scroll().anchor().unwrap().item_id, "entry-1");
     assert!(resource.is_expanded("entry-1"));
     assert_eq!(resource.runtime_state(), &RuntimeState::Starting);
 
@@ -288,7 +284,6 @@ fn inactive_resources_keep_applying_model_updates() {
     };
     assert!(elapsed >= before_settle.duration_since(started));
     assert!(elapsed <= started.elapsed());
-    assert_eq!(resource.scroll().anchor().unwrap().offset, 5.0);
 
     resource.set_active(true);
     assert!(!resource.summary().unread_activity);
@@ -456,8 +451,9 @@ fn parent_settlement_is_observed_per_run_and_never_inherited_by_a_replacement() 
 #[test]
 fn backward_or_reused_attach_generations_are_rejected() {
     let mut resource = resource("session-1");
-    let first = resource.attach_runtime(1).unwrap();
-    assert!(resource.detach_runtime(first));
+    resource.attach_runtime(1).unwrap();
+    resource.note_exit(Some(0));
+    assert!(!resource.has_runtime());
 
     assert_eq!(
         resource.attach_runtime(1),
@@ -476,7 +472,8 @@ fn backward_or_reused_attach_generations_are_rejected() {
 
     let second = resource.attach_runtime(2).unwrap();
     assert_eq!(second.generation(), 2);
-    assert!(resource.detach_runtime(second));
+    resource.note_exit(Some(0));
+    assert!(!resource.has_runtime());
     assert_eq!(
         resource.attach_runtime(2),
         Err(RuntimeAttachError::StaleGeneration {

@@ -6,8 +6,19 @@ use std::{
 
 #[path = "support/installed_config.rs"]
 mod installed_config;
+use agent_client_protocol::AcpAgentConfig;
 use agent_client_protocol::v1::schema as acp;
-use installed_config::{agy_config, codex_config};
+use installed_config::codex_config;
+
+/// The registration control never opens a real agy session.
+fn agy_config() -> AcpAgentConfig {
+    AcpAgentConfig::new(
+        std::env::var_os("OCTARIUM_AGY_PATH")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| "agy".into()),
+    )
+    .arg("acp")
+}
 use octarium_acp::{AcpStream, Event, SessionOptions, StreamEvent};
 use octarium_domain::{
     ConversationState,

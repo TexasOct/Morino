@@ -469,7 +469,6 @@ pub(super) fn request_failed(error: RequestError) -> BackendError {
 /// Apply one daemon event to the cached snapshot and turn it into the neutral
 /// event consumers already understand. `None` means only a fresh snapshot can
 /// express the change.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn apply_event(
     snapshot: &mut BackendSnapshot,
     event: WireSubscriptionEventBody,
@@ -806,7 +805,6 @@ async fn refresh_snapshot_locked_async(
     events.require_resync_deferred(cursor)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn validate_fresh_snapshot(
     before: &BackendSnapshot,
     fresh: &BackendSnapshot,

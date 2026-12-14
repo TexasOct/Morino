@@ -10,14 +10,6 @@ pub(super) fn member_dir(member: &str) -> &str {
     member.strip_prefix("octarium-").unwrap_or(member)
 }
 
-#[allow(dead_code)]
-pub(super) fn member_source(member: &str, relative: &str) -> PathBuf {
-    member_path(member).join("src").join(relative)
-}
-
-#[allow(dead_code)]
-pub(super) const MEMBER_GROUPS: [&str; 4] = ["apps", "crates", "ui", "agents"];
-
 pub(super) fn workspace_root() -> PathBuf {
     // The same guard is also compiled as the client's direct architecture
     // integration test, so account for both `tests/` and `apps/octarium-client`.
@@ -184,23 +176,6 @@ pub(super) fn rust_files(dir: &Path) -> Vec<PathBuf> {
 pub(super) fn is_test_module_file(path: &Path) -> bool {
     path.file_name().is_some_and(|name| name == "tests.rs")
         || path.to_string_lossy().contains("/tests/")
-}
-
-// Production sources of every crate and app, excluding test-module files.
-#[allow(dead_code)]
-pub(super) fn production_rust_files(workspace: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    for group in MEMBER_GROUPS {
-        let group_dir = workspace.join(group);
-        let entries = fs::read_dir(&group_dir)
-            .unwrap_or_else(|error| panic!("{}: {error}", group_dir.display()));
-        for entry in entries.flatten() {
-            files.extend(rust_files(&entry.path().join("src")));
-        }
-    }
-    files.retain(|path| !is_test_module_file(path));
-    files.sort();
-    files
 }
 
 #[test]

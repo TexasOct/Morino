@@ -1,10 +1,14 @@
 //! Isolated native routing regressions. By default only detached coverage runs.
 #[cfg(target_os = "macos")]
-#[path = "../../src/nsh/framework/gpui/native/edit.rs"]
-mod edit;
+mod edit {
+    pub use octarium_client::nsh::framework::gpui::probes::install_edit_in as install_in;
+}
 #[cfg(target_os = "macos")]
-#[path = "../../src/nsh/framework/gpui/native/keyboard.rs"]
-mod keyboard;
+mod keyboard {
+    pub use octarium_client::nsh::framework::gpui::probes::{
+        ProbeKeyboard as Keyboard, keyboard_route as route,
+    };
+}
 
 #[cfg(target_os = "macos")]
 #[path = "fixture.rs"]
@@ -13,12 +17,15 @@ mod fixture;
 #[cfg(target_os = "macos")]
 mod coverage;
 #[cfg(target_os = "macos")]
-#[path = "../../src/nsh/framework/gpui/native/coverage.rs"]
-mod native_coverage;
+mod native_coverage {
+    pub use octarium_client::nsh::framework::gpui::probes::Coverage;
+}
 #[cfg(target_os = "macos")]
-#[path = "../../src/nsh/framework/gpui/native/overlay.rs"]
-#[allow(dead_code)]
-mod native_overlay;
+mod native_overlay {
+    pub use octarium_client::nsh::framework::gpui::probes::{
+        overlay_layer_of_class as layer_of_class, overlay_limit as limit,
+    };
+}
 #[cfg(target_os = "macos")]
 mod terminal;
 #[cfg(target_os = "macos")]

@@ -337,6 +337,7 @@ impl DaemonPool {
             Command::Connect { id, result } => {
                 self.request_secondary(&id, primary, result);
             }
+            #[cfg(feature = "service-tests")]
             Command::AddUrlAndConnect {
                 id,
                 label,
@@ -361,6 +362,7 @@ impl DaemonPool {
                     self.dirty = true;
                 }
             }
+            #[cfg(any(test, feature = "service-tests"))]
             Command::Reload => {
                 self.sync_catalog(primary);
             }
@@ -394,6 +396,7 @@ impl DaemonPool {
         false
     }
 
+    #[cfg(feature = "service-tests")]
     fn add_url(
         &mut self,
         id: &ProfileId,

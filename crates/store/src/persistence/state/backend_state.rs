@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use octarium_api::{BackendId, MessageKey};
 use octarium_domain::workspace::{
     ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceNameProvenance,
-    WorkspaceNaming, WorkspaceRestoreResolver,
+    WorkspaceNaming,
 };
 use serde::{Deserialize, Serialize};
 
@@ -927,36 +927,6 @@ fn validate_session_bindings(state: &BackendStateV3) -> Result<(), BackendStateE
         if !natives.insert((binding.agent.clone(), native.session_id.clone())) {
             return Err(BackendStateError::ConflictingSessionBinding);
         }
-    }
-    Ok(())
-}
-
-/// Resolver-bound restore validation for the split backend registry.
-///
-/// The client document owns the neutral dock snapshot; the backend registry
-/// owns the workspace definition and root. A selected workspace that is
-/// temporarily unavailable keeps its registration and reports availability.
-/// This is the validation seam B2/B3 use when composing a split restore; it is
-/// exercised by the split test suite until a caller composes it.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn validate_registered_workspace<R: WorkspaceRestoreResolver>(
-    state: &BackendStateV3,
-    workspace: &WorkspaceId,
-    resolver: &R,
-) -> Result<(), BackendStateError> {
-    let definition = state
-        .workspaces
-        .get(workspace)
-        .ok_or(BackendStateError::MissingWorkspace)?;
-    state
-        .projects
-        .get(&definition.project_id)
-        .ok_or(BackendStateError::InvalidProject)?;
-    if resolver.workspace_identity().ok().as_ref() != Some(workspace) {
-        return Err(BackendStateError::WorkspaceIdentityMismatch);
-    }
-    if resolver.workspace_root() != definition.root() {
-        return Err(BackendStateError::WorkspaceRootMismatch);
     }
     Ok(())
 }

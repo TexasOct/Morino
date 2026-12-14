@@ -5,10 +5,6 @@
 //! detaches, while Close is the only operation that asks the daemon to end it.
 //! Launch, attach and close publish the original outcome verbatim, and every
 //! request is fenced by the generation of the source it was admitted for.
-#![allow(
-    dead_code,
-    reason = "consumed once the App/Connection integration injects the owned controller"
-)]
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -741,10 +737,5 @@ impl Worker {
 
     fn custody_idle(&self) -> bool {
         self.settlement.is_none() && self.runtime.is_none() && self.closing.is_none()
-    }
-
-    fn fail(&mut self, detail: &str) {
-        self.detail = Some(detail.to_owned());
-        self.dirty = true;
     }
 }

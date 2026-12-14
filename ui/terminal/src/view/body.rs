@@ -37,7 +37,7 @@ pub(super) struct Observation {
     worker: Option<Rc<observation::Worker>>,
     status: Signal<Option<observation::Status>>,
     frame: Signal<Option<super::mailbox::Notice>>,
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(target_os = "macos")]
     termini_tick: Signal<u64>,
     geometry: Signal<Option<protocol::Geometry>>,
     stroke: Signal<Option<protocol::StrokeReset>>,
@@ -246,6 +246,7 @@ impl Observation {
             status,
             frame: signal(None),
             #[cfg(any(target_os = "macos", target_os = "ios"))]
+            #[cfg(target_os = "macos")]
             termini_tick: signal(0),
             geometry: signal(None),
             stroke: signal(None),

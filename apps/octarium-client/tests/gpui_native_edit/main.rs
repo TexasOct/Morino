@@ -1,15 +1,7 @@
 //! Manual-only visible GPUI/AppKit diagnostic. Automated runs skip it.
 #[cfg(target_os = "macos")]
-#[path = "../../src/nsh/framework/gpui"]
-mod gpui {
-    #[path = "../../../../tests/gpui_native_edit/fixture.rs"]
-    mod fixture;
-    mod native;
-
-    pub(super) fn run() {
-        fixture::run();
-    }
-}
+#[path = "fixture.rs"]
+mod fixture;
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -19,7 +11,7 @@ fn main() {
         );
         return;
     }
-    gpui::run();
+    fixture::run();
 }
 
 #[cfg(not(target_os = "macos"))]

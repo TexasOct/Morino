@@ -805,7 +805,15 @@ fn host_auto_approve_turbo_mode_exits_plan_and_bypasses_permission_prompts() {
         "OCTARIUM_ACP_FIXTURE_METHOD_LOG",
         method_log.to_string_lossy(),
     );
-    let mut host = agent::registration_with_auto_approve(config).factory.host();
+    let product = agent::PRODUCT.with_auto_approve(
+        octarium_acp::agent::AutoApproveSpec::new("turbo", "Turbo")
+            .with_description("Run all commands without restrictions.")
+            .with_companion_mode("auto")
+            .with_restricted_modes(&["plan"]),
+    );
+    let mut host = agent::registration_with_product(config, product)
+        .factory
+        .host();
     let consumer = PermissionConsumer::default();
     host.set_permission_consumer(consumer.clone());
     let local = SessionId::new("local-acp-auto-approve");

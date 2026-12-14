@@ -38,7 +38,6 @@ impl PartialEq for FocusGate {
 }
 
 impl FocusGate {
-    #[allow(dead_code)] // The standalone native-edit probe has no NSH root.
     pub(super) fn set_blocked(&self, blocked: bool) {
         self.0.store(blocked, Ordering::Release);
     }
@@ -48,7 +47,7 @@ impl FocusGate {
     }
 }
 
-pub(super) struct Host {
+pub struct Host {
     host: Box<dyn AppKitComponent>,
     surface: Option<Surface>,
     scale: f32,
@@ -71,7 +70,7 @@ struct Surface {
 }
 
 impl Host {
-    pub(super) fn new(host: Box<dyn AppKitComponent>) -> Self {
+    pub fn new(host: Box<dyn AppKitComponent>) -> Self {
         record(Event::HostCreated);
         handoff::mounted(host.view());
         Self {
@@ -91,13 +90,12 @@ impl Host {
         }
     }
 
-    pub(super) fn with_context(mut self, context: nsh_platform_gpui::ComponentContext) -> Self {
+    pub fn with_context(mut self, context: nsh_platform_gpui::ComponentContext) -> Self {
         self.context = Some(context);
         self
     }
 
-    #[allow(dead_code)] // The standalone native-edit probe has no NSH root.
-    pub(super) fn with_focus_gate(mut self, gate: FocusGate) -> Self {
+    pub fn with_focus_gate(mut self, gate: FocusGate) -> Self {
         self.focus_gate = Some(gate);
         self
     }
@@ -366,28 +364,23 @@ impl NativeComponent for Host {
 }
 
 /// A menu opened over a native editor takes the keyboard from it (see
-/// [`octarium_ui_kit::occlusion::KeyboardRelease`]). The manual edit harness
-/// compiles this module without the presentation that installs it.
-#[allow(dead_code)]
+/// [`octarium_ui_kit::occlusion::KeyboardRelease`]).
 pub(super) fn release_keyboard() {
     handoff::release_on_main();
 }
 
 /// The counterpart of [`release_keyboard`], run when the overlay closes.
-#[allow(dead_code)]
 pub(super) fn give_back_keyboard() {
     handoff::give_back_on_main();
 }
 
 /// Permanently moves native `firstResponder` onto the surface when an inline
 /// non-overlay field gains keyboard focus.
-#[allow(dead_code)]
 pub(super) fn yield_keyboard() {
     handoff::yield_on_main();
 }
 
 /// Repairs the stock Edit menu selectors even before a native component renders.
-#[allow(dead_code)]
 pub(super) fn install_edit_menu() {
     edit::install_on_main();
 }
@@ -429,5 +422,84 @@ impl Drop for Surface {
                 });
             })
             .detach();
+    }
+}
+
+#[cfg(feature = "gpui-probes")]
+pub(super) mod probe_support {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyClass;
+    use objc2_app_kit::{NSEvent, NSMenu, NSView};
+    use objc2_quartz_core::CAMetalLayer;
+
+    use super::{FocusGate, coverage, edit, keyboard, overlay};
+
+    pub fn keyboard_route(host: &NSView, event: &NSEvent) -> bool {
+        keyboard::route(host, event)
+    }
+
+    pub struct ProbeKeyboard {
+        _keyboard: keyboard::Keyboard,
+    }
+
+    impl ProbeKeyboard {
+        pub fn new(view: Retained<NSView>, on_click: impl Fn(&NSView, &NSEvent) + 'static) -> Self {
+            Self {
+                _keyboard: keyboard::Keyboard::new(view, on_click),
+            }
+        }
+    }
+
+    pub fn install_edit_in(menu: &NSMenu) {
+        edit::install_in(menu);
+    }
+
+    pub fn overlay_layer(attachment: &NSView) -> Option<Retained<CAMetalLayer>> {
+        overlay::layer(attachment)
+    }
+
+    pub fn overlay_layer_of_class(
+        attachment: &NSView,
+        class: &AnyClass,
+    ) -> Option<Retained<CAMetalLayer>> {
+        overlay::layer_of_class(attachment, class)
+    }
+
+    pub fn overlay_limit(layer: Option<Retained<CAMetalLayer>>) {
+        overlay::limit(layer);
+    }
+
+    pub fn install_presentation(gate: FocusGate) {
+        super::super::presentation::install(gate);
+    }
+
+    pub struct Coverage(coverage::Coverage);
+
+    impl Coverage {
+        pub fn new(parent: Retained<NSView>) -> Self {
+            Self(coverage::Coverage::new(parent))
+        }
+
+        pub fn set_visual_size(&self, size: [f32; 2]) {
+            self.0.set_visual_size(size);
+        }
+
+        pub fn input_rects(&self) -> Vec<[f32; 4]> {
+            self.0.input_rects()
+        }
+
+        pub fn update(
+            &mut self,
+            size: [f32; 2],
+            holes: &[[f32; 4]],
+            clips: &[[f32; 5]],
+            input_blocked: bool,
+        ) {
+            self.0.update(size, holes, clips, input_blocked);
+        }
+
+        pub fn set_active(&mut self, active: bool) {
+            self.0.set_active(active);
+        }
     }
 }

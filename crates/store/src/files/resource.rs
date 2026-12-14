@@ -2,9 +2,8 @@
 use std::ops::{Deref, DerefMut};
 
 pub(crate) use octarium_domain::files::resource::{
-    BatchApproval, CloseDecision, CloseRequest, ConflictDecision, FileLoadRequest,
-    FileResourceActionError, FileResourceCommand, FileResourceOperation, FileResourceState,
-    FileSaveRequest, FileSaveTarget, FileStatRequest, RecreateDecision, SavedBaseline,
+    CloseDecision, ConflictDecision, FileLoadRequest, FileResourceActionError, FileResourceCommand,
+    FileResourceState, FileSaveRequest, FileSaveTarget, FileStatRequest, RecreateDecision,
 };
 use octarium_domain::{
     files::{FileFingerprint, FileOperationError, FileResource as DomainFileResource},

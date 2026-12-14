@@ -19,7 +19,7 @@ use octarium_i18n::message::UiText;
 use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_surface::{
     frame::{FrameLayoutDocument, FrameState, WorkspaceFrame, WorkspaceStatusRollup},
-    plugin::{HostSnapshot, WindowFocusHook},
+    plugin::HostSnapshot,
 };
 
 use super::app_host::{AppHost, ClientLink};
@@ -180,21 +180,6 @@ impl ShellState {
 
     pub fn guards(&self) -> &octarium_ui_surface::plugin::GuardArbitrator {
         &self.guards
-    }
-
-    /// Optional window-owned focus hook.
-    ///
-    /// The surface already activates a pane from content focus without any
-    /// window code. A window that keeps its own focus state can install a
-    /// hook here; leaving it unset keeps the generic behavior.
-    #[allow(dead_code)]
-    pub(in crate::nsh) fn set_window_focus_hook(&self, hook: Option<Rc<dyn WindowFocusHook>>) {
-        self.owner.run(|| {
-            self.frame
-                .borrow_mut()
-                .state_mut()
-                .set_window_focus_hook(hook);
-        });
     }
 
     pub fn vcs(&self) -> Option<&dyn octarium_ui_surface::plugin::WorkspaceVcsProvider> {

@@ -1,4 +1,5 @@
-use super::super::{BatchApproval, FileResourceState};
+use super::super::FileResourceState;
+use octarium_domain::files::resource::BatchApproval;
 
 #[test]
 fn approval_rejects_any_new_edit_revision_even_after_undo() {

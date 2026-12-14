@@ -542,24 +542,6 @@ impl SyntaxResourceState {
     }
 }
 
-#[cfg(test)]
-pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
-    let catalog = panel.catalog;
-    let actions = panel.actions;
-    let copy = panel.copy;
-    view()
-        .flex_col()
-        .child(
-            text(move || copy.text(T::SettingsSyntaxHint))
-                .modern_type(style::typography::SETTINGS_INTRO)
-                .text_color(style::color(ColorRole::Muted))
-                .mb(px(dimension::SETTINGS_PARAGRAPH_GAP)),
-        )
-        .child(row(panel.clone(), false))
-        .child(row(panel.clone(), true))
-        .child(resources(panel, catalog, actions))
-}
-
 pub(super) fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
     let feedback = panel.feedback;
     let catalog = panel.catalog;

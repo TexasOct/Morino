@@ -4,6 +4,7 @@
 //! consumers live here.
 
 /// The native identity a launch request resolves to before Pi answers.
+#[cfg(test)]
 pub(crate) fn native_identity(
     request: &octarium_agent_protocol::AgentLaunchRequest,
 ) -> octarium_agent_protocol::NativeSessionIdentity {
@@ -16,6 +17,7 @@ pub(crate) fn native_identity(
 }
 
 /// Semantic settings fixtures; Pi decoding stays behind the implementation.
+#[cfg(test)]
 pub(crate) fn decode_agent_selection(
     value: serde_json::Value,
 ) -> Result<octarium_agent_protocol::SessionSelection, String> {
@@ -24,6 +26,7 @@ pub(crate) fn decode_agent_selection(
 
 /// Records dropped by the bounded, non-blocking log sink (lock contention or a
 /// full queue), as opposed to records removed by a semantic filter.
+#[cfg(test)]
 pub(crate) fn log_sink_dropped(health: &serde_json::Value) -> u64 {
     let files = &health["files_json"];
     health["control_dropped"].as_u64().unwrap_or(0)

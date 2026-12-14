@@ -5,7 +5,6 @@
 //! [`OnceLock`]; IPC and runtime workers read it through the helpers below and
 //! emit only the static schemas in [`INVENTORY`]. Raw errors, paths,
 //! credentials and protocol payloads stay out of the durable sinks.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use std::{process::ExitCode, sync::OnceLock, time::Duration};
 
@@ -39,19 +38,21 @@ impl LaunchMode {
     }
 }
 
-/// Host label of the current process's log schema. Both labels stay defined in
-/// every build so one host's binaries report the same vocabulary as the other.
-#[allow(dead_code)]
+/// Host label of the current process's log schema.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Host {
+    #[cfg(all(target_os = "macos", not(feature = "gpui")))]
     AppKit,
+    #[cfg(all(target_os = "macos", feature = "gpui"))]
     Gpui,
 }
 
 impl Host {
     const fn as_str(self) -> &'static str {
         match self {
+            #[cfg(all(target_os = "macos", not(feature = "gpui")))]
             Self::AppKit => "appkit",
+            #[cfg(all(target_os = "macos", feature = "gpui"))]
             Self::Gpui => "gpui",
         }
     }
@@ -173,47 +174,6 @@ static UI_FEEDBACK: EventSpec = EventSpec::new(
     ],
 );
 
-static MESSAGE_WINDOW: EventSpec = EventSpec::new(
-    TARGET,
-    Level::Info,
-    "client.message_window.changed",
-    "Bounded message window transition",
-    &[
-        FieldSpec::new(
-            "stage",
-            FieldKind::Label(&[
-                "demand",
-                "page_failed",
-                "admission_failed",
-                "viewport_failed",
-                "jump_latest",
-            ]),
-        ),
-        FieldSpec::new("error_code", FieldKind::Label(API_CODES)),
-        FieldSpec::new("pages", FieldKind::Unsigned),
-        FieldSpec::new("entries", FieldKind::Unsigned),
-        FieldSpec::new("bytes", FieldKind::Unsigned),
-    ],
-);
-
-#[allow(dead_code)]
-pub(crate) fn message_window(
-    stage: &'static str,
-    code: Option<octarium_api::ErrorCode>,
-    pages: usize,
-    entries: usize,
-    bytes: usize,
-) {
-    emit(&MESSAGE_WINDOW, |fields| {
-        fields
-            .label("stage", stage)
-            .label("error_code", code.map(api_code_label).unwrap_or("none"))
-            .unsigned("pages", pages as u64)
-            .unsigned("entries", entries as u64)
-            .unsigned("bytes", bytes as u64);
-    });
-}
-
 static HISTORY_QUERY: EventSpec = EventSpec::new(
     "octarium::client::history",
     Level::Info,
@@ -321,7 +281,6 @@ static INVENTORY: &[&EventSpec] = &[
     &WORKSPACE_SELECTION,
     &SESSION_READING,
     &HISTORY_QUERY,
-    &MESSAGE_WINDOW,
     &UI_FEEDBACK,
     &CLIENT_STARTED,
     &CLIENT_RUN_COMPLETED,
@@ -584,6 +543,9 @@ mod tests {
     #[test]
     fn lifecycle_events_encode_without_invalid_fields() {
         let logger = test_logger();
+        #[cfg(all(target_os = "macos", feature = "gpui"))]
+        started(LaunchMode::Attach, Host::Gpui);
+        #[cfg(all(target_os = "macos", not(feature = "gpui")))]
         started(LaunchMode::Attach, Host::AppKit);
         connected();
         connect_failed(FailureKind::Unavailable);

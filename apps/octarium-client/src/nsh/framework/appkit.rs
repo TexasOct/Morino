@@ -14,7 +14,6 @@ use super::native::{NativeView, composer, terminal};
 use super::{Host, startup};
 
 /// Runs the app on NSH's AppKit host until its event loop returns.
-#[cfg_attr(feature = "gpui", allow(dead_code))]
 pub(crate) fn run() -> ExitCode {
     use std::process::Termination;
 

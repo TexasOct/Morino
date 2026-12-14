@@ -3,7 +3,7 @@ use std::{num::NonZeroUsize, time::Duration};
 use octarium_api::{RequestPoll, SessionKey};
 use octarium_domain::SessionId;
 
-use super::*;
+use super::test_imports::*;
 
 #[test]
 fn count_bounded_history_page_roundtrips_in_fragments() {

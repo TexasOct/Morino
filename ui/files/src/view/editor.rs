@@ -140,63 +140,15 @@ fn document_panel(
     )
 }
 
-/// Non-reactive custody survives the reactive children that disposal frees
-/// before cleanup. Only the current document lease may clear the shared pin.
+/// Non-reactive custody of the document's composition signal across reactive
+/// child disposal.
 #[derive(Clone)]
 struct CompositionPin {
     signal: Signal<bool>,
-    /// The surface that marks composition is the NSH editor now, so only the
-    /// disposal contract tests exercise the lease; it stays as the record of
-    /// what a native input would require.
-    #[allow(dead_code)]
-    holder: Rc<std::cell::RefCell<Option<Rc<Cell<bool>>>>>,
 }
 impl CompositionPin {
     fn new(signal: Signal<bool>) -> Self {
-        Self {
-            signal,
-            holder: Rc::default(),
-        }
-    }
-    #[allow(dead_code)]
-    fn lease(&self) -> impl Fn(bool) + 'static {
-        let token = Rc::new(Cell::new(true));
-        let owner = Owner::current();
-        let retiring = token.clone();
-        let holder = self.holder.clone();
-        let pin = self.signal;
-        cleanup(move || {
-            retiring.set(false);
-            let owns = holder
-                .borrow()
-                .as_ref()
-                .is_some_and(|held| Rc::ptr_eq(held, &retiring));
-            if owns {
-                holder.borrow_mut().take();
-                // A parent-owned pin still needs clearing; a same-owner pin
-                // has already been freed and has no surviving consumer.
-                pin.try_set(false);
-            }
-        });
-        let holder = self.holder.clone();
-        move |marked| {
-            if !token.get() || !owner.is_live() {
-                return;
-            }
-            if marked {
-                *holder.borrow_mut() = Some(token.clone());
-                pin.try_set(true);
-            } else {
-                let owns = holder
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|held| Rc::ptr_eq(held, &token));
-                if owns {
-                    holder.borrow_mut().take();
-                    pin.try_set(false);
-                }
-            }
-        }
+        Self { signal }
     }
 }
 

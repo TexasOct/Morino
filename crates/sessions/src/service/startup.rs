@@ -677,7 +677,6 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_start_retry(&self, id: &SessionId) -> Option<u8> {
         self.sessions.get(id)?.host.start_retry

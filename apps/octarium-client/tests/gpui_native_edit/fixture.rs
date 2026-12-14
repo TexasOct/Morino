@@ -19,6 +19,7 @@ use objc2_app_kit::{
     NSTextView, NSView, NSWindow,
 };
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString};
+use octarium_client::nsh::framework::gpui::probes::Host;
 use octarium_client::nsh::native::NativeView;
 use octarium_client::nsh::native::composer as macos;
 use octarium_domain::session::DraftMode;
@@ -356,7 +357,7 @@ pub(super) fn run() {
         VIEW.with(|slot| *slot.borrow_mut() = Some(view.clone()));
         // Run from AppKit's event loop, outside GPUI's mutable App borrow.
         unsafe { let _: () = msg_send![&*view, performSelector: sel!(runProbe:), withObject: Option::<&AnyObject>::None, afterDelay: 1.0f64]; }
-        Box::new(super::native::Host::new(Box::new(Spy(view))).with_context(context))
+        Box::new(Host::new(Box::new(Spy(view))).with_context(context))
     }));
     components.register(
         "octarium/composer-probe",
@@ -370,7 +371,7 @@ pub(super) fn run() {
             let view: Retained<NSTextView> = unsafe { msg_send![scroll, documentView] };
             COMPOSER.with(|slot| *slot.borrow_mut() = Some(view));
             host.set_prop("proposal", Some(&serde_json::to_value(proposal()).unwrap()));
-            Box::new(super::native::Host::new(host).with_context(context))
+            Box::new(Host::new(host).with_context(context))
         }),
     );
     let _ = nsh_platform_gpui::run_app(

@@ -6,10 +6,7 @@ use std::path::Path;
 
 use octarium_api::ServiceId;
 
-use super::{
-    dial,
-    target::{DaemonTarget, DialPolicy},
-};
+use super::{dial, target::DaemonTarget};
 use crate::ipc::{ClientControl, LinkHealth, LinkHealthSnapshot, RemoteError};
 
 /// Three consecutive unanswered `Ping` probes with zero inbound frames and no
@@ -73,14 +70,7 @@ impl DaemonLink {
             .as_ref()
             .and_then(|control| control.server_hostname_snapshot())
     }
-
-    #[allow(dead_code)]
-    pub(crate) fn policy(&self) -> DialPolicy {
-        self.target.policy()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn install_test_control(&mut self, control: ClientControl) {
-        self.control = Some(control);
-    }
 }
+
+#[cfg(test)]
+mod test_support;

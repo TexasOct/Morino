@@ -8,7 +8,7 @@ use octarium_wire::{
     },
 };
 
-use octarium_ui_ipc::request::{RequestError, Requests};
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 
 pub fn acquire(
     requests: &Requests,

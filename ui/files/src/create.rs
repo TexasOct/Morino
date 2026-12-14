@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc, time::Instant};
 
 use nsh_core::prelude::*;
 use octarium_api::{BackendError, ErrorCode, ServiceId};
-use octarium_ui_theme::style::ColorRole;
+use octarium_ui_kit::style::ColorRole;
 
 use crate::{
     TreeProjectionItem, TreeProjectionKey, TreeProjectionKind,

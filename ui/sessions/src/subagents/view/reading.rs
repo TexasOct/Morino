@@ -8,11 +8,11 @@ use std::{collections::HashMap, sync::Arc};
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiValue};
+use octarium_ui_kit::style::{ColorRole, space};
 use octarium_ui_message::{
     rows::{RowId, TranscriptRow},
     view::{Disclosures, Reading, RowStyle},
 };
-use octarium_ui_theme::style::{ColorRole, space};
 
 use super::copy::{SubagentsCopy, args, tr};
 use crate::subagents::reading::{ChildReading, ReadingStatus};
@@ -51,7 +51,7 @@ pub(super) fn child_conversation(
                 })
             },
             move || {
-                octarium_ui_component::surface::pane_notice(ColorRole::Warning, move || {
+                octarium_ui_kit::surface::pane_notice(ColorRole::Warning, move || {
                     status(copy, reading.get().as_deref())
                 })
             },

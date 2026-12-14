@@ -1,13 +1,19 @@
 //! The frame state machine: tiling tree, panes, instances, drawer, close
 //! custody, guards and drag. It names no feature.
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
 
 use nsh_core::prelude::{Memo, Signal, Stored, computed, signal, stored};
+use octarium_api::WorkspaceKey;
 use octarium_i18n::message::UiText;
-use octarium_ui_theme::design::FeedbackLevel;
+use octarium_ui_kit::{design::FeedbackLevel, style::StatusLight};
 
 use crate::{
+    frame::activity::{WorkspaceStatusRollup, combine_status},
     frame::close::{CloseKind, ClosePromptItem},
     frame::{
         arbitration::{EscapeAction, EscapeSignals, escape, navigation_blocked},
@@ -762,6 +768,43 @@ impl FrameState {
 
     pub fn instance_count(&self) -> usize {
         self.instances.len()
+    }
+
+    /// Aggregates `tab_status` across mounted tiling instances in the active workspace.
+    /// Returns `None` when no mounted tiling tab reports a status.
+    pub fn active_workspace_tab_status(&self) -> Option<(WorkspaceKey, StatusLight)> {
+        let raw = self.snapshot.workspace_id.get()?;
+        let workspace: WorkspaceKey = serde_json::from_str(&raw).ok()?;
+        let mut found = false;
+        let mut strongest = StatusLight::Normal;
+        for instance in self.instances.values() {
+            if instance.slot != SurfaceSlot::Tiling {
+                continue;
+            }
+            if let Some(memo) = instance.instance.tab_status() {
+                found = true;
+                strongest = combine_status(strongest, memo.get());
+            }
+        }
+        found.then_some((workspace, strongest))
+    }
+
+    /// Combines the active frame's tab rollup with background provider statuses.
+    pub fn workspace_statuses(&self) -> WorkspaceStatusRollup {
+        let active = self.active_workspace_tab_status();
+        let mut background = HashMap::new();
+        for provider in self.registry.providers() {
+            for (workspace, status) in provider.workspace_statuses() {
+                if status == StatusLight::Normal {
+                    continue;
+                }
+                background
+                    .entry(workspace)
+                    .and_modify(|existing| *existing = combine_status(*existing, status))
+                    .or_insert(status);
+            }
+        }
+        WorkspaceStatusRollup { active, background }
     }
 
     pub fn instance_for_resource(&self, resource: &ResourceKey) -> Option<&Instance> {

@@ -128,7 +128,7 @@ fn picker_rows_grow_with_the_window_and_stop_at_the_popup_cap() {
 
 #[component]
 fn MarkedAgentRowFixture() -> impl IntoElement {
-    let mark = octarium_ui_theme::brand::agent_mark("codex-acp").expect("codex mark");
+    let mark = octarium_ui_kit::brand::agent_mark("codex-acp").expect("codex mark");
     view()
         .w(px(picker_popup_width(ComposerPickerKind::Agent)))
         .child(

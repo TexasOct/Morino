@@ -8,7 +8,7 @@ use std::{
 
 use octarium_api::{BackendHandle, BackendId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceId;
-use octarium_ui_runtime::{
+use octarium_ui_core::runtime::{
     scope::ScopeStamp,
     tasks::TaskRunner,
     worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
@@ -125,7 +125,7 @@ impl WorkerHost for Host {
     fn stopping(&self) -> bool {
         self.stopping
     }
-    fn tasks(&mut self) -> &mut dyn octarium_ui_runtime::tasks::FeatureTasks {
+    fn tasks(&mut self) -> &mut dyn octarium_ui_core::runtime::tasks::FeatureTasks {
         &mut self.tasks
     }
     fn wake_ui(&self) {
@@ -206,9 +206,9 @@ impl octarium_transport::Transport for DummyTransport {
     }
 }
 
-fn dummy_requests() -> Arc<octarium_ui_ipc::request::Requests> {
+fn dummy_requests() -> Arc<octarium_ui_core::ipc::request::Requests> {
     use octarium_protocol::{Epoch, Limits, ServerIdentity};
-    use octarium_ui_ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests};
+    use octarium_ui_core::ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests};
     let lane = Arc::new(ControlLane::new(Box::new(DummyTransport), |_| Vec::new()));
     let outbound = Arc::new(Outbound::new(
         Box::new(DummyTransport),
@@ -229,7 +229,7 @@ struct MockOwner {
     key: WorkspaceKey,
     service: octarium_api::ServiceId,
     backend: BackendHandle,
-    requests: Arc<octarium_ui_ipc::request::Requests>,
+    requests: Arc<octarium_ui_core::ipc::request::Requests>,
 }
 
 impl SessionsWorkspaceOwner for MockOwner {
@@ -255,7 +255,9 @@ impl SessionsWorkspaceOwner for MockOwner {
     }
 }
 
-fn noop_error_map(_error: octarium_ui_ipc::request::RequestError) -> octarium_api::BackendError {
+fn noop_error_map(
+    _error: octarium_ui_core::ipc::request::RequestError,
+) -> octarium_api::BackendError {
     octarium_api::BackendError::new(octarium_api::ErrorCode::Closed, "dummy")
 }
 
@@ -267,7 +269,7 @@ fn stale_session_rename_and_missing_acquired_workspace_are_refused() {
     };
     use octarium_api::Backend;
     use octarium_domain::{RuntimeState, SessionId, SessionSummary};
-    use octarium_ui_runtime::scope::ScopeAttachment;
+    use octarium_ui_core::runtime::scope::ScopeAttachment;
     use std::{any::Any, time::Duration};
 
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -404,7 +406,7 @@ fn session_rename_uses_the_acquired_original_and_completes_on_applied_receipt() 
     };
     use octarium_api::{Backend, Command, CommandResult};
     use octarium_domain::{RuntimeState, SessionId, SessionSummary};
-    use octarium_ui_runtime::scope::ScopeAttachment;
+    use octarium_ui_core::runtime::scope::ScopeAttachment;
     use std::{
         any::Any,
         time::{Duration, Instant},

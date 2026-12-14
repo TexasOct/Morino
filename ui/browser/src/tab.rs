@@ -5,8 +5,8 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_core::prelude::*;
 use octarium_domain::workspace::BrowserTabId;
 use octarium_i18n::message::MessageId;
+use octarium_ui_kit::style::{self, dimension};
 use octarium_ui_surface::plugin::ResourceKey;
-use octarium_ui_theme::style::{self, dimension};
 
 /// The interface copy a browser tab renders in.
 pub type TabCopy = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;

@@ -220,14 +220,14 @@ impl Mounted {
             .0
     }
     fn user_bubble(&self) -> Option<NodeId> {
-        let [_, r, g, b] = octarium_ui_theme::design::color(ColorRole::UserMessage)
+        let [_, r, g, b] = octarium_ui_kit::design::color(ColorRole::UserMessage)
             .light
             .to_be_bytes();
         let color = nsh_core::Color::rgba(
             r,
             g,
             b,
-            (octarium_ui_theme::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
+            (octarium_ui_kit::design::opacity(ColorRole::UserMessage)[0] * 255.0).round() as u8,
         );
         self.styles
             .iter()

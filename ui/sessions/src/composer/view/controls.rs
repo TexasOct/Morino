@@ -1,7 +1,7 @@
 //! The shelf above the native editor and actions: control and permission rows
 //! that size themselves, so nothing here is hidden behind a scroll area.
 use nsh_core::prelude::*;
-use octarium_ui_theme::style::space;
+use octarium_ui_kit::style::space;
 
 use super::{Translations, permissions, selectors};
 use crate::composer::state::Composer;
@@ -13,7 +13,7 @@ pub(super) fn controls(state: Composer, copy: Translations) -> impl IntoElement 
         (
             current.get().map(|row| row.key.clone()),
             vec![(octarium_i18n::message::UiText::verbatim(feedback.get()), {
-                use octarium_ui_theme::design::FeedbackLevel;
+                use octarium_ui_kit::design::FeedbackLevel;
                 current.get().map_or(FeedbackLevel::Info, |row| {
                     if row
                         .session_settings

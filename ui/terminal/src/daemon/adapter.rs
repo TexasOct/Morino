@@ -7,7 +7,7 @@ use crate::{
     runtime::{TerminalSize, TerminalStartError},
 };
 use octarium_domain::workspace::WorkspaceTerminalId;
-use octarium_ui_ipc::{async_runtime, request::Requests};
+use octarium_ui_core::ipc::{async_runtime, request::Requests};
 use octarium_wire::pty::WirePtyTarget;
 
 use super::{PtyOpener, PtySize, PtyStatus, RemotePty, exchange::Control};

@@ -178,7 +178,7 @@ mod tests {
         ConversationSnapshot, ConversationState, RuntimeState, SessionId, SessionSummary,
         session::provenance::TranscriptSnapshot, workspace::WorkspaceId,
     };
-    use octarium_ui_runtime::scope::ScopeStamp;
+    use octarium_ui_core::runtime::scope::ScopeStamp;
     use tokio::sync::Notify;
 
     use super::*;

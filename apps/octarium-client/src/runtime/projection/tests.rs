@@ -4,12 +4,12 @@ use octarium_domain::settings::file_tree::{
     FileTreePreferenceChange as Change, FileTreePreferences, FileTreeSortDirection as Direction,
     FileTreeSortField as Field,
 };
+use octarium_ui_core::runtime::scope::ScopeStamp;
 use octarium_ui_files::{
     DirectoryReplica, DirectoryUpdate, FilesTreePath, TreeProjectionKey,
     browser::{Disclosure, FileBrowser, FilesAction, FilesIntent, FilesScope, FilesView},
     runtime::{FilesHandle, FilesPublication},
 };
-use octarium_ui_runtime::scope::ScopeStamp;
 use octarium_ui_settings::preferences::{Preferences, Update};
 
 use super::*;
@@ -65,7 +65,7 @@ impl DirectoryReplica for EmptyReplica {
     }
 }
 fn install_files(worker: &mut Worker) -> FilesHandle<RemoteWorkspace> {
-    let env = octarium_ui_runtime::worker::RuntimeEnv {
+    let env = octarium_ui_core::runtime::worker::RuntimeEnv {
         request: worker.request.clone(),
         stop: worker.stop.clone(),
         worker_notify: Arc::new(tokio::sync::Notify::new()),

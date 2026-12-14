@@ -15,13 +15,13 @@ use nsh_core::{
     prelude::*,
 };
 use octarium_i18n::message::MessageId;
-use octarium_ui_component::menu::{
+use octarium_ui_kit::menu::{
     fit_menu_body, fit_menu_popup_style, menu_item_with_leading, menu_separator, reactive_menu_item,
 };
-use octarium_ui_theme::{
+use octarium_ui_kit::{
     design::{dimension, state},
     occlusion::{Popup, context_menu, modal as occlusion_modal},
-    style::{self, ColorRole, ModernStyled, shape, space},
+    style::{self, ColorRole, ModernStyled, StatusLight, shape, space},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -354,7 +354,7 @@ impl WorkspaceFrame {
                                 drag.borrow().layers.drag_preview.unwrap_or_default()
                             });
                             view()
-                                .element_ref(&octarium_ui_theme::occlusion::region(|| true))
+                                .element_ref(&octarium_ui_kit::occlusion::region(|| true))
                                 .absolute()
                                 .left(move || px(rect.get()[0]))
                                 .top(move || px(rect.get()[1]))
@@ -447,6 +447,7 @@ impl WorkspaceFrame {
                 instance_entry.map_or(DragPolicy::Movable, |instance| instance.drag_policy);
             let presentation =
                 instance_entry.and_then(|instance| instance.instance.tab_presentation());
+            let tab_status = instance_entry.and_then(|instance| instance.instance.tab_status());
             let title = presentation.as_ref().map(|p| p.title);
             let close_title = presentation.as_ref().map(|p| p.close_title);
             let label = presentation.as_ref().map(|p| p.accessibility);
@@ -469,17 +470,62 @@ impl WorkspaceFrame {
                         }))
                 })
                 .accessibility_label(move || {
-                    Some(
-                        label
-                            .map_or_else(|| name.clone(), |label| label.get())
-                            .into(),
-                    )
+                    let base = label.map_or_else(|| name.clone(), |label| label.get());
+                    let label = match tab_status.map(|s| s.get()) {
+                        Some(StatusLight::Running) => {
+                            let status = locale.with(|i| {
+                                i.borrow_mut().tr(MessageId::NavigatorStatusRunning, &[])
+                            });
+                            if base.contains(&status) {
+                                base
+                            } else {
+                                format!("{base} · {status}")
+                            }
+                        }
+                        Some(StatusLight::Done) => {
+                            let status = locale
+                                .with(|i| i.borrow_mut().tr(MessageId::NavigatorStatusDone, &[]));
+                            if base.contains(&status) {
+                                base
+                            } else {
+                                format!("{base} · {status}")
+                            }
+                        }
+                        Some(StatusLight::Error) => {
+                            let status = locale
+                                .with(|i| i.borrow_mut().tr(MessageId::NavigatorStatusError, &[]));
+                            if base.contains(&status) {
+                                base
+                            } else {
+                                format!("{base} · {status}")
+                            }
+                        }
+                        Some(StatusLight::Normal) | None => base,
+                    };
+                    Some(label.into())
                 })
                 .disabled_style(|s| s.opacity(1.0))
                 .disabled(move || blocked.get())
                 .on_press(focus);
-            if let Some(decoration) = decoration {
-                select = select.child(dynamic(move || (decoration)()));
+            match (tab_status, decoration) {
+                (Some(status), Some(decoration)) => {
+                    select = select.child(
+                        view()
+                            .flex_row()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(dimension::TAB_STATUS_GAP))
+                            .child(style::status_light(status))
+                            .child(dynamic(move || (decoration)())),
+                    );
+                }
+                (Some(status), None) => {
+                    select = select.child(style::status_light(status));
+                }
+                (None, Some(decoration)) => {
+                    select = select.child(dynamic(move || (decoration)()));
+                }
+                (None, None) => {}
             }
             select = select.child(when(
                 move || dirty.map_or(tab_dirty, |d| d.get()),
@@ -1163,8 +1209,8 @@ impl WorkspaceFrame {
                             .top(px(0.0))
                             .w(relative(1.0))
                             .h(relative(1.0))
-                            .bg(octarium_ui_theme::style::color(
-                                octarium_ui_theme::design::ColorRole::Overlay,
+                            .bg(octarium_ui_kit::style::color(
+                                octarium_ui_kit::design::ColorRole::Overlay,
                             ))
                             .on_press(move || sink(HostCommand::CloseDrawer)),
                     )
@@ -1195,8 +1241,8 @@ impl WorkspaceFrame {
                             .top(px(0.0))
                             .w(relative(1.0))
                             .h(relative(1.0))
-                            .bg(octarium_ui_theme::style::color(
-                                octarium_ui_theme::design::ColorRole::Overlay,
+                            .bg(octarium_ui_kit::style::color(
+                                octarium_ui_kit::design::ColorRole::Overlay,
                             ))
                             .on_press(move || sink(HostCommand::CloseDrawer)),
                     )

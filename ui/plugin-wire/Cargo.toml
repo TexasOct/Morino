@@ -1,9 +1,0 @@
-[package]
-edition.workspace = true
-name              = "octarium-ui-plugin-wire"
-version.workspace = true
-
-[dependencies]
-octarium-api.workspace = true
-serde.workspace        = true
-serde_json.workspace   = true

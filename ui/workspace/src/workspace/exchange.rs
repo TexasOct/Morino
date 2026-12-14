@@ -19,7 +19,7 @@ use octarium_wire::{
     ids::WireWorkspaceKey,
 };
 
-use octarium_ui_ipc::request::{RequestError, Requests};
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 
 pub fn resolve(
     requests: &Requests,

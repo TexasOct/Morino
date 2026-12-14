@@ -8,7 +8,7 @@ use octarium_api::{Command, CommandResult, ErrorCode, Query, QueryResult, Reques
 use octarium_client::service_tests::{ClientDraftPersistenceHost, Connection, SessionDetail};
 use octarium_client::{LocalDaemon, MAX_SUBSCRIPTION_EVENTS, RemoteError, RemoteWorkspace};
 use octarium_service_tests::process::SpawnedDaemon;
-use octarium_ui_ipc::async_runtime;
+use octarium_ui_core::ipc::async_runtime;
 
 fn assert_background_activity_row(
     snapshot: octarium_ui_workspace::snapshot::Snapshot,

@@ -1,6 +1,6 @@
 //! Link only the rendered reading document. Copy and source identity stay exact.
 use nsh_base::text_view::{Block, Document, Inline};
-use octarium_ui_text::markdown::{file_token, parse_file_link};
+use octarium_ui_kit::file_links::{file_token, parse_file_link};
 
 fn link(url: &str, label: Inline) -> Inline {
     Inline::Link {

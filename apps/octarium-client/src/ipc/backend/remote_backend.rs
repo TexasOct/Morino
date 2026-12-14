@@ -28,7 +28,7 @@ use octarium_domain::session::{
     },
 };
 use octarium_sync::PoisonExt;
-use octarium_ui_ipc::{lease::LeaseScope, request::RequestError};
+use octarium_ui_core::ipc::{lease::LeaseScope, request::RequestError};
 use octarium_ui_workspace::transport::{
     commands::{Commands, QueuedCommand},
     query_queue::Queries,

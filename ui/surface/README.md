@@ -2,7 +2,7 @@
 
 Business-agnostic Surface plugin contract and tiling workspace frame kernel.
 
-**Layer**: UI foundation kernel (`ui/surface` -> `ui/theme` -> `nsh-core`). Never depends on business feature crates (`octarium-ui-sessions`, `octarium-ui-terminal`, `octarium-ui-files`, `octarium-ui-git`, `octarium-ui-browser`, `octarium-ui-settings`).
+**Layer**: UI foundation kernel (`ui/surface` -> `ui/kit` -> `nsh-core`). Never depends on business feature crates (`octarium-ui-sessions`, `octarium-ui-terminal`, `octarium-ui-files`, `octarium-ui-git`, `octarium-ui-browser`, `octarium-ui-settings`).
 
 ## Entry points
 

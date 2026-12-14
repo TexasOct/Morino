@@ -6,9 +6,9 @@ use octarium_api::{
 };
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::MessageId;
-use octarium_ui_component::button::with_availability;
+use octarium_ui_kit::button::with_availability;
+use octarium_ui_kit::style::{ModernStyled, typography};
 use octarium_ui_surface::frame::dialog::{self, Action};
-use octarium_ui_theme::style::{ModernStyled, typography};
 use octarium_ui_workspace::{
     runtime::HostReply,
     snapshot::{

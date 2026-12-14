@@ -157,7 +157,7 @@ pub fn offline_hosts(model: &Snapshot) -> Vec<OfflineHost> {
 mod tests {
     use octarium_api::{ServiceId, WorkspaceKey};
     use octarium_domain::workspace::{ProjectId, WorkspaceId};
-    use octarium_ui_runtime::profile::ProfileId;
+    use octarium_ui_core::runtime::profile::ProfileId;
 
     use super::*;
     use crate::snapshot::{ReconnectSnapshot, WorkspaceRow};

@@ -14,7 +14,7 @@ use octarium_api::{
     BackendId, DraftScope, ServiceId, SessionKey, WorkspaceKey, files::FilesClientPersistence,
 };
 use octarium_domain::settings::file_tree::FileTreePreferences;
-use octarium_ui_ipc::request::Requests;
+use octarium_ui_core::ipc::request::Requests;
 
 use crate::browser::FilesScope;
 #[cfg(any(test, feature = "test-support"))]
@@ -32,21 +32,21 @@ pub trait FilesWorkspaceOwner: Send + Sync + 'static {
     fn cached_session_keys(&self) -> Vec<SessionKey>;
 }
 
-impl<W: octarium_ui_runtime::scope::WorkspaceAccess> FilesWorkspaceOwner for W {
+impl<W: octarium_ui_core::runtime::scope::WorkspaceAccess> FilesWorkspaceOwner for W {
     fn key(&self) -> &WorkspaceKey {
-        octarium_ui_runtime::scope::WorkspaceAccess::key(self)
+        octarium_ui_core::runtime::scope::WorkspaceAccess::key(self)
     }
 
     fn workspace_root(&self) -> &Path {
-        octarium_ui_runtime::scope::WorkspaceAccess::workspace_root(self)
+        octarium_ui_core::runtime::scope::WorkspaceAccess::workspace_root(self)
     }
 
     fn daemon_service_id(&self) -> Result<ServiceId, String> {
-        octarium_ui_runtime::scope::WorkspaceAccess::daemon_service_id(self)
+        octarium_ui_core::runtime::scope::WorkspaceAccess::daemon_service_id(self)
     }
 
     fn requests(&self) -> &Arc<Requests> {
-        octarium_ui_runtime::scope::WorkspaceAccess::requests(self)
+        octarium_ui_core::runtime::scope::WorkspaceAccess::requests(self)
     }
 
     fn supports_directory_patches(&self) -> bool {
@@ -62,7 +62,7 @@ impl<W: octarium_ui_runtime::scope::WorkspaceAccess> FilesWorkspaceOwner for W {
     }
 
     fn cached_session_keys(&self) -> Vec<SessionKey> {
-        octarium_ui_runtime::scope::WorkspaceAccess::cached_session_keys(self)
+        octarium_ui_core::runtime::scope::WorkspaceAccess::cached_session_keys(self)
     }
 }
 

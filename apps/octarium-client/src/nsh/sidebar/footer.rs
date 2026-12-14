@@ -2,14 +2,14 @@
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_component::{
+use octarium_ui_kit::style::{
+    self, ModernStyled, SurfaceRole, dimension, shape, space, typography,
+};
+use octarium_ui_kit::{
     badge::count_badge,
     button::{ButtonSize, ButtonTone, button as ui_button, with_availability},
     control::segmented_track,
     menu::tooltip,
-};
-use octarium_ui_theme::style::{
-    self, ModernStyled, SurfaceRole, dimension, shape, space, typography,
 };
 
 use super::{model::Mode, tr};

@@ -1,7 +1,7 @@
 //! One retained session editor; bounded content and always-visible actions.
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, typography};
 
 #[cfg(test)]
 use super::source_editor::native_textarea_height;
@@ -105,7 +105,7 @@ pub fn panel<R: IntoElement>(
                     && !message.is_empty()
                 {
                     use octarium_i18n::message::{MessageId, UiText};
-                    use octarium_ui_theme::design::FeedbackLevel;
+                    use octarium_ui_kit::design::FeedbackLevel;
                     let level = match message {
                         UiText::Message {
                             id:
@@ -161,7 +161,7 @@ pub fn panel<R: IntoElement>(
                 .on_layout(move |bounds: &Bounds<Points>| record_height(attachment_height, bounds))
                 .child(super::attachments::tray(attachments, copy)),
         )
-        .child(octarium_ui_theme::native::clip_scope(
+        .child(octarium_ui_kit::native::clip_scope(
             card_ref,
             || style::shape::COMPOSER,
             move || {

@@ -16,7 +16,7 @@ fn PluginProbe() -> impl IntoElement {
     let router = octarium_ui_surface::plugin::RpcRouter::new();
     services.services.register(std::rc::Rc::new(router.clone()));
     services.services.register(std::rc::Rc::new(
-        octarium_ui_ipc::request::WorkspaceRequestLane::new(|_| None),
+        octarium_ui_core::ipc::request::WorkspaceRequestLane::new(|_| None),
     ));
 
     install_plugins(&mut registry, &services, settings);
@@ -86,7 +86,7 @@ fn PluginProbe() -> impl IntoElement {
     assert!(
         services
             .services
-            .contains::<octarium_ui_text::markdown::FileOpenHost>()
+            .contains::<octarium_ui_kit::file_links::FileOpenHost>()
     );
     assert!(
         services

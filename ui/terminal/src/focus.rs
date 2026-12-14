@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::{FocusTarget, LayoutFocus};
+use octarium_ui_kit::occlusion::{ExitState, PopupExit};
 use octarium_ui_surface::{frame::LeafId, plugin::InstanceKey};
-use octarium_ui_theme::occlusion::{ExitState, PopupExit};
 
 mod window;
 pub use window::{FocusProgress, FocusTask, WindowFocus};

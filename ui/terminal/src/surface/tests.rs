@@ -38,6 +38,7 @@ fn snapshot() -> HostSnapshot {
         connected: computed(|| true),
         visible: computed(|| true),
         focused: computed(|| true),
+        window_foreground: computed(|| true),
         maximized: computed(|| false),
         bounds: computed(|| Some([0.0, 0.0, 1200.0, 800.0])),
         header_visible: computed(|| true),
@@ -102,6 +103,10 @@ impl super::worker::TerminalBackend for MockBackend {
 
     fn binding(&self, _request: u64) -> Option<crate::binding::BindingView> {
         None
+    }
+
+    fn active_bindings(&self) -> Vec<crate::binding::BindingView> {
+        Vec::new()
     }
 
     fn close_state(&self, _request: u64) -> Option<TerminalState> {
@@ -253,8 +258,8 @@ fn a_close_job_is_polled_once_per_frame_as_a_task() {
 
 #[test]
 fn terminal_file_links_delegate_through_file_open_service() {
+    use octarium_ui_kit::file_links::{FileOpenHost, FileTarget};
     use octarium_ui_surface::plugin::HostCommand;
-    use octarium_ui_text::markdown::{FileOpenHost, FileTarget};
 
     let runtime = Runtime::default();
     let _entered = runtime.enter();
@@ -294,4 +299,232 @@ fn terminal_file_links_delegate_through_file_open_service() {
         &[std::path::PathBuf::from("src/main.rs")]
     );
     assert!(commands.borrow().is_empty());
+}
+
+#[test]
+fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollup() {
+    use nsh_core::prelude::signal;
+    use octarium_api::{
+        BackendId, ServiceId, WorkspaceKey,
+        terminal_agents::{
+            TerminalAgentCoverage, TerminalAgentLifecycle, TerminalAgentRunId,
+            TerminalAgentSnapshot, TerminalAgentTurn, TerminalAgentWork,
+        },
+    };
+    use octarium_domain::workspace::{TerminalAgentKind, WorkspaceTerminalId};
+    use octarium_ui_kit::style::StatusLight;
+
+    use crate::pty::{ProgramState, ProgramStatus};
+
+    struct UnusedOpener;
+    impl crate::pty::PtyOpen for UnusedOpener {
+        fn open_terminal(
+            &self,
+            _size: crate::runtime::TerminalSize,
+            _terminal: &WorkspaceTerminalId,
+        ) -> Result<Box<dyn crate::pty::Pty>, String> {
+            Err("unused".into())
+        }
+
+        fn attach(&self, _terminal: u64) -> Result<Box<dyn crate::pty::Pty>, String> {
+            Err("unused".into())
+        }
+    }
+
+    struct ScopedBackend(std::collections::HashMap<u64, crate::binding::BindingView>);
+    impl super::worker::TerminalBackend for ScopedBackend {
+        fn create(
+            &self,
+            _agent: Option<TerminalAgentKind>,
+        ) -> Result<crate::binding::BindingView, String> {
+            Err("unused".into())
+        }
+        fn launch_if_idle(&self, _request: u64) -> Result<(), String> {
+            Ok(())
+        }
+        fn binding(&self, request: u64) -> Option<crate::binding::BindingView> {
+            self.0.get(&request).cloned()
+        }
+        fn active_bindings(&self) -> Vec<crate::binding::BindingView> {
+            self.0.values().cloned().collect()
+        }
+        fn close_state(&self, _request: u64) -> Option<TerminalState> {
+            None
+        }
+        fn unopened(&self, _request: u64) -> bool {
+            false
+        }
+        fn admit_close(&self, _request: u64) -> Result<Option<Box<dyn CloseJob>>, String> {
+            Ok(None)
+        }
+    }
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+
+    let backend = BackendId::parse("local").unwrap();
+    let ws_a = WorkspaceKey {
+        backend: backend.clone(),
+        workspace: WorkspaceId::parse("ws-a").unwrap(),
+    };
+    let ws_b = WorkspaceKey {
+        backend,
+        workspace: WorkspaceId::parse("ws-b").unwrap(),
+    };
+
+    let ctrl_1 = crate::controller::TerminalController::start().unwrap();
+    let mut map = std::collections::HashMap::new();
+    map.insert(
+        10,
+        crate::binding::BindingView {
+            request: 10,
+            authority_request: 1,
+            controller: ctrl_1,
+            scope: crate::controller::TerminalScope::new(
+                ws_a.clone(),
+                std::path::PathBuf::from("/tmp/a"),
+                octarium_domain::workspace::WorkspaceTerminalId::new(),
+            ),
+            opener: std::sync::Arc::new(UnusedOpener),
+            agent_intent: None,
+        },
+    );
+
+    let plugin = TerminalPlugin::new();
+    let binding = super::worker::TerminalBinding::new(Some(Rc::new(ScopedBackend(map))));
+    assert!(plugin.state.set(binding.clone()).is_ok());
+
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+    let provider = registry.provider(TERMINAL_KIND).unwrap();
+
+    // accepts_persisted accepts live same-workspace binding and rejects missing or foreign ones.
+    let ws_a_json = serde_json::to_string(&ws_a).unwrap();
+    let ws_b_json = serde_json::to_string(&ws_b).unwrap();
+    assert!(provider.accepts_persisted(&ResourceKey::new(TERMINAL_KIND, "10"), Some(&ws_a_json)));
+    assert!(!provider.accepts_persisted(&ResourceKey::new(TERMINAL_KIND, "10"), Some(&ws_b_json)));
+    assert!(!provider.accepts_persisted(&ResourceKey::new(TERMINAL_KIND, "999"), Some(&ws_a_json)));
+
+    let focused_sig = signal(false);
+    let foreground_sig = signal(true);
+    let mut snap = snapshot();
+    snap.focused = computed(move || focused_sig.get());
+    snap.window_foreground = computed(move || foreground_sig.get());
+    let host = HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {})));
+
+    let inst_10 = provider.instantiate(ResourceKey::new(TERMINAL_KIND, "10"), host.clone());
+    let light_10 = inst_10.tab_status().expect("terminal tab status");
+    assert_eq!(light_10.get(), StatusLight::Normal);
+
+    let agent_sig = signal(None::<std::sync::Arc<TerminalAgentSnapshot>>);
+    let program_sig = signal(None::<ProgramStatus>);
+    let mount_10 = binding.mounts.mount(10);
+    mount_10.publish(TabProjection {
+        request: 10,
+        workspace: ws_a.clone(),
+        actions: TerminalActions {
+            can_launch: computed(|| false),
+            can_attach: computed(|| false),
+            can_close: computed(|| true),
+            confirmation_open: computed(|| false),
+            close_decision: computed(|| None),
+            can_confirm_close: computed(|| false),
+            can_cancel_close: computed(|| false),
+            confirm_close: Rc::new(|| {}),
+            cancel_close: Rc::new(|| {}),
+            launch: Rc::new(|| {}),
+            attach: Rc::new(|| {}),
+            close: Rc::new(|| {}),
+        },
+        state: computed(|| TerminalTabState::Running),
+        agent_kind: Some(TerminalAgentKind::Codex),
+        agent: computed(move || agent_sig.get()),
+        program_status: Some(computed(move || program_sig.get())),
+    });
+
+    // Native agent transition: Working -> Ended -> focused read -> Normal.
+    let terminal_id = WorkspaceTerminalId::new();
+    let run = TerminalAgentRunId::new(
+        ServiceId {
+            backend: ws_a.backend.clone(),
+            epoch: 1,
+        },
+        terminal_id.clone(),
+        1,
+    );
+    let mut working =
+        TerminalAgentSnapshot::starting(run.clone(), ws_a.clone(), TerminalAgentKind::Codex);
+    working.lifecycle = TerminalAgentLifecycle::Alive;
+    working.work = TerminalAgentWork::Working;
+    working.coverage = TerminalAgentCoverage::Healthy;
+    working.last_turn = TerminalAgentTurn::InProgress;
+    agent_sig.set(Some(std::sync::Arc::new(working)));
+    assert_eq!(light_10.get(), StatusLight::Running);
+    assert_eq!(
+        provider.workspace_statuses().get(&ws_a),
+        Some(&StatusLight::Running)
+    );
+
+    let mut ended = TerminalAgentSnapshot::starting(run, ws_a.clone(), TerminalAgentKind::Codex);
+    ended.lifecycle = TerminalAgentLifecycle::Alive;
+    ended.work = TerminalAgentWork::Ready;
+    ended.coverage = TerminalAgentCoverage::Healthy;
+    ended.last_turn = TerminalAgentTurn::Ended;
+    agent_sig.set(Some(std::sync::Arc::new(ended)));
+    assert_eq!(light_10.get(), StatusLight::Done);
+
+    focused_sig.set(true);
+    assert_eq!(light_10.get(), StatusLight::Normal);
+
+    // OSC 7501 ProgramStatus on an unfocused second terminal tab in ws_b.
+    let prog_b = signal(Some(ProgramStatus {
+        app: Some("codex".into()),
+        state: ProgramState::Working,
+        progress: Some(50),
+    }));
+    let mount_20 = binding.mounts.mount(20);
+    mount_20.publish(TabProjection {
+        request: 20,
+        workspace: ws_b.clone(),
+        actions: TerminalActions {
+            can_launch: computed(|| false),
+            can_attach: computed(|| false),
+            can_close: computed(|| true),
+            confirmation_open: computed(|| false),
+            close_decision: computed(|| None),
+            can_confirm_close: computed(|| false),
+            can_cancel_close: computed(|| false),
+            confirm_close: Rc::new(|| {}),
+            cancel_close: Rc::new(|| {}),
+            launch: Rc::new(|| {}),
+            attach: Rc::new(|| {}),
+            close: Rc::new(|| {}),
+        },
+        state: computed(|| TerminalTabState::Running),
+        agent_kind: None,
+        agent: computed(|| None),
+        program_status: Some(computed(move || prog_b.get())),
+    });
+
+    let inst_20 = binding.tab_status(20);
+    assert_eq!(inst_20.get(), StatusLight::Running);
+    assert_eq!(
+        provider.workspace_statuses().get(&ws_b),
+        Some(&StatusLight::Running)
+    );
+
+    prog_b.set(Some(ProgramStatus {
+        app: Some("codex".into()),
+        state: ProgramState::Error,
+        progress: None,
+    }));
+    assert_eq!(inst_20.get(), StatusLight::Error);
+    assert_eq!(
+        provider.workspace_statuses().get(&ws_b),
+        Some(&StatusLight::Error)
+    );
+
+    // Interrupted / returned shell (None) releases live state while keeping unread Error.
+    prog_b.set(None);
+    assert_eq!(inst_20.get(), StatusLight::Error);
 }

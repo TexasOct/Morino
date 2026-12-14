@@ -1,8 +1,8 @@
 //! Update prompt banner mounted above the sidebar footer.
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_component::button::{ButtonSize, ButtonTone, icon_button, labeled_button};
-use octarium_ui_theme::style::{self, ColorRole, dimension, space, weight};
+use octarium_ui_kit::button::{ButtonSize, ButtonTone, icon_button, labeled_button};
+use octarium_ui_kit::style::{self, ColorRole, dimension, space, weight};
 
 use super::tr;
 use crate::{

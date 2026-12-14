@@ -2,12 +2,13 @@
 use std::{cell::OnceCell, rc::Rc};
 
 use nsh_core::prelude::{Owner, Signal, batch, effect, signal};
-use octarium_ui_runtime::{
-    scope::ScopeStamp,
-    surface_worker::{PluginWorker, SurfaceUpdates},
-    worker::RuntimeEnv,
+use octarium_ui_core::runtime::{
+    scope::{ScopeStamp, SurfaceUpdates},
+    worker::{RuntimeEnv, WorkerPlugin},
 };
-use octarium_ui_surface::plugin::{DemandLedger, Worker, WorkerCx, WorkerHandle, WorkerRegistry};
+use octarium_ui_surface::plugin::{
+    DemandLedger, HandedOffWorker, Worker, WorkerCx, WorkerHandle, WorkerRegistry,
+};
 
 use crate::plugin::GitHandle;
 
@@ -96,6 +97,6 @@ impl Worker for GitWorker {
             handle.set_demand(scope.request, wanted.then_some(scope.service).flatten());
         });
         updates.register(move |scope| state.poll(scope));
-        Box::new(PluginWorker::new(worker)).start(cx)
+        HandedOffWorker::<Box<dyn WorkerPlugin>>::boxed(worker)
     }
 }

@@ -1,6 +1,6 @@
 //! Terminal styling and geometry shared by the grid renderers.
 use alacritty_terminal::vte::ansi::Rgb;
-use octarium_ui_theme::design::{self, ColorRole};
+use octarium_ui_kit::design::{self, ColorRole};
 use serde::{Deserialize, Serialize};
 
 use crate::palette;

@@ -8,18 +8,18 @@ use std::{
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_component::{
+use octarium_ui_kit::{
     badge::host_dot,
     button::{ButtonSize, ButtonTone, button, toolbar_icon_button, with_availability},
     menu::{fit_menu_body, fit_menu_popup_style, menu_item, menu_separator, tooltip},
     row::section_heading,
 };
-use octarium_ui_surface::plugin::GuardKind;
-use octarium_ui_theme::{
+use octarium_ui_kit::{
     design::FeedbackLevel,
     occlusion::menu,
     style::{self, ColorRole, ModernStyled, dimension, space, typography, weight},
 };
+use octarium_ui_surface::plugin::GuardKind;
 use octarium_ui_workspace::{
     hosts::{HostMenuAction as HostAction, host_menu_entries, profile_action},
     snapshot::ATTACHED_DAEMON_ROW,

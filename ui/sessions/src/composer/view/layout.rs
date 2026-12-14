@@ -1,12 +1,12 @@
 //! Shared composer layout, independent of draft or session state.
 use nsh_core::{element::View, prelude::*};
-use octarium_ui_theme::style::{self, dimension};
+use octarium_ui_kit::style::{self, dimension};
 
 use crate::composer::protocol::EditorMeasure;
 
 /// Reading-width column surrounding the composer surface.
 pub fn composer_column() -> View {
-    octarium_ui_component::surface::reading_column()
+    octarium_ui_kit::surface::reading_column()
         .flex_none()
         // No band above the surface: the input starts where the stream's
         // viewport ends, and the floating controls hang over the stream.
@@ -28,7 +28,7 @@ pub fn composer_surface() -> View {
         .border_color(style::neutral(style::surface::COMPOSER_FOCUS_EDGE))
         .rounded(px(style::shape::COMPOSER))
         .style_when(
-            || window().width.0 <= octarium_ui_theme::design::breakpoint::COMPACT,
+            || window().width.0 <= octarium_ui_kit::design::breakpoint::COMPACT,
             |s| {
                 s.rounded(px(style::shape::MOBILE_COMPOSER))
                     .border_color(style::surface_edge(style::SurfaceRole::Card))
@@ -74,7 +74,7 @@ pub(super) fn toolbar_extra(bounds: &Bounds<Points>) -> f32 {
 ///
 /// `available_height` is the room the reported window leaves, or `None` when
 /// that report cannot bound the composer (see
-/// [`octarium_ui_theme::viewport::room`]); a composer measured against its own
+/// [`octarium_ui_kit::viewport::room`]); a composer measured against its own
 /// host passes its own room instead.
 pub fn composer_textarea_height(
     native_content: Option<EditorMeasure>,

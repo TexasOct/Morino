@@ -214,6 +214,8 @@ impl FrameLayoutDocument {
             panes.insert(*leaf, PaneState::default());
         }
         let mut resolved = Vec::new();
+        let mut emptied_leaves = Vec::new();
+        let target_scope = frame.snapshot().workspace_id.get_untracked();
         for pane in &document.panes {
             if !panes.contains_key(&pane.leaf_id) {
                 return Err(PersistError::MissingPane(pane.leaf_id));
@@ -226,14 +228,22 @@ impl FrameLayoutDocument {
             {
                 return Err(PersistError::DuplicatePane(pane.leaf_id));
             }
+            let had_items = !pane.items.is_empty();
             let items: Vec<ResourceKey> = pane
                 .items
                 .iter()
                 .filter_map(|persisted| {
                     let kind = frame.registry().static_kind(&persisted.kind)?;
-                    Some(persisted.to_resource(kind))
+                    let resource = persisted.to_resource(kind);
+                    let provider = frame.registry().provider(kind)?;
+                    provider
+                        .accepts_persisted(&resource, target_scope.as_deref())
+                        .then_some(resource)
                 })
                 .collect();
+            if had_items && items.is_empty() {
+                emptied_leaves.push(pane.leaf_id);
+            }
             let selected = pane.selected.as_ref().and_then(|persisted| {
                 let kind = frame.registry().static_kind(&persisted.kind)?;
                 let resource = persisted.to_resource(kind);
@@ -279,6 +289,14 @@ impl FrameLayoutDocument {
                     .map_err(|_| PersistError::InvalidDocument("unresolvable resource"))?;
             }
             frame.set_pane(leaf, items, selected);
+        }
+        if frame.panes().len() > 1 {
+            for leaf in emptied_leaves {
+                if frame.panes().len() <= 1 {
+                    break;
+                }
+                let _ = frame.collapse_leaf(leaf);
+            }
         }
         if let Some(id) = drawer.active {
             frame

@@ -41,9 +41,9 @@ impl Worker {
         // Replace the request authority, not a healthy leased lane still
         // retained by the editor, terminal or an outstanding receipt.
         let detach_reason = if retain {
-            octarium_ui_runtime::scope::DetachReason::Reconnect
+            octarium_ui_core::runtime::scope::DetachReason::Reconnect
         } else {
-            octarium_ui_runtime::scope::DetachReason::Navigate
+            octarium_ui_core::runtime::scope::DetachReason::Navigate
         };
         self.withdraw_workspace_bindings(detach_reason)
             .map_err(Failure::from)?;
@@ -118,7 +118,7 @@ impl Worker {
                     ui_wake: &worker.ui_wake,
                 };
                 ws.workers_mut().event(
-                    octarium_ui_runtime::worker::WorkerEvent::SelectStarted {
+                    octarium_ui_core::runtime::worker::WorkerEvent::SelectStarted {
                         request,
                         workspace: &key,
                         control: &control,
@@ -323,7 +323,7 @@ impl Worker {
             let owner: Arc<dyn std::any::Any + Send + Sync> = observation.workspace.clone();
             let scope_healthy = observation.observer.is_healthy();
             self.with_workspace_runtime(|worker, ws| {
-                let attachment = octarium_ui_runtime::scope::ScopeAttachment {
+                let attachment = octarium_ui_core::runtime::scope::ScopeAttachment {
                     request,
                     incarnation,
                     service: &observation.service,
@@ -346,7 +346,9 @@ impl Worker {
                     ui_wake: &worker.ui_wake,
                 };
                 ws.workers_mut().event(
-                    octarium_ui_runtime::worker::WorkerEvent::ScopeAttached { scope: &attachment },
+                    octarium_ui_core::runtime::worker::WorkerEvent::ScopeAttached {
+                        scope: &attachment,
+                    },
                     &mut turn,
                 );
                 Ok::<(), String>(())
@@ -397,7 +399,7 @@ impl Worker {
             let owner: Arc<dyn std::any::Any + Send + Sync> = observation.workspace.clone();
             let scope_healthy = self.scope_healthy();
             self.with_workspace_runtime(|worker, ws| {
-                let attachment = octarium_ui_runtime::scope::ScopeAttachment {
+                let attachment = octarium_ui_core::runtime::scope::ScopeAttachment {
                     request: worker.model.request,
                     incarnation: observation.incarnation,
                     service: &observation.service,
@@ -420,7 +422,9 @@ impl Worker {
                     ui_wake: &worker.ui_wake,
                 };
                 ws.workers_mut().event(
-                    octarium_ui_runtime::worker::WorkerEvent::ScopeRevealed { scope: &attachment },
+                    octarium_ui_core::runtime::worker::WorkerEvent::ScopeRevealed {
+                        scope: &attachment,
+                    },
                     &mut turn,
                 );
             });

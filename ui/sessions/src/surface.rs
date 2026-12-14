@@ -13,8 +13,9 @@ pub use draft::local::{
     DraftWorkspaceCreation, DraftWorkspaceCreator, LocalDraft, RegistrationHost,
 };
 use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed, effect};
-use octarium_api::SessionKey;
+use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_kit::{design::FeedbackLevel, style::StatusLight};
 use octarium_ui_surface::{
     frame::{
         LeafId,
@@ -26,8 +27,11 @@ use octarium_ui_surface::{
         PanelInstance, PanelProvider, PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
     },
 };
-use octarium_ui_theme::design::FeedbackLevel;
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 use worker::{SessionBinding, SharedState, shared_state};
 
 /// The drawer id and panel kind.
@@ -44,7 +48,7 @@ pub struct WorkspaceAgents(
     pub  nsh_core::prelude::ReadSignal<
         Option<(
             octarium_api::WorkspaceKey,
-            Vec<&'static octarium_ui_theme::brand::AgentMark>,
+            Vec<&'static octarium_ui_kit::brand::AgentMark>,
         )>,
     >,
 );
@@ -171,15 +175,19 @@ impl PanelProvider for SessionProvider {
     }
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {
-        let state = shared_state(&self.state);
-        let scope = state.scope.get_untracked();
-        let disabled = state.handle.is_none()
-            || !host.snapshot.connected.get_untracked()
-            || scope.workspace.is_none()
-            || scope.service.is_none()
-            || state.drafts.busy.get_untracked()
-            || state.awaiting_create.get_untracked().is_some()
-            || state.window.store.with_untracked(|s| s.creating.is_some());
+        let disabled = match self.state.get() {
+            Some(state) => {
+                let scope = state.scope.get_untracked();
+                state.handle.is_none()
+                    || !host.snapshot.connected.get_untracked()
+                    || scope.workspace.is_none()
+                    || scope.service.is_none()
+                    || state.drafts.busy.get_untracked()
+                    || state.awaiting_create.get_untracked().is_some()
+                    || state.window.store.with_untracked(|s| s.creating.is_some())
+            }
+            None => true,
+        };
         vec![AddMenuEntry {
             id: "create-session",
             section: AddMenuSection::Primary,
@@ -248,6 +256,26 @@ impl PanelProvider for SessionProvider {
         crate::window::tab::close_summary(count)
     }
 
+    fn workspace_statuses(&self) -> HashMap<WorkspaceKey, StatusLight> {
+        let Some(state) = self.state.get() else {
+            return HashMap::new();
+        };
+        state.workspace_statuses()
+    }
+
+    fn accepts_persisted(&self, resource: &ResourceKey, workspace_scope: Option<&str>) -> bool {
+        let Some(session_key) = identity::session(resource) else {
+            return false;
+        };
+        let Some(scope_raw) = workspace_scope else {
+            return true;
+        };
+        let Ok(target_ws) = serde_json::from_str::<WorkspaceKey>(scope_raw) else {
+            return false;
+        };
+        session_key.workspace == target_ws
+    }
+
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
         let state = shared_state(&self.state);
         let key = identity::session(&resource);
@@ -287,6 +315,24 @@ impl PanelProvider for SessionProvider {
             move || tab().accessibility()
         });
         let dirty = computed(|| false);
+        let status = state.tab_status(key.clone());
+        let reading_guard = Rc::new(Cell::new(true));
+        if let Some(session_key) = key.clone() {
+            let focused = host.snapshot.focused;
+            let foreground = host.snapshot.window_foreground;
+            let reading_state = state.clone();
+            let guard_ref = Rc::downgrade(&reading_guard);
+            effect(move || {
+                let Some(guard) = guard_ref.upgrade() else {
+                    return;
+                };
+                if !guard.get() {
+                    return;
+                }
+                let is_reading = focused.get() && foreground.get();
+                reading_state.set_reading(&session_key, is_reading);
+            });
+        }
 
         let hosts = state.window.hosts;
         let composing_key = key.clone();
@@ -320,6 +366,8 @@ impl PanelProvider for SessionProvider {
             host,
             title,
             dirty,
+            status,
+            reading_guard,
             state,
             key,
             tab,
@@ -334,6 +382,8 @@ struct SessionInstance {
     host: HostBridge,
     title: Memo<String>,
     dirty: Memo<bool>,
+    status: Memo<StatusLight>,
+    reading_guard: Rc<Cell<bool>>,
     state: Rc<SessionBinding>,
     key: Option<SessionKey>,
     tab: Rc<dyn Fn() -> SessionTab>,
@@ -342,13 +392,22 @@ struct SessionInstance {
     _guard: Rc<RefCell<Option<GuardLease>>>,
 }
 
+impl Drop for SessionInstance {
+    fn drop(&mut self) {
+        self.reading_guard.set(false);
+        if let Some(key) = &self.key {
+            self.state.set_reading(key, false);
+        }
+    }
+}
+
 impl PanelInstance for SessionInstance {
     fn mount(&self) -> AnyElement {
         provide_composer_preferences(&self.host);
         let Some(key) = self.key.clone() else {
             let copy = self.host.snapshot.locale;
-            return octarium_ui_component::surface::pane_notice(
-                octarium_ui_theme::style::ColorRole::Warning,
+            return octarium_ui_kit::surface::pane_notice(
+                octarium_ui_kit::style::ColorRole::Warning,
                 move || copy.with(|i| i.borrow_mut().tr(MessageId::ShellWorkspaceUnavailable, &[])),
             )
             .into_element();
@@ -371,6 +430,10 @@ impl PanelInstance for SessionInstance {
                 move || tab().decoration()
             }),
         })
+    }
+
+    fn tab_status(&self) -> Option<Memo<StatusLight>> {
+        Some(self.status)
     }
 
     fn close_kind(&self) -> CloseKind {
@@ -482,7 +545,7 @@ impl PanelInstance for SubagentsDrawerInstance {
         }
         if let Some(file_host) = self
             .host
-            .service::<octarium_ui_text::markdown::FileOpenHost>()
+            .service::<octarium_ui_kit::file_links::FileOpenHost>()
         {
             nsh_core::prelude::provide_context((*file_host).clone());
         }

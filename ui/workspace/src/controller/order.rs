@@ -2,7 +2,7 @@
 
 use octarium_api::{BackendId, WorkspaceKey};
 use octarium_domain::workspace::{ProjectId, WorkspaceId};
-use octarium_ui_store::ProjectKey;
+use octarium_ui_core::store::ProjectKey;
 
 use super::{ProjectScope, Refusal};
 

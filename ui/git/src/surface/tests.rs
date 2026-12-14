@@ -25,6 +25,7 @@ fn snapshot() -> HostSnapshot {
         connected: computed(|| true),
         visible: computed(|| true),
         focused: computed(|| true),
+        window_foreground: computed(|| true),
         maximized: computed(|| false),
         bounds: computed(|| Some([0.0, 0.0, 1200.0, 800.0])),
         header_visible: computed(|| true),
@@ -232,12 +233,13 @@ fn summary_for_prefers_live_overview_over_cached_summary() {
 
 #[test]
 fn git_worker_registers_state_and_tracks_overview_demand() {
-    use octarium_ui_runtime::{
-        scope::ScopeStamp,
-        surface_worker::{SurfaceUpdates, start_workers},
-        worker::RuntimeEnv,
+    use octarium_ui_core::runtime::{
+        scope::{ScopeStamp, SurfaceUpdates},
+        worker::{RuntimeEnv, WorkerPlugin},
     };
-    use octarium_ui_surface::plugin::{DemandLedger, ServiceContainer, WorkerRegistry};
+    use octarium_ui_surface::plugin::{
+        DemandLedger, ServiceContainer, WorkerRegistry, start_workers,
+    };
     use std::sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64},
@@ -265,7 +267,8 @@ fn git_worker_registers_state_and_tracks_overview_demand() {
         ui_wake: Arc::new(tokio::sync::Notify::new()),
         client_directory: std::env::temp_dir(),
     });
-    let (kept, started_plugins) = start_workers(workers, env.clone(), services.clone(), None);
+    let (kept, started_plugins) =
+        start_workers::<Box<dyn WorkerPlugin>>(workers, env.clone(), services.clone());
     assert!(services.service::<super::GitState>().is_some());
     assert_eq!(started_plugins.len(), 1);
 

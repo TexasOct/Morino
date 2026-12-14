@@ -53,8 +53,8 @@ service 生命周期，并推进 revision（旧观察因此失效，成功后需
 
 客户端侧在独立的 `ui/git/`（`octarium-ui-git`）：`port`（由 client 适配到 Git lane）、
 `reader`（一次只保留最新读取）、`setup`（无仓库根目录的初始化草稿），视图在
-`view/` 并只渲染快照，不自行推断仓库状态。共享组件与配色分别来自
-`octarium-ui-component` 和 `octarium-ui-theme`。
+`view/` 并只渲染快照，不自行推断仓库状态。共享组件与配色来自
+`octarium-ui-kit`。
 工作区变更会被运行时周期性扫一遍，这样在 Octarium 之外发生的改动也能到达界面。
 
 ## 终端

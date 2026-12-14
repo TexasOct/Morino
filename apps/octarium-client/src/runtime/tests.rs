@@ -12,7 +12,7 @@ use crate::runtime::*;
 mod rename;
 
 pub(in crate::runtime) fn worker() -> Worker {
-    let env = octarium_ui_runtime::worker::RuntimeEnv {
+    let env = octarium_ui_core::runtime::worker::RuntimeEnv {
         request: Arc::new(AtomicU64::new(1)),
         stop: Arc::new(AtomicBool::new(false)),
         worker_notify: Arc::default(),

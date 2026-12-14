@@ -1,6 +1,6 @@
 //! Retains a single explicit focus intent above the mounted terminal hosts.
 use nsh_core::prelude::*;
-use octarium_ui_theme::occlusion::PopupExit;
+use octarium_ui_kit::occlusion::PopupExit;
 
 use super::{Capture, Handoff, Instant, popup_status};
 

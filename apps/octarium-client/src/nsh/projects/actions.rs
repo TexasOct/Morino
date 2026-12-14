@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 use octarium_api::{ServiceId, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_component::dialog::confirm_dialog;
+use octarium_ui_kit::dialog::confirm_dialog;
 use octarium_ui_surface::plugin::{GuardKind, GuardLease};
 use octarium_ui_workspace::snapshot::RemoveProject;
 

@@ -7,7 +7,7 @@ mod reading;
 /// Host notification sink for inspection feedback, outside pane geometry.
 #[derive(Clone)]
 pub struct SubagentsFeedback(
-    pub std::rc::Rc<dyn Fn(String, octarium_ui_theme::design::FeedbackLevel)>,
+    pub std::rc::Rc<dyn Fn(String, octarium_ui_kit::design::FeedbackLevel)>,
 );
 
 pub use copy::SubagentsCopy;

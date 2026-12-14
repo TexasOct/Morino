@@ -32,6 +32,7 @@ fn snapshot() -> HostSnapshot {
         connected: computed(|| true),
         visible: computed(|| true),
         focused: computed(|| true),
+        window_foreground: computed(|| true),
         maximized: computed(|| false),
         bounds: computed(|| Some([0.0, 0.0, 1200.0, 800.0])),
         header_visible: computed(|| true),
@@ -151,9 +152,10 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
     use std::sync::Arc;
 
     use octarium_api::{BackendError, ServiceId};
-    use octarium_ui_runtime::scope::ScopeStamp;
+    use octarium_ui_core::runtime::scope::ScopeStamp;
+    use octarium_ui_kit::file_links::{FileOpenHost, FileTarget};
     use octarium_ui_surface::plugin::{GuardKind, HostCommand, PlacementHint};
-    use octarium_ui_text::markdown::{FileOpenHost, FileTarget, ImageSourceHost};
+    use octarium_ui_text::markdown::ImageSourceHost;
 
     use super::worker::FilesBackend;
     use crate::{
@@ -198,7 +200,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
         fn image_requests(
             &self,
             _workspace: &WorkspaceKey,
-        ) -> Option<Arc<octarium_ui_ipc::request::Requests>> {
+        ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
             None
         }
     }
@@ -211,7 +213,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
         fn workspace_root(&self) -> &std::path::Path {
             unreachable!()
         }
-        fn requests(&self) -> &Arc<octarium_ui_ipc::request::Requests> {
+        fn requests(&self) -> &Arc<octarium_ui_core::ipc::request::Requests> {
             unreachable!()
         }
         fn register_file_creation(&self) -> crate::create::FileCreateTarget {
@@ -291,7 +293,7 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
         backend: workspace.backend.clone(),
         epoch: 1,
     };
-    let env = octarium_ui_runtime::worker::RuntimeEnv {
+    let env = octarium_ui_core::runtime::worker::RuntimeEnv {
         request: Arc::new(std::sync::atomic::AtomicU64::new(scope.request)),
         stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         client_directory: std::path::PathBuf::from("/tmp"),
@@ -379,8 +381,9 @@ fn link_services_open_workspace_files_set_line_jump_and_respect_guards() {
 
 #[test]
 fn files_plugin_registers_link_services_on_frame_ready_and_reports_dirty_close_custody() {
+    use octarium_ui_kit::file_links::FileOpenHost;
     use octarium_ui_surface::frame::{FrameServices, FrameState, close::CloseKind};
-    use octarium_ui_text::markdown::{FileOpenHost, ImageSourceHost};
+    use octarium_ui_text::markdown::ImageSourceHost;
 
     let runtime = Runtime::default();
     let _entered = runtime.enter();

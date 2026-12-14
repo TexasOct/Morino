@@ -3,11 +3,9 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::WorkspaceFileId;
-use octarium_ui_ipc::{async_runtime, request::Requests};
-use octarium_ui_text::{
-    image::ImageRequest,
-    markdown::{ImageLoadSink, parse_file_link},
-};
+use octarium_ui_core::ipc::{async_runtime, request::Requests};
+use octarium_ui_kit::file_links::parse_file_link;
+use octarium_ui_text::{image::ImageRequest, markdown::ImageLoadSink};
 
 use crate::editor::source::CapturedSource;
 

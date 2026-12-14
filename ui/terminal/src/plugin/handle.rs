@@ -4,7 +4,7 @@ use std::sync::{Arc, atomic::AtomicU64};
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceTerminalId;
-use octarium_ui_store::PaneTree;
+use octarium_ui_core::store::PaneTree;
 
 use crate::{
     binding::{Admission, Binding, BindingOwner, Retained, SavedTerminal},

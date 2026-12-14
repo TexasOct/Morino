@@ -3,15 +3,13 @@ use std::rc::Rc;
 
 use nsh_base::{SelectItem, SelectValue};
 use nsh_core::prelude::*;
-use octarium_ui_component::{
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography, weight};
+use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, button},
     control::switch,
     input::select_trigger,
     row::setting_row,
     surface::spinner,
-};
-use octarium_ui_theme::style::{
-    self, ColorRole, ModernStyled, dimension, space, typography, weight,
 };
 
 use super::{copy::MessageId as T, panel::SettingsPanel};

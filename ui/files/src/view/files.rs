@@ -29,7 +29,7 @@ use std::rc::Rc;
 pub use icons::file_source;
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space};
 
 use super::FilesModel;
 use crate::{
@@ -138,7 +138,7 @@ fn contents(
         if let Err(error) = result {
             feedback.with(|feedback| {
                 if let Some(feedback) = feedback {
-                    (feedback.0)(error, octarium_ui_theme::design::FeedbackLevel::Warning);
+                    (feedback.0)(error, octarium_ui_kit::design::FeedbackLevel::Warning);
                 }
             });
         }
@@ -178,7 +178,7 @@ fn contents(
         .child(when(
             move || model.with(|model| model.selected().is_some() && !model.connected()),
             move || {
-                octarium_ui_component::surface::pane_notice(ColorRole::Warning, move || {
+                octarium_ui_kit::surface::pane_notice(ColorRole::Warning, move || {
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::ShellNotConnected, &[]))
                 })
             },
@@ -186,7 +186,7 @@ fn contents(
         .child(when(
             move || loading_root.get(),
             move || {
-                octarium_ui_component::surface::loading_state(move || {
+                octarium_ui_kit::surface::loading_state(move || {
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileLoadingFolder, &[]))
                 })
             },
@@ -568,7 +568,7 @@ fn tree_row(
                         let item = row.get().1;
                         if core_folder(&item) {
                             nsh_core::element::ImageSrc::svg_markup(
-                                octarium_ui_theme::icons::markup(if item.expanded {
+                                octarium_ui_kit::icons::markup(if item.expanded {
                                     "folder-open"
                                 } else {
                                     "folder"

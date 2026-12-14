@@ -7,7 +7,7 @@ use std::{
 
 use octarium_api::SessionKey;
 use octarium_sync::PoisonExt;
-use octarium_ui_runtime::scope::{ScopeStamp, Scoped};
+use octarium_ui_core::runtime::scope::{ScopeStamp, Scoped};
 use tokio::sync::Notify;
 
 use crate::{
@@ -92,6 +92,22 @@ impl SessionsSlot {
             scope: inner.scope.clone(),
             value: inner.latest.clone(),
         }
+    }
+
+    /// Reads the latest publication if it matches `accepts`, even if `pending` was already consumed.
+    pub(crate) fn snapshot_if(
+        &self,
+        accepts: impl FnOnce(&ScopeStamp) -> bool,
+    ) -> Option<Scoped<SessionsPublication>> {
+        let mut inner = self.inner.try_lock().ok()?;
+        if !accepts(&inner.scope) {
+            return None;
+        }
+        inner.pending = false;
+        Some(Scoped {
+            scope: inner.scope.clone(),
+            value: inner.latest.clone(),
+        })
     }
 
     pub fn snapshot(&self) -> Scoped<SessionsPublication> {

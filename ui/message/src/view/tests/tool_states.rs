@@ -398,7 +398,7 @@ fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata()
                 assert_eq!(mounted.frames[&id].size.width.0, 0.0);
             }
         }
-        let success_pair = octarium_ui_theme::design::color(ColorRole::Success);
+        let success_pair = octarium_ui_kit::design::color(ColorRole::Success);
         let success = if dark {
             success_pair.dark
         } else {
@@ -557,9 +557,9 @@ fn TerminalGroup(props: TerminalGroupProps, _: Scope<NoEvent>) -> impl IntoEleme
 }
 
 fn role_color(role: ColorRole, dark: bool) -> nsh_core::Color {
-    let pair = octarium_ui_theme::design::color(role);
+    let pair = octarium_ui_kit::design::color(role);
     let color = if dark { pair.dark } else { pair.light };
-    let alpha = octarium_ui_theme::design::opacity(role)[usize::from(dark)];
+    let alpha = octarium_ui_kit::design::opacity(role)[usize::from(dark)];
     nsh_core::Color::rgba(
         (color >> 16) as u8,
         (color >> 8) as u8,

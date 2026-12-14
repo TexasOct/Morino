@@ -286,9 +286,9 @@ fn press(core: &mut Core<ApproxTextEngine>, m: &mut Mounted, id: NodeId) {
     m.collect(core);
 }
 fn color(role: ColorRole, dark: bool) -> nsh_core::Color {
-    let p = octarium_ui_theme::design::color(role);
+    let p = octarium_ui_kit::design::color(role);
     let v = if dark { p.dark } else { p.light };
-    let alpha = octarium_ui_theme::design::opacity(role)[usize::from(dark)];
+    let alpha = octarium_ui_kit::design::opacity(role)[usize::from(dark)];
     nsh_core::Color::rgba(
         (v >> 16) as u8,
         (v >> 8) as u8,

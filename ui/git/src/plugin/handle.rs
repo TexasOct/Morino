@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use octarium_api::ServiceId;
-use octarium_ui_runtime::{scope::Scoped, worker::RuntimeEnv};
+use octarium_ui_core::runtime::{scope::Scoped, worker::RuntimeEnv};
 use tokio::sync::mpsc;
 
 use super::publication::{GitPublication, Publisher};

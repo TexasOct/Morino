@@ -14,6 +14,10 @@ use nsh_core::prelude::{
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::WorkspaceFileId;
 use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_kit::{
+    design::FeedbackLevel,
+    file_links::{FileOpenHost, FileTarget},
+};
 use octarium_ui_surface::{
     frame::{
         close::{CloseJob, CloseKind, ClosePromptItem},
@@ -26,8 +30,7 @@ use octarium_ui_surface::{
     },
 };
 use octarium_ui_syntax::service::SyntaxService;
-use octarium_ui_text::markdown::{FileOpenHost, FileTarget, ImageSourceHost};
-use octarium_ui_theme::design::FeedbackLevel;
+use octarium_ui_text::markdown::ImageSourceHost;
 
 use crate::{
     plugin::identity,
@@ -326,6 +329,19 @@ impl PanelProvider for FileProvider {
         Some(resource.key.clone())
     }
 
+    fn accepts_persisted(&self, resource: &ResourceKey, workspace_scope: Option<&str>) -> bool {
+        let (workspace, file, _) = parse_file_resource(resource, None);
+        if file.is_none() {
+            return false;
+        }
+        if let (Some(workspace), Some(scope_raw)) = (workspace, workspace_scope)
+            && let Ok(target_ws) = serde_json::from_str::<WorkspaceKey>(scope_raw)
+        {
+            return workspace == target_ws;
+        }
+        true
+    }
+
     fn close_summary(&self, targets: &[&dyn PanelInstance]) -> Option<ClosePromptItem> {
         let documents = targets
             .iter()
@@ -455,7 +471,7 @@ impl PanelInstance for FileInstance {
             decoration: Rc::new(move || {
                 let name = name.clone();
                 nsh_core::element::svg(move || crate::view::files::file_source(&name))
-                    .size(px(octarium_ui_theme::design::dimension::FILE_TREE_ICON))
+                    .size(px(octarium_ui_kit::design::dimension::FILE_TREE_ICON))
                     .flex_none()
                     .into_element()
             }),

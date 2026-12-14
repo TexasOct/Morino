@@ -107,7 +107,7 @@ pub(crate) fn run() -> ExitCode {
     let image_budget = nsh_core::image::budget();
     image_budget.set_limit(image_budget.limit().min(DECODED_IMAGE_BUDGET_BYTES));
     let code = nsh_platform_gpui::run_app(
-        AppSource::Rust(root.tokens(octarium_ui_theme::style::tokens())),
+        AppSource::Rust(root.tokens(octarium_ui_kit::style::tokens())),
         AppOptions {
             title: "Octarium".into(),
             // NSH uses these bounds for its invisible runner window. The

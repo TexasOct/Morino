@@ -19,9 +19,9 @@ pub(super) fn status(model: Prop<GitView>, copy: GitCopy) -> impl IntoElement {
                     .items_center()
                     .gap(px(space::XS))
                     .py(px(space::LG))
-                    .child(octarium_ui_component::badge::icon_circle(
+                    .child(octarium_ui_kit::badge::icon_circle(
                         "check",
-                        octarium_ui_component::badge::BadgeTone::Success,
+                        octarium_ui_kit::badge::BadgeTone::Success,
                         dimension::CONTROL_HEIGHT,
                         dimension::ICON,
                     ))
@@ -54,7 +54,7 @@ pub(super) fn status(model: Prop<GitView>, copy: GitCopy) -> impl IntoElement {
                 .flex_col()
                 .min_w(px(0.0))
                 .style_when(move || paths.with(Vec::is_empty), |s| s.hidden())
-                .child(octarium_ui_component::row::collapsible_header(
+                .child(octarium_ui_kit::row::collapsible_header(
                     move || expanded.get(),
                     move || count(copy, group.title(), paths.with(Vec::len)),
                     move || expanded.update(|open| *open = !*open),

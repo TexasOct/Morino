@@ -30,7 +30,8 @@ pub(in crate::runtime) struct ProvisionedWorkspace {
 /// Only nonblocking channels/atomics cross the UI boundary. Drop never joins.
 pub(crate) struct Connection {
     pub(in crate::runtime) prewarm_window_ready: Arc<AtomicBool>,
-    pub(in crate::runtime) presentation: Arc<std::sync::OnceLock<octarium_ui_store::ClientStore>>,
+    pub(in crate::runtime) presentation:
+        Arc<std::sync::OnceLock<octarium_ui_core::store::ClientStore>>,
     pub(in crate::runtime) worker_notify: Arc<tokio::sync::Notify>,
     pub(in crate::runtime) actions: Arc<Mutex<Option<Action>>>,
     pub(in crate::runtime) latest: Arc<Mutex<Latest>>,
@@ -106,7 +107,7 @@ impl Feature for WorkspaceHandle {
 /// one mailbox, and it records the handle in the named owner.
 pub type ClientInstaller = Box<
     dyn FnOnce(
-        &octarium_ui_runtime::worker::RuntimeEnv,
+        &octarium_ui_core::runtime::worker::RuntimeEnv,
         &mut FeatureOwner,
         &mut octarium_ui_workspace::workers::WorkspaceWorkers,
     ) -> std::io::Result<()>,
@@ -117,7 +118,7 @@ impl Connection {
         H::from_owner(&self.features)
     }
 
-    pub(crate) fn install_presentation_store(&self, store: octarium_ui_store::ClientStore) {
+    pub(crate) fn install_presentation_store(&self, store: octarium_ui_core::store::ClientStore) {
         let _ = self.presentation.set(store);
     }
 }

@@ -3,8 +3,8 @@
 //! user boundaries conservatively fence Copy rather than fabricate a TurnId.
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
+use octarium_ui_kit::style;
 use octarium_ui_text::TextDocument;
-use octarium_ui_theme::style;
 
 use super::ViewCopy;
 use crate::rows::{RowId, RowPresentation, SectionKey, TranscriptRow};

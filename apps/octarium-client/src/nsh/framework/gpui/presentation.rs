@@ -2,7 +2,7 @@
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
-use octarium_ui_theme::{
+use octarium_ui_kit::{
     native::{ClipScope, Presentation},
     occlusion::{CoverageObserver, FocusObserver, KeyboardRelease, KeyboardYield},
 };

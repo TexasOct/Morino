@@ -17,7 +17,7 @@
 // crate's own name resolves in both, so it needs an in-crate alias.
 extern crate self as octarium_client;
 
-use octarium_ui_ipc::async_runtime;
+use octarium_ui_core::ipc::async_runtime;
 mod composition;
 pub mod daemon;
 mod ipc;

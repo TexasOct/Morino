@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use octarium_ui_theme::design::dimension;
+use octarium_ui_kit::design::dimension;
 
 use crate::{
     frame::state::{DIVIDER_GAP, FrameError, FrameState, LeafId, SplitAxis},

@@ -78,7 +78,7 @@ impl Worker {
                 if ready.resources.is_none() {
                     let owner: Arc<dyn std::any::Any + Send + Sync> =
                         ready.observation.workspace.clone();
-                    let target = octarium_ui_runtime::scope::PrewarmTarget {
+                    let target = octarium_ui_core::runtime::scope::PrewarmTarget {
                         service: &ready.observation.service,
                         workspace: ready.observation.workspace.key(),
                         root: ready.observation.workspace.workspace_root(),

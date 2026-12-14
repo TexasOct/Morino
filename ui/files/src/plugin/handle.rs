@@ -14,9 +14,9 @@ use octarium_domain::files::FileOperationError;
 #[cfg(any(test, feature = "test-support"))]
 use octarium_sync::PoisonExt;
 #[cfg(any(test, feature = "test-support"))]
-use octarium_ui_runtime::scope::ScopeStamp;
-use octarium_ui_runtime::scope::Scoped;
-use octarium_ui_runtime::worker::RuntimeEnv;
+use octarium_ui_core::runtime::scope::ScopeStamp;
+use octarium_ui_core::runtime::scope::Scoped;
+use octarium_ui_core::runtime::worker::RuntimeEnv;
 
 use super::publication::{FilesPublication, Publisher};
 #[cfg(any(test, feature = "test-support"))]
@@ -115,7 +115,7 @@ pub struct FilesHandle<O: FilesWorkspaceOwner> {
     pub(super) commands: SyncSender<FilesCommand<O>>,
     pub(super) editors: Arc<std::sync::Mutex<HashMap<WorkspaceKey, Editor>>>,
     pub(super) requests:
-        Arc<std::sync::Mutex<HashMap<WorkspaceKey, Arc<octarium_ui_ipc::request::Requests>>>>,
+        Arc<std::sync::Mutex<HashMap<WorkspaceKey, Arc<octarium_ui_core::ipc::request::Requests>>>>,
     pub(super) file_create_ingress: Admissions,
     pub(super) preferences: Arc<std::sync::Mutex<Option<Arc<dyn FileTreePreferencesStore>>>>,
     pub(super) publisher: Publisher,
@@ -222,7 +222,7 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
     pub fn image_requests(
         &self,
         workspace: &WorkspaceKey,
-    ) -> Option<Arc<octarium_ui_ipc::request::Requests>> {
+    ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
         self.requests.try_lock().ok()?.get(workspace).cloned()
     }
 

@@ -22,17 +22,16 @@ pub mod updates;
 /// Window-owned toast delivery; settings never reserve layout for feedback.
 #[derive(Clone)]
 pub struct SettingsFeedback(
-    pub std::rc::Rc<dyn Fn(String, octarium_ui_theme::design::FeedbackLevel)>,
+    pub std::rc::Rc<dyn Fn(String, octarium_ui_kit::design::FeedbackLevel)>,
 );
 
 fn observe_feedback<K: PartialEq + 'static>(
-    read: impl Fn() -> (K, Vec<(String, octarium_ui_theme::design::FeedbackLevel)>) + 'static,
+    read: impl Fn() -> (K, Vec<(String, octarium_ui_kit::design::FeedbackLevel)>) + 'static,
 ) {
     use nsh_core::prelude::*;
     let notify = use_context::<SettingsFeedback>();
-    let last = std::cell::RefCell::new(
-        None::<(K, Vec<(String, octarium_ui_theme::design::FeedbackLevel)>)>,
-    );
+    let last =
+        std::cell::RefCell::new(None::<(K, Vec<(String, octarium_ui_kit::design::FeedbackLevel)>)>);
     effect(move || {
         let next = read();
         if last

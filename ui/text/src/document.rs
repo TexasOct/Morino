@@ -112,7 +112,10 @@ impl TextDocument {
     }
     /// Prepared rich Markdown using native NSH default typography/theme.
     /// File/anchor routing is opt-in through the host; unsafe targets are copied.
-    pub fn render_markdown(&self, file_host: Option<markdown::FileOpenHost>) -> AnyElement {
+    pub fn render_markdown(
+        &self,
+        file_host: Option<octarium_ui_kit::file_links::FileOpenHost>,
+    ) -> AnyElement {
         if self.terminal_projection().is_some() {
             return self.render_terminal();
         }

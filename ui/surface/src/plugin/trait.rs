@@ -1,8 +1,12 @@
 //! The plugin contract: a plugin registers providers, a provider makes
 //! instances, an instance owns one panel's body and lifetime.
 
+use std::collections::HashMap;
+
 use nsh_core::prelude::{AnyElement, Memo};
+use octarium_api::WorkspaceKey;
 use octarium_i18n::message::UiText;
+use octarium_ui_kit::style::StatusLight;
 
 use crate::{
     frame::{
@@ -98,6 +102,11 @@ pub trait PanelInstance: 'static {
         None
     }
 
+    /// Optional live activity status light for this panel's tab.
+    fn tab_status(&self) -> Option<Memo<StatusLight>> {
+        None
+    }
+
     /// Whether a Compact layout may hide the pane header and fill the screen.
     /// The memo is created once by the instance; `None` keeps the header.
     fn hides_compact_header(&self) -> Option<Memo<bool>> {
@@ -165,6 +174,16 @@ pub trait PanelProvider: 'static {
     /// One aggregated line for a multi-target close, sorted by weight.
     fn close_summary(&self, _targets: &[&dyn PanelInstance]) -> Option<ClosePromptItem> {
         None
+    }
+
+    /// Aggregated non-normal status lights for background workspaces known to this provider.
+    fn workspace_statuses(&self) -> HashMap<WorkspaceKey, StatusLight> {
+        HashMap::new()
+    }
+
+    /// Whether a persisted resource is still valid for the workspace being restored.
+    fn accepts_persisted(&self, _resource: &ResourceKey, _workspace_scope: Option<&str>) -> bool {
+        true
     }
 }
 

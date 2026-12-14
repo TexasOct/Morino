@@ -2,8 +2,8 @@
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::UiText;
+use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_surface::plugin::{HostCommand, PlacementHint, ResourceKey, SurfaceSlot};
-use octarium_ui_theme::design::FeedbackLevel;
 
 use super::ShellState;
 use crate::nsh::app_host::ClientLink;

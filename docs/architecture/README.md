@@ -40,8 +40,8 @@ supervisor 只管理进程，不实现业务；`octarium-daemon-manager` 是共�
 | L1 契约 | 与传输无关的接口与基础机制 | `octarium-api`、`octarium-agent-protocol`、`octarium-transport`、`octarium-bootstrap`、`octarium-logging` |
 | L0 值类型 | 纯数据、纯路径、纯锁策略 | `octarium-domain`、`octarium-protocol`、`octarium-sync`、`octarium-paths`、`octarium-daemon-manager` |
 | agent 适配 | 具体 agent 产品 | `octarium-pi`、`octarium-codex`、`octarium-claude`、`octarium-acp`（都只依赖 L1 及以下） |
-| 客户端基础层 | 无 NSH/业务的通信、存档、工作区、运行时与 Surface 内核 | `octarium-ui-ipc`、`octarium-ui-store`、`octarium-ui-workspace`、`octarium-ui-runtime`、`octarium-ui-surface` |
-| UI 特性 | 客户端视图与视图状态 | `ui/` 下其余 `octarium-ui-*` 特性与原语 crate，加 `octarium-i18n`（见 [工作区与文件](../business/workspaces.md)） |
+| 客户端基础层 | 无 NSH/业务的通信、存档、工作区、运行时与 Surface 内核 | `octarium-ui-core`、`octarium-ui-workspace`、`octarium-ui-surface` |
+| UI 特性 | 客户端视图与视图状态 | `ui/` 下其余 `octarium-ui-*` 特性与共享 crate（含 `octarium-ui-kit`、`octarium-i18n`，见 [工作区与文件](../business/workspaces.md)） |
 
 `octarium-test-support` 是测试专用组合，只被 dev-dependencies 引用。
 
@@ -52,7 +52,7 @@ supervisor 只管理进程，不实现业务；`octarium-daemon-manager` 是共�
    `octarium-git`、`octarium-terminal-agents`。client 只允许通过 daemon 触达这些能力。
 2. **`ui/*` 不认识 daemon**。特性 crate 只依赖 `octarium-api` / `octarium-domain` 的值、
    `octarium-store` 中**客户端侧**的持久化类型（偏好、草稿，从不打开后端文档），以及
-   彼此之间的 `ui-window`。它们通过端口（trait 或闭包）接收由 client 注入的连接实现，
+   `octarium-ui-surface` 的窗口契约。它们通过端口（trait 或闭包）接收由 client 注入的连接实现，
    自己不开 socket。
 3. **具体 agent 在业务库之外**。`octarium-agent-protocol` 描述 Octarium 需要 agent
    提供什么，不命名任何产品的命令、事件、CLI 参数或文件布局；`octarium-pi`、

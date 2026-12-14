@@ -1,7 +1,7 @@
 //! Client-facing commands and the small values they carry.
 
 use octarium_i18n::message::UiText;
-use octarium_ui_theme::design::FeedbackLevel;
+use octarium_ui_kit::design::FeedbackLevel;
 
 use crate::{
     frame::{LeafId, SplitAxis},

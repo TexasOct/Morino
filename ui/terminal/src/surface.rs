@@ -4,12 +4,19 @@ mod worker;
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
 };
 
 use nsh_core::prelude::*;
+use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::TerminalAgentKind;
 use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_kit::{
+    brand::agent_icon,
+    design::FeedbackLevel,
+    style::{self, StatusLight},
+};
 use octarium_ui_surface::{
     frame::{
         LeafId, RetainedContent,
@@ -21,7 +28,6 @@ use octarium_ui_surface::{
         ResourceKey, SurfaceSlot, TabPresentation,
     },
 };
-use octarium_ui_theme::{brand::agent_icon, design::FeedbackLevel, style};
 
 use worker::{SharedState, TerminalBinding, shared_state};
 
@@ -72,12 +78,16 @@ impl PanelProvider for TerminalProvider {
     }
 
     fn add_menu_entries(&self, host: &HostBridge) -> Vec<AddMenuEntry> {
-        let state = shared_state(&self.state);
-        let scope = state.scope.get_untracked();
-        let disabled = state.backend.is_none()
-            || !host.snapshot.connected.get_untracked()
-            || scope.workspace.is_none()
-            || scope.service.is_none();
+        let disabled = match self.state.get() {
+            Some(state) => {
+                let scope = state.scope.get_untracked();
+                state.backend.is_none()
+                    || !host.snapshot.connected.get_untracked()
+                    || scope.workspace.is_none()
+                    || scope.service.is_none()
+            }
+            None => true,
+        };
         let mut entries = vec![
             AddMenuEntry {
                 id: "open-terminal",
@@ -174,6 +184,24 @@ impl PanelProvider for TerminalProvider {
         let accessibility = computed(move || labels.with(|l| l.accessibility.clone()));
         let agent = computed(move || labels.with(|l| l.agent));
         let dirty: Memo<bool> = computed(|| false);
+        let status = state.tab_status(request);
+        let reading_guard = Rc::new(Cell::new(true));
+        {
+            let focused = host.snapshot.focused;
+            let foreground = host.snapshot.window_foreground;
+            let reading_state = state.clone();
+            let guard_ref = Rc::downgrade(&reading_guard);
+            effect(move || {
+                let Some(guard) = guard_ref.upgrade() else {
+                    return;
+                };
+                if !guard.get() {
+                    return;
+                }
+                let is_reading = focused.get() && foreground.get();
+                reading_state.set_reading(request, is_reading);
+            });
+        }
 
         Box::new(TerminalInstance {
             request,
@@ -184,8 +212,38 @@ impl PanelProvider for TerminalProvider {
             accessibility,
             agent,
             dirty,
+            status,
+            reading_guard,
             _guard: lease,
         })
+    }
+
+    fn workspace_statuses(&self) -> HashMap<WorkspaceKey, StatusLight> {
+        let Some(state) = self.state.get() else {
+            return HashMap::new();
+        };
+        state.workspace_statuses()
+    }
+
+    fn accepts_persisted(&self, resource: &ResourceKey, workspace_scope: Option<&str>) -> bool {
+        let Ok(request) = resource.key.parse::<u64>() else {
+            return false;
+        };
+        if let Some(backend) = self.state.get().and_then(|state| state.backend.as_ref()) {
+            let Some(binding) = backend.binding(request) else {
+                return false;
+            };
+            if let Some(scope_raw) = workspace_scope
+                && let Ok(target_ws) = serde_json::from_str::<WorkspaceKey>(scope_raw)
+            {
+                return binding.scope.workspace() == &target_ws;
+            }
+        } else if let Some(scope_raw) = workspace_scope
+            && serde_json::from_str::<WorkspaceKey>(scope_raw).is_err()
+        {
+            return false;
+        }
+        true
     }
 }
 
@@ -198,7 +256,16 @@ struct TerminalInstance {
     accessibility: Memo<String>,
     agent: Memo<Option<TerminalAgentKind>>,
     dirty: Memo<bool>,
+    status: Memo<StatusLight>,
+    reading_guard: Rc<Cell<bool>>,
     _guard: Rc<RefCell<Option<GuardLease>>>,
+}
+
+impl Drop for TerminalInstance {
+    fn drop(&mut self) {
+        self.reading_guard.set(false);
+        self.state.set_reading(self.request, false);
+    }
 }
 
 impl PanelInstance for TerminalInstance {
@@ -359,7 +426,7 @@ impl PanelInstance for TerminalInstance {
                         .min_h(px(0.0))
                         .h_full()
                         .element_ref(&focus)
-                        .child(octarium_ui_theme::native::clip_scope(focus, || 0.0, body))
+                        .child(octarium_ui_kit::native::clip_scope(focus, || 0.0, body))
                 },
             ))
             .into_element()
@@ -374,12 +441,16 @@ impl PanelInstance for TerminalInstance {
             dirty: self.dirty,
             decoration: Rc::new(move || {
                 if let Some(kind) = agent.get() {
-                    octarium_ui_theme::brand::agent_icon(kind).into_element()
+                    octarium_ui_kit::brand::agent_icon(kind).into_element()
                 } else {
                     style::icon("terminal").into_element()
                 }
             }),
         })
+    }
+
+    fn tab_status(&self) -> Option<Memo<StatusLight>> {
+        Some(self.status)
     }
 
     fn close_kind(&self) -> CloseKind {
@@ -394,9 +465,11 @@ impl PanelInstance for TerminalInstance {
 
     fn begin_close(&self) -> Result<Option<Box<dyn CloseJob>>, String> {
         let Some(backend) = &self.state.backend else {
+            self.state.close_activity(self.request);
             return Ok(None);
         };
         if backend.unopened(self.request) {
+            self.state.close_activity(self.request);
             return Ok(None);
         }
         backend.admit_close(self.request)
@@ -423,8 +496,8 @@ impl PanelInstance for TerminalInstance {
     }
 }
 
-fn open_file_link(host: &HostBridge, target: &octarium_ui_text::markdown::FileTarget) -> bool {
-    host.service::<octarium_ui_text::markdown::FileOpenHost>()
+fn open_file_link(host: &HostBridge, target: &octarium_ui_kit::file_links::FileTarget) -> bool {
+    host.service::<octarium_ui_kit::file_links::FileOpenHost>()
         .is_some_and(|service| (service.open)(target))
 }
 

@@ -153,7 +153,7 @@ fn the_surface_depends_only_on_foundation_crates() {
         let name = name.split('.').next().unwrap_or(name);
         if name.starts_with("octarium-ui-") {
             assert!(
-                matches!(name, "octarium-ui-theme" | "octarium-ui-component"),
+                matches!(name, "octarium-ui-kit"),
                 "the surface may only depend on foundation crates, found {name}"
             );
         }

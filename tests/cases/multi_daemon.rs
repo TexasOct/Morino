@@ -11,7 +11,7 @@ use octarium_client::{
     service_tests::{ClientInstaller, Connection, ProfileChange},
 };
 use octarium_service_tests::process::SpawnedDaemon;
-use octarium_ui_ipc::async_runtime::block_on;
+use octarium_ui_core::ipc::async_runtime::block_on;
 use octarium_ui_workspace::snapshot::{self, MemberFeedState, Snapshot, Status};
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
 

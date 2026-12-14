@@ -3,7 +3,7 @@
 use super::*;
 
 use octarium_i18n::message::UiValue;
-use octarium_ui_theme::viewport;
+use octarium_ui_kit::viewport;
 
 const INLINE_LIMIT: usize = 4;
 
@@ -68,7 +68,7 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
         .w(move || px(tile_width(width)))
         .h(px(edge))
         .child(
-            octarium_ui_theme::occlusion::menu()
+            octarium_ui_kit::occlusion::menu()
                 .align(Align::End)
                 .offset(px(space::XS))
                 .margin(px(space::MD))
@@ -88,7 +88,7 @@ fn stack(items: Memo<Vec<Section>>, width: ReadSignal<Option<f32>>, copy: ViewCo
                     })
                 })
                 .trigger(
-                    octarium_ui_component::button::tile_button(edge)
+                    octarium_ui_kit::button::tile_button(edge)
                         .element_ref(&trigger)
                         .accessibility_label(move || Some(count_label().into()))
                         .w_full()
@@ -368,7 +368,7 @@ fn file_tile(
                 .w(move || px(tile_width(width)))
                 .h(px(edge))
                 .child(
-                    octarium_ui_component::button::tile_button(edge)
+                    octarium_ui_kit::button::tile_button(edge)
                         .element_ref(&trigger)
                         .w_full()
                         .h_full()
@@ -405,7 +405,7 @@ fn file_preview(
     copy: ViewCopy,
     close: impl Fn() + Clone + 'static,
 ) -> AnyElement {
-    octarium_ui_theme::occlusion::modal();
+    octarium_ui_kit::occlusion::modal();
     let name = file.name.clone();
     let cancel = close.clone();
     let dismissed = close.clone();
@@ -446,9 +446,9 @@ fn file_preview(
                                 .modern_type(typography::BODY),
                         )
                         .child(
-                            octarium_ui_component::button::button(
-                                octarium_ui_component::button::ButtonTone::Secondary,
-                                octarium_ui_component::button::ButtonSize::Compact,
+                            octarium_ui_kit::button::button(
+                                octarium_ui_kit::button::ButtonTone::Secondary,
+                                octarium_ui_kit::button::ButtonSize::Compact,
                             )
                             .on_press(close)
                             .child(text(move || {

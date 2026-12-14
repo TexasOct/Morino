@@ -61,7 +61,7 @@ use octarium_domain::session::{
 use octarium_sync::PoisonExt;
 #[cfg(test)]
 #[allow(unused_imports)]
-use octarium_ui_ipc::{lease::LeaseScope, request::RequestError};
+use octarium_ui_core::ipc::{lease::LeaseScope, request::RequestError};
 #[cfg(test)]
 #[allow(unused_imports)]
 use octarium_ui_workspace::transport::{

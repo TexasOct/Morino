@@ -4,7 +4,7 @@
 //! that shares its retained registry. The window half is
 //! [`crate::kernel::plugin`], built on the window plugin kernel.
 
-use octarium_ui_runtime::worker::RuntimeEnv;
+use octarium_ui_core::runtime::worker::RuntimeEnv;
 
 use crate::binding::{BindingOwner, Retained};
 

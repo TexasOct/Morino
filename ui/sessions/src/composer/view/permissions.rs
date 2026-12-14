@@ -4,7 +4,7 @@ use octarium_domain::session::permission::{
     PermissionDecision, PermissionOptionKind, PermissionRequest,
 };
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 use super::{Translations, tr};
 use crate::{
@@ -346,7 +346,7 @@ fn operation(title: impl Fn() -> String + Clone + 'static, copy: Translations) -
                 )),
         )
         .child(
-            octarium_ui_component::surface::code_box()
+            octarium_ui_kit::surface::code_box()
                 .flex_col()
                 .rounded(px(style::shape::CONTROL))
                 .border_color(style::surface_border())
@@ -395,7 +395,7 @@ fn fold_toggle(expanded: Signal<bool>, copy: Translations) -> impl IntoElement {
         )
     };
     // Keep the same button mounted across disclosure so keyboard focus stays put.
-    octarium_ui_component::button::disclosure_toggle(
+    octarium_ui_kit::button::disclosure_toggle(
         move || expanded.get(),
         label,
         move || expanded.update(|open| *open = !*open),
@@ -419,9 +419,9 @@ fn choice_button(
 ) -> impl IntoElement {
     // All responses are explicit peers; never style one as preselected.
     let accessible = label.clone();
-    octarium_ui_component::button::labeled_button(
-        octarium_ui_component::button::ButtonTone::Secondary,
-        octarium_ui_component::button::ButtonSize::Touch,
+    octarium_ui_kit::button::labeled_button(
+        octarium_ui_kit::button::ButtonTone::Secondary,
+        octarium_ui_kit::button::ButtonSize::Touch,
         icon,
     )
     .max_w(percentage(1.0))

@@ -4,9 +4,9 @@ use std::cell::RefCell;
 use nsh_core::prelude::*;
 use octarium_api::ServiceId;
 use octarium_i18n::message::MessageId;
-use octarium_ui_component::control::switch;
+use octarium_ui_kit::control::switch;
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
 use octarium_ui_surface::frame::dialog;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space, typography};
 use octarium_ui_workspace::{
     runtime::LocalTlsReply,
     snapshot::{DaemonEndpointSummary, LOCAL_DAEMON_ROW},

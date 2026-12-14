@@ -1,5 +1,5 @@
 //! Presentation budgets must not collapse the retained native editor.
-use octarium_ui_theme::style::dimension;
+use octarium_ui_kit::style::dimension;
 
 use super::{native_textarea_height, textarea_height};
 use crate::composer::protocol::EditorMeasure;

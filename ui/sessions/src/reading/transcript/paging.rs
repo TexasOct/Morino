@@ -1,7 +1,7 @@
 //! History demand, scroll classification and prepend anchoring.
 use nsh_core::prelude::{Points, Size};
+use octarium_ui_kit::style::space;
 use octarium_ui_message::rows::{RowId, TranscriptRow};
-use octarium_ui_theme::style::space;
 
 use super::HistoryLoad;
 

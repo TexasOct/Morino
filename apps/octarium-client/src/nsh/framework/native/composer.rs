@@ -799,8 +799,8 @@ fn configure_font(view: &NSTextView, font: &NSFont) {
     paragraph.setLineSpacing(
         (font.pointSize()
             * f64::from(
-                octarium_ui_theme::design::typography::COMPOSER.line_height
-                    / octarium_ui_theme::design::typography::COMPOSER.size,
+                octarium_ui_kit::design::typography::COMPOSER.line_height
+                    / octarium_ui_kit::design::typography::COMPOSER.size,
             )
             - natural)
             .max(0.0),
@@ -841,12 +841,12 @@ pub(super) fn configure_text_view(view: &NSTextView) {
     configure_font(
         view,
         &NSFont::systemFontOfSize(f64::from(
-            octarium_ui_theme::design::typography::COMPOSER.size,
+            octarium_ui_kit::design::typography::COMPOSER.size,
         )),
     );
     view.setTextContainerInset(NSSize::new(
-        f64::from(octarium_ui_theme::design::dimension::COMPOSER_INSET_X),
-        f64::from(octarium_ui_theme::design::dimension::COMPOSER_INSET_BOTTOM),
+        f64::from(octarium_ui_kit::design::dimension::COMPOSER_INSET_X),
+        f64::from(octarium_ui_kit::design::dimension::COMPOSER_INSET_BOTTOM),
     ));
     view.setVerticallyResizable(true);
     view.setHorizontallyResizable(false);
@@ -887,7 +887,7 @@ impl Host {
             pending: RefCell::new(None),
             font_family: RefCell::new(None),
             font_size: Cell::new(f64::from(
-                octarium_ui_theme::design::typography::COMPOSER.size,
+                octarium_ui_kit::design::typography::COMPOSER.size,
             )),
             font_pending: Cell::new(false),
             placeholder: RefCell::default(),
@@ -984,7 +984,7 @@ impl NativeView for Host {
             self.state.apply_font();
         }
         if name == "fontSize" {
-            let default = f64::from(octarium_ui_theme::design::typography::COMPOSER.size);
+            let default = f64::from(octarium_ui_kit::design::typography::COMPOSER.size);
             self.state.font_size.set(
                 value
                     .and_then(|value| value.as_f64())

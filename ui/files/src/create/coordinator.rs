@@ -17,7 +17,7 @@ use octarium_api::{
 };
 
 use octarium_sync::PoisonExt;
-use octarium_ui_ipc::async_runtime::spawn_blocking;
+use octarium_ui_core::ipc::async_runtime::spawn_blocking;
 
 use super::exchange::{
     CapturedFileDirectory, FileCreateOutcome, FileCreateTarget, PreparedFileCreate,
@@ -524,7 +524,7 @@ fn bounded_detail(mut detail: String) -> String {
 fn error(code: ErrorCode, detail: impl Into<String>) -> BackendError {
     BackendError::new(code, detail)
 }
-fn remote_error(failure: octarium_ui_ipc::request::RequestError) -> BackendError {
+fn remote_error(failure: octarium_ui_core::ipc::request::RequestError) -> BackendError {
     error(
         ErrorCode::UnknownOutcome,
         bounded_detail(failure.to_string()),

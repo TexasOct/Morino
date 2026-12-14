@@ -204,7 +204,7 @@ impl Registration<'_> {
 mod tests {
     use octarium_api::BackendId;
     use octarium_domain::workspace::WorkspaceId;
-    use octarium_ui_ipc::request::RequestError;
+    use octarium_ui_core::ipc::request::RequestError;
 
     use super::*;
     use crate::setup::SetupStep;

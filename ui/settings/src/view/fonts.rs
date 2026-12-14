@@ -7,7 +7,7 @@ use nsh_core::{
 use octarium_domain::settings::fonts::{
     FontPreferences, FontTarget, MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, terminal_font_size,
 };
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, weight};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, weight};
 
 use super::{
     copy::{Copy, MessageId as T},
@@ -216,7 +216,7 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                                             }
                                         })
                                         .trigger(
-                                            octarium_ui_component::input::select_trigger(
+                                            octarium_ui_kit::input::select_trigger(
                                                 "case-sensitive",
                                                 move || {
                                                     feedback
@@ -274,9 +274,9 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                 .mt(px(space::SM))
                 .style_when(move || !custom.get(), |s| s.hidden())
                 .child(
-                    octarium_ui_component::button::labeled_button(
-                        octarium_ui_component::button::ButtonTone::Secondary,
-                        octarium_ui_component::button::ButtonSize::Default,
+                    octarium_ui_kit::button::labeled_button(
+                        octarium_ui_kit::button::ButtonTone::Secondary,
+                        octarium_ui_kit::button::ButtonSize::Default,
                         "check",
                     )
                     .accessibility_label(move || Some(copy.text(T::SessionSettingsApply).into()))
@@ -295,9 +295,9 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
                     .child(text(move || copy.text(T::SessionSettingsApply))),
                 )
                 .child(
-                    octarium_ui_component::button::labeled_button(
-                        octarium_ui_component::button::ButtonTone::Secondary,
-                        octarium_ui_component::button::ButtonSize::Default,
+                    octarium_ui_kit::button::labeled_button(
+                        octarium_ui_kit::button::ButtonTone::Secondary,
+                        octarium_ui_kit::button::ButtonSize::Default,
                         "close",
                     )
                     .accessibility_label(move || Some(copy.text(T::SessionCancel).into()))
@@ -354,9 +354,9 @@ pub(super) fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement 
             move || {
                 let reset = reset.clone();
                 view().flex_row().justify_end().child(
-                    octarium_ui_component::button::labeled_button(
-                        octarium_ui_component::button::ButtonTone::Secondary,
-                        octarium_ui_component::button::ButtonSize::Default,
+                    octarium_ui_kit::button::labeled_button(
+                        octarium_ui_kit::button::ButtonTone::Secondary,
+                        octarium_ui_kit::button::ButtonSize::Default,
                         "rotate-ccw",
                     )
                     .accessibility_label(move || {
@@ -450,9 +450,9 @@ fn font_size_stepper(panel: SettingsPanel, target: FontTarget) -> impl IntoEleme
             MIN_TERMINAL_FONT_SIZE
         };
         let update = update.clone();
-        octarium_ui_component::button::icon_button(
-            octarium_ui_component::button::ButtonTone::Ghost,
-            octarium_ui_component::button::ButtonSize::Default,
+        octarium_ui_kit::button::icon_button(
+            octarium_ui_kit::button::ButtonTone::Ghost,
+            octarium_ui_kit::button::ButtonSize::Default,
             icon,
         )
         .test_id(&format!("{prefix}-font-size-{suffix}"))

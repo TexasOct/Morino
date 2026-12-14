@@ -2,7 +2,7 @@
 
 use octarium_api::{WorkspaceKey, workspace::BrowserLinksAction};
 use octarium_domain::workspace::SharedBrowserLink;
-use octarium_ui_ipc::request::{RequestError, Requests};
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 
 pub async fn browser_links(
     requests: &Requests,

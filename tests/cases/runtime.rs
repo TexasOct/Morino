@@ -20,11 +20,11 @@ use octarium_client::{ClientControl, LocalDaemon, RemoteError, RemoteWorkspace};
 type WorkspaceHandle =
     octarium_ui_workspace::runtime::WorkspaceHandle<octarium_client::RegistryCommandObservation>;
 use octarium_service_tests::process::SpawnedDaemon;
+use octarium_ui_core::ipc::async_runtime;
 use octarium_ui_git::{
     reader::{GitIntent, GitPresence, GitView},
     runtime::GitHandle,
 };
-use octarium_ui_ipc::async_runtime;
 use octarium_ui_sessions::runtime::SessionsWorkspaceOwner as _;
 use octarium_ui_workspace::snapshot::{Snapshot, Status};
 use octarium_wire::{catalog::WireWorkspaceDefinition, ids::WirePath};
@@ -65,9 +65,11 @@ fn sessions_handle(connection: &Connection) -> &octarium_ui_sessions::runtime::S
 fn wait_sessions_scoped(
     connection: &Connection,
     predicate: impl Fn(
-        &octarium_ui_runtime::scope::Scoped<octarium_ui_sessions::runtime::SessionsPublication>,
+        &octarium_ui_core::runtime::scope::Scoped<
+            octarium_ui_sessions::runtime::SessionsPublication,
+        >,
     ) -> bool,
-) -> octarium_ui_runtime::scope::Scoped<octarium_ui_sessions::runtime::SessionsPublication> {
+) -> octarium_ui_core::runtime::scope::Scoped<octarium_ui_sessions::runtime::SessionsPublication> {
     let sessions = sessions_handle(connection);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -1437,7 +1439,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         match denied.poll() {
-            Err(octarium_ui_ipc::request::RequestError::Operation(error))
+            Err(octarium_ui_core::ipc::request::RequestError::Operation(error))
                 if error.code == ErrorCode::Denied =>
             {
                 break;
@@ -1464,7 +1466,7 @@ fn git_overview_drives_visible_clients_without_fetching_history() {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         match old.poll() {
-            Err(octarium_ui_ipc::request::RequestError::Closed(reason))
+            Err(octarium_ui_core::ipc::request::RequestError::Closed(reason))
                 if reason.contains("lease ended") =>
             {
                 break;

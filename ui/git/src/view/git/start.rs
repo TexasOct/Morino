@@ -4,7 +4,7 @@
 use nsh_core::element::SubmitBehavior;
 use octarium_api::git::{GitIdentity, GitInitRequest, GitMutation, GitWorktreeCheckout};
 use octarium_i18n::message::UiValue;
-use octarium_ui_theme::style::ColorRole;
+use octarium_ui_kit::style::ColorRole;
 
 use super::*;
 use crate::reader::GitPresence;
@@ -270,9 +270,9 @@ fn card(
                     ))
                     .child(text(move || tr(copy, MessageId::GitSetupLocalOnly)).modern_secondary())
                     .child(
-                        octarium_ui_component::button::button(
-                            octarium_ui_component::button::ButtonTone::Primary,
-                            octarium_ui_component::button::ButtonSize::Default,
+                        octarium_ui_kit::button::button(
+                            octarium_ui_kit::button::ButtonTone::Primary,
+                            octarium_ui_kit::button::ButtonSize::Default,
                         )
                         .accessibility_label(move || {
                             Some(tr(copy, MessageId::GitSetupCreate).into())
@@ -316,9 +316,9 @@ fn card(
                     ))
                     .child(text(move || tr(copy, MessageId::GitSetupLocalOnly)).modern_secondary())
                     .child(
-                        octarium_ui_component::button::button(
-                            octarium_ui_component::button::ButtonTone::Primary,
-                            octarium_ui_component::button::ButtonSize::Default,
+                        octarium_ui_kit::button::button(
+                            octarium_ui_kit::button::ButtonTone::Primary,
+                            octarium_ui_kit::button::ButtonSize::Default,
                         )
                         .accessibility_label(move || {
                             Some(tr(copy, MessageId::GitSetupSaveIdentity).into())
@@ -366,9 +366,9 @@ fn card(
                         .modern_secondary(),
                     )
                     .child(
-                        octarium_ui_component::button::button(
-                            octarium_ui_component::button::ButtonTone::Primary,
-                            octarium_ui_component::button::ButtonSize::Default,
+                        octarium_ui_kit::button::button(
+                            octarium_ui_kit::button::ButtonTone::Primary,
+                            octarium_ui_kit::button::ButtonSize::Default,
                         )
                         .accessibility_label(move || {
                             Some(tr(copy, MessageId::GitSetupCommitNow).into())
@@ -424,9 +424,9 @@ fn card(
                             .items_center()
                             .gap(px(space::SM))
                             .child(
-                                octarium_ui_component::button::button(
-                                    octarium_ui_component::button::ButtonTone::Primary,
-                                    octarium_ui_component::button::ButtonSize::Default,
+                                octarium_ui_kit::button::button(
+                                    octarium_ui_kit::button::ButtonTone::Primary,
+                                    octarium_ui_kit::button::ButtonSize::Default,
                                 )
                                 .accessibility_label(move || {
                                     Some(tr(copy, MessageId::GitSetupWorktreeCreate).into())
@@ -460,9 +460,9 @@ fn card(
                                 .child(text(move || tr(copy, MessageId::GitSetupWorktreeCreate))),
                             )
                             .child(
-                                octarium_ui_component::button::button(
-                                    octarium_ui_component::button::ButtonTone::Ghost,
-                                    octarium_ui_component::button::ButtonSize::Default,
+                                octarium_ui_kit::button::button(
+                                    octarium_ui_kit::button::ButtonTone::Ghost,
+                                    octarium_ui_kit::button::ButtonSize::Default,
                                 )
                                 .accessibility_label(move || {
                                     Some(tr(copy, MessageId::GitSetupWorktreeLater).into())
@@ -506,9 +506,9 @@ fn card(
                         move || {
                             let open = open.clone();
                             let submit = submit.clone();
-                            octarium_ui_component::button::button(
-                                octarium_ui_component::button::ButtonTone::Primary,
-                                octarium_ui_component::button::ButtonSize::Default,
+                            octarium_ui_kit::button::button(
+                                octarium_ui_kit::button::ButtonTone::Primary,
+                                octarium_ui_kit::button::ButtonSize::Default,
                             )
                             .accessibility_label(move || {
                                 Some(tr(copy, MessageId::GitSetupWorktreeOpen).into())
@@ -561,9 +561,9 @@ fn card(
                             .items_center()
                             .gap(px(space::SM))
                             .child(
-                                octarium_ui_component::button::button(
-                                    octarium_ui_component::button::ButtonTone::Primary,
-                                    octarium_ui_component::button::ButtonSize::Default,
+                                octarium_ui_kit::button::button(
+                                    octarium_ui_kit::button::ButtonTone::Primary,
+                                    octarium_ui_kit::button::ButtonSize::Default,
                                 )
                                 .accessibility_label(move || {
                                     Some(tr(copy, MessageId::GitSetupRemoteAdd).into())
@@ -591,9 +591,9 @@ fn card(
                                 .child(text(move || tr(copy, MessageId::GitSetupRemoteAdd))),
                             )
                             .child(
-                                octarium_ui_component::button::button(
-                                    octarium_ui_component::button::ButtonTone::Ghost,
-                                    octarium_ui_component::button::ButtonSize::Default,
+                                octarium_ui_kit::button::button(
+                                    octarium_ui_kit::button::ButtonTone::Ghost,
+                                    octarium_ui_kit::button::ButtonSize::Default,
                                 )
                                 .accessibility_label(move || {
                                     Some(tr(copy, MessageId::GitSetupLater).into())
@@ -627,9 +627,9 @@ fn card(
             move || {
                 let submit = tool_submit.clone();
                 card_frame(copy).child(
-                    octarium_ui_component::button::button(
-                        octarium_ui_component::button::ButtonTone::Ghost,
-                        octarium_ui_component::button::ButtonSize::Default,
+                    octarium_ui_kit::button::button(
+                        octarium_ui_kit::button::ButtonTone::Ghost,
+                        octarium_ui_kit::button::ButtonSize::Default,
                     )
                     .accessibility_label(move || Some(tr(copy, MessageId::GitSetupRetry).into()))
                     .on_press(move || admit(&model, &submit, || GitAction::Probe))
@@ -667,7 +667,7 @@ fn created_worktree(model: &Prop<GitView>) -> String {
 }
 
 fn field(copy: GitCopy, label: MessageId, value: Signal<String>, focus: bool) -> View {
-    use octarium_ui_component::input::{labeled_field, text_field, yield_keyboard_on_focus};
+    use octarium_ui_kit::input::{labeled_field, text_field, yield_keyboard_on_focus};
 
     labeled_field(
         move || tr(copy, label),
@@ -706,9 +706,9 @@ fn details(model: Prop<GitView>, copy: GitCopy, submit: Submit) -> impl IntoElem
             move || model.with(|m| matches!(m.presence, GitPresence::Failed)),
             move || {
                 let submit = submit.clone();
-                octarium_ui_component::button::button(
-                    octarium_ui_component::button::ButtonTone::Ghost,
-                    octarium_ui_component::button::ButtonSize::Default,
+                octarium_ui_kit::button::button(
+                    octarium_ui_kit::button::ButtonTone::Ghost,
+                    octarium_ui_kit::button::ButtonSize::Default,
                 )
                 .accessibility_label(move || Some(tr(copy, MessageId::GitSetupRetry).into()))
                 .on_press(move || admit(&model, &submit, || GitAction::Probe))

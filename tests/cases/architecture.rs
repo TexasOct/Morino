@@ -160,3 +160,38 @@ fn app_host_is_the_only_client_feature_catalog() {
     }
     assert!(app_host.contains("install_plugins"));
 }
+
+#[test]
+fn retired_legacy_ui_crates_are_removed() {
+    let ui = workspace_root().join("ui");
+    for retired in ["window", "plugin", "plugin-wire"] {
+        assert!(
+            !ui.join(retired).exists(),
+            "retired crate directory remains: ui/{retired}"
+        );
+    }
+}
+
+#[test]
+fn ui_core_stays_nsh_and_surface_free() {
+    let manifest = source(&workspace_root().join("ui/core/Cargo.toml"));
+    let production = manifest
+        .split("[dev-dependencies]")
+        .next()
+        .unwrap_or_default();
+    for forbidden in ["nsh-", "octarium-ui-surface", "octarium-ui-kit"] {
+        assert!(
+            !production.contains(forbidden),
+            "ui/core must remain headless and NSH/UI-free, found {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn ui_terminal_stays_decoupled_from_ui_text() {
+    let manifest = source(&member_path("octarium-ui-terminal").join("Cargo.toml"));
+    assert!(
+        !manifest.contains("octarium-ui-text"),
+        "ui/terminal must consume file_links from octarium-ui-kit without depending on octarium-ui-text"
+    );
+}

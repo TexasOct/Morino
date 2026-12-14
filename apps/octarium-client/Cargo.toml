@@ -57,20 +57,15 @@ octarium-store.workspace        = true
 octarium-sync.workspace         = true
 octarium-transport.workspace    = true
 octarium-ui-browser.workspace   = true
-octarium-ui-component.workspace = true
+octarium-ui-core.workspace      = true
 octarium-ui-files.workspace     = true
 octarium-ui-git.workspace       = true
-octarium-ui-ipc.workspace       = true
-octarium-ui-message.workspace   = true
-octarium-ui-runtime.workspace   = true
+octarium-ui-kit.workspace       = true
 octarium-ui-sessions.workspace  = true
 octarium-ui-settings.workspace  = true
-octarium-ui-store.workspace     = true
 octarium-ui-surface.workspace   = true
 octarium-ui-syntax.workspace    = true
 octarium-ui-terminal.workspace  = true
-octarium-ui-text.workspace      = true
-octarium-ui-theme               = { workspace = true, default-features = false }
 octarium-ui-workspace.workspace = true
 octarium-wire.workspace         = true
 
@@ -197,4 +192,5 @@ required-features = ["gpui-probes"]
 octarium-ui-files    = { workspace = true, features = ["test-support"] }
 octarium-ui-git      = { workspace = true, features = ["test-support"] }
 octarium-ui-terminal = { workspace = true, features = ["test-support"] }
+octarium-ui-text.workspace = true
 octarium-store       = { workspace = true, features = ["test-support"] }

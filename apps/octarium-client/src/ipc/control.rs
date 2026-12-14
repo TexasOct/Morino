@@ -103,7 +103,7 @@ impl ClientControl {
 
     /// Fetch the migration artifact through the original control lane.
     pub fn client_import(&self, backend: &octarium_api::BackendId) -> Result<Vec<u8>, RemoteError> {
-        Ok(octarium_ui_store::client_import::fetch(
+        Ok(octarium_ui_core::store::client_import::fetch(
             &self.client.requests,
             backend,
         )?)
@@ -114,7 +114,10 @@ impl ClientControl {
         &self,
         backend: &octarium_api::BackendId,
     ) -> Result<Vec<u8>, RemoteError> {
-        Ok(octarium_ui_store::client_import::fetch_async(&self.client.requests, backend).await?)
+        Ok(
+            octarium_ui_core::store::client_import::fetch_async(&self.client.requests, backend)
+                .await?,
+        )
     }
 
     /// Select a live control lane before admitting a NEW operation. This is a

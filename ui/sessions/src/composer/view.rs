@@ -37,7 +37,7 @@ pub use source_editor::{SourceEditor, SourceEditorEvent, source_editor};
 /// Window-owned transient feedback sink; session state keeps the original result.
 #[derive(Clone)]
 pub struct ComposerFeedback(
-    pub Rc<dyn Fn(octarium_i18n::message::UiText, octarium_ui_theme::design::FeedbackLevel)>,
+    pub Rc<dyn Fn(octarium_i18n::message::UiText, octarium_ui_kit::design::FeedbackLevel)>,
 );
 
 /// Optional ref attached to the composer card surface for send-flight origin measurement.
@@ -50,7 +50,7 @@ fn observe_feedback<K: PartialEq + 'static>(
         K,
         Vec<(
             octarium_i18n::message::UiText,
-            octarium_ui_theme::design::FeedbackLevel,
+            octarium_ui_kit::design::FeedbackLevel,
         )>,
     ) + 'static,
 ) {
@@ -70,7 +70,7 @@ fn observe_feedback<K: PartialEq + 'static>(
                             K,
                             Vec<(
                                 octarium_i18n::message::UiText,
-                                octarium_ui_theme::design::FeedbackLevel,
+                                octarium_ui_kit::design::FeedbackLevel,
                             )>,
                         )| {
                             previous.0 == next.0 && previous.1.contains(&(message.clone(), *level))

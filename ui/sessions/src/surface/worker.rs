@@ -1,26 +1,37 @@
 //! Attach the worker mailbox to the same window state the providers read.
-use std::{cell::OnceCell, collections::HashSet, marker::PhantomData, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::{HashMap, HashSet},
+    marker::PhantomData,
+    rc::Rc,
+};
 
-use nsh_core::prelude::{Signal, batch, cleanup, effect, signal};
-use octarium_api::{SessionKey, WorkspaceKey};
-use octarium_ui_runtime::{
-    scope::ScopeStamp,
-    surface_worker::{PluginWorker, SurfaceUpdates},
-    worker::RuntimeEnv,
+use nsh_core::prelude::{
+    Memo, Signal, SignalEquals, Stored, batch, cleanup, computed, effect, signal, signal_with,
+    stored,
 };
-use octarium_ui_surface::plugin::{
-    DemandKey, DemandLedger, Worker, WorkerCx, WorkerHandle, WorkerRegistry,
+use octarium_api::{ServiceId, SessionKey, WorkspaceKey};
+use octarium_ui_core::runtime::{
+    scope::{ScopeStamp, SurfaceUpdates},
+    worker::{RuntimeEnv, WorkerPlugin},
 };
-use octarium_ui_theme::brand::AgentMark;
+use octarium_ui_kit::{brand::AgentMark, style::StatusLight};
+use octarium_ui_surface::{
+    frame::activity::Ledger,
+    plugin::{
+        DemandKey, DemandLedger, HandedOffWorker, Worker, WorkerCx, WorkerHandle, WorkerRegistry,
+    },
+};
 
 use crate::{
     runtime::{SessionsHandle, SessionsWorkspaceOwner},
-    window::SessionsWindowState,
+    window::{SessionsWindowState, tab::SessionActivityTracker},
 };
 
 use super::SessionsPlugin;
 
 pub(super) type SharedState = Rc<OnceCell<Rc<SessionBinding>>>;
+type SessionLedger = Ledger<SessionKey, (ServiceId, Option<u64>)>;
 
 pub(super) struct SessionBinding {
     pub drafts: super::draft::Drafts,
@@ -30,12 +41,16 @@ pub(super) struct SessionBinding {
     pub agents: Signal<Option<(WorkspaceKey, Vec<&'static AgentMark>)>>,
     pub awaiting_create: Signal<Option<u64>>,
     pub awaiting_leaf: Signal<Option<octarium_ui_surface::frame::LeafId>>,
+    pub activity: Stored<Signal<SessionLedger>>,
+    activity_tracker: RefCell<SessionActivityTracker>,
+    reading_sessions: RefCell<HashSet<SessionKey>>,
+    last_activity_workspace: RefCell<Option<WorkspaceKey>>,
 }
 
 impl SessionBinding {
     pub(super) fn new(handle: Option<SessionsHandle>) -> Rc<Self> {
         let window = SessionsWindowState::new(handle.as_ref());
-        Rc::new(Self {
+        let binding = Rc::new(Self {
             drafts: super::draft::Drafts::new(),
             window,
             handle,
@@ -43,13 +58,125 @@ impl SessionBinding {
             agents: signal(None),
             awaiting_create: signal(None),
             awaiting_leaf: signal(None),
+            activity: stored(signal_with(Ledger::default(), SignalEquals::Never)),
+            activity_tracker: RefCell::new(SessionActivityTracker::default()),
+            reading_sessions: RefCell::new(HashSet::new()),
+            last_activity_workspace: RefCell::new(None),
+        });
+        let weak = Rc::downgrade(&binding);
+        effect(move || {
+            if let Some(binding) = weak.upgrade() {
+                binding.sync_activity();
+            }
+        });
+        binding
+    }
+
+    fn sync_activity(&self) {
+        let scope = self.scope.get();
+        let Some(activity_sig) = self.activity.try_with(|sig| *sig) else {
+            return;
+        };
+        let mut next = activity_sig.get_untracked();
+        {
+            let mut last_ws = self.last_activity_workspace.borrow_mut();
+            if *last_ws != scope.workspace {
+                if let Some(prev) = last_ws.as_ref() {
+                    next.release_where(|session| &session.workspace == prev);
+                }
+                *last_ws = scope.workspace.clone();
+            }
+        }
+        let reading = self.reading_sessions.borrow().clone();
+        let mut observed = Vec::new();
+        let mut retired = Vec::new();
+        self.window.store.with(|store| {
+            let mut tracker = self.activity_tracker.borrow_mut();
+            tracker.collect(
+                scope.service.is_some(),
+                scope.request,
+                scope.service.as_ref(),
+                scope.workspace.as_ref(),
+                &store.rows,
+                &store.session_tabs,
+                |(_, resource)| match resource {
+                    octarium_api::identity::ResourceKey::Session(key) => reading.contains(key),
+                    _ => false,
+                },
+                |service, incarnation| (service, incarnation),
+                |(_, resource), obs| {
+                    if let octarium_api::identity::ResourceKey::Session(key) = resource {
+                        observed.push((key, obs));
+                    }
+                },
+                |(_, resource)| {
+                    if let octarium_api::identity::ResourceKey::Session(key) = resource {
+                        retired.push(key);
+                    }
+                },
+            );
+        });
+        for (key, obs) in observed {
+            let is_reading = reading.contains(&key);
+            next.observe(key, obs, is_reading);
+        }
+        for key in retired {
+            next.close(&key);
+        }
+        if activity_sig.with_untracked(|current| *current != next) {
+            activity_sig.set(next);
+        }
+    }
+
+    pub(super) fn set_reading(&self, key: &SessionKey, reading: bool) {
+        {
+            let mut set = self.reading_sessions.borrow_mut();
+            if reading {
+                set.insert(key.clone());
+            } else {
+                set.remove(key);
+            }
+        }
+        if reading && let Some(activity_sig) = self.activity.try_with(|sig| *sig) {
+            let mut next = activity_sig.get_untracked();
+            next.read(key);
+            if activity_sig.with_untracked(|current| *current != next) {
+                activity_sig.set(next);
+            }
+        }
+    }
+
+    pub(super) fn tab_status(&self, key: Option<SessionKey>) -> Memo<StatusLight> {
+        let activity = self.activity;
+        computed(move || {
+            key.as_ref().map_or(StatusLight::Normal, |session| {
+                activity
+                    .try_with(|sig| sig.with(|ledger| ledger.indicator(session).status))
+                    .unwrap_or(StatusLight::Normal)
+            })
         })
+    }
+
+    pub(super) fn workspace_statuses(&self) -> HashMap<WorkspaceKey, StatusLight> {
+        self.activity
+            .try_with(|sig| {
+                sig.with(|ledger| {
+                    ledger
+                        .aggregate_by_group(|session| Some(session.workspace.clone()))
+                        .into_iter()
+                        .filter(|(_, status)| *status != StatusLight::Normal)
+                        .collect()
+                })
+            })
+            .unwrap_or_default()
     }
 
     fn poll(&self, scope: &ScopeStamp) {
         let Some(handle) = &self.handle else { return };
-        let publication = handle.take_for_scope(scope);
         let changed = self.scope.with_untracked(|old| !old.matches(scope));
+        let publication = handle
+            .take_for_scope(scope)
+            .or_else(|| changed.then(|| handle.snapshot_for_scope(scope)).flatten());
         batch(|| {
             self.window.prune_disposed_composers();
             self.window.submit_composers();
@@ -77,7 +204,7 @@ impl SessionBinding {
                         && let Some(mark) = tabs
                             .get(&row.key)
                             .and_then(|tab| tab.settings_agent.as_deref())
-                            .and_then(octarium_ui_theme::brand::agent_mark)
+                            .and_then(octarium_ui_kit::brand::agent_mark)
                         && !marks.contains(&mark)
                     {
                         marks.push(mark);
@@ -155,7 +282,7 @@ impl<O: SessionsWorkspaceOwner> Worker for SessionsWorker<O> {
         let window = state.window.clone();
         cleanup(move || window.cleanup_composers());
         updates.register(move |scope| state.poll(scope));
-        Box::new(PluginWorker::new(Box::new(worker))).start(cx)
+        HandedOffWorker::<Box<dyn WorkerPlugin>>::boxed(Box::new(worker))
     }
 }
 

@@ -6,7 +6,7 @@ use std::{future::Future, path::PathBuf, pin::Pin, rc::Rc};
 use nsh_base::{SelectItem, SelectValue};
 use nsh_core::prelude::*;
 use octarium_domain::settings::syntax::SyntaxThemePreferences;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::{
     copy::{Copy, MessageId as T},
@@ -398,8 +398,8 @@ impl SyntaxResourceState {
         }
     }
 
-    pub(super) fn local_level(&self) -> octarium_ui_theme::design::FeedbackLevel {
-        use octarium_ui_theme::design::FeedbackLevel as L;
+    pub(super) fn local_level(&self) -> octarium_ui_kit::design::FeedbackLevel {
+        use octarium_ui_kit::design::FeedbackLevel as L;
         match &self.local {
             LocalOperation::NotStarted { .. } | LocalOperation::Rejected { .. } => L::Error,
             LocalOperation::Unavailable { .. } | LocalOperation::Unconfirmed { .. } => L::Warning,
@@ -408,8 +408,8 @@ impl SyntaxResourceState {
             _ => L::Info,
         }
     }
-    pub(super) fn external_level(&self) -> octarium_ui_theme::design::FeedbackLevel {
-        use octarium_ui_theme::design::FeedbackLevel as L;
+    pub(super) fn external_level(&self) -> octarium_ui_kit::design::FeedbackLevel {
+        use octarium_ui_kit::design::FeedbackLevel as L;
         match self.external.as_ref().map(|operation| &operation.state) {
             Some(SyntaxOperationState::Rejected { .. }) => L::Error,
             Some(SyntaxOperationState::Unconfirmed) => L::Warning,
@@ -573,7 +573,7 @@ pub(super) fn row(panel: SettingsPanel, dark: bool) -> impl IntoElement {
     view()
         .flex_col()
         .modern_type(style::typography::SETTINGS_ROW)
-        .child(octarium_ui_component::row::setting_row(
+        .child(octarium_ui_kit::row::setting_row(
             move || copy.text(title),
             Some(move || stored_text(copy, &feedback.get(), catalog.get().as_ref(), dark)),
             options(panel, dark),
@@ -650,7 +650,7 @@ fn options(panel: SettingsPanel, dark: bool) -> impl IntoElement {
             }
         })
         .trigger(
-            octarium_ui_component::input::select_trigger(
+            octarium_ui_kit::input::select_trigger(
                 "code",
                 move || {
                     let Some(id) = stored_id(&feedback.get().preferences.syntax, dark) else {
@@ -746,7 +746,7 @@ fn action_buttons(
     let composing = panel.interaction_blocked();
     let picking = panel.syntax_picker_open;
     let import_panel = panel;
-    use octarium_ui_component::button::{ButtonSize, ButtonTone, labeled_button};
+    use octarium_ui_kit::button::{ButtonSize, ButtonTone, labeled_button};
 
     view()
         .flex_row()

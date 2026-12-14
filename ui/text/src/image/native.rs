@@ -9,7 +9,7 @@ use nsh_base::{
     theme,
 };
 use nsh_core::prelude::*;
-use octarium_ui_theme::style::{
+use octarium_ui_kit::style::{
     self, ColorRole, ModernStyled, dimension, shape, space, surface, typography,
 };
 
@@ -735,9 +735,9 @@ fn transcript_tile_size(edge: f32, width: f32, raster_w: u32, raster_h: u32) -> 
 // Local image controls have one presentation owner, with semantic NSH button
 // behavior and theme-derived pointer, keyboard-focus and pressed feedback.
 fn action() -> nsh_base::ButtonElement {
-    octarium_ui_component::button::button(
-        octarium_ui_component::button::ButtonTone::Secondary,
-        octarium_ui_component::button::ButtonSize::Default,
+    octarium_ui_kit::button::button(
+        octarium_ui_kit::button::ButtonTone::Secondary,
+        octarium_ui_kit::button::ButtonSize::Default,
     )
 }
 

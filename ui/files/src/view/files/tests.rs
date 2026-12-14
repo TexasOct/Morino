@@ -62,7 +62,7 @@ pub(super) fn model() -> Model {
 }
 #[component]
 fn Fixture() -> impl IntoElement {
-    let occlusion = octarium_ui_theme::occlusion::Occlusion::install();
+    let occlusion = octarium_ui_kit::occlusion::Occlusion::install();
     provide_context(super::super::FilesFeedback(Rc::new(|message, _level| {
         FEEDBACK.with(|messages| messages.borrow_mut().push(message));
     })));
@@ -357,7 +357,7 @@ fn root_refresh_button_stays_borderless_and_keeps_keyboard_feedback_in_both_them
         assert!(ui.accessibility[&root].state.disabled);
         assert_eq!(
             ui.styles[&root].opacity,
-            octarium_ui_theme::design::state::DISABLED_OPACITY
+            octarium_ui_kit::design::state::DISABLED_OPACITY
         );
     }
 }

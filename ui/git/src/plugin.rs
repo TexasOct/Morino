@@ -1,6 +1,6 @@
 //! Git's runtime installation entry point and installed handle.
 
-use octarium_ui_runtime::worker::{RuntimeEnv, WorkerPlugin};
+use octarium_ui_core::runtime::worker::{RuntimeEnv, WorkerPlugin};
 use tokio::sync::mpsc;
 
 use crate::runtime::Runtime;

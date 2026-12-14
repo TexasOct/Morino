@@ -5,20 +5,20 @@ use nsh_core::{keymap::When, prelude::*};
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_component::{
+use octarium_ui_kit::{
     badge::host_dot,
     button::{ButtonSize, ButtonTone, button, with_availability},
     dialog::{backdrop, card, close_button, notice, overlay},
     input::{search_field_frame, search_inner_input},
 };
-use octarium_ui_surface::{
-    frame::dialog::{Action, action, gutter, marker},
-    plugin::{GuardKind, GuardLease},
-};
-use octarium_ui_theme::{
+use octarium_ui_kit::{
     occlusion::{modal as occlusion_modal, region},
     style::{self, ColorRole, ModernStyled, dimension, shape, space, typography, weight},
     viewport,
+};
+use octarium_ui_surface::{
+    frame::dialog::{Action, action, gutter, marker},
+    plugin::{GuardKind, GuardLease},
 };
 use octarium_ui_workspace::archive::{ArchiveProjection, ArchivedEntry};
 

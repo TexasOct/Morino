@@ -17,7 +17,7 @@ use crate::persistence::{layout::SurfaceLayoutStore, preferences::client_directo
 use crate::runtime::Status;
 use nsh_core::prelude::*;
 use octarium_i18n::{I18n, message::MessageId as T};
-use octarium_ui_theme::style::{
+use octarium_ui_kit::style::{
     self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, typography,
 };
 
@@ -94,6 +94,15 @@ pub(in crate::nsh) fn surface_shell(state: ShellState, copy: Locale) -> View {
 
 fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     state.bind_overlays();
+    let foreground = state.window_foreground;
+    effect(move || {
+        let active = nsh_core::element::lifecycle() == nsh_core::platform::Lifecycle::Active
+            && nsh_core::element::desktop::window_state()
+                .is_none_or(|window| window.focused && window.visible && !window.minimized);
+        if foreground.get_untracked() != active {
+            foreground.set(active);
+        }
+    });
     let shell_overlays = state.shell_overlays();
     let theme = use_context::<super::preferences::ShellTheme>().expect("shell preferences");
     shortcuts::install(&state, theme.shortcuts);
@@ -109,6 +118,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     style::install_canvas_opacity(workspace_opacity);
     let width = state.width;
     let compact = state.compact;
+    let navigation = state.navigation;
     let user_nav = state.nav_user_width;
     let nav_width = computed(move || {
         if compact.get() {
@@ -127,6 +137,13 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
     let drag = host::Drag::install();
     let gap = move || {
         px(if compact.get() {
+            0.0
+        } else {
+            dimension::CANVAS_INSET
+        })
+    };
+    let leading_gap = move || {
+        px(if compact.get() || navigation.get() {
             0.0
         } else {
             dimension::CANVAS_INSET
@@ -166,10 +183,12 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                 .child(sidebar::navigation(state.clone(), copy, nav_width))
                 .child(
                     view()
+                        .test_id("workspace-canvas")
                         .relative()
                         .flex_1()
                         .min_w(px(0.0))
                         .min_h(px(0.0))
+                        .ml(leading_gap)
                         .mr(gap)
                         .mb(gap)
                         .rounded(move || px(if compact.get() { 0.0 } else { shape::PANE }))
@@ -201,18 +220,16 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                     .child(when(
                                         move || loading.get(),
                                         move || {
-                                            octarium_ui_component::surface::loading_state(
-                                                move || {
-                                                    tr(
-                                                        copy,
-                                                        if model.with(|m| m.selected.is_some()) {
-                                                            T::StatusOpeningWorkspace
-                                                        } else {
-                                                            T::NavigatorHostConnecting
-                                                        },
-                                                    )
-                                                },
-                                            )
+                                            octarium_ui_kit::surface::loading_state(move || {
+                                                tr(
+                                                    copy,
+                                                    if model.with(|m| m.selected.is_some()) {
+                                                        T::StatusOpeningWorkspace
+                                                    } else {
+                                                        T::NavigatorHostConnecting
+                                                    },
+                                                )
+                                            })
                                         },
                                     ))
                                     .child(when(
@@ -225,7 +242,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                                     .child(when(
                                         move || !loading.get() && model.with(|m| !m.connected),
                                         move || {
-                                            octarium_ui_component::surface::empty_state(
+                                            octarium_ui_kit::surface::empty_state(
                                                 "message-square",
                                                 move || {
                                                     tr(
@@ -823,7 +840,7 @@ mod tests {
                     .on_press(move || {
                         publish_state.notifications.publish_at(
                             octarium_i18n::message::UiText::verbatim("Floating error toast"),
-                            octarium_ui_theme::design::FeedbackLevel::Error,
+                            octarium_ui_kit::design::FeedbackLevel::Error,
                         );
                     }),
             )

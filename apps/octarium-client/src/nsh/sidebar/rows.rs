@@ -2,8 +2,8 @@
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_component::menu::tooltip;
-use octarium_ui_theme::style::{
+use octarium_ui_kit::menu::tooltip;
+use octarium_ui_kit::style::{
     self, ColorRole, ModernStyled, StatusLight, dimension, space, typography, weight,
 };
 

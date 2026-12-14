@@ -5,12 +5,12 @@ use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::MessageId;
-use octarium_ui_component::button::{ButtonSize, ButtonTone, icon_button, with_availability};
+use octarium_ui_kit::button::{ButtonSize, ButtonTone, icon_button, with_availability};
+use octarium_ui_kit::style::ColorRole;
 use octarium_ui_surface::{
     frame::{NamingForm, naming_dialog},
     plugin::{GuardKind, GuardLease},
 };
-use octarium_ui_theme::style::ColorRole;
 use octarium_ui_workspace::{
     runtime::rename::{
         NameError, Phase, ProjectCapture, RenameTicket, WorkspaceCapture, validate_name,

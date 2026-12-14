@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, atomic::AtomicU64};
 
-use octarium_ui_runtime::worker::{DetachReason, WorkerEvent, WorkerHost, WorkerPlugin};
+use octarium_ui_core::runtime::worker::{DetachReason, WorkerEvent, WorkerHost, WorkerPlugin};
 
 use crate::binding::{BindingOwner, Retained};
 

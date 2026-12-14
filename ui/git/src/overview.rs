@@ -7,7 +7,7 @@ use std::{
 };
 
 use octarium_api::{ServiceId, WorkspaceKey, observe::resources::GitOverview};
-use octarium_ui_ipc::{
+use octarium_ui_core::ipc::{
     control_lane::ControlLane,
     request::{RequestError, Requests},
 };

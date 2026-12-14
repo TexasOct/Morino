@@ -73,8 +73,8 @@ pub(super) fn change_label(change: GitChange) -> MessageId {
 /// Role that tints a changed file's name. Colour carries the status on the row
 /// itself; the accessible label still states it in words. Git keeps its own
 /// tints so a tree of changes never reads as a wall of status warnings.
-pub(super) fn tone(change: GitChange) -> octarium_ui_theme::style::ColorRole {
-    use octarium_ui_theme::style::ColorRole;
+pub(super) fn tone(change: GitChange) -> octarium_ui_kit::style::ColorRole {
+    use octarium_ui_kit::style::ColorRole;
     match change {
         GitChange::Added | GitChange::Untracked => ColorRole::GitAdded,
         GitChange::Deleted => ColorRole::GitDeleted,
@@ -87,7 +87,7 @@ pub(super) fn tone(change: GitChange) -> octarium_ui_theme::style::ColorRole {
 
 #[test]
 fn file_name_tone_uses_the_git_change_roles() {
-    use octarium_ui_theme::style::ColorRole;
+    use octarium_ui_kit::style::ColorRole;
 
     for (change, role) in [
         (GitChange::Added, ColorRole::GitAdded),

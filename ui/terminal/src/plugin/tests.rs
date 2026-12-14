@@ -11,12 +11,12 @@ use octarium_api::{BackendError, BackendId, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceId;
 use octarium_protocol::{Epoch, Limits, ServerIdentity};
 use octarium_transport::TransportError;
-use octarium_ui_ipc::{
+use octarium_ui_core::ipc::{
     control_lane::ControlLane,
     outbound::Outbound,
     request::{RequestError, Requests},
 };
-use octarium_ui_runtime::{
+use octarium_ui_core::runtime::{
     scope::ScopeAttachment,
     tasks::{FeatureTasks, TaskRunner},
     worker::{DetachReason, RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},

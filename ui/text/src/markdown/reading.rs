@@ -1,7 +1,7 @@
 //! Shared visual styles for native Markdown; never rewrites the document.
 use nsh_base::text_view::{PartStyle, TextViewStyles};
 use nsh_core::{element::StyleRefinement, prelude::*};
-use octarium_ui_theme::style::{
+use octarium_ui_kit::style::{
     self, ColorRole, ModernStyled, dimension, shape, space, typography, weight,
 };
 

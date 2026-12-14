@@ -2,11 +2,9 @@
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_component::{badge::connection_dot, surface::item_card};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, shape, space, typography};
+use octarium_ui_kit::{badge::connection_dot, surface::item_card};
 use octarium_ui_surface::frame::dialog;
-use octarium_ui_theme::style::{
-    self, ColorRole, ModernStyled, dimension, shape, space, typography,
-};
 
 use super::{
     details::{HostTarget, status},

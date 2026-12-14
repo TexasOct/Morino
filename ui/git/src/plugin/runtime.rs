@@ -12,8 +12,8 @@ use std::{
 
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_sync::PoisonExt;
-use octarium_ui_ipc::request::Requests;
-use octarium_ui_runtime::{
+use octarium_ui_core::ipc::request::Requests;
+use octarium_ui_core::runtime::{
     prewarm::{PrewarmEntry, Prewarms},
     scope::{PrewarmTarget, ScopeAttachment, WorkspaceCatalog},
     tasks::TaskKey,
@@ -83,14 +83,14 @@ impl GitFeature {
         }
     }
 
-    fn current_scope(&self, active_request: u64) -> octarium_ui_runtime::scope::ScopeStamp {
+    fn current_scope(&self, active_request: u64) -> octarium_ui_core::runtime::scope::ScopeStamp {
         match &self.foreground {
-            Some(fg) => octarium_ui_runtime::scope::ScopeStamp {
+            Some(fg) => octarium_ui_core::runtime::scope::ScopeStamp {
                 request: fg.request,
                 service: Some(fg.service.clone()),
                 workspace: Some(fg.workspace.clone()),
             },
-            None => octarium_ui_runtime::scope::ScopeStamp {
+            None => octarium_ui_core::runtime::scope::ScopeStamp {
                 request: active_request,
                 service: None,
                 workspace: None,

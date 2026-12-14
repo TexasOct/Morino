@@ -11,9 +11,9 @@ use nsh_core::prelude::*;
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::MessageId as T;
 use octarium_i18n::message::UiText;
-use octarium_ui_component::button::toolbar_icon_button;
-use octarium_ui_theme::design::FeedbackLevel;
-use octarium_ui_theme::style::{ModernStyled, dimension};
+use octarium_ui_kit::button::toolbar_icon_button;
+use octarium_ui_kit::design::FeedbackLevel;
+use octarium_ui_kit::style::{ModernStyled, dimension};
 use std::{sync::mpsc::TryRecvError, time::Duration};
 
 fn finish(pending: Signal<bool>, notifications: WindowNotifications, result: Result<(), String>) {
@@ -37,7 +37,7 @@ pub(in crate::nsh) fn create(
     let target = project.clone();
     let available =
         computed(move || model.with(|m| m.project_create_scope(backend.as_ref(), &target)));
-    use octarium_ui_component::menu::{menu_separator, reactive_menu_item};
+    use octarium_ui_kit::menu::{menu_separator, reactive_menu_item};
     use octarium_ui_workspace::registry::{WorktreeBranch, WorktreeSource};
     use std::rc::Rc;
     let connection = state.link.connection.clone();
@@ -101,7 +101,7 @@ pub(in crate::nsh) fn create(
     let capture = signal(None);
     let visit = signal(0_u64);
     let current = computed(move || capture.get().is_some() && capture.get() == available.get());
-    octarium_ui_theme::occlusion::menu()
+    octarium_ui_kit::occlusion::menu()
         .popup_style(|s| s.modern_menu_card())
         .trigger(
             toolbar_icon_button("plus", dimension::TITLEBAR_ACTION)

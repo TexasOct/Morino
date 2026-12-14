@@ -21,20 +21,20 @@ pub trait BindingOwner {
     fn pty_opener(&self) -> PtyOpener;
 }
 
-impl<W: octarium_ui_runtime::scope::WorkspaceAccess> BindingOwner for W {
+impl<W: octarium_ui_core::runtime::scope::WorkspaceAccess> BindingOwner for W {
     fn observation_service(&self) -> ServiceId {
         self.service_id().clone()
     }
 
     fn is_live(&self) -> bool {
-        octarium_ui_runtime::scope::WorkspaceAccess::is_live(self)
+        octarium_ui_core::runtime::scope::WorkspaceAccess::is_live(self)
     }
 
     fn pty_opener(&self) -> PtyOpener {
-        let lane =
-            octarium_ui_runtime::scope::shared_client_resource(self, |requests, connector| {
-                crate::daemon::PtyLane::new(requests.clone(), connector)
-            });
+        let lane = octarium_ui_core::runtime::scope::shared_client_resource(
+            self,
+            |requests, connector| crate::daemon::PtyLane::new(requests.clone(), connector),
+        );
         PtyOpener::new(
             lane,
             self.key().clone(),

@@ -1,8 +1,8 @@
 //! Per-message overrides for technical payloads and local file links.
 use nsh_base::text_view::{PartStyle, TextViewStyles};
 use nsh_core::{element::StyleRefinement, prelude::*};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
 use octarium_ui_text::markdown::reading_styles;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space, typography};
 
 fn part(style: StyleRefinement) -> Option<PartStyle> {
     Some(nsh_core::element::Style::from(style).into())

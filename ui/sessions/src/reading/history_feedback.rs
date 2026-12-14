@@ -3,7 +3,7 @@
 use crate::reading::transcript::{HistoryLoad, PagingFeedback};
 use nsh_core::{element::timer, prelude::*};
 use octarium_i18n::message::MessageId;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
 
 pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
     let PagingFeedback {
@@ -42,27 +42,25 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                 when(
                     move || visible.try_get() == Some(true),
                     move || {
-                        octarium_ui_component::badge::pill(
-                            octarium_ui_component::badge::BadgeTone::Neutral,
-                        )
-                        .h(px(26.0))
-                        .py(px(0.0))
-                        .justify_center()
-                        .pointer_events(PointerEvents::None)
-                        .bg(style::color(ColorRole::Overlay))
-                        .border_color(style::color(ColorRole::SoftBorder))
-                        .shadow_sm()
-                        .accessible(true)
-                        .role(AccessibilityRole::Progressbar)
-                        .label(move || {
-                            copy.with(|i18n| {
-                                i18n.borrow_mut().tr(MessageId::SessionHistoryLoading, &[])
+                        octarium_ui_kit::badge::pill(octarium_ui_kit::badge::BadgeTone::Neutral)
+                            .h(px(26.0))
+                            .py(px(0.0))
+                            .justify_center()
+                            .pointer_events(PointerEvents::None)
+                            .bg(style::color(ColorRole::Overlay))
+                            .border_color(style::color(ColorRole::SoftBorder))
+                            .shadow_sm()
+                            .accessible(true)
+                            .role(AccessibilityRole::Progressbar)
+                            .label(move || {
+                                copy.with(|i18n| {
+                                    i18n.borrow_mut().tr(MessageId::SessionHistoryLoading, &[])
+                                })
                             })
-                        })
-                        .child(
-                            style::wave_dots(3.8, 12.0, || true)
-                                .accessibility_elements_hidden(true),
-                        )
+                            .child(
+                                style::wave_dots(3.8, 12.0, || true)
+                                    .accessibility_elements_hidden(true),
+                            )
                     },
                 )
             },
@@ -82,9 +80,9 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
             },
             move || {
                 let retry = retry.clone();
-                octarium_ui_component::button::button(
-                    octarium_ui_component::button::ButtonTone::Secondary,
-                    octarium_ui_component::button::ButtonSize::Compact,
+                octarium_ui_kit::button::button(
+                    octarium_ui_kit::button::ButtonTone::Secondary,
+                    octarium_ui_kit::button::ButtonSize::Compact,
                 )
                 .h(px(26.0))
                 .px(px(space::MD))
@@ -138,18 +136,16 @@ pub fn history_feedback(feedback: PagingFeedback) -> impl IntoElement {
                     .justify_center()
                     .pointer_events(PointerEvents::None)
                     .child(
-                        octarium_ui_component::badge::pill(
-                            octarium_ui_component::badge::BadgeTone::Warning,
-                        )
-                        .child(
-                            text(move || {
-                                copy.with(|i18n| {
-                                    i18n.borrow_mut().tr(MessageId::SessionHistoryGap, &[])
+                        octarium_ui_kit::badge::pill(octarium_ui_kit::badge::BadgeTone::Warning)
+                            .child(
+                                text(move || {
+                                    copy.with(|i18n| {
+                                        i18n.borrow_mut().tr(MessageId::SessionHistoryGap, &[])
+                                    })
                                 })
-                            })
-                            .text_color(style::color(ColorRole::Body))
-                            .modern_type(typography::TOOL_META),
-                        ),
+                                .text_color(style::color(ColorRole::Body))
+                                .modern_type(typography::TOOL_META),
+                            ),
                     )
             },
         ))

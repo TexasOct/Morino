@@ -1,11 +1,11 @@
 //! One retained Settings document, with a directory that reveals stable anchors.
 use nsh_core::{element::Composition, prelude::*};
-use octarium_ui_component::{
+use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, labeled_button},
     input::{search_field_frame, search_inner_input},
     row::section_heading,
 };
-use octarium_ui_theme::{
+use octarium_ui_kit::{
     design::{breakpoint, weight},
     style::{self, ColorRole, ModernStyled, dimension, space, typography},
 };
@@ -139,7 +139,7 @@ pub(super) fn sidebar(panel: SettingsPanel) -> impl IntoElement {
             }),
         )
         .child(
-            octarium_ui_theme::style::quiet_scroll()
+            octarium_ui_kit::style::quiet_scroll()
                 .flex_1()
                 .min_h(px(0.0))
                 .child(
@@ -434,7 +434,7 @@ pub(super) fn page(panel: SettingsPanel) -> impl IntoElement {
     let copy = panel.copy;
     let save = panel.clone();
     let blocked = panel.interaction_blocked();
-    octarium_ui_theme::style::quiet_scroll()
+    octarium_ui_kit::style::quiet_scroll()
         .test_id("settings-document")
         .element_ref(&document.viewport)
         .on_layout(move |bounds: &Bounds<Points>| document.viewport_layout(bounds))

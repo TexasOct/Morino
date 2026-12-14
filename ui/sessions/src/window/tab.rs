@@ -18,11 +18,11 @@ use nsh_core::prelude::*;
 use octarium_domain::RuntimeState;
 use octarium_domain::workspace::TerminalAgentKind;
 use octarium_i18n::message::{MessageId, UiText, UiValue};
-use octarium_ui_surface::frame::close::{CloseKind, ClosePrompt, ClosePromptItem};
-use octarium_ui_theme::{
+use octarium_ui_kit::{
     brand::{self, AgentMark},
     style,
 };
+use octarium_ui_surface::frame::close::{CloseKind, ClosePrompt, ClosePromptItem};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RenameError {

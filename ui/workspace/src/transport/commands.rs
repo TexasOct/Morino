@@ -15,7 +15,7 @@ use octarium_api::{
     requests::{AdmittedRequest, Completion, RequestQueue, RequestReceiver, RequestSequence},
 };
 use octarium_sync::PoisonExt;
-use octarium_ui_ipc::{
+use octarium_ui_core::ipc::{
     async_runtime,
     request::{RequestError, Requests},
 };

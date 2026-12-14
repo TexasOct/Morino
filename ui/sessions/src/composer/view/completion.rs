@@ -2,7 +2,7 @@
 //! [`crate::composer::completion`]; this module only renders them.
 
 use nsh_core::prelude::*;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 use crate::composer::{completion::Intent, state::Composer};
 
@@ -17,7 +17,7 @@ pub(super) fn panel(state: Composer, available_height: Signal<f32>) -> impl Into
             current.get().map(|row| row.key.clone()),
             vec![(
                 octarium_i18n::message::UiText::verbatim(warning.get()),
-                octarium_ui_theme::design::FeedbackLevel::Warning,
+                octarium_ui_kit::design::FeedbackLevel::Warning,
             )],
         )
     });
@@ -36,8 +36,8 @@ pub(super) fn panel(state: Composer, available_height: Signal<f32>) -> impl Into
         .mb(px(dimension::COMPLETION_BOTTOM))
         .child(preview(selection))
         .child(
-            octarium_ui_component::menu::overlay_card().w_full().child(
-                octarium_ui_theme::style::quiet_scroll()
+            octarium_ui_kit::menu::overlay_card().w_full().child(
+                octarium_ui_kit::style::quiet_scroll()
                     .element_ref(&viewport)
                     .w_full()
                     .max_h(move || px(menu_height(available_height.get())))
@@ -96,7 +96,7 @@ pub(super) fn panel(state: Composer, available_height: Signal<f32>) -> impl Into
 }
 
 fn preview(selection: Memo<Option<Intent>>) -> View {
-    octarium_ui_component::menu::overlay_card()
+    octarium_ui_kit::menu::overlay_card()
         .flex_col()
         .items_start()
         .w_full()

@@ -10,7 +10,7 @@ use octarium_api::{
 };
 use octarium_domain::RuntimeState;
 use octarium_i18n::message::UiText;
-use octarium_ui_theme::design::FeedbackLevel;
+use octarium_ui_kit::design::FeedbackLevel;
 
 use crate::controller::drafts::composer::Composers;
 

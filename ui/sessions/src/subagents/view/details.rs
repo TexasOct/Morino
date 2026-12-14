@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use nsh_core::prelude::*;
 use octarium_domain::session::subagents::{SubagentNodeKind, SubagentState};
 use octarium_i18n::message::MessageId;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, typography};
 
 use super::{
     copy::{SubagentsCopy, tr},
@@ -137,9 +137,9 @@ impl Details {
             .px(px(dimension::INSPECTOR_TOOLBAR_INSET_X))
             .pb(px(dimension::INSPECTOR_TOOLBAR_INSET_BOTTOM))
             .child(
-                octarium_ui_component::button::labeled_button(
-                    octarium_ui_component::button::ButtonTone::Secondary,
-                    octarium_ui_component::button::ButtonSize::Default,
+                octarium_ui_kit::button::labeled_button(
+                    octarium_ui_kit::button::ButtonTone::Secondary,
+                    octarium_ui_kit::button::ButtonSize::Default,
                     "refresh-cw",
                 )
                 .disabled_style(move |s| {
@@ -220,9 +220,9 @@ impl Details {
                 {
                     let level =
                         self.current.get().map_or(
-                            octarium_ui_theme::design::FeedbackLevel::Info,
+                            octarium_ui_kit::design::FeedbackLevel::Info,
                             |current| {
-                                use octarium_ui_theme::design::FeedbackLevel as L;
+                                use octarium_ui_kit::design::FeedbackLevel as L;
                                 let inspection = &current.source.view.inspection;
                                 if self.local_error.get().is_some_and(
                                     |(identity, generation, _)| {
@@ -350,11 +350,11 @@ impl Details {
                 },
             ))
             .child(
-                octarium_ui_theme::style::quiet_scroll()
+                octarium_ui_kit::style::quiet_scroll()
                     .horizontal()
                     .min_w(px(0.0))
                     .child(
-                        octarium_ui_component::control::segmented_track()
+                        octarium_ui_kit::control::segmented_track()
                             .child(segment(
                                 copy,
                                 composing,
@@ -409,7 +409,7 @@ impl Details {
                     .child(reading::child_conversation(conversation, copy)),
             )
             .child(
-                octarium_ui_component::surface::code_box()
+                octarium_ui_kit::surface::code_box()
                     .mt(px(style::space::SM))
                     .style_when(
                         move || self.tab.get() == Tab::Transcript,
@@ -440,7 +440,7 @@ impl Details {
     }
 
     fn fact(self, copy: SubagentsCopy, label: MessageId) -> impl IntoElement {
-        octarium_ui_component::row::key_value_row(
+        octarium_ui_kit::row::key_value_row(
             move || tr(copy, label),
             move || {
                 self.current

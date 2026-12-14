@@ -2,10 +2,10 @@
 //! owns the focus, dismissal, and native-occlusion lifetime.
 
 use nsh_core::{element::input, prelude::*};
-use octarium_ui_component::{dialog as shared, input::placeholder_quiet};
-use octarium_ui_theme::style::{
+use octarium_ui_kit::style::{
     self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography,
 };
+use octarium_ui_kit::{dialog as shared, input::placeholder_quiet};
 
 pub use shared::{actions, backdrop, card, close_button, gutter, heading, marker, notice, overlay};
 

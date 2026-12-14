@@ -5,7 +5,7 @@ use std::sync::{Arc, atomic::Ordering, mpsc};
 use std::sync::{Mutex, atomic::AtomicUsize};
 
 use octarium_logging::Logger;
-use octarium_ui_runtime::worker::RuntimeEnv;
+use octarium_ui_core::runtime::worker::RuntimeEnv;
 
 use crate::{
     controller::{DraftFactory, SessionDraftStore, mailbox},

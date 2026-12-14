@@ -1,9 +1,0 @@
-[package]
-edition.workspace = true
-name              = "octarium-ui-component"
-version.workspace = true
-
-[dependencies]
-nsh-base.workspace          = true
-nsh-core.workspace          = true
-octarium-ui-theme.workspace = true

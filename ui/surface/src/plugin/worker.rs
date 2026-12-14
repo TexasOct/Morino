@@ -5,7 +5,7 @@
 //! which feature a worker belongs to. Handles are published into the service
 //! container by the worker itself.
 
-use std::{any::Any, collections::BTreeMap, rc::Rc, sync::Arc};
+use std::{any::Any, collections::BTreeMap, rc::Rc, sync::Mutex};
 
 use crate::plugin::ServiceContainer;
 
@@ -17,7 +17,6 @@ pub struct WorkerCx {
     pub environment: Rc<dyn Any>,
     /// Shared services the worker may read and publish into.
     pub services: ServiceContainer,
-    backend: Option<Arc<dyn super::worker_daemon::DaemonWorker>>,
 }
 
 impl WorkerCx {
@@ -25,19 +24,7 @@ impl WorkerCx {
         Self {
             environment,
             services,
-            backend: None,
         }
-    }
-
-    /// Attach the Send + Sync backend capability for off-thread work.
-    pub fn with_backend(mut self, backend: Arc<dyn super::worker_daemon::DaemonWorker>) -> Self {
-        self.backend = Some(backend);
-        self
-    }
-
-    /// The worker-side backend, when the client installed one.
-    pub fn backend(&self) -> Option<Arc<dyn super::worker_daemon::DaemonWorker>> {
-        self.backend.clone()
     }
 
     pub fn environment<T: 'static>(&self) -> Option<&T> {
@@ -93,5 +80,124 @@ impl WorkerRegistry {
             .into_iter()
             .map(|(id, worker)| (id, worker.start(cx.clone())))
             .collect()
+    }
+}
+
+/// A surface worker handle that carries a typed payload until the caller takes it.
+pub struct HandedOffWorker<T: 'static> {
+    payload: Mutex<Option<T>>,
+}
+
+impl<T: 'static> HandedOffWorker<T> {
+    pub fn new(payload: T) -> Self {
+        Self {
+            payload: Mutex::new(Some(payload)),
+        }
+    }
+
+    pub fn boxed(payload: T) -> Box<dyn WorkerHandle> {
+        Box::new(Self::new(payload))
+    }
+}
+
+impl<T: 'static> WorkerHandle for HandedOffWorker<T> {
+    fn shutdown(&self) {
+        if let Ok(mut payload) = self.payload.lock() {
+            payload.take();
+        }
+    }
+}
+
+/// Take the handed-off payload out of one started handle, if its type matches.
+pub fn take_handed_off<T: 'static>(handle: &dyn WorkerHandle) -> Option<T> {
+    let any = handle as &dyn Any;
+    let handle = any.downcast_ref::<HandedOffWorker<T>>()?;
+    handle.payload.lock().ok()?.take()
+}
+
+/// The handles and extracted payloads one start produced.
+pub type StartedWorkers<T> = (Vec<(&'static str, Box<dyn WorkerHandle>)>, Vec<T>);
+
+/// Start every registered surface worker and split the handles into extracted
+/// payloads and everything the caller keeps for shutdown.
+pub fn start_workers<T: 'static>(
+    registry: WorkerRegistry,
+    environment: Rc<dyn Any>,
+    services: ServiceContainer,
+) -> StartedWorkers<T> {
+    let cx = WorkerCx::new(environment, services);
+    let mut kept = Vec::new();
+    let mut taken = Vec::new();
+    for (id, handle) in registry.start(cx) {
+        match take_handed_off::<T>(&*handle) {
+            Some(payload) => taken.push(payload),
+            None => kept.push((id, handle)),
+        }
+    }
+    (kept, taken)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct KeptHandle;
+
+    impl WorkerHandle for KeptHandle {
+        fn shutdown(&self) {}
+    }
+
+    struct KeptWorker;
+
+    impl Worker for KeptWorker {
+        fn start(self: Box<Self>, _cx: WorkerCx) -> Box<dyn WorkerHandle> {
+            Box::new(KeptHandle)
+        }
+    }
+
+    struct PayloadWorker {
+        name: &'static str,
+    }
+
+    impl Worker for PayloadWorker {
+        fn start(self: Box<Self>, _cx: WorkerCx) -> Box<dyn WorkerHandle> {
+            HandedOffWorker::<&'static str>::boxed(self.name)
+        }
+    }
+
+    #[test]
+    fn a_handed_off_payload_is_taken_once() {
+        let mut registry = WorkerRegistry::new();
+        registry.register("counting", PayloadWorker { name: "counting" });
+        let cx = WorkerCx::new(Rc::new(()) as Rc<dyn Any>, ServiceContainer::new());
+        let handles = registry.start(cx);
+
+        assert_eq!(handles.len(), 1);
+        assert_eq!(handles[0].0, "counting");
+        let payload = take_handed_off::<&'static str>(&*handles[0].1).expect("payload");
+        assert_eq!(payload, "counting");
+        assert!(
+            take_handed_off::<&'static str>(&*handles[0].1).is_none(),
+            "taken only once"
+        );
+        handles[0].1.shutdown();
+    }
+
+    #[test]
+    fn starting_workers_splits_payloads_from_kept_handles() {
+        let mut registry = WorkerRegistry::new();
+        registry.register("plugin", PayloadWorker { name: "counting" });
+        registry.register("kept", KeptWorker);
+        let (kept, taken) = start_workers::<&'static str>(
+            registry,
+            Rc::new(()) as Rc<dyn Any>,
+            ServiceContainer::new(),
+        );
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].0, "kept");
+        assert_eq!(taken, vec!["counting"]);
+        for (_, handle) in kept {
+            handle.shutdown();
+        }
     }
 }

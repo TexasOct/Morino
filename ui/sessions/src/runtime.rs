@@ -18,13 +18,13 @@ pub trait SessionsWorkspaceOwner: Send + Sync + 'static {
     fn is_invalidated(&self) -> bool;
 }
 
-impl<W: octarium_ui_runtime::scope::WorkspaceAccess> SessionsWorkspaceOwner for W {
+impl<W: octarium_ui_core::runtime::scope::WorkspaceAccess> SessionsWorkspaceOwner for W {
     fn key(&self) -> &WorkspaceKey {
-        octarium_ui_runtime::scope::WorkspaceAccess::key(self)
+        octarium_ui_core::runtime::scope::WorkspaceAccess::key(self)
     }
 
     fn backend(&self) -> BackendHandle {
-        octarium_ui_runtime::scope::WorkspaceAccess::backend(self)
+        octarium_ui_core::runtime::scope::WorkspaceAccess::backend(self)
     }
 
     fn detail_workspace(&self) -> DetailWorkspace<'_> {
@@ -37,6 +37,6 @@ impl<W: octarium_ui_runtime::scope::WorkspaceAccess> SessionsWorkspaceOwner for 
     }
 
     fn is_invalidated(&self) -> bool {
-        octarium_ui_runtime::scope::WorkspaceAccess::is_invalidated(self)
+        octarium_ui_core::runtime::scope::WorkspaceAccess::is_invalidated(self)
     }
 }

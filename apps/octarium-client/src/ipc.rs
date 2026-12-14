@@ -18,9 +18,9 @@ pub use control::{
 };
 pub(crate) use dial::connect_local;
 #[cfg(any(target_os = "ios", target_os = "android"))]
-pub(crate) use dial::connect_local_at;
+pub use dial::connect_local_at;
 pub use dial::{LocalDaemon, hello_for_socket};
-pub use octarium_ui_ipc::{Connection, ConnectionError, hello};
+pub use octarium_ui_core::ipc::{Connection, ConnectionError, hello};
 pub use remote::{
     CALL_TIMEOUT, Invalidation, InvalidationReason, LinkHealth, LinkHealthSnapshot,
     MAX_SUBSCRIPTION_EVENTS, RemoteClient, RemoteError, RemoteSubscription, SubscriptionFrame,

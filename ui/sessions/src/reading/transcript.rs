@@ -15,6 +15,7 @@ use std::{
 use nsh_core::prelude::*;
 use octarium_api::{ErrorCode, SessionKey};
 use octarium_i18n::message::MessageId;
+use octarium_ui_kit::style::{dimension, space};
 use octarium_ui_message::{
     navigation::{
         MAX_VIEWPORT_ROWS, Navigation, NavigationView, PublishedProjection, ViewportAnchor,
@@ -23,7 +24,6 @@ use octarium_ui_message::{
     rows::TranscriptRow,
     view::{Disclosures, Reading, RowStyle, TranscriptScrollAnchor, ViewCopy},
 };
-use octarium_ui_theme::style::{dimension, space};
 
 pub use self::state::admitted_source;
 use self::state::{retire_disclosures, set_follow};
@@ -1387,7 +1387,7 @@ fn transcript_inner<Feedback: IntoElement>(
                 .w_full()
                 .min_w(px(0.0))
                 .px(move || px(inset.get()))
-                .child(octarium_ui_component::surface::reading_column().child(each(
+                .child(octarium_ui_kit::surface::reading_column().child(each(
                     move || bound.get().into_iter().collect::<Vec<_>>(),
                     |row| row.id,
                     move |row, _| {
@@ -1772,9 +1772,9 @@ pub fn jump_latest(
     let label = || MessageId::SessionJumpLatest;
     // The composer centers this circular action; the transcript's final
     // inset clears its floating hit region.
-    octarium_ui_component::button::icon_button(
-        octarium_ui_component::button::ButtonTone::ElevatedRound,
-        octarium_ui_component::button::ButtonSize::Dense,
+    octarium_ui_kit::button::icon_button(
+        octarium_ui_kit::button::ButtonTone::ElevatedRound,
+        octarium_ui_kit::button::ButtonSize::Dense,
         "arrow-down",
     )
     .style_when(

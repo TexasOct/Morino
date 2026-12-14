@@ -5,7 +5,7 @@
 //! The palette is the shared Git lane family, so branch marks read as part of
 //! the same product rather than a separate colour system.
 use nsh_core::prelude::*;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
 
 /// FNV-1a over the full ref: identity, never the row position in the graph.
 pub fn branch_role(reference: &str) -> ColorRole {
@@ -22,8 +22,8 @@ pub fn branch_chip(
     label: impl Fn() -> String + 'static,
     role: impl Fn() -> ColorRole + Copy + 'static,
 ) -> View {
-    octarium_ui_component::badge::lane_chip(role)
-        .child(octarium_ui_component::badge::dot(role))
+    octarium_ui_kit::badge::lane_chip(role)
+        .child(octarium_ui_kit::badge::dot(role))
         .child(
             text(label)
                 .modern_type(typography::SECONDARY)
@@ -35,9 +35,9 @@ pub fn branch_chip(
 /// Status chip for a derivation state; the tone carries the meaning.
 pub fn status_chip(
     label: impl Fn() -> String + 'static,
-    tone: octarium_ui_component::badge::BadgeTone,
+    tone: octarium_ui_kit::badge::BadgeTone,
 ) -> View {
-    octarium_ui_component::badge::chip(tone)
+    octarium_ui_kit::badge::chip(tone)
         .child(text(label).modern_type(typography::SECONDARY).truncate())
 }
 
@@ -47,9 +47,9 @@ pub fn branch_filter_chip(
     role: impl Fn() -> ColorRole + Copy + 'static,
     selected: impl Fn() -> bool + Copy + 'static,
 ) -> nsh_base::ButtonElement {
-    octarium_ui_component::button::button(
-        octarium_ui_component::button::ButtonTone::Ghost,
-        octarium_ui_component::button::ButtonSize::Compact,
+    octarium_ui_kit::button::button(
+        octarium_ui_kit::button::ButtonTone::Ghost,
+        octarium_ui_kit::button::ButtonSize::Compact,
     )
     .flex_none()
     .gap(px(space::XS))
@@ -64,7 +64,7 @@ pub fn branch_filter_chip(
         }
     })
     .text_color(move || style::color(role()))
-    .child(octarium_ui_component::badge::dot(role))
+    .child(octarium_ui_kit::badge::dot(role))
     .child(
         text(label)
             .modern_type(typography::SECONDARY)

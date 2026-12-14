@@ -473,7 +473,7 @@ fn compact_information_eligibility_keeps_typed_semantics_out_of_execution_groups
 
 #[test]
 fn informational_tone_follows_severity_and_stays_out_of_activity_visual() {
-    use octarium_ui_theme::design::FeedbackLevel;
+    use octarium_ui_kit::design::FeedbackLevel;
 
     use crate::domain::{DiagnosticOrigin, session::message::ExtensionNotificationLevel as Level};
     for (kind, tone) in [

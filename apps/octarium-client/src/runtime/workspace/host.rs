@@ -169,7 +169,7 @@ impl Worker {
             self.workspace_lanes.forget(key);
             let mut turn = self.worker_turn();
             workers.event(
-                octarium_ui_runtime::worker::WorkerEvent::Archived { key },
+                octarium_ui_core::runtime::worker::WorkerEvent::Archived { key },
                 &mut turn,
             );
         }
@@ -238,7 +238,7 @@ impl Worker {
             self.workspace_lanes.forget(key);
             let mut turn = self.worker_turn();
             workers.event(
-                octarium_ui_runtime::worker::WorkerEvent::Archived { key },
+                octarium_ui_core::runtime::worker::WorkerEvent::Archived { key },
                 &mut turn,
             );
         }
@@ -261,7 +261,7 @@ impl Worker {
     ) {
         let _ = self.withdraw_workspace_bindings_with(
             workers,
-            octarium_ui_runtime::scope::DetachReason::Navigate,
+            octarium_ui_core::runtime::scope::DetachReason::Navigate,
         );
         if let Some(mut observation) = self.observation.take() {
             observation.observer.withdraw();
@@ -273,14 +273,14 @@ impl Worker {
         self.model.status = Status::SelectWorkspace;
         let mut turn = self.worker_turn();
         workers.event(
-            octarium_ui_runtime::worker::WorkerEvent::Archived { key },
+            octarium_ui_core::runtime::worker::WorkerEvent::Archived { key },
             &mut turn,
         );
     }
 }
 
 impl registry_archive::ArchiveLease for crate::RemoteWorkspace {
-    type Lane = octarium_ui_ipc::request::Requests;
+    type Lane = octarium_ui_core::ipc::request::Requests;
 
     fn archive_lane(&self) -> &Self::Lane {
         self.client().requests().as_ref()

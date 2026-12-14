@@ -419,7 +419,7 @@ fn completed(duration: Duration, success: bool) {
 
 /// Record delivery metadata only. Authored text can contain user data and must
 /// never enter durable logs, including when a burst waits for the next toast slot.
-pub(crate) fn ui_feedback(level: octarium_ui_theme::design::FeedbackLevel, queued: bool) {
+pub(crate) fn ui_feedback(level: octarium_ui_kit::design::FeedbackLevel, queued: bool) {
     emit(&UI_FEEDBACK, |fields| {
         fields.label("outcome", if queued { "queued" } else { "admitted" });
         fields.label("severity", level.label());
@@ -596,9 +596,9 @@ mod tests {
             1,
             Duration::ZERO,
         );
-        ui_feedback(octarium_ui_theme::design::FeedbackLevel::Info, false);
-        ui_feedback(octarium_ui_theme::design::FeedbackLevel::Warning, true);
-        ui_feedback(octarium_ui_theme::design::FeedbackLevel::Error, false);
+        ui_feedback(octarium_ui_kit::design::FeedbackLevel::Info, false);
+        ui_feedback(octarium_ui_kit::design::FeedbackLevel::Warning, true);
+        ui_feedback(octarium_ui_kit::design::FeedbackLevel::Error, false);
         completed(Duration::from_millis(1), false);
         assert_eq!(logger.health().invalid_fields(), 0);
     }

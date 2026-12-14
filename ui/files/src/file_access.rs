@@ -13,7 +13,7 @@ use octarium_wire::{
 };
 
 use octarium_domain::files::FileOperationError;
-use octarium_ui_ipc::request::{RequestError, Requests};
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 
 impl AccessError {
     pub fn into_file_error(

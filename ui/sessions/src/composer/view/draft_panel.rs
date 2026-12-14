@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 use octarium_api::workspace::drafts::WorkspaceDraftAttachment;
-use octarium_ui_theme::design::breakpoint::SHORT_HEIGHT;
+use octarium_ui_kit::design::breakpoint::SHORT_HEIGHT;
 
 use super::{
     ComposerOptions, SourceEditor, Translations, composer_attachment_tile,
@@ -12,7 +12,7 @@ use super::{
     composer_toolbar, source_editor::source_editor_with_ref,
 };
 use crate::{composer::protocol::EditorMeasure, controller::AttachmentView};
-use octarium_ui_theme::viewport;
+use octarium_ui_kit::viewport;
 
 #[cfg(test)]
 mod tests;
@@ -82,7 +82,7 @@ pub fn draft_panel_with_ref(
         let height = viewport::room(
             viewport::size().height.0,
             0.0,
-            octarium_ui_theme::style::dimension::VIEWPORT_BOUNDING_FLOOR,
+            octarium_ui_kit::style::dimension::VIEWPORT_BOUNDING_FLOOR,
         );
         composer_textarea_height(
             measurement.get(),
@@ -136,9 +136,9 @@ pub fn draft_panel_with_ref(
                     },
                 )),
         )
-        .child(octarium_ui_theme::native::clip_scope(
+        .child(octarium_ui_kit::native::clip_scope(
             card_ref,
-            || octarium_ui_theme::style::shape::COMPOSER,
+            || octarium_ui_kit::style::shape::COMPOSER,
             move || {
                 source_editor_with_ref(
                     source.clone(),

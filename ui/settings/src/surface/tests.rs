@@ -29,6 +29,7 @@ fn snapshot() -> HostSnapshot {
         connected: computed(|| true),
         visible: computed(|| true),
         focused: computed(|| true),
+        window_foreground: computed(|| true),
         maximized: computed(|| false),
         bounds: computed(|| Some([0.0, 0.0, 1200.0, 800.0])),
         header_visible: computed(|| true),

@@ -2,7 +2,7 @@
 use nsh_core::prelude::*;
 use octarium_api::commands::QueueItemAction;
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_theme::{
+use octarium_ui_kit::{
     design::FeedbackLevel,
     style::{self, ColorRole, ModernStyled, dimension, space, typography},
 };
@@ -297,13 +297,11 @@ fn action(
     let avail_capture = capture.clone();
     view()
         .flex_none()
-        .tooltip(octarium_ui_component::menu::tooltip(move || {
-            tr(copy, label, &[])
-        }))
+        .tooltip(octarium_ui_kit::menu::tooltip(move || tr(copy, label, &[])))
         .child(
-            octarium_ui_component::button::icon_button(
-                octarium_ui_component::button::ButtonTone::Ghost,
-                octarium_ui_component::button::ButtonSize::Compact,
+            octarium_ui_kit::button::icon_button(
+                octarium_ui_kit::button::ButtonTone::Ghost,
+                octarium_ui_kit::button::ButtonSize::Compact,
                 match action {
                     QueueItemAction::Edit => "pencil",
                     QueueItemAction::Delete => "trash",

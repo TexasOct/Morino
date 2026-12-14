@@ -2,7 +2,7 @@
 //! remain mounted independently of the group's expanded state.
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 use super::{Disclosures, ViewCopy};
 use crate::{

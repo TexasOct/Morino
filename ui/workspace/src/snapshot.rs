@@ -9,10 +9,10 @@ use octarium_api::{
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
-use octarium_ui_ipc::outbound::LinkHealthSnapshot;
+use octarium_ui_core::ipc::outbound::LinkHealthSnapshot;
 
-use octarium_ui_runtime::profile::ProfileId;
-pub(crate) use octarium_ui_runtime::reconnect::ReconnectSnapshot;
+use octarium_ui_core::runtime::profile::ProfileId;
+pub(crate) use octarium_ui_core::runtime::reconnect::ReconnectSnapshot;
 
 #[derive(Clone, Default, PartialEq)]
 pub struct ArchiveView {

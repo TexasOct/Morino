@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 use octarium_domain::settings::locale::{LocalePreference, SupportedLocale};
 use octarium_ui_settings::{preferences::Preferences, view::panel::SettingsPanel};
 
-use octarium_ui_theme::style;
+use octarium_ui_kit::style;
 
 #[cfg(target_os = "macos")]
 mod fonts;

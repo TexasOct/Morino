@@ -1,7 +1,7 @@
 //! Client-owned persistence for the Surface frame.
 //!
 //! Stores scoped Schema V2 `FrameLayoutDocument` snapshots per workspace
-//! (bounded and atomic) while staying decoupled from `octarium_ui_store` and
+//! (bounded and atomic) while staying decoupled from `octarium_ui_core::store` and
 //! refusing stale or malformed documents.
 
 use std::{

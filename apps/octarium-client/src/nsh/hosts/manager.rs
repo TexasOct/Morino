@@ -277,7 +277,7 @@ pub(super) fn endpoint_text(endpoint: &ProfileEndpoint) -> String {
 pub(in crate::nsh) fn offline_choices(
     m: &Snapshot,
     copy: Locale,
-) -> Vec<octarium_ui_runtime::draft::DraftHostChoice> {
+) -> Vec<octarium_ui_core::runtime::draft::DraftHostChoice> {
     use octarium_ui_workspace::hosts::{OfflineEndpoint, offline_hosts};
 
     offline_hosts(m)
@@ -295,7 +295,7 @@ pub(in crate::nsh) fn offline_choices(
                 OfflineEndpoint::Local => localize(copy, MessageId::NavigatorHostLocal),
                 OfflineEndpoint::Remote { host, port } => format!("{host}:{port}"),
             };
-            octarium_ui_runtime::draft::DraftHostChoice {
+            octarium_ui_core::runtime::draft::DraftHostChoice {
                 key: row.key,
                 label: row.label,
                 description: Some(format!("{status} · {endpoint}")),

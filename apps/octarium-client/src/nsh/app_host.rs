@@ -12,13 +12,13 @@ use crate::{
     runtime::{Connection, Snapshot},
 };
 use nsh_core::prelude::{Signal, batch, cleanup, computed, signal, spawn};
-use octarium_ui_runtime::{
-    scope::ScopeStamp,
-    surface_worker::{SurfaceUpdates, start_workers},
+use octarium_ui_core::runtime::{
+    scope::{ScopeStamp, SurfaceUpdates},
+    worker::WorkerPlugin,
 };
 use octarium_ui_surface::{
     frame::{FrameLayoutDocument, FrameServices, FrameState, WorkspaceFrame},
-    plugin::{HostSnapshot, PluginRegistry},
+    plugin::{HostSnapshot, PluginRegistry, start_workers},
 };
 use std::{
     rc::Rc,
@@ -36,7 +36,7 @@ impl AppHost {
     pub fn new(settings: octarium_ui_settings::view::panel::SettingsPanel) -> Self {
         let mut registry = PluginRegistry::new();
         let services = FrameServices::default();
-        octarium_ui_theme::occlusion::Occlusion::install();
+        octarium_ui_kit::occlusion::Occlusion::install();
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         super::preferences::provide(&settings);
         install_plugins(&mut registry, &services, settings);
@@ -80,7 +80,11 @@ impl AppHost {
             profile,
             local_ready,
             Box::new(move |env, _, workers| {
-                let (kept, plugins) = start_workers(registry, Rc::new(env.clone()), services, None);
+                let (kept, plugins) = start_workers::<Box<dyn WorkerPlugin>>(
+                    registry,
+                    Rc::new(env.clone()),
+                    services,
+                );
                 for plugin in plugins {
                     workers.register(plugin);
                 }

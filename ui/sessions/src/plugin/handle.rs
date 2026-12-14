@@ -17,8 +17,8 @@ use octarium_api::{ServiceId, SessionKey};
 #[cfg(feature = "test-support")]
 use octarium_sync::PoisonExt;
 #[cfg(feature = "test-support")]
-use octarium_ui_runtime::scope::ScopeStamp;
-use octarium_ui_runtime::scope::Scoped;
+use octarium_ui_core::runtime::scope::ScopeStamp;
+use octarium_ui_core::runtime::scope::Scoped;
 use tokio::sync::Notify;
 
 use super::publication::{SessionsPublication, SessionsSlot};
@@ -145,10 +145,19 @@ impl SessionsHandle {
 
     pub(crate) fn take_for_scope(
         &self,
-        scope: &octarium_ui_runtime::scope::ScopeStamp,
+        scope: &octarium_ui_core::runtime::scope::ScopeStamp,
     ) -> Option<SessionsPublication> {
         self.publication
             .try_take_if(|pending| pending.matches(scope))
+            .map(|p| p.value)
+    }
+
+    pub(crate) fn snapshot_for_scope(
+        &self,
+        scope: &octarium_ui_core::runtime::scope::ScopeStamp,
+    ) -> Option<SessionsPublication> {
+        self.publication
+            .snapshot_if(|current| current.matches(scope))
             .map(|p| p.value)
     }
 

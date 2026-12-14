@@ -3,9 +3,9 @@
 use nsh_core::prelude::*;
 use octarium_domain::workspace::ProjectId;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_component::button::with_availability;
+use octarium_ui_kit::button::with_availability;
+use octarium_ui_kit::style::{ColorRole, ModernStyled, space, typography};
 use octarium_ui_surface::frame::dialog::{self, Action};
-use octarium_ui_theme::style::{ColorRole, ModernStyled, space, typography};
 use octarium_ui_workspace::snapshot::HostChange;
 
 use super::{

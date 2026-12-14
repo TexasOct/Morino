@@ -9,7 +9,7 @@ promotion to the foreground. `runtime` provides `WorkspaceHandle` /
 `WorkspaceRuntime` covering workspace archive, project/workspace rename,
 workspace creation, host settings, local TLS, and draft worktrees.
 `workers::WorkspaceWorkers` owns the mounted
-[`octarium_ui_runtime::worker::WorkerPlugin`](../runtime/README.md) list and
+[`octarium_ui_core::runtime::worker::WorkerPlugin`](../core/README.md) list and
 dispatches lifecycle events to it through the client's `WorkerHost`; the runtime
 never holds a feature registry or a global handle table. `controller`, `observation`, `snapshot` (multi-daemon registry/workspace
 authority queries), `draft` (pre-workspace draft host/origin projections and

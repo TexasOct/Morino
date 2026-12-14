@@ -16,14 +16,14 @@ use list::{attached_row, local_row, profile_list};
 use manager::Page;
 use nsh_core::{keymap::When, prelude::*};
 use octarium_i18n::message::MessageId;
-use octarium_ui_component::button::with_availability;
+use octarium_ui_kit::button::with_availability;
+use octarium_ui_kit::{
+    occlusion::{modal as occlusion_modal, region},
+    style::{self, ColorRole, dimension, space},
+};
 use octarium_ui_surface::{
     frame::dialog,
     plugin::{GuardKind, GuardLease},
-};
-use octarium_ui_theme::{
-    occlusion::{modal as occlusion_modal, region},
-    style::{self, ColorRole, dimension, space},
 };
 
 use crate::nsh::{app::Locale, shell::ShellState};
@@ -309,7 +309,7 @@ mod tests {
 
     #[component]
     fn OfflineShell() -> impl IntoElement {
-        nsh_core::element::set_tokens(octarium_ui_theme::style::tokens());
+        nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
         let copy = test_copy();
         let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
         let state = ShellState::new(
@@ -331,7 +331,7 @@ mod tests {
 
     #[component]
     fn ConnectedHostShell() -> impl IntoElement {
-        nsh_core::element::set_tokens(octarium_ui_theme::style::tokens());
+        nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
         let copy = test_copy();
         let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
         let connection = TEST_CONNECTION.with(|slot| slot.borrow_mut().take().unwrap());
@@ -361,7 +361,7 @@ mod tests {
 
     #[component]
     fn DraftHostShell() -> impl IntoElement {
-        nsh_core::element::set_tokens(octarium_ui_theme::style::tokens());
+        nsh_core::element::set_tokens(octarium_ui_kit::style::tokens());
         let copy = test_copy();
         let settings = octarium_ui_settings::view::panel::SettingsPanel::new(Err("offline".into()));
         let root = TEST_DRAFT_ROOT.with(|slot| slot.borrow_mut().take().unwrap());

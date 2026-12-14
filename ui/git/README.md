@@ -36,7 +36,7 @@ window and branch topology).
   for local workspace roots. Workspace operations execute through the daemon.
 - Every result is validated against the scope, repository authority and revision
   it was asked for; an expired selection stays an error instead of a relabel.
-- Panes share `octarium-ui-theme` tokens and `octarium-ui-component` primitives;
+- Panes share `octarium-ui-kit` tokens and primitives;
   they own no colour literals and no window custody.
 - A Git window is a registered dock tab (`tab::KIND_ID`) whose body is a registered
   Dock page (`GIT_DOCK`). The window layer knows only the registered

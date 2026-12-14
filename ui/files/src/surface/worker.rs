@@ -10,12 +10,13 @@ use std::{
 use nsh_core::prelude::*;
 use octarium_api::{BackendError, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceFileId;
-use octarium_ui_runtime::{
-    scope::ScopeStamp,
-    surface_worker::{PluginWorker, SurfaceUpdates},
-    worker::RuntimeEnv,
+use octarium_ui_core::runtime::{
+    scope::{ScopeStamp, SurfaceUpdates},
+    worker::{RuntimeEnv, WorkerPlugin},
 };
-use octarium_ui_surface::plugin::{Worker, WorkerCx, WorkerHandle, WorkerRegistry};
+use octarium_ui_surface::plugin::{
+    HandedOffWorker, Worker, WorkerCx, WorkerHandle, WorkerRegistry,
+};
 
 use crate::{
     browser::{FilesIntent, FilesScope, FilesView},
@@ -47,7 +48,7 @@ pub(super) trait FilesBackend: 'static {
     fn image_requests(
         &self,
         workspace: &WorkspaceKey,
-    ) -> Option<Arc<octarium_ui_ipc::request::Requests>>;
+    ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>>;
 }
 
 impl<O: FilesWorkspaceOwner> FilesBackend for FilesHandle<O> {
@@ -82,7 +83,7 @@ impl<O: FilesWorkspaceOwner> FilesBackend for FilesHandle<O> {
     fn image_requests(
         &self,
         workspace: &WorkspaceKey,
-    ) -> Option<Arc<octarium_ui_ipc::request::Requests>> {
+    ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
         FilesHandle::image_requests(self, workspace)
     }
 }
@@ -119,7 +120,7 @@ impl FilesBinding {
     pub(super) fn image_requests(
         &self,
         workspace: &WorkspaceKey,
-    ) -> Option<Arc<octarium_ui_ipc::request::Requests>> {
+    ) -> Option<Arc<octarium_ui_core::ipc::request::Requests>> {
         self.backend.as_ref()?.image_requests(workspace)
     }
 
@@ -434,6 +435,6 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> Worker for FilesWorker<
             "start workers before restoring panels"
         );
         updates.register(move |scope| state.poll(scope));
-        Box::new(PluginWorker::new(Box::new(feature))).start(cx)
+        HandedOffWorker::<Box<dyn WorkerPlugin>>::boxed(Box::new(feature))
     }
 }

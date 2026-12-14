@@ -17,9 +17,9 @@ use crate::{
 };
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
+use octarium_ui_kit::design::{breakpoint, dimension};
 use octarium_ui_message::navigation::PublishedProjection;
 use octarium_ui_surface::plugin::HostBridge;
-use octarium_ui_theme::design::{breakpoint, dimension};
 use std::rc::Rc;
 
 pub(super) struct ConversationContext {
@@ -80,7 +80,7 @@ impl ConversationContext {
                             feedback.dispatch(
                                 octarium_ui_surface::plugin::HostCommand::ShowToast {
                                     message: octarium_i18n::message::UiText::verbatim(message),
-                                    level: octarium_ui_theme::design::FeedbackLevel::Error,
+                                    level: octarium_ui_kit::design::FeedbackLevel::Error,
                                 },
                             );
                         }),
@@ -120,7 +120,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
     }
     if let Some(file_host) = context
         .host
-        .service::<octarium_ui_text::markdown::FileOpenHost>()
+        .service::<octarium_ui_kit::file_links::FileOpenHost>()
     {
         provide_context((*file_host).clone());
     }
@@ -373,8 +373,8 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
         .child(when(
             move || session.get().is_none() && !connected.get(),
             move || {
-                octarium_ui_component::surface::pane_notice(
-                    octarium_ui_theme::style::ColorRole::Warning,
+                octarium_ui_kit::surface::pane_notice(
+                    octarium_ui_kit::style::ColorRole::Warning,
                     move || copy.with(|i| i.borrow_mut().tr(MessageId::ShellNotConnected, &[])),
                 )
             },
@@ -385,7 +385,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                     || (waiting_for_detail.get() && preview.get().is_none())
             },
             move || {
-                octarium_ui_component::surface::loading_state(move || {
+                octarium_ui_kit::surface::loading_state(move || {
                     copy.with(|i| i.borrow_mut().tr(MessageId::SessionReadingLoading, &[]))
                 })
             },
@@ -452,7 +452,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                 },
             )
         });
-    let occlusion = use_context::<octarium_ui_theme::occlusion::Occlusion>();
+    let occlusion = use_context::<octarium_ui_kit::occlusion::Occlusion>();
     let focus_guards = context.host.guards().clone();
     let focus_changes = focus_guards.snapshot();
     root.child(crate::window::retained_composers(
@@ -494,7 +494,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                 register: Rc::new(move |element| {
                     *reg_slot.borrow_mut() = Some(element);
                     let blocked = occlusion
-                        .is_some_and(octarium_ui_theme::occlusion::Occlusion::blocked)
+                        .is_some_and(octarium_ui_kit::occlusion::Occlusion::blocked)
                         || octarium_ui_surface::frame::navigation_blocked(&reg_guards);
                     let current = session.with_untracked(|row| {
                         row.as_ref()
@@ -519,8 +519,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                 focus_changes.get();
                 let is_visible = reading_visible.get();
                 let is_focused = focused.get();
-                let blocked = occlusion
-                    .is_some_and(octarium_ui_theme::occlusion::Occlusion::blocked)
+                let blocked = occlusion.is_some_and(octarium_ui_kit::occlusion::Occlusion::blocked)
                     || octarium_ui_surface::frame::navigation_blocked(&restore_guards);
                 let current = session.with(|row| {
                     row.as_ref()

@@ -13,6 +13,7 @@ use nsh_core::prelude::{AnyElement, IntoElement, Memo, Prop, computed, provide_c
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::WorkspaceId;
 use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_kit::{design::FeedbackLevel, style};
 use octarium_ui_surface::{
     frame::close::{CloseJob, CloseKind},
     plugin::{
@@ -21,7 +22,6 @@ use octarium_ui_surface::{
         PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
     },
 };
-use octarium_ui_theme::{design::FeedbackLevel, style};
 
 pub use state::{GitState, GitStore};
 use worker::{GitBinding, SharedState, shared_state};
@@ -137,6 +137,17 @@ impl PanelProvider for GitTilingProvider {
 
     fn merge_key(&self, resource: &ResourceKey) -> Option<String> {
         Some(resource.key.clone())
+    }
+
+    fn accepts_persisted(&self, resource: &ResourceKey, workspace_scope: Option<&str>) -> bool {
+        if let (Ok(resource_ws), Some(scope_raw)) = (
+            serde_json::from_str::<WorkspaceKey>(&resource.key),
+            workspace_scope,
+        ) && let Ok(target_ws) = serde_json::from_str::<WorkspaceKey>(scope_raw)
+        {
+            return resource_ws == target_ws;
+        }
+        true
     }
 
     fn instantiate(&self, resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {

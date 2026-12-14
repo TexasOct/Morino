@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
-use octarium_ui_theme::style::{ColorRole, dimension};
+use octarium_ui_kit::style::{ColorRole, dimension};
 
 use super::ComposerOptions;
 use crate::composer::{
@@ -79,8 +79,8 @@ fn source_editor_inner(
         focus,
     } = options;
     let composer_type =
-        octarium_ui_theme::style::ui_type(octarium_ui_theme::design::typography::COMPOSER);
-    let occlusion = use_context::<octarium_ui_theme::occlusion::Occlusion>();
+        octarium_ui_kit::style::ui_type(octarium_ui_kit::design::typography::COMPOSER);
+    let occlusion = use_context::<octarium_ui_kit::occlusion::Occlusion>();
     let shortcuts = use_context::<super::ComposerShortcuts>();
     let native_ref = handle.unwrap_or_else(element_ref);
     if let Some(focus) = &focus {
@@ -101,7 +101,7 @@ fn source_editor_inner(
         .w_full()
         .h(move || px(height.get()))
         .pt(px(dimension::COMPOSER_NATIVE_TOP))
-        .child(octarium_ui_theme::native::present(
+        .child(octarium_ui_kit::native::present(
             native(crate::composer::NATIVE_COMPONENT)
                 .prop("occluded", move || {
                     serde_json::json!(occlusion.is_some_and(|o| o.blocked()))
@@ -187,7 +187,7 @@ fn source_editor_inner(
         ui_font_family,
     } = options;
     let composer_type =
-        octarium_ui_theme::style::ui_type(octarium_ui_theme::design::typography::COMPOSER);
+        octarium_ui_kit::style::ui_type(octarium_ui_kit::design::typography::COMPOSER);
     let SourceEditor {
         proposal, event, ..
     } = source;
@@ -282,7 +282,7 @@ fn source_editor_inner(
                         .unwrap_or_default()
                 })
                 .placeholder_color(move || input_color(ColorRole::Quiet))
-                .text_color(octarium_ui_theme::style::color(ColorRole::Text))
+                .text_color(octarium_ui_kit::style::color(ColorRole::Text))
                 .element_ref(&field)
                 .test_id(test_id)
                 .w_full()
@@ -343,17 +343,17 @@ fn source_editor_inner(
 /// adaptive pair against the current preset first.
 #[cfg(target_os = "ios")]
 fn input_color(role: ColorRole) -> Hsla {
-    let color: AdaptiveColor = octarium_ui_theme::style::color(role).into();
+    let color: AdaptiveColor = octarium_ui_kit::style::color(role).into();
     if dark() { color.dark } else { color.light }
 }
 
 #[cfg(target_os = "macos")]
 fn native_color(role: ColorRole) -> serde_json::Value {
     let dark = dark();
-    let pair = octarium_ui_theme::design::color(role);
+    let pair = octarium_ui_kit::design::color(role);
     serde_json::json!({
         "rgb": if dark { pair.dark } else { pair.light },
-        "alpha": octarium_ui_theme::design::opacity(role)[usize::from(dark)],
+        "alpha": octarium_ui_kit::design::opacity(role)[usize::from(dark)],
     })
 }
 

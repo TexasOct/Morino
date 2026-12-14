@@ -17,8 +17,8 @@ use octarium_api::{
 };
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
-use octarium_ui_ipc::request::{RequestError, Requests};
-use octarium_ui_store::LayoutRecord;
+use octarium_ui_core::ipc::request::{RequestError, Requests};
+use octarium_ui_core::store::LayoutRecord;
 
 use crate::{
     controller::transport::detail::{SessionDetail, ViewportVerification},

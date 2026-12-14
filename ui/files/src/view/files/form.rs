@@ -503,8 +503,8 @@ use super::{
 };
 use crate::view::FileCopy;
 use octarium_i18n::message::{MessageId, UiValue};
+use octarium_ui_kit::style::ColorRole;
 use octarium_ui_surface::frame::{InlineNamingOptions, NamingForm, inline_naming, naming_dialog};
-use octarium_ui_theme::style::ColorRole;
 use std::rc::Rc;
 
 pub struct FormActions {
@@ -675,7 +675,7 @@ pub fn delete_form(form: DeleteForm, copy: FileCopy) -> AnyElement {
         error,
         actions,
     } = form;
-    use octarium_ui_theme::style;
+    use octarium_ui_kit::style;
 
     let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
     let delete_copy = delete_copy(is_directory);
@@ -732,7 +732,7 @@ pub fn delete_form(form: DeleteForm, copy: FileCopy) -> AnyElement {
     let close = actions.dismiss;
     let confirm_current = actions.current;
     let confirm = actions.confirm;
-    octarium_ui_component::dialog::confirm_dialog(
+    octarium_ui_kit::dialog::confirm_dialog(
         55,
         "file-delete-dialog",
         "trash",

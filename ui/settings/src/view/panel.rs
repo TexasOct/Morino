@@ -10,8 +10,8 @@ use octarium_domain::settings::{
     material::{MaterialIntensity, MaterialPreferences},
     syntax::SyntaxThemePreferences,
 };
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, shape, space};
 use octarium_ui_syntax::service::SyntaxService;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, space};
 
 use super::{
     copy::{Copy, MessageId as T, SettingsCopy},
@@ -195,7 +195,7 @@ impl SettingsPanel {
                 key,
                 messages
                     .into_iter()
-                    .map(|text| (text, octarium_ui_theme::design::FeedbackLevel::Error))
+                    .map(|text| (text, octarium_ui_kit::design::FeedbackLevel::Error))
                     .collect(),
             )
         });
@@ -209,7 +209,7 @@ impl SettingsPanel {
                 catalog.get().map(|c| c.diagnostics),
                 error.get(),
             );
-            use octarium_ui_theme::design::FeedbackLevel;
+            use octarium_ui_kit::design::FeedbackLevel;
             let mut messages = vec![(untracked(|| state.local_line(copy)), state.local_level())];
             messages.extend(
                 untracked(|| state.external_line(copy)).map(|text| (text, state.external_level())),
@@ -240,7 +240,7 @@ impl SettingsPanel {
                 value,
                 messages
                     .into_iter()
-                    .map(|text| (text, octarium_ui_theme::design::FeedbackLevel::Warning))
+                    .map(|text| (text, octarium_ui_kit::design::FeedbackLevel::Warning))
                     .collect(),
             )
         });
@@ -469,7 +469,7 @@ impl SettingsPanel {
         computed(move || {
             let fonts = feedback.get().preferences.fonts;
             (
-                fonts.terminal_size(octarium_ui_theme::design::typography::CODE.size as u8),
+                fonts.terminal_size(octarium_ui_kit::design::typography::CODE.size as u8),
                 fonts.terminal_line_height_scale,
             )
         })
@@ -561,9 +561,9 @@ impl SettingsPanel {
         let unavailable_style = blocked.clone();
         let interaction_blocked = self.interaction_blocked();
         let copy = self.copy;
-        octarium_ui_component::button::labeled_button(
-            octarium_ui_component::button::ButtonTone::Secondary,
-            octarium_ui_component::button::ButtonSize::Default,
+        octarium_ui_kit::button::labeled_button(
+            octarium_ui_kit::button::ButtonTone::Secondary,
+            octarium_ui_kit::button::ButtonSize::Default,
             "settings",
         )
         .disabled_style(move |s| {
@@ -658,25 +658,23 @@ impl SettingsPanel {
     }
     pub(super) fn theme(&self) -> impl IntoElement {
         let copy = self.copy;
-        view()
-            .flex_col()
-            .child(octarium_ui_component::row::setting_row(
-                move || copy.text(T::SettingsTheme),
-                Some(move || copy.text(T::SettingsAppearanceHint)),
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .w(px(dimension::SETTINGS_CHOICES))
-                    .max_w(percentage(1.0))
-                    .gap(px(10.0))
-                    .style_when(
-                        || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
-                        |s| s.w_full(),
-                    )
-                    .child(self.option(AppearancePreference::Light, T::AppearanceLight))
-                    .child(self.option(AppearancePreference::Dark, T::AppearanceDark))
-                    .child(self.option(AppearancePreference::System, T::AppearanceSystem)),
-            ))
+        view().flex_col().child(octarium_ui_kit::row::setting_row(
+            move || copy.text(T::SettingsTheme),
+            Some(move || copy.text(T::SettingsAppearanceHint)),
+            view()
+                .flex_row()
+                .flex_wrap()
+                .w(px(dimension::SETTINGS_CHOICES))
+                .max_w(percentage(1.0))
+                .gap(px(10.0))
+                .style_when(
+                    || window().width.0 <= dimension::SETTINGS_STACK_WINDOW,
+                    |s| s.w_full(),
+                )
+                .child(self.option(AppearancePreference::Light, T::AppearanceLight))
+                .child(self.option(AppearancePreference::Dark, T::AppearanceDark))
+                .child(self.option(AppearancePreference::System, T::AppearanceSystem)),
+        ))
     }
     fn option(&self, value: AppearancePreference, label: T) -> impl IntoElement {
         let feedback = self.feedback;
@@ -740,7 +738,7 @@ impl SettingsPanel {
     }
 }
 fn fixed(role: ColorRole, dark: bool) -> AdaptiveColor {
-    let pair = octarium_ui_theme::design::color(role);
+    let pair = octarium_ui_kit::design::color(role);
     let value = if dark { pair.dark } else { pair.light };
     AdaptiveColor::rgb(value, value)
 }

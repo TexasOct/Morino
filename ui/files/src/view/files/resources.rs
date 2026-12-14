@@ -1,5 +1,5 @@
 //! One immutable observation per opening, shared by row and header menus.
-use octarium_ui_theme::occlusion::{ExitState, Occlusion, Popup, PopupExit};
+use octarium_ui_kit::occlusion::{ExitState, Occlusion, Popup, PopupExit};
 
 use super::*;
 use crate::mutate::{CaptureError, MutationTarget};
@@ -368,7 +368,7 @@ fn inventory(
                     }
                 })
             };
-            octarium_ui_component::menu::reactive_menu_item(Some(action.icon()), label)
+            octarium_ui_kit::menu::reactive_menu_item(Some(action.icon()), label)
                 .disabled(move || {
                     blocked()
                         || model.with(|model| {
@@ -463,7 +463,7 @@ pub(super) fn context(
     let positioned = popup.clone();
     let armed = menus.armed;
     let occlusion = use_context::<Occlusion>();
-    octarium_ui_theme::occlusion::context_menu(move |event| {
+    octarium_ui_kit::occlusion::context_menu(move |event| {
         if let nsh_base::ContextMenuEvents::Position(_, bounds, _) = event {
             positioned.set_bounds(bounds);
         }

@@ -8,8 +8,8 @@ use octarium_api::{
 };
 use octarium_domain::workspace::ProjectId;
 use octarium_protocol::Outcome;
+use octarium_ui_core::store::WorkspaceDraftStore;
 use octarium_ui_sessions::surface::DraftOrigin;
-use octarium_ui_store::WorkspaceDraftStore;
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     catalog::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities},

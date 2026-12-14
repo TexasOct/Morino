@@ -2,7 +2,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use nsh_core::{element::SubmitBehavior, keymap::When, prelude::*};
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, space};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space};
 
 use crate::frame::dialog;
 
@@ -37,7 +37,7 @@ pub fn naming_dialog(
     f: NamingForm,
     field_label: impl Fn() -> String + Clone + 'static,
 ) -> impl IntoElement {
-    octarium_ui_theme::occlusion::modal();
+    octarium_ui_kit::occlusion::modal();
     let NamingForm {
         value,
         composing,
@@ -132,8 +132,8 @@ pub fn naming_dialog(
             }
         });
     }
-    let scrim_region = octarium_ui_theme::occlusion::region(|| true);
-    let card_region = octarium_ui_theme::occlusion::region(|| true);
+    let scrim_region = octarium_ui_kit::occlusion::region(|| true);
+    let card_region = octarium_ui_kit::occlusion::region(|| true);
     let laid_out = Cell::new(false);
 
     dialog::overlay(50)

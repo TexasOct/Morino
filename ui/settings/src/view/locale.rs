@@ -3,8 +3,8 @@
 use nsh_base::{SelectItem, SelectValue};
 use nsh_core::prelude::*;
 use octarium_domain::settings::locale::{LocalePreference, SupportedLocale};
-use octarium_ui_component::{input::select_trigger, row::setting_row};
-use octarium_ui_theme::style;
+use octarium_ui_kit::style;
+use octarium_ui_kit::{input::select_trigger, row::setting_row};
 
 use super::{copy::MessageId as T, panel::SettingsPanel};
 

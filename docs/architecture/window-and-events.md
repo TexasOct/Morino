@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | NSH Core、Engine 与平台宿主 | 声明式 `Window`、`WindowRef`、布局、命中和焦点路由；AppKit / GPUI 执行原生窗口请求并回报实际状态 | [NSH 版本与宿主入口](../../apps/octarium-client/src/nsh/README.md)，实际版本以 [`Cargo.lock`](../../Cargo.lock) 为准 |
 | Octarium Shell | 组合 `main` 窗口；决定应用激活、隐藏、关闭和退出；在窗口内容中提供标题栏、工作区侧栏、Surface Frame 和 Drawer 层级，并由 `SurfaceLayoutStore` 恢复/保存 Schema V2 布局 | [`app.rs`](../../apps/octarium-client/src/nsh/app.rs)、[`app_host.rs`](../../apps/octarium-client/src/nsh/app_host.rs)、[`shell.rs`](../../apps/octarium-client/src/nsh/shell.rs)、[`persistence/layout.rs`](../../apps/octarium-client/src/persistence/layout.rs)、[`ui/surface`](../../ui/surface/src/lib.rs) |
-| 功能模块与共享 UI | 功能状态、局部交互与视图；通过 Surface 插件合同、窄端口和主题 token 接入，不持有客户端组合根或原生窗口对象 | [`ui/surface`](../../ui/surface/src/lib.rs)、[`ui/component`](../../ui/component/README.md)、[设计规范](../../DESIGN.md) |
+| 功能模块与共享 UI | 功能状态、局部交互与视图；通过 Surface 插件合同、窄端口和主题 token 接入，不持有客户端组合根或原生窗口对象 | [`ui/surface`](../../ui/surface/src/lib.rs)、[`ui/kit`](../../ui/kit/README.md)、[设计规范](../../DESIGN.md) |
 
 ## 窗口：声明、状态与生命周期
 
@@ -29,7 +29,7 @@
 | 需求 | 使用 | 所属与限制 |
 | --- | --- | --- |
 | 设置、工作区主内容、嵌入标签或侧面板 | `SurfaceSlot::MainPage`、`Tiling`、`RightDrawer` | 共用主窗口的内容树。 |
-| 确认、命名、弹出菜单、锚定面板 | 现有 Shell/共享组件；需要锚定及外点取消时，复用适用的 NSH 树内 overlay 路径 | [Frame 对话框](../../ui/surface/src/frame/dialog.rs) 和 [`ui/component` 的视觉原语](../../ui/component/src/dialog.rs) 不自动创建 OS 窗口，也不自动提供焦点陷阱；调用方须明确取消、焦点归还及原生视图遮挡。 |
+| 确认、命名、弹出菜单、锚定面板 | 现有 Shell/共享组件；需要锚定及外点取消时，复用适用的 NSH 树内 overlay 路径 | [Frame 对话框](../../ui/surface/src/frame/dialog.rs) 和 [`ui/kit` 的视觉原语](../../ui/kit/src/dialog.rs) 不自动创建 OS 窗口，也不自动提供焦点陷阱；调用方须明确取消、焦点归还及原生视图遮挡。 |
 | 确实需要独立原生生命周期、标题栏或系统窗口层级 | 由 Shell 评估 NSH 桌面窗口或平台 modal | `WindowKind` 的 Dialog、Panel、Popup、Overlay 预设不等同于树内 overlay。额外开窗和系统级覆盖受宿主及能力限制，不能因 NSH 有接口就认定 Octarium 已支持任意多窗。 |
 
 macOS 的 AppKit 和 GPUI 共用客户端的窗口策略，但原生焦点、IME 和遮挡细节可能不同。iOS 的 `Window` 声明按 `open` 渲染内容，由 UIKit 管原生生命周期；不要把桌面多窗、托盘或退出行为带到 iOS 模块中。
@@ -45,7 +45,7 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 | 文本编辑、选区与 IME | 交给当前编辑控件或原生组件。文字输入不要由按键拼装；已有的 Composer / 终端桥接负责原生消息与焦点，不把 AppKit/GPUI 对象传进功能 crate。 |
 | 窗口、布局与焦点 | 窗口状态用 `WindowRef`；元素尺寸用 `on_layout`；内容焦点按当前交互控件处理。窗口 `focused` 不等于编辑器有焦点。Frame 用 `InstanceFacts` 投影当前叶子、可见性与几何。 |
 
-**Escape 只由当前可取消的交互拥有。** [Frame 仲裁](../../ui/surface/src/frame/arbitration.rs) 定义关闭确认、输入法、模态框和浮层的顺序。调用方负责接入作用域绑定、取消和焦点归还。原生编辑器、终端和弹层相交时要同时检查[遮挡范围](../../ui/theme/src/occlusion.rs)与实际命中。
+**Escape 只由当前可取消的交互拥有。** [Frame 仲裁](../../ui/surface/src/frame/arbitration.rs) 定义关闭确认、输入法、模态框和浮层的顺序。调用方负责接入作用域绑定、取消和焦点归还。原生编辑器、终端和弹层相交时要同时检查[遮挡范围](../../ui/kit/src/occlusion.rs)与实际命中。
 
 **业务订阅不走 UI 路由。** 点击「刷新」是组件事件；刷新成功后的工作区状态是业务结果。组件把意图交给所属 controller/actor，后者通过 client 注入的端口执行；IPC 订阅由 client 收到后投影成快照，视图再观察状态。[`octarium_api::Event`](../../crates/api/src/events.rs) 与 [`WireSubscriptionEvent`](../../crates/wire/src/lifecycle.rs) 没有 NSH 节点目标，不参与命中、焦点或冒泡。视图不直接处理 socket 帧，也不在 UI 回调里执行阻塞 IO。
 
@@ -57,7 +57,7 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 | 资源、放置与生命周期 | [FrameState](../../ui/surface/src/frame/state.rs) 持有平铺树、实例、主页面和抽屉。功能包定义资源键、复用策略、标签内容、后端需求和关闭准入。 |
 | 条件渲染与原生视图 | [WorkspaceFrame](../../ui/surface/src/frame/workspace.rs) 渲染标题区、内联内容和抽屉。[驻留层](../../ui/surface/src/frame/retained_layer.rs) 按工作区与资源标识持有原生内容，移动和缩放只更新投影。 |
 | 读取与发起操作 | [HostBridge](../../ui/surface/src/plugin/bridge.rs) 提供只读快照、命令、守卫和需求声明。命令进入 Frame 队列，由 Workspace 唤醒和消费。 |
-| 工作线程与发布 | [surface_worker](../../ui/runtime/src/surface_worker.rs) 将插件交给运行时循环。连接通知和定时重试共用一次批处理。功能包核对请求、服务和工作区后才接收发布。 |
+| 工作线程与发布 | [worker](../../ui/surface/src/plugin/worker.rs) 与 `SurfaceUpdates` 将插件交给运行时循环。连接通知和定时重试共用一次批处理。功能包核对请求、服务和工作区后才接收发布。 |
 | 关闭与失效 | [CloseQueue](../../ui/surface/src/frame/closing.rs) 汇总提示、驱动确认或保存决策并轮询任务。插件核对原操作身份，失败时保留面板。 |
 | 布局存储 | [SurfaceLayoutStore](../../apps/octarium-client/src/persistence/layout.rs) 只读写有大小限制的 V2 文档。进程内按工作区缓存，磁盘只保留最近一次写入。 |
 

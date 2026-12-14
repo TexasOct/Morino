@@ -14,11 +14,11 @@ use std::{cell::RefCell, rc::Rc};
 use nsh_base::button;
 use nsh_core::{AccessibilityState, prelude::*};
 use octarium_i18n::message::MessageId;
-use octarium_ui_component::{
+use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, labeled_button, toolbar_icon_button},
     menu::tooltip,
 };
-use octarium_ui_theme::{
+use octarium_ui_kit::{
     occlusion::region,
     style::{
         self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography, weight,
@@ -96,6 +96,7 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
         let selection = host_filter.get();
         let vcs_state = row_state.vcs();
         let vcs_summaries = vcs_state.map(|vcs| vcs.summaries());
+        let workspace_statuses = row_state.workspace_statuses();
         model.with(|m| {
             let vcs_observed = vcs_state.and_then(|vcs| {
                 vcs.observed_summary(
@@ -111,6 +112,7 @@ pub(in crate::nsh) fn navigation(state: ShellState, copy: Locale, nav_width: Mem
                 RowFacts {
                     vcs_summaries,
                     vcs_observed,
+                    workspace_statuses,
                 },
                 mode.get(),
                 row_state.presentation(),

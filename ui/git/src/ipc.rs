@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::port::{GitService, PreparedGit};
 use octarium_api::{BackendError, WorkspaceKey};
-use octarium_ui_ipc::request::{RequestError, Requests};
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 
 pub use exchange::GitCancellation;
 use exchange::GitError;

@@ -1,5 +1,5 @@
 //! Compact shortcuts use the retained grid's existing PTY input lane.
-use octarium_ui_theme::style::{self, SurfaceRole, dimension, space};
+use octarium_ui_kit::style::{self, SurfaceRole, dimension, space};
 
 use super::{Command, Grid, Rc};
 use crate::view::page::{TerminalPageCopy, TerminalPageText};
@@ -93,7 +93,7 @@ impl Grid {
                     .child(match face {
                         KeyFace::Text(text) => style::kbd(text).into_element(),
                         KeyFace::Arrow(name, reverse) => {
-                            octarium_ui_component::button::compact_icon(name)
+                            octarium_ui_kit::button::compact_icon(name)
                                 .rotate(nsh_core::geometry::Radians(if reverse {
                                     std::f32::consts::PI
                                 } else {
@@ -148,7 +148,7 @@ impl Grid {
                                 }
                             });
                         })
-                        .child(octarium_ui_component::button::compact_icon("clipboard")),
+                        .child(octarium_ui_kit::button::compact_icon("clipboard")),
                 ),
             )
     }
@@ -173,7 +173,7 @@ fn key_command(key: &str, control: bool) -> Command {
 }
 
 fn touch_button() -> nsh_base::ButtonElement {
-    octarium_ui_component::button::touch_button()
+    octarium_ui_kit::button::touch_button()
 }
 
 #[cfg(test)]

@@ -366,7 +366,7 @@ impl NativeComponent for Host {
 }
 
 /// A menu opened over a native editor takes the keyboard from it (see
-/// [`octarium_ui_theme::occlusion::KeyboardRelease`]). The manual edit harness
+/// [`octarium_ui_kit::occlusion::KeyboardRelease`]). The manual edit harness
 /// compiles this module without the presentation that installs it.
 #[allow(dead_code)]
 pub(super) fn release_keyboard() {

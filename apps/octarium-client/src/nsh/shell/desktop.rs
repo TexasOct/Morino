@@ -17,13 +17,13 @@ use nsh_core::{
     prelude::*,
 };
 use octarium_i18n::message::MessageId;
+use octarium_ui_kit::{
+    occlusion::{modal as occlusion_modal, region},
+    style::{self, ColorRole, ModernStyled, dimension, space, typography},
+};
 use octarium_ui_surface::{
     frame::dialog::{self, Action},
     plugin::{GuardKind, GuardLease},
-};
-use octarium_ui_theme::{
-    occlusion::{modal as occlusion_modal, region},
-    style::{self, ColorRole, ModernStyled, dimension, space, typography},
 };
 
 use super::ShellState;

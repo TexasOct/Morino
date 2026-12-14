@@ -9,7 +9,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::{Memo, ReadSignal};
 use octarium_i18n::I18n;
-use octarium_ui_theme::design::{TypeRole, typography};
+use octarium_ui_kit::design::{TypeRole, typography};
 
 use crate::{
     plugin::ResourceKey,
@@ -71,6 +71,7 @@ pub struct HostSnapshot {
     pub connected: Memo<bool>,
     pub visible: Memo<bool>,
     pub focused: Memo<bool>,
+    pub window_foreground: Memo<bool>,
     pub maximized: Memo<bool>,
     pub bounds: Memo<Option<[f32; 4]>>,
     /// Whether the pane header may show for this instance.
@@ -100,6 +101,7 @@ impl HostSnapshot {
             connected: nsh_core::prelude::computed(|| true),
             visible: nsh_core::prelude::computed(|| true),
             focused: nsh_core::prelude::computed(|| true),
+            window_foreground: nsh_core::prelude::computed(|| true),
             maximized: nsh_core::prelude::computed(|| false),
             bounds: nsh_core::prelude::computed(|| None),
             header_visible: nsh_core::prelude::computed(|| true),
@@ -280,6 +282,7 @@ pub(crate) fn test_snapshot() -> HostSnapshot {
         connected: computed(|| true),
         visible: computed(|| true),
         focused: computed(|| true),
+        window_foreground: computed(|| true),
         maximized: computed(|| false),
         bounds: computed(|| Some([0.0, 0.0, 1280.0, 800.0])),
         header_visible: computed(|| true),

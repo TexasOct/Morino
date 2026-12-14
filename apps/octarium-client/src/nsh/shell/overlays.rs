@@ -11,7 +11,7 @@ impl ShellState {
         let current = self.clone();
         let overlay = self.overlay;
         let compact = self.compact;
-        let cover = octarium_ui_theme::occlusion::Lease::new();
+        let cover = octarium_ui_kit::occlusion::Lease::new();
         effect(move || {
             changes.get();
             let sidebar = compact.get() && overlay.get();

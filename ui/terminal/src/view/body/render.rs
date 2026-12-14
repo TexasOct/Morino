@@ -100,10 +100,10 @@ pub fn terminal_body(
                 )
             })
     });
-    let occlusion = use_context::<octarium_ui_theme::occlusion::Occlusion>();
+    let occlusion = use_context::<octarium_ui_kit::occlusion::Occlusion>();
     let background = use_context::<super::super::TerminalBackgroundOpacity>()
         .map(|opacity| opacity.0)
-        .or_else(octarium_ui_theme::style::current_canvas_opacity);
+        .or_else(octarium_ui_kit::style::current_canvas_opacity);
     let shell_composing = leaf.composing;
     let composition_observation = observed.clone();
     let owner = observed.owner;
@@ -292,7 +292,7 @@ pub fn terminal_body(
                 }),
                 None => grid,
             };
-            octarium_ui_theme::native::present(
+            octarium_ui_kit::native::present(
                 grid,
                 view().flex_1().w_full().min_w(px(0.0)).min_h(px(0.0)),
                 |grid| grid.flex_1().w_full().min_w(px(0.0)).min_h(px(0.0)),
@@ -329,9 +329,9 @@ pub fn terminal_body(
                 .flex_row()
                 .gap(px(space::SM))
                 .child(
-                    octarium_ui_component::button::labeled_button(
-                        octarium_ui_component::button::ButtonTone::Secondary,
-                        octarium_ui_component::button::ButtonSize::Default,
+                    octarium_ui_kit::button::labeled_button(
+                        octarium_ui_kit::button::ButtonTone::Secondary,
+                        octarium_ui_kit::button::ButtonSize::Default,
                         "close",
                     )
                     .accessibility_label({
@@ -349,9 +349,9 @@ pub fn terminal_body(
                     })),
                 )
                 .child(
-                    octarium_ui_component::button::labeled_button(
-                        octarium_ui_component::button::ButtonTone::DangerSoft,
-                        octarium_ui_component::button::ButtonSize::Default,
+                    octarium_ui_kit::button::labeled_button(
+                        octarium_ui_kit::button::ButtonTone::DangerSoft,
+                        octarium_ui_kit::button::ButtonSize::Default,
                         "square",
                     )
                     .accessibility_label({
@@ -374,7 +374,7 @@ pub fn terminal_body(
     effect({
         let copy = copy.clone();
         move || {
-            use octarium_ui_theme::design::FeedbackLevel;
+            use octarium_ui_kit::design::FeedbackLevel;
             let mut messages = Vec::new();
             if !(external_input_recovery && failure_id.get().is_some())
                 && let Some(error) = failure.get()
@@ -445,9 +445,9 @@ pub fn terminal_body(
                     .modern_secondary(),
                 )
                 .child(
-                    octarium_ui_component::button::labeled_button(
-                        octarium_ui_component::button::ButtonTone::Secondary,
-                        octarium_ui_component::button::ButtonSize::Default,
+                    octarium_ui_kit::button::labeled_button(
+                        octarium_ui_kit::button::ButtonTone::Secondary,
+                        octarium_ui_kit::button::ButtonSize::Default,
                         "refresh-cw",
                     )
                     .accessibility_label({
@@ -510,7 +510,7 @@ pub fn terminal_body(
     let notice = when(
         move || notice_text.get().is_some(),
         move || {
-            octarium_ui_component::surface::empty_state(
+            octarium_ui_kit::surface::empty_state(
                 "terminal",
                 move || {
                     notice_text

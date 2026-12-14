@@ -30,6 +30,7 @@ fn snapshot() -> HostSnapshot {
         connected: computed(|| true),
         visible: computed(|| true),
         focused: computed(|| true),
+        window_foreground: computed(|| true),
         maximized: computed(|| false),
         bounds: computed(|| Some([0.0, 0.0, 1200.0, 800.0])),
         header_visible: computed(|| true),
@@ -106,14 +107,16 @@ fn seeded() -> SessionsPlugin {
     let plugin = SessionsPlugin::new();
     let state = super::shared_state(&plugin.state);
     let key = key();
-    state.scope.set(octarium_ui_runtime::scope::ScopeStamp {
-        request: 1,
-        service: Some(octarium_api::ServiceId {
-            backend: key.workspace.backend.clone(),
-            epoch: 1,
-        }),
-        workspace: Some(key.workspace.clone()),
-    });
+    state
+        .scope
+        .set(octarium_ui_core::runtime::scope::ScopeStamp {
+            request: 1,
+            service: Some(octarium_api::ServiceId {
+                backend: key.workspace.backend.clone(),
+                epoch: 1,
+            }),
+            workspace: Some(key.workspace.clone()),
+        });
     let mut row = crate::reading::row::SessionRow::from_snapshot(
         &crate::controller::test_snapshot(&key),
         Default::default(),
@@ -539,7 +542,7 @@ mod local_draft {
     use super::*;
     use nsh_core::prelude::effect;
     use octarium_api::workspace::drafts::*;
-    use octarium_ui_store::WorkspaceDraftStore;
+    use octarium_ui_core::store::WorkspaceDraftStore;
 
     thread_local! {
         static LOOKUPS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
@@ -1017,7 +1020,7 @@ fn LocalDraftNavigation() -> impl IntoElement {
 async fn restored_pending_draft_without_content_target_recovers_project_and_inspect() {
     use crate::surface::{DraftCatalog, DraftHost, DraftOrigin, LocalDraft, SettingsQuery};
     use octarium_api::workspace::drafts::*;
-    use octarium_ui_store::WorkspaceDraftStore;
+    use octarium_ui_core::store::WorkspaceDraftStore;
 
     let root = tempfile::tempdir().unwrap();
     let store = WorkspaceDraftStore::open(root.path()).unwrap();
@@ -1169,9 +1172,10 @@ async fn restored_pending_draft_without_content_target_recovers_project_and_insp
 #[test]
 fn conversation_forwards_link_media_hosts_and_wires_composer_focus() {
     use nsh_core::prelude::{SharedString, use_context};
+    use octarium_ui_kit::file_links::FileOpenHost;
     use octarium_ui_text::{
         image::ImageRequest,
-        markdown::{FileOpenHost, ImageLoadFuture, ImageSourceHost},
+        markdown::{ImageLoadFuture, ImageSourceHost},
     };
 
     thread_local! {
@@ -1372,4 +1376,203 @@ async fn local_draft_workspace_send_clears_payload_on_success_and_keeps_draft_on
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     panic!("workspace direct send test did not settle");
+}
+
+#[test]
+fn session_tab_status_lights_follow_runtime_completion_read_decay_and_workspace_rollup() {
+    use nsh_core::prelude::signal;
+    use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
+    use octarium_domain::{RuntimeState, SessionId, workspace::WorkspaceId};
+    use octarium_ui_kit::style::StatusLight;
+    use octarium_ui_surface::frame::activity::Outcome;
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+
+    let plugin = SessionsPlugin::new();
+    let state = super::shared_state(&plugin.state);
+    let backend = BackendId::parse("local").unwrap();
+    let service = ServiceId {
+        backend: backend.clone(),
+        epoch: 1,
+    };
+    let ws_a = WorkspaceKey {
+        backend: backend.clone(),
+        workspace: WorkspaceId::parse("ws-a").unwrap(),
+    };
+    let ws_b = WorkspaceKey {
+        backend,
+        workspace: WorkspaceId::parse("ws-b").unwrap(),
+    };
+    let s1 = SessionKey {
+        workspace: ws_a.clone(),
+        session: SessionId::new("s1"),
+    };
+    let s2 = SessionKey {
+        workspace: ws_a.clone(),
+        session: SessionId::new("s2"),
+    };
+
+    state
+        .scope
+        .set(octarium_ui_core::runtime::scope::ScopeStamp {
+            request: 1,
+            service: Some(service),
+            workspace: Some(ws_a.clone()),
+        });
+
+    let mut row1 = crate::reading::row::SessionRow::from_snapshot(
+        &crate::controller::test_snapshot(&s1),
+        Default::default(),
+        0,
+    );
+    row1.incarnation = Some(1);
+    row1.state = RuntimeState::Running;
+    row1.title = "First".into();
+    let mut row2 = crate::reading::row::SessionRow::from_snapshot(
+        &crate::controller::test_snapshot(&s2),
+        Default::default(),
+        0,
+    );
+    row2.incarnation = Some(1);
+    row2.state = RuntimeState::Running;
+    row2.title = "Second".into();
+
+    state.window.store.update(|store| {
+        store.rows = vec![row1, row2];
+    });
+
+    let mut registry = PluginRegistry::new();
+    registry.install(&plugin).unwrap();
+    let provider = registry.provider(SESSION_KIND).unwrap();
+
+    let focused_sig = signal(false);
+    let foreground_sig = signal(true);
+    let mut host_snap = snapshot();
+    host_snap.focused = computed(move || focused_sig.get());
+    host_snap.window_foreground = computed(move || foreground_sig.get());
+    let host_bridge = HostBridge::new(host_snap, HostDependencies::new(Rc::new(|_| {})));
+    let inst1 = provider.instantiate(crate::window::identity::resource(&s1), host_bridge);
+    let light1 = inst1.tab_status().expect("session tab status");
+
+    assert_eq!(light1.get(), StatusLight::Running);
+    assert_eq!(
+        provider.workspace_statuses().get(&ws_a),
+        Some(&StatusLight::Running)
+    );
+
+    // Complete s1 while unfocused -> Done holds until focused + foreground.
+    state.window.store.update(|store| {
+        store.rows[0].state = RuntimeState::Idle;
+        store.session_tabs.insert(
+            s1.clone(),
+            crate::window::tab::SessionTabSnapshot {
+                completion: Some(("turn-1".into(), Outcome::Success)),
+                ..Default::default()
+            },
+        );
+    });
+    assert_eq!(light1.get(), StatusLight::Done);
+
+    // If window is NOT foreground, focusing does NOT clear Done.
+    foreground_sig.set(false);
+    focused_sig.set(true);
+    assert_eq!(light1.get(), StatusLight::Done);
+
+    // Restoring window_foreground clears Done to Normal.
+    foreground_sig.set(true);
+    assert_eq!(light1.get(), StatusLight::Normal);
+
+    // Unfocused Error status holds on Crash.
+    focused_sig.set(false);
+    state.window.store.update(|store| {
+        store.rows[0].state = RuntimeState::Crashed {
+            reason: "boom".into(),
+        };
+    });
+    assert_eq!(light1.get(), StatusLight::Error);
+    assert_eq!(
+        provider.workspace_statuses().get(&ws_a),
+        Some(&StatusLight::Error)
+    );
+
+    // Acknowledge Error via reading; s2 becomes Done cleanly, and switching workspace
+    // preserves unread Done on ws_a while clearing any live Running state.
+    focused_sig.set(true);
+    assert_eq!(light1.get(), StatusLight::Normal);
+
+    state.window.store.update(|store| {
+        store.rows[1].state = RuntimeState::Idle;
+        store.session_tabs.insert(
+            s2.clone(),
+            crate::window::tab::SessionTabSnapshot {
+                completion: Some(("turn-2".into(), Outcome::Success)),
+                ..Default::default()
+            },
+        );
+    });
+    assert_eq!(
+        provider.workspace_statuses().get(&ws_a),
+        Some(&StatusLight::Done)
+    );
+
+    // Drop inst1 cleanly; verify reading guard stops cleanly.
+    drop(inst1);
+
+    // Switch to ws_b: ws_a keeps its unread Done result in workspace_statuses.
+    state
+        .scope
+        .set(octarium_ui_core::runtime::scope::ScopeStamp {
+            request: 2,
+            service: Some(ServiceId {
+                backend: ws_b.backend.clone(),
+                epoch: 1,
+            }),
+            workspace: Some(ws_b.clone()),
+        });
+    assert_eq!(
+        provider.workspace_statuses().get(&ws_a),
+        Some(&StatusLight::Done)
+    );
+
+    // accepts_persisted validates matching workspace scope.
+    let ws_a_json = serde_json::to_string(&ws_a).unwrap();
+    let ws_b_json = serde_json::to_string(&ws_b).unwrap();
+    assert!(provider.accepts_persisted(&crate::window::identity::resource(&s1), Some(&ws_a_json)));
+    assert!(!provider.accepts_persisted(&crate::window::identity::resource(&s1), Some(&ws_b_json)));
+}
+
+#[test]
+fn sessions_slot_snapshot_if_rehydrates_matching_scope_after_pending_consumed() {
+    use octarium_ui_core::runtime::scope::ScopeStamp;
+    use tokio::sync::Notify;
+
+    let wake = std::sync::Arc::new(Notify::new());
+    let slot = crate::plugin::SessionsSlot::new(wake);
+    let scope = ScopeStamp {
+        request: 7,
+        service: Some(octarium_api::ServiceId {
+            backend: key().workspace.backend.clone(),
+            epoch: 1,
+        }),
+        workspace: Some(key().workspace),
+    };
+    let pub_val = crate::plugin::SessionsPublication {
+        creation_settled: 42,
+        ..Default::default()
+    };
+    slot.publish(scope.clone(), pub_val);
+
+    let first = slot.try_take_if(|s| s.matches(&scope));
+    assert!(first.is_some());
+    // Pending is now false, so try_take_if returns None.
+    assert!(slot.try_take_if(|s| s.matches(&scope)).is_none());
+    // snapshot_if still re-hydrates a matching scope.
+    let rehydrated = slot.snapshot_if(|s| s.matches(&scope)).expect("rehydrate");
+    assert_eq!(rehydrated.value.creation_settled, 42);
+    // Non-matching scope returns None.
+    assert!(
+        slot.snapshot_if(|s| s.matches(&ScopeStamp::default()))
+            .is_none()
+    );
 }

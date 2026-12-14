@@ -9,7 +9,7 @@ use nsh_core::{
     file_dialog::OpenDialog,
 };
 use octarium_api::workspace::drafts::{WorkspaceDraftContent, validate_content};
-use octarium_ui_theme::occlusion::Occlusion;
+use octarium_ui_kit::occlusion::Occlusion;
 type Locale = ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>;
 
 pub(super) struct Actions {

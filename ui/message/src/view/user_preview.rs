@@ -2,7 +2,7 @@
 //! the source. Measure the unconstrained inner flow so soft wraps count too.
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_theme::style::{ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{ModernStyled, dimension, space, typography};
 
 use super::{Disclosures, ViewCopy};
 use crate::rows::{RowPresentation, TranscriptRow, find_row};
@@ -62,7 +62,7 @@ pub(super) fn body(
         .child(when(
             move || tall.get(),
             move || {
-                octarium_ui_component::button::disclosure_view(
+                octarium_ui_kit::button::disclosure_view(
                     move || open.get(),
                     label,
                     move || {

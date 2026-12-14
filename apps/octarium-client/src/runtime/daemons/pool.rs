@@ -38,7 +38,7 @@ pub(in crate::runtime) struct DaemonPool {
     primary_hostname: Option<String>,
     primary_link_health: Option<LinkHealthSnapshot>,
     primary_error: Option<String>,
-    primary_reconnect: octarium_ui_runtime::reconnect::ReconnectSnapshot,
+    primary_reconnect: octarium_ui_core::runtime::reconnect::ReconnectSnapshot,
     pub(super) secondary: Vec<SecondaryDaemon>,
     pub(super) dials: Vec<SecondaryDial>,
     member_activity: std::sync::Arc<HashMap<WorkspaceKey, WorkspaceActivity>>,

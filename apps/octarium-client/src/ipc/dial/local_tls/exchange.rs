@@ -12,7 +12,7 @@ use octarium_wire::{
     schema_is_supported,
 };
 
-use octarium_ui_ipc::request::{RequestError, Requests};
+use octarium_ui_core::ipc::request::{RequestError, Requests};
 
 pub fn settings(
     requests: &Requests,
@@ -86,7 +86,7 @@ impl TlsLane {
         // business caller waiting for them.
         let client = self.0.clone();
         let (sender, receiver) = mpsc::sync_channel(1);
-        octarium_ui_ipc::async_runtime::io_runtime().spawn(async move {
+        octarium_ui_core::ipc::async_runtime::io_runtime().spawn(async move {
             let _ = sender.send(client.connect(Duration::from_secs(2)).await);
         });
         let wait = || receiver.recv().map_err(|_| TransportError::Closed)?;

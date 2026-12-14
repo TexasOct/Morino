@@ -2,7 +2,7 @@
 
 Selectable rich text and bounded image painting for NSH.
 
-**Layer**: UI shared. Depends on `octarium-ui-theme` and `octarium-sync`.
+**Layer**: UI shared. Depends on `octarium-ui-kit` and `octarium-sync`.
 
 ## Entry points
 

@@ -6,12 +6,12 @@ use nsh_core::{keymap::When, prelude::*};
 use octarium_api::workspace::BrowserLinksAction as Action;
 use octarium_domain::workspace::{BrowserTabId, BrowserUrl, SharedBrowserLink};
 use octarium_i18n::message::{MessageId as M, UiText};
-use octarium_ui_component::dialog::{self, DialogAction};
-use octarium_ui_surface::plugin::PendingRpc;
-use octarium_ui_theme::{
+use octarium_ui_kit::dialog::{self, DialogAction};
+use octarium_ui_kit::{
     design::FeedbackLevel,
     style::{self, ColorRole, dimension, space},
 };
+use octarium_ui_surface::plugin::PendingRpc;
 
 use crate::{
     tab::TabCopy,
@@ -248,7 +248,7 @@ impl Links {
                     dialog::overlay(55)
                         .pointer_events(PointerEvents::Auto)
                         .label(move || SharedString::from(tr(M::BrowserLinks)))
-                        .child(when(|| true, octarium_ui_theme::occlusion::modal))
+                        .child(when(|| true, octarium_ui_kit::occlusion::modal))
                         .child(dialog::backdrop().on_press(move || self.close()))
                         .child(
                             dialog::card(500.0)

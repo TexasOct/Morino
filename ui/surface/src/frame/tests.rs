@@ -1707,3 +1707,283 @@ fn closing_tabs_and_collapsing_splits_return_focus_cleanly() {
         );
     });
 }
+
+#[test]
+fn frame_rolls_up_tab_and_provider_statuses_and_renders_accessible_tab_light() {
+    use octarium_api::{BackendId, WorkspaceKey};
+    use octarium_domain::workspace::WorkspaceId;
+    use octarium_ui_kit::style::StatusLight;
+
+    struct StatusInstance {
+        key: ResourceKey,
+        status: Memo<StatusLight>,
+    }
+
+    impl PanelInstance for StatusInstance {
+        fn mount(&self) -> AnyElement {
+            view().into_element()
+        }
+
+        fn tab_presentation(&self) -> Option<TabPresentation> {
+            let k1 = self.key.key.clone();
+            let k2 = k1.clone();
+            let k3 = k1.clone();
+            Some(TabPresentation {
+                title: computed(move || k1.clone()),
+                close_title: computed(move || k2.clone()),
+                accessibility: computed(move || k3.clone()),
+                dirty: computed(|| false),
+                decoration: Rc::new(|| view().into_element()),
+            })
+        }
+
+        fn tab_status(&self) -> Option<Memo<StatusLight>> {
+            Some(self.status)
+        }
+    }
+
+    struct StatusProvider {
+        kind: &'static str,
+        tabs: RefCell<HashMap<String, Signal<StatusLight>>>,
+        background: RefCell<HashMap<WorkspaceKey, StatusLight>>,
+    }
+
+    impl PanelProvider for StatusProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new(self.kind, SurfaceSlot::Tiling, MountMode::Inline)
+        }
+
+        fn instantiate(&self, resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
+            let sig = *self
+                .tabs
+                .borrow_mut()
+                .entry(resource.key.clone())
+                .or_insert_with(|| signal(StatusLight::Normal));
+            Box::new(StatusInstance {
+                key: resource,
+                status: computed(move || sig.get()),
+            })
+        }
+
+        fn workspace_statuses(&self) -> HashMap<WorkspaceKey, StatusLight> {
+            self.background.borrow().clone()
+        }
+    }
+
+    let backend = BackendId::parse("local").unwrap();
+    let ws_active = WorkspaceKey {
+        backend: backend.clone(),
+        workspace: WorkspaceId::parse("ws-active").unwrap(),
+    };
+    let ws_other = WorkspaceKey {
+        backend,
+        workspace: WorkspaceId::parse("ws-other").unwrap(),
+    };
+
+    // 1. With 0 status-reporting tabs mounted, active_workspace_tab_status returns None.
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let mut snapshot = test_snapshot();
+        let active_json = serde_json::to_string(&ws_active).unwrap();
+        snapshot.workspace_id = computed(move || Some(active_json.clone()));
+        let mut frame = FrameState::new(
+            mock_registry(&recorder, &outcome),
+            snapshot,
+            FrameServices::default(),
+            [0.0, 0.0, 1000.0, 600.0],
+        );
+        open(
+            &mut frame,
+            "mock.inline",
+            "plain",
+            PlacementHint::ActivePane,
+        );
+        assert_eq!(frame.active_workspace_tab_status(), None);
+    });
+
+    // 2. Rollup across multiple tabs & providers respects Error > Running > Done > Normal,
+    //    and WorkspaceFrame exposes localized accessible status label for non-Normal tabs.
+    thread_local! {
+        static HARNESS_WORKSPACES: RefCell<Option<(WorkspaceKey, WorkspaceKey)>> =
+            const { RefCell::new(None) };
+    }
+
+    #[component]
+    fn StatusFrameHarness() -> impl IntoElement {
+        let (ws_active, ws_other) = HARNESS_WORKSPACES
+            .with(|cell| cell.borrow_mut().take())
+            .expect("status harness workspaces");
+        let s1 = signal(StatusLight::Done);
+        let s2 = signal(StatusLight::Running);
+        let provider_a = Rc::new(StatusProvider {
+            kind: "mock.status.a",
+            tabs: RefCell::new(HashMap::from([
+                ("t1".to_owned(), s1),
+                ("t2".to_owned(), s2),
+            ])),
+            background: RefCell::new(HashMap::from([(ws_other.clone(), StatusLight::Done)])),
+        });
+        let provider_b = Rc::new(StatusProvider {
+            kind: "mock.status.b",
+            tabs: RefCell::default(),
+            background: RefCell::new(HashMap::from([(ws_other.clone(), StatusLight::Running)])),
+        });
+        let mut registry = PluginRegistry::new();
+        registry.register_provider(provider_a).unwrap();
+        registry.register_provider(provider_b).unwrap();
+        let mut snapshot = test_snapshot();
+        let active_json = serde_json::to_string(&ws_active).unwrap();
+        snapshot.workspace_id = computed(move || Some(active_json.clone()));
+        let mut state = FrameState::new(
+            registry,
+            snapshot,
+            FrameServices::default(),
+            [0.0, 0.0, 1000.0, 600.0],
+        );
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.status.a", "t1"),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.status.a", "t2"),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+
+        let rollup = state.workspace_statuses();
+        assert_eq!(
+            rollup.active,
+            Some((ws_active.clone(), StatusLight::Running))
+        );
+        assert_eq!(
+            rollup.background.get(&ws_other),
+            Some(&StatusLight::Running)
+        );
+
+        s1.set(StatusLight::Error);
+        assert_eq!(
+            state.active_workspace_tab_status(),
+            Some((ws_active.clone(), StatusLight::Error))
+        );
+        s1.set(StatusLight::Done);
+        s2.set(StatusLight::Normal);
+        assert_eq!(
+            state.active_workspace_tab_status(),
+            Some((ws_active, StatusLight::Done))
+        );
+
+        crate::frame::WorkspaceFrame::new(state).render()
+    }
+
+    HARNESS_WORKSPACES.with(|cell| {
+        *cell.borrow_mut() = Some((ws_active, ws_other));
+    });
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(1000.0), Points(600.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<StatusFrameHarness>(|| ()));
+
+    core.run_component_tasks();
+    let batch = core.commit().expect("initial commit");
+    let mut labels = Vec::new();
+    for item in batch.items {
+        if let MountItem::ViewProps { props, .. } = item
+            && let Some(label) = props.accessibility.label
+        {
+            labels.push(label.to_string());
+        }
+    }
+    assert!(
+        labels
+            .iter()
+            .any(|l| l.contains("t1") && l.contains("Done")),
+        "expected accessible tab label to include Done status, got {labels:?}"
+    );
+}
+
+#[test]
+fn restore_drops_rejected_persisted_resources_and_collapses_empty_splits() {
+    struct ScopedProvider;
+    impl PanelProvider for ScopedProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new("mock.scoped", SurfaceSlot::Tiling, MountMode::Inline)
+                .persisted(true)
+        }
+
+        fn accepts_persisted(&self, resource: &ResourceKey, workspace_scope: Option<&str>) -> bool {
+            let expected = workspace_scope.unwrap_or_default();
+            resource.key.starts_with(expected)
+        }
+
+        fn instantiate(&self, resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
+            Box::new(MockInstance {
+                key: resource,
+                recorder: Rc::new(Recorder::default()),
+                bridge: HostBridge::new(
+                    test_snapshot(),
+                    crate::plugin::HostDependencies::new(Rc::new(|_| {})),
+                ),
+                title: None,
+                dirty: computed(|| false),
+                compact_hidden: computed(|| false),
+                close_prompt: None,
+                close_outcome: None,
+                guard: RefCell::new(None),
+            })
+        }
+    }
+
+    in_owner(|| {
+        let mut registry = PluginRegistry::new();
+        registry.register_provider(Rc::new(ScopedProvider)).unwrap();
+
+        let mut snap_a = test_snapshot();
+        snap_a.workspace_id = computed(|| Some("ws-a".to_owned()));
+        let mut frame_a = FrameState::new(
+            registry,
+            snap_a,
+            FrameServices::default(),
+            [0.0, 0.0, 1000.0, 600.0],
+        );
+        frame_a
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.scoped", "ws-a:keep"),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        frame_a
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.scoped", "ws-b:foreign"),
+                PlacementHint::SplitRight,
+            )
+            .unwrap();
+        assert_eq!(frame_a.panes().len(), 2);
+
+        let poisoned = FrameLayoutDocument::capture(&frame_a);
+        assert_eq!(poisoned.panes.len(), 2);
+
+        FrameLayoutDocument::restore(&mut frame_a, &poisoned).unwrap();
+        assert_eq!(
+            frame_a.panes().len(),
+            1,
+            "emptied split leaf should collapse"
+        );
+        let remaining: Vec<_> = frame_a
+            .panes()
+            .values()
+            .flat_map(|p| p.items.iter())
+            .collect();
+        assert_eq!(
+            remaining,
+            vec![&ResourceKey::new("mock.scoped", "ws-a:keep")]
+        );
+    });
+}

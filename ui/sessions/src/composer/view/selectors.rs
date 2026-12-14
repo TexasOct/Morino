@@ -8,7 +8,7 @@ use octarium_api::{
     snapshots::{SettingAction, SettingChoice, SettingConnection, SettingControl},
 };
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_theme::{
+use octarium_ui_kit::{
     brand::AgentMark,
     style::{self, ColorRole, ModernStyled, dimension, space, typography},
 };
@@ -21,7 +21,7 @@ use crate::{
 
 mod search;
 
-use octarium_ui_theme::viewport;
+use octarium_ui_kit::viewport;
 use search::ModelSearch;
 
 type ChoiceGroup = (String, Option<String>, Vec<(usize, ComposerPickerOption)>);
@@ -292,7 +292,7 @@ fn selector(
                 .filter(|choice| choice.selected)
                 .find_map(|choice| match &choice.action {
                     SettingAction::Settings(SettingsIntent::SwitchDraftAgent { agent, .. }) => {
-                        octarium_ui_theme::brand::agent_mark(agent)
+                        octarium_ui_kit::brand::agent_mark(agent)
                     }
                     _ => None,
                 })
@@ -308,7 +308,7 @@ fn selector(
                         brand().map_or_else(
                             || view().into_element(),
                             |mark| {
-                                octarium_ui_theme::brand::composer_mark(mark)
+                                octarium_ui_kit::brand::composer_mark(mark)
                                     .text_color(style::color(ColorRole::Body))
                                     .into_element()
                             },
@@ -493,7 +493,7 @@ impl ComposerPickerOption {
 fn choice_mark(choice: &SettingChoice) -> Option<&'static AgentMark> {
     match &choice.action {
         SettingAction::Settings(SettingsIntent::SwitchDraftAgent { agent, .. }) => {
-            octarium_ui_theme::brand::agent_mark(agent)
+            octarium_ui_kit::brand::agent_mark(agent)
         }
         _ => None,
     }
@@ -848,7 +848,7 @@ fn picker_with_options(
                                         }
                                         if let Some(tooltip) = tooltip {
                                             content = content.tooltip(
-                                                octarium_ui_theme::occlusion::TooltipContent(
+                                                octarium_ui_kit::occlusion::TooltipContent(
                                                     view()
                                                         .p(px(space::SM))
                                                         .rounded(px(style::shape::CONTROL))
@@ -979,7 +979,7 @@ fn picker_with_options(
 /// Height is the content's own: Menu's popup takes its natural height; only the
 /// Agent and Model row lists are capped (see [`picker_list`]).
 fn picker_menu(kind: impl Fn() -> ComposerPickerKind + Copy + 'static) -> nsh_base::MenuElement {
-    octarium_ui_theme::occlusion::menu().popup_style(move |s| {
+    octarium_ui_kit::occlusion::menu().popup_style(move |s| {
         s.modern_menu_card()
             .w(move || px(picker_popup_max_width(kind(), viewport::size().width.0)))
     })
@@ -1015,7 +1015,7 @@ fn picker_popup_width(kind: ComposerPickerKind) -> f32 {
 
 /// A row's own agent mark: monochrome artwork follows the row's foreground.
 fn row_mark(mark: &'static AgentMark) -> Svg {
-    octarium_ui_theme::brand::mark_icon(mark)
+    octarium_ui_kit::brand::mark_icon(mark)
         .w(px(dimension::MENU_ICON))
         .h(px(dimension::MENU_ICON))
         .text_color(style::color(ColorRole::Body))

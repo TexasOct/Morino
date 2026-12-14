@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use nsh_base::resize_handle;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, geometry::Axis, prelude::*};
-use octarium_ui_theme::style::{self, ColorRole, dimension};
+use octarium_ui_kit::style::{self, ColorRole, dimension};
 
 /// Size bounds shared by split projections and their resize controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -272,9 +272,7 @@ fn build_splitter(
         })
         .child(
             resize_handle()
-                .element_ref(&octarium_ui_theme::occlusion::region(move || {
-                    !blocked.get()
-                }))
+                .element_ref(&octarium_ui_kit::occlusion::region(move || !blocked.get()))
                 .axis(axis)
                 // Fill the grip: the responder, not just its stroke, is the target.
                 .map(|handle| match (hairline, axis) {

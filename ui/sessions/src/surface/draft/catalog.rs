@@ -22,7 +22,7 @@ pub struct SettingsQuery {
     pub poll: Box<dyn Fn() -> Option<Result<ProjectAgentSettings, String>>>,
 }
 
-pub use octarium_ui_runtime::draft::DraftOrigin;
+pub use octarium_ui_core::runtime::draft::DraftOrigin;
 pub type Discover = dyn Fn(DraftOrigin, Option<String>) -> Result<SettingsQuery, String>;
 /// The workspace owner supplies project identity and the registry transport.
 pub struct DraftCatalog {
@@ -240,7 +240,7 @@ impl Controls {
         when(
             move || note.get().is_some(),
             move || {
-                octarium_ui_component::surface::pane_notice(style::ColorRole::Warning, move || {
+                octarium_ui_kit::surface::pane_notice(style::ColorRole::Warning, move || {
                     note.get().unwrap_or_default()
                 })
             },
@@ -270,7 +270,7 @@ impl Controls {
             let agent_mark = computed(move || {
                 target
                     .get()
-                    .and_then(|t| octarium_ui_theme::brand::agent_mark(&agent_label(&t.agent)))
+                    .and_then(|t| octarium_ui_kit::brand::agent_mark(&agent_label(&t.agent)))
             });
             return composer_pill_picker(
                 || ComposerPickerKind::Agent,
@@ -292,7 +292,7 @@ impl Controls {
                 move || agent_mark.get().is_some(),
                 move || {
                     dynamic(move || match agent_mark.get() {
-                        Some(mark) => octarium_ui_theme::brand::composer_mark(mark)
+                        Some(mark) => octarium_ui_kit::brand::composer_mark(mark)
                             .text_color(style::color(style::ColorRole::Body))
                             .into_element(),
                         None => view().into_element(),

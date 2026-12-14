@@ -2,11 +2,11 @@
 use nsh_base::SliderValue;
 use nsh_core::prelude::*;
 use octarium_domain::settings::material::MaterialIntensity;
-use octarium_ui_component::{
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
+use octarium_ui_kit::{
     badge::{BadgeTone, chip},
     control::{slider_bar, switch},
 };
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::{copy::MessageId as T, panel::SettingsPanel};
 

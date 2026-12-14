@@ -6,7 +6,7 @@ use octarium_domain::{
     files::{FileImage, FileOperationError, MAX_IMAGE_BYTES},
     workspace::WorkspaceFileId,
 };
-use octarium_ui_store::private::file_image_from_snapshot;
+use octarium_ui_core::store::private::file_image_from_snapshot;
 use tokio::sync::Semaphore;
 
 use super::{CapturedSource, read_error};
@@ -31,7 +31,7 @@ impl Drop for CloseGuard {
     fn drop(&mut self) {
         if let Some(image) = self.image.take() {
             let files = self.files.clone();
-            octarium_ui_ipc::async_runtime::spawn(async move {
+            octarium_ui_core::ipc::async_runtime::spawn(async move {
                 let _ = files.access().close_image(image).await;
             });
         }

@@ -208,7 +208,7 @@ pub fn tab_label(
     store: Signal<SessionsStore>,
     key: &SessionKey,
     cached: Option<&SessionTabLabel>,
-) -> (String, Option<&'static octarium_ui_theme::brand::AgentMark>) {
+) -> (String, Option<&'static octarium_ui_kit::brand::AgentMark>) {
     tab_facts(store, key, cached).merged()
 }
 

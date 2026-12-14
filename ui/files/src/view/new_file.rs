@@ -3,7 +3,7 @@ use std::{cell::Cell, time::Instant};
 
 use octarium_api::BackendError;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_theme::style::ColorRole;
+use octarium_ui_kit::style::ColorRole;
 
 use super::FileCopy;
 use crate::{

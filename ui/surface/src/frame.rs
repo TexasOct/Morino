@@ -23,6 +23,7 @@ mod tiling;
 mod workspace;
 
 pub use activation::{Intent, Origin, OriginFacts, Prepared, Step};
+pub use activity::WorkspaceStatusRollup;
 pub use arbitration::{EscapeAction, EscapeSignals, escape, navigation_blocked};
 pub use closing::{CloseEntry, CloseOutcome, ClosePhase, CloseQueue};
 pub use drag::{DragCoordinator, DragState, DragTarget, SplitEdge, TabOrder};

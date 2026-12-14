@@ -2,8 +2,8 @@
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_component::menu::{fit_menu_body, fit_menu_popup_style, menu_item, menu_separator};
-use octarium_ui_theme::{
+use octarium_ui_kit::menu::{fit_menu_body, fit_menu_popup_style, menu_item, menu_separator};
+use octarium_ui_kit::{
     occlusion::{context_menu, modal as occlusion_modal},
     style::{self, ColorRole, ModernStyled, dimension, typography, weight},
 };

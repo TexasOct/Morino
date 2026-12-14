@@ -2,7 +2,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_theme::design::FeedbackLevel;
+use octarium_ui_kit::design::FeedbackLevel;
 
 use crate::view::{Kind, TerminalInputFailure, TerminalInputRecovery};
 

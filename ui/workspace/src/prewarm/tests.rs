@@ -171,8 +171,8 @@ fn reconnect_reclaims_cancelled_slots_and_preserves_queued_completions() {
 fn prewarm_resources_settles_and_cancels_at_deadline() {
     use std::sync::Arc;
 
-    use octarium_ui_runtime::tasks::{FeatureTasks, TaskRunner};
-    use octarium_ui_runtime::worker::WorkerPlugin;
+    use octarium_ui_core::runtime::tasks::{FeatureTasks, TaskRunner};
+    use octarium_ui_core::runtime::worker::WorkerPlugin;
     use tokio::sync::Notify;
 
     #[derive(Default)]

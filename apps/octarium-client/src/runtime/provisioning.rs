@@ -256,7 +256,7 @@ fn preflight(
 }
 
 async fn settle(
-    store: &octarium_ui_store::WorkspaceDraftStore,
+    store: &octarium_ui_core::store::WorkspaceDraftStore,
     root: &Path,
     source: WorkspaceDraft,
 ) -> Result<SessionKey, String> {

@@ -123,11 +123,11 @@ pub(super) fn toolbar(
                         )
                     })
                 };
-                octarium_ui_component::row::pane_toolbar()
+                octarium_ui_kit::row::pane_toolbar()
                     .py(px(space::SM))
                     .gap(px(space::XXS))
                     .child(
-                        octarium_ui_theme::occlusion::menu()
+                        octarium_ui_kit::occlusion::menu()
                             .popup_style(|s| s.modern_menu_card())
                             .trigger(
                                 tool()
@@ -164,7 +164,7 @@ pub(super) fn toolbar(
                                 |field| *field as u8,
                                 move |field, _| {
                                     let field = field.get_untracked();
-                                    octarium_ui_component::menu::reactive_menu_radio_item(
+                                    octarium_ui_kit::menu::reactive_menu_radio_item(
                                         Some(match field {
                                             Field::Name => "file",
                                             Field::Type => "folder",
@@ -192,7 +192,7 @@ pub(super) fn toolbar(
                                 },
                             ))
                             .child(
-                                octarium_ui_component::menu::reactive_menu_item(None, move || {
+                                octarium_ui_kit::menu::reactive_menu_item(None, move || {
                                     label(copy, direction_id(preferences().direction))
                                 })
                                 .disabled_style(move |s| {

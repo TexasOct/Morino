@@ -70,7 +70,11 @@ impl SessionTabSnapshot {
             } else {
                 self.completion.as_ref().map(|(_, outcome)| *outcome)
             },
-            receipt: self.completion.as_ref().map(|(id, _)| id.clone()),
+            receipt: if crashed {
+                None
+            } else {
+                self.completion.as_ref().map(|(id, _)| id.clone())
+            },
             initially_unread: self.unread || crashed,
         }
     }
@@ -116,6 +120,9 @@ impl SessionActivityTracker {
         };
         let mut present = HashSet::new();
         for row in rows {
+            if selected.is_some_and(|ws| ws != &row.key.workspace) {
+                continue;
+            }
             present.insert(row.key.clone());
             let key = (
                 row.key.workspace.clone(),

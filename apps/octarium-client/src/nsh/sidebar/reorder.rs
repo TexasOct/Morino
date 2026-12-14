@@ -10,7 +10,7 @@ use std::{
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
-use octarium_ui_store::{
+use octarium_ui_core::store::{
     Patch, ProjectKey, ProjectListOrderIntent, ProjectOrderIntent, Revision, Selector,
 };
 use octarium_ui_workspace::controller::{

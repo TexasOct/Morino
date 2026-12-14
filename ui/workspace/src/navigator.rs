@@ -5,7 +5,7 @@ use octarium_api::{
     BackendId, ServiceId, WorkspaceKey, observe::summary::Activity as MemberActivity,
 };
 use octarium_domain::workspace::ProjectId;
-use octarium_ui_store::{ClientStore, ProjectKey, Selector};
+use octarium_ui_core::store::{ClientStore, ProjectKey, Selector};
 
 use crate::snapshot::{ProjectRow, Snapshot, WorkspaceRow};
 
@@ -71,13 +71,23 @@ impl WorkspaceSummary {
         mode: NavigatorMode,
         valid: bool,
     ) -> Self {
+        Self::for_workspace_with_status(model, row, mode, valid, None)
+    }
+
+    pub fn for_workspace_with_status(
+        model: &Snapshot,
+        row: &WorkspaceRow,
+        mode: NavigatorMode,
+        valid: bool,
+        status_override: Option<ActivityLevel>,
+    ) -> Self {
         Self {
             daemon: model.daemon_display_name(&row.key.backend),
             host_index: model.daemon_index_for_backend(&row.key.backend),
             project: (mode == NavigatorMode::Activity).then(|| row.project.clone()),
             project_title: row.project.clone(),
             status: if valid {
-                ActivityLevel::for_workspace(model, &row.key)
+                status_override.unwrap_or_else(|| ActivityLevel::for_workspace(model, &row.key))
             } else {
                 ActivityLevel::Normal
             },
@@ -127,6 +137,17 @@ impl WorkspaceNavigator {
         mode: NavigatorMode,
         store: Option<&ClientStore>,
         host_filter: Option<&str>,
+    ) -> Vec<NavigatorRow> {
+        self.rows_with_statuses(model, mode, store, host_filter, None)
+    }
+
+    pub fn rows_with_statuses(
+        &mut self,
+        model: &Snapshot,
+        mode: NavigatorMode,
+        store: Option<&ClientStore>,
+        host_filter: Option<&str>,
+        status_overrides: Option<&HashMap<WorkspaceKey, ActivityLevel>>,
     ) -> Vec<NavigatorRow> {
         let backend = model
             .registry_service
@@ -319,11 +340,12 @@ impl WorkspaceNavigator {
                     occurrence: 0,
                     title: row.title.clone(),
                     diagnostic,
-                    summary: Some(WorkspaceSummary::for_workspace(
+                    summary: Some(WorkspaceSummary::for_workspace_with_status(
                         model,
                         row,
                         mode,
                         diagnostic.is_none(),
+                        status_overrides.and_then(|map| map.get(&row.key).copied()),
                     )),
                     section_start: false,
                     expanded: false,
@@ -428,7 +450,7 @@ mod tests {
 
     use octarium_api::observe::summary::WorkspaceActivity;
     use octarium_domain::workspace::WorkspaceId;
-    use octarium_ui_store::{Patch, ProjectListOrderIntent, ProjectOrderIntent};
+    use octarium_ui_core::store::{Patch, ProjectListOrderIntent, ProjectOrderIntent};
 
     use super::*;
     use crate::snapshot::{DaemonEndpointSummary, DaemonRow, MemberFeedState, ReconnectSnapshot};
@@ -766,5 +788,87 @@ mod tests {
         assert_eq!(filtered.len(), 2);
         assert_eq!(filtered[0].title, "RemoteProj");
         assert_eq!(filtered[1].title, "R");
+    }
+
+    #[test]
+    fn activity_mode_groups_done_section_from_status_overrides_and_ignores_invalid_rows() {
+        let backend = BackendId::parse("local").unwrap();
+        let project = ProjectId::from_persisted_path(std::path::Path::new("/tmp/p")).unwrap();
+        let missing = ProjectId::from_persisted_path(std::path::Path::new("/tmp/missing")).unwrap();
+        let k_run = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::parse("run").unwrap(),
+        };
+        let k_done = WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::parse("done").unwrap(),
+        };
+        let k_orphan = WorkspaceKey {
+            backend,
+            workspace: WorkspaceId::parse("orphan").unwrap(),
+        };
+
+        let mut model = Snapshot::connecting(1);
+        model.connected = true;
+        model.registry_service = Some(ServiceId {
+            backend: k_run.backend.clone(),
+            epoch: 1,
+        });
+        model.projects = vec![ProjectRow {
+            id: project.clone(),
+            title: "P".into(),
+            archived: false,
+            version: None,
+        }];
+        model.workspaces = vec![
+            WorkspaceRow {
+                key: k_done.clone(),
+                title: "DoneWs".into(),
+                project: "P".into(),
+                project_id: project.clone(),
+                checkout: None,
+                naming: None,
+            },
+            WorkspaceRow {
+                key: k_run.clone(),
+                title: "RunWs".into(),
+                project: "P".into(),
+                project_id: project,
+                checkout: None,
+                naming: None,
+            },
+            WorkspaceRow {
+                key: k_orphan.clone(),
+                title: "Orphan".into(),
+                project: "Missing".into(),
+                project_id: missing,
+                checkout: None,
+                naming: None,
+            },
+        ];
+
+        let overrides = HashMap::from([
+            (k_run, ActivityLevel::Running),
+            (k_done, ActivityLevel::Done),
+            (k_orphan, ActivityLevel::Error),
+        ]);
+        let mut nav = WorkspaceNavigator::default();
+        let rows = nav.rows_with_statuses(
+            &model,
+            NavigatorMode::Activity,
+            None,
+            None,
+            Some(&overrides),
+        );
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].title, "RunWs");
+        assert_eq!(rows[0].status(), ActivityLevel::Running);
+        assert!(rows[0].section_start);
+        assert_eq!(rows[1].title, "DoneWs");
+        assert_eq!(rows[1].status(), ActivityLevel::Done);
+        assert!(rows[1].section_start);
+        assert_eq!(rows[2].title, "Orphan");
+        assert_eq!(rows[2].status(), ActivityLevel::Normal);
+        assert!(rows[2].section_start);
     }
 }

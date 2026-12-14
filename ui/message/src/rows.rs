@@ -13,8 +13,8 @@ use std::{
 };
 
 use octarium_i18n::message::{MessageId, UiValue};
+use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_text::native::ReadingKind;
-use octarium_ui_theme::design::FeedbackLevel;
 
 use crate::{
     content::{Content, ContentKind, PreparedImage},

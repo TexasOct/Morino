@@ -11,12 +11,15 @@ use nsh_core::{
     prelude::*,
 };
 use octarium_i18n::{I18n, message::MessageId};
+use octarium_ui_kit::{
+    file_links::{FileOpenHost, file_token},
+    style::{self, ColorRole, ModernStyled, dimension, space, typography},
+};
 use octarium_ui_text::{
     TextDocument, image,
-    markdown::{FileOpenHost, ImageSourceHost},
+    markdown::ImageSourceHost,
     native::{self, ReadingKind},
 };
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 mod header;
 mod media;
@@ -565,7 +568,7 @@ fn standard_message(
         // No clipping here: the disclosure button owns its focus ring.
         .style_when(
             move || compact.get() && (!disclosable.get() || open.get()),
-            octarium_ui_component::surface::style_code_box,
+            octarium_ui_kit::surface::style_code_box,
         )
         // A folded notice or failure keeps a visible frame in its own tone.
         // The header icon carries the same tone, so severity survives collapse.
@@ -1261,7 +1264,7 @@ fn section_body(
                         )
                     })
             },
-            |s| octarium_ui_component::surface::style_code_box(s).p(px(space::LG)),
+            |s| octarium_ui_kit::surface::style_code_box(s).p(px(space::LG)),
         )
         .style_when(
             move || {
@@ -1385,9 +1388,9 @@ fn payload_toggle(
     copy: ViewCopy,
 ) -> impl IntoElement {
     let label = move || copy.with(|i| i.borrow_mut().tr(label, &[]));
-    octarium_ui_component::button::labeled_button(
-        octarium_ui_component::button::ButtonTone::Ghost,
-        octarium_ui_component::button::ButtonSize::Compact,
+    octarium_ui_kit::button::labeled_button(
+        octarium_ui_kit::button::ButtonTone::Ghost,
+        octarium_ui_kit::button::ButtonSize::Compact,
         icon,
     )
     .accessibility_label(move || Some(label().into()))
@@ -1553,9 +1556,9 @@ fn reading_with_code_actions(
                     !has_file_host
                         || !prose.get()
                         || !document.with(|doc| {
-                            doc.source().split_whitespace().any(|token| {
-                                octarium_ui_text::markdown::file_token(token).is_some()
-                            })
+                            doc.source()
+                                .split_whitespace()
+                                .any(|token| file_token(token).is_some())
                         })
                 }
                 _ => false,

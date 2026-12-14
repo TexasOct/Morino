@@ -2,7 +2,7 @@
 use nsh_core::prelude::*;
 use octarium_api::git::{GitCommitFile, GitCommitTarget, GitDiffContent};
 use octarium_i18n::message::MessageId;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 use super::{GitCopy, Submit, presentation, read_button, tiled::icon_action, tr};
 use crate::{

@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use octarium_api::{ServiceId, WorkspaceKey};
-use octarium_ui_runtime::{
+use octarium_ui_core::runtime::{
     prewarm::{PrewarmEntry, Prewarms},
     scope::PrewarmTarget,
 };
-use octarium_ui_store::Selector;
+use octarium_ui_core::store::Selector;
 
 use super::runtime::WorkerCx;
 use crate::{

@@ -5,7 +5,7 @@ use std::{
 };
 
 use octarium_api::{BackendId, ServiceId, WorkspaceKey};
-use octarium_ui_runtime::{
+use octarium_ui_core::runtime::{
     scope::PrewarmTarget,
     worker::{WorkerEvent, WorkerHost},
 };

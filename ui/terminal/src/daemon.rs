@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_transport::OutputConnector;
-use octarium_ui_ipc::{
+use octarium_ui_core::ipc::{
     outbound::WriteError,
     request::{RequestError, Requests},
 };

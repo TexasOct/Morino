@@ -28,7 +28,7 @@ use std::{
 };
 
 use nsh_core::prelude::*;
-use octarium_ui_theme::viewport::Viewport;
+use octarium_ui_kit::viewport::Viewport;
 
 /// A layout step this soon after the previous one, with a different size, is a
 /// window drag rather than an ordinary relayout.
@@ -81,7 +81,7 @@ pub(crate) fn install(viewport: Viewport) {
 /// [`DRAG_STEP`] whose measured size changed, and it ends after [`DRAG_SETTLE`]
 /// of silence. Work that only has to land at the size the drag ends on (a PTY
 /// resize, a native editor's measurement) reads
-/// `octarium_ui_theme::viewport::live_resize` and waits for it to clear.
+/// `octarium_ui_kit::viewport::live_resize` and waits for it to clear.
 #[derive(Clone)]
 pub(crate) struct Drag(Rc<DragState>);
 

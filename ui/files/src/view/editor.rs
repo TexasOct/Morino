@@ -22,7 +22,7 @@ use hosts::HostedDocument;
 pub use hosts::{
     DocumentHost, DocumentKey, DocumentLineJump, DocumentScope, RetainedEditors, document_hosts,
 };
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 use preview::PreviewKind;
 
 use crate::editor::{DocumentView, Editor, EditorAction, EditorIntent, EditorView};
@@ -330,9 +330,9 @@ fn retained_document_surface(
                                     i18n.borrow_mut().tr(MessageId::FileRetryOpen, &[])
                                 })
                             };
-                            octarium_ui_component::button::labeled_button(
-                                octarium_ui_component::button::ButtonTone::Secondary,
-                                octarium_ui_component::button::ButtonSize::Default,
+                            octarium_ui_kit::button::labeled_button(
+                                octarium_ui_kit::button::ButtonTone::Secondary,
+                                octarium_ui_kit::button::ButtonSize::Default,
                                 "refresh-cw",
                             )
                             .accessibility_label(move || Some(label().into()))
@@ -583,9 +583,9 @@ fn loaded_document_surface(
                 .child(when(
                     move || preview_available.get(),
                     move || {
-                        octarium_ui_component::button::icon_button(
-                            octarium_ui_component::button::ButtonTone::Ghost,
-                            octarium_ui_component::button::ButtonSize::Default,
+                        octarium_ui_kit::button::icon_button(
+                            octarium_ui_kit::button::ButtonTone::Ghost,
+                            octarium_ui_kit::button::ButtonSize::Default,
                             "code",
                         )
                         .accessibility_label(move || {
@@ -615,9 +615,9 @@ fn loaded_document_surface(
                 .child(when(
                     move || preview_available.get(),
                     move || {
-                        octarium_ui_component::button::icon_button(
-                            octarium_ui_component::button::ButtonTone::Ghost,
-                            octarium_ui_component::button::ButtonSize::Default,
+                        octarium_ui_kit::button::icon_button(
+                            octarium_ui_kit::button::ButtonTone::Ghost,
+                            octarium_ui_kit::button::ButtonSize::Default,
                             "eye",
                         )
                         .accessibility_label(move || {
@@ -723,7 +723,7 @@ fn loaded_document_surface(
         .child(when(
             move || row.get().conflict,
             move || {
-                octarium_ui_component::surface::banner_strip(move || {
+                octarium_ui_kit::surface::banner_strip(move || {
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileConflictPrompt, &[]))
                 })
                 .child(button(
@@ -739,7 +739,7 @@ fn loaded_document_surface(
         .child(when(
             move || row.get().deleted,
             move || {
-                octarium_ui_component::surface::banner_strip(move || {
+                octarium_ui_kit::surface::banner_strip(move || {
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileDeletedPrompt, &[]))
                 })
                 .child(button(
@@ -751,7 +751,7 @@ fn loaded_document_surface(
         .child(when(
             move || row.get().close_requested,
             move || {
-                octarium_ui_component::surface::banner_strip(move || {
+                octarium_ui_kit::surface::banner_strip(move || {
                     copy.with(|i18n| i18n.borrow_mut().tr(MessageId::FileClosePrompt, &[]))
                 })
                 .child(button(
@@ -769,7 +769,7 @@ fn loaded_document_surface(
             },
         ))
         .child(
-            octarium_ui_theme::style::quiet_scroll()
+            octarium_ui_kit::style::quiet_scroll()
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
@@ -1208,18 +1208,18 @@ fn document_action_button(
     let accessible_label = label.clone();
     let action = dispatch(owner, snapshot, composing, copy, surface);
     let base = if with_label {
-        octarium_ui_component::button::labeled_button(
-            octarium_ui_component::button::ButtonTone::Secondary,
-            octarium_ui_component::button::ButtonSize::Default,
+        octarium_ui_kit::button::labeled_button(
+            octarium_ui_kit::button::ButtonTone::Secondary,
+            octarium_ui_kit::button::ButtonSize::Default,
             icon_name,
         )
         .child(text(move || {
             copy.with(|i18n| i18n.borrow_mut().render(&label))
         }))
     } else {
-        octarium_ui_component::button::icon_button(
-            octarium_ui_component::button::ButtonTone::Ghost,
-            octarium_ui_component::button::ButtonSize::Default,
+        octarium_ui_kit::button::icon_button(
+            octarium_ui_kit::button::ButtonTone::Ghost,
+            octarium_ui_kit::button::ButtonSize::Default,
             icon_name,
         )
     };

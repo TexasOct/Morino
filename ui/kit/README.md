@@ -1,0 +1,27 @@
+# octarium-ui-kit
+
+Shared design tokens, the NSH style adapter, themed UI component primitives,
+and cross-feature file-link contracts.
+
+**Layer**: UI shared. Depends only on `octarium-domain`, `nsh-base`, and `nsh-core`.
+
+## Entry points
+
+| Module | Owns |
+| --- | --- |
+| `design`, `style/`, `fonts`, `icons`, `brand`, `native`, `occlusion/`, `viewport` | Material theme identity, design tokens, NSH style adapter, product icons, agent marks, and occlusion regions |
+| `badge`, `button`, `control`, `dialog/`, `input`, `menu`, `row`, `surface` | Shared themed NSH component primitives |
+| `file_links/` | `FileTarget`, `FileOpenHost`, `FileOpenSink`, `AnchorOpenSink`, and file link/token parsers |
+
+## Boundaries
+
+- One style adapter. Feature crates do not hand-roll colors or spacing.
+- Tokens are the only source of visual constants; no literal colors in views.
+- No business state, daemon connections, or localization catalogs.
+- Visual intent and acceptance: [DESIGN.md](../../DESIGN.md).
+
+## Verify
+
+```sh
+cargo nextest run -p octarium-ui-kit --lib
+```

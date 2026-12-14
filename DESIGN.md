@@ -5,7 +5,7 @@
 docs/previews`），但预览是参考，不是行为契约；状态、身份、权限、持久化与生命周期一律以
 [docs/](docs/README.md) 与源码为准。
 
-取值只由 `ui/theme` 提供，页面不复制数字或颜色。
+取值只由 `ui/kit` 提供，页面不复制数字或颜色。
 
 ## 1. 设计方向
 
@@ -30,17 +30,17 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 
 ## 2. 样式归属
 
-依赖方向：功能视图 → 共享层（`ui/surface`、`ui/text`）→ 主题（`ui/theme`）→ 框架。
+依赖方向：功能视图 → 共享层（`ui/surface`、`ui/text`）→ 共享原语与主题（`ui/kit`）→ 框架。
 
 | 要改的内容 | 入口 |
 | --- | --- |
-| 语义颜色角色与取值 | `ui/theme/src/design.rs` 的 `ColorRole` / `color()` |
-| 预设与强调色映射 | `ui/theme/src/style/preset.rs` + `domain::settings::appearance::ThemePreset` |
-| 间距、圆角、字号、字重 | `ui/theme/src/design.rs` 的 spacing / radius / `TypeRole` / weight |
-| 样式适配与常用控件配方 | `ui/theme/src/style.rs`（`color`、`tint`、`row`、`tokens`） |
-| 字体族与系统族替换 | `ui/theme/src/fonts.rs`（偏好与继承在 `octarium-domain`） |
-| 产品图标族 | `ui/theme/src/icons.rs` + `assets/icons/` |
-| 窗口材质、遮挡与降级 | `ui/theme/src/occlusion/`、`ui/theme/src/native.rs`；`nsh/ui/shell/material.rs` 共享降级策略；AppKit 在全窗外壳视图绘制 `UnderWindowBackground`，GPUI Fast 保留窗口级模糊 |
+| 语义颜色角色与取值 | `ui/kit/src/design.rs` 的 `ColorRole` / `color()` |
+| 预设与强调色映射 | `ui/kit/src/style/preset.rs` + `domain::settings::appearance::ThemePreset` |
+| 间距、圆角、字号、字重 | `ui/kit/src/design.rs` 的 spacing / radius / `TypeRole` / weight |
+| 样式适配与常用控件配方 | `ui/kit/src/style.rs`（`color`、`tint`、`row`、`tokens`） |
+| 字体族与系统族替换 | `ui/kit/src/fonts.rs`（偏好与继承在 `octarium-domain`） |
+| 产品图标族 | `ui/kit/src/icons.rs` + `assets/icons/` |
+| 窗口材质、遮挡与降级 | `ui/kit/src/occlusion/`、`ui/kit/src/native.rs`；`nsh/shell/material.rs` 共享降级策略；AppKit 在全窗外壳视图绘制 `UnderWindowBackground`，GPUI Fast 保留窗口级模糊 |
 | 页面分栏、内容宽度、滚动区 | 各功能 crate 的视图 |
 | 状态、命令、副作用 | 功能或服务 owner，不进入样式 helper |
 
@@ -49,7 +49,7 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 
 ## 3. 颜色与表面
 
-颜色通过 `ui/theme/src/design.rs` 的语义角色读取，并在浅深主题中成对定义。新增职责时先检查现有角色，缺少时在主题层增加角色。
+颜色通过 `ui/kit/src/design.rs` 的语义角色读取，并在浅深主题中成对定义。新增职责时先检查现有角色，缺少时在主题层增加角色。
 
 规则：
 
@@ -61,7 +61,7 @@ Octarium 是面向本地 agent 会话的桌面工作区。会话阅读与输入�
 
 ## 4. 间距、圆角、文字与尺寸
 
-间距、圆角、字号、字重和组件尺寸都从 `ui/theme/src/design.rs` 的语义 token 读取。数值相同不代表职责相同，组件内部 padding 由组件负责，组件之间的 gap 由父级负责。图标使用既有产品图标、文件树图标和系统控件约定。
+间距、圆角、字号、字重和组件尺寸都从 `ui/kit/src/design.rs` 的语义 token 读取。数值相同不代表职责相同，组件内部 padding 由组件负责，组件之间的 gap 由父级负责。图标使用既有产品图标、文件树图标和系统控件约定。
 
 ## 5. 组件约定
 

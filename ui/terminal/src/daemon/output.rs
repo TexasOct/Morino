@@ -14,7 +14,7 @@ use octarium_sync::PoisonExt;
 use octarium_transport::Transport;
 use tokio::sync::Notify;
 
-use octarium_ui_ipc::{UnixHalf, async_runtime};
+use octarium_ui_core::ipc::{UnixHalf, async_runtime};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     pty::{WirePtyOutputAttach, WirePtyOutputMetadata, WirePtyStatus},
@@ -24,7 +24,9 @@ use super::{PtyLane, PtyOutput};
 
 mod input;
 pub(super) use input::InputWriter;
-pub(crate) use octarium_ui_ipc::lease::{LeaseScope as OutputScope, LeaseScopes as OutputScopes};
+pub(crate) use octarium_ui_core::ipc::lease::{
+    LeaseScope as OutputScope, LeaseScopes as OutputScopes,
+};
 #[cfg(feature = "test-support")]
 #[path = "../../tests/support/daemon_output_fixture.rs"]
 pub mod fixture;
@@ -79,8 +81,8 @@ impl Shared {
     }
 }
 
-impl octarium_ui_ipc::lease::Revocable for Shared {
-    fn revoke_deferred(&self, error: String) -> Option<octarium_ui_ipc::lease::Wake> {
+impl octarium_ui_core::ipc::lease::Revocable for Shared {
+    fn revoke_deferred(&self, error: String) -> Option<octarium_ui_core::ipc::lease::Wake> {
         Shared::revoke_deferred(self, error)
     }
 }

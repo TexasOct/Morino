@@ -6,7 +6,7 @@ use nsh_core::{
     prelude::*,
     time::{self, Instant},
 };
-use octarium_ui_theme::style::{self, ColorRole};
+use octarium_ui_kit::style::{self, ColorRole};
 
 const FADE_DURATION_MS: f32 = 280.0;
 const FRAME_STEP_MS: u64 = 16;
@@ -211,7 +211,7 @@ impl StreamFade {
             allow_initial_fade,
             base_role,
             time::now(),
-            !streaming || !octarium_ui_theme::style::animations_active(),
+            !streaming || !octarium_ui_kit::style::animations_active(),
         );
         if active {
             // Subscribe only while buffered or fading characters are active.

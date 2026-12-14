@@ -9,12 +9,12 @@ use std::{
 use nsh_core::{Color, prelude::*};
 use octarium_domain::settings::fonts::FontTarget;
 use octarium_i18n::message::MessageId;
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, typography};
 use octarium_ui_syntax::{
     highlight::Rgba,
     preview::{self, Preview, PreviewPaint},
     service::{CatalogRead, CatalogSnapshot, ResourceOutcome, SyntaxAppearance, SyntaxService},
 };
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typography};
 
 use super::{
     SettingsPanel, SyntaxActions, SyntaxCatalogView, SyntaxOperation, SyntaxOperationKind,

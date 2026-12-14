@@ -6,12 +6,12 @@ use nsh_core::{
 };
 use octarium_domain::workspace::{BrowserTabId, BrowserUrl};
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_component::{
+use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, button, icon_button},
     dialog,
     input::text_field,
 };
-use octarium_ui_theme::{
+use octarium_ui_kit::{
     design::FeedbackLevel,
     occlusion::Occlusion,
     style::{self, ColorRole, dimension, space},

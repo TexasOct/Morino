@@ -40,7 +40,7 @@ fn count(copy: GitCopy, id: MessageId, value: usize) -> String {
             .tr(id, &[("count", UiValue::Unsigned(value as u64))])
     })
 }
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 fn compact_git_segment(icon: &str) -> nsh_base::ButtonElement {
     style::equal_segment(icon)
@@ -932,9 +932,9 @@ pub fn git_panel_localized(
             .py(px(space::XS))
             .style_when(move || !model.with(|m| m.log_has_older), |s| s.hidden())
             .child(
-                octarium_ui_component::button::labeled_button(
-                    octarium_ui_component::button::ButtonTone::Ghost,
-                    octarium_ui_component::button::ButtonSize::Compact,
+                octarium_ui_kit::button::labeled_button(
+                    octarium_ui_kit::button::ButtonTone::Ghost,
+                    octarium_ui_kit::button::ButtonSize::Compact,
                     "arrow-down",
                 )
                 .w_full()
@@ -1137,10 +1137,9 @@ pub fn git_panel_localized(
                 .child(when(
                     move || admission_error.with(Option::is_some),
                     move || {
-                        octarium_ui_component::surface::pane_notice(
-                            style::ColorRole::Danger,
-                            move || admission_error.get().unwrap_or_default(),
-                        )
+                        octarium_ui_kit::surface::pane_notice(style::ColorRole::Danger, move || {
+                            admission_error.get().unwrap_or_default()
+                        })
                     },
                 ))
                 .child(when(move || repository(&model), {
@@ -1159,7 +1158,7 @@ pub fn git_panel_localized(
                             .px(px(dimension::INSPECTOR_HEADER_INSET_X))
                             .pb(px(space::SM))
                             .child(
-                                octarium_ui_component::control::segmented_track()
+                                octarium_ui_kit::control::segmented_track()
                                     .gap(px(dimension::SEGMENTED_GROUP_GAP))
                                     .flex_1()
                                     .min_w(px(0.0))
@@ -1246,9 +1245,9 @@ pub fn git_panel_localized(
                                     move || {
                                         let back_submit = back_submit.clone();
                                         view().flex_row().justify_end().child(
-                                            octarium_ui_component::button::labeled_button(
-                                                octarium_ui_component::button::ButtonTone::Ghost,
-                                                octarium_ui_component::button::ButtonSize::Compact,
+                                            octarium_ui_kit::button::labeled_button(
+                                                octarium_ui_kit::button::ButtonTone::Ghost,
+                                                octarium_ui_kit::button::ButtonSize::Compact,
                                                 "arrow-up",
                                             )
                                             .modern_type(typography::TAB)
@@ -1322,7 +1321,7 @@ pub fn git_panel_localized(
                         .child(when(
                             move || overview_loading.get(),
                             move || {
-                                octarium_ui_component::surface::loading_state(move || {
+                                octarium_ui_kit::surface::loading_state(move || {
                                     tr(copy, MessageId::GitLoading)
                                 })
                             },
@@ -1641,7 +1640,7 @@ fn commit_detail(
     });
     let (toolbar, patch, has_diff) =
         patch_view::patch_parts(model, copy, maximized, retry_diff, show_files, header);
-    let diff = octarium_ui_component::surface::code_box()
+    let diff = octarium_ui_kit::surface::code_box()
         .style_when(move || !preview && !has_diff.get(), |s| s.hidden());
     let diff = if preview {
         diff.flex_1()
@@ -1837,7 +1836,7 @@ fn rail_segment(lower: bool) -> impl IntoElement {
 }
 
 fn read_button() -> nsh_base::ButtonElement {
-    use octarium_ui_component::button::{ButtonSize, ButtonTone, button};
+    use octarium_ui_kit::button::{ButtonSize, ButtonTone, button};
 
     button(ButtonTone::Ghost, ButtonSize::Default)
         .w_full()

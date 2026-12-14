@@ -6,11 +6,11 @@ use nsh_core::keymap::When;
 #[cfg(test)]
 use octarium_api::ServiceId;
 use octarium_domain::workspace::ProjectId;
+use octarium_ui_kit::style::{self, ModernStyled, space, typography};
 use octarium_ui_surface::frame::dialog;
-use octarium_ui_theme::style::{self, ModernStyled, space, typography};
 use std::{path::PathBuf, time::Duration};
 
-pub use octarium_ui_runtime::draft::RegistrationHost;
+pub use octarium_ui_core::runtime::draft::RegistrationHost;
 type Poll = Box<dyn FnMut() -> Result<Option<ProjectId>, String>>;
 type Register = dyn Fn(RegistrationHost, PathBuf) -> Result<Poll, String>;
 pub struct DraftRegistration(pub Rc<Register>);

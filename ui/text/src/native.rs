@@ -24,7 +24,7 @@ pub fn reading(
     key: impl Into<String>,
     request: impl Fn() -> TextDocument + 'static,
     kind: impl Fn() -> ReadingKind + 'static,
-    host: Option<markdown::FileOpenHost>,
+    host: Option<octarium_ui_kit::file_links::FileOpenHost>,
 ) -> AnyElement {
     let key = key.into();
     let request = computed(request);

@@ -21,13 +21,9 @@ octarium-logging.workspace        = true
 octarium-protocol.workspace       = true
 octarium-sync.workspace           = true
 octarium-transport.workspace      = true
-octarium-ui-component.workspace   = true
-octarium-ui-ipc.workspace         = true
-octarium-ui-runtime.workspace     = true
-octarium-ui-store.workspace       = true
+octarium-ui-core.workspace        = true
+octarium-ui-kit.workspace         = true
 octarium-ui-surface.workspace     = true
-octarium-ui-text.workspace        = true
-octarium-ui-theme                 = { workspace = true, default-features = false }
 octarium-wire.workspace           = true
 # Decoded images and launch settlement carry serde on every host.
 serde.workspace      = true

@@ -51,7 +51,7 @@ pub use tab::{
 
 /// Host-owned notification delivery for lifecycle and non-actionable failures.
 #[derive(Clone)]
-pub struct TerminalFeedback(pub Rc<dyn Fn(String, octarium_ui_theme::design::FeedbackLevel)>);
+pub struct TerminalFeedback(pub Rc<dyn Fn(String, octarium_ui_kit::design::FeedbackLevel)>);
 
 /// Host-resolved opacity of the workspace material, including solid fallbacks.
 #[derive(Clone, Copy)]
@@ -99,7 +99,7 @@ pub struct TerminalFont {
 
 impl TerminalFont {
     fn effective_size(&self) -> f64 {
-        let default = f64::from(octarium_ui_theme::design::typography::CODE.size);
+        let default = f64::from(octarium_ui_kit::design::typography::CODE.size);
         octarium_domain::settings::fonts::terminal_font_size(self.size.unwrap_or(default), default)
     }
 }
@@ -134,7 +134,7 @@ pub struct TerminalLeaf {
     visible: Option<Rc<dyn Fn() -> bool>>,
     touch_keys: Option<Memo<bool>>,
     focus: Option<TerminalFocus>,
-    file_open: Option<octarium_ui_text::markdown::FileOpenSink>,
+    file_open: Option<octarium_ui_kit::file_links::FileOpenSink>,
 }
 impl TerminalLeaf {
     pub fn new(controller: TerminalController, scope: TerminalScope, opener: PtyOpener) -> Self {
@@ -153,7 +153,7 @@ impl TerminalLeaf {
             file_open: None,
         }
     }
-    pub fn with_file_open(mut self, open: octarium_ui_text::markdown::FileOpenSink) -> Self {
+    pub fn with_file_open(mut self, open: octarium_ui_kit::file_links::FileOpenSink) -> Self {
         self.file_open = Some(open);
         self
     }

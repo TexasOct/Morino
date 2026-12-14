@@ -1,6 +1,6 @@
 //! File links use the visible emulator cells, never the client process CWD.
 use alacritty_terminal::term::cell::Flags;
-use octarium_ui_text::markdown::{FileTarget, parse_file_link};
+use octarium_ui_kit::file_links::{FileTarget, file_token, parse_file_link};
 use serde::{Deserialize, Serialize};
 
 use super::{mailbox::Notice, protocol::Frame};
@@ -147,7 +147,7 @@ pub fn target(frame: &Frame, row: i64, column: u16, allow_plain_path: bool) -> O
             }
         }
     }
-    let range = octarium_ui_text::markdown::file_token(&text)?;
+    let range = file_token(&text)?;
     // For the padding half of a wide glyph the byte position follows its text.
     if flag(index, Flags::WIDE_CHAR_SPACER) {
         hit = hit.saturating_sub(1);

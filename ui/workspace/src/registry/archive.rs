@@ -4,7 +4,7 @@ use octarium_api::{
     snapshots::{RegistrySnapshot, RegistryVersion},
 };
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
-use octarium_ui_ipc::request::Requests;
+use octarium_ui_core::ipc::request::Requests;
 
 use crate::{WorkspaceLease, WorkspaceOwner, registry};
 
@@ -154,8 +154,10 @@ impl ArchiveLane for Requests {
     }
 }
 
-pub fn flush_before_project_removal(store: &octarium_ui_store::ClientStore) -> Result<(), String> {
-    use octarium_ui_store::FlushOutcome;
+pub fn flush_before_project_removal(
+    store: &octarium_ui_core::store::ClientStore,
+) -> Result<(), String> {
+    use octarium_ui_core::store::FlushOutcome;
     if !matches!(
         store.flush(std::time::Duration::from_secs(2)),
         FlushOutcome::Durable { .. }
@@ -166,11 +168,11 @@ pub fn flush_before_project_removal(store: &octarium_ui_store::ClientStore) -> R
 }
 
 pub fn sync_archived_layout(
-    store: &octarium_ui_store::ClientStore,
+    store: &octarium_ui_core::store::ClientStore,
     workspace: WorkspaceKey,
     archived: bool,
 ) -> Result<(), String> {
-    use octarium_ui_store::{Patch, Selector};
+    use octarium_ui_core::store::{Patch, Selector};
     let epoch = store.read(&Selector::layout(workspace.clone())).value.epoch;
     let patch = if archived {
         Patch::ClearWorkspaceReferences { workspace, epoch }

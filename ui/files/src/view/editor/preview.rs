@@ -7,8 +7,8 @@ use nsh_core::{
     element::{Style, StyleRefinement},
     prelude::*,
 };
+use octarium_ui_kit::style::{self, typography};
 use octarium_ui_text::{TextDocument, ansi, markdown, native};
-use octarium_ui_theme::style::{self, typography};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PreviewKind {

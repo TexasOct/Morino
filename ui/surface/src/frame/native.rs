@@ -4,7 +4,7 @@
 //! hidden rather than unmounted when its tab is not selected.
 
 use nsh_core::prelude::*;
-use octarium_ui_theme::design::dimension;
+use octarium_ui_kit::design::dimension;
 
 /// The body rect under a pane header.
 pub fn body_bounds([x, y, width, height]: [f32; 4]) -> [f32; 4] {
@@ -59,7 +59,7 @@ pub fn retained_tile_body_with_header(
 #[cfg(test)]
 mod tests {
     use super::body_bounds;
-    use octarium_ui_theme::design::dimension;
+    use octarium_ui_kit::design::dimension;
 
     #[test]
     fn the_body_starts_under_the_header_and_never_goes_negative() {

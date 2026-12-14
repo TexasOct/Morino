@@ -10,10 +10,10 @@ use octarium_protocol::{CodecError, Hello, RequestId, ServerIdentity};
 #[cfg(test)]
 use octarium_transport::Transport;
 use octarium_transport::{DuplexTransport, FrameLane, HandshakeError, TransportError};
-use octarium_ui_ipc::LaneHandshakeError;
-use octarium_ui_ipc::bootstrap::{ConnectError, ConnectedLane};
-use octarium_ui_ipc::control_lane::ControlLane;
-use octarium_ui_ipc::inbound::ReaderStartError;
+use octarium_ui_core::ipc::LaneHandshakeError;
+use octarium_ui_core::ipc::bootstrap::{ConnectError, ConnectedLane};
+use octarium_ui_core::ipc::control_lane::ControlLane;
+use octarium_ui_core::ipc::inbound::ReaderStartError;
 use octarium_wire::{
     catalog::{WireBootstrap, WireWorkspaceDefinition},
     error::WireBackendError,
@@ -24,15 +24,15 @@ use octarium_wire::{
 use std::time::Instant;
 
 mod subscription;
-pub use octarium_ui_ipc::inbound::{
+pub use octarium_ui_core::ipc::inbound::{
     Invalidation, InvalidationReason, MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame,
 };
-use octarium_ui_ipc::lease::{LeaseScope, LeaseScopes};
-pub use octarium_ui_ipc::outbound::{LinkHealth, LinkHealthSnapshot};
-use octarium_ui_ipc::outbound::{Outbound, WriteError};
-pub use octarium_ui_ipc::request::CALL_TIMEOUT;
-use octarium_ui_ipc::request::{Receipt, RequestError, Requests};
-use octarium_ui_ipc::subscription::LocalSubscription;
+use octarium_ui_core::ipc::lease::{LeaseScope, LeaseScopes};
+pub use octarium_ui_core::ipc::outbound::{LinkHealth, LinkHealthSnapshot};
+use octarium_ui_core::ipc::outbound::{Outbound, WriteError};
+pub use octarium_ui_core::ipc::request::CALL_TIMEOUT;
+use octarium_ui_core::ipc::request::{Receipt, RequestError, Requests};
+use octarium_ui_core::ipc::subscription::LocalSubscription;
 use octarium_ui_workspace::workspace::{SubscribeError, subscribe_workspace};
 pub use subscription::RemoteSubscription;
 
@@ -460,7 +460,7 @@ impl RemoteClient {
     pub(crate) fn shared_resource_any(
         &self,
         type_id: std::any::TypeId,
-        init: octarium_ui_runtime::scope::SharedResourceInit,
+        init: octarium_ui_core::runtime::scope::SharedResourceInit,
     ) -> Arc<dyn std::any::Any + Send + Sync> {
         {
             let guard = self

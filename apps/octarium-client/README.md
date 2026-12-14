@@ -20,7 +20,7 @@ crate; its graph excludes the backend execution crates.
 | `management.rs` | the one seam onto local daemon management: `octarium-daemon-manager` on desktop, attach-only value types on mobile |
 | `ipc/` | framing, control/provisioning commands, remote workspace backends (`backend/`), and socket/TLS dial primitives (`dial/`) without daemon policy knowledge |
 | `daemon/` | connection targets, desktop-managed / attach-only dial policy (`target.rs`, `dial.rs`), link state & dead-link policy (`link.rs`), and offline daemon registrations (`daemon.rs`, `storage.rs`) |
-| `runtime/` | `Connection`/`FeatureOwner` contract (`connection.rs`), multi-daemon pool & command routing (`daemons/`), workspace connect/acquisition/prewarm (`workspace/`), lifecycle loop (`lifecycle.rs`), and state projection (`projection/`) over [`octarium-ui-runtime`](../../ui/runtime/README.md) and [`octarium-ui-workspace`](../../ui/workspace/README.md) |
+| `runtime/` | `Connection`/`FeatureOwner` contract (`connection.rs`), multi-daemon pool & command routing (`daemons/`), workspace connect/acquisition/prewarm (`workspace/`), lifecycle loop (`lifecycle.rs`), and state projection (`projection/`) over [`octarium-ui-core`](../../ui/core/README.md) and [`octarium-ui-workspace`](../../ui/workspace/README.md) |
 | `updates/` | signed application release checks, verified download, and macOS client-only update coordination; does not own daemon lifecycle |
 | `logging.rs` | client logging instance |
 | [`nsh/`](src/nsh/README.md) | NSH `ShellState` & chrome (`shell/`), sidebar (`sidebar/`), hosts (`hosts/`), projects (`projects/`), platform framework (`framework/`), `AppHost` lifecycle binding, and headless harness |

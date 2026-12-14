@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use nsh_core::prelude::{Signal, effect, signal};
-use octarium_ui_ipc::request::WorkspaceRequestLane;
+use octarium_ui_core::ipc::request::WorkspaceRequestLane;
 use octarium_ui_surface::plugin::{DaemonBridge, LinkFacts, RpcRouter, ServiceContainer};
 
 use crate::runtime::{Connection, Snapshot};

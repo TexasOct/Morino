@@ -16,11 +16,11 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::UiText;
+use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_surface::{
-    frame::{FrameLayoutDocument, FrameState, WorkspaceFrame},
+    frame::{FrameLayoutDocument, FrameState, WorkspaceFrame, WorkspaceStatusRollup},
     plugin::HostSnapshot,
 };
-use octarium_ui_theme::design::FeedbackLevel;
 
 use super::app_host::{AppHost, ClientLink};
 use crate::persistence::layout::SurfaceLayoutStore;
@@ -31,9 +31,10 @@ pub(super) type PendingWindowClose = Rc<RefCell<Option<(Rc<dyn Fn()>, Rc<dyn Fn(
 pub(in crate::nsh) struct ShellState {
     pub(super) owner: Owner,
     pub notifications: notifications::WindowNotifications,
-    presentation: Option<octarium_ui_store::ClientStore>,
-    layout_store: Option<SurfaceLayoutStore>,
+    presentation: Option<octarium_ui_core::store::ClientStore>,
+    pub(super) layout_store: Option<SurfaceLayoutStore>,
     pub(super) layouts: Rc<RefCell<HashMap<String, FrameLayoutDocument>>>,
+    pub(super) active_layout_scope: Rc<RefCell<Option<String>>>,
     guards: octarium_ui_surface::plugin::GuardArbitrator,
     vcs: Option<Rc<octarium_ui_surface::plugin::WorkspaceVcsService>>,
     pub(super) frame: Rc<RefCell<WorkspaceFrame>>,
@@ -42,6 +43,7 @@ pub(in crate::nsh) struct ShellState {
     pub(super) window_close_cancelled: std::cell::Cell<bool>,
     pub link: ClientLink,
     pub compact: Memo<bool>,
+    pub(in crate::nsh) window_foreground: Signal<bool>,
     pub width: Signal<f32>,
     pub navigation: Signal<bool>,
     pub overlay: Signal<bool>,
@@ -66,7 +68,7 @@ impl ShellState {
         copy: super::app::Locale,
         notifications: notifications::WindowNotifications,
         mut host: AppHost,
-        presentation: Option<octarium_ui_store::ClientStore>,
+        presentation: Option<octarium_ui_core::store::ClientStore>,
         connect: impl FnOnce(
             &mut AppHost,
             &mut HostSnapshot,
@@ -75,10 +77,11 @@ impl ShellState {
         let wake = signal(0_u64);
         host.on_command(move || wake.update(|n| *n = n.wrapping_add(1)));
         let width = signal(1180.0);
-        let compact =
-            computed(move || width.get() <= octarium_ui_theme::design::breakpoint::COMPACT);
+        let compact = computed(move || width.get() <= octarium_ui_kit::design::breakpoint::COMPACT);
+        let window_foreground = signal(true);
         let mut snapshot = HostSnapshot::new(copy);
         snapshot.compact = compact;
+        snapshot.window_foreground = computed(move || window_foreground.get());
         let (link, store) = connect(&mut host, &mut snapshot);
         let scope = snapshot.workspace_id;
         let initial_layouts = store
@@ -100,6 +103,7 @@ impl ShellState {
             presentation,
             layout_store: store,
             layouts: Rc::new(RefCell::new(HashMap::new())),
+            active_layout_scope: Rc::new(RefCell::new(None)),
             guards,
             vcs,
             owner: Owner::current(),
@@ -109,6 +113,7 @@ impl ShellState {
             window_close_cancelled: std::cell::Cell::new(false),
             link,
             compact,
+            window_foreground,
             width,
             navigation: signal(true),
             overlay: signal(false),
@@ -163,7 +168,7 @@ impl ShellState {
         read(self.frame.borrow().state())
     }
 
-    pub fn presentation(&self) -> Option<&octarium_ui_store::ClientStore> {
+    pub fn presentation(&self) -> Option<&octarium_ui_core::store::ClientStore> {
         self.presentation.as_ref()
     }
 
@@ -179,6 +184,10 @@ impl ShellState {
 
     pub fn vcs(&self) -> Option<&dyn octarium_ui_surface::plugin::WorkspaceVcsProvider> {
         self.vcs.as_deref().map(|service| service.0.as_ref())
+    }
+
+    pub fn workspace_statuses(&self) -> WorkspaceStatusRollup {
+        self.read(FrameState::workspace_statuses)
     }
 
     pub fn unavailable(&self) -> bool {

@@ -660,7 +660,7 @@ impl StackMount {
 #[test]
 fn queue_row_uses_composer_fill_and_retains_hover_in_both_appearances() {
     use nsh_core::{element::Environment, platform::Appearance, tailwind::state::HOVERED};
-    use octarium_ui_theme::design;
+    use octarium_ui_kit::design;
 
     STACK_COUNT.set(Some(1));
     for dark in [false, true] {

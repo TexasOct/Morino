@@ -16,7 +16,6 @@ mod resource;
 mod service;
 mod r#trait;
 mod worker;
-mod worker_daemon;
 mod workspace;
 
 pub use bridge::{
@@ -45,8 +44,10 @@ pub use r#trait::{
     AddMenuEntry, AddMenuIcon, AddMenuSection, DragPolicy, LifecycleEvent, OctariumPlugin,
     PanelInstance, PanelProvider, TabPresentation,
 };
-pub use worker::{Worker, WorkerCx, WorkerHandle, WorkerRegistry};
-pub use worker_daemon::{DaemonWorker, SendBinaryStream, WorkerReply};
+pub use worker::{
+    HandedOffWorker, StartedWorkers, Worker, WorkerCx, WorkerHandle, WorkerRegistry, start_workers,
+    take_handed_off,
+};
 pub use workspace::{
     WorkspaceOpen, WorkspaceVcsProvider, WorkspaceVcsService, WorkspaceVcsSummary,
 };

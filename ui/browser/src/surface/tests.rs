@@ -29,6 +29,7 @@ fn snapshot() -> HostSnapshot {
         connected: computed(|| true),
         visible: computed(|| true),
         focused: computed(|| true),
+        window_foreground: computed(|| true),
         maximized: computed(|| false),
         bounds: computed(|| Some([0.0, 0.0, 1200.0, 800.0])),
         header_visible: computed(|| true),
@@ -149,7 +150,7 @@ fn frame_ready_registers_browser_links_rpc_on_router() {
         let services = FrameServices::default();
         services.services.register(Rc::new(router.clone()));
         services.services.register(Rc::new(
-            octarium_ui_ipc::request::WorkspaceRequestLane::new(|_| None),
+            octarium_ui_core::ipc::request::WorkspaceRequestLane::new(|_| None),
         ));
         let frame = FrameState::new(registry, snapshot(), services, [0.0, 0.0, 900.0, 700.0]);
         assert!(router.has_call("browser.links"));

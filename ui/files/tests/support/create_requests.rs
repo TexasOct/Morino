@@ -22,7 +22,7 @@ use octarium_protocol::{
     ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
 };
 use octarium_transport::{DuplexTransport, Transport, UnixTransport, accept_with};
-use octarium_ui_ipc::{
+use octarium_ui_core::ipc::{
     bootstrap::ConnectedLane,
     control_lane::ControlLane,
     inbound::{Invalidation, InvalidationReason},
@@ -124,7 +124,7 @@ impl ScriptedRequests {
         let lane = UnixTransport::from_stream(client_stream)
             .into_lane(Duration::from_secs(5))
             .unwrap();
-        let hello = octarium_ui_ipc::hello("ui-files-test", "0.1.0");
+        let hello = octarium_ui_core::ipc::hello("ui-files-test", "0.1.0");
         let (connected, _) =
             ConnectedLane::connect(lane, &hello, Some(&service), |_| Vec::new(), |_, _| {})
                 .unwrap();

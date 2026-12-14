@@ -6,7 +6,7 @@ use octarium_api::{
         summary::{Inventory, WorkspaceActivity, reduce_activity},
     },
 };
-use octarium_ui_ipc::{
+use octarium_ui_core::ipc::{
     inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
     observe::{OpenAck, PreparedOpen},
     request::{RequestError, Requests},

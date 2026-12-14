@@ -2,7 +2,7 @@
 //! This module never sends an editor, terminal, or session command.
 use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_domain::workspace::{DesktopLayout, WorkspaceTabKey};
-use octarium_ui_store::{
+use octarium_ui_core::store::{
     ClientStore, LayoutRecord, PaneTree, Patch, Selector, TabContent, Versioned, WorkspaceLayout,
 };
 
@@ -170,7 +170,7 @@ mod tests {
         SessionId,
         workspace::{WorkspaceId, WorkspaceTabKey},
     };
-    use octarium_ui_store::{
+    use octarium_ui_core::store::{
         LayoutEpoch, LayoutRecord, PaneId, PaneTree, Revision, SplitAxis, SplitId, Tab, TabContent,
         TabId, WorkspaceLayout,
     };

@@ -143,12 +143,12 @@ impl nsh_core::element::Component for Fixture {
 }
 
 fn fixture(focus_gate: FocusGate) -> impl IntoElement {
-    octarium_ui_theme::occlusion::Occlusion::install();
+    octarium_ui_kit::occlusion::Occlusion::install();
     super::presentation::install(focus_gate);
     let owner = Owner::current();
     let viewport = element_ref();
     measured("slot", viewport);
-    let slot = octarium_ui_theme::native::present(
+    let slot = octarium_ui_kit::native::present(
         native("probe"),
         view().relative().w(px(400.)).h(px(200.)),
         |native| native.w(px(400.)).h(px(200.)),
@@ -181,7 +181,7 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
             timer(std::time::Duration::from_millis(16)).await;
         }
     });
-    let popup = octarium_ui_theme::occlusion::Popup::new();
+    let popup = octarium_ui_kit::occlusion::Popup::new();
     view()
         .w_full()
         .h_full()
@@ -248,7 +248,7 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
                 .h(px(200.))
                 .child(slot),
         )
-        .child(octarium_ui_theme::native::present(
+        .child(octarium_ui_kit::native::present(
             native("second-probe").element_ref(&second_input),
             view()
                 .absolute()
@@ -263,7 +263,7 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
         // below the menu popup so the menu probes keep their own clicks.
         .child(
             view()
-                .element_ref(&octarium_ui_theme::occlusion::region(|| true))
+                .element_ref(&octarium_ui_kit::occlusion::region(|| true))
                 .absolute()
                 .left(px(20.))
                 .top(px(140.))
@@ -281,8 +281,8 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
         .child(when(
             move || dialog.get(),
             move || {
-                octarium_ui_theme::occlusion::modal();
-                let confirm = octarium_ui_theme::occlusion::region(|| true);
+                octarium_ui_kit::occlusion::modal();
+                let confirm = octarium_ui_kit::occlusion::region(|| true);
                 measured("confirm", confirm);
                 nsh_base::dialog()
                     .label("Test Dialog")
@@ -323,7 +323,7 @@ fn fixture(focus_gate: FocusGate) -> impl IntoElement {
                         dismiss_label: Rc::new(|| "Cancel".to_owned()),
                         check_label: Rc::new(String::new),
                         status: Rc::new(|| {
-                            (String::new(), octarium_ui_theme::style::ColorRole::Text)
+                            (String::new(), octarium_ui_kit::style::ColorRole::Text)
                         }),
                         editable: enabled,
                         confirmable: enabled,

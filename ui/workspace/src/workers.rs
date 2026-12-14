@@ -8,7 +8,7 @@
 use std::time::Instant;
 
 use octarium_api::WorkspaceKey;
-use octarium_ui_runtime::worker::{WorkerEvent, WorkerHost, WorkerPlugin};
+use octarium_ui_core::runtime::worker::{WorkerEvent, WorkerHost, WorkerPlugin};
 
 /// The worker plugins mounted on one workspace runtime.
 #[derive(Default)]
@@ -130,7 +130,7 @@ mod tests {
         time::Duration,
     };
 
-    use octarium_ui_runtime::tasks::{FeatureTasks, TaskKey};
+    use octarium_ui_core::runtime::tasks::{FeatureTasks, TaskKey};
 
     use super::*;
 

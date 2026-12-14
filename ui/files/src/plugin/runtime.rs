@@ -13,13 +13,13 @@ use std::{
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::WorkspaceTabKey;
 use octarium_sync::PoisonExt;
-use octarium_ui_runtime::{
+use octarium_ui_core::runtime::{
     prewarm::{PrewarmEntry, Prewarms},
     scope::{ScopeAttachment, ScopeStamp},
     tasks::TaskKey,
     worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
 };
-use octarium_ui_store::{ClientStore, LayoutRecord, PaneTree, Selector, TabContent};
+use octarium_ui_core::store::{ClientStore, LayoutRecord, PaneTree, Selector, TabContent};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::handle::TestCreateState;
@@ -69,7 +69,8 @@ pub struct FilesFeature<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> {
     pub(super) files: FilesRuntime,
     pub(super) file_creates: Coordinator,
     pub(super) editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
-    pub(super) requests: Arc<Mutex<HashMap<WorkspaceKey, Arc<octarium_ui_ipc::request::Requests>>>>,
+    pub(super) requests:
+        Arc<Mutex<HashMap<WorkspaceKey, Arc<octarium_ui_core::ipc::request::Requests>>>>,
     pub(super) preferences: Arc<Mutex<Option<Arc<dyn FileTreePreferencesStore>>>>,
     pub(super) publisher: Publisher,
     pub(super) view: FilesView,
@@ -103,7 +104,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
         commands: Receiver<FilesCommand<O>>,
         file_creates: Coordinator,
         editors: Arc<Mutex<HashMap<WorkspaceKey, Editor>>>,
-        requests: Arc<Mutex<HashMap<WorkspaceKey, Arc<octarium_ui_ipc::request::Requests>>>>,
+        requests: Arc<Mutex<HashMap<WorkspaceKey, Arc<octarium_ui_core::ipc::request::Requests>>>>,
         preferences: Arc<Mutex<Option<Arc<dyn FileTreePreferencesStore>>>>,
         publisher: Publisher,
     ) -> Self {
@@ -580,7 +581,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
 
     fn on_scope_detached(
         &mut self,
-        _reason: octarium_ui_runtime::worker::DetachReason,
+        _reason: octarium_ui_core::runtime::worker::DetachReason,
         host: &mut dyn WorkerHost,
     ) {
         self.withdraw_foreground(host.request(), host);
@@ -588,7 +589,7 @@ impl<O: FilesWorkspaceOwner, H: DraftPersistenceHost<O>> FilesFeature<O, H> {
 
     fn on_prewarm_start(
         &mut self,
-        target: &octarium_ui_runtime::scope::PrewarmTarget<'_>,
+        target: &octarium_ui_core::runtime::scope::PrewarmTarget<'_>,
         host: &mut dyn WorkerHost,
     ) {
         let Some(preferences) = self

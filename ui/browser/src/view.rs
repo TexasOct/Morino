@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_theme::design::FeedbackLevel;
+use octarium_ui_kit::design::FeedbackLevel;
 
 use crate::tab::TabCopy;
 

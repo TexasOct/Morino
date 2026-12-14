@@ -10,7 +10,7 @@ use octarium_api::{
     ServiceId, WorkspaceKey,
     observe::{Baseline, resources::GitOverview},
 };
-use octarium_ui_ipc::{
+use octarium_ui_core::ipc::{
     control_lane::ControlLane,
     inbound::{MAX_SUBSCRIPTION_EVENTS, SubscriptionFrame},
     observe::{OpenAck, PreparedOpen},

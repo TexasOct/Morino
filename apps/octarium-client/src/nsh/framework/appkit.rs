@@ -32,7 +32,7 @@ pub(crate) fn run() -> ExitCode {
     platform::set_components(register_components);
     let code = platform::run_app(
         platform::AppSource::Rust(
-            platform::Root::of::<crate::nsh::App>().tokens(octarium_ui_theme::style::tokens()),
+            platform::Root::of::<crate::nsh::App>().tokens(octarium_ui_kit::style::tokens()),
         ),
         platform::AppOptions {
             title: "Octarium".into(),

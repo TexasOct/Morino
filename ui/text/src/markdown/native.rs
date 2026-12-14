@@ -8,8 +8,9 @@ use nsh_base::text_view::{
 };
 use nsh_core::{element::open_url, prelude::*};
 use octarium_sync::PoisonExt;
+use octarium_ui_kit::file_links::{FileOpenHost, parse_file_link};
 
-use super::{Definitions, FileOpenHost, Node, SourceContext, html_literals, references};
+use super::{Definitions, Node, SourceContext, html_literals, references};
 
 #[derive(Clone)]
 enum MappedBlock {
@@ -564,7 +565,7 @@ pub(crate) fn activate_target(target: &str, host: Option<&FileOpenHost>) {
         }
         super::LinkPolicy::CopyTarget => {
             if let Some(host) = host
-                && let Some(file) = super::parse_file_link(target)
+                && let Some(file) = parse_file_link(target)
                 && (host.open)(&file)
             {
                 return;

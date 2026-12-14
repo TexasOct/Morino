@@ -15,7 +15,7 @@ use std::{
 use octarium_api::{BackendId, ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
-use octarium_ui_runtime::{
+use octarium_ui_core::runtime::{
     scope::WorkspaceCatalog,
     worker::{RuntimeEnv, WorkerEvent, WorkerHost},
 };

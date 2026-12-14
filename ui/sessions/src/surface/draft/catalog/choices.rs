@@ -53,7 +53,7 @@ pub(super) fn agent_choices(
             ComposerPickerOption {
                 id: key.clone(),
                 label: option.name.clone(),
-                mark: octarium_ui_theme::brand::agent_mark(&option.key),
+                mark: octarium_ui_kit::brand::agent_mark(&option.key),
                 description: if available {
                     None
                 } else {

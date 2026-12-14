@@ -4,8 +4,8 @@
 //! the presentation store its layout lives in are published once by the runner
 //! and read by the app, window and settings layers.
 
-type PresentationStore = octarium_ui_store::ClientStore;
-type PreparedPresentationStore = octarium_ui_store::PreparedClientStore;
+type PresentationStore = octarium_ui_core::store::ClientStore;
+type PreparedPresentationStore = octarium_ui_core::store::PreparedClientStore;
 
 static PROFILE: std::sync::OnceLock<crate::management::LocalProfile> = std::sync::OnceLock::new();
 
@@ -120,7 +120,7 @@ pub(crate) fn finish_preferences(for_install: bool) -> bool {
         .lock()
         .unwrap_or_else(|p| p.into_inner()) = None;
     if let Some(Ok(store)) = PRESENTATION.get() {
-        use octarium_ui_store::FlushOutcome;
+        use octarium_ui_core::store::FlushOutcome;
         let timeout = std::time::Duration::from_secs(2);
         let result = if for_install {
             store.freeze_and_flush(timeout)

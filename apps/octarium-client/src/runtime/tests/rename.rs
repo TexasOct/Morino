@@ -176,7 +176,7 @@ impl Harness {
         let worker_notify = Arc::new(tokio::sync::Notify::new());
         let ui_wake = worker.latest.lock().unwrap().model_wake.clone();
         worker.ui_wake = ui_wake.clone();
-        let env = octarium_ui_runtime::worker::RuntimeEnv {
+        let env = octarium_ui_core::runtime::worker::RuntimeEnv {
             request: worker.request.clone(),
             stop: worker.stop.clone(),
             worker_notify: worker_notify.clone(),

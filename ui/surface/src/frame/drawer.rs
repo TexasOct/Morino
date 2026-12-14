@@ -121,7 +121,7 @@ fn drawer_geometry(
     let max_w = if mode == DrawerLayoutMode::Docked {
         range
             .max_width
-            .min((viewport_width - octarium_ui_theme::design::dimension::WORKSPACE_MIN).max(min_w))
+            .min((viewport_width - octarium_ui_kit::design::dimension::WORKSPACE_MIN).max(min_w))
     } else {
         range.max_width
     };

@@ -15,7 +15,7 @@ use octarium_domain::settings::locale::SupportedLocale;
 #[cfg(test)]
 use octarium_i18n::I18n;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 use super::{
     copy::{SubagentsCopy, args, tr},
@@ -335,7 +335,7 @@ impl Panel {
                 ),
             )
             .child(
-                octarium_ui_theme::style::quiet_scroll()
+                octarium_ui_kit::style::quiet_scroll()
                     .flex_1()
                     .min_h(px(0.0))
                     .min_w(px(0.0))
@@ -362,7 +362,7 @@ impl Panel {
                                         && availability(self.source.get().as_ref()).is_empty()
                                 },
                                 move || {
-                                    octarium_ui_component::surface::empty_state(
+                                    octarium_ui_kit::surface::empty_state(
                                         "bot",
                                         move || empty_copy.get().0,
                                         move || empty_copy.get().1,
@@ -516,7 +516,7 @@ impl Panel {
             .min_w(px(0.0))
             .px(px(dimension::AGENT_LIST_INSET_X))
             .child(
-                octarium_ui_component::button::disclosure_view(
+                octarium_ui_kit::button::disclosure_view(
                     move || expanded.get(),
                     move || tr(copy, MessageId::SubagentsObservation),
                     move || {

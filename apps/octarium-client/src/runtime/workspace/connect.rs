@@ -178,9 +178,9 @@ impl Worker {
             }
             // Reconnection revokes preparation authority, not original request custody.
             let detach_reason = if reconnecting {
-                octarium_ui_runtime::scope::DetachReason::LinkLost
+                octarium_ui_core::runtime::scope::DetachReason::LinkLost
             } else {
-                octarium_ui_runtime::scope::DetachReason::Reset
+                octarium_ui_core::runtime::scope::DetachReason::Reset
             };
             self.withdraw_workspace_bindings(detach_reason)
                 .map_err(Failure::from)?;
@@ -245,7 +245,7 @@ impl Worker {
                 ui_wake: &worker.ui_wake,
             };
             ws.workers_mut().event(
-                octarium_ui_runtime::worker::WorkerEvent::Connected,
+                octarium_ui_core::runtime::worker::WorkerEvent::Connected,
                 &mut turn,
             );
         });

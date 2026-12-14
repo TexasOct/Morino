@@ -2,7 +2,7 @@ use nsh_core::{
     element::{SubmitBehavior, input},
     prelude::*,
 };
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 use super::NamingForm;
 
@@ -40,7 +40,7 @@ pub fn inline_naming(
     let focused = signal(false);
     let first_focus = std::cell::Cell::new(true);
     let input_ref = element_ref();
-    let yield_keyboard = use_context::<octarium_ui_theme::occlusion::KeyboardYield>();
+    let yield_keyboard = use_context::<octarium_ui_kit::occlusion::KeyboardYield>();
     let dismiss_current = current.clone();
     let esc_dismiss = dismiss.clone();
     effect(move || {
@@ -129,7 +129,7 @@ pub fn inline_naming(
                                 .test_id("shared-name-input")
                                 .label(move || title())
                                 .placeholder(placeholder)
-                                .placeholder_color(octarium_ui_component::input::placeholder_quiet)
+                                .placeholder_color(octarium_ui_kit::input::placeholder_quiet)
                                 .value(move || value.get())
                                 .auto_focus(true)
                                 .on_focus(move || {
@@ -189,43 +189,39 @@ pub fn inline_naming(
                                 .gap(px(2.0))
                                 .flex_none()
                                 .child(
-                                    octarium_ui_component::button::toolbar_icon_button(
-                                        "check", 20.0,
-                                    )
-                                    .text_color(move || {
-                                        style::color(if confirmable.get() {
-                                            ColorRole::Accent
-                                        } else {
-                                            ColorRole::Quiet
+                                    octarium_ui_kit::button::toolbar_icon_button("check", 20.0)
+                                        .text_color(move || {
+                                            style::color(if confirmable.get() {
+                                                ColorRole::Accent
+                                            } else {
+                                                ColorRole::Quiet
+                                            })
                                         })
-                                    })
-                                    .accessibility_label(move || Some(confirm_text().into()))
-                                    .disabled(move || !confirmable.get())
-                                    .on_press(move || {
-                                        if confirm_current() && confirmable.get_untracked() {
-                                            confirm();
-                                        }
-                                    }),
+                                        .accessibility_label(move || Some(confirm_text().into()))
+                                        .disabled(move || !confirmable.get())
+                                        .on_press(move || {
+                                            if confirm_current() && confirmable.get_untracked() {
+                                                confirm();
+                                            }
+                                        }),
                                 )
                                 .child(
-                                    octarium_ui_component::button::toolbar_icon_button(
-                                        "close", 20.0,
-                                    )
-                                    .accessibility_label(move || Some(dismiss_text().into()))
-                                    .disabled_style(|s| {
-                                        s.opacity(move || {
-                                            style::availability_opacity(
-                                                !cancellable.get() && !composing.get(),
-                                                1.0,
-                                            )
+                                    octarium_ui_kit::button::toolbar_icon_button("close", 20.0)
+                                        .accessibility_label(move || Some(dismiss_text().into()))
+                                        .disabled_style(|s| {
+                                            s.opacity(move || {
+                                                style::availability_opacity(
+                                                    !cancellable.get() && !composing.get(),
+                                                    1.0,
+                                                )
+                                            })
                                         })
-                                    })
-                                    .disabled(move || !cancellable.get())
-                                    .on_press(move || {
-                                        if cancel_current() && cancellable.get_untracked() {
-                                            dismiss();
-                                        }
-                                    }),
+                                        .disabled(move || !cancellable.get())
+                                        .on_press(move || {
+                                            if cancel_current() && cancellable.get_untracked() {
+                                                dismiss();
+                                            }
+                                        }),
                                 ),
                         ),
                 ),
@@ -278,9 +274,9 @@ pub fn inline_naming(
                                 let text_label = check_text.clone();
                                 let current = inspect_current.clone();
                                 let check = check.clone();
-                                octarium_ui_component::button::labeled_button(
-                                    octarium_ui_component::button::ButtonTone::Secondary,
-                                    octarium_ui_component::button::ButtonSize::Default,
+                                octarium_ui_kit::button::labeled_button(
+                                    octarium_ui_kit::button::ButtonTone::Secondary,
+                                    octarium_ui_kit::button::ButtonSize::Default,
                                     "refresh-cw",
                                 )
                                 .accessibility_label(move || Some(label().into()))

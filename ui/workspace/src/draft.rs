@@ -7,7 +7,7 @@ use std::{
 
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::ProjectAgentSettings};
 use octarium_domain::workspace::ProjectId;
-use octarium_ui_runtime::draft::{DraftBranch, DraftHost, DraftOrigin, RegistrationHost};
+use octarium_ui_core::runtime::draft::{DraftBranch, DraftHost, DraftOrigin, RegistrationHost};
 
 use crate::{
     registry::WorktreeBranch,

@@ -10,7 +10,7 @@ use octarium_api::{
     WorkspaceKey,
 };
 use octarium_sync::PoisonExt;
-use octarium_ui_ipc::{
+use octarium_ui_core::ipc::{
     async_runtime,
     request::{RequestError, Requests},
 };

@@ -2,7 +2,7 @@
 
 Official product marks identify agents in creation menus and terminal controls.
 They are trademarks of their owners and do not imply endorsement. NSH renders
-them through [`brand.rs`](../../../ui/theme/src/brand.rs) (`agent_mark` for a
+them through [`brand.rs`](../../../ui/kit/src/brand.rs) (`agent_mark` for a
 registry or product key, `agent_icon` for an adapted agent); do not tint the
 authored Claude or Pi fills into the generic icon color.
 

@@ -1,12 +1,12 @@
 //! Terminal bindings mounted at the Dock's stable content layer.
 use nsh_core::prelude::*;
 use octarium_api::WorkspaceKey;
+use octarium_ui_kit::file_links::FileTarget;
 use octarium_ui_surface::{
     frame::{LeafId, Placements, Projection, RetainedContent, retained_tile_body},
     plugin::InstanceKey,
     plugin::ResourceKey,
 };
-use octarium_ui_text::markdown::FileTarget;
 use std::{cell::RefCell, rc::Rc};
 
 use super::{
@@ -170,7 +170,7 @@ impl TerminalDock {
                     },
                     move || visible.get(),
                 )
-                .child(octarium_ui_theme::native::clip_scope(focus, || 0.0, body))
+                .child(octarium_ui_kit::native::clip_scope(focus, || 0.0, body))
             },
         )
     }

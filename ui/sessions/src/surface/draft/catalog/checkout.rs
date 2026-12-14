@@ -2,7 +2,7 @@
 use super::*;
 use crate::composer::view::composer_pill_picker;
 
-pub use octarium_ui_runtime::draft::DraftBranch;
+pub use octarium_ui_core::runtime::draft::DraftBranch;
 
 pub struct BranchQuery {
     pub poll: Box<dyn Fn() -> Option<Result<Vec<DraftBranch>, String>>>,

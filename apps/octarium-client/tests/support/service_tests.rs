@@ -310,8 +310,10 @@ impl crate::RemoteWorkspace {
     #[cfg(unix)]
     pub fn observe_git_overview(
         &self,
-    ) -> Result<octarium_ui_git::ipc::overview::Overview, octarium_ui_ipc::request::RequestError>
-    {
+    ) -> Result<
+        octarium_ui_git::ipc::overview::Overview,
+        octarium_ui_core::ipc::request::RequestError,
+    > {
         self.client()
             .observe_git_overview(&self.backend().identity(), self.key().clone())
     }
@@ -372,8 +374,10 @@ impl crate::RemoteClient {
         &self,
         service: &ServiceId,
         workspace: WorkspaceKey,
-    ) -> Result<octarium_ui_git::ipc::overview::Overview, octarium_ui_ipc::request::RequestError>
-    {
+    ) -> Result<
+        octarium_ui_git::ipc::overview::Overview,
+        octarium_ui_core::ipc::request::RequestError,
+    > {
         octarium_ui_git::ipc::overview::Overview::open(
             self.requests().clone(),
             self.control_lane(),

@@ -9,12 +9,12 @@ use nsh_core::{
 use octarium_domain::settings::shortcuts::{
     Platform, Shortcut, ShortcutError, ShortcutOverride, ShortcutPatch, ShortcutPreferences,
 };
-use octarium_ui_component::{
+use octarium_ui_kit::{
     button::{ButtonSize, ButtonTone, icon_button, labeled_button},
     dialog::{self, DialogAction},
     menu::reactive_menu_item,
 };
-use octarium_ui_theme::{
+use octarium_ui_kit::{
     occlusion,
     style::{self, ColorRole, ModernStyled, dimension, space},
 };

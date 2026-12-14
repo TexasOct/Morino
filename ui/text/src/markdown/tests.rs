@@ -5,7 +5,7 @@ use super::*;
 fn markdown_code_and_table_have_external_spacing() {
     use nsh_base::text_view::text_view;
     use nsh_core::{ApproxTextEngine, Core, MountItem, Points, Size, element::Root, prelude::*};
-    use octarium_ui_theme::style::space;
+    use octarium_ui_kit::style::space;
     use std::collections::HashMap;
 
     const SOURCE: &str =

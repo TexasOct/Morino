@@ -26,9 +26,9 @@ use nsh_core::prelude::*;
 use octarium_api::{SessionKey, WorkspaceKey};
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_sync::PoisonExt;
-use octarium_ui_runtime::scope::ScopeStamp;
+use octarium_ui_core::runtime::scope::ScopeStamp;
+use octarium_ui_kit::{design::FeedbackLevel, style};
 use octarium_ui_surface::plugin::{GuardKind, HostBridge, HostCommand};
-use octarium_ui_theme::{design::FeedbackLevel, style};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -397,7 +397,7 @@ pub(super) fn page(state: Rc<SessionBinding>, host: HostBridge, leaf: Option<u64
         .child(when(
             move || busy.get(),
             move || {
-                octarium_ui_component::surface::loading_state(move || {
+                octarium_ui_kit::surface::loading_state(move || {
                     copy.with(|i| i.borrow_mut().tr(MessageId::WorkspaceDraftSendPending, &[]))
                 })
             },
@@ -405,7 +405,7 @@ pub(super) fn page(state: Rc<SessionBinding>, host: HostBridge, leaf: Option<u64
         .child(when(
             move || issue.get().is_some(),
             move || {
-                octarium_ui_component::surface::pane_notice(style::ColorRole::Warning, move || {
+                octarium_ui_kit::surface::pane_notice(style::ColorRole::Warning, move || {
                     issue.get().unwrap_or_default()
                 })
             },
@@ -555,7 +555,7 @@ fn editor(
     let inspect_draft = local.clone();
     let inspect = computed(move || inspect_draft.as_ref().is_some_and(|d| d.inspecting()));
     let target = key.clone();
-    let occlusion = use_context::<octarium_ui_theme::occlusion::Occlusion>();
+    let occlusion = use_context::<octarium_ui_kit::occlusion::Occlusion>();
     let disabled = computed(move || {
         if !connected.get()
             || occlusion.is_some_and(|cover| cover.blocked())
@@ -748,7 +748,7 @@ fn editor(
         .child(when(
             move || inspect.get(),
             move || {
-                octarium_ui_component::surface::pane_notice(style::ColorRole::Warning, move || {
+                octarium_ui_kit::surface::pane_notice(style::ColorRole::Warning, move || {
                     tr(MessageId::WorkspaceDraftSendUnknown)
                 })
             },
@@ -773,7 +773,7 @@ fn editor(
             dynamic(move || {
                 let press = press.clone();
                 if inspect.get() {
-                    use octarium_ui_component::button::{ButtonSize, ButtonTone, button};
+                    use octarium_ui_kit::button::{ButtonSize, ButtonTone, button};
                     button(ButtonTone::Secondary, ButtonSize::Compact)
                         .accessibility_label(move || {
                             Some(tr(MessageId::WorkspaceDraftCheckSend).into())

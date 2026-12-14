@@ -31,7 +31,7 @@ pub use target::managed_profile_from_environment;
 
 const MAX_PROFILES: usize = 64;
 
-pub use octarium_ui_runtime::profile::{InvalidProfileId, ProfileId};
+pub use octarium_ui_core::runtime::profile::{InvalidProfileId, ProfileId};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

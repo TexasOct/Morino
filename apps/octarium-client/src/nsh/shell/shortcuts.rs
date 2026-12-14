@@ -1,8 +1,8 @@
 //! Global shell keyboard shortcuts (settings, sidebar, inspector, and mod+w close).
 use nsh_core::{keymap::When, prelude::*};
 use octarium_domain::settings::shortcuts::{Platform, Shortcut, ShortcutPreferences};
+use octarium_ui_kit::occlusion::Occlusion;
 use octarium_ui_surface::plugin::HostCommand;
-use octarium_ui_theme::occlusion::Occlusion;
 
 use super::ShellState;
 
@@ -88,6 +88,7 @@ pub(in crate::nsh) fn install(state: &ShellState, shortcuts: Memo<ShortcutPrefer
                             }
                         }
                         Shortcut::ToggleSidebar => {
+                            octarium_ui_kit::style::animate_disclosure();
                             if state.compact.get_untracked() {
                                 state.overlay.update(|open| *open = !*open);
                             } else {

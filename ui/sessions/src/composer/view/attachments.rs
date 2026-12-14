@@ -1,7 +1,7 @@
 //! Native acquisition and source-fenced pending attachment previews.
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_theme::style::{self, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{self, ModernStyled, dimension, space, typography};
 
 use super::{Translations, tr};
 use crate::{
@@ -207,9 +207,9 @@ fn attachment_tile(
         .w(px(dimension::COMPOSER_ATTACHMENT_TILE))
         .h(px(dimension::COMPOSER_ATTACHMENT_TILE))
         .test_id("composer-attachment-tile")
-        .tooltip(octarium_ui_component::menu::tooltip(move || metadata.get()))
+        .tooltip(octarium_ui_kit::menu::tooltip(move || metadata.get()))
         .child(
-            octarium_ui_component::button::tile_button(dimension::COMPOSER_ATTACHMENT_TILE)
+            octarium_ui_kit::button::tile_button(dimension::COMPOSER_ATTACHMENT_TILE)
                 .element_ref(&trigger)
                 .w_full()
                 .h_full()
@@ -233,10 +233,8 @@ fn attachment_tile(
                             .justify_center()
                             .child(match attachment.content {
                                 AttachmentContent::Loading => {
-                                    octarium_ui_component::surface::spinner(
-                                        dimension::CONTROL_HEIGHT,
-                                    )
-                                    .into_element()
+                                    octarium_ui_kit::surface::spinner(dimension::CONTROL_HEIGHT)
+                                        .into_element()
                                 }
                                 AttachmentContent::Failed(_) => style::icon("triangle-alert")
                                     .w(px(dimension::CONTROL_HEIGHT))
@@ -346,7 +344,7 @@ fn preview(
             .into_element(),
     };
     let cancel = close.clone();
-    octarium_ui_theme::occlusion::modal();
+    octarium_ui_kit::occlusion::modal();
     nsh_base::dialog()
         .close_on_escape(true)
         .label(attachment.name.clone())
@@ -357,16 +355,16 @@ fn preview(
         })
         .child(
             view()
-                .element_ref(&octarium_ui_theme::occlusion::region(|| true))
+                .element_ref(&octarium_ui_kit::occlusion::region(|| true))
                 .flex_col()
                 .min_w(px(0.0))
                 .flex_1()
                 .gap(px(space::SM))
                 .child(text(attachment.name).modern_type(typography::BODY))
                 .child(
-                    octarium_ui_component::button::labeled_button(
-                        octarium_ui_component::button::ButtonTone::Secondary,
-                        octarium_ui_component::button::ButtonSize::Default,
+                    octarium_ui_kit::button::labeled_button(
+                        octarium_ui_kit::button::ButtonTone::Secondary,
+                        octarium_ui_kit::button::ButtonSize::Default,
                         "close",
                     )
                     .on_press(close)
@@ -375,7 +373,7 @@ fn preview(
                     })),
                 )
                 .child(
-                    octarium_ui_theme::style::quiet_scroll()
+                    octarium_ui_kit::style::quiet_scroll()
                         .flex_1()
                         .min_h(px(0.0))
                         .child(content),
@@ -389,10 +387,10 @@ pub(super) fn add_button(
     label: MessageId,
     unavailable: Memo<bool>,
 ) -> nsh_base::ButtonElement {
-    octarium_ui_component::button::with_availability(
-        octarium_ui_component::button::icon_button(
-            octarium_ui_component::button::ButtonTone::Ghost,
-            octarium_ui_component::button::ButtonSize::Dense,
+    octarium_ui_kit::button::with_availability(
+        octarium_ui_kit::button::icon_button(
+            octarium_ui_kit::button::ButtonTone::Ghost,
+            octarium_ui_kit::button::ButtonSize::Dense,
             "paperclip",
         )
         .size(px(dimension::COMPOSER_ACCESSORY))
@@ -470,7 +468,7 @@ fn feedback(
     error: octarium_i18n::message::UiText,
 ) {
     if let Some(notify) = notify {
-        (notify.0)(error, octarium_ui_theme::design::FeedbackLevel::Error);
+        (notify.0)(error, octarium_ui_kit::design::FeedbackLevel::Error);
     } else {
         // A standalone feature host without the App notification context still
         // reports the failure through its original error owner, never drops it.

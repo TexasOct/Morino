@@ -10,6 +10,7 @@ use nsh_core::prelude::{AnyElement, IntoElement, Memo, computed, provide_context
 use octarium_api::WorkspaceKey;
 use octarium_domain::workspace::BrowserTabId;
 use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_surface::{
     frame::{
         LeafId,
@@ -21,7 +22,6 @@ use octarium_ui_surface::{
         PluginRegistry, ResourceKey, SurfaceSlot, TabPresentation,
     },
 };
-use octarium_ui_theme::design::FeedbackLevel;
 
 use crate::{
     tab::{self, TabCopy},
@@ -52,7 +52,7 @@ fn shared_state(slot: &Rc<RefCell<Option<BrowserWindowState>>>) -> BrowserWindow
 fn register_links_rpc(host: HostBridge) {
     let (Some(router), Some(lanes)) = (
         host.service::<octarium_ui_surface::plugin::RpcRouter>(),
-        host.service::<octarium_ui_ipc::request::WorkspaceRequestLane>(),
+        host.service::<octarium_ui_core::ipc::request::WorkspaceRequestLane>(),
     ) else {
         return;
     };
@@ -84,7 +84,7 @@ fn register_links_rpc(host: HostBridge) {
         let done = cancelled.clone();
         let reply = result;
         let task = nsh_core::prelude::spawn(async move {
-            let joined = octarium_ui_ipc::async_runtime::spawn_with_timeout(
+            let joined = octarium_ui_core::ipc::async_runtime::spawn_with_timeout(
                 std::time::Duration::from_secs(8),
                 async move { crate::ipc::browser_links(&requests, &workspace, action).await },
             )

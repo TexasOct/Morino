@@ -14,7 +14,7 @@ use nsh_core::{
     prelude::*,
 };
 use octarium_domain::settings::material::MaterialPreferences;
-use octarium_ui_theme::style::{self, SurfaceMode, SurfaceRole};
+use octarium_ui_kit::style::{self, SurfaceMode, SurfaceRole};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Host {
@@ -155,7 +155,7 @@ mod tests {
         platform::{Idiom, Os},
     };
     use octarium_domain::settings::material::MaterialIntensity;
-    use octarium_ui_theme::style::{self, ModernStyled, SurfaceRole};
+    use octarium_ui_kit::style::{self, ModernStyled, SurfaceRole};
 
     use super::*;
     use crate::nsh::harness::Harness;

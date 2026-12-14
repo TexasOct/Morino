@@ -471,14 +471,14 @@ fn branded_agent_pill_mounts_agent_logo_and_centers_all_parts() {
         .find(|node| {
             drawings.contains_key(node)
                 && (frames[node].size.width.0
-                    - octarium_ui_theme::style::dimension::COMPOSER_AGENT_MARK)
+                    - octarium_ui_kit::style::dimension::COMPOSER_AGENT_MARK)
                     .abs()
                     < 0.5
         })
         .expect("agent pill mounts brand SVG logo next to the trailing chevron");
     assert_eq!(
         frames[&logo].size.width.0,
-        octarium_ui_theme::style::dimension::COMPOSER_AGENT_MARK
+        octarium_ui_kit::style::dimension::COMPOSER_AGENT_MARK
     );
     assert!(
         frames[&logo].origin.x.0 < frames[&label].origin.x.0,

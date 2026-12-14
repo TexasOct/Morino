@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use nsh_core::prelude::*;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 use octarium_ui_message::transcripts::{CapturedViewport, ProseSpeaker};
 
@@ -42,7 +42,7 @@ pub fn captured_reading(
                 .min_w(px(0.0))
                 .px(move || px(inset.get()))
                 .child(
-                    octarium_ui_component::surface::reading_column()
+                    octarium_ui_kit::surface::reading_column()
                         .pt(px(space::LG))
                         .child(
                             nsh_core::element::list(count, move |position| {

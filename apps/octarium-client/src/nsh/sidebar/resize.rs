@@ -3,7 +3,7 @@
 use nsh_base::{HandleEdge, ResizeHandleState, resize_handle};
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, prelude::*};
 use octarium_i18n::message::MessageId;
-use octarium_ui_theme::style::{self, ColorRole, dimension};
+use octarium_ui_kit::style::{self, ColorRole, dimension};
 
 use super::tr;
 use crate::nsh::{app::Locale, shell::ShellState};

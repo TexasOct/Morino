@@ -1,9 +1,7 @@
 //! Compact context-window readout; cumulative consumption never fills the ring.
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiValue};
-use octarium_ui_theme::style::{
-    self, ColorRole, ModernStyled, dimension, space, typography, weight,
-};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography, weight};
 
 use super::{Translations, tr};
 use crate::{
@@ -34,7 +32,7 @@ fn meter_from_usage(
             .get()
             .and_then(|usage| Some(usage.used? as f64 / usage.window? as f64))
     };
-    let popup = octarium_ui_theme::occlusion::Popup::new();
+    let popup = octarium_ui_kit::occlusion::Popup::new();
     let (changed, opened, closed, canceled, placed, guard) = (
         popup.clone(),
         popup.clone(),
@@ -151,7 +149,7 @@ fn details(copy: Translations, usage: Memo<Option<ContextUsage>>) -> impl IntoEl
                 )),
         )
         .child(when(has_window, move || {
-            octarium_ui_component::surface::progress_bar(
+            octarium_ui_kit::surface::progress_bar(
                 move || ratio().unwrap_or_default() as f32,
                 move || style::color(status_color(ratio())),
                 Some("session-context-bar-fill"),
@@ -334,7 +332,7 @@ fn breakdown_chip(
     label: MessageId,
     value: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
-    octarium_ui_component::badge::chip(octarium_ui_component::badge::BadgeTone::Neutral)
+    octarium_ui_kit::badge::chip(octarium_ui_kit::badge::BadgeTone::Neutral)
         .gap(px(space::XXS))
         .bg(style::color(ColorRole::Inset))
         .border(px(0.0))

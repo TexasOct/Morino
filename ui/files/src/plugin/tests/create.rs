@@ -22,8 +22,8 @@ use octarium_api::{
 };
 use octarium_domain::workspace::WorkspaceId;
 use octarium_protocol::{OperationRequest, Outcome};
-use octarium_ui_ipc::request::Requests;
-use octarium_ui_runtime::{
+use octarium_ui_core::ipc::request::Requests;
+use octarium_ui_core::runtime::{
     scope::ScopeAttachment,
     worker::{DetachReason, RuntimeEnv, WorkerEvent, WorkerPlugin},
 };

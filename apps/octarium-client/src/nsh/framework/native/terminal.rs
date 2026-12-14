@@ -652,7 +652,7 @@ impl Grid {
     /// Native measured monospace metrics, not product spacing constants.
     fn metrics(&self) -> (Retained<NSFont>, f64, f64) {
         let injected = self.ivars().font.borrow().clone();
-        let default_size = f64::from(octarium_ui_theme::design::typography::CODE.size);
+        let default_size = f64::from(octarium_ui_kit::design::typography::CODE.size);
         let size = octarium_domain::settings::fonts::terminal_font_size(
             injected
                 .as_ref()

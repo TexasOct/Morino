@@ -72,15 +72,14 @@ octarium-protocol.workspace     = true
 octarium-store                  = { workspace = true, features = ["test-support"] }
 octarium-transport.workspace    = true
 octarium-ui-browser.workspace   = true
+octarium-ui-core.workspace      = true
 octarium-ui-files.workspace     = true
 octarium-ui-git.workspace       = true
-octarium-ui-ipc.workspace       = true
+octarium-ui-kit.workspace       = true
 octarium-ui-message.workspace   = true
-octarium-ui-runtime.workspace   = true
 octarium-ui-sessions           = { workspace = true, features = ["test-support"] }
 octarium-ui-settings.workspace  = true
 octarium-ui-terminal            = { workspace = true, features = ["test-support"] }
-octarium-ui-theme.workspace     = true
 octarium-ui-workspace.workspace = true
 octarium-wire.workspace         = true
 serde_json.workspace            = true

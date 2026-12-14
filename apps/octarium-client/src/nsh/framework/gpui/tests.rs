@@ -22,7 +22,7 @@ fn content(regional: bool) -> AnyElement {
                 .max_w(percentage(1.0))
                 .h(px(180.))
                 .p(px(10.))
-                .child(octarium_ui_theme::native::clip_scope(
+                .child(octarium_ui_kit::native::clip_scope(
                     outer,
                     || 12.,
                     move || {
@@ -33,11 +33,11 @@ fn content(regional: bool) -> AnyElement {
                             .max_w(percentage(1.0))
                             .h(px(140.))
                             .p(px(10.))
-                            .child(octarium_ui_theme::native::clip_scope(
+                            .child(octarium_ui_kit::native::clip_scope(
                                 inner,
                                 || 0.,
                                 || {
-                                    octarium_ui_theme::native::present(
+                                    octarium_ui_kit::native::present(
                                         native("coverage-probe")
                                             .prop("sentinel", serde_json::json!(7)),
                                         view().w(px(200.)).max_w(percentage(1.0)).h(px(100.)),
@@ -73,13 +73,13 @@ fn OwnerScopes() -> impl IntoElement {
     provide_context(inherited);
     let outer = element_ref();
     let inner = element_ref();
-    let _ = octarium_ui_theme::native::clip_scope(
+    let _ = octarium_ui_kit::native::clip_scope(
         outer,
         || 12.,
         move || {
             assert_eq!(Owner::current(), owner);
             assert_eq!(use_context::<Clips>().unwrap().0.len(), 2);
-            let _ = octarium_ui_theme::native::clip_scope(
+            let _ = octarium_ui_kit::native::clip_scope(
                 inner,
                 || 0.,
                 move || {
@@ -95,7 +95,7 @@ fn OwnerScopes() -> impl IntoElement {
     assert_eq!(use_context::<Clips>().unwrap().0.len(), 1);
 
     let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        octarium_ui_theme::native::clip_scope(
+        octarium_ui_kit::native::clip_scope(
             outer,
             || 0.,
             || {
@@ -181,9 +181,9 @@ fn resizing_the_slot_updates_coverage_without_remounting_the_native_endpoint() {
 #[component]
 fn MenuCoverage() -> impl IntoElement {
     install(Default::default());
-    octarium_ui_theme::occlusion::Occlusion::install();
+    octarium_ui_kit::occlusion::Occlusion::install();
     let open = signal(false);
-    let popup = octarium_ui_theme::occlusion::Popup::new();
+    let popup = octarium_ui_kit::occlusion::Popup::new();
     view()
         .w_full()
         .h_full()
@@ -194,7 +194,7 @@ fn MenuCoverage() -> impl IntoElement {
                     open.set(false);
                 }),
         )
-        .child(octarium_ui_theme::native::present(
+        .child(octarium_ui_kit::native::present(
             native("coverage-probe"),
             view().w(px(400.)).h(px(200.)),
             |n| n,
@@ -284,7 +284,7 @@ fn DeferredClips() -> impl IntoElement {
                 .relative()
                 .w(px(300.))
                 .h(px(180.))
-                .child(octarium_ui_theme::native::clip_scope(
+                .child(octarium_ui_kit::native::clip_scope(
                     viewport,
                     || 12.,
                     move || {
@@ -295,7 +295,7 @@ fn DeferredClips() -> impl IntoElement {
                             move |_, _| {
                                 let owner = Owner::current();
                                 let _clips = clips.as_ref().map(CapturedClips::enter);
-                                let node = octarium_ui_theme::native::present(
+                                let node = octarium_ui_kit::native::present(
                                     native("deferred-probe"),
                                     view().w(px(200.)).h(px(100.)),
                                     |n| n,

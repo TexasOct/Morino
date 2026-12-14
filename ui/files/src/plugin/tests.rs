@@ -25,8 +25,8 @@ use octarium_domain::{
 use octarium_protocol::{Epoch, Limits, ServerIdentity};
 use octarium_sync::PoisonExt;
 use octarium_transport::TransportError;
-use octarium_ui_ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests};
-use octarium_ui_runtime::{
+use octarium_ui_core::ipc::{control_lane::ControlLane, outbound::Outbound, request::Requests};
+use octarium_ui_core::runtime::{
     scope::{PrewarmTarget, ScopeAttachment},
     tasks::FeatureTasks,
     worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
@@ -228,7 +228,7 @@ struct TestTasks;
 impl FeatureTasks for TestTasks {
     fn spawn_boxed(
         &mut self,
-        _: octarium_ui_runtime::tasks::TaskKey,
+        _: octarium_ui_core::runtime::tasks::TaskKey,
         future: Pin<Box<dyn Future<Output = ()> + Send + 'static>>,
     ) {
         tokio::spawn(future);
@@ -418,7 +418,7 @@ fn the_worker_attaches_a_scope_publishes_preferences_and_reacts_to_lifecycle() {
         feature.event(
             WorkerEvent::ScopeDetached {
                 scope: &attachment,
-                reason: octarium_ui_runtime::worker::DetachReason::Unselected,
+                reason: octarium_ui_core::runtime::worker::DetachReason::Unselected,
             },
             &mut host,
         );

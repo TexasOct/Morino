@@ -12,11 +12,13 @@ use octarium_domain::{
 };
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
-use {octarium_ui_store::private::private_directory_with_sync, std::path::Path};
+use {octarium_ui_core::store::private::private_directory_with_sync, std::path::Path};
 
 mod worker;
 
-use octarium_ui_store::private::{hex_digest, lock_document, private_directory, sync_directory};
+use octarium_ui_core::store::private::{
+    hex_digest, lock_document, private_directory, sync_directory,
+};
 
 const PAYLOAD_VERSION: u32 = 1;
 const HANDOFF_VERSION: u32 = 2;
@@ -346,7 +348,7 @@ impl Document {
                 "session draft document is too large",
             ));
         }
-        octarium_ui_store::private::write_atomic_private(path, &bytes)
+        octarium_ui_core::store::private::write_atomic_private(path, &bytes)
             .map_err(|error| storage(ErrorCode::WriteFailed, error))
     }
 }

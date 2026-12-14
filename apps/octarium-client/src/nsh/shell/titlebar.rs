@@ -6,7 +6,7 @@ use nsh_core::{
     prelude::*,
 };
 use octarium_i18n::message::MessageId as T;
-use octarium_ui_theme::style::{
+use octarium_ui_kit::style::{
     self, ColorRole, ModernStyled, dimension, shape, space, typography, weight,
 };
 

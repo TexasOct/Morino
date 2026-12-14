@@ -20,7 +20,7 @@ use std::{
 use octarium_api::{BackendHandle, BackendSnapshot, ServiceId, SessionKey, WorkspaceKey};
 
 use octarium_domain::settings::locale::SupportedLocale;
-use octarium_ui_runtime::reconnect::ReconnectState;
+use octarium_ui_core::runtime::reconnect::ReconnectState;
 
 pub(crate) type WorkspaceHandle =
     octarium_ui_workspace::runtime::WorkspaceHandle<crate::ipc::RegistryCommandObservation>;
@@ -46,7 +46,7 @@ mod lifecycle;
 use failure::Failure;
 mod projection;
 mod provisioning;
-use octarium_ui_runtime::tasks::{self, TaskRunner};
+use octarium_ui_core::runtime::tasks::{self, TaskRunner};
 
 #[cfg(test)]
 use octarium_api::{BackendId, Command, CommandResult};
@@ -55,7 +55,7 @@ pub(crate) mod tests;
 pub(crate) mod workspace;
 use workspace::backend::BackendOwner;
 
-type PaneIntent = octarium_ui_runtime::mailbox::WorkerIntent<Worker>;
+type PaneIntent = octarium_ui_core::runtime::mailbox::WorkerIntent<Worker>;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
 
@@ -87,7 +87,7 @@ pub(in crate::runtime) enum TaskOutcome {
 struct Worker {
     prewarm: octarium_ui_workspace::prewarm::Prewarm<workspace::prewarm::Ready>,
     prewarm_window_ready: Arc<AtomicBool>,
-    presentation: Arc<std::sync::OnceLock<octarium_ui_store::ClientStore>>,
+    presentation: Arc<std::sync::OnceLock<octarium_ui_core::store::ClientStore>>,
     backend: BackendOwner,
     daemons: daemons::DaemonPool,
     actions: Arc<Mutex<Option<Action>>>,
@@ -135,7 +135,7 @@ impl Worker {
     }
 
     pub(super) fn refuse_queued_panes(&mut self) {
-        octarium_ui_runtime::mailbox::refuse_intents(&self.pane_intents);
+        octarium_ui_core::runtime::mailbox::refuse_intents(&self.pane_intents);
         if let Some(workspace_runtime) = self.workspace_runtime.as_mut() {
             workspace_runtime.refuse_all();
         }

@@ -518,61 +518,6 @@ fn a_disconnected_daemon_bridge_fails_cleanly() {
             .is_err()
     );
 }
-#[test]
-fn a_worker_reaches_the_sendable_backend() {
-    use std::{any::Any, sync::Arc, sync::mpsc};
-
-    use super::{
-        DaemonWorker, RpcError, SendBinaryStream, ServiceContainer, WorkerCx, WorkerReply,
-    };
-
-    struct MockBackend;
-
-    impl DaemonWorker for MockBackend {
-        fn call(&self, method: &str, params: serde_json::Value) -> WorkerReply {
-            let (sender, receiver) = mpsc::channel();
-            sender
-                .send(Ok(
-                    serde_json::json!({ "method": method, "params": params }),
-                ))
-                .unwrap();
-            WorkerReply::new(9, receiver)
-        }
-
-        fn open_stream(
-            &self,
-            _endpoint: &str,
-            _params: serde_json::Value,
-        ) -> Result<Box<dyn SendBinaryStream>, RpcError> {
-            Err(RpcError::unavailable())
-        }
-    }
-
-    fn assert_send_sync<T: Send + Sync>() {}
-    assert_send_sync::<Arc<dyn DaemonWorker>>();
-
-    let cx = WorkerCx::new(Rc::new(()) as Rc<dyn Any>, ServiceContainer::new())
-        .with_backend(Arc::new(MockBackend));
-    let backend = cx.backend().expect("backend");
-    let reply = backend.call("fs.read", serde_json::json!({ "path": "a" }));
-    assert_eq!(reply.id(), 9);
-    let value = reply.wait().unwrap();
-    assert_eq!(value["method"], "fs.read");
-
-    let (sender, receiver) = mpsc::channel();
-    let pending = WorkerReply::new(10, receiver);
-    assert!(pending.try_take().is_none(), "nothing arrived yet");
-    sender.send(Ok(serde_json::json!({ "ok": true }))).unwrap();
-    assert_eq!(
-        pending.try_take(),
-        Some(Ok(serde_json::json!({ "ok": true })))
-    );
-    assert!(
-        backend
-            .open_stream("pty.io", serde_json::Value::Null)
-            .is_err()
-    );
-}
 
 #[test]
 fn workers_register_by_id_and_start_once() {

@@ -1,6 +1,6 @@
 //! Projection owner for the push-only directory source. No filesystem IO here.
 use octarium_domain::workspace::WorkspaceFileId;
-use octarium_ui_store::{ClientStore, Patch, Selector};
+use octarium_ui_core::store::{ClientStore, Patch, Selector};
 
 use super::*;
 use crate::DirectoryReplica;

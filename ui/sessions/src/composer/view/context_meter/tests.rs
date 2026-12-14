@@ -178,7 +178,7 @@ fn pressing_meter_mounts_formatted_context_and_token_breakdown_popover() {
     let fill = frames[&ids["session-context-bar-fill"]];
     assert_eq!(
         track.size.height.0,
-        octarium_ui_theme::style::dimension::COMPOSER_CONTEXT_BAR
+        octarium_ui_kit::style::dimension::COMPOSER_CONTEXT_BAR
     );
     let ratio = fill.size.width.0 / track.size.width.0;
     assert!(

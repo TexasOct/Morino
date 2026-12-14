@@ -10,7 +10,7 @@ use octarium_api::git::{
     GitCommitTarget, GitGraphCursor, GitGraphFilter, GitGraphQuery, GitRepository,
 };
 use octarium_i18n::message::MessageId;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::{
     GitCopy, commit_detail, compact_git_segment, git_field_frame, git_field_icon, git_search_field,
@@ -219,7 +219,7 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
                 .h(px(dimension::COMPACT_CONTROL_HEIGHT))
                 .child(when(
                     move || model.with(|m| m.loading),
-                    move || octarium_ui_component::surface::spinner(dimension::COMPACT_ICON),
+                    move || octarium_ui_kit::surface::spinner(dimension::COMPACT_ICON),
                 )),
         )
         .child(
@@ -253,7 +253,7 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
     let controls_for_topology = controls.open.clone();
     let tab_type = style::ui_type(style::typography::TAB);
     let tabs =
-        octarium_ui_component::control::segmented_track()
+        octarium_ui_kit::control::segmented_track()
             .test_id("git-view-selector")
             .gap(px(dimension::SEGMENTED_GROUP_GAP))
             .min_w(px(0.0))
@@ -384,8 +384,8 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
                                         let label = computed(move || {
                                             format!("↑ {}", head::short_oid(&oid.get()))
                                         });
-                                        octarium_ui_component::badge::chip(
-                                            octarium_ui_component::badge::BadgeTone::Neutral,
+                                        octarium_ui_kit::badge::chip(
+                                            octarium_ui_kit::badge::BadgeTone::Neutral,
                                         )
                                         .child(
                                             text(move || label.get())
@@ -397,8 +397,8 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
                                 .child(when(
                                     move || detail_files.get() > 0,
                                     move || {
-                                        octarium_ui_component::badge::chip(
-                                            octarium_ui_component::badge::BadgeTone::Neutral,
+                                        octarium_ui_kit::badge::chip(
+                                            octarium_ui_kit::badge::BadgeTone::Neutral,
                                         )
                                         .child(
                                             style::icon("file")
@@ -425,9 +425,7 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
         .child(when(
             move || detail.get() && !target_ready.get() && model.with(|m| m.loading),
             move || {
-                octarium_ui_component::surface::loading_state(move || {
-                    tr(copy, MessageId::GitLoading)
-                })
+                octarium_ui_kit::surface::loading_state(move || tr(copy, MessageId::GitLoading))
             },
         ))
         .child(
@@ -526,7 +524,7 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
         .child(when(
             move || model.with(|m| m.error.is_some()),
             move || {
-                octarium_ui_component::surface::pane_notice(ColorRole::Danger, move || {
+                octarium_ui_kit::surface::pane_notice(ColorRole::Danger, move || {
                     model.with(|m| m.error.clone().unwrap_or_default())
                 })
             },
@@ -534,7 +532,7 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
         .child(when(
             move || submit_error.with(Option::is_some),
             move || {
-                octarium_ui_component::surface::pane_notice(ColorRole::Danger, move || {
+                octarium_ui_kit::surface::pane_notice(ColorRole::Danger, move || {
                     submit_error.get().unwrap_or_default()
                 })
             },
@@ -547,7 +545,7 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
                     .is_some_and(|target| model.with(|m| !m.loading && !m.knows_commit(&target)))
             },
             move || {
-                octarium_ui_component::surface::pane_notice(ColorRole::Warning, move || {
+                octarium_ui_kit::surface::pane_notice(ColorRole::Warning, move || {
                     tr(copy, MessageId::GitCommitSelectionExpired)
                 })
             },
@@ -1241,7 +1239,7 @@ fn graph(
     })
     .flex_1()
     .min_h(px(0.0));
-    let yield_keyboard = use_context::<octarium_ui_theme::occlusion::KeyboardYield>();
+    let yield_keyboard = use_context::<octarium_ui_kit::occlusion::KeyboardYield>();
     let branch_open = signal(false);
     view()
         .flex_col()
@@ -1373,7 +1371,7 @@ fn graph(
                         .flex_1(),
                 )
                 .child(
-                    octarium_ui_component::control::segmented_track()
+                    octarium_ui_kit::control::segmented_track()
                         .flex_none()
                         .gap(px(dimension::SEGMENTED_GROUP_GAP))
                         .p(px(space::XXS))
@@ -1474,7 +1472,7 @@ fn graph(
                         .child(when(
                             move || model.with(|m| m.graph_error.is_some()),
                             move || {
-                                octarium_ui_component::surface::pane_notice(
+                                octarium_ui_kit::surface::pane_notice(
                                     ColorRole::Danger,
                                     move || {
                                         model.with(|m| m.graph_error.clone().unwrap_or_default())
@@ -1525,7 +1523,7 @@ fn graph(
                         .child(when(
                             move || loading_empty.get(),
                             move || {
-                                octarium_ui_component::surface::loading_state(move || {
+                                octarium_ui_kit::surface::loading_state(move || {
                                     tr(copy, MessageId::GitLoading)
                                 })
                             },

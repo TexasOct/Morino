@@ -6,7 +6,7 @@ use nsh_core::{
     prelude::*,
 };
 use octarium_i18n::message::MessageId;
-use octarium_ui_theme::{
+use octarium_ui_kit::{
     occlusion::KeyboardRelease,
     style::{self, ColorRole, ModernStyled, dimension, typography},
 };

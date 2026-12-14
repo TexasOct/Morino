@@ -125,9 +125,9 @@ impl ShellState {
                 });
                 let discard = confirm.clone();
                 let extra = decide.then(|| {
-                    octarium_ui_component::button::button(
-                        octarium_ui_component::button::ButtonTone::Ghost,
-                        octarium_ui_component::button::ButtonSize::Medium,
+                    octarium_ui_kit::button::button(
+                        octarium_ui_kit::button::ButtonTone::Ghost,
+                        octarium_ui_kit::button::ButtonSize::Medium,
                     )
                     .accessibility_label(move || {
                         Some(render(UiText::message(MessageId::FileDiscardAndClose)).into())
@@ -141,7 +141,7 @@ impl ShellState {
                     })
                     .into_element()
                 });
-                octarium_ui_component::dialog::confirm_dialog(
+                octarium_ui_kit::dialog::confirm_dialog(
                     10,
                     "surface-close",
                     "alert-circle",

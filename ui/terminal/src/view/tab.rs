@@ -73,10 +73,8 @@ impl TerminalTab {
     }
 
     /// The identity mark this tab shows: the observed agent, else its intent.
-    pub fn agent(&self) -> Option<&'static octarium_ui_theme::brand::AgentMark> {
-        self.label()
-            .agent
-            .map(octarium_ui_theme::brand::adapted_mark)
+    pub fn agent(&self) -> Option<&'static octarium_ui_kit::brand::AgentMark> {
+        self.label().agent.map(octarium_ui_kit::brand::adapted_mark)
     }
 
     /// The same rule for a controller view, which has no tab projection yet.

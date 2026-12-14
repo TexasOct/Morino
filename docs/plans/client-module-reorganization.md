@@ -93,7 +93,7 @@
 ### P4. `ipc ↔ daemon` 双向循环与 `ClientStore` 命名碰撞
 - **源码证据**：
   - `daemon/dial.rs` 调用 `crate::ipc::{BusinessConnection, ClientControl, RemoteClient}`；同时 [ipc/dial/local.rs](../../apps/octarium-client/src/ipc/dial/local.rs) 原第 36、48 行反向调用 `crate::daemon::dial::connect_*`，而原 `ipc/dial/connector.rs` 全部 6 行都是反向重导出 `crate::daemon::*`。
-  - 原 `nsh/client_store.rs` 导出 `pub struct ClientStore`，与 [ui/store/src/lib.rs](../../ui/store/src/lib.rs) 导出的 `octarium_ui_store::ClientStore` 完全同名，导致原 `workspace.rs` 不得不同时导入 `super::client_store::ClientStore` 与 `octarium_ui_store::ClientStore`（现已迁至 [persistence/layout.rs](../../apps/octarium-client/src/persistence/layout.rs) 并更名为 `SurfaceLayoutStore`）。
+  - 原 `nsh/client_store.rs` 导出 `pub struct ClientStore`，与 [ui/core/src/store.rs](../../ui/core/src/store.rs) 导出的 `octarium_ui_core::store::ClientStore` 完全同名，导致原 `workspace.rs` 不得不同时导入 `super::client_store::ClientStore` 与 `octarium_ui_core::store::ClientStore`（现已迁至 [persistence/layout.rs](../../apps/octarium-client/src/persistence/layout.rs) 并更名为 `SurfaceLayoutStore`）。
 
 ### P5. `runtime/` 与 `ipc/backend.rs` 模块内聚度下降
 - **源码证据**：[runtime/daemons.rs](../../apps/octarium-client/src/runtime/daemons.rs)（1,467 行）同时承载 `Connection` 邮箱 API、`CachedRegistry`、`SecondaryDaemon`、`SecondaryDial` 与 `DaemonPool`；[runtime/workspace.rs](../../apps/octarium-client/src/runtime/workspace.rs)（915 行）混放 `Connection` 选区入口、`Worker::connect` 主连接与 `Worker::begin_select` 工作区获取；[ipc/backend.rs](../../apps/octarium-client/src/ipc/backend.rs)（1,422 生产行）混放 `RemoteWorkspace` 会话解析与 `RemoteBackend` trait 全部命令/查询映射。

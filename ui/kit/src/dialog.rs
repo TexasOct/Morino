@@ -1,0 +1,252 @@
+//! Shared modal overlay, scrim, card, header, action bar, and confirmation dialog primitives.
+
+use crate::{
+    design::breakpoint,
+    style::{
+        self, ColorRole, ModernStyled, SurfaceRole, dimension, shape, space, typography, weight,
+    },
+    viewport,
+};
+use nsh_base::ButtonElement;
+use nsh_core::prelude::*;
+
+use crate::button::{ButtonSize, ButtonTone, icon_button, reactive_button};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DialogAction {
+    Neutral,
+    Primary,
+    Danger,
+}
+
+impl From<DialogAction> for ButtonTone {
+    fn from(value: DialogAction) -> Self {
+        match value {
+            DialogAction::Neutral => Self::Secondary,
+            DialogAction::Primary => Self::Primary,
+            DialogAction::Danger => Self::DangerSoft,
+        }
+    }
+}
+
+/// Keep overlays inside the window tree so GPUI attaches them to the window root.
+pub fn overlay(layer: i32) -> View {
+    view()
+        .role(AccessibilityRole::Dialog)
+        .absolute()
+        .inset_0()
+        .z_index(layer)
+        .items_center()
+        .justify_center()
+        .p(move || px(gutter()))
+}
+
+pub fn gutter() -> f32 {
+    let window = window();
+    // A host that draws the dialog in a window of its own reports that window,
+    // which is not the one the gutter is chosen against: an unusable report
+    // keeps the desktop gutter.
+    let width = viewport::room(window.width.0, 0.0, dimension::VIEWPORT_BOUNDING_FLOOR);
+    let height = viewport::room(window.height.0, 0.0, dimension::VIEWPORT_BOUNDING_FLOOR);
+    match (width, height) {
+        (Some(width), Some(height))
+            if width <= breakpoint::COMPACT || height <= breakpoint::COMPACT =>
+        {
+            space::MD
+        }
+        _ => space::LG,
+    }
+}
+
+/// Full-window translucent scrim behind modal dialogs.
+pub fn backdrop() -> View {
+    view()
+        .focusable(false)
+        .absolute()
+        .inset_0()
+        .bg(style::modal_scrim())
+}
+
+/// Modal card surface with consistent elevation, rounded corners, and viewport caps.
+pub fn card(width: f32) -> View {
+    view()
+        .relative()
+        .flex_col()
+        .w(px(width))
+        .max_w(percentage(1.0))
+        .max_h(percentage(1.0))
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .bg(style::surface_fill(SurfaceRole::Modal))
+        .border(px(dimension::BORDER))
+        .border_color(style::surface_edge(SurfaceRole::Modal))
+        .rounded(px(shape::DIALOG))
+        .shadow(style::popover_shadows())
+        .overflow_hidden()
+}
+
+pub fn marker(icon: &str) -> View {
+    view()
+        .flex_none()
+        .size(px(dimension::DIALOG_CLOSE))
+        .items_center()
+        .justify_center()
+        .rounded(px(shape::CONTROL))
+        .child(style::icon(icon).accessibility_elements_hidden(true))
+}
+
+pub fn heading(icon: &str, title: impl Fn() -> String + 'static) -> View {
+    view()
+        .flex_row()
+        .min_w(px(0.0))
+        .items_center()
+        .gap(px(space::MD))
+        .child(marker(icon))
+        .child(
+            text(title)
+                .min_w(px(0.0))
+                .modern_type(typography::HEADING)
+                .font_weight(weight::STRONG)
+                .text_color(style::color(ColorRole::Text)),
+        )
+}
+
+fn touch() -> bool {
+    matches!(
+        idiom(),
+        nsh_core::platform::Idiom::Phone | nsh_core::platform::Idiom::Pad
+    )
+}
+
+pub fn close_button() -> ButtonElement {
+    icon_button(ButtonTone::Ghost, ButtonSize::Dense, "close")
+        .size(px(dimension::DIALOG_CLOSE))
+        .style_when(touch, |s| s.size(px(dimension::MOBILE_TOUCH)))
+}
+
+pub fn actions() -> View {
+    view()
+        .flex_row()
+        .justify_end()
+        .flex_wrap()
+        .gap(px(space::SM))
+}
+
+pub fn action(icon: &str, tone: DialogAction) -> ButtonElement {
+    reactive_button(move || tone.into(), ButtonSize::Default)
+        .h(px(dimension::DIALOG_ACTION))
+        .style_when(touch, |s| {
+            s.h(px(dimension::MOBILE_TOUCH))
+                .min_w(px(dimension::MOBILE_TOUCH))
+        })
+        .px(px(space::MD))
+        .modern_type(typography::TAB)
+        .font_weight(weight::MEDIUM)
+        .child(style::icon(icon).accessibility_elements_hidden(true))
+}
+
+pub fn text_action(tone: impl Fn() -> DialogAction + Copy + 'static) -> ButtonElement {
+    reactive_button(move || tone().into(), ButtonSize::Default)
+        .h(px(dimension::DIALOG_ACTION))
+        .style_when(touch, |s| {
+            s.h(px(dimension::MOBILE_TOUCH))
+                .min_w(px(dimension::MOBILE_TOUCH))
+        })
+        .px(px(space::MD))
+        .modern_type(typography::TAB)
+        .font_weight(weight::MEDIUM)
+}
+
+/// Icon + copy callout inside a dialog.
+pub fn notice(icon: &str, copy: impl Fn() -> String + 'static, tone: ColorRole) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(space::MD))
+        .p(px(space::MD))
+        .bg(style::surface_tint())
+        .border(px(dimension::BORDER))
+        .border_color(style::surface_border())
+        .rounded(px(shape::CARD))
+        .child(marker(icon))
+        .child(
+            text(copy)
+                .flex_1()
+                .min_w(px(0.0))
+                .modern_type(typography::UI)
+                .text_color(style::color(tone)),
+        )
+}
+
+/// Standard destructive/action confirmation dialog shell with occlusion lease, scrim dismiss,
+/// initial focus on Cancel, icon heading, notice banner, optional status line, and action row.
+#[allow(clippy::too_many_arguments)]
+pub fn confirm_dialog(
+    layer: i32,
+    test_id: &'static str,
+    icon_name: &'static str,
+    title: impl Fn() -> String + Copy + 'static,
+    message: impl Fn() -> String + 'static,
+    cancel_label: impl Fn() -> String + Copy + 'static,
+    confirm_label: impl Fn() -> String + Copy + 'static,
+    confirm_test_id: Option<&'static str>,
+    pending: impl Fn() -> bool + Copy + 'static,
+    status_line: Option<AnyElement>,
+    on_cancel: impl Fn() + 'static,
+    on_confirm: impl Fn() + 'static,
+) -> impl IntoElement {
+    let on_cancel = std::rc::Rc::new(on_cancel);
+    let backdrop_cancel = on_cancel.clone();
+    let cancel_ref = element_ref();
+    let focused = std::cell::Cell::new(false);
+    let mut card_view = card(460.0)
+        .p(px(dimension::DIALOG_INSET))
+        .gap(px(space::MD))
+        .on_layout(move |_: &Bounds<Points>| {
+            if !focused.replace(true) {
+                cancel_ref.focus();
+            }
+        })
+        .child(heading(icon_name, title))
+        .child(notice("alert-circle", message, ColorRole::Danger));
+
+    if let Some(status_line) = status_line {
+        card_view = card_view.child(status_line);
+    }
+
+    let mut confirm_btn = action(icon_name, DialogAction::Danger)
+        .disabled(pending)
+        .accessibility_label(move || Some(confirm_label().into()))
+        .on_press(on_confirm)
+        .child(text(confirm_label));
+    if let Some(id) = confirm_test_id {
+        confirm_btn = confirm_btn.test_id(id);
+    }
+
+    card_view = card_view.child(
+        actions()
+            .child(
+                text_action(|| DialogAction::Neutral)
+                    .element_ref(&cancel_ref)
+                    .disabled(pending)
+                    .accessibility_label(move || Some(cancel_label().into()))
+                    .on_press(move || on_cancel())
+                    .child(text(cancel_label)),
+            )
+            .child(confirm_btn),
+    );
+
+    overlay(layer)
+        .test_id(test_id)
+        .label(move || SharedString::from(title()))
+        .child(when(|| true, crate::occlusion::modal))
+        .child(backdrop().on_press(move || {
+            if !pending() {
+                backdrop_cancel();
+            }
+        }))
+        .child(card_view)
+}

@@ -9,7 +9,7 @@ use std::{
 use octarium_api::{BackendError, BackendHandle, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_domain::workspace::{ProjectId, WorkspaceId};
 use octarium_sync::PoisonExt;
-use octarium_ui_ipc::lease::LeaseScope;
+use octarium_ui_core::ipc::lease::LeaseScope;
 use octarium_wire::{
     catalog::WireBootstrap, ids::WireWorkspaceKey, lifecycle::WireSubscribeResult,
 };
@@ -64,7 +64,7 @@ impl octarium_ui_workspace::WorkspaceLease for RemoteWorkspace {
     }
 }
 
-impl octarium_ui_runtime::scope::WorkspaceAccess for RemoteWorkspace {
+impl octarium_ui_core::runtime::scope::WorkspaceAccess for RemoteWorkspace {
     fn key(&self) -> &WorkspaceKey {
         self.key()
     }
@@ -93,11 +93,11 @@ impl octarium_ui_runtime::scope::WorkspaceAccess for RemoteWorkspace {
         self.invalidation().is_some()
     }
 
-    fn output_scope(&self) -> &Arc<octarium_ui_ipc::lease::LeaseScope> {
+    fn output_scope(&self) -> &Arc<octarium_ui_core::ipc::lease::LeaseScope> {
         self.output_scope()
     }
 
-    fn requests(&self) -> &Arc<octarium_ui_ipc::request::Requests> {
+    fn requests(&self) -> &Arc<octarium_ui_core::ipc::request::Requests> {
         self.requests()
     }
 
@@ -116,7 +116,7 @@ impl octarium_ui_runtime::scope::WorkspaceAccess for RemoteWorkspace {
     fn client_shared_resource(
         &self,
         type_id: std::any::TypeId,
-        init: octarium_ui_runtime::scope::SharedResourceInit,
+        init: octarium_ui_core::runtime::scope::SharedResourceInit,
     ) -> Arc<dyn std::any::Any + Send + Sync> {
         self.client().shared_resource_any(type_id, init)
     }
@@ -148,7 +148,7 @@ impl RemoteWorkspace {
     }
 
     /// Filesystem work is evaluated by the daemon on this acquired lane.
-    pub fn requests(&self) -> &Arc<octarium_ui_ipc::request::Requests> {
+    pub fn requests(&self) -> &Arc<octarium_ui_core::ipc::request::Requests> {
         &self.client.requests
     }
 

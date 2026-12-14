@@ -3,14 +3,14 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_component::menu::reactive_menu_item;
+use octarium_ui_kit::menu::reactive_menu_item;
+use octarium_ui_kit::{
+    design::FeedbackLevel,
+    style::{self, ModernStyled, space},
+};
 use octarium_ui_surface::{
     frame::navigation_blocked,
     plugin::{HostBridge, HostCommand, PlacementHint, SurfaceSlot},
-};
-use octarium_ui_theme::{
-    design::FeedbackLevel,
-    style::{self, ModernStyled, space},
 };
 
 use super::{SessionBinding, SessionTab, identity};
@@ -116,7 +116,7 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
         .items_center()
         .gap(px(space::XS))
         .child(
-            octarium_ui_theme::occlusion::menu()
+            octarium_ui_kit::occlusion::menu()
                 .popup_style(|s| s.modern_menu_card())
                 .trigger(
                     style::disclosure_action("chevron-down")

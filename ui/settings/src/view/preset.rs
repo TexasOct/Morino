@@ -1,7 +1,7 @@
 //! Accent choices project the domain palette, never a second view-owned table.
 use nsh_core::prelude::*;
 use octarium_domain::settings::appearance::ThemePreset;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::{copy::MessageId as T, panel::SettingsPanel};
 
@@ -16,7 +16,7 @@ pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
     for preset in ThemePreset::ALL {
         options = options.child(option(panel.clone(), preset));
     }
-    octarium_ui_component::row::setting_row(
+    octarium_ui_kit::row::setting_row(
         move || copy.text(T::SettingsThemeColors),
         Some(move || copy.text(T::SettingsPresetHint)),
         options,

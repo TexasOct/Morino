@@ -7,7 +7,7 @@ use octarium_api::workspace::drafts::{
     WorkspaceDraftContent, WorkspaceDraftId, WorkspaceDraftPersistence,
     WorkspaceDraftProjectSelection,
 };
-use octarium_ui_store::WorkspaceDraftStore;
+use octarium_ui_core::store::WorkspaceDraftStore;
 
 mod delivery;
 mod registration;
@@ -33,7 +33,7 @@ pub struct LocalDraft {
     pub(in crate::surface) selection: Signal<Option<WorkspaceDraftProjectSelection>>,
 }
 
-pub use octarium_ui_runtime::draft::{DraftHost, DraftHostChoice, DraftWorkspaceCreation};
+pub use octarium_ui_core::runtime::draft::{DraftHost, DraftHostChoice, DraftWorkspaceCreation};
 
 pub struct DraftHostManage {
     pub add: Rc<dyn Fn()>,
@@ -318,7 +318,7 @@ impl LocalDraft {
         catalog::Controls::discover(host, origin, target)
     }
     pub(super) fn heading(&self, host: &HostBridge) -> impl IntoElement {
-        use octarium_ui_theme::style::{ModernStyled, typography};
+        use octarium_ui_kit::style::{ModernStyled, typography};
         let selection = self.selection;
         use octarium_i18n::message::UiValue;
         let hosts = self.hosts;
@@ -479,7 +479,7 @@ impl LocalDraft {
                 items
             },
             move || {
-                octarium_ui_component::badge::connection_dot(move || {
+                octarium_ui_kit::badge::connection_dot(move || {
                     hosts.with(|rows| {
                         rows.iter()
                             .any(|h| Some(&h.registry.backend) == current.get().as_ref())

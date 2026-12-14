@@ -7,7 +7,7 @@ use nsh_base::{
 };
 use nsh_core::{PointerEvents, prelude::*};
 use octarium_i18n::{I18n, message::UiText};
-use octarium_ui_theme::{
+use octarium_ui_kit::{
     design::FeedbackLevel,
     style::{self, ModernStyled, space},
 };
@@ -250,10 +250,10 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
     dismiss: impl Fn(K) + Clone + 'static,
 ) -> impl IntoElement {
     let shown = signal(Vec::new());
-    let lease = octarium_ui_theme::occlusion::Lease::focus_only();
+    let lease = octarium_ui_kit::occlusion::Lease::focus_only();
     effect(move || lease.set(shown.with(|items| !items.is_empty())));
     let state = ToastStackState::new();
-    let regional = use_context::<octarium_ui_theme::occlusion::CoverageObserver>().is_some();
+    let regional = use_context::<octarium_ui_kit::occlusion::CoverageObserver>().is_some();
     let hovered = signal(false);
     // Retain authored text; even already-mounted toasts follow locale changes.
     let render = move |text: &UiText| copy.with(|i18n| i18n.borrow_mut().render(text));
@@ -357,9 +357,9 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
                             Some(action) => {
                                 let enabled = action.enabled;
                                 let invoke = action.invoke;
-                                octarium_ui_component::button::labeled_button(
-                                    octarium_ui_component::button::ButtonTone::Secondary,
-                                    octarium_ui_component::button::ButtonSize::Default,
+                                octarium_ui_kit::button::labeled_button(
+                                    octarium_ui_kit::button::ButtonTone::Secondary,
+                                    octarium_ui_kit::button::ButtonSize::Default,
                                     "refresh-cw",
                                 )
                                 .accessibility_label({
@@ -380,7 +380,7 @@ pub fn host<K: Copy + Eq + Hash + 'static>(
                 // ElementRef measurements cannot observe. Keep GPUI's real
                 // input/paint coverage identical to this normal-flow column.
                 view()
-                    .element_ref(&octarium_ui_theme::occlusion::region(move || {
+                    .element_ref(&octarium_ui_kit::occlusion::region(move || {
                         shown.with(|items| !items.is_empty())
                     }))
                     .flex_col()

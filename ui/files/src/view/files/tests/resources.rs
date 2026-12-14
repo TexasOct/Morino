@@ -118,7 +118,7 @@ fn an_existing_modal_refuses_context_opening_without_clipboard_or_navigation() {
     let clipboard = Arc::new(MemoryClipboard::default());
     ui.core.set_clipboard(Some(clipboard.clone()));
     ui.update(|_| {
-        let modal = octarium_ui_theme::occlusion::Lease::new();
+        let modal = octarium_ui_kit::occlusion::Lease::new();
         modal.set(true);
     });
     ui.context("Toggle directory src");
@@ -161,7 +161,7 @@ fn ime_and_modal_revoke_open_inventory_and_callbacks_cannot_escape() {
         let copy = ui.target("Copy relative path");
         if let Some(transient) = overlay {
             ui.update(move |_| {
-                let lease = octarium_ui_theme::occlusion::Lease::new();
+                let lease = octarium_ui_kit::occlusion::Lease::new();
                 batch(|| {
                     lease.set(true);
                     if transient {

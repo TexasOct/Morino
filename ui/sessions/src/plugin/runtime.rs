@@ -19,12 +19,12 @@ use octarium_api::{
 use octarium_domain::{settings::locale::SupportedLocale, workspace::ProjectId};
 #[cfg(feature = "test-support")]
 use octarium_sync::PoisonExt;
-use octarium_ui_runtime::{
+use octarium_ui_core::runtime::{
     scope::{DetachReason, ScopeStamp, WorkspaceCatalog},
     tasks::FeatureTasks,
     worker::{RuntimeEnv, WorkerEvent, WorkerHost, WorkerPlugin},
 };
-use octarium_ui_store::{LayoutRecord, Selector};
+use octarium_ui_core::store::{LayoutRecord, Selector};
 
 /// One worker turn's facts and services.
 ///
@@ -793,7 +793,7 @@ impl<O: SessionsWorkspaceOwner> SessionsFeature<O> {
         &mut self,
         request: u64,
         workspace: &WorkspaceKey,
-        store: Option<&octarium_ui_store::ClientStore>,
+        store: Option<&octarium_ui_core::store::ClientStore>,
         hints: &dyn std::any::Any,
         ctx: &mut WorkerCx<'_>,
     ) {
@@ -1146,10 +1146,10 @@ impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
             WorkerEvent::ScopeDetached { scope, reason } => {
                 let mut cx = worker_cx(host, self.env.request.clone(), now);
                 match reason {
-                    octarium_ui_runtime::worker::DetachReason::Archived => {
+                    octarium_ui_core::runtime::worker::DetachReason::Archived => {
                         self.on_workspace_archived(scope.workspace, &mut cx);
                     }
-                    octarium_ui_runtime::worker::DetachReason::Unselected => {
+                    octarium_ui_core::runtime::worker::DetachReason::Unselected => {
                         let reason = if scope.reconnecting {
                             DetachReason::Reconnect
                         } else {
@@ -1159,7 +1159,7 @@ impl<O: SessionsWorkspaceOwner> WorkerPlugin for SessionsFeature<O> {
                             self.state.error = Some(error);
                         }
                     }
-                    octarium_ui_runtime::worker::DetachReason::Stopped => {
+                    octarium_ui_core::runtime::worker::DetachReason::Stopped => {
                         if let Err(error) = self.on_scope_detached(DetachReason::Shutdown, &mut cx)
                         {
                             self.state.error = Some(error);

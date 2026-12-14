@@ -36,7 +36,7 @@ impl Worker {
                 ui_wake: &worker.ui_wake,
             };
             ws.workers_mut().event(
-                octarium_ui_runtime::worker::WorkerEvent::LocaleChanged(locale),
+                octarium_ui_core::runtime::worker::WorkerEvent::LocaleChanged(locale),
                 &mut turn,
             );
         });

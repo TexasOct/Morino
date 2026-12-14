@@ -1,6 +1,6 @@
 //! Trailing factual metadata: diagnostics/count, elapsed duration, then outcome.
 use nsh_core::prelude::*;
-use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space, typography};
 
 use crate::{
     domain::ActivityState,

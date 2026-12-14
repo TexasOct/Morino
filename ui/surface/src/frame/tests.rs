@@ -2186,3 +2186,178 @@ fn switching_workspaces_with_same_active_drawer_remounts_drawer_with_live_visibi
         .unwrap();
     assert_eq!(active_drawer_key.workspace_scope.as_deref(), Some("ws-b"));
 }
+
+#[test]
+fn drawer_tab_indicator_matches_active_content_sized_segment_bounds() {
+    use nsh_core::{Bounds, Core, MountItem, NodeId, Points, Size};
+
+    #[component]
+    fn DrawerIndicatorHarness() -> impl IntoElement {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut state = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        state.show_drawer("mock.drawer.a").unwrap();
+        state.set_drawer_width(Some(360.0));
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        let revision = signal(0_u64);
+        let switch_frame = frame.clone();
+        let resize_frame = frame.clone();
+        view()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Switch to drawer B")
+                    .on_press(move || {
+                        {
+                            let mut frame = switch_frame.borrow_mut();
+                            frame.state_mut().show_drawer("mock.drawer.b").unwrap();
+                            frame.sync();
+                        }
+                        revision.update(|r| *r += 1);
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Narrow drawer")
+                    .on_press(move || {
+                        {
+                            let mut frame = resize_frame.borrow_mut();
+                            frame.state_mut().set_drawer_width(Some(200.0));
+                            frame.sync();
+                        }
+                        revision.update(|r| *r += 1);
+                    }),
+            )
+            .child(crate::frame::WorkspaceFrame::mount(
+                frame,
+                revision.read_only(),
+            ))
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(1200.0), Points(800.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<DrawerIndicatorHarness>(|| ()));
+
+    #[derive(Default)]
+    struct Capture {
+        switch_id: Option<NodeId>,
+        narrow_id: Option<NodeId>,
+        tabs_id: Option<NodeId>,
+        indicator_id: Option<NodeId>,
+        tab_a_id: Option<NodeId>,
+        tab_b_id: Option<NodeId>,
+        frames: HashMap<NodeId, Bounds<Points>>,
+    }
+
+    fn drain(core: &mut Core<ApproxTextEngine>, capture: &mut Capture) {
+        // Native hosts deliver LayoutListener callbacks returned by Core::take_events
+        // after each commit until layout settles.
+        for _ in 0..8 {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    match item {
+                        MountItem::ViewProps { id, props } => {
+                            match props.accessibility.label.as_deref() {
+                                Some("Switch to drawer B") => capture.switch_id = Some(id),
+                                Some("Narrow drawer") => capture.narrow_id = Some(id),
+                                _ => {}
+                            }
+                            match props.test_id.as_deref() {
+                                Some("drawer-tabs") => capture.tabs_id = Some(id),
+                                Some("drawer-tab-indicator") => capture.indicator_id = Some(id),
+                                Some("drawer-tab-mock.drawer.a") => capture.tab_a_id = Some(id),
+                                Some("drawer-tab-mock.drawer.b") => capture.tab_b_id = Some(id),
+                                _ => {}
+                            }
+                        }
+                        MountItem::Frame { id, frame } => {
+                            capture.frames.insert(id, frame);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let mut events = Vec::new();
+            core.take_events(&mut events);
+            if events.is_empty() {
+                break;
+            }
+            for event in events {
+                match event {
+                    nsh_core::element::JsEvent::LayoutListener {
+                        host,
+                        id,
+                        listener,
+                        frame,
+                    } => {
+                        core.component_layout(host, id, &listener, frame);
+                    }
+                    nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                        core.component_event(id, kind, &payload);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let mut capture = Capture::default();
+    drain(&mut core, &mut capture);
+    let tabs_frame = capture.frames[&capture.tabs_id.expect("drawer-tabs mounted")];
+    let indicator = capture.frames[&capture.indicator_id.expect("drawer-tab-indicator mounted")];
+    let tab_a = capture.frames[&capture.tab_a_id.expect("drawer tab A mounted")];
+    let tab_b = capture.frames[&capture.tab_b_id.expect("drawer tab B mounted")];
+
+    assert!(
+        tab_a.size.width.0 < tabs_frame.size.width.0 / 2.0,
+        "drawer tabs must remain content-sized rather than stretching to equal halves"
+    );
+    assert!(
+        (indicator.origin.x.0 - tab_a.origin.x.0).abs() < 0.01
+            && (indicator.size.width.0 - tab_a.size.width.0).abs() < 0.01,
+        "indicator {indicator:?} must match active tab A {tab_a:?}"
+    );
+    assert!(
+        indicator.origin.x.0 + indicator.size.width.0 <= tab_b.origin.x.0 + 0.01,
+        "indicator {indicator:?} must not overflow onto sibling tab B {tab_b:?}"
+    );
+
+    assert!(core.component_event(
+        capture.switch_id.expect("switch button"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    core.run_component_tasks();
+    drain(&mut core, &mut capture);
+    let indicator_b = capture.frames[&capture.indicator_id.unwrap()];
+    let tab_b_after = capture.frames[&capture.tab_b_id.unwrap()];
+    assert!(
+        (indicator_b.origin.x.0 - tab_b_after.origin.x.0).abs() < 0.01
+            && (indicator_b.size.width.0 - tab_b_after.size.width.0).abs() < 0.01,
+        "indicator {indicator_b:?} must track active tab B {tab_b_after:?} after switching"
+    );
+
+    assert!(core.component_event(
+        capture.narrow_id.expect("narrow button"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    core.run_component_tasks();
+    drain(&mut core, &mut capture);
+    let indicator_narrow = capture.frames[&capture.indicator_id.unwrap()];
+    let tab_b_narrow = capture.frames[&capture.tab_b_id.unwrap()];
+    assert!(
+        (indicator_narrow.origin.x.0 - tab_b_narrow.origin.x.0).abs() < 0.01
+            && (indicator_narrow.size.width.0 - tab_b_narrow.size.width.0).abs() < 0.01,
+        "indicator {indicator_narrow:?} must stay aligned with active tab B {tab_b_narrow:?} after resize"
+    );
+}

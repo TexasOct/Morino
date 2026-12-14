@@ -1203,6 +1203,7 @@ pub fn segmented_option(icon: &str) -> nsh_base::ButtonElement {
         })
         .child(
             self::icon(icon)
+                .flex_none()
                 .w(px(dimension::SEGMENTED_ICON))
                 .h(px(dimension::SEGMENTED_ICON)),
         )
@@ -1455,7 +1456,9 @@ pub fn equal_segment(icon: &str) -> nsh_base::ButtonElement {
 /// Content-sized segment whose selection surface is painted by a shared moving indicator.
 pub fn sliding_segment(icon: &str) -> nsh_base::ButtonElement {
     segmented_option(icon)
-        .flex_none()
+        .flex_grow(0.0)
+        .flex_shrink(1.0)
+        .min_w(px(0.0))
         .justify_center()
         .px(px(dimension::DRAWER_TAB_INSET_X))
         .hover(|s| {

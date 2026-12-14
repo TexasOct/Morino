@@ -2,9 +2,9 @@
 //! every derived render projection.
 
 use crate::frame::{
-    DrawerLayoutMode, DrawerStage, FrameError, FrameLayoutDocument, FrameState, LeafId,
-    PaneCardModel, PersistError, RetainedLayerHost, RetainedProjection, SplitAxis, SplitHandle,
-    SplitterLayout, hairline_splitter, pane_cards,
+    DrawerLayoutMode, DrawerSegment, DrawerStage, FrameError, FrameLayoutDocument, FrameState,
+    LeafId, PaneCardModel, PersistError, RetainedLayerHost, RetainedProjection, SplitAxis,
+    SplitHandle, SplitterLayout, hairline_splitter, pane_cards,
 };
 use crate::plugin::{
     AddMenuIcon, DragPolicy, HostCommand, InstanceKey, PlacementHint, SurfaceSlot,
@@ -67,6 +67,16 @@ fn active_drawer_instance(state: &FrameState) -> Option<InstanceKey> {
         .map(|instance| instance.key.clone())
 }
 
+fn drawer_segment_structure_changed(current: &[DrawerSegment], next: &[DrawerSegment]) -> bool {
+    current.len() != next.len()
+        || current.iter().zip(next.iter()).any(|(left, right)| {
+            left.id != right.id
+                || left.title != right.title
+                || left.icon != right.icon
+                || left.order != right.order
+        })
+}
+
 /// The engine a client mounts: state plus its one retained host.
 pub struct WorkspaceFrame {
     state: FrameState,
@@ -74,6 +84,7 @@ pub struct WorkspaceFrame {
     layers: FrameLayers,
     chrome_version: u64,
     drawer_version: u64,
+    drawer_body_version: u64,
     last_layout_generation: u64,
     last_drawer_instance: Option<InstanceKey>,
     last_main_page: Option<InstanceKey>,
@@ -95,6 +106,7 @@ impl WorkspaceFrame {
             layers,
             chrome_version: 0,
             drawer_version: 0,
+            drawer_body_version: 0,
             last_layout_generation,
             last_drawer_instance,
             last_main_page,
@@ -121,12 +133,20 @@ impl WorkspaceFrame {
         }
         let drawer_changed = self.layers.drawer.mode != next.drawer.mode
             || self.layers.drawer.visible != next.drawer.visible
-            || self.layers.drawer.segments != next.drawer.segments
-            || self.last_drawer_instance != drawer_instance
+            || drawer_segment_structure_changed(
+                &self.layers.drawer.segments,
+                &next.drawer.segments,
+            )
             || self.last_layout_generation != layout_generation
             || self.last_main_page != main_page;
         if drawer_changed {
             self.drawer_version = self.drawer_version.wrapping_add(1);
+        }
+        if drawer_changed
+            || self.layers.drawer.segments != next.drawer.segments
+            || self.last_drawer_instance != drawer_instance
+        {
+            self.drawer_body_version = self.drawer_body_version.wrapping_add(1);
         }
         self.layers = next;
         self.last_layout_generation = layout_generation;
@@ -1199,7 +1219,7 @@ impl WorkspaceFrame {
         frame_ref: Rc<RefCell<Self>>,
         revision: ReadSignal<u64>,
     ) -> View {
-        let content = self.drawer_content(stage);
+        let content = self.drawer_content(stage, frame_ref.clone(), revision);
         let width_frame = frame_ref.clone();
         let live_width = computed(move || {
             revision.get();
@@ -1280,7 +1300,12 @@ impl WorkspaceFrame {
         }
     }
 
-    fn drawer_content(&self, stage: &DrawerStage) -> View {
+    fn drawer_content(
+        &self,
+        stage: &DrawerStage,
+        frame_ref: Rc<RefCell<Self>>,
+        revision: ReadSignal<u64>,
+    ) -> View {
         let sink = self.state.command_sink();
         let locale = self.state.snapshot().locale;
         let guards = self.state.guards().clone();
@@ -1289,27 +1314,39 @@ impl WorkspaceFrame {
             changes.get();
             super::navigation_blocked(&guards)
         });
-        let count = stage.segments.len().max(1);
-        let portion = 1.0 / count as f32;
-        let active_index = stage
-            .segments
-            .iter()
-            .position(|segment| segment.active)
-            .unwrap_or(0) as f32;
+        let count = stage.segments.len();
+        let active_frame = frame_ref.clone();
+        let active_index = computed(move || {
+            revision.get();
+            active_frame
+                .borrow()
+                .layers
+                .drawer
+                .segments
+                .iter()
+                .position(|segment| segment.active)
+                .unwrap_or(0)
+        });
+        let segment_frames: Signal<Vec<Option<(f32, f32)>>> = signal(vec![None; count]);
+        let indicator_frame = computed(move || {
+            let active = active_index.get();
+            segment_frames.with(|frames| frames.get(active).copied().flatten())
+        });
         let mut tabs = view()
             .relative()
             .flex_row()
             .flex_1()
             .min_w(px(0.0))
             .items_stretch()
+            .gap(px(dimension::SEGMENTED_GROUP_GAP))
             .test_id("drawer-tabs")
             .child(
                 view()
                     .absolute()
                     .top(px(0.0))
                     .bottom(px(0.0))
-                    .left(relative(active_index * portion))
-                    .w(relative(portion))
+                    .left(move || px(indicator_frame.get().map_or(0.0, |(left, _)| left)))
+                    .w(move || px(indicator_frame.get().map_or(0.0, |(_, width)| width)))
                     .rounded(px(shape::SEGMENTED))
                     .bg(style::neutral(style::surface::ACTIVE_TAB))
                     .border(px(dimension::BORDER))
@@ -1318,18 +1355,31 @@ impl WorkspaceFrame {
                     .accessibility_elements_hidden(true)
                     .test_id("drawer-tab-indicator"),
             );
-        for segment in &stage.segments {
+        for (index, segment) in stage.segments.iter().enumerate() {
             let title_id = segment.title;
             let id = segment.id;
-            let active = segment.active;
             let sink = sink.clone();
             tabs = tabs.child(
                 style::sliding_segment(segment.icon)
-                    .selected(active)
+                    .test_id(format!("drawer-tab-{id}").as_str())
+                    .selected(move || active_index.get() == index)
                     .disabled_style(|s| s.opacity(1.0))
                     .disabled(move || blocked.get())
                     .accessibility_label(move || {
                         Some(locale.with(|i| i.borrow_mut().tr(title_id, &[])).into())
+                    })
+                    .on_layout(move |bounds: &Bounds<Points>| {
+                        let rect = (bounds.origin.x.0, bounds.size.width.0);
+                        let changed = segment_frames.with_untracked(|frames| {
+                            frames.get(index).copied() != Some(Some(rect))
+                        });
+                        if changed {
+                            segment_frames.update(|frames| {
+                                if let Some(slot) = frames.get_mut(index) {
+                                    *slot = Some(rect);
+                                }
+                            });
+                        }
                     })
                     .on_press(move || {
                         if !blocked.get_untracked() {
@@ -1354,7 +1404,28 @@ impl WorkspaceFrame {
             .border_color(style::color(ColorRole::SoftBorder))
             .child(tabs);
         let is_overlay = stage.mode.is_overlay();
-        let mut content = view()
+        let body_key = frame_ref.clone();
+        let body_frame = frame_ref;
+        let body = each(
+            move || {
+                revision.get();
+                vec![body_key.borrow().drawer_body_version]
+            },
+            |id| *id,
+            move |_, _| {
+                let frame = body_frame.borrow();
+                if let Some(id) = frame.state.drawer().active
+                    && let Some(instance) = frame.state.instances().find(|instance| {
+                        instance.slot == crate::plugin::SurfaceSlot::RightDrawer
+                            && instance.kind == id
+                    })
+                {
+                    return instance.instance.mount();
+                }
+                view().hidden().into_element()
+            },
+        );
+        view()
             .flex_col()
             .flex_1()
             .min_w(px(0.0))
@@ -1374,15 +1445,8 @@ impl WorkspaceFrame {
             .style_when(is_overlay && stage.mode == DrawerLayoutMode::Overlay, |s| {
                 s.rounded_l(px(shape::PANE)).shadow_md()
             })
-            .child(header);
-        if let Some(id) = self.state.drawer().active
-            && let Some(instance) = self.state.instances().find(|instance| {
-                instance.slot == crate::plugin::SurfaceSlot::RightDrawer && instance.kind == id
-            })
-        {
-            content = content.child(instance.instance.mount());
-        }
-        content
+            .child(header)
+            .child(body)
     }
 }
 

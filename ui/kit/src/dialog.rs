@@ -89,13 +89,22 @@ pub fn card(width: f32) -> View {
 }
 
 pub fn marker(icon: &str) -> View {
+    marker_with_tone(icon, None)
+}
+
+fn marker_with_tone(icon: &str, tone: Option<ColorRole>) -> View {
+    let glyph = style::icon(icon).accessibility_elements_hidden(true);
+    let glyph = match tone {
+        Some(tone) => glyph.text_color(style::color(tone)),
+        None => glyph,
+    };
     view()
         .flex_none()
         .size(px(dimension::DIALOG_CLOSE))
         .items_center()
         .justify_center()
         .rounded(px(shape::CONTROL))
-        .child(style::icon(icon).accessibility_elements_hidden(true))
+        .child(glyph)
 }
 
 pub fn heading(icon: &str, title: impl Fn() -> String + 'static) -> View {
@@ -160,18 +169,22 @@ pub fn text_action(tone: impl Fn() -> DialogAction + Copy + 'static) -> ButtonEl
         .font_weight(weight::MEDIUM)
 }
 
-/// Icon + copy callout inside a dialog.
-pub fn notice(icon: &str, copy: impl Fn() -> String + 'static, tone: ColorRole) -> View {
+fn notice_surface() -> View {
     view()
-        .flex_row()
-        .items_center()
-        .gap(px(space::MD))
         .p(px(space::MD))
         .bg(style::surface_tint())
         .border(px(dimension::BORDER))
         .border_color(style::surface_border())
         .rounded(px(shape::CARD))
-        .child(marker(icon))
+}
+
+/// Icon + copy callout inside a dialog.
+pub fn notice(icon: &str, copy: impl Fn() -> String + 'static, tone: ColorRole) -> View {
+    notice_surface()
+        .flex_row()
+        .items_center()
+        .gap(px(space::MD))
+        .child(marker_with_tone(icon, Some(tone)))
         .child(
             text(copy)
                 .flex_1()
@@ -179,6 +192,16 @@ pub fn notice(icon: &str, copy: impl Fn() -> String + 'static, tone: ColorRole) 
                 .modern_type(typography::UI)
                 .text_color(style::color(tone)),
         )
+}
+
+/// Copy-only callout for dialogs whose heading already carries the status icon.
+pub fn notice_text(copy: impl Fn() -> String + 'static, tone: ColorRole) -> View {
+    notice_surface().child(
+        text(copy)
+            .min_w(px(0.0))
+            .modern_type(typography::UI)
+            .text_color(style::color(tone)),
+    )
 }
 
 /// Standard destructive/action confirmation dialog shell with occlusion lease, scrim dismiss,
@@ -211,13 +234,13 @@ pub fn confirm_dialog(
             }
         })
         .child(heading(icon_name, title))
-        .child(notice("alert-circle", message, ColorRole::Danger));
+        .child(notice_text(message, ColorRole::Danger));
 
     if let Some(status_line) = status_line {
         card_view = card_view.child(status_line);
     }
 
-    let mut confirm_btn = action(icon_name, DialogAction::Danger)
+    let mut confirm_btn = text_action(|| DialogAction::Danger)
         .disabled(pending)
         .accessibility_label(move || Some(confirm_label().into()))
         .on_press(on_confirm)

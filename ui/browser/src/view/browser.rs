@@ -242,7 +242,7 @@ pub fn mount(
                     .items_center()
                     .justify_center()
                     .child(dialog::notice(
-                        "circle-alert",
+                        "alert-circle",
                         move || tr(copy, MessageId::BrowserUnavailable),
                         ColorRole::Muted,
                     ))

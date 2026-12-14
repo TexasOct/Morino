@@ -289,8 +289,8 @@ fn labeled_action(
             ("refresh-cw", Action::Neutral)
         }
         MessageId::NavigatorHostDetails => ("server", Action::Neutral),
-        MessageId::NavigatorHostConnect => ("plug", Action::Neutral),
-        MessageId::NavigatorHostDisconnect => ("unplug", Action::Neutral),
+        MessageId::NavigatorHostConnect => ("link", Action::Neutral),
+        MessageId::NavigatorHostDisconnect => ("close", Action::Neutral),
         MessageId::NavigatorAddProjectFolder => ("plus", Action::Neutral),
         MessageId::NavigatorRenameProject => ("pencil", Action::Neutral),
         MessageId::NavigatorHostArchiveProject => ("archive", Action::Neutral),

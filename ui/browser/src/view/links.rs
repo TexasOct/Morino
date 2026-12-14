@@ -279,7 +279,7 @@ impl Links {
                                     move || self.error.get(),
                                     move || {
                                         dialog::notice(
-                                            "circle-alert",
+                                            "alert-circle",
                                             move || tr(M::BrowserLinksUnavailable),
                                             ColorRole::Danger,
                                         )
@@ -396,7 +396,7 @@ impl Links {
                                 ))
                                 .child(
                                     dialog::actions().child(
-                                        dialog::action("share", DialogAction::Neutral)
+                                        dialog::action("link", DialogAction::Neutral)
                                             .disabled(move || {
                                                 !self.loaded.get()
                                                     || self.pending.get()

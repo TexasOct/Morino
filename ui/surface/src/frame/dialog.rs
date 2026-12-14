@@ -7,7 +7,9 @@ use octarium_ui_kit::style::{
 };
 use octarium_ui_kit::{dialog as shared, input::placeholder_quiet};
 
-pub use shared::{actions, backdrop, card, close_button, gutter, heading, marker, notice, overlay};
+pub use shared::{
+    actions, backdrop, card, close_button, gutter, heading, marker, notice, notice_text, overlay,
+};
 
 #[derive(Clone, Copy)]
 pub enum Action {

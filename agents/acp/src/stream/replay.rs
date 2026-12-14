@@ -30,6 +30,7 @@ impl StreamProjection {
     ) -> Result<(HistoryBatch, Vec<StreamEvent>), StreamError> {
         self.replaying = true;
         self.replay_scope = Some(scope);
+        self.imported_message_keys.clear();
         let result = self.replay_updates(updates);
         self.imported_turn = if result.is_ok() {
             self.turn.take()
@@ -54,17 +55,14 @@ impl StreamProjection {
                 if self.turn.is_none() {
                     true
                 } else if let Some(id) = &chunk.message_id {
-                    let key = serde_json::json!([
-                        self.replay_scope.as_deref().unwrap_or(&self.scope),
-                        self.session,
-                        ["history", "message", &id.to_string()]
-                    ])
-                    .to_string();
-                    imported.messages.contains_key(&key)
+                    let position = id.to_string();
+                    imported.messages.contains_key(&position)
                         || self
-                            .tools
-                            .contains("messages", &key)
-                            .map_err(StreamError::Storage)?
+                            .imported_message_keys
+                            .get(&position)
+                            .is_some_and(|key| {
+                                self.tools.contains("messages", key).unwrap_or(false)
+                            })
                 } else {
                     false
                 }
@@ -98,7 +96,9 @@ impl StreamProjection {
             .as_ref()
             .map(|turn| turn.messages.clone())
             .unwrap_or_default();
+        self.continuation_chunk = true;
         let mapped = self.notification(update);
+        self.continuation_chunk = false;
         let mut entries = Vec::new();
         if mapped.is_ok() {
             let messages = self
@@ -167,7 +167,7 @@ impl StreamProjection {
                         .is_some_and(|(previous, _)| previous == &source_id);
                     if !same_user {
                         if let Some(turn) = &mut self.turn {
-                            flush_turn(turn, &mut batch, &mut positions)?;
+                            flush_turn(turn, &self.tools, &mut batch, &mut positions)?;
                         }
                         let id = if let Some(source_id) = &source_id {
                             self.key(&["history", "user", source_id])
@@ -249,10 +249,12 @@ impl StreamProjection {
                         update.update,
                         acp::SessionUpdate::ToolCall(_) | acp::SessionUpdate::ToolCallUpdate(_)
                     ) {
-                        let turn = self.turn.as_mut().ok_or(StreamError::NoActivePrompt)?;
-                        flush_turn(turn, &mut batch, &mut positions)?;
-                        turn.segment += 1;
-                        turn.focus = None;
+                        {
+                            let turn = self.turn.as_mut().ok_or(StreamError::NoActivePrompt)?;
+                            flush_turn(turn, &self.tools, &mut batch, &mut positions)?;
+                            turn.segment = turn.segment.saturating_add(1);
+                            turn.focus = None;
+                        }
                     }
                     for event in self.notification(&update)? {
                         match event {
@@ -289,7 +291,7 @@ impl StreamProjection {
             }
         }
         if let Some(turn) = &mut self.turn {
-            flush_turn(turn, &mut batch, &mut positions)?;
+            flush_turn(turn, &self.tools, &mut batch, &mut positions)?;
         }
         let mut parent = None;
         for entry in &mut batch.entries {
@@ -391,19 +393,28 @@ fn fallback_user_keys(
 
 fn flush_turn(
     turn: &mut Turn,
+    tools: &crate::storage::Store,
     batch: &mut HistoryBatch,
     positions: &mut BTreeMap<String, usize>,
 ) -> Result<(), StreamError> {
-    for (id, mut message) in turn.evicted.drain(..) {
+    // Store in producer arrival order. BTreeMap iteration would reorder
+    // distinct messageIds lexicographically inside one segment.
+    let order = std::mem::take(&mut turn.order);
+    for id in order {
+        let mut message = match turn.messages.remove(&id) {
+            Some(message) => message,
+            None => match tools.message(&id).map_err(StreamError::Storage)? {
+                Some(message) => message,
+                None => continue,
+            },
+        };
+        // Historical chunks alone prove no prompt outcome.
         message.state = None;
         store(batch, positions, id, message)?;
     }
-    for (id, accumulated) in &turn.messages {
-        let mut message = accumulated.clone();
-        // Historical chunks alone prove no prompt outcome.
-        message.state = None;
-        store(batch, positions, id.clone(), message)?;
-    }
+    turn.messages.clear();
+    turn.approx_bytes.clear();
+    turn.evicted.clear();
     Ok(())
 }
 

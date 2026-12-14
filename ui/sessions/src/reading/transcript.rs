@@ -32,7 +32,7 @@ const FOLLOW_END_THRESHOLD: f32 = 24.0;
 const USER_INPUT_GRACE: Duration = Duration::from_millis(250);
 const COASTING_STEP_GRACE: Duration = Duration::from_millis(120);
 const COASTING_IDLE_TIMEOUT: Duration = Duration::from_millis(150);
-const ROW_MUTATION_GRACE: Duration = Duration::from_millis(350);
+const ROW_MUTATION_GRACE: Duration = Duration::from_millis(1000);
 
 #[derive(Clone, Copy, Default)]
 enum TailScroll {
@@ -1507,7 +1507,11 @@ fn transcript_inner<Feedback: IntoElement>(
             let src = src.clone();
             owner.run(|| {
                 spawn(async move {
-                    for _ in 0..3 {
+                    // A row can grow after its first measured frame (markdown,
+                    // images, streaming body). Keep converging on real geometry
+                    // while the reader owns the tail instead of giving up after
+                    // a fixed short retry window.
+                    for _ in 0..8 {
                         let _ = list_ref.measure_scroll_position().await;
                         if epoch_cell.get() != epoch
                             || !active.get_untracked()
@@ -1531,6 +1535,7 @@ fn transcript_inner<Feedback: IntoElement>(
                             .max(0.0)
                             - last_offset.get_untracked().y.0;
                         if remaining <= space::XS {
+                            at_latest.set(true);
                             break;
                         }
                         phase.clear_coasting();
@@ -1576,27 +1581,29 @@ fn transcript_inner<Feedback: IntoElement>(
     );
     let effect_phase = scroll_phase.clone();
     let effect_detached = scroll_paging.as_ref().map(|paging| paging.detached);
-    let last_tail_signature = std::cell::Cell::new(None);
+    let last_rows: std::cell::RefCell<Option<Vec<TranscriptRow>>> = std::cell::RefCell::new(None);
     effect(move || {
         let is_active = active.get();
         let is_following = follow.get();
         let _ = follow_request.get();
-        let signature = rows.with(|rows| {
-            let last = rows.last().map(|row| {
-                (
-                    row.id,
-                    row.work_footer,
-                    row.work_started_at.is_some(),
-                    row.sections.len(),
-                    row.sections
-                        .last()
-                        .map(|section| (section.key, section.text.len())),
-                    row.children.len(),
-                )
+        // Any row replacement or growth changes transcript extent, including a
+        // first assistant body above the live work footer. Keeping the previous
+        // immutable rows alive makes this a cheap identity comparison and
+        // avoids pointer-reuse aliasing in a hash.
+        let mutated = rows.with(|current| {
+            let mut previous = last_rows.borrow_mut();
+            let changed = previous.as_ref().is_none_or(|old| {
+                old.len() != current.len()
+                    || old
+                        .iter()
+                        .zip(current.iter())
+                        .any(|(old, new)| !old.same_record(new))
             });
-            (rows.len(), last)
+            if changed {
+                *previous = Some(current.clone());
+            }
+            changed
         });
-        let mutated = last_tail_signature.replace(Some(signature)) != Some(signature);
         if mutated {
             effect_phase.mark_row_mutation(Instant::now());
         }

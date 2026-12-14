@@ -269,7 +269,7 @@ fn batch_admission_is_atomic_and_retries_every_child_once() {
 }
 
 #[test]
-fn explicit_retain_budget_keeps_more_than_legacy_suspended_capacity() {
+fn active_identified_previews_are_not_evicted_by_the_legacy_display_bound() {
     let budget = PreviewBudget {
         max_previews: 200,
         max_payload_bytes: 1024 * 1024,
@@ -297,16 +297,16 @@ fn explicit_retain_budget_keeps_more_than_legacy_suspended_capacity() {
     assert_eq!(
         legacy.preview_usage(),
         PreviewUsage {
-            previews: 129,
-            payload_bytes: 408
+            previews: 130,
+            payload_bytes: 410
         }
     );
     assert_eq!(
         legacy.suspended_streams.len(),
-        128,
-        "legacy apply keeps its historical retained bound"
+        129,
+        "producer-identified drafts may still be continued or committed"
     );
-    assert_eq!(producer(&legacy.suspended_streams[0]), Some("p1"));
+    assert_eq!(producer(&legacy.suspended_streams[0]), Some("p0"));
 }
 
 #[test]

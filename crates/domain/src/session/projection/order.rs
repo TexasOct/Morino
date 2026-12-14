@@ -159,12 +159,16 @@ impl ConversationState {
         };
         let mut retained = self.suspended_streams.iter().map(bytes).sum::<usize>();
         while self.suspended_streams.len() > 128 || retained > 8 * 1024 * 1024 {
+            // Only abandoned anonymous drafts are evictable. A producer-identified
+            // draft in the active turn may still be continued or committed; dropping
+            // it here loses an intermediate assistant message from the live reading.
             let Some(index) = self.suspended_streams.iter().position(|draft| {
-                !draft
-                    .message
-                    .as_ref()
-                    .and_then(|m| m.observation_sequence)
-                    .is_some_and(|seq| self.awaiting_preview_history.contains(&seq))
+                draft.closed
+                    && !draft
+                        .message
+                        .as_ref()
+                        .and_then(|m| m.observation_sequence)
+                        .is_some_and(|seq| self.awaiting_preview_history.contains(&seq))
             }) else {
                 break;
             };

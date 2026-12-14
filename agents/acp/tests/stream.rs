@@ -528,6 +528,50 @@ fn live_idless_chunks_segment_across_tool_calls_without_merging_segments() {
 }
 
 #[test]
+fn reused_message_id_across_tool_calls_keeps_both_assistant_segments() {
+    let (mut projection, mut state) = projector();
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"agent_message_chunk","messageId":"m-1","content":{"type":"text","text":"before tool"}}),
+    );
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call","toolCallId":"t-reuse","title":"Read","status":"completed"}),
+    );
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"agent_message_chunk","messageId":"m-1","content":{"type":"text","text":"after tool"}}),
+    );
+    for event in projection
+        .finish_prompt(1, &Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)))
+        .unwrap()
+    {
+        state.apply(event);
+    }
+    let assistant_texts: Vec<_> = state
+        .timeline
+        .iter()
+        .filter_map(|item| match item {
+            octarium_domain::TimelineItem::Message(msg)
+            | octarium_domain::TimelineItem::HistoryMessage(msg)
+                if msg.role == MessageRole::Assistant
+                    && msg
+                        .blocks
+                        .iter()
+                        .any(|block| matches!(block, ContentBlock::Text(_))) =>
+            {
+                Some(msg.plain_text())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(assistant_texts, vec!["before tool", "after tool"]);
+}
+
+#[test]
 fn reused_tool_call_id_across_live_turns_creates_distinct_activities() {
     let (mut projection, mut state) = projector();
     update(

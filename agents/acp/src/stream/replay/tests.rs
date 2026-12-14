@@ -391,6 +391,35 @@ fn large_aggregate_replay_is_lossless_and_foreign_replay_is_refused() {
 }
 
 #[test]
+fn reused_message_id_across_replayed_turns_preserves_both_entries() {
+    let mut first = text("agent_message_chunk", "first answer");
+    first["messageId"] = json!("same-id");
+    let mut second = text("agent_message_chunk", "second answer");
+    second["messageId"] = json!("same-id");
+    let (_, batch, _) = project(
+        "attachment",
+        vec![
+            text("user_message_chunk", "one"),
+            first,
+            text("user_message_chunk", "two"),
+            second,
+        ],
+    );
+    let assistant: Vec<_> = messages(&batch)
+        .iter()
+        .filter(|message| message.role == MessageRole::Assistant)
+        .map(|message| message.blocks.clone())
+        .collect();
+    assert_eq!(
+        assistant,
+        vec![
+            vec![ContentBlock::Text("first answer".into())],
+            vec![ContentBlock::Text("second answer".into())],
+        ]
+    );
+}
+
+#[test]
 fn reused_tool_call_id_across_replayed_turns_preserves_both_entries() {
     let (_, batch, _) = project(
         "attachment",

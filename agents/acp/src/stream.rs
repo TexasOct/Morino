@@ -111,6 +111,11 @@ pub struct StreamProjection {
     replay_scope: Option<String>,
     /// Imported entry updates retain their original place in the history chain.
     history_parents: BTreeMap<String, Option<String>>,
+    /// Latest replay key per producer messageId, used to resume a detached
+    /// continuation after session/load without collapsing distinct turns.
+    imported_message_keys: BTreeMap<String, String>,
+    /// True only while applying a detached continuation chunk.
+    continuation_chunk: bool,
 }
 
 impl StreamProjection {
@@ -130,6 +135,8 @@ impl StreamProjection {
             replaying: false,
             replay_scope: None,
             history_parents: BTreeMap::new(),
+            imported_message_keys: BTreeMap::new(),
+            continuation_chunk: false,
         }
     }
 
@@ -333,20 +340,12 @@ impl StreamProjection {
                 &notification.update,
                 acp::SessionUpdate::ToolCall(_) | acp::SessionUpdate::ToolCallUpdate(_)
             )
+            && let Some(turn) = &mut self.turn
         {
-            let segment_key = self
-                .turn
-                .as_ref()
-                .map(|turn| self.key(&[&turn.id, "segment", &turn.segment.to_string()]));
-            if let Some(turn) = &mut self.turn
-                && turn
-                    .focus
-                    .as_deref()
-                    .is_some_and(|focus| segment_key.as_deref() == Some(focus))
-            {
-                turn.segment += 1;
-                turn.focus = None;
-            }
+            // A tool boundary always starts a new assistant segment, even when
+            // the producer reused its messageId for text on both sides.
+            turn.segment = turn.segment.saturating_add(1);
+            turn.focus = None;
         }
         match &notification.update {
             acp::SessionUpdate::AgentMessageChunk(chunk) => self.chunk(chunk, false),
@@ -390,19 +389,27 @@ impl StreamProjection {
             .ok_or(StreamError::NoActivePrompt)?
             .id
             .clone();
+        let segment = self
+            .turn
+            .as_ref()
+            .ok_or(StreamError::NoActivePrompt)?
+            .segment;
+        let segment_text = segment.to_string();
         let key = if let Some(id) = &chunk.message_id {
-            if self.replaying {
-                self.key(&["history", "message", &id.to_string()])
+            let id = id.to_string();
+            let resumed = if self.replaying && self.continuation_chunk {
+                self.imported_message_keys.get(&id).cloned()
             } else {
-                self.key(&[&turn_id, "message", &id.to_string()])
+                None
+            };
+            let key =
+                resumed.unwrap_or_else(|| self.key(&[&turn_id, "message", &segment_text, &id]));
+            if self.replaying {
+                self.imported_message_keys.insert(id, key.clone());
             }
+            key
         } else {
-            let segment = self
-                .turn
-                .as_ref()
-                .ok_or(StreamError::NoActivePrompt)?
-                .segment;
-            self.key(&[&turn_id, "segment", &segment.to_string()])
+            self.key(&[&turn_id, "segment", &segment_text])
         };
         let normalized = content::block(&chunk.content)?;
         // Only a small hot set of accumulators stays in RAM. A producer can
@@ -436,6 +443,9 @@ impl StreamProjection {
                 .len();
             turn.approx_bytes.insert(key.clone(), initial_bytes);
             turn.messages.insert(key.clone(), message);
+            if !turn.order.iter().any(|known| known == &key) {
+                turn.order.push(key.clone());
+            }
         }
         if !turn.messages.contains_key(&key) {
             let mut message = NormalizedMessage::new(

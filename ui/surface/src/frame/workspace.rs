@@ -489,6 +489,8 @@ impl WorkspaceFrame {
             let presentation =
                 instance_entry.and_then(|instance| instance.instance.tab_presentation());
             let tab_status = instance_entry.and_then(|instance| instance.instance.tab_status());
+            let decoration_renders_status =
+                instance_entry.is_some_and(|instance| instance.instance.tab_renders_status());
             let title = presentation.as_ref().map(|p| p.title);
             let close_title = presentation.as_ref().map(|p| p.close_title);
             let label = presentation.as_ref().map(|p| p.accessibility);
@@ -549,7 +551,7 @@ impl WorkspaceFrame {
                 .disabled(move || blocked.get())
                 .on_press(focus);
             match (tab_status, decoration) {
-                (Some(status), Some(decoration)) => {
+                (Some(status), Some(decoration)) if !decoration_renders_status => {
                     select = select.child(
                         view()
                             .flex_row()
@@ -560,11 +562,11 @@ impl WorkspaceFrame {
                             .child(dynamic(move || (decoration)())),
                     );
                 }
+                (Some(_), Some(decoration)) | (None, Some(decoration)) => {
+                    select = select.child(dynamic(move || (decoration)()));
+                }
                 (Some(status), None) => {
                     select = select.child(style::status_light(status));
-                }
-                (None, Some(decoration)) => {
-                    select = select.child(dynamic(move || (decoration)()));
                 }
                 (None, None) => {}
             }
@@ -822,7 +824,7 @@ impl WorkspaceFrame {
                 .trigger(row)
                 .child(when(|| true, occlusion_modal))
                 .child(
-                    reactive_menu_item(Some("x"), move || {
+                    reactive_menu_item(Some("close"), move || {
                         locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceCloseTab, &[]))
                     })
                     .disabled_style(|s| s.opacity(1.0))
@@ -830,7 +832,7 @@ impl WorkspaceFrame {
                     .on_select(close_ctx),
                 )
                 .child(
-                    reactive_menu_item(None, move || {
+                    reactive_menu_item(Some("circle-x"), move || {
                         locale.with(|i| i.borrow_mut().tr(MessageId::WorkspaceCloseOtherTabs, &[]))
                     })
                     .disabled_style(move |s| {
@@ -1119,11 +1121,7 @@ impl WorkspaceFrame {
                         )
                         .child(
                             reactive_menu_item(
-                                Some(if is_maximized {
-                                    "minimize-2"
-                                } else {
-                                    "maximize-2"
-                                }),
+                                Some(if is_maximized { "minimize" } else { "maximize" }),
                                 move || {
                                     locale.with(|i| {
                                         i.borrow_mut().tr(
@@ -1145,7 +1143,7 @@ impl WorkspaceFrame {
                         )
                         .child(menu_separator())
                         .child(
-                            reactive_menu_item(None, move || {
+                            reactive_menu_item(Some("circle-x"), move || {
                                 locale.with(|i| {
                                     i.borrow_mut().tr(MessageId::WorkspaceCloseOtherTabs, &[])
                                 })
@@ -1159,7 +1157,7 @@ impl WorkspaceFrame {
                             .on_select(close_others),
                         )
                         .child(
-                            reactive_menu_item(Some("x"), move || {
+                            reactive_menu_item(Some("close"), move || {
                                 locale
                                     .with(|i| i.borrow_mut().tr(MessageId::WorkspaceClosePane, &[]))
                             })

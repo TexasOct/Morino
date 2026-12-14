@@ -2361,3 +2361,191 @@ fn drawer_tab_indicator_matches_active_content_sized_segment_bounds() {
         "indicator {indicator_narrow:?} must stay aligned with active tab B {tab_b_narrow:?} after resize"
     );
 }
+
+#[test]
+fn tab_renders_status_omits_generic_dot_while_keeping_accessible_label_and_rollup() {
+    use nsh_core::{Core, MountItem, NodeId, Points, Size};
+    use octarium_api::{BackendId, WorkspaceKey};
+    use octarium_domain::workspace::WorkspaceId;
+    use octarium_ui_kit::style::StatusLight;
+
+    struct CustomStatusInstance {
+        key: ResourceKey,
+        status: Memo<StatusLight>,
+        renders_status: bool,
+    }
+
+    impl PanelInstance for CustomStatusInstance {
+        fn mount(&self) -> AnyElement {
+            view().into_element()
+        }
+
+        fn tab_presentation(&self) -> Option<TabPresentation> {
+            let title = self.key.key.clone();
+            let close_title = title.clone();
+            let accessibility = title.clone();
+            let status = self.status;
+            let renders_status = self.renders_status;
+            Some(TabPresentation {
+                title: computed(move || title.clone()),
+                close_title: computed(move || close_title.clone()),
+                accessibility: computed(move || accessibility.clone()),
+                dirty: computed(|| false),
+                decoration: Rc::new(move || {
+                    if renders_status {
+                        octarium_ui_kit::style::status_glyph(status, "terminal").into_element()
+                    } else {
+                        octarium_ui_kit::style::icon("bot").into_element()
+                    }
+                }),
+            })
+        }
+
+        fn tab_status(&self) -> Option<Memo<StatusLight>> {
+            Some(self.status)
+        }
+
+        fn tab_renders_status(&self) -> bool {
+            self.renders_status
+        }
+    }
+
+    struct CustomStatusProvider {
+        kind: &'static str,
+        renders_status: bool,
+    }
+
+    impl PanelProvider for CustomStatusProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new(self.kind, SurfaceSlot::Tiling, MountMode::Inline)
+        }
+
+        fn instantiate(&self, resource: ResourceKey, _host: HostBridge) -> Box<dyn PanelInstance> {
+            Box::new(CustomStatusInstance {
+                key: resource,
+                status: computed(|| StatusLight::Running),
+                renders_status: self.renders_status,
+            })
+        }
+    }
+
+    #[component]
+    fn CustomStatusHarness() -> impl IntoElement {
+        let mut registry = PluginRegistry::new();
+        registry
+            .register_provider(Rc::new(CustomStatusProvider {
+                kind: "mock.dot",
+                renders_status: false,
+            }))
+            .unwrap();
+        registry
+            .register_provider(Rc::new(CustomStatusProvider {
+                kind: "mock.glyph",
+                renders_status: true,
+            }))
+            .unwrap();
+        let ws = WorkspaceKey {
+            backend: BackendId::parse("local").unwrap(),
+            workspace: WorkspaceId::parse("ws-custom").unwrap(),
+        };
+        let mut snapshot = test_snapshot();
+        let ws_json = serde_json::to_string(&ws).unwrap();
+        snapshot.workspace_id = computed(move || Some(ws_json.clone()));
+        let mut state = FrameState::new(
+            registry,
+            snapshot,
+            FrameServices::default(),
+            [0.0, 0.0, 1000.0, 600.0],
+        );
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.dot", "dot-tab"),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        state
+            .open_panel(
+                SurfaceSlot::Tiling,
+                ResourceKey::new("mock.glyph", "glyph-tab"),
+                PlacementHint::ActivePane,
+            )
+            .unwrap();
+        assert_eq!(
+            state.active_workspace_tab_status(),
+            Some((ws, StatusLight::Running))
+        );
+        crate::frame::WorkspaceFrame::new(state).render()
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(1000.0), Points(600.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<CustomStatusHarness>(|| ()));
+    core.run_component_tasks();
+
+    let mut tab_labels = Vec::new();
+    let mut children: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    let mut tab_nodes: HashMap<String, NodeId> = HashMap::new();
+    let mut frames: HashMap<NodeId, nsh_core::Bounds<Points>> = HashMap::new();
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::Insert { parent, child, .. } => {
+                children.entry(parent).or_default().push(child);
+            }
+            MountItem::ViewProps { id, props } => {
+                if let Some(label) = props.accessibility.label {
+                    let s = label.to_string();
+                    if props.accessibility.role == AccessibilityRole::Tab {
+                        tab_labels.push(s.clone());
+                        if s.contains("dot-tab") {
+                            tab_nodes.insert("dot-tab".into(), id);
+                        } else if s.contains("glyph-tab") {
+                            tab_nodes.insert("glyph-tab".into(), id);
+                        }
+                    }
+                }
+            }
+            MountItem::Frame { id, frame } => {
+                frames.insert(id, frame);
+            }
+            _ => {}
+        }
+    }
+
+    assert!(
+        tab_labels
+            .iter()
+            .any(|l| l.contains("glyph-tab") && l.contains("Running")),
+        "custom-status tab must still include Running in its accessible label, got {tab_labels:?}"
+    );
+
+    let count_status_dots = |root: NodeId| -> usize {
+        let mut stack = vec![root];
+        let mut dots = 0;
+        while let Some(node) = stack.pop() {
+            if let Some(frame) = frames.get(&node)
+                && (frame.size.width.0 - octarium_ui_kit::design::dimension::STATUS_DOT).abs()
+                    < 0.01
+                && (frame.size.height.0 - octarium_ui_kit::design::dimension::STATUS_DOT).abs()
+                    < 0.01
+            {
+                dots += 1;
+            }
+            if let Some(kids) = children.get(&node) {
+                stack.extend(kids.iter().copied());
+            }
+        }
+        dots
+    };
+
+    assert_eq!(
+        count_status_dots(tab_nodes["dot-tab"]),
+        1,
+        "default tab_renders_status=false should draw the generic 6pt status dot"
+    );
+    assert_eq!(
+        count_status_dots(tab_nodes["glyph-tab"]),
+        0,
+        "tab_renders_status=true must omit the generic 6pt status dot"
+    );
+}

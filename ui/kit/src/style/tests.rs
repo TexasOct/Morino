@@ -553,6 +553,10 @@ fn status_kinds_map_only_to_real_semantic_roles() {
     assert_eq!(status_role(StatusLight::Running), ColorRole::Accent);
     assert_eq!(status_role(StatusLight::Done), ColorRole::Success);
     assert_eq!(status_role(StatusLight::Error), ColorRole::Danger);
+    assert_eq!(status_glyph_role(StatusLight::Normal), ColorRole::Text);
+    assert_eq!(status_glyph_role(StatusLight::Running), ColorRole::Accent);
+    assert_eq!(status_glyph_role(StatusLight::Done), ColorRole::Success);
+    assert_eq!(status_glyph_role(StatusLight::Error), ColorRole::Danger);
     assert_ne!(StatusLight::Running, StatusLight::Normal);
     assert_eq!(StatusLight::default(), StatusLight::Normal);
 }

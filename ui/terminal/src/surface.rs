@@ -168,12 +168,25 @@ impl PanelProvider for TerminalProvider {
         });
 
         let projections = state.mounts.projections();
+        let binding_version = state.binding_version;
+        let intent_state = state.clone();
         let copy = host.snapshot.locale;
         let labels = computed(move || {
+            let _ = binding_version.get();
+            let agent_kind = intent_state
+                .backend
+                .as_ref()
+                .and_then(|backend| backend.binding(request))
+                .and_then(|binding| {
+                    binding
+                        .agent_intent
+                        .as_ref()
+                        .and_then(|restore| restore.kind())
+                });
             projections.with(|map| {
                 TerminalTab {
                     projection: map.get(&request).cloned(),
-                    agent_kind: None,
+                    agent_kind,
                     copy: Some(copy),
                 }
                 .labels()
@@ -434,23 +447,33 @@ impl PanelInstance for TerminalInstance {
 
     fn tab_presentation(&self) -> Option<TabPresentation> {
         let agent = self.agent;
+        let status = self.status;
         Some(TabPresentation {
             title: self.title,
             close_title: self.close_title,
             accessibility: self.accessibility,
             dirty: self.dirty,
             decoration: Rc::new(move || {
+                let mut leading = view()
+                    .flex_row()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(octarium_ui_kit::design::dimension::TAB_MARK_GAP))
+                    .child(style::status_glyph(status, "terminal"));
                 if let Some(kind) = agent.get() {
-                    octarium_ui_kit::brand::agent_icon(kind).into_element()
-                } else {
-                    style::icon("terminal").into_element()
+                    leading = leading.child(octarium_ui_kit::brand::agent_icon(kind));
                 }
+                leading.into_element()
             }),
         })
     }
 
     fn tab_status(&self) -> Option<Memo<StatusLight>> {
         Some(self.status)
+    }
+
+    fn tab_renders_status(&self) -> bool {
+        true
     }
 
     fn close_kind(&self) -> CloseKind {

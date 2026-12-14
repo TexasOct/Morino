@@ -107,6 +107,14 @@ pub trait PanelInstance: 'static {
         None
     }
 
+    /// Whether `tab_presentation().decoration` already renders `tab_status()`
+    /// itself (for example via a status-tinted glyph). When `true`, the frame
+    /// omits the generic leading status dot while still using `tab_status()`
+    /// for accessible labels and workspace status rollups.
+    fn tab_renders_status(&self) -> bool {
+        false
+    }
+
     /// Whether a Compact layout may hide the pane header and fill the screen.
     /// The memo is created once by the instance; `None` keeps the header.
     fn hides_compact_header(&self) -> Option<Memo<bool>> {

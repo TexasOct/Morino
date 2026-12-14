@@ -1233,6 +1233,15 @@ fn status_role(kind: StatusLight) -> ColorRole {
     }
 }
 
+fn status_glyph_role(kind: StatusLight) -> ColorRole {
+    match kind {
+        StatusLight::Normal => ColorRole::Text,
+        StatusLight::Running => ColorRole::Accent,
+        StatusLight::Done => ColorRole::Success,
+        StatusLight::Error => ColorRole::Danger,
+    }
+}
+
 /// A six-point mark (C13), not an invented progress or timer value. Normal
 /// draws no element at all, so a quiet row or tab keeps its compact footprint
 /// instead of reserving space for a light that is not there. Running pulses in
@@ -1255,6 +1264,22 @@ pub fn status_light(status: Memo<StatusLight>) -> impl IntoElement {
                 )
         },
     )
+}
+
+/// A glyph that carries its own status light (for example the terminal icon in
+/// a tab strip): quiet keeps the normal type mark tone, running holds the theme
+/// accent and pulses when animations are active, done holds success still, and
+/// error holds danger still. No second dot is added, so the tab keeps one width
+/// in every state.
+pub fn status_glyph(status: Memo<StatusLight>, icon_name: &'static str) -> impl IntoElement {
+    icon(icon_name)
+        .flex_none()
+        .accessibility_elements_hidden(true)
+        .text_color(move || color(status_glyph_role(status.get())))
+        .style_when(
+            move || status.get() == StatusLight::Running && animations_active(),
+            |style| style.animate_pulse(),
+        )
 }
 
 /// The real send command's circular appearance (C22). Caller supplies its

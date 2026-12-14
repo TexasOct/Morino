@@ -540,4 +540,8 @@ fn terminal_tab_status_lights_cover_agent_osc7501_read_decay_and_workspace_rollu
     // Interrupted / returned shell (None) releases live state while keeping unread Error.
     prog_b.set(None);
     assert_eq!(inst_20.get(), StatusLight::Error);
+    assert!(
+        inst_10.tab_renders_status(),
+        "terminal tabs render their own status_glyph indicator instead of a generic leading dot"
+    );
 }

@@ -8,7 +8,7 @@ use std::{
 use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
 use octarium_domain::workspace::TerminalAgentKind;
 use octarium_domain::workspace::WorkspaceTerminalId;
-use octarium_service::TerminalAgentAdmission;
+use octarium_host::{TerminalAgentAdmission, TerminalAgentReporter};
 use octarium_sync::PoisonExt;
 
 use super::Terminal;
@@ -57,7 +57,7 @@ pub(super) struct Observer {
 
 struct Native {
     observer: octarium_terminal_agents::ObservedShellAgent,
-    reporter: Option<octarium_service::TerminalAgentReporter>,
+    reporter: Option<TerminalAgentReporter>,
     pending: Vec<Observation>,
     overflow: bool,
 }

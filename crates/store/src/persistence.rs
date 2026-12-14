@@ -1,22 +1,28 @@
 //! Client-local persistence domains and the split-store lifecycle.
-pub mod base;
-mod drafts;
 mod file_operations;
 mod history_cache;
-pub mod instrumentation;
 mod metadata;
 mod preferences;
 mod split_store;
 mod state;
 
-pub use base::PrivateBlobStore;
-#[allow(unused_imports, reason = "store draft facade used by store tests")]
-pub(crate) use drafts::FilesClientPersistence;
-pub use drafts::{
-    DraftStore, GenerationDraftStore, copy_workspace_drafts,
-    migrate_workspace_file_drafts_to_session, prepare_client_draft_dir,
-    prepare_client_draft_session_dir,
+pub use octarium_client_store::{
+    PrivateBlobStore, SPLIT_STORE_WRITE_LOCK, base,
+    drafts::{
+        self, DraftStore, FilesClientPersistence, GenerationDraftStore, copy_workspace_drafts,
+        migrate_workspace_file_drafts_to_session, prepare_client_draft_dir,
+        prepare_client_draft_session_dir,
+    },
+    instrumentation,
+    paths::{
+        ACTIVATION_FILE_NAME, ACTIVATION_VERSION, ActivationError, ActivationV1,
+        BACKEND_BINDINGS_DIR_NAME, BACKEND_BINDINGS_FILE_NAME, BACKEND_NAMING_DIR_NAME,
+        BACKEND_NAMING_FILE_NAME, BACKEND_REGISTRY_DIR_NAME, BACKEND_REGISTRY_FILE_NAME,
+        BACKEND_STATE_FILE_NAME, BACKEND_STATE_V6_BACKUP_FILE_NAME, CLIENT_DRAFTS_DIR_NAME,
+        CLIENT_STATE_FILE_NAME, GENERATIONS_DIR_NAME, hex_digest, valid_generation_name,
+    },
 };
+
 pub use file_operations::{FileOperationJournal, FileOperationLease};
 pub use history_cache::{
     CachedRuntimeHistory, HISTORY_CACHE_VERSION, HistoryCacheStore, MAX_CACHE_ENTRIES,
@@ -27,19 +33,15 @@ pub use metadata::{
     RecoveryDiagnostic, RecoveryKind, SelectedWorkspaceRestore, UiMetadataStore, UiStateV3,
     WorkspaceMetadataLoad, WorkspaceRestoreLoad,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use preferences::PairedCoordinatorExt;
 pub use preferences::{
     CapturedClientWorkspaceRemoval, ClientNavigation, ClientPreferenceError, ClientPreferenceStore,
-    ClientPreferences, ClientRemovalFailure, ClientWorkspaceRemoval, FileLanguagePatch,
+    ClientPreferences, ClientRemovalFailure, ClientStateUpdate, ClientWorkspaceRemoval,
+    FileLanguagePatch, file_language_patch, open_paired_client_store, write_client_state_atomic,
 };
 pub use split_store::{
-    activation::{
-        ACTIVATION_FILE_NAME, ACTIVATION_VERSION, ActivationError, ActivationV1,
-        BACKEND_BINDINGS_DIR_NAME, BACKEND_BINDINGS_FILE_NAME, BACKEND_NAMING_DIR_NAME,
-        BACKEND_NAMING_FILE_NAME, BACKEND_REGISTRY_DIR_NAME, BACKEND_REGISTRY_FILE_NAME,
-        BACKEND_STATE_FILE_NAME, BACKEND_STATE_V6_BACKUP_FILE_NAME, CLIENT_DRAFTS_DIR_NAME,
-        CLIENT_STATE_FILE_NAME, GENERATIONS_DIR_NAME, SplitStorePaths, hex_digest,
-        valid_generation_name,
-    },
+    activation::SplitStorePaths,
     coordinator::{
         ClientFlushReceipt, ClientPreferenceCoordinator, ClientPreferenceFinalizeOutcome,
         ClientRemovalReceipt, DEFAULT_PERSISTENCE_DEBOUNCE, DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT,
@@ -51,7 +53,7 @@ pub use split_store::{
         PublishedGeneration, client_view_from_published, load_activation, migrate,
         migrate_backend_state_to_shards, paths_for_metadata_store, plan_generation,
         read_generation, read_generation_backend_state, write_backend_state_atomic,
-        write_client_state_atomic, write_generation_backend_state,
+        write_generation_backend_state,
     },
 };
 pub use state::{
@@ -65,27 +67,6 @@ pub use state::{
     decode_registry_shard, shards_from_backend_state, valid_workspace_reference,
     workspace_user_text_candidate,
 };
-pub(crate) static SPLIT_STORE_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-pub(super) fn standalone_runtime()
--> Result<&'static tokio::runtime::Handle, octarium_api::BackendError> {
-    static RUNTIME: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> =
-        std::sync::OnceLock::new();
-    RUNTIME
-        .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(1)
-                .enable_time()
-                .thread_name("octarium-store-tasks")
-                .build()
-                .map_err(|error| error.to_string())
-        })
-        .as_ref()
-        .map(tokio::runtime::Runtime::handle)
-        .map_err(|error| {
-            octarium_api::BackendError::new(octarium_api::ErrorCode::WorkerFailed, error.as_str())
-        })
-}
 
 #[cfg(test)]
 mod tests;

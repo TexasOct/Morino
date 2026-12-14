@@ -1,4 +1,4 @@
-use crate::persistence::{ClientPreferenceStore, ClientPreferences};
+use crate::persistence::ClientPreferences;
 
 mod client_finalization;
 mod retirement;
@@ -45,7 +45,7 @@ fn logging_preferences_are_actual_receipts_with_writer_identity_patch_fields_and
     let metadata = UiMetadataStore::new(root.path().join("PRIVATE_PATH_SENTINEL.json"));
     let drafts = crate::persistence::DraftStore::for_metadata_path(metadata.path());
     let generation = activate_test_store(&metadata, &drafts);
-    let store = ClientPreferenceStore::new(
+    let store = crate::persistence::open_paired_client_store(
         crate::persistence::paths_for_metadata_store(&metadata),
         &generation,
     );
@@ -124,10 +124,11 @@ fn original_writer_receipts_keep_identity_through_finalization_at_same_revision(
         let metadata = UiMetadataStore::new(root.path().join("metadata.json"));
         let drafts = crate::persistence::DraftStore::for_metadata_path(metadata.path());
         let generation = activate_test_store(&metadata, &drafts);
-        let mut writer = ClientPreferenceCoordinator::new(ClientPreferenceStore::new(
-            crate::persistence::paths_for_metadata_store(&metadata),
-            &generation,
-        ));
+        let mut writer =
+            ClientPreferenceCoordinator::new(crate::persistence::open_paired_client_store(
+                crate::persistence::paths_for_metadata_store(&metadata),
+                &generation,
+            ));
         writer.set_logger(Some(logger.clone()));
         let revision = writer
             .schedule(ClientPreferences::new(
@@ -235,10 +236,11 @@ fn captured_removal_snapshot_attempt(fail: bool) -> Option<()> {
             })
             .unwrap();
         let authority = registry.capture_release_authority().unwrap();
-        let mut writer = ClientPreferenceCoordinator::new(ClientPreferenceStore::new(
-            crate::persistence::paths_for_metadata_store(&metadata),
-            "removal",
-        ));
+        let mut writer =
+            ClientPreferenceCoordinator::new(crate::persistence::open_paired_client_store(
+                crate::persistence::paths_for_metadata_store(&metadata),
+                "removal",
+            ));
         let guard = octarium_logging::start(
             octarium_logging::LoggingOptions::new()
                 .with_directory(logs.path())

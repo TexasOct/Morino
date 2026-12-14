@@ -20,13 +20,13 @@ use tokio::{
     sync::{Notify, mpsc},
 };
 
+use octarium_client_store::{
+    ClientFlushReceipt, ClientPreferenceCoordinator, ClientPreferenceFinalizeOutcome,
+    ClientPreferenceStore, ClientPreferences, PersistenceEvent,
+};
 use octarium_domain::settings::{
     fonts::FontPreferences, material::MaterialPreferences, shortcuts::ShortcutPatch,
     syntax::SyntaxThemePatch,
-};
-use octarium_store::persistence::{
-    ClientFlushReceipt, ClientPreferenceCoordinator, ClientPreferenceFinalizeOutcome,
-    ClientPreferenceStore, ClientPreferences, PersistenceEvent,
 };
 
 use crate::SettingsPreferences;

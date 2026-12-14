@@ -14,8 +14,8 @@ use octarium_ui_settings::preferences::{Preferences, Update};
 
 use super::*;
 
-fn store(path: &std::path::Path) -> octarium_store::persistence::ClientPreferenceStore {
-    octarium_store::persistence::ClientPreferenceStore::remote(
+fn store(path: &std::path::Path) -> octarium_client_store::ClientPreferenceStore {
+    octarium_client_store::ClientPreferenceStore::remote(
         path,
         BackendId::parse("close-custody").unwrap(),
         None,

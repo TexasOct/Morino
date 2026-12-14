@@ -17,15 +17,6 @@ impl OutputFixture {
     }
 
     pub fn new(scope: &OutputScope) -> Self {
-        struct Cancel;
-        impl Transport for Cancel {
-            fn send(&mut self, _: &[u8]) -> Result<(), octarium_transport::TransportError> {
-                unreachable!()
-            }
-            fn receive(&mut self) -> Result<Vec<u8>, octarium_transport::TransportError> {
-                unreachable!()
-            }
-        }
         let shared = Arc::new(Shared {
             inbox: Mutex::new(Inbox {
                 queue: VecDeque::from([OutputEvent::Data {
@@ -53,7 +44,7 @@ impl OutputFixture {
                 stopping: false,
             }),
             credit: Notify::new(),
-            cancel: Mutex::new(Box::new(Cancel)),
+            cancel: Mutex::new(OutputCancel::inert()),
             input: input::InputFlow::new(true),
         });
         scope.register(&shared).unwrap();
@@ -133,7 +124,7 @@ pub fn target(pty: &super::super::RemotePty) -> octarium_wire::pty::WirePtyTarge
 
 pub fn attach(
     lane: &PtyLane,
-    connector: &dyn octarium_transport::OutputConnector,
+    connector: &dyn octarium_ui_core::ipc::output::OutputStreamConnector,
     request: WirePtyOutputAttach,
 ) -> Result<Attached, AttachError> {
     lane.attachments.open(connector, request)

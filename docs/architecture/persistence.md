@@ -59,8 +59,9 @@ $HOME/.octarium/
 | `logs/` | 各进程自己的 logger | 成对文本/JSONL 段，见 [日志](#日志) |
 | `run/` | daemon + supervisor | socket、token、部署状态；不持久业务数据 |
 
-客户端从不打开后端 store，daemon 从不打开客户端文档。二者通过 `octarium-wire` 交换
-值，而不是共享文件。
+客户端从不打开后端 store，daemon 从不打开客户端文档。客户端侧的文档与草稿读写收口在
+`octarium-client-store`（不含后端 store、文件 watcher 与 agent 协议），后端注册表、文件与
+历史缓存则在 `octarium-store`；二者通过 `octarium-wire` 交换值，而不是共享文件。
 
 ## 身份语义
 

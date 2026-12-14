@@ -9,6 +9,7 @@ pub mod inbound;
 pub mod lease;
 pub mod observe;
 pub mod outbound;
+pub mod output;
 pub mod request;
 pub mod subscription;
 mod unix;

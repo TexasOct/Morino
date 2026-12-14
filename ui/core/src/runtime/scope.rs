@@ -9,13 +9,13 @@ use std::{
 
 use crate::ipc::{
     lease::LeaseScope,
+    output::OutputStreamConnector,
     request::{RequestError, Requests},
 };
 use crate::store::ClientStore;
 use octarium_api::{BackendError, BackendHandle, ServiceId, SessionKey, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
 use octarium_sync::PoisonExt;
-use octarium_transport::OutputConnector;
 use octarium_wire::catalog::WireBootstrap;
 use tokio::sync::Notify;
 
@@ -150,7 +150,7 @@ impl SurfaceUpdates {
 }
 
 pub type SharedResourceInit = Box<
-    dyn FnOnce(&Arc<Requests>, Option<Arc<dyn OutputConnector>>) -> Arc<dyn Any + Send + Sync>
+    dyn FnOnce(&Arc<Requests>, Option<Arc<dyn OutputStreamConnector>>) -> Arc<dyn Any + Send + Sync>
         + Send,
 >;
 
@@ -180,7 +180,7 @@ pub trait WorkspaceAccess: Send + Sync + 'static {
 /// lane and optional output connector.
 pub fn shared_client_resource<T: Clone + Send + Sync + 'static>(
     workspace: &impl WorkspaceAccess,
-    init: impl FnOnce(&Arc<Requests>, Option<Arc<dyn OutputConnector>>) -> T + Send + 'static,
+    init: impl FnOnce(&Arc<Requests>, Option<Arc<dyn OutputStreamConnector>>) -> T + Send + 'static,
 ) -> T {
     let boxed = workspace.client_shared_resource(
         TypeId::of::<T>(),

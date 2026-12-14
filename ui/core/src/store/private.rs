@@ -2,12 +2,7 @@
 
 use std::sync::Arc;
 
-use octarium_domain::{
-    files::{FileFingerprint, FileImage, FileOperationError},
-    workspace::WorkspaceFileId,
-};
-use octarium_store::files::FileImageSnapshotExt as _;
-pub use octarium_store::persistence::{
+pub use octarium_client_store::{
     PrivateBlobStore,
     base::{
         Directory, atomic::write_atomic_private, lock_document, private_directory,
@@ -15,6 +10,11 @@ pub use octarium_store::persistence::{
     },
     hex_digest,
 };
+use octarium_domain::{
+    files::{FileFingerprint, FileImage, FileOperationError},
+    workspace::WorkspaceFileId,
+};
+use sha2::{Digest, Sha256};
 
 /// Reconstructs a daemon-provided immutable raster snapshot with SHA-256 verification.
 pub fn file_image_from_snapshot(
@@ -22,5 +22,7 @@ pub fn file_image_from_snapshot(
     bytes: Arc<[u8]>,
     fingerprint: FileFingerprint,
 ) -> Result<FileImage, FileOperationError> {
-    FileImage::from_snapshot(file_id, bytes, fingerprint)
+    FileImage::from_snapshot_with_digest(file_id, bytes, fingerprint, |bytes| {
+        Sha256::digest(bytes).into()
+    })
 }

@@ -12,6 +12,8 @@ mod business_boundary;
 mod client_boundaries;
 #[path = "architecture/scanner.rs"]
 mod scanner;
+#[path = "architecture/workspace_graph.rs"]
+mod workspace_graph;
 
 use scanner::{client_root, code_only, member_path, source, workspace_root};
 

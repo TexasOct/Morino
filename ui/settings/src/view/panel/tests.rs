@@ -8,8 +8,8 @@ use std::{
 use nsh_base::button;
 use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
 use octarium_api::{BackendId, snapshots::RegistrySnapshot};
+use octarium_client_store::{ClientPreferenceStore, ClientPreferences};
 use octarium_domain::settings::appearance::ThemePreset;
-use octarium_store::persistence::{ClientPreferenceStore, ClientPreferences};
 
 use super::*;
 

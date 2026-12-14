@@ -325,8 +325,7 @@ fn captured_registry_batch_second_member_aba_and_new_member_delete_nothing() {
 #[test]
 fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() {
     use crate::persistence::{
-        CapturedClientWorkspaceRemoval, ClientPreferenceCoordinator, ClientPreferenceStore,
-        ClientWorkspaceRemoval,
+        CapturedClientWorkspaceRemoval, ClientPreferenceCoordinator, ClientWorkspaceRemoval,
     };
     let dir = tempdir().unwrap();
     let root = dir.path().join("project");
@@ -343,10 +342,9 @@ fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() 
         })
         .unwrap();
     let batch = captured_batch(&adapter);
-    let mut writer = ClientPreferenceCoordinator::new(ClientPreferenceStore::new(
-        paths.clone(),
-        "batch-success",
-    ));
+    let mut writer = ClientPreferenceCoordinator::new(
+        crate::persistence::open_paired_client_store(paths.clone(), "batch-success"),
+    );
     let mut ack = writer
         .schedule_captured_workspace_removal(CapturedClientWorkspaceRemoval::new(
             ClientWorkspaceRemoval {
@@ -386,7 +384,7 @@ fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() 
             ));
         })
         .unwrap();
-    ClientPreferenceStore::new(paths.clone(), "batch-success")
+    crate::persistence::open_paired_client_store(paths.clone(), "batch-success")
         .load()
         .unwrap();
     let before = fs::read(paths.backend_state_path("batch-success")).unwrap();
@@ -469,7 +467,7 @@ fn captured_registry_real_contention_refuses_before_write_without_queue() {
     assert_eq!(failure.error.code, octarium_api::ErrorCode::Busy);
     assert!(!failure.effect_uncertain);
     drop(guard);
-    let guard = crate::persistence::SPLIT_STORE_WRITE_LOCK.lock().unwrap();
+    let guard = crate::persistence::SPLIT_STORE_WRITE_LOCK.write().unwrap();
     let failure = adapter.remove_captured(batch).unwrap_err();
     assert_eq!(failure.error.code, octarium_api::ErrorCode::Busy);
     assert!(!failure.effect_uncertain);
@@ -534,17 +532,16 @@ fn captured_registry_empty_project_and_original_deadline_are_exact() {
 
 #[test]
 fn captured_registry_refuses_client_reference_reintroduced_after_ack() {
-    use crate::persistence::{
-        ClientNavigation, ClientPreferenceCoordinator, ClientPreferenceStore,
-    };
+    use crate::persistence::{ClientNavigation, ClientPreferenceCoordinator};
     let dir = tempdir().unwrap();
     let root = dir.path().join("project");
     fs::create_dir(&root).unwrap();
     let (adapter, paths) = open(dir.path(), "batch-client");
     register_project_with_workspace(&adapter, root, "Original", None);
     let batch = captured_batch(&adapter);
-    let mut writer =
-        ClientPreferenceCoordinator::new(ClientPreferenceStore::new(paths.clone(), "batch-client"));
+    let mut writer = ClientPreferenceCoordinator::new(
+        crate::persistence::open_paired_client_store(paths.clone(), "batch-client"),
+    );
     writer
         .schedule_navigation(ClientNavigation {
             backend_id: backend_id(),
@@ -604,14 +601,17 @@ fn new_registry_entries_leave_existing_client_preferences_readable() {
     adapter
         .register_project(root, "New project".into(), None)
         .unwrap();
-    crate::persistence::ClientPreferenceStore::new(paths, "gen-new-project")
+    crate::persistence::open_paired_client_store(paths, "gen-new-project")
         .load()
         .expect("backend additions must not invalidate existing client ordering");
 }
 
 #[test]
 fn registry_mutations_and_flush_retain_client_added_session_membership() {
-    use crate::persistence::{BackendStateV2, ClientPreferenceCoordinator, ClientPreferenceStore};
+    use crate::persistence::{
+        BackendStateV2, ClientPreferenceCoordinator, PairedCoordinatorExt as _,
+        open_paired_client_store,
+    };
     let dir = tempdir().unwrap();
     let root = dir.path().join("project");
     fs::create_dir(&root).unwrap();
@@ -622,10 +622,8 @@ fn registry_mutations_and_flush_retain_client_added_session_membership() {
     // Use a real coordinator/store membership patch, while the adapter retains
     // the registry snapshot from before this dormant session was admitted.
     let session = SessionId::new("retained-dormant");
-    let mut writer = ClientPreferenceCoordinator::new(ClientPreferenceStore::new(
-        paths.clone(),
-        "gen-membership",
-    ));
+    let mut writer =
+        ClientPreferenceCoordinator::new(open_paired_client_store(paths.clone(), "gen-membership"));
     writer.set_snapshot_registry(adapter.clone());
     snapshot.workspace_root = root;
     writer
@@ -651,7 +649,7 @@ fn registry_mutations_and_flush_retain_client_added_session_membership() {
             .workspaces
             .contains_key(&WorkspaceId::parse("new-workset").unwrap())
     );
-    ClientPreferenceStore::new(paths, "gen-membership")
+    open_paired_client_store(paths, "gen-membership")
         .load()
         .unwrap();
 }

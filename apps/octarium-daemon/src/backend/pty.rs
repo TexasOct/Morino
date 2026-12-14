@@ -50,7 +50,7 @@ use octarium_sync::PoisonExt;
 pub(crate) struct AgentLaunch {
     pub request: Option<WirePtyAgent>,
     pub resume_only: bool,
-    pub admission: octarium_service::TerminalAgentAdmission,
+    pub admission: octarium_host::TerminalAgentAdmission,
 }
 
 const OUTPUT_BYTES: usize = 1 << 20;
@@ -86,7 +86,7 @@ struct Terminal {
     output: Mutex<Output>,
     observers: Mutex<Vec<Weak<Notify>>>,
     worker: Mutex<Option<Worker>>,
-    agent: Mutex<Option<octarium_service::TerminalAgentReporter>>,
+    agent: Mutex<Option<octarium_host::TerminalAgentReporter>>,
 }
 
 #[derive(Default)]

@@ -15,7 +15,7 @@ PTY over the protocol.
 | `ipc/outcome.rs` | request outcome retention |
 | `backend/host/` | `Host`, `StoreLock`, lifecycle |
 | `backend/state/` | `DaemonState` |
-| `backend/files/`, `backend/git/`, `backend/pty/`, `backend/resources/` | backend-facing adapters |
+| `backend/files/`, `backend/git/`, `backend/pty/` | backend-facing adapters |
 | `backend/provisioning.rs` | workspace draft reservations |
 | `agents/` | built-in agent products (Pi, Codex, Claude Code, Codex ACP, Antigravity ACP) and fixtures |
 | `metadata.rs` | best-effort host display metadata (never backend identity) |
@@ -24,6 +24,7 @@ PTY over the protocol.
 ## Boundaries
 
 - Single instance per store: the store lock decides. A second daemon exits.
+- Composes backend services exclusively through L4 `octarium-host` without depending directly on `octarium-service`.
 - Local Unix sockets require the owner-only token. The optional secure listener
   uses mutual TLS on IPv4 loopback; only the authenticated Unix lane can change
   the setting or enroll a client. Explicit legacy TCP is development-only and
@@ -66,5 +67,5 @@ ports. This switch does not enable access from other devices.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-daemon --lib
+cargo nextest run -p octarium-daemon --bins
 ```

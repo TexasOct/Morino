@@ -43,7 +43,7 @@ impl Host {
             capacity,
         )
         .map_err(|error| anyhow::anyhow!("{error}"))?;
-        let api = octarium_service::capabilities::desktop();
+        let api = octarium_host::desktop_capabilities();
         let mut capabilities = WireCapabilities::served(
             WireBackendId {
                 value: owner.backend_id().as_str().to_owned(),

@@ -3,7 +3,7 @@
 Persistence, workspace registry and file state for the local backend. Owns the split
 store: generations, activation manifest, migration and recovery.
 
-**Layer**: L2. Daemon-side persistence; the client reads only client-owned documents.
+**Layer**: L2. Daemon-side persistence; client-owned local documents, preferences, and drafts live in `octarium-client-store`, while `octarium-store` re-exports and pairs them for backend coordination.
 
 ## Entry points
 

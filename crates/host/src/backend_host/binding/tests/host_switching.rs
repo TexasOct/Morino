@@ -20,7 +20,7 @@ fn actual_host_two_workspaces_and_none_keep_split_and_drafts_and_retire_admissio
     std::fs::create_dir_all(client_draft.parent().unwrap()).unwrap();
     std::fs::write(&client_draft, b"independent client draft bytes").unwrap();
     let preference_store =
-        crate::persistence::ClientPreferenceStore::new(f.host.paths.clone(), generation.clone());
+        crate::persistence::open_paired_client_store(f.host.paths.clone(), generation.clone());
     let preferences = preference_store.load().unwrap();
     let first = switch(&mut f.host, Some(f.a.clone()));
     let handle = f.host.handle().unwrap();

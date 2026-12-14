@@ -6,6 +6,7 @@ pub mod history;
 pub mod hook;
 pub mod identity;
 pub mod message;
+pub mod model;
 pub mod permission;
 pub mod plan;
 pub mod presentation;

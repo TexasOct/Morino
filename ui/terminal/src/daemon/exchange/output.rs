@@ -3,10 +3,8 @@ use std::io;
 
 use octarium_api::{BackendError, ErrorCode};
 use octarium_protocol::{InputResult, OUTPUT_WINDOW_BYTES, OutputMessage};
-use octarium_transport::{FRAME_WRITE_TIMEOUT, TransportError};
+use octarium_ui_core::ipc::output::{OUTPUT_WRITE_TIMEOUT, OutputHalf, OutputStreamError};
 use octarium_wire::{pty::WirePtyOutputMetadata, schema_is_supported};
-
-use octarium_ui_core::ipc::UnixHalf;
 
 pub mod attach;
 
@@ -21,17 +19,17 @@ pub struct Input {
 /// Send the drain captured by the host, returning consumed credit before input.
 /// A failed frame ends the drain and must not be replayed on this stream.
 pub async fn send(
-    writer: &mut UnixHalf,
+    writer: &mut OutputHalf,
     consumed: Option<(u64, u64)>,
     input: Option<Input>,
-) -> Result<(), TransportError> {
+) -> Result<(), OutputStreamError> {
     let consumed = consumed.map(|(generation, next)| OutputMessage::Consumed { generation, next });
     let input = input.map(|Input { sequence, bytes }| OutputMessage::InputData { sequence, bytes });
     for message in [consumed, input].into_iter().flatten() {
         let frame = message
             .encode()
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        writer.send(&frame, FRAME_WRITE_TIMEOUT).await?;
+        writer.send(&frame, OUTPUT_WRITE_TIMEOUT).await?;
     }
     Ok(())
 }

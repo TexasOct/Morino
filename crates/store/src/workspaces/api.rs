@@ -216,7 +216,7 @@ impl WorkspaceRegistryAdapter {
         let mut guard = self.state.lock_or_recover();
         let AdapterState { generation, state } = &mut *guard;
         let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .lock()
+            .write()
             .map_err(|_| {
                 BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
             })?;
@@ -465,7 +465,7 @@ impl WorkspaceRegistryAdapter {
         let mut guard = self.state.lock_or_recover();
         let AdapterState { generation, state } = &mut *guard;
         let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .lock()
+            .write()
             .map_err(|_| {
                 BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
             })?;
@@ -552,6 +552,18 @@ fn write_document(
         ));
     }
     Ok(())
+}
+
+impl octarium_client_store::coordinator::WriteFence for WorkspaceRegistryAdapter {
+    fn capture_current_authority(
+        &self,
+    ) -> Result<octarium_api::commands::CapturedRegistryAuthority, String> {
+        WorkspaceRegistryAdapter::capture_current_authority(self).map_err(|e| e.to_string())
+    }
+
+    fn run_client_write(&self, write: &mut dyn FnMut()) -> Result<(), String> {
+        self.with_client_write(write).map_err(|e| e.to_string())
+    }
 }
 
 fn backend_state_error(error: BackendStateError) -> BackendError {

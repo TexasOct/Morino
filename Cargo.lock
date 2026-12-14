@@ -5382,6 +5382,7 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "octarium-api",
  "octarium-bootstrap",
+ "octarium-client-store",
  "octarium-daemon-manager",
  "octarium-domain",
  "octarium-i18n",
@@ -5411,6 +5412,26 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "octarium-client-store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "errno",
+ "libc",
+ "octarium-api",
+ "octarium-domain",
+ "octarium-logging",
+ "octarium-paths",
+ "octarium-sync",
+ "redb",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -5455,7 +5476,6 @@ dependencies = [
  "octarium-paths",
  "octarium-pi",
  "octarium-protocol",
- "octarium-service",
  "octarium-store",
  "octarium-sync",
  "octarium-terminal-agents",
@@ -5687,6 +5707,7 @@ dependencies = [
  "notify",
  "octarium-agent-protocol",
  "octarium-api",
+ "octarium-client-store",
  "octarium-domain",
  "octarium-logging",
  "octarium-paths",
@@ -5785,14 +5806,15 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
  "octarium-api",
+ "octarium-client-store",
  "octarium-domain",
  "octarium-protocol",
- "octarium-store",
  "octarium-sync",
  "octarium-transport",
  "octarium-wire",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
 ]
@@ -5915,9 +5937,9 @@ dependencies = [
  "nsh-base",
  "nsh-core",
  "octarium-api",
+ "octarium-client-store",
  "octarium-domain",
  "octarium-i18n",
- "octarium-store",
  "octarium-ui-kit",
  "octarium-ui-surface",
  "octarium-ui-syntax",

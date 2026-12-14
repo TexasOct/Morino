@@ -7,7 +7,7 @@ use std::{
 use octarium_api::{BackendError, ErrorCode};
 use octarium_protocol::OutputGrant;
 use octarium_sync::PoisonExt;
-use octarium_transport::{OutputConnector, OutputLane, Transport};
+use octarium_ui_core::ipc::output::{OutputStreamConnector, PendingOutputStream};
 use octarium_wire::{pty::WirePtyOutputAttach, schema_is_supported};
 
 use super::{Decoder, OutputEvent};
@@ -26,7 +26,7 @@ pub enum AttachError {
 }
 
 pub struct Attached {
-    pub lane: OutputLane,
+    pub lane: PendingOutputStream,
     pub decoder: Decoder,
     pub ready: OutputEvent,
     pub binary_input: bool,
@@ -42,7 +42,7 @@ impl Attachments {
 
     pub fn open(
         &self,
-        connector: &dyn OutputConnector,
+        connector: &dyn OutputStreamConnector,
         mut request: WirePtyOutputAttach,
     ) -> Result<Attached, AttachError> {
         // QUIC has no ordering between streams. Hold the sequence lock until
@@ -71,7 +71,7 @@ impl Attachments {
                 "PTY output connect failed",
             ))
         })?;
-        match read_ready(lane.reader.as_mut()) {
+        match read_ready(&mut lane) {
             Ok((decoder, ready)) => Ok(Attached {
                 lane,
                 decoder,
@@ -79,16 +79,16 @@ impl Attachments {
                 binary_input: grant.binary_input,
             }),
             Err(error) => {
-                let _ = lane.cancel.shutdown();
+                lane.shutdown();
                 Err(AttachError::Output(error))
             }
         }
     }
 }
 
-fn read_ready(reader: &mut dyn Transport) -> Result<(Decoder, OutputEvent), BackendError> {
-    let ready = reader
-        .receive_timeout(Duration::from_secs(5))
+fn read_ready(stream: &mut PendingOutputStream) -> Result<(Decoder, OutputEvent), BackendError> {
+    let ready = stream
+        .receive_ready(Duration::from_secs(5))
         .map_err(|_| BackendError::new(ErrorCode::Closed, "PTY output Ready timed out"))?;
     Decoder::ready(&ready)
 }

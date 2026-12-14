@@ -8,9 +8,9 @@ use nsh_core::{
     ROOT_ID, Size, element::Root, time::Clock,
 };
 use octarium_api::{BackendId, snapshots::RegistrySnapshot};
+use octarium_client_store::ClientPreferenceStore;
 use octarium_domain::settings::locale::SupportedLocale;
 use octarium_i18n::I18n;
-use octarium_store::persistence::ClientPreferenceStore;
 
 thread_local! {
     static TOASTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };

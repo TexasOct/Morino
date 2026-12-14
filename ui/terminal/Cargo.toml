@@ -18,10 +18,9 @@ octarium-api.workspace            = true
 octarium-domain.workspace         = true
 octarium-i18n.workspace           = true
 octarium-logging.workspace        = true
-octarium-protocol.workspace       = true
-octarium-sync.workspace           = true
-octarium-transport.workspace      = true
-octarium-ui-core.workspace        = true
+octarium-protocol.workspace = true
+octarium-sync.workspace     = true
+octarium-ui-core.workspace  = true
 octarium-ui-kit.workspace         = true
 octarium-ui-surface.workspace     = true
 octarium-wire.workspace           = true
@@ -31,5 +30,6 @@ serde_json.workspace = true
 tokio.workspace      = true
 
 [dev-dependencies]
-serde_json.workspace = true
-tempfile.workspace            = true
+octarium-transport.workspace = true
+serde_json.workspace         = true
+tempfile.workspace           = true

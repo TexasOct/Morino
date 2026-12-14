@@ -1,35 +1,15 @@
 use std::{
-    path::PathBuf,
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 use crate::persistence::{UiMetadataStore, UiStateV3};
-
-pub const DEFAULT_PERSISTENCE_DEBOUNCE: Duration = Duration::from_millis(300);
-pub const DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum PersistenceEvent {
-    Persisted {
-        revision: u64,
-        path: PathBuf,
-    },
-    Failed {
-        revision: u64,
-        path: PathBuf,
-        error: String,
-    },
-}
-
-impl PersistenceEvent {
-    pub fn revision(&self) -> u64 {
-        match self {
-            Self::Persisted { revision, .. } | Self::Failed { revision, .. } => *revision,
-        }
-    }
-}
+use octarium_client_store::finalization::{PersistenceFinalization, WriterRetirement};
+pub use octarium_client_store::{
+    DEFAULT_PERSISTENCE_DEBOUNCE, DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT, PersistenceEvent,
+    PersistenceFinalizeOutcome, WriterEvidence,
+};
 
 enum WorkerCommand {
     #[cfg(test)]
@@ -45,38 +25,6 @@ enum WorkerCommand {
     Shutdown(Sender<Result<u64, String>>),
 }
 
-#[derive(Clone)]
-pub(super) struct WriterEvidence {
-    pub(super) logger: Option<octarium_logging::Logger>,
-    owner: u64,
-    persisted_revision: u64,
-}
-impl Default for WriterEvidence {
-    fn default() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        Self {
-            logger: None,
-            owner: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            persisted_revision: 0,
-        }
-    }
-}
-impl WriterEvidence {
-    pub(super) fn context(
-        &self,
-        logger: &octarium_logging::Logger,
-    ) -> octarium_logging::LogContext {
-        let reference = logger
-            .reference(
-                octarium_logging::IdentityKind::Operation,
-                None,
-                &format!("preference-writer:{}", self.owner),
-            )
-            .expect("bounded writer");
-        octarium_logging::LogContext::new()
-            .with_reference(octarium_logging::IdentityKind::Operation, reference)
-    }
-}
 pub struct PersistenceCoordinator {
     logger: std::sync::Arc<std::sync::Mutex<WriterEvidence>>,
     commands: Option<Sender<WorkerCommand>>,
@@ -94,13 +42,6 @@ pub struct PersistenceCoordinator {
 /// timeout and failure remain immutable through late cleanup. The legacy
 /// consuming `finalize` API retains its acknowledgement-only behavior and must
 /// not be used for native-close physical retirement.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum PersistenceFinalizeOutcome {
-    Persisted { revision: u64 },
-    Failed { error: String },
-    TimedOut,
-}
-
 impl PersistenceCoordinator {
     pub fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
         self.logger.lock().unwrap_or_else(|p| p.into_inner()).logger = logger;
@@ -123,8 +64,8 @@ impl PersistenceCoordinator {
             }
         }
         self.commands = None;
-        super::finalization::PersistenceFinalization(
-            super::finalization::WriterRetirement::new(
+        PersistenceFinalization(
+            WriterRetirement::new(
                 self.worker.take(),
                 self.shutdown_reply.take(),
                 self.shutdown_result.take(),
@@ -435,10 +376,9 @@ fn persist_pending(
     }
 }
 
-mod client;
 #[cfg(test)]
-use client::ClientPreferenceCommand;
-pub use client::{
+pub(super) use octarium_client_store::ClientPreferenceCommand;
+pub use octarium_client_store::{
     ClientFlushReceipt, ClientPreferenceCoordinator, ClientPreferenceFinalizeOutcome,
     ClientRemovalReceipt,
 };

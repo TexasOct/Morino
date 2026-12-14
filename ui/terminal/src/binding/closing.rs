@@ -108,7 +108,7 @@ mod tests {
 
     use octarium_api::{BackendId, ServiceId, WorkspaceKey};
     use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
-    use octarium_ui_surface::frame::close::{CloseJob, CloseProgress};
+    use octarium_ui_surface::frame::close::CloseProgress;
 
     use super::*;
     use crate::{

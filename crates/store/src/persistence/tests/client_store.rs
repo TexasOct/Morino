@@ -277,7 +277,7 @@ fn captured_client_removal_expired_original_deadline_never_writes_or_replays() {
     )
     .unwrap();
     let before = fs::read(paths.client_state_path("expired-captured")).unwrap();
-    let mut writer = ClientPreferenceCoordinator::new(ClientPreferenceStore::new(
+    let mut writer = ClientPreferenceCoordinator::new(open_paired_client_store(
         paths.clone(),
         "expired-captured",
     ));
@@ -330,10 +330,8 @@ fn captured_client_removal_real_write_failure_is_sticky_through_unrelated_succes
     let parent = path.parent().unwrap();
     let original_permissions = fs::metadata(parent).unwrap().permissions();
     fs::set_permissions(parent, fs::Permissions::from_mode(0o555)).unwrap();
-    let mut writer = ClientPreferenceCoordinator::new(ClientPreferenceStore::new(
-        paths.clone(),
-        "write-captured",
-    ));
+    let mut writer =
+        ClientPreferenceCoordinator::new(open_paired_client_store(paths.clone(), "write-captured"));
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let mut receipt = writer
         .schedule_captured_workspace_removal(CapturedClientWorkspaceRemoval {
@@ -406,15 +404,14 @@ fn captured_client_removal_original_receipt_refuses_real_mutation_without_replay
             )
             .unwrap();
             let authority = registry.capture_release_authority().unwrap();
-            let store = ClientPreferenceStore::new(paths.clone(), "captured");
+            let store = open_paired_client_store(paths.clone(), "captured");
             let mut writer =
                 ClientPreferenceCoordinator::with_debounce(store.clone(), Duration::from_secs(30));
             let service =
                 crate::files::WorkspaceService::for_workspace(dir.path(), a.clone()).unwrap();
             writer
                 .schedule_file_language(
-                    store
-                        .file_language_patch(&a, &service, "keep.rs", Some("rust".into()))
+                    file_language_patch(&store, &a, &service, "keep.rs", Some("rust".into()))
                         .unwrap(),
                 )
                 .unwrap();
@@ -461,7 +458,7 @@ fn captured_client_removal_original_receipt_refuses_real_mutation_without_replay
                 }
             }
             // Mutation precedes this actual store gate: no split→adapter inversion.
-            let guard = crate::persistence::SPLIT_STORE_WRITE_LOCK.lock().unwrap();
+            let guard = crate::persistence::SPLIT_STORE_WRITE_LOCK.write().unwrap();
             resume_tx.send(()).unwrap();
             assert!(receipt.try_poll().is_none());
             drop(guard);
@@ -552,15 +549,14 @@ fn scoped_removal_flush_prunes_only_affected_refs_before_registry_deletion() {
         backend_id: backend_id(),
     })
     .unwrap();
-    let store = ClientPreferenceStore::new(paths.clone(), "removal");
+    let store = open_paired_client_store(paths.clone(), "removal");
     let mut writer =
         ClientPreferenceCoordinator::with_debounce(store.clone(), Duration::from_secs(30));
     for (id, root) in [(&a, dir.path()), (&b, root_b.as_path())] {
         let service = crate::files::WorkspaceService::for_workspace(root, id.clone()).unwrap();
         writer
             .schedule_file_language(
-                store
-                    .file_language_patch(id, &service, "retained.rs", Some("rust".into()))
+                file_language_patch(&store, id, &service, "retained.rs", Some("rust".into()))
                     .unwrap(),
             )
             .unwrap();
@@ -579,7 +575,7 @@ fn scoped_removal_flush_prunes_only_affected_refs_before_registry_deletion() {
             projects: vec![project_a.clone()],
         })
         .unwrap();
-    let guard = crate::persistence::SPLIT_STORE_WRITE_LOCK.lock().unwrap();
+    let guard = crate::persistence::SPLIT_STORE_WRITE_LOCK.write().unwrap();
     let mut receipt = writer.begin_flush().unwrap();
     assert_eq!(receipt.revision(), revision);
     assert!(
@@ -706,7 +702,7 @@ fn activated(
     };
     let client_path = paths.client_state_path("gen-one");
     (
-        ClientPreferenceStore::new(paths.clone(), "gen-one"),
+        open_paired_client_store(paths.clone(), "gen-one"),
         paths,
         client_path,
         metadata,
@@ -876,28 +872,28 @@ fn syntax_file_navigation_snapshot_and_legacy_preferences_coalesce_in_both_order
             backend_id: backend_id(),
         })
         .unwrap();
-        let store = ClientPreferenceStore::new(paths.clone(), "views");
+        let store = open_paired_client_store(paths.clone(), "views");
         let backend_before = fs::read(paths.backend_state_path("views")).unwrap();
         let rollback_before = fs::read(metadata.path()).unwrap();
         let first_service = WorkspaceService::for_workspace(dir.path(), first.clone()).unwrap();
         let second_service = WorkspaceService::for_workspace(&second_root, second.clone()).unwrap();
         let file = WorkspaceFileId::new("removed-源.rs").unwrap();
-        let first_patch = store
-            .file_language_patch(
-                &first,
-                &first_service,
-                file.as_path(),
-                Some("source.rust".into()),
-            )
-            .unwrap();
-        let second_patch = store
-            .file_language_patch(
-                &second,
-                &second_service,
-                file.as_path(),
-                Some("source.python".into()),
-            )
-            .unwrap();
+        let first_patch = file_language_patch(
+            &store,
+            &first,
+            &first_service,
+            file.as_path(),
+            Some("source.rust".into()),
+        )
+        .unwrap();
+        let second_patch = file_language_patch(
+            &store,
+            &second,
+            &second_service,
+            file.as_path(),
+            Some("source.python".into()),
+        )
+        .unwrap();
         let preferences =
             ClientPreferences::new(AppearancePreference::Light, ThemePreset::Amber, None);
         let mut writer =
@@ -980,9 +976,7 @@ fn syntax_file_navigation_snapshot_and_legacy_preferences_coalesce_in_both_order
         // A later automatic-language choice removes only this workspace/file.
         writer
             .schedule_file_language(
-                store
-                    .file_language_patch(&first, &first_service, file.as_path(), None)
-                    .unwrap(),
+                file_language_patch(&store, &first, &first_service, file.as_path(), None).unwrap(),
             )
             .unwrap();
         writer
@@ -1084,9 +1078,14 @@ fn canonical_file_patch_rechecks_alias_scope_and_refuses_stale_targets() {
     let service = WorkspaceService::for_workspace(dir.path(), workspace.clone()).unwrap();
     fs::write(dir.path().join("real.rs"), "original").unwrap();
     symlink("real.rs", dir.path().join("alias.rs")).unwrap();
-    let patch = store
-        .file_language_patch(&workspace, &service, "alias.rs", Some("source.rust".into()))
-        .unwrap();
+    let patch = file_language_patch(
+        &store,
+        &workspace,
+        &service,
+        "alias.rs",
+        Some("source.rust".into()),
+    )
+    .unwrap();
     assert_eq!(patch.file_id().as_path(), std::path::Path::new("real.rs"));
     store.apply_file_language_patch(patch.clone()).unwrap();
     fs::remove_file(dir.path().join("real.rs")).unwrap();
@@ -1100,9 +1099,7 @@ fn canonical_file_patch_rechecks_alias_scope_and_refuses_stale_targets() {
     // Missing contained files can be explicitly returned to automatic mode.
     store
         .apply_file_language_patch(
-            store
-                .file_language_patch(&workspace, &service, "real.rs", None)
-                .unwrap(),
+            file_language_patch(&store, &workspace, &service, "real.rs", None).unwrap(),
         )
         .unwrap();
     let before = fs::read(&client_path).unwrap();
@@ -1111,22 +1108,10 @@ fn canonical_file_patch_rechecks_alias_scope_and_refuses_stale_targets() {
     fs::write(outside.path().join("target.rs"), "outside").unwrap();
     symlink(outside.path().join("target.rs"), dir.path().join("real.rs")).unwrap();
     assert!(store.apply_file_language_patch(patch).is_err());
-    assert!(
-        store
-            .file_language_patch(&workspace, &service, "../bad.rs", None)
-            .is_err()
-    );
-    assert!(
-        store
-            .file_language_patch(&workspace, &service, ".", None)
-            .is_err()
-    );
+    assert!(file_language_patch(&store, &workspace, &service, "../bad.rs", None).is_err());
+    assert!(file_language_patch(&store, &workspace, &service, ".", None).is_err());
     let other = WorkspaceService::for_workspace(outside.path(), workspace.clone()).unwrap();
-    assert!(
-        store
-            .file_language_patch(&workspace, &other, "target.rs", None)
-            .is_err()
-    );
+    assert!(file_language_patch(&store, &workspace, &other, "target.rs", None).is_err());
     assert!(
         store
             .load_file_languages(&WorkspaceId::parse("stale").unwrap())
@@ -1149,9 +1134,14 @@ fn external_editor_language_patch_roundtrips_in_its_owning_workspace() {
     let outside = tempdir().unwrap();
     let path = outside.path().join("external.rs");
     fs::write(&path, "fn main() {}\n").unwrap();
-    let patch = store
-        .file_language_patch(&workspace, &service, &path, Some("source.rust".into()))
-        .unwrap();
+    let patch = file_language_patch(
+        &store,
+        &workspace,
+        &service,
+        &path,
+        Some("source.rust".into()),
+    )
+    .unwrap();
     assert_eq!(patch.file_id().as_path(), path.canonicalize().unwrap());
     let file = patch.file_id().clone();
     store.apply_file_language_patch(patch).unwrap();
@@ -1161,9 +1151,7 @@ fn external_editor_language_patch_roundtrips_in_its_owning_workspace() {
     );
     store
         .apply_file_language_patch(
-            store
-                .file_language_patch(&workspace, &service, &path, None)
-                .unwrap(),
+            file_language_patch(&store, &workspace, &service, &path, None).unwrap(),
         )
         .unwrap();
     assert_eq!(
@@ -1215,7 +1203,7 @@ fn view_worker_failure_is_retained_and_can_retry_without_changing_invalid_bytes(
         store.load_syntax_themes().unwrap().light.as_deref(),
         Some("builtin:InspiredGitHub")
     );
-    let missing = ClientPreferenceStore::new(paths, "missing-generation");
+    let missing = open_paired_client_store(paths, "missing-generation");
     assert!(missing.load_syntax_themes().is_err());
     assert!(
         missing
@@ -1294,7 +1282,7 @@ fn applied_preferences_round_trip_through_the_client_document() {
     store.apply(&update).unwrap();
 
     // A fresh store re-reads the same file and sees the new values.
-    let reloaded = ClientPreferenceStore::new(paths.clone(), "gen-one")
+    let reloaded = open_paired_client_store(paths.clone(), "gen-one")
         .load()
         .unwrap();
     assert_eq!(reloaded, update);
@@ -1406,7 +1394,7 @@ fn out_of_bounds_locale_is_rejected_before_any_write() {
 #[test]
 fn missing_generation_is_reported_as_not_activated() {
     let dir = tempdir().unwrap();
-    let store = ClientPreferenceStore::new(SplitStorePaths::new(dir.path()), "gen-missing");
+    let store = open_paired_client_store(SplitStorePaths::new(dir.path()), "gen-missing");
     assert!(matches!(
         store.load(),
         Err(ClientPreferenceError::NotActivated)
@@ -1504,7 +1492,7 @@ fn coordinator_coalesces_and_flushes_the_newest_preferences() {
     let revision = coordinator.flush(Duration::from_secs(2)).unwrap();
     assert_eq!(revision, 2);
 
-    let reloaded = ClientPreferenceStore::new(paths, "gen-one").load().unwrap();
+    let reloaded = open_paired_client_store(paths, "gen-one").load().unwrap();
     assert_eq!(reloaded, newest);
     coordinator.shutdown(Duration::from_secs(2)).unwrap();
 }

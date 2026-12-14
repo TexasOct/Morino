@@ -17,7 +17,7 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
     use crate::{
         persistence::{
             CapturedClientWorkspaceRemoval, ClientNavigation, ClientPreferenceCoordinator,
-            ClientPreferenceStore, ClientWorkspaceRemoval, SplitStorePaths,
+            ClientWorkspaceRemoval, SplitStorePaths,
         },
         workspaces::CapturedRegistryRemoval,
     };
@@ -75,8 +75,9 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
         assert_eq!(progress.released, preparation.leases);
         let registry = h.worker.state.services.registry.clone();
         let paths = SplitStorePaths::new(h._dir.path());
-        let mut writer =
-            ClientPreferenceCoordinator::new(ClientPreferenceStore::new(paths.clone(), "gen-one"));
+        let mut writer = ClientPreferenceCoordinator::new(
+            octarium_store::persistence::open_paired_client_store(paths.clone(), "gen-one"),
+        );
         let mut ack = writer
             .schedule_captured_workspace_removal(CapturedClientWorkspaceRemoval::new(
                 ClientWorkspaceRemoval {

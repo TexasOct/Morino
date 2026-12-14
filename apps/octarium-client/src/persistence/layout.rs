@@ -13,7 +13,7 @@ use std::{
 };
 
 use octarium_api::{BackendError, ErrorCode};
-use octarium_store::persistence::base::Directory;
+use octarium_client_store::base::Directory;
 use octarium_ui_surface::frame::{FrameLayoutDocument, SCHEMA_VERSION};
 
 const NAMESPACE: &str = "surface-frame";

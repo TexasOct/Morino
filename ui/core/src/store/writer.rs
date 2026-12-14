@@ -11,7 +11,7 @@ use octarium_sync::PoisonExt;
 use tokio::{runtime::Handle, sync::Notify};
 
 use super::{Patch, Revision, Selector, Versioned, document::Document};
-use octarium_store::persistence::base::Directory;
+use octarium_client_store::base::Directory;
 
 const NAMESPACE: &str = "client-presentation";
 const STEM: &str = "presentation";

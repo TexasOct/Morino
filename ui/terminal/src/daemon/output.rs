@@ -11,10 +11,9 @@ use super::exchange::output::{
 use octarium_api::{BackendError, ErrorCode};
 use octarium_protocol::{OUTPUT_DATA_BYTES, OUTPUT_WINDOW_BYTES};
 use octarium_sync::PoisonExt;
-use octarium_transport::Transport;
 use tokio::sync::Notify;
 
-use octarium_ui_core::ipc::{UnixHalf, async_runtime};
+use octarium_ui_core::ipc::{async_runtime, output::OutputCancel};
 use octarium_wire::{
     WIRE_SCHEMA_VERSION,
     pty::{WirePtyOutputAttach, WirePtyOutputMetadata, WirePtyStatus},
@@ -51,7 +50,7 @@ struct Inbox {
 struct Shared {
     inbox: Mutex<Inbox>,
     credit: Notify,
-    cancel: Mutex<Box<dyn Transport>>,
+    cancel: Mutex<OutputCancel>,
     input: input::InputFlow,
 }
 impl Shared {
@@ -149,7 +148,7 @@ impl OutputStream {
             )
         })?;
         let Attached {
-            lane,
+            mut lane,
             mut decoder,
             ready,
             binary_input,
@@ -160,11 +159,6 @@ impl OutputStream {
                 AttachError::Request(error) => super::request_failed(error),
                 AttachError::Output(error) => error,
             })?;
-        let octarium_transport::OutputLane {
-            reader,
-            writer,
-            cancel,
-        } = lane;
         let next = decoder.cursor();
         let shared = Arc::new(Shared {
             inbox: Mutex::new(Inbox {
@@ -189,26 +183,26 @@ impl OutputStream {
                 },
             }),
             credit: Notify::new(),
-            cancel: Mutex::new(cancel),
+            cancel: Mutex::new(OutputCancel::inert()),
             input: input::InputFlow::new(binary_input),
         });
         if let Err(error) = scope.register(&shared) {
+            lane.shutdown();
             shared.revoke(error.clone());
             return Err(BackendError::new(ErrorCode::Closed, error));
         }
-        let (mut reader, mut writer) = UnixHalf::new(reader)
-            .and_then(|reader| UnixHalf::new(writer).map(|writer| (reader, writer)))
-            .map_err(|_| {
-                shared.revoke("registering PTY output lane failed".into());
-                BackendError::new(ErrorCode::Closed, "registering PTY output lane failed")
-            })?;
+        let (mut reader, mut writer, cancel) = lane.into_async_halves().map_err(|_| {
+            shared.revoke("registering PTY output lane failed".into());
+            BackendError::new(ErrorCode::Closed, "registering PTY output lane failed")
+        })?;
+        *shared.cancel.lock_or_recover() = cancel;
         let receive = shared.clone();
         async_runtime::io_runtime().spawn(async move {
             let result: Result<(), String> = async {
                 loop {
                     let bytes = match reader.receive().await {
                         Ok(bytes) => bytes,
-                        Err(octarium_transport::TransportError::Closed) if decoder.ended() => {
+                        Err(error) if error.is_closed() && decoder.ended() => {
                             // End seals the byte stream. Preserve queued tail and
                             // End on a clean EOF; control/scope revocation still
                             // clears them immediately through Shared::revoke.

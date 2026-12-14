@@ -37,7 +37,7 @@ authenticated lane and the acquired workspace grant.
 - PTY streams are daemon-owned; cursors are byte offsets. A reader behind `first` must
   reset its parser explicitly.
 - Cleanup must observe actual runtime completion, not request submission.
-- This crate requests PTYs through the captured daemon lane. The daemon spawns and owns the process.
+- This crate requests PTYs through the captured daemon lane and `octarium-ui-core::ipc::output` (`OutputStreamConnector` / `OutputHalf` / `OutputCancel`) rather than depending directly on `octarium-transport` in production. The daemon spawns and owns the process.
 - Terminal-agent observation is not modelled here; see `octarium-terminal-agents`.
 
 Business view: [代码与终端](../../docs/business/code-and-terminal.md#终端).

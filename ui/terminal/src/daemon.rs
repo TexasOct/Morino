@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
-use octarium_transport::OutputConnector;
 use octarium_ui_core::ipc::{
     outbound::WriteError,
+    output::OutputStreamConnector,
     request::{RequestError, Requests},
 };
 pub(crate) use octarium_wire::pty::{
@@ -35,11 +35,11 @@ pub(crate) use output::{OutputScope, OutputScopes};
 pub struct PtyLane {
     requests: Arc<Requests>,
     attachments: Arc<Attachments>,
-    connector: Option<Arc<dyn OutputConnector>>,
+    connector: Option<Arc<dyn OutputStreamConnector>>,
 }
 
 impl PtyLane {
-    pub fn new(requests: Arc<Requests>, connector: Option<Arc<dyn OutputConnector>>) -> Self {
+    pub fn new(requests: Arc<Requests>, connector: Option<Arc<dyn OutputStreamConnector>>) -> Self {
         Self {
             attachments: Arc::new(Attachments::new(requests.clone())),
             requests,

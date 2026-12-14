@@ -537,7 +537,7 @@ impl WorkspaceRegistryAdapter {
     /// loop that admits and publishes history pages. Command reads stay exact.
     pub fn try_refresh_session_read_registry(&self) -> Option<SessionReadRegistry> {
         let mut guard = self.state.try_lock().ok()?;
-        let _write = crate::persistence::SPLIT_STORE_WRITE_LOCK.try_lock().ok()?;
+        let _write = crate::persistence::SPLIT_STORE_WRITE_LOCK.try_read().ok()?;
         let current = self.read_current(&guard.generation).ok()?;
         self.adopt_committed(&mut guard.state, current);
         Some(self.project_session_read_registry(&guard.state))

@@ -48,6 +48,10 @@ pub use backend_host::{
     install_runtime_poll_spawner,
 };
 pub use config::StartupConfig;
+pub use octarium_service::{
+    SUBSCRIPTION_CAPACITY, TerminalAgentAdmission, TerminalAgentReporter,
+    capabilities::desktop as desktop_capabilities,
+};
 pub use services::{AppServices, BACKEND_SHUTDOWN_TIMEOUT};
 
 /// Desktop startup activation helper.

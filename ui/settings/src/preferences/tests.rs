@@ -1,8 +1,8 @@
 use octarium_api::{BackendId, snapshots::RegistrySnapshot};
-use octarium_domain::settings::appearance::{AppearancePreference, ThemePreset};
-use octarium_store::persistence::{
+use octarium_client_store::{
     ClientPreferenceCoordinator, ClientPreferenceStore, ClientPreferences,
 };
+use octarium_domain::settings::appearance::{AppearancePreference, ThemePreset};
 
 use super::*;
 use crate::selection::Selection;
@@ -280,7 +280,7 @@ fn finalization_uses_original_expired_deadline_without_renewal() {
     let mut finalization = writer.begin_finalization(deadline);
     assert_eq!(
         finalization.poll(),
-        Some(octarium_store::persistence::ClientPreferenceFinalizeOutcome::TimedOut)
+        Some(octarium_client_store::ClientPreferenceFinalizeOutcome::TimedOut)
     );
     while !finalization.retirement_complete() {
         finalization.poll();
@@ -288,12 +288,16 @@ fn finalization_uses_original_expired_deadline_without_renewal() {
     }
     assert_eq!(
         finalization.poll(),
-        Some(octarium_store::persistence::ClientPreferenceFinalizeOutcome::TimedOut)
+        Some(octarium_client_store::ClientPreferenceFinalizeOutcome::TimedOut)
     );
 }
 
 #[test]
 fn appearance_worker_preserves_nondefault_fonts_syntax_file_overrides_navigation_and_snapshot() {
+    use octarium_client_store::{
+        dock::{NavigatorMode, WorkspaceSnapshot},
+        state::ClientStateV4,
+    };
     use octarium_domain::{
         settings::{
             fonts::FontPreferences,
@@ -302,10 +306,6 @@ fn appearance_worker_preserves_nondefault_fonts_syntax_file_overrides_navigation
         workspace::{
             ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceFileId, WorkspaceId,
         },
-    };
-    use octarium_store::{
-        persistence::ClientStateV4,
-        workspaces::dock::{NavigatorMode, WorkspaceSnapshot},
     };
     let dir = tempfile::tempdir().unwrap();
     let backend = BackendId::parse("settings-fixture").unwrap();

@@ -222,7 +222,7 @@ impl WorkspaceRegistryAdapter {
     ) -> Result<octarium_domain::workspace::WorkspaceNaming, BackendError> {
         let guard = self.state.lock_or_recover();
         let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .lock()
+            .read()
             .map_err(|_| {
                 BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
             })?;

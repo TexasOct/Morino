@@ -41,7 +41,7 @@ impl WorkspaceRegistryAdapter {
         })?;
         let result = write();
         let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .lock()
+            .write()
             .map_err(|_| {
                 BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
             })?;
@@ -138,7 +138,7 @@ impl WorkspaceRegistryAdapter {
             })
         })?;
         let _write = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .try_lock()
+            .try_write()
             .map_err(|error| {
                 reject(match error {
                     std::sync::TryLockError::WouldBlock => {
@@ -343,7 +343,7 @@ impl WorkspaceRegistryAdapter {
             }
         })?;
         let _write = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .try_lock()
+            .try_read()
             .map_err(|error| match error {
                 std::sync::TryLockError::WouldBlock => {
                     BackendError::new(ErrorCode::Busy, "registry durable mutation is contended")

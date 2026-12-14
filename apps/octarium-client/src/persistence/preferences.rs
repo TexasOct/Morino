@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use octarium_api::BackendId;
-use octarium_store::persistence::{ClientPreferenceStore, ClientStateV4};
+use octarium_client_store::{ClientPreferenceStore, ClientStateV4};
 
 use crate::ClientControl;
 

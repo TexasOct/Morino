@@ -587,10 +587,11 @@ fn unix_idle_observers_of_one_terminal_do_not_add_daemon_threads() {
     let fixture = Fixture::new();
     let remote = fixture.terminal();
     let socket = fixture._directory.path().join("d.sock");
-    let connector = UnixOutputConnector::new(
-        socket.clone(),
-        octarium_bootstrap::read_token(&socket).unwrap(),
-    );
+    let connector =
+        octarium_ui_core::ipc::output::wrap_output_connector(Arc::new(UnixOutputConnector::new(
+            socket.clone(),
+            octarium_bootstrap::read_token(&socket).unwrap(),
+        )));
     let pid = fixture._daemon.pid().unwrap().to_string();
     let thread_count = || {
         let output = std::process::Command::new("/bin/ps")
@@ -613,7 +614,7 @@ fn unix_idle_observers_of_one_terminal_do_not_add_daemon_threads() {
     for _ in 0..16 {
         let attached = test_support::attach(
             &fixture.workspace.client().pty_lane(),
-            &connector,
+            connector.as_ref(),
             WirePtyOutputAttach {
                 target: test_support::target(&remote),
                 service: (&fixture.workspace.backend().identity()).into(),

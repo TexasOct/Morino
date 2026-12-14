@@ -471,7 +471,11 @@ impl RemoteClient {
                 return Arc::clone(existing);
             }
         }
-        let created = init(&self.requests, self.output_connector.clone());
+        let connector = self
+            .output_connector
+            .clone()
+            .map(octarium_ui_core::ipc::output::wrap_output_connector);
+        let created = init(&self.requests, connector);
         let mut guard = self
             .shared_resources
             .lock()
@@ -482,7 +486,10 @@ impl RemoteClient {
     #[cfg(feature = "service-tests")]
     pub(crate) fn shared_resource<T: Clone + Send + Sync + 'static>(
         &self,
-        init: impl FnOnce(&Arc<Requests>, Option<Arc<dyn octarium_transport::OutputConnector>>) -> T
+        init: impl FnOnce(
+            &Arc<Requests>,
+            Option<Arc<dyn octarium_ui_core::ipc::output::OutputStreamConnector>>,
+        ) -> T
         + Send
         + 'static,
     ) -> T {

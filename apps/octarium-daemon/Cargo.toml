@@ -26,7 +26,6 @@ octarium-logging.workspace         = true
 octarium-paths.workspace           = true
 octarium-pi.workspace              = true
 octarium-protocol.workspace        = true
-octarium-service.workspace         = true
 octarium-store.workspace           = true
 octarium-sync.workspace            = true
 octarium-terminal-agents.workspace = true

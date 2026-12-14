@@ -10,7 +10,7 @@ handle, toolkit type or transport object.
 
 | Module | Owns |
 | --- | --- |
-| `catalog.rs` | operation names, schema window, per-request schema checks |
+| `catalog.rs` / `catalog/` | operation names, schema window, per-request schema checks |
 | `session/` | reading, metadata, patch, window |
 | `conversation/` | history page and preview, notices, patches, subagent observation |
 | `workspace/` | naming and provisioning |

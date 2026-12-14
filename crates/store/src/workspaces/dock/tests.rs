@@ -1,11 +1,23 @@
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+};
 
-use octarium_domain::workspace::encode_panel_payload;
-use serde_json::json;
+use octarium_domain::{
+    SessionId,
+    session::model::ThinkingLevel,
+    workspace::{
+        DecodedPanelPayload, IdentityError, MAX_OPEN_TABS, ProjectId, RestorePathError,
+        RestoredPathStatus, UnavailableResourceReason, WorkspaceFileId, WorkspaceId,
+        WorkspacePanelPayload, WorkspaceRestoreResolver, WorkspaceTabKey, decode_panel_payload,
+        encode_panel_payload,
+    },
+};
+use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
 
 use super::*;
-use crate::workspaces::registry::{OpenTabRegistry, OpenTabResult};
+use crate::workspaces::registry::{OpenTabRegistry, OpenTabResult, ProjectIdExt as _};
 
 /// Scripted results exercise restore behavior without duplicating path security.
 #[derive(Clone, Debug)]
@@ -582,9 +594,9 @@ fn session_history_provenance_reads_legacy_and_validates_saved_paths() {
         assert!(WorkspaceSnapshotAdapter::validate_structure(&state).is_ok());
     }
     for path in [
-        super::PathBuf::from("relative.jsonl"),
-        super::PathBuf::from(""),
-        super::PathBuf::from("/bad\npath"),
+        PathBuf::from("relative.jsonl"),
+        PathBuf::from(""),
+        PathBuf::from("/bad\npath"),
     ] {
         let mut state = snapshot(
             &resolver,

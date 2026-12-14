@@ -1,5 +1,5 @@
+use octarium_client_store::ClientPreferences;
 use octarium_domain::settings::{fonts::FontTarget, locale::LocalePreference};
-use octarium_store::persistence::ClientPreferences;
 
 use super::*;
 

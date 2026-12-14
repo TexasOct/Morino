@@ -111,7 +111,7 @@ impl WorkspaceDispatchWinner {
             BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
         })?;
         let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .lock()
+            .write()
             .map_err(|_| {
                 BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
             })?;
@@ -212,7 +212,7 @@ impl WorkspaceRegistryAdapter {
     > {
         let guard = self.state.lock_or_recover();
         let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .lock()
+            .read()
             .map_err(|_| {
                 BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
             })?;
@@ -352,7 +352,7 @@ impl WorkspaceRegistryAdapter {
     ) -> Result<Option<WorkspaceDispatchArmed>, BackendError> {
         let guard = self.state.lock_or_recover();
         let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .lock()
+            .read()
             .map_err(|_| {
                 BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
             })?;
@@ -372,7 +372,7 @@ impl WorkspaceRegistryAdapter {
     ) -> Result<Option<WorkspaceReservationRecord>, BackendError> {
         let guard = self.state.lock_or_recover();
         let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
-            .lock()
+            .read()
             .map_err(|_| {
                 BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
             })?;

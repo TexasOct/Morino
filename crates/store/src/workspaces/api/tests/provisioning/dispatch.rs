@@ -423,7 +423,7 @@ fn consuming_winner_excludes_registry_writers_through_the_original_callback() {
                     super::super::super::RegistryAccess::WouldBlock
                 ));
                 assert!(matches!(
-                    crate::persistence::SPLIT_STORE_WRITE_LOCK.try_lock(),
+                    crate::persistence::SPLIT_STORE_WRITE_LOCK.try_write(),
                     Err(std::sync::TryLockError::WouldBlock)
                 ));
                 entered.send(()).unwrap();

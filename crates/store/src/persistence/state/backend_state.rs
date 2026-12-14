@@ -961,6 +961,34 @@ pub fn validate_registered_workspace<R: WorkspaceRestoreResolver>(
     Ok(())
 }
 
+impl octarium_client_store::state::RegistryView for BackendStateV2 {
+    fn backend_id(&self) -> &BackendId {
+        &self.backend_id
+    }
+
+    fn projects(&self) -> &HashMap<ProjectId, ProjectMetadata> {
+        &self.projects
+    }
+
+    fn workspaces(&self) -> &HashMap<WorkspaceId, WorkspaceDefinition> {
+        &self.workspaces
+    }
+}
+
+impl BackendStateV2 {
+    pub fn to_registry_projection(&self) -> octarium_client_store::RegistryProjection {
+        let mut projection = octarium_client_store::RegistryProjection::new(
+            self.generation.clone(),
+            self.backend_id.clone(),
+        );
+        projection.revision = self.revision;
+        projection.projects = self.projects.clone();
+        projection.workspaces = self.workspaces.clone();
+        projection.session_epochs = self.session_epochs.clone();
+        projection
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BackendStateError {
     RevisionExhausted,

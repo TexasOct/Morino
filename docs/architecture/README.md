@@ -36,9 +36,9 @@ supervisor 只管理进程，不实现业务；`octarium-daemon-manager` 是共�
 | L5 应用 | 进程入口与组合根 | `octarium-client`、`octarium-daemon`、`octarium-supervisor` |
 | L4 进程组合 | 一个 daemon 进程拥有的东西 | `octarium-host` |
 | L3 运行时 | 会话调度、后端状态机、目录与证据 | `octarium-service`、`octarium-sessions`、`octarium-agents` |
-| L2 实现 | 持久化、业务 wire、传输扩展、具体能力、后端证据 | `octarium-store`、`octarium-wire`、`octarium-quic`、`octarium-git`、`octarium-terminal-agents`、`octarium-telemetry` |
+| L2 实现 | 持久化、业务 wire、传输扩展、具体能力、后端证据 | `octarium-client-store`、`octarium-store`、`octarium-wire`、`octarium-quic`、`octarium-git`、`octarium-terminal-agents`、`octarium-telemetry`、`octarium-daemon-manager` |
 | L1 契约 | 与传输无关的接口与基础机制 | `octarium-api`、`octarium-agent-protocol`、`octarium-transport`、`octarium-bootstrap`、`octarium-logging` |
-| L0 值类型 | 纯数据、纯路径、纯锁策略 | `octarium-domain`、`octarium-protocol`、`octarium-sync`、`octarium-paths`、`octarium-daemon-manager` |
+| L0 值类型 | 纯数据、纯路径、纯锁策略 | `octarium-domain`、`octarium-protocol`、`octarium-sync`、`octarium-paths` |
 | agent 适配 | 具体 agent 产品 | `octarium-pi`、`octarium-codex`、`octarium-claude`、`octarium-acp`（都只依赖 L1 及以下） |
 | 客户端基础层 | 无 NSH/业务的通信、存档、工作区、运行时与 Surface 内核 | `octarium-ui-core`、`octarium-ui-workspace`、`octarium-ui-surface` |
 | UI 特性 | 客户端视图与视图状态 | `ui/` 下其余 `octarium-ui-*` 特性与共享 crate（含 `octarium-ui-kit`、`octarium-i18n`，见 [工作区与文件](../business/workspaces.md)） |
@@ -48,12 +48,11 @@ supervisor 只管理进程，不实现业务；`octarium-daemon-manager` 是共�
 ## 边界规则
 
 1. **执行能力只在 daemon 图里**。`octarium-client` 的生产依赖不包含
-   `octarium-host`、`octarium-service`、`octarium-sessions`、`octarium-agents`、
-   `octarium-git`、`octarium-terminal-agents`。client 只允许通过 daemon 触达这些能力。
+   `octarium-store`、`octarium-host`、`octarium-service`、`octarium-sessions`、`octarium-agents`、
+   `octarium-git`、`octarium-terminal-agents`。client 只允许通过 daemon 触达这些能力；`octarium-daemon` 也仅通过 L4 `octarium-host` 接入后端组合，不直接依赖 `octarium-service`。
 2. **`ui/*` 不认识 daemon**。特性 crate 只依赖 `octarium-api` / `octarium-domain` 的值、
-   `octarium-store` 中**客户端侧**的持久化类型（偏好、草稿，从不打开后端文档），以及
-   `octarium-ui-surface` 的窗口契约。它们通过端口（trait 或闭包）接收由 client 注入的连接实现，
-   自己不开 socket。
+   `octarium-client-store` 中客户端侧的持久化类型（偏好、草稿，不接触后端 store 与 `notify` watcher），以及
+   `octarium-ui-surface` 的窗口契约。除 `octarium-ui-core` 外，其余 UI 特性 crate 不直接依赖 `octarium-transport`，而通过 `octarium-ui-core` 端口（trait 或闭包）接收连接实现。
 3. **具体 agent 在业务库之外**。`octarium-agent-protocol` 描述 Octarium 需要 agent
    提供什么，不命名任何产品的命令、事件、CLI 参数或文件布局；`octarium-pi`、
    `octarium-codex`、`octarium-claude`、`octarium-acp` 向下实现它。业务库（`service`、`sessions`、
@@ -95,7 +94,7 @@ daemon 工作线程完成。UI 帧内不存在服务锁。
 
 ## 可执行约束
 
-模块归属、`#[path]`、实现分片和 client/UI 依赖边界由 `tests/cases/architecture/` 测试维护。协议与领域基础 crate 的依赖边界、NSH 版本一致性和文档链接由 `scripts/agent_text_audit.py check` 维护。
+模块归属、`#[path]`、实现分片、workspace 分层 DAG 与 client/daemon/UI 依赖边界由 `tests/cases/architecture/`（含 `workspace_graph.rs`）测试维护。协议与领域基础 crate 的依赖边界、NSH 版本一致性和文档链接由 `scripts/agent_text_audit.py check` 维护。
 
 ## 客户端窗口与 UI 模块
 

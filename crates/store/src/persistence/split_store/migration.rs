@@ -730,22 +730,3 @@ pub fn write_backend_state_atomic(
     }
     write_atomic(path, &bytes)
 }
-
-/// Durably replace one client-state document at its generation path, reusing
-/// the same synced temp-file + atomic-rename protocol as activation
-/// publication.
-///
-/// This rewrites the *same* `client-state-v4.json` in place. It never creates a
-/// generation, never touches `backend-state-v1.json`, and never publishes an
-/// activation manifest, so an appearance/locale change cannot disturb the
-/// activated pair.
-pub fn write_client_state_atomic(path: &Path, state: &ClientStateV4) -> Result<(), MigrationError> {
-    let bytes = serde_json::to_vec_pretty(state)
-        .map_err(|error| MigrationError::Encoding(error.to_string()))?;
-    if bytes.len() > NEW_DOCUMENT_LIMIT {
-        return Err(MigrationError::Encoding(format!(
-            "document exceeds {NEW_DOCUMENT_LIMIT} bytes"
-        )));
-    }
-    write_atomic(path, &bytes)
-}

@@ -27,9 +27,9 @@ fn syntax_scheduling_rejects_missing_and_disconnected_workers() {
                 .schedule_syntax_theme(SyntaxThemePatch::Light(None))
                 .is_err()
         );
-        assert_eq!(coordinator.next_revision, 1);
+        assert_eq!(coordinator.next_revision_for_test(), 1);
         // No actual worker exists in this fixture.
-        coordinator.commands = None;
+        coordinator.clear_commands_for_test();
     }
 }
 

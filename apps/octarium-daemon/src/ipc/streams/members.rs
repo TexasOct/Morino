@@ -310,7 +310,7 @@ fn capture(
             continue;
         };
         let mut valid = false;
-        for _ in 0..=octarium_service::SUBSCRIPTION_CAPACITY {
+        for _ in 0..=octarium_host::SUBSCRIPTION_CAPACITY {
             match source.feed.subscription.try_poll() {
                 Ok(SubscriptionPoll::Event(event)) => match event.value {
                     ResidentChange::Upsert(member) => {

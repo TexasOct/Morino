@@ -15,6 +15,7 @@ state machine and session cluster without owning either.
 | `backend_host/runtime_dependencies.rs` | injected agents, files, Git, telemetry |
 | `config.rs` | `StartupConfig` |
 | `execution_reservations/` | reservation bookkeeping |
+| `lib.rs` | L4 daemon-facing facade and re-exports from `octarium-service` (`TerminalAgentAdmission`, `TerminalAgentReporter`, `SUBSCRIPTION_CAPACITY`, `desktop_capabilities`) |
 | `services.rs` | service composition entry |
 
 ## Boundaries
@@ -22,7 +23,7 @@ state machine and session cluster without owning either.
 - The host owns process-scoped resources: backend identity, split store paths, the
   activation manifest, the composed `LocalBackend` and its worker thread.
 - It does not implement session scheduling (that is `octarium-service` /
-  `octarium-sessions`) and does not start UI-visible work on its own.
+  `octarium-sessions`) and does not start UI-visible work on its own; `octarium-daemon` consumes service capabilities only through `octarium-host`.
 - Shutdown is bounded and drains in order; dropping a handle never replays work.
 - Execution reservations are the only authority for accepting new workspace execution.
 

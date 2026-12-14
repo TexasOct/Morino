@@ -1,9 +1,9 @@
 use std::sync::atomic::AtomicUsize;
 
+use octarium_client_store::ClientPreferenceStore;
 use octarium_domain::settings::file_tree::{
     FileTreePreferences, FileTreeSortDirection as Direction, FileTreeSortField as Field,
 };
-use octarium_store::persistence::ClientPreferenceStore;
 
 use super::*;
 

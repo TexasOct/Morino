@@ -255,7 +255,7 @@ fn captured_registry_callback_refuses_foreign_replacement_backend_without_overwr
     });
     assert!(
         store
-            .apply(&octarium_store::persistence::ClientPreferences::new(
+            .apply(&octarium_client_store::ClientPreferences::new(
                 octarium_domain::settings::appearance::AppearancePreference::Dark,
                 octarium_domain::settings::appearance::ThemePreset::Amber,
                 None

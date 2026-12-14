@@ -128,22 +128,6 @@ pub(super) fn body(
         )
         .child(text(move || explanation(&model, &requested, copy)).modern_secondary())
         .child(card(model, requested, copy, drafts, submit.clone(), open))
-        // A refused setup action stays beside the card that caused it, with the
-        // original detail; it is never a window-level interruption.
-        .child(when(
-            move || {
-                model.with(|m| {
-                    m.setup
-                        .refusal
-                        .as_deref()
-                        .is_some_and(|refusal| !refusal.is_empty())
-                })
-            },
-            move || {
-                text(move || model.with(|m| m.setup.refusal.clone().unwrap_or_default()))
-                    .modern_secondary()
-            },
-        ))
         .child(details(model, copy, submit))
 }
 
@@ -689,11 +673,10 @@ fn details(model: Prop<GitView>, copy: GitCopy, submit: Submit) -> impl IntoElem
         .w_full()
         .gap(px(space::XS))
         .child(when(
-            move || model.with(|m| m.diagnostic.is_some() || m.setup.refusal.is_some()),
+            move || model.with(|m| m.diagnostic.is_some()),
             move || {
                 text(move || {
-                    let detail =
-                        model.with(|m| m.setup.refusal.clone().or_else(|| m.diagnostic.clone()));
+                    let detail = model.with(|m| m.diagnostic.clone());
                     detail.map_or_else(
                         || tr(copy, MessageId::GitSetupDetails),
                         |detail| format!("{}: {detail}", tr(copy, MessageId::GitSetupDetails)),

@@ -10,7 +10,7 @@ mod worker;
 use std::{path::Path, rc::Rc};
 
 use nsh_core::prelude::{AnyElement, IntoElement, Memo, Prop, computed, provide_context};
-use octarium_api::WorkspaceKey;
+use octarium_api::{WorkspaceKey, git::GitCommitTarget};
 use octarium_domain::workspace::WorkspaceId;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::{design::FeedbackLevel, style};
@@ -26,13 +26,15 @@ use octarium_ui_surface::{
 pub use state::{GitState, GitStore};
 use worker::{GitBinding, SharedState, shared_state};
 
-use crate::reader::GitIntent;
+use crate::{
+    pane::{GitPaneBinding, GitPaneView},
+    reader::GitIntent,
+};
 
 use crate::view::{
     GitFeedback,
     git::{
         self, GitCopy, GitDockProps, GitWorkspaceOpen, Submit,
-        tab::GitTab,
         tiled::{GitTile, Open, OpenGitTile, TileControls},
     },
 };
@@ -53,7 +55,7 @@ pub struct GitViewServices {
     pub composing: Rc<dyn Fn() -> Memo<bool>>,
     pub blocked: Memo<bool>,
     pub submit: Submit,
-    pub open_tab: Rc<dyn Fn(GitTab)>,
+    pub open_panel: Rc<dyn Fn(WorkspaceKey)>,
     pub open_worktree: Rc<dyn Fn(&Path)>,
     pub toggle_maximized: Rc<dyn Fn()>,
 }
@@ -121,7 +123,7 @@ impl PanelProvider for GitDrawerProvider {
         Box::new(GitInstance {
             state,
             services,
-            tab: None,
+            workspace: None,
             visible: host.snapshot.visible,
             host,
             _demand: demand,
@@ -167,7 +169,7 @@ impl PanelProvider for GitTilingProvider {
         Box::new(GitInstance {
             state,
             services,
-            tab: Some(GitTab::Graph(workspace)),
+            workspace: Some(workspace),
             visible: host.snapshot.visible,
             host,
             _demand: demand,
@@ -210,8 +212,8 @@ fn view_services(host: &HostBridge, binding: &GitBinding) -> GitViewServices {
         composing: Rc::new(move || composing),
         blocked,
         submit,
-        open_tab: Rc::new(move |tab: GitTab| {
-            let key = serde_json::to_string(tab.workspace()).unwrap_or_default();
+        open_panel: Rc::new(move |workspace: WorkspaceKey| {
+            let key = serde_json::to_string(&workspace).unwrap_or_default();
             open_host.dispatch(HostCommand::OpenPanel {
                 slot: SurfaceSlot::Tiling,
                 resource: ResourceKey::new(GIT_KIND, key),
@@ -239,7 +241,8 @@ fn workspace_of(resource: &ResourceKey, state: &GitState) -> WorkspaceKey {
 struct GitInstance {
     state: Rc<GitState>,
     services: GitViewServices,
-    tab: Option<GitTab>,
+    /// `Some` for a tiled workspace Git panel, `None` for the right drawer.
+    workspace: Option<WorkspaceKey>,
     visible: Memo<bool>,
     host: HostBridge,
     _demand: DemandHandle,
@@ -260,15 +263,16 @@ impl PanelInstance for GitInstance {
                 Ok(())
             },
         )));
-        if self.tab.is_none() {
+        let Some(workspace) = self.workspace.clone() else {
             return self.drawer();
-        }
-        let tile = self.tile();
+        };
+        let tile = self.tile(&workspace);
         dock_props(
             self.state.clone(),
             self.services.clone(),
             self.services.copy,
             tile,
+            workspace,
             (self.services.active)(),
             (self.services.maximized)(),
             (self.services.composing)(),
@@ -277,11 +281,12 @@ impl PanelInstance for GitInstance {
     }
 
     fn tab_presentation(&self) -> Option<TabPresentation> {
-        let tab = self.tab.clone()?;
+        let workspace = self.workspace.clone()?;
         let state = self.state.clone();
         let title: Memo<String> = computed(move || {
             let scope = state.scope();
-            git::tab::tab_parts(&tab, scope.as_ref()).title
+            let pane = state.panes.state(&workspace);
+            git::tab::tab_parts(&pane, scope.as_ref()).title
         });
         Some(TabPresentation {
             title,
@@ -302,18 +307,20 @@ impl PanelInstance for GitInstance {
 }
 
 impl GitInstance {
-    fn tile(&self) -> Memo<Option<GitTile>> {
-        match &self.tab {
-            Some(tab) => {
-                let tab = tab.clone();
-                let state = self.state.clone();
-                computed(move || {
-                    let scope = state.scope()?;
-                    tab.tile(&scope)
-                })
+    fn tile(&self, workspace: &WorkspaceKey) -> Memo<Option<GitTile>> {
+        let workspace = workspace.clone();
+        let state = self.state.clone();
+        computed(move || {
+            let scope = state.scope()?;
+            if scope.workspace != workspace {
+                return None;
             }
-            None => computed(|| None),
-        }
+            let pane = state.panes.state(&workspace);
+            Some(GitTile {
+                scope,
+                target: pane.selected,
+            })
+        })
     }
 
     /// The drawer body: the standing Git panel, not a pane card.
@@ -338,24 +345,51 @@ impl GitInstance {
     }
 }
 
+/// Apply a commit/graph navigation to the feature-owned pane state for this
+/// workspace. Selection survives switching to graph/topology and workspace
+/// layout restores; only a different workspace, service or repository is
+/// refused.
+fn admit_pane_navigation(
+    state: &GitState,
+    scope: &crate::reader::GitScope,
+    target: Option<GitCommitTarget>,
+) -> bool {
+    let view = state.view();
+    if view
+        .scope
+        .as_ref()
+        .is_none_or(|current| current.workspace != scope.workspace)
+    {
+        return false;
+    }
+    if let Some(target) = &target
+        && !view.knows_commit(target)
+        && !view.target_authority_matches(target)
+    {
+        return false;
+    }
+    state.panes.update(&scope.workspace, |pane| match target {
+        Some(target) => {
+            pane.selected = Some(target);
+            pane.view = GitPaneView::Detail;
+        }
+        None => {
+            pane.view = GitPaneView::Graph;
+        }
+    });
+    true
+}
+
 fn opener(state: Rc<GitState>, services: GitViewServices) -> Open {
     let connected = services.connected.clone();
-    let open = services.open_tab.clone();
+    let open = services.open_panel.clone();
     Rc::new(move |scope, target| {
         if !connected() {
             return;
         }
-        let view = state.view();
-        if view.scope.as_ref() != Some(&scope) {
-            return;
+        if admit_pane_navigation(&state, &scope, target) {
+            open(scope.workspace);
         }
-        if target
-            .as_ref()
-            .is_some_and(|target| !view.knows_commit(target))
-        {
-            return;
-        }
-        open(GitTile { scope, target }.into());
     })
 }
 
@@ -365,6 +399,7 @@ fn dock_props(
     services: GitViewServices,
     copy: GitCopy,
     tile: Memo<Option<GitTile>>,
+    workspace: WorkspaceKey,
     active: Memo<bool>,
     maximized: Memo<bool>,
     composing: Memo<bool>,
@@ -372,13 +407,18 @@ fn dock_props(
     let model_state = state.clone();
     let model = Prop::bind(move || model_state.view());
     let submit = services.submit.clone();
-    let open = opener(state.clone(), services.clone());
+    let pane = GitPaneBinding::new(workspace, state.panes.clone());
+    let open_state = state;
+    let open: Open = Rc::new(move |scope, target| {
+        let _ = admit_pane_navigation(&open_state, &scope, target);
+    });
     let open_worktree = services.open_worktree.clone();
     let toggle = services.toggle_maximized.clone();
     GitDockProps {
         model,
         composing,
         tile,
+        pane,
         submit,
         active,
         maximized,

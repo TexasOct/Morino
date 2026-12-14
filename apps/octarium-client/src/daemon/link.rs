@@ -50,18 +50,8 @@ impl DaemonLink {
         Ok(admitted.service)
     }
 
-    #[cfg(test)]
-    pub(crate) fn install_test_control(&mut self, control: ClientControl) {
-        self.control = Some(control);
-    }
-
     pub(crate) fn control(&self) -> Result<&ClientControl, &'static str> {
         self.control.as_ref().ok_or("Connect to the daemon first")
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn policy(&self) -> DialPolicy {
-        self.target.policy()
     }
 
     pub(crate) fn local_socket(&self) -> Option<&Path> {
@@ -82,5 +72,15 @@ impl DaemonLink {
         self.control
             .as_ref()
             .and_then(|control| control.server_hostname_snapshot())
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn policy(&self) -> DialPolicy {
+        self.target.policy()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn install_test_control(&mut self, control: ClientControl) {
+        self.control = Some(control);
     }
 }

@@ -597,3 +597,146 @@ fn escaping_paths_are_rejected_at_the_api_boundary() {
         b"bad-\xff"
     );
 }
+
+#[test]
+fn topology_returns_first_parent_timelines_for_baseline_and_merged_branches() {
+    let repo = Repository::committed();
+    git(&repo.root, &["commit", "--allow-empty", "-m", "second"]);
+    git(&repo.root, &["commit", "--allow-empty", "-m", "third"]);
+    git(&repo.root, &["switch", "-c", "merged"]);
+    git(
+        &repo.root,
+        &["commit", "--allow-empty", "-m", "branch work"],
+    );
+    git(&repo.root, &["switch", "main"]);
+    git(
+        &repo.root,
+        &["merge", "--no-ff", "merged", "-m", "merge branch"],
+    );
+    let controller = repo.controller();
+    let graph = controller
+        .graph(
+            &GitGraphQuery {
+                filter: GitGraphFilter::default(),
+                limit: 10,
+                cursor: None,
+                topology: true,
+            },
+            &GitCancellation::default(),
+        )
+        .unwrap();
+    let topology = graph.value.topology.unwrap();
+    let baseline = topology
+        .nodes
+        .iter()
+        .find(|node| node.branch.reference == "refs/heads/main")
+        .unwrap();
+    // The baseline is a real linear history, not a single tip row.
+    assert_eq!(
+        baseline
+            .commits
+            .iter()
+            .map(|commit| commit.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["merge branch", "third", "second", "initial"]
+    );
+    assert!(baseline.base.is_none());
+
+    let merged = topology
+        .nodes
+        .iter()
+        .find(|node| node.branch.reference == "refs/heads/merged")
+        .unwrap();
+    assert_eq!(merged.parent.as_deref(), Some("refs/heads/main"));
+    assert_eq!(merged.ahead, Some(0));
+    assert!(merged.behind.is_some_and(|behind| behind > 0));
+    // The merged branch keeps its own first-parent history; its tip is not a fork.
+    assert_eq!(
+        merged
+            .commits
+            .iter()
+            .map(|commit| commit.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["branch work", "third", "second", "initial"]
+    );
+}
+
+#[test]
+fn topology_marks_unrelated_branches_without_a_parent_and_pages_first_parent_history() {
+    let repo = Repository::committed();
+    for subject in ["second", "third", "fourth"] {
+        git(&repo.root, &["commit", "--allow-empty", "-m", subject]);
+    }
+    git(&repo.root, &["switch", "--orphan", "orphan"]);
+    git(
+        &repo.root,
+        &["commit", "--allow-empty", "-m", "orphan root"],
+    );
+    let controller = repo.controller();
+    let graph = |query: &GitGraphQuery| {
+        controller
+            .graph(query, &GitCancellation::default())
+            .unwrap()
+            .value
+    };
+    let page = graph(&GitGraphQuery {
+        filter: GitGraphFilter::default(),
+        limit: 10,
+        cursor: None,
+        topology: true,
+    });
+    let topology = page.topology.unwrap();
+    let orphan = topology
+        .nodes
+        .iter()
+        .find(|node| node.branch.reference == "refs/heads/orphan")
+        .unwrap();
+    assert!(orphan.parent.is_none());
+    assert!(orphan.base.is_none());
+    assert_eq!(orphan.ahead, None);
+    assert_eq!(orphan.behind, None);
+    assert_eq!(
+        orphan
+            .commits
+            .iter()
+            .map(|commit| commit.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["orphan root"]
+    );
+
+    // The same first-parent query the timeline uses pages older ancestors.
+    let filter = GitGraphFilter {
+        branch: Some("refs/heads/main".into()),
+        search: None,
+        first_parent: true,
+    };
+    let first = graph(&GitGraphQuery {
+        filter: filter.clone(),
+        limit: 2,
+        cursor: None,
+        topology: false,
+    });
+    assert_eq!(
+        first
+            .commits
+            .iter()
+            .map(|commit| commit.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["fourth", "third"]
+    );
+    let cursor = first.next.expect("more first-parent ancestors");
+    let next = graph(&GitGraphQuery {
+        filter,
+        limit: 2,
+        cursor: Some(cursor),
+        topology: false,
+    });
+    assert_eq!(
+        next.commits
+            .iter()
+            .map(|commit| commit.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["second", "initial"]
+    );
+    assert!(next.next.is_none());
+}

@@ -10,6 +10,7 @@ use nsh_core::prelude::{Owner, Signal, signal};
 use octarium_api::{ServiceId, WorkspaceKey};
 
 use crate::{
+    pane::GitPaneStore,
     plugin::GitPublication,
     reader::{GitScope, GitView, WorkspaceGitSummary},
 };
@@ -41,12 +42,15 @@ impl GitStore {
 #[derive(Clone)]
 pub struct GitState {
     store: Signal<GitStore>,
+    /// Per-workspace panel view state; not cleared with the live scope.
+    pub panes: GitPaneStore,
 }
 
 impl GitState {
     pub fn new(owner: &Owner) -> Self {
         owner.run(|| Self {
             store: signal(GitStore::default()),
+            panes: GitPaneStore::new(owner),
         })
     }
 

@@ -1,12 +1,16 @@
 //! Bounded branch ancestry observations. Git has no branch creation history:
 //! parents here are inferred from shared commit ancestry, not reflog guesses.
+use std::collections::HashMap;
+
 use octarium_api::{BackendError, git::*};
 
 use super::{GitController, Operation, parse, process};
 
 const MAX_BRANCHES: usize = 24;
 const MAX_WORKTREES: usize = 64;
-const MAX_COMMITS: usize = 100;
+/// First page of each branch's linear timeline. Older pages are requested on
+/// demand through a first-parent graph query.
+const TIMELINE_PREVIEW: usize = 50;
 const FORMAT: &str = "--format=%H%x00%P%x00%ct%x00%an%x00%s";
 
 pub(super) fn read_commit(
@@ -32,6 +36,41 @@ pub(super) fn read_commit(
     )?)?
     .pop()
     .ok_or_else(parse::malformed)
+}
+
+/// The branch's first-parent history from its tip, newest first.
+fn read_timeline(
+    op: &Operation<'_>,
+    root: &std::path::Path,
+    oid: &str,
+) -> Result<Vec<GitCommit>, BackendError> {
+    let limit = format!("--max-count={TIMELINE_PREVIEW}");
+    parse::log(&op.read(
+        root,
+        &[
+            "log",
+            "--first-parent",
+            "--topo-order",
+            &limit,
+            "-z",
+            "--no-show-signature",
+            "--no-notes",
+            "--no-color",
+            "--no-decorate",
+            "--encoding=UTF-8",
+            FORMAT,
+            oid,
+            "--",
+        ],
+    )?)
+}
+
+struct BranchDraft {
+    branch: GitBranch,
+    tip: GitCommit,
+    timeline: Vec<GitCommit>,
+    ahead_baseline: u64,
+    behind_baseline: u64,
 }
 
 impl GitController {
@@ -84,97 +123,157 @@ impl GitController {
             };
             Ok((next()?, next()?))
         };
-        let mut ranks = ordered
-            .into_iter()
-            .map(|b| Ok((b, counts(&baseline.oid, &b.oid)?)))
-            .collect::<Result<Vec<_>, BackendError>>()?;
-        ranks[1..].sort_by_key(|(branch, (_, ahead))| (*ahead, branch.remote, &branch.reference));
-        let mut nodes = Vec::new();
-        for (index, (branch, (_, rank))) in ranks.iter().enumerate() {
+        let mut drafts = Vec::with_capacity(ordered.len());
+        for branch in ordered {
             let tip = read_commit(op, root, &branch.oid)?;
-            if index == 0 {
-                nodes.push(GitBranchNode {
-                    branch: (*branch).clone(),
-                    tip,
-                    parent: None,
-                    base: None,
-                    ahead: Some(0),
-                    behind: Some(0),
-                    commits: vec![],
-                });
-                continue;
-            }
-            let merge_base = |other: &GitBranch| -> Result<Option<String>, BackendError> {
-                let output = op.run(
-                    root,
-                    &process::arguments(&["merge-base", &other.oid, &branch.oid]),
-                    &[],
-                )?;
-                if output.code == Some(1) && output.stdout.is_empty() && output.stderr.is_empty() {
-                    return Ok(None);
-                }
-                Ok(Some(process::text(&output.success()?)?.trim().to_owned()))
+            let timeline = read_timeline(op, root, &branch.oid)?;
+            let (behind_baseline, ahead_baseline) = if branch.reference == baseline.reference {
+                (0, 0)
+            } else {
+                counts(&baseline.oid, &branch.oid)?
             };
-            let mut parent = baseline;
-            let mut base = merge_base(baseline)?;
-            // Compare only the closest earlier candidates by baseline rank.
-            // Strictly lower rank forbids cycles, including identical tips.
-            for (candidate, _) in ranks[1..index]
-                .iter()
-                .rev()
-                .filter(|(candidate, (_, n))| candidate.oid != branch.oid && n < rank)
-                .take(4)
-            {
-                let Some(candidate_base) = merge_base(candidate)? else {
+            drafts.push(BranchDraft {
+                branch: branch.clone(),
+                tip,
+                timeline,
+                ahead_baseline,
+                behind_baseline,
+            });
+        }
+        let base_index = 0usize;
+        let by_tip: HashMap<&str, Vec<usize>> = {
+            let mut index = HashMap::<&str, Vec<usize>>::new();
+            for (position, draft) in drafts.iter().enumerate() {
+                index
+                    .entry(draft.tip.oid.as_str())
+                    .or_default()
+                    .push(position);
+            }
+            index
+        };
+        let merge_base = |other: &str, branch: &str| -> Result<Option<String>, BackendError> {
+            let output = op.run(
+                root,
+                &process::arguments(&["merge-base", other, branch]),
+                &[],
+            )?;
+            if output.code == Some(1) && output.stdout.is_empty() && output.stderr.is_empty() {
+                return Ok(None);
+            }
+            Ok(Some(process::text(&output.success()?)?.trim().to_owned()))
+        };
+        let mut parents: Vec<Option<String>> = vec![None; drafts.len()];
+        let mut bases: Vec<Option<GitCommit>> = vec![None; drafts.len()];
+        let mut divergence: Vec<(Option<u64>, Option<u64>)> =
+            vec![(Some(0), Some(0)); drafts.len()];
+        for index in 1..drafts.len() {
+            let branch = drafts[index].branch.clone();
+            let mut parent = None;
+            let mut base = None;
+            // The nearest branch tip on this branch's first-parent timeline is
+            // its direct derivation parent. This handles nested branches
+            // without a quadratic merge-base scan.
+            'timeline: for commit in &drafts[index].timeline {
+                let Some(candidates) = by_tip.get(commit.oid.as_str()) else {
                     continue;
                 };
-                if base.as_deref() == Some(&candidate_base) {
-                    continue;
+                let mut eligible: Vec<usize> = candidates
+                    .iter()
+                    .copied()
+                    .filter(|&candidate| {
+                        if candidate == index {
+                            return false;
+                        }
+                        // Two refs at the same commit are aliases, not a
+                        // parent/child pair, unless the other is the baseline.
+                        if candidate != base_index && drafts[candidate].branch.oid == branch.oid {
+                            return false;
+                        }
+                        true
+                    })
+                    .collect();
+                eligible.sort_by_key(|&candidate| {
+                    (
+                        drafts[candidate].branch.remote,
+                        drafts[candidate].branch.reference.clone(),
+                    )
+                });
+                if let Some(&candidate) = eligible.first() {
+                    parent = Some(candidate);
+                    base = Some(commit.clone());
+                    break 'timeline;
                 }
-                if let Some(old) = &base
-                    && !self.is_ancestor(op, old, &candidate_base)?
-                {
-                    continue;
-                }
-                base = Some(candidate_base);
-                parent = candidate;
             }
-            let (base_commit, commits, ahead, behind) = if let Some(base) = base {
-                let (behind, ahead) = counts(&parent.oid, &branch.oid)?;
-                let range = format!("{base}..{}", branch.oid);
-                let limit = format!("--max-count={}", MAX_COMMITS + 1);
-                let mut commits = parse::log(&op.read(
-                    root,
-                    &[
-                        "log",
-                        "--first-parent",
-                        "--topo-order",
-                        &limit,
-                        "-z",
-                        FORMAT,
-                        &range,
-                        "--",
-                    ],
-                )?)?;
-                limited |= commits.len() > MAX_COMMITS;
-                commits.truncate(MAX_COMMITS);
-                (
-                    Some(read_commit(op, root, &base)?),
-                    commits,
-                    Some(ahead),
-                    Some(behind),
-                )
+            if parent.is_none() {
+                // Otherwise the branch forked inside the baseline history (or
+                // is merged into it). Find that merge base, then check nearby
+                // branches whose fork point may be more recent.
+                if let Some(mut current_base) = merge_base(&baseline.oid, &branch.oid)? {
+                    let mut current_parent = base_index;
+                    let mut candidates: Vec<usize> = (1..drafts.len())
+                        .filter(|&candidate| {
+                            candidate != index && drafts[candidate].branch.oid != branch.oid
+                        })
+                        .collect();
+                    candidates.sort_by_key(|&candidate| {
+                        (
+                            drafts[candidate]
+                                .ahead_baseline
+                                .abs_diff(drafts[index].ahead_baseline),
+                            drafts[candidate].ahead_baseline,
+                            drafts[candidate].branch.remote,
+                            drafts[candidate].branch.reference.clone(),
+                        )
+                    });
+                    candidates.truncate(4);
+                    for candidate in candidates {
+                        let Some(candidate_base) =
+                            merge_base(&drafts[candidate].branch.oid, &branch.oid)?
+                        else {
+                            continue;
+                        };
+                        // The candidate descends from this branch; it cannot be
+                        // its parent.
+                        if candidate_base == branch.oid {
+                            continue;
+                        }
+                        if candidate_base == current_base {
+                            continue;
+                        }
+                        if !self.is_ancestor(op, &current_base, &candidate_base)? {
+                            continue;
+                        }
+                        current_base = candidate_base;
+                        current_parent = candidate;
+                    }
+                    parent = Some(current_parent);
+                    base = Some(read_commit(op, root, &current_base)?);
+                }
+            }
+            if let Some(parent_index) = parent {
+                parents[index] = Some(drafts[parent_index].branch.reference.clone());
+                bases[index] = base;
+                let (behind, ahead) = if parent_index == base_index {
+                    (drafts[index].behind_baseline, drafts[index].ahead_baseline)
+                } else {
+                    counts(&drafts[parent_index].branch.oid, &branch.oid)?
+                };
+                divergence[index] = (Some(ahead), Some(behind));
             } else {
-                (None, vec![], None, None)
-            };
+                divergence[index] = (None, None);
+            }
+        }
+        let mut nodes = Vec::with_capacity(drafts.len());
+        for (index, draft) in drafts.into_iter().enumerate() {
+            let (ahead, behind) = divergence[index];
             nodes.push(GitBranchNode {
-                branch: (*branch).clone(),
-                tip,
-                parent: base_commit.as_ref().map(|_| parent.reference.clone()),
-                base: base_commit,
+                branch: draft.branch,
+                tip: draft.tip,
+                parent: parents[index].take(),
+                base: bases[index].take(),
                 ahead,
                 behind,
-                commits,
+                commits: draft.timeline,
             });
         }
         let mut worktrees = super::read_worktrees(op, &self.repository)?;

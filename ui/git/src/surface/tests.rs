@@ -511,3 +511,127 @@ fn git_overview_demand_survives_tab_hide_and_drops_on_close() {
     drop(tiling);
     assert!(!has_demand());
 }
+
+fn test_workspace(backend: &str) -> WorkspaceKey {
+    WorkspaceKey {
+        backend: BackendId::parse(backend).unwrap(),
+        workspace: WorkspaceId::new(),
+    }
+}
+
+fn test_repository() -> octarium_api::git::GitRepository {
+    octarium_api::git::GitRepository {
+        common_directory: "/repo/.git".into(),
+        git_directory: "/repo/.git".into(),
+        worktree_root: "/repo".into(),
+        workspace_root: "/repo".into(),
+    }
+}
+
+fn test_target(workspace: &WorkspaceKey) -> octarium_api::git::GitCommitTarget {
+    use octarium_api::git::{GitCommit, GitCommitTarget, GitRepository};
+    let _ = test_repository();
+    GitCommitTarget {
+        service: octarium_api::ServiceId {
+            backend: workspace.backend.clone(),
+            epoch: 1,
+        },
+        workspace: workspace.clone(),
+        repository: GitRepository {
+            common_directory: "/repo/.git".into(),
+            git_directory: "/repo/.git".into(),
+            worktree_root: "/repo".into(),
+            workspace_root: "/repo".into(),
+        },
+        commit: GitCommit {
+            oid: "0123456789abcdef0123456789abcdef01234567".into(),
+            parents: Vec::new(),
+            author: "Ada".into(),
+            committed_at: 0,
+            subject: "detail subject".into(),
+        },
+        range_base: None,
+    }
+}
+
+#[test]
+fn pane_navigation_retargets_detail_and_keeps_tab_state_after_scope_clear() {
+    use crate::pane::GitPaneView;
+    use crate::reader::GitScope;
+
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
+
+    let workspace = test_workspace("backend");
+    let state = super::GitState::new(&nsh_core::prelude::Owner::current());
+    state.panes.update(&workspace, |pane| {
+        pane.graph_filter.branch = Some("refs/heads/topic".into());
+        pane.topology_branch = Some("refs/heads/topic".into());
+        pane.topology_rail_ratio = Some(0.42);
+    });
+    let scope = GitScope {
+        workspace: workspace.clone(),
+        request: 7,
+        incarnation: 2,
+    };
+    let mut publication = crate::plugin::GitPublication::default();
+    publication.view.scope = Some(scope.clone());
+    state.apply_frame(publication, true);
+
+    let target = test_target(&workspace);
+    assert!(super::admit_pane_navigation(
+        &state,
+        &scope,
+        Some(target.clone())
+    ));
+    let pane = state.panes.state(&workspace);
+    assert_eq!(pane.view, GitPaneView::Detail);
+    assert_eq!(pane.selected.as_ref(), Some(&target));
+    assert_eq!(
+        crate::view::git::tab::tab_parts(&pane, Some(&scope)).title,
+        "Git · 01234567"
+    );
+
+    // The graph tab keeps the selected commit for the detail tab to return to.
+    assert!(super::admit_pane_navigation(&state, &scope, None));
+    let pane = state.panes.state(&workspace);
+    assert_eq!(pane.view, GitPaneView::Graph);
+    assert_eq!(pane.selected.as_ref(), Some(&target));
+    assert_eq!(
+        crate::view::git::tab::tab_parts(&pane, Some(&scope)).title,
+        "Git"
+    );
+    assert!(super::admit_pane_navigation(
+        &state,
+        &scope,
+        Some(target.clone())
+    ));
+
+    // Clearing the live view (workspace focus moved elsewhere) never clears
+    // the feature-owned pane selection or preferences.
+    state.clear_view();
+    let pane = state.panes.state(&workspace);
+    assert_eq!(pane.view, GitPaneView::Detail);
+    assert_eq!(pane.selected.as_ref(), Some(&target));
+    assert_eq!(
+        pane.graph_filter.branch.as_deref(),
+        Some("refs/heads/topic")
+    );
+    assert_eq!(pane.topology_branch.as_deref(), Some("refs/heads/topic"));
+    assert_eq!(pane.topology_rail_ratio, Some(0.42));
+
+    // A workspace request change keeps the immutable selection and title.
+    let next_scope = GitScope {
+        request: 9,
+        ..scope.clone()
+    };
+    assert_eq!(
+        crate::view::git::tab::tab_parts(&pane, Some(&next_scope)).title,
+        "Git · 01234567"
+    );
+    let other = test_workspace("backend");
+    assert_eq!(
+        state.panes.state(&other),
+        crate::pane::GitPaneState::default()
+    );
+}

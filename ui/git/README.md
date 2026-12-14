@@ -24,9 +24,10 @@ window and branch topology).
 | `reader.rs` | one latest read per scope, generation and authority checks, graph paging, intent admission, and a bounded warm cache keyed by service lifetime, workspace and repository root |
 | `setup.rs` | no-repository drafts: init, first commit, linked worktree |
 | `graph.rs` / `patch.rs` | lane assignment for the commit graph and unified-patch parsing |
+| [`pane.rs`](src/pane.rs) | per-workspace panel view state (active view, selected commit, topology branch, graph filter, split ratio) that survives tab switches and workspace restores |
 | `view/` | NSH panes; `view::GitModel` is what they read from the App |
 | `view/git/labels.rs` | branch identity colours and the chips that carry them |
-| `view/git/tab.rs` | `KIND_ID`, `REQUIRES_BACKEND`, `build_tab`, `merge_key`, persistence helpers, and `GitTab` dock tab metadata |
+| `view/git/tab.rs` | Git tab title derived from the feature-owned pane state and live scope |
 | `view/git/dock.rs` | `GitDockHost`, `tile_opener`, `mount`, and the `DockPage` (`octarium.git/window`) mounted by the dock card |
 
 ## Boundaries
@@ -42,8 +43,12 @@ window and branch topology).
   Dock page (`GIT_DOCK`). The window layer knows only the registered
   capabilities: it saves the tab as a workspace Git graph and closes it
   immediately. A workspace has one Git tab. Opening another commit retargets
-  that tab for the current scope. Branch identity keeps one tint across rails, chips,
-  topology cards, tab and header.
+  that tab for the current scope and keeps the selection while switching views or
+  workspace focus. Branch identity keeps one tint across rails, chips, topology
+  cards, tab and header.
+- The branch topology timeline pages first-parent ancestry through a
+  topology-scoped `Timeline` read while the detail scroll approaches older rows;
+  accepted pages accumulate without replacing the commit graph.
 - Selecting the commit graph or the branch topology admits one fresh read of that
   view. The previously accepted records stay on screen while it runs; a revisit
   to a recent project paints from the warm copy first. The cache never crosses a

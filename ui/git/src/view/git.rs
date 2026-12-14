@@ -10,8 +10,9 @@ use nsh_core::prelude::*;
 use octarium_api::git::{GitCommitFile, GitCommitTarget, GitDiffContent};
 use octarium_i18n::{
     I18n,
-    message::{MessageId, UiValue},
+    message::{MessageId, UiText, UiValue},
 };
+use octarium_ui_kit::design::FeedbackLevel;
 
 mod changes;
 mod dock;
@@ -221,7 +222,6 @@ pub fn git_panel_localized(
     visible: Memo<bool>,
     copy: GitCopy,
 ) -> impl IntoElement {
-    let refused = signal(None::<(GitScope, String)>);
     let tile = use_context::<tiled::OpenGitTile>();
     let has_tile = tile.is_some();
     // A form the reader asked for, not a step the repository derived. It is
@@ -264,10 +264,12 @@ pub fn git_panel_localized(
             available,
         }
     });
+    let feedback = use_context::<crate::view::GitFeedback>();
     let submit: Rc<dyn Fn(GitIntent) -> Result<(), String>> = Rc::new(move |intent: GitIntent| {
-        let scope = intent.scope.clone();
         let result = admit(intent);
-        refused.set(result.as_ref().err().map(|error| (scope, error.clone())));
+        if let (Some(feedback), Err(error)) = (&feedback, &result) {
+            (feedback.0)(UiText::verbatim(error.clone()), FeedbackLevel::Error);
+        }
         result
     });
     // Only a real failure is an error worth interrupting for. Absence, an
@@ -281,6 +283,7 @@ pub fn git_panel_localized(
             view.error.clone()
         })
     });
+    crate::view::observe_error(move || model.with(|m| m.setup.refusal.clone()));
     // Facts settle a request: once the worktree exists or a remote is set, the
     // form that asked for it has nothing left to say.
     effect(move || {
@@ -982,10 +985,6 @@ pub fn git_panel_localized(
             ),
     );
     let commit_content = commit_detail(model, files, disabled, copy, None, None);
-    let admission_error = computed(move || {
-        let (scope, error) = refused.get()?;
-        model.with(|m| (m.scope.as_ref() == Some(&scope)).then_some(error))
-    });
     view()
         .flex_col()
         .flex_1()
@@ -1163,14 +1162,6 @@ pub fn git_panel_localized(
                             .pl(px(dimension::INSPECTOR_HEADER_INSET_X
                                 + dimension::ICON
                                 + space::XS))
-                    },
-                ))
-                .child(when(
-                    move || admission_error.with(Option::is_some),
-                    move || {
-                        octarium_ui_kit::surface::pane_notice(style::ColorRole::Danger, move || {
-                            admission_error.get().unwrap_or_default()
-                        })
                     },
                 ))
                 .child(when(move || displayed_repository(&model), {

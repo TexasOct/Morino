@@ -548,3 +548,227 @@ fn reader_repaints_a_revisited_project_from_its_warm_reads() {
     reader.reconcile_repository(Some(&repository));
     assert!(reader.view.graph.is_none() && reader.view.topology.is_none());
 }
+
+#[test]
+fn timeline_pages_accumulate_and_a_retained_commit_survives_a_scope_request_change() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use crate::{
+        port::{GitService, PreparedGit},
+        reader::{GitReader, GitScope},
+    };
+
+    struct TimelineService {
+        workspace: WorkspaceKey,
+        service: ServiceId,
+        repository: GitRepository,
+        revision: AtomicU64,
+    }
+    impl TimelineService {
+        fn prepare(&self, operation: GitOperation) -> PreparedGit {
+            let workspace = self.workspace.clone();
+            let service = self.service.clone();
+            let repository = self.repository.clone();
+            let revision = self.revision.fetch_add(1, Ordering::Relaxed) + 1;
+            let commit = |oid: &str, subject: &str, parents: Vec<String>| GitCommit {
+                oid: oid.repeat(40),
+                parents,
+                author: "Ada".into(),
+                committed_at: 0,
+                subject: subject.into(),
+            };
+            let tip = commit("c", "tip", vec!["b".repeat(40)]);
+            let second = commit("b", "second", vec!["a".repeat(40)]);
+            let first = commit("a", "first", vec![]);
+            let result = match operation {
+                GitOperation::Graph(query) if query.filter.branch.is_some() => {
+                    let offset = query.cursor.as_ref().map_or(0, |cursor| cursor.offset);
+                    let filter = query.filter.clone();
+                    let page = if offset == 0 {
+                        GitGraphPage {
+                            branches: Vec::new(),
+                            commits: vec![tip.clone(), second.clone()],
+                            next: Some(GitGraphCursor {
+                                filter,
+                                tips: vec![tip.oid.clone()],
+                                offset: 2,
+                            }),
+                            topology: None,
+                        }
+                    } else {
+                        GitGraphPage {
+                            branches: Vec::new(),
+                            commits: vec![first.clone()],
+                            next: None,
+                            topology: None,
+                        }
+                    };
+                    Ok(GitOperationResult::Graph(GitObservation {
+                        workspace,
+                        service,
+                        repository,
+                        revision,
+                        observed_at: SystemTime::UNIX_EPOCH,
+                        value: page,
+                    }))
+                }
+                GitOperation::CommitChanges(target) => {
+                    let base = target.comparison_base();
+                    let changes = GitCommitChanges {
+                        commit: target.commit.clone(),
+                        base,
+                        files: Vec::new(),
+                        parent_commits: Vec::new(),
+                        author_email: String::new(),
+                        body: String::new(),
+                        refs: Vec::new(),
+                        lines: Vec::new(),
+                    };
+                    Ok(GitOperationResult::CommitChanges(GitObservation {
+                        workspace: target.workspace,
+                        service: target.service,
+                        repository: target.repository,
+                        revision,
+                        observed_at: SystemTime::UNIX_EPOCH,
+                        value: changes,
+                    }))
+                }
+                _ => Err(octarium_api::BackendError::new(
+                    octarium_api::ErrorCode::Unsupported,
+                    "timeline fixture only answers timeline and commit reads",
+                )),
+            };
+            PreparedGit::new(Arc::new(|| {}), move || result)
+        }
+    }
+
+    let workspace = WorkspaceKey {
+        backend: BackendId::parse("git-view").unwrap(),
+        workspace: WorkspaceId::new(),
+    };
+    let repository = GitRepository {
+        common_directory: "/repo/.git".into(),
+        git_directory: "/repo/.git".into(),
+        worktree_root: "/repo".into(),
+        workspace_root: "/repo".into(),
+    };
+    let service_id = ServiceId {
+        backend: BackendId::parse("git-view").unwrap(),
+        epoch: 1,
+    };
+    let fixture = Arc::new(TimelineService {
+        workspace: workspace.clone(),
+        service: service_id.clone(),
+        repository: repository.clone(),
+        revision: AtomicU64::new(0),
+    });
+    let service = {
+        let fixture = fixture.clone();
+        GitService::new(move |operation| fixture.prepare(operation))
+    };
+    let scope = GitScope {
+        workspace: workspace.clone(),
+        request: 1,
+        incarnation: 1,
+    };
+    let mut reader = GitReader::start().unwrap();
+    reader.attach(
+        scope.clone(),
+        service_id.clone(),
+        service.clone(),
+        repository.workspace_root.clone(),
+    );
+    let run = |reader: &mut GitReader, scope: &GitScope, action: GitAction| {
+        let generation = reader.view.generation;
+        reader.submit(GitIntent {
+            scope: scope.clone(),
+            generation,
+            action,
+        });
+        for _ in 0..200 {
+            if reader.tick() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("GitReader job timed out");
+    };
+    let filter = GitGraphFilter {
+        branch: Some("refs/heads/main".into()),
+        search: None,
+        first_parent: true,
+    };
+    run(
+        &mut reader,
+        &scope,
+        GitAction::Timeline(GitGraphQuery {
+            filter: filter.clone(),
+            limit: 2,
+            cursor: None,
+            topology: false,
+        }),
+    );
+    let page = reader.view.timeline.as_ref().expect("timeline page");
+    assert_eq!(page.value.commits.len(), 2);
+    assert_eq!(page.value.commits[0].subject, "tip");
+    assert_eq!(page.value.next.as_ref().map(|c| c.offset), Some(2));
+    assert!(
+        reader.view.graph.is_none(),
+        "timeline never replaces the graph"
+    );
+    let cursor = page.value.next.clone().unwrap();
+    run(
+        &mut reader,
+        &scope,
+        GitAction::Timeline(GitGraphQuery {
+            filter,
+            limit: 2,
+            cursor: Some(cursor),
+            topology: false,
+        }),
+    );
+    let page = reader.view.timeline.as_ref().unwrap().clone();
+    assert_eq!(
+        page.value
+            .commits
+            .iter()
+            .map(|commit| commit.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["tip", "second", "first"]
+    );
+    assert!(page.value.next.is_none());
+    assert_eq!(
+        reader.view.timeline_branch.as_deref(),
+        Some("refs/heads/main")
+    );
+
+    // Returning to the workspace under a new request id keeps the retained
+    // commit selectable even when it is outside the bounded history window.
+    let next_scope = GitScope {
+        request: 2,
+        ..scope
+    };
+    reader.attach(
+        next_scope.clone(),
+        service_id.clone(),
+        service,
+        repository.workspace_root.clone(),
+    );
+    let target = GitCommitTarget {
+        service: service_id,
+        workspace,
+        repository,
+        commit: page.value.commits[1].clone(),
+        range_base: None,
+    };
+    run(&mut reader, &next_scope, GitAction::Changes(target.clone()));
+    assert_eq!(reader.view.target.as_ref(), Some(&target));
+    assert_eq!(
+        reader
+            .view
+            .changes
+            .as_ref()
+            .map(|changes| changes.commit.oid.as_str()),
+        Some(target.commit.oid.as_str())
+    );
+}

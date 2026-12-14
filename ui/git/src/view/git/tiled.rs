@@ -9,7 +9,8 @@ use nsh_core::{
 use octarium_api::git::{
     GitCommitTarget, GitGraphCursor, GitGraphFilter, GitGraphQuery, GitRepository,
 };
-use octarium_i18n::message::MessageId;
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_kit::style::{self, ColorRole, ModernStyled, dimension, space};
 
 use super::{
@@ -18,6 +19,7 @@ use super::{
 };
 use crate::{
     graph::{LaneRow, compute_graph_layout},
+    pane::{GitPaneBinding, GitPaneView},
     reader::{GitAction, GitIntent, GitScope, GitView},
 };
 
@@ -60,6 +62,7 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
         model,
         composing,
         tile,
+        pane,
         submit,
         active,
         maximized,
@@ -70,19 +73,39 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
         let tile = tile.get()?;
         model.with(|m| (m.scope.as_ref() == Some(&tile.scope)).then_some(tile))
     });
-    let topology_open = signal(false);
-    let branch = signal(
-        model
-            .with_untracked(|m| m.graph_filter.clone())
-            .and_then(|filter| filter.branch),
-    );
-    effect(move || {
-        if scoped.with(|tile| tile.as_ref().is_some_and(|tile| tile.target.is_some())) {
-            topology_open.set(false);
+    let pane_view = {
+        let pane = pane.clone();
+        computed(move || pane.state().view)
+    };
+    let detail = computed(move || pane_view.get() == GitPaneView::Detail);
+    let topology_open = computed(move || pane_view.get() == GitPaneView::Topology);
+    let graph_open = computed(move || pane_view.get() == GitPaneView::Graph);
+    let detail_target = {
+        let pane = pane.clone();
+        computed(move || {
+            pane.state()
+                .selected
+                .clone()
+                .or_else(|| model.with(scope_commit_target))
+        })
+    };
+    // Restore a detail view whose selection is still empty with the latest
+    // commit once the repository history for this workspace is available.
+    effect({
+        let pane = pane.clone();
+        move || {
+            let state = pane.state();
+            if state.view == GitPaneView::Detail
+                && state.selected.is_none()
+                && let Some(target) = model.with(scope_commit_target)
+            {
+                pane.update(|pane| {
+                    if pane.view == GitPaneView::Detail && pane.selected.is_none() {
+                        pane.selected = Some(target);
+                    }
+                });
+            }
         }
-    });
-    let detail = computed(move || {
-        scoped.with(|tile| tile.as_ref().is_some_and(|tile| tile.target.is_some()))
     });
     let target_ready = computed(move || {
         scoped.with(|tile| {
@@ -91,7 +114,12 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
                 .is_some_and(|target| model.with(|m| m.target.as_ref() == Some(target)))
         })
     });
-    let submit_error = signal(None::<String>);
+    crate::view::observe_error(move || model.with(|m| m.error.clone()));
+    crate::view::observe_error(move || model.with(|m| m.graph_error.clone()));
+    crate::view::observe_error(move || model.with(|m| m.topology_error.clone()));
+    crate::view::observe_error(move || model.with(|m| m.timeline_error.clone()));
+    crate::view::observe_error(move || model.with(|m| m.setup.refusal.clone()));
+    let feedback = use_context::<crate::view::GitFeedback>();
     let read = {
         let submit = submit.clone();
         Rc::new(move |action| {
@@ -99,14 +127,14 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
                 return;
             };
             let generation = model.with_untracked(|m| m.generation);
-            submit_error.set(
-                submit(GitIntent {
-                    scope: tile.scope,
-                    generation,
-                    action,
-                })
-                .err(),
-            );
+            if let Err(error) = submit(GitIntent {
+                scope: tile.scope,
+                generation,
+                action,
+            }) && let Some(feedback) = &feedback
+            {
+                (feedback.0)(UiText::verbatim(error), FeedbackLevel::Error);
+            }
         })
     };
     // Read the retained tile's latest selection after any competing job settles.
@@ -116,15 +144,22 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
         let read = read.clone();
         move || {
             let Some(tile) = scoped.get() else {
+                attempted.set(None);
                 return;
             };
+            if !detail.get() {
+                attempted.set(None);
+                return;
+            }
             let Some(target) = tile.target else {
                 attempted.set(None);
                 return;
             };
             let intent = model.with(|m| {
                 let git = m;
-                if git.loading || git.target.as_ref() == Some(&target) || !git.knows_commit(&target)
+                if git.loading
+                    || git.target.as_ref() == Some(&target)
+                    || !git.target_authority_matches(&target)
                 {
                     return None;
                 }
@@ -144,7 +179,6 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
     // A view switch is a demand for fresh records: every time the graph or the
     // topology becomes the visible view, one read is admitted. The pane keeps
     // the last accepted records on screen while that read runs.
-    let graph_open = computed(move || !detail.get() && !topology_open.get());
     let graph_seen = signal(false);
     let topology_seen = signal(false);
     effect(move || {
@@ -197,7 +231,6 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
             read(topology::query());
         }
     });
-    let show_graph = controls.open.clone();
     let maximize = controls.toggle_maximized.clone();
     let restore = controls.toggle_maximized.clone();
     // Refresh and maximize live on the view selector row: the tile has no
@@ -224,7 +257,7 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
         )
         .child(
             icon_action("refresh-cw", copy, MessageId::GitRefresh).on_press(move || {
-                if topology_open.get_untracked() {
+                if pane_view.get_untracked() == GitPaneView::Topology {
                     topology_reload.update(|n| *n = n.wrapping_add(1));
                     return;
                 }
@@ -250,7 +283,6 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
                 icon_action("minimize", copy, MessageId::GitTileRestore).on_press(move || restore())
             },
         ));
-    let controls_for_topology = controls.open.clone();
     let tab_type = style::ui_type(style::typography::TAB);
     let tabs =
         octarium_ui_kit::control::segmented_track()
@@ -272,25 +304,36 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
                     .selected(move || detail.get())
                     .on_press({
                         let open = controls.open.clone();
+                        let pane = pane.clone();
                         move || {
-                            if let Some((scope, target)) =
-                                model.with_untracked(|m| m.scope.clone().zip(m.target.clone()))
+                            if let (Some(tile), Some(target)) =
+                                (scoped.get_untracked(), detail_target.get_untracked())
                             {
-                                open(scope, Some(target));
+                                let selectable = model.with_untracked(|m| {
+                                    m.knows_commit(&target) || m.target_authority_matches(&target)
+                                });
+                                if selectable {
+                                    open(tile.scope, Some(target));
+                                } else {
+                                    pane.update(|pane| {
+                                        pane.selected = Some(target);
+                                        pane.view = GitPaneView::Detail;
+                                    });
+                                }
                             }
                         }
                     })
-                    .disabled(move || model.with(|m| m.target.is_none()))
+                    .disabled(move || detail_target.get().is_none())
                     .child(text(move || tr(copy, MessageId::GitTileCommit)).truncate()),
             )
             .child(
                 compact_git_segment("git-branch")
                     .accessibility_label(move || Some(tr(copy, MessageId::GitTileGraph).into()))
-                    .selected(move || !detail.get() && !topology_open.get())
-                    .on_press(move || {
-                        topology_open.set(false);
-                        if let Some(tile) = scoped.get_untracked() {
-                            show_graph(tile.scope, None)
+                    .selected(move || graph_open.get())
+                    .on_press({
+                        let pane = pane.clone();
+                        move || {
+                            pane.update(|pane| pane.view = GitPaneView::Graph);
                         }
                     })
                     .child(text(move || tr(copy, MessageId::GitTileGraph)).truncate()),
@@ -299,10 +342,12 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
                 compact_git_segment("worktree")
                     .accessibility_label(move || Some(tr(copy, MessageId::GitTopology).into()))
                     .selected(move || topology_open.get())
-                    .on_press(move || {
-                        if let Some(tile) = scoped.get_untracked() {
-                            (controls_for_topology)(tile.scope, None);
-                            topology_open.set(true);
+                    .on_press({
+                        let pane = pane.clone();
+                        move || {
+                            if scoped.get_untracked().is_some() {
+                                pane.update(|pane| pane.view = GitPaneView::Topology);
+                            }
                         }
                     })
                     .child(text(move || tr(copy, MessageId::GitTopology)).truncate()),
@@ -448,10 +493,10 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
         model,
         scoped,
         hide_graph,
-        read,
+        read.clone(),
         controls.open.clone(),
         copy,
-        branch,
+        pane.clone(),
         graph_reload,
     );
     let topology_body = topology::panel(
@@ -460,7 +505,8 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
         scoped,
         topology_open,
         controls,
-        branch,
+        pane,
+        read,
         copy,
     );
     view()
@@ -522,27 +568,11 @@ pub(super) fn pane(props: super::GitDockProps) -> impl IntoElement {
                 ),
         )
         .child(when(
-            move || model.with(|m| m.error.is_some()),
             move || {
-                octarium_ui_kit::surface::pane_notice(ColorRole::Danger, move || {
-                    model.with(|m| m.error.clone().unwrap_or_default())
-                })
-            },
-        ))
-        .child(when(
-            move || submit_error.with(Option::is_some),
-            move || {
-                octarium_ui_kit::surface::pane_notice(ColorRole::Danger, move || {
-                    submit_error.get().unwrap_or_default()
-                })
-            },
-        ))
-        .child(when(
-            move || {
-                scoped
-                    .get()
-                    .and_then(|t| t.target)
-                    .is_some_and(|target| model.with(|m| !m.loading && !m.knows_commit(&target)))
+                detail.get()
+                    && scoped.get().and_then(|t| t.target).is_some_and(|target| {
+                        model.with(|m| !m.loading && !m.target_authority_matches(&target))
+                    })
             },
             move || {
                 octarium_ui_kit::surface::pane_notice(ColorRole::Warning, move || {
@@ -789,6 +819,54 @@ impl GraphColumns {
 
 type Read = Rc<dyn Fn(GitAction)>;
 
+/// Default commit for the review tab: the newest commit the current live
+/// observation exposes. Used only when the pane has no retained selection.
+fn scope_commit_target(model: &GitView) -> Option<GitCommitTarget> {
+    let workspace = model.scope.as_ref()?.workspace.clone();
+    if let Some(snapshot) = model.snapshot.as_ref()
+        && snapshot.workspace == workspace
+        && let Some(commit) = snapshot.value.log.first().cloned()
+    {
+        return Some(GitCommitTarget {
+            service: snapshot.service.clone(),
+            workspace: snapshot.workspace.clone(),
+            repository: snapshot.repository.clone(),
+            commit,
+            range_base: None,
+        });
+    }
+    if let Some(graph) = model.graph.as_ref()
+        && graph.workspace == workspace
+        && let Some(commit) = graph.value.commits.first().cloned()
+    {
+        return Some(GitCommitTarget {
+            service: graph.service.clone(),
+            workspace: graph.workspace.clone(),
+            repository: graph.repository.clone(),
+            commit,
+            range_base: None,
+        });
+    }
+    if let Some(topology) = model.topology.as_ref()
+        && topology.workspace == workspace
+    {
+        let node = topology
+            .value
+            .nodes
+            .iter()
+            .find(|node| topology.value.baseline.as_deref() == Some(node.branch.reference.as_str()))
+            .or_else(|| topology.value.nodes.first())?;
+        return Some(GitCommitTarget {
+            service: topology.service.clone(),
+            workspace: topology.workspace.clone(),
+            repository: topology.repository.clone(),
+            commit: node.tip.clone(),
+            range_base: None,
+        });
+    }
+    None
+}
+
 // Live overview proves the repository belongs to this attachment. A retained
 // tile can outlive a repository disappearing and reappearing.
 fn repository_authority(model: Prop<GitView>) -> Memo<Option<GitRepository>> {
@@ -810,15 +888,18 @@ fn graph(
     read: Read,
     open: Open,
     copy: GitCopy,
-    branch: Signal<Option<String>>,
+    pane: GitPaneBinding,
     reload: Signal<u64>,
 ) -> impl IntoElement {
     let width = signal(0.0_f32);
     let table = computed(move || width.get() >= GRAPH_TABLE_AT);
-    let initial = model
-        .with_untracked(|m| m.graph_filter.clone())
-        .unwrap_or_default();
-    let linear = signal(initial.first_parent);
+    let filter = {
+        let pane = pane.clone();
+        computed(move || pane.state().graph_filter)
+    };
+    let branch = computed(move || filter.get().branch);
+    let linear = computed(move || filter.get().first_parent);
+    let initial = pane.state().graph_filter;
     let search = signal(initial.search.unwrap_or_default());
     let settled_search = signal(search.get_untracked());
     let search_revision = signal(0u64);
@@ -1005,8 +1086,7 @@ fn graph(
     };
     // The window's own commit is the graph's selection until the reader moves
     // it, so returning from the detail still shows which commit is open.
-    let selected =
-        signal(tile.with_untracked(|tile| tile.as_ref().and_then(|tile| tile.target.clone())));
+    let selected = signal(pane.state().selected);
     let preview = computed(move || {
         let target = selected.get()?;
         rows.with(|rows| rows.iter().any(|(_, row)| row == &target).then_some(target))
@@ -1288,13 +1368,16 @@ fn graph(
                             SelectValue::Controlled(Some(branch.get().unwrap_or_default().into()))
                         })
                         .accessibility_label(move || Some(tr(copy, MessageId::GitBranches).into()))
-                        .on_change(move |value: &Option<SharedString>| {
-                            branch.set(
-                                value
-                                    .as_ref()
-                                    .map(ToString::to_string)
-                                    .filter(|value| !value.is_empty()),
-                            );
+                        .on_change({
+                            let pane = pane.clone();
+                            move |value: &Option<SharedString>| {
+                                pane.update(|pane| {
+                                    pane.graph_filter.branch = value
+                                        .as_ref()
+                                        .map(ToString::to_string)
+                                        .filter(|value| !value.is_empty());
+                                });
+                            }
                         })
                         .on_open_change(move |event: &nsh_base::SelectEvent| {
                             if let nsh_base::SelectEvent::OpenChange(open, _) = event {
@@ -1347,16 +1430,22 @@ fn graph(
                                     (yield_keyboard.0)();
                                 }
                             })
-                            .on_change(move |value: &str| {
-                                let value = value[..value.floor_char_boundary(256)].to_owned();
-                                search.set(value.clone());
-                                let revision = search_revision.get_untracked().wrapping_add(1);
-                                search_revision.set(revision);
-                                set_timeout(Duration::from_millis(175), move || {
-                                    if search_revision.try_get() == Some(revision) {
-                                        settled_search.try_set(value);
-                                    }
-                                });
+                            .on_change({
+                                let pane = pane.clone();
+                                move |value: &str| {
+                                    let value = value[..value.floor_char_boundary(256)].to_owned();
+                                    search.set(value.clone());
+                                    pane.update(|pane| {
+                                        pane.graph_filter.search = Some(value.clone());
+                                    });
+                                    let revision = search_revision.get_untracked().wrapping_add(1);
+                                    search_revision.set(revision);
+                                    set_timeout(Duration::from_millis(175), move || {
+                                        if search_revision.try_get() == Some(revision) {
+                                            settled_search.try_set(value);
+                                        }
+                                    });
+                                }
                             }),
                     )
                     .flex_1()
@@ -1380,12 +1469,22 @@ fn graph(
                         .child(
                             icon_action("git-branch", copy, MessageId::GitGraphAllParents)
                                 .selected(move || !linear.get())
-                                .on_press(move || linear.set(false)),
+                                .on_press({
+                                    let pane = pane.clone();
+                                    move || {
+                                        pane.update(|pane| pane.graph_filter.first_parent = false);
+                                    }
+                                }),
                         )
                         .child(
                             icon_action("list", copy, MessageId::GitTileLinear)
                                 .selected(move || linear.get())
-                                .on_press(move || linear.set(true)),
+                                .on_press({
+                                    let pane = pane.clone();
+                                    move || {
+                                        pane.update(|pane| pane.graph_filter.first_parent = true);
+                                    }
+                                }),
                         ),
                 )
                 .child(
@@ -1425,7 +1524,12 @@ fn graph(
                                 || ColorRole::Accent,
                                 move || branch.get().is_none(),
                             )
-                            .on_press(move || branch.set(None)),
+                            .on_press({
+                                let pane = pane.clone();
+                                move || {
+                                    pane.update(|pane| pane.graph_filter.branch = None);
+                                }
+                            }),
                         )
                         .child(each(
                             move || branches.get(),
@@ -1445,7 +1549,15 @@ fn graph(
                                     move || role.get(),
                                     move || chosen.get(),
                                 )
-                                .on_press(move || branch.set(Some(tip.get().0.clone())))
+                                .on_press({
+                                    let pane = pane.clone();
+                                    move || {
+                                        let reference = tip.get().0.clone();
+                                        pane.update(|pane| {
+                                            pane.graph_filter.branch = Some(reference.clone());
+                                        });
+                                    }
+                                })
                             },
                         )),
                 ),
@@ -1468,17 +1580,6 @@ fn graph(
                         .child(when(
                             move || table.get(),
                             move || graph_columns(columns, copy),
-                        ))
-                        .child(when(
-                            move || model.with(|m| m.graph_error.is_some()),
-                            move || {
-                                octarium_ui_kit::surface::pane_notice(
-                                    ColorRole::Danger,
-                                    move || {
-                                        model.with(|m| m.graph_error.clone().unwrap_or_default())
-                                    },
-                                )
-                            },
                         ))
                         .accessibility_description(move || {
                             SharedString::from(tr(copy, MessageId::GitTileGraph))

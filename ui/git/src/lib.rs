@@ -9,6 +9,7 @@ pub(crate) mod graph;
 pub mod ipc;
 pub mod local_summary;
 pub mod overview;
+pub mod pane;
 pub(crate) mod patch;
 pub mod plugin;
 pub mod port;

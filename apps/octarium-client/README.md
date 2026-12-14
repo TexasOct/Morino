@@ -57,6 +57,42 @@ crate; its graph excludes the backend execution crates.
 
 Source-level boundary guards live in `tests/architecture.rs`.
 
+## Chromium browser preview (macOS arm64)
+
+The Dock uses the CEF component when the client is built with `cef-browser` and
+launched from the matching preview app bundle. AppKit is the packaging default.
+Pass `--client-host gpui` to exercise the GPUI Fast host.
+
+Download the pinned [CEF 158.0.6 macOS arm64 archive][cef-archive], then build with
+Python 3.12 or newer and CMake on the build machine. The packager verifies the
+archive's SHA-256, builds the matching Rust bindings and helper, and stages the
+framework, sandbox library, subprocess apps and notices. The preview DMG is ad hoc
+signed.
+
+```sh
+python3 packaging/distribute.py --cef-archive /path/to/cef_binary_macosarm64_minimal.tar.bz2 \
+  --output-dir /tmp/octarium-chromium-preview
+```
+
+Serve the local fixture, open that URL from a Dock browser tab and check the
+page reports `module`, `wasm` and `container` as `true`. Open Chromium DevTools
+from the toolbar and inspect the fixture's DOM, console message and network
+requests. Exercise the second link and back/forward, resize and type in the
+input, then move the tab across panes and close it. Verify the remaining pane
+keeps focus and that the preview's Chromium helper processes exit when Octarium
+quits.
+
+```sh
+python3 -m http.server 8750 --bind 127.0.0.1 --directory apps/octarium-client/tests/fixtures/chromium
+```
+
+Pass `--formal-release --cef-archive <archive>` in the configured Developer ID
+release environment to exercise nested signing and notarization. Default release
+builds must pass the signed clean install and upgrade checks on macOS 13 and the
+current release system before including CEF automatically.
+
+[cef-archive]: https://cef-builds.spotifycdn.com/cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_macosarm64_minimal.tar.bz2
+
 ## Verify
 
 ```sh

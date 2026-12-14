@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import chromium
 import distribute
 
 
@@ -123,6 +124,66 @@ class LayoutTests(unittest.TestCase):
         self.binary("Octarium.app/Contents/MacOS/octarium-supervisor")
         self.plist(app)
         distribute.verify_layout(app)
+
+    def test_preview_requires_explicit_cef_layout_and_rejects_extra_helper(self):
+        app = self.root / "Octarium.app"
+        for name in distribute.BINARIES:
+            self.binary(f"Octarium.app/Contents/MacOS/{name}")
+        with (app / "Contents/Info.plist").open("wb") as stream:
+            plistlib.dump({
+                "CFBundleExecutable": "octarium",
+                "CFBundleIdentifier": "dev.octarium.ui",
+                "CFBundleVersion": "0.1.0",
+            }, stream)
+        payload = self.root / "cef"
+        self.binary(f"cef/{chromium.FRAMEWORK}/Chromium Embedded Framework")
+        self.binary(f"cef/{chromium.FRAMEWORK}/Libraries/libcef_sandbox.dylib")
+        for name in ("LICENSE.txt", "CREDITS.html"):
+            (payload / name).write_text("fixture")
+        self.binary(chromium.HELPER_BINARY)
+        chromium.install(app, payload, self.root / chromium.HELPER_BINARY)
+        with self.assertRaisesRegex(RuntimeError, "Unexpected macOS bundle binary payload"):
+            distribute.verify_layout(app)
+        distribute.verify_layout(app, allow_cef=True)
+        self.binary("Octarium.app/Contents/Frameworks/Unexpected.app/Contents/MacOS/extra")
+        with self.assertRaisesRegex(RuntimeError, "Unexpected CEF framework or helper layout"):
+            distribute.verify_layout(app, allow_cef=True)
+
+    def test_cef_signing_assigns_jit_entitlement_to_gpu_and_renderer(self):
+        framework = self.root / chromium.FRAMEWORK
+        helpers = {self.root / f"{name}.app" for name in chromium.HELPERS}
+        calls = []
+
+        def record(*args):
+            entitlements = {}
+            if "--entitlements" in args:
+                with args[args.index("--entitlements") + 1].open("rb") as stream:
+                    entitlements = plistlib.load(stream)
+            calls.append((args[-1], "runtime" in args, entitlements))
+
+        chromium.sign(framework, helpers, "test-identity", record)
+        self.assertEqual(calls[0], (framework, False, {}))
+        self.assertEqual({bundle for bundle, _, _ in calls[1:]}, helpers)
+        for bundle, hardened, entitlements in calls[1:]:
+            self.assertTrue(hardened)
+            jit = bundle.stem.endswith((" (GPU)", " (Renderer)"))
+            self.assertEqual(entitlements, {"com.apple.security.cs.allow-jit": True} if jit else {})
+
+    def test_cef_nightly_uses_the_app_signing_keychain(self):
+        calls = []
+        chromium.sign(self.root / chromium.FRAMEWORK, {self.root / "Helper.app"},
+                      "fingerprint", lambda *args: calls.append(args), keychain="nightly")
+        self.assertEqual(len(calls), 2)
+        for args in calls:
+            self.assertIn("--timestamp=none", args)
+            self.assertEqual(args[args.index("--keychain") + 1], "nightly")
+
+    def test_bad_cef_archive_is_rejected_before_extraction(self):
+        archive = self.root / "cef.tar.bz2"
+        archive.write_bytes(b"not the pinned CEF archive")
+        with self.assertRaisesRegex(RuntimeError, "pinned SHA-256"):
+            with chromium.verified_payload(archive):
+                self.fail("unexpected CEF payload")
 
     def test_macos_rejects_extra_binary_payload(self):
         app = self.root / "Octarium.app"

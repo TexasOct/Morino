@@ -359,6 +359,11 @@ impl Desktop {
         self.quit.set(Quit::Finishing);
         let desktop = self.clone();
         spawn_quit_task(&self.app_owner, async move {
+            #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+            if !crate::nsh::chromium::shutdown().await {
+                desktop.cancel_quit();
+                return;
+            }
             #[cfg(feature = "ota-preview")]
             let stop = crate::nsh::install_exit::stop_native_loop;
             #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
@@ -455,6 +460,11 @@ impl Desktop {
         self.quit.set(Quit::Finishing);
         let desktop = self.clone();
         spawn_quit_task(&self.app_owner, async move {
+            #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+            if crate::nsh::chromium::shutdown().await {
+                framework::quit::end(desktop.host).await;
+            }
+            #[cfg(not(all(target_arch = "aarch64", feature = "cef-browser")))]
             framework::quit::end(desktop.host).await;
             framework::quit::cancel(desktop.host);
             desktop.quit.set(Quit::FinishFailed);

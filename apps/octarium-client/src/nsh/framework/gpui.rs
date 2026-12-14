@@ -37,6 +37,23 @@ impl nsh_core::element::Component for PresentedApp {
 
 fn components(focus_gate: native::FocusGate) -> Components {
     let components = Components::default();
+    #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+    {
+        let gate = focus_gate.clone();
+        components.register(
+            crate::nsh::chromium::COMPONENT,
+            Rc::new(move |context| {
+                let events = context.clone();
+                let host =
+                    crate::nsh::chromium::native_host(move |name, value| events.emit(name, value));
+                Box::new(
+                    native::Host::new(host)
+                        .with_context(context)
+                        .with_focus_gate(gate.clone()),
+                )
+            }),
+        );
+    }
     let composer_gate = focus_gate.clone();
     components.register(
         super::native::composer::NAME,
@@ -79,6 +96,10 @@ pub(crate) fn run() -> ExitCode {
     let components = components(focus_gate.clone());
     let root = Root::new::<PresentedApp>(move || focus_gate.clone());
     let mtm = MainThreadMarker::new().expect("GPUI runner must start on the main thread");
+    #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+    if let Err(error) = crate::nsh::chromium::prepare(mtm, true) {
+        eprintln!("Chromium unavailable: {error}");
+    }
     assert!(
         quit::install(mtm),
         "could not install the GPUI native quit bridge"

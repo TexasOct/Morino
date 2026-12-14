@@ -6,6 +6,8 @@
 
 mod app;
 mod app_host;
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "cef-browser"))]
+mod chromium;
 mod hosts;
 mod preferences;
 mod projects;

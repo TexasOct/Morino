@@ -9,6 +9,13 @@ use crate::tab::TabCopy;
 
 pub mod browser;
 pub mod links;
+mod surface;
+
+/// Installed by desktop hosts that register a native Chromium component.
+#[derive(Clone, Copy)]
+pub struct ChromiumHost(pub fn() -> bool);
+
+pub const CHROMIUM_COMPONENT: &str = "chromium-browser";
 
 /// Window-level toast callback installed by the host UI for browser error notifications.
 #[derive(Clone)]

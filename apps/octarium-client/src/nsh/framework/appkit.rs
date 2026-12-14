@@ -22,6 +22,13 @@ pub(crate) fn run() -> ExitCode {
         Ok(session) => session,
         Err(code) => return code,
     };
+    #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+    if let Err(error) = crate::nsh::chromium::prepare(
+        objc2::MainThreadMarker::new().expect("AppKit main thread"),
+        false,
+    ) {
+        eprintln!("Chromium unavailable: {error}");
+    }
     platform::set_components(register_components);
     let code = platform::run_app(
         platform::AppSource::Rust(
@@ -38,6 +45,17 @@ pub(crate) fn run() -> ExitCode {
 }
 
 pub(crate) fn register_components(components: &Components) {
+    #[cfg(all(target_arch = "aarch64", feature = "cef-browser"))]
+    components.register(
+        crate::nsh::chromium::COMPONENT,
+        Rc::new(|context| {
+            Box::new(Component(crate::nsh::chromium::native_host(
+                move |name, value| {
+                    context.emit(name, value);
+                },
+            )))
+        }),
+    );
     components.register(
         composer::NAME,
         Rc::new(|context| {

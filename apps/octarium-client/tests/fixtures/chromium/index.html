@@ -12,7 +12,7 @@
 <label>Keyboard and IME <input placeholder="输入测试"></label>
 <p><a href="?second">Second navigation</a></p>
 <script type="module">
-  import { moduleReady } from './module.js';
+  import { moduleReady } from './module.mjs';
   const target = document.getElementById('container-check');
   const wasm = await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
   const results = {
@@ -22,5 +22,5 @@
   };
   target.textContent = JSON.stringify(results);
   console.info('octarium-cef-smoke', results);
-  await fetch('./module.js?' + new URLSearchParams(results), { cache: 'no-store' });
+  await fetch('./module.mjs?' + new URLSearchParams(results), { cache: 'no-store' });
 </script>

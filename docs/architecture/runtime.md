@@ -7,7 +7,7 @@
 
 | 进程 | 何时启动 | 谁启动 | 生命周期 |
 | --- | --- | --- | --- |
-| `octarium-ui` | 用户启动 | 用户 / Finder | 用户关闭 |
+| `octarium` | 用户启动 | 用户 / Finder | 用户关闭 |
 | `octarium-supervisor` | 首次需要本地 daemon 时 | 客户端，按需 | 独立于 UI；不随 UI 退出 |
 | `octarium-daemon` | 首次需要本地 daemon 时 | supervisor | 由 supervisor 持有 `Child`；崩溃有界重启 |
 
@@ -18,9 +18,9 @@ supervisor 之间、客户端与 daemon 之间是两套独立通道，业务请�
 ## 客户端启动
 
 ```
-octarium-ui
+octarium
   → 编译期选择平台 host（`appkit` 默认 / `gpui`）
-  → nsh::run() / nsh::run_gpui()     启动所选 host
+  → nsh::run()                       启动所选 host
   → 载入客户端偏好（只读，本地即可）
   → 注册 daemon profile（离线注册不授予任何进程管理权）
   → 连接：本地 profile 按需拉起 supervisor，等 daemon 就绪

@@ -6,7 +6,7 @@ Octarium 由一个桌面客户端和一个后端 daemon 组成，两者是独立
 workspace 上的命令。
 
 ```
-  octarium-ui ─────── frame / wire payloads ───────►  octarium-daemon
+  octarium ────────── frame / wire payloads ───────►  octarium-daemon
   (NSH views, ui-* features, client/ipc)               (host → service/sessions
         │                                               → agents, store, git, PTY)
         │ spawn / status                                        │
@@ -19,7 +19,7 @@ workspace 上的命令。
 
 | 可执行 | 包 | 拥有 |
 | --- | --- | --- |
-| `octarium-ui` | `octarium-client` | 窗口、NSH 视图、客户端偏好与草稿、对 daemon 的连接 |
+| `octarium` | `octarium-client` | 窗口、NSH 视图、客户端偏好与草稿、对 daemon 的连接 |
 | `octarium-daemon` | `octarium-daemon` | store、agent 运行时、会话、工作区文件、Git、PTY、日志 |
 | `octarium-supervisor` | `octarium-supervisor` | 唯一有权启动/停止 daemon 子进程的组件，状态写入部署目录 |
 

@@ -15,7 +15,7 @@
 | **Runtime** | 一个会话对应的 agent 进程世代，由 `RuntimeLease` 标识 | `octarium-sessions/runtime` |
 | **Queue** | 尚未发出的输入条目；有 recovery claim 语义 | `octarium-service` |
 | **Permission** | agent 请求的授权决策，需要一个显式响应消费者 | `octarium-service` |
-| **Observation** | 子代理/子会话的只读观察，加上有界证据 | `octarium-agents` + `ui/subagents` |
+| **Observation** | 子代理/子会话的只读观察，加上有界证据 | `octarium-agents` + `ui/sessions` |
 | **PTY** | daemon 拥有的终端字节流，游标是字节偏移 | `octarium-daemon` + `ui/terminal` |
 
 ## 生命周期地图

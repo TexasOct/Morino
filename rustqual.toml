@@ -45,7 +45,7 @@ similarity_threshold = 0.9
 # 保留：283 条里有 181 条是 testonly，按 DRY-002 规则应标 // qual:test_helper，
 # 这是待清理项，不是配置噪声。
 detect_dead_code = true
-# 保留：ui-theme 的未引用令牌是真信号（393 个 pub const 中 79 个零引用）。
+# 保留：ui/kit 的未引用令牌是真信号（393 个 pub const 中 79 个零引用）。
 detect_dead_types       = true
 detect_repeated_matches = true
 detect_wildcard_imports = true

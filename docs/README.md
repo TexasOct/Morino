@@ -33,9 +33,6 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 | [business/](business/README.md) | 领域对象是什么、有哪些状态机与不变量 |
 | [engineering.md](engineering.md) | 怎么改、怎么编译、怎么验证、怎么发布 |
 | [agent-adapters.md](agent-adapters.md) | 会话 Agent 与 Terminal Agent 的能力定义、接入验证与逐维报表要求 |
-| [plans/](plans/) | 尚有待办或仍需决策的计划；不是当前契约 |
-| [UI Surface 迁移](plans/ui-surface-migration.md) | 窗口怎么安装功能插件、能力边界与迁移顺序 |
-| [Client 模块重排规划](plans/client-module-reorganization.md) | octarium-client 架构审查、目标模块划分与分阶段重排计划 |
 | [previews/](previews/README.md) | 浏览器里的视觉参考；不替代行为契约 |
 
 每个 package 的 `README.md` 只写它自己的入口、边界与测试目标，不重复本文档集的
@@ -49,5 +46,3 @@ daemon：daemon 拥有会话、agent 进程、工作区文件、Git 与 PTY，�
 - **不复制验证数字**：不写测试数量、PASS 记录、耗时；验证以实际执行的命令为准。
 - **改代码时同步改文档**：仅当责任、边界、状态机或入口变化时才改；纯实现重构不改文档。
 - **语言**：`docs/` 正文用中文，标识符、路径、命令保持英文；crate README 用英文，与源码注释一致。
-
-计划完成或被替代后，把仍适用的实现说明移入对应的架构或业务文档，再删除过时计划及其链接。`plans/` 不作为当前行为的依据。

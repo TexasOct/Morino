@@ -7,6 +7,10 @@ Service-level and complex application suites. Cases here span our own processes 
 | Case | Drives |
 | --- | --- |
 | `cases/architecture.rs` | source-level guards across `apps/`, `crates/`, `ui/`, `agents/` |
+| `cases/backend_owner.rs` | backend owner replacement, failure isolation and managed lifecycle |
+| `cases/discovery.rs` | workspace and session discovery over one real daemon connection |
+| `cases/handshake.rs` | authenticated handshake and heartbeat ownership against a real daemon |
+| `cases/runtime.rs` | real worker, Unix and daemon failure seams without a native window |
 | `cases/composer_metrics.rs` | cross-crate macOS AppKit composer editing, metrics, and IME behavior |
 | `cases/daemon_endpoint.rs` | protocol and transport against a real daemon binary |
 | `cases/daemon_profiles.rs` | daemon profile registration and first-trust connection custody |

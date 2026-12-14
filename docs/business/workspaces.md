@@ -152,7 +152,7 @@ ListDirectory / ResolveFile(path) → FileKey
 
 | 类别 | 内容 |
 | --- | --- |
-| 外观 | 主题 preset（`opaque` / `transparent` / `blurred`）、强调色、材质 |
+| 外观 | 外观偏好（`System` / `Light` / `Dark`）、强调色 preset、材质开关与强度 |
 | 字体 | UI 与编辑器字体、字号、行高 |
 | 语法 | 语法主题映射（浅色/深色） |
 | 语言 | locale 与继承/system 语义 |
@@ -172,7 +172,7 @@ ListDirectory / ResolveFile(path) → FileKey
 
 | crate | 职责 |
 | --- | --- |
-| `ui/kit` | Material 主题身份、设计 token、NSH 样式适配器、共享原语组件与文件链接契约 |
+| `ui/kit` | 主题身份、设计 token、NSH 样式适配器、共享原语组件、文件链接契约与 `UiScope` 继承机制 |
 | `ui/surface` | 无业务的 Surface 插件契约与平铺工作区帧内核 |
 | `ui/text` | 可选中的富文本与有界图片绘制 |
 | `ui/syntax` | 语法资源、增量解析、解析服务与 NSH 高亮器 |

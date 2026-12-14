@@ -1,4 +1,4 @@
-# NSH implementation of octarium-ui
+# NSH implementation of octarium-client
 
 NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原生交互；行为契约在
 [DESIGN.md](../../../../DESIGN.md) 与 [docs/](../../../../docs/README.md)，这里只写边界与入口。
@@ -36,11 +36,11 @@ NSH 是当前唯一的 UI 实现。本目录承载 App、窗口、页面与原�
 - `AppHost` 只通过运行时的通用接口分发已接受的作用域。视图不处理 socket 帧。功能包持有业务邮箱和原操作回执。
 - 宿主差异留在 `framework/`。两个 macOS 宿主共用原生编辑器和终端视图。iOS 离线预览跳过后端连接。
 - 设计与 NSH 规则见 `DESIGN.md`、`.agents/skills/nsh` 和 `.agents/skills/nsh-design-guides`。无头测试不能替代原生交互和视觉验收。
-- 工作区首发、文件与终端的运行时接线、窗口退出保护及原生验收进度见 [Surface 迁移计划](../../../../docs/plans/ui-surface-migration.md)。
+- 内部组件继承窗口与面板事实时使用 [`UiScope`](../../../../ui/kit/src/scope.rs)，不要在 feature 内新增 mount 期 thread-local 或专用 hook。原生交互与视觉验收遵循 `DESIGN.md` 与 [窗口与事件](../../../../docs/architecture/window-and-events.md)。
 
 ## 运行
 
-两个桌面宿主共用 NSH 0.9.0。工作区的七个 `nsh-*` 依赖一起升级，实际版本以 `Cargo.lock` 为准。
+两个桌面宿主共用 NSH 0.9.0。工作区的六个 `nsh-*` 依赖一起升级，实际版本以 `Cargo.lock` 为准。
 
 GPUI 的后台宿主窗以 1 × 1 点启动。可见主窗口由 NSH 的 `<Window>` 声明大小。GPUI 启动时还将 NSH 解码图片缓存的预算限制在 64 MiB 以内。正在显示的图片仍由视图持有，直到视图释放它们。
 

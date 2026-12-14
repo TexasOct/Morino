@@ -22,7 +22,7 @@
 | 紧凑布局与可用尺寸 | [Shell](../../apps/octarium-client/src/nsh/app.rs) 根据内容宽度切换紧凑模式。[ShellState](../../apps/octarium-client/src/nsh/shell.rs) 报告中央视口，Frame 为停靠抽屉预留宽度。 | 屏幕尺寸或窗口外框 |
 | 分栏、标签与抽屉 | [V2 布局](../../ui/surface/src/frame/persistence.rs) 按工作区标识恢复，保留可持久化的资源键 | OS 窗口位置 |
 
-`app_view` 持有应用状态和主窗的 `open` 信号。`on_open_change` 记录宿主回报，`on_reopen` 请求重新打开。面板的关闭确认归 Frame，窗口关闭与退出保护的迁移进度见[计划](../plans/ui-surface-migration.md)。
+`app_view` 持有应用状态和主窗的 `open` 信号。`on_open_change` 记录宿主回报，`on_reopen` 请求重新打开。面板的关闭确认归 Frame；窗口关闭与退出保护由 [`shell/closing.rs`](../../apps/octarium-client/src/nsh/shell/closing.rs) 与 [`shell/desktop.rs`](../../apps/octarium-client/src/nsh/shell/desktop.rs) 拥有。
 
 ### 页面、弹层与原生窗口怎么选
 
@@ -60,13 +60,15 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 | 工作线程与发布 | [worker](../../ui/surface/src/plugin/worker.rs) 与 `SurfaceUpdates` 将插件交给运行时循环。连接通知和定时重试共用一次批处理。功能包核对请求、服务和工作区后才接收发布。 |
 | 关闭与失效 | [CloseQueue](../../ui/surface/src/frame/closing.rs) 汇总提示、驱动确认或保存决策并轮询任务。插件核对原操作身份，失败时保留面板。 |
 | 布局存储 | [SurfaceLayoutStore](../../apps/octarium-client/src/persistence/layout.rs) 只读写有大小限制的 V2 文档。进程内按工作区缓存，磁盘只保留最近一次写入。 |
+| 内部组件继承 | 窗口根安装 [`UiScope`](../../ui/kit/src/scope.rs)；panel boundary 等内部包装层用 `UiScope::with` 扩展值并在自己的 owner 上提供。`when` / `each` / `dynamic` 等延迟区域创建的子 owner 会继承同一 scope；组件通过 `current_scope()` / `from_scope::<T>()` 读取，不依赖 mount 期 thread-local 或 feature 专用 hook。 |
 
 ## 如何构建一个功能模块
 
 1. 在功能包声明面板描述符、挂载方式和资源标识。将状态与回执留在功能包内。
 2. 使用插件的 `register` 安装提供者。在 AppHost 的目录注册插件，需要后台工作的功能同时注册 worker。
 3. 在 `mount` 里读取本实例的投影。面板操作通过命令或功能邮箱传递。原生输入使用 IME 租约，读取需求跟随可见性。
-4. 按资源是否能在下次启动时重新取得来决定持久化策略。为恢复失败、切换作用域、取消和重复打开写测试。
+4. 需要窗口或面板级、跨延迟 region 共享的事实放进 `UiScope` 并通过内部包装层继承；不要在 feature 内新增 mount 期 thread-local 或专用 hook。
+5. 按资源是否能在下次启动时重新取得来决定持久化策略。为恢复失败、切换作用域、取消和重复打开写测试。
 
 [设置](../../ui/settings/src/surface.rs) 展示主页面和分类导航。[会话](../../ui/sessions/src/surface.rs) 展示驻留正文、选择和创建入口、共享状态的子代理抽屉以及[作用域发布](../../ui/sessions/src/surface/worker.rs)。
 
@@ -74,4 +76,4 @@ NSH 的基本路径是：**宿主按命中、当前焦点或窗口根选目标 �
 
 - 架构测试见 [客户端边界](../../tests/cases/architecture.rs) 与 [Surface 边界](../../ui/surface/tests/architecture.rs)。执行方式见[工程约定](../engineering.md)。
 - [Frame 测试](../../ui/surface/src/frame/tests.rs) 覆盖面板移动、最大化、分栏、抽屉和布局恢复。[会话测试](../../ui/sessions/src/surface/tests.rs) 在 NSH Core 中检查缩放后的原生编辑器身份。[Shell 测试](../../apps/octarium-client/src/nsh/app.rs) 检查标题栏、设置导航与紧凑布局。
-- 按 [NSH 运行与验证入口](../../apps/octarium-client/src/nsh/README.md#验证) 在 AppKit 与 GPUI 上重放键盘、IME、遮挡、关闭和重开。原生视觉验收遵循 [DESIGN.md](../../DESIGN.md)，未完成项跟踪在[迁移计划](../plans/ui-surface-migration.md)。
+- 按 [NSH 运行与验证入口](../../apps/octarium-client/src/nsh/README.md#验证) 在 AppKit 与 GPUI 上重放键盘、IME、遮挡、关闭和重开。原生视觉验收遵循 [DESIGN.md](../../DESIGN.md)。

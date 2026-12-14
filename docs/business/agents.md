@@ -153,7 +153,7 @@ bundle 文件名：
 对应命令：`InspectSubagentObservation`、`RefreshSubagentObservation`、
 `SteerSubagentObservation`、`CancelSubagentInspection`，都带 `RuntimeLease`。它们不经过普通
 派发，而是在原始请求完成时由保留的回执准入（普通 `command` 路径只会返回 `Unsupported`）。
-观察的视图模型归 `ui/subagents`，它不依赖 `ui/sessions`，只发出 `InspectionIntent`
+观察的视图模型归 `ui/sessions/src/subagents`，它复用会话 store，只发出 `InspectionIntent`
 交给请求方裁决。
 
 ## 新增一个 agent

@@ -1,4 +1,4 @@
-# 快速迭代别名。约定见 AGENTS.md 的 "Build cadence"。
+# 快速迭代别名。约定与门禁见 docs/engineering.md。
 #
 # 不在仓库里固定 `-j`：并发度由 Cargo 默认值决定（主机核数），
 # 需要限制时在主机级 ~/.cargo/config.toml 设置 [build] jobs。

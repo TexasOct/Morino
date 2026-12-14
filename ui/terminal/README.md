@@ -27,7 +27,6 @@ authenticated lane and the acquired workspace grant.
 | `memory/` | scrollback memory and limits |
 | `capture.rs` | capture and replay of terminal output |
 | `input_protocol/` | keys, paste and mouse encoding |
-| `focus/` | focus and selection state |
 | `settlement.rs` | resize/settlement ordering |
 | `palette.rs` | 256-color palette values |
 | `perf.rs` | latency and throughput probes |
@@ -118,7 +117,7 @@ From the repository root:
 ```sh
 bash ui/terminal/termini/build.sh
 OCTARIUM_TERMINI_BRIDGE="$PWD/target/termini/libOctariumTermini.dylib" \
-  cargo run --locked --bin octarium-ui
+  cargo run --locked --bin octarium
 ```
 
 Open a terminal panel. This switches the live renderer to Termini while the

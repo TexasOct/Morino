@@ -11,7 +11,7 @@ store: generations, activation manifest, migration and recovery.
 | --- | --- |
 | `persistence/base/` | business-free storage primitives: `kv` (`redb` 5), `atomic`, `draft_io`, `private_directory`, `PrivateBlobStore` |
 | `persistence/split_store/` | generation directory, activation, migration, S2 backend sharding, finalization, write lock, coordinators |
-| `persistence/state/` | `BackendStateV6`, S2 backend shards (`registry`, `bindings`, `naming`), and `ClientStateV4` |
+| `persistence/state/` | `BackendStateV7`, S2 backend shards (`registry`, `bindings`, `naming`), and `ClientStateV4` |
 | `persistence/metadata/` | legacy combined v3 document (read-only migration input) |
 | `persistence/drafts/` | file drafts scoped to backend, workspace, and optional owning session (`redb` 5 `GenerationDraftStore` + legacy fallback/reader) |
 | `persistence/preferences.rs` | client preference custody and the one writer |

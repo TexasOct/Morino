@@ -26,7 +26,6 @@
 __pycache__/
 
 /.crew/
-/.crew
 !.crew/artifacts/
 !.crew/graphs/
 !.crew/artifacts/.gitkeep

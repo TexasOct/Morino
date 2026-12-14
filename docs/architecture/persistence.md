@@ -12,7 +12,7 @@ $HOME/.octarium/
   activation-v1.json        当前生效的 generation
   generations/
     <generation>/           一次原子发布的目录
-      backend-state-v1.json   daemon 拥有的文档（schema = BackendStateV6）
+      backend-state-v1.json   daemon 拥有的文档（schema = BackendStateV7，版本 8）
       client-state-v4.json    客户端拥有的文档（schema = ClientStateV4）
       client-drafts/
         <backend-sha256>/<workspace-sha256>/   按工作区隔离的草稿

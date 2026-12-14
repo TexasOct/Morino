@@ -24,7 +24,6 @@ crate; its graph excludes the backend execution crates.
 | `updates/` | signed application release checks, verified download, and macOS client-only update coordination; does not own daemon lifecycle |
 | `logging.rs` | client logging instance |
 | [`nsh/`](src/nsh/README.md) | NSH `ShellState` & chrome (`shell/`), sidebar (`sidebar/`), hosts (`hosts/`), projects (`projects/`), platform framework (`framework/`), `AppHost` lifecycle binding, and headless harness |
-| `async_runtime.rs` | the client's async executor seam |
 
 ## Boundaries
 

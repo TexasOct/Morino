@@ -506,11 +506,10 @@ impl CreateFields {
 }
 
 use super::{
-    DeleteStatus, FileCreateKind, RenameDraft, RenameStatus, create_copy, delete_copy,
-    delete_status, rename_caret_end,
+    FileCreateKind, RenameDraft, RenameStatus, create_copy, delete_copy, rename_caret_end,
 };
 use crate::view::FileCopy;
-use octarium_i18n::message::{MessageId, UiValue};
+use octarium_i18n::message::{MessageId, UiText, UiValue};
 use octarium_ui_kit::style::ColorRole;
 use octarium_ui_surface::frame::{InlineNamingOptions, NamingForm, inline_naming, naming_dialog};
 use std::rc::Rc;
@@ -595,6 +594,12 @@ pub fn rename_form(form: RenameForm, depth: Option<usize>, copy: FileCopy) -> An
         actions,
     } = form;
     let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    super::super::observe_error_text(move || {
+        error.get().map(|reason| {
+            UiText::message(MessageId::FileResourceRenameFailed)
+                .with_arg("reason", UiValue::Text(reason))
+        })
+    });
     let unchanged_name = current_name.clone();
     let valid = computed(move || {
         RenameDraft {
@@ -637,15 +642,7 @@ pub fn rename_form(form: RenameForm, depth: Option<usize>, copy: FileCopy) -> An
                 RenameStatus::Pending => {
                     (tr(MessageId::FileResourceRenamePending), ColorRole::Muted)
                 }
-                RenameStatus::Failed(reason) => (
-                    copy.with(|i| {
-                        i.borrow_mut().tr(
-                            MessageId::FileResourceRenameFailed,
-                            &[("reason", UiValue::Text(reason))],
-                        )
-                    }),
-                    ColorRole::Danger,
-                ),
+                RenameStatus::Failed(_) => (String::new(), ColorRole::Muted),
                 RenameStatus::Invalid => (tr(MessageId::FileCreateInvalid), ColorRole::Danger),
                 RenameStatus::Idle => (String::new(), ColorRole::Muted),
             }
@@ -686,6 +683,12 @@ pub fn delete_form(form: DeleteForm, copy: FileCopy) -> AnyElement {
     use octarium_ui_kit::style;
 
     let tr = move |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
+    super::super::observe_error_text(move || {
+        error.get().map(|reason| {
+            UiText::message(MessageId::FileResourceDeleteFailed)
+                .with_arg("reason", UiValue::Text(reason))
+        })
+    });
     let delete_copy = delete_copy(is_directory);
     let title_id = delete_copy.title;
     let confirm_id = delete_copy.confirm;
@@ -713,25 +716,10 @@ pub fn delete_form(form: DeleteForm, copy: FileCopy) -> AnyElement {
     });
 
     let status_line = when(
-        move || pending.get() || error.get().is_some(),
+        move || pending.get(),
         move || {
-            text(
-                move || match delete_status(pending.get(), error.get().as_deref()) {
-                    DeleteStatus::Pending => tr(MessageId::FileResourceDeletePending),
-                    DeleteStatus::Failed(reason) => copy.with(|i| {
-                        i.borrow_mut().tr(
-                            MessageId::FileResourceDeleteFailed,
-                            &[("reason", UiValue::Text(reason))],
-                        )
-                    }),
-                    DeleteStatus::Idle => String::new(),
-                },
-            )
-            .text_color(style::color(if pending.get() {
-                ColorRole::Muted
-            } else {
-                ColorRole::Danger
-            }))
+            text(move || tr(MessageId::FileResourceDeletePending))
+                .text_color(style::color(ColorRole::Muted))
         },
     )
     .into_element();

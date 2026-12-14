@@ -3,10 +3,10 @@ use std::cell::RefCell;
 
 use nsh_core::prelude::*;
 use octarium_api::ServiceId;
-use octarium_i18n::message::MessageId;
+use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::control::switch;
-use octarium_ui_kit::style::{self, ColorRole, ModernStyled, space, typography};
-use octarium_ui_surface::frame::dialog;
+use octarium_ui_kit::design::FeedbackLevel;
+use octarium_ui_kit::style::{self, ModernStyled, space, typography};
 use octarium_ui_workspace::{
     runtime::LocalTlsReply,
     snapshot::{DaemonEndpointSummary, LOCAL_DAEMON_ROW},
@@ -36,7 +36,6 @@ impl Status {
 pub(super) struct Setting {
     service: Signal<Option<ServiceId>>,
     status: Signal<Status>,
-    failed: Signal<bool>,
     pending: Stored<RefCell<Option<(LocalTlsReply, bool)>>>,
 }
 
@@ -45,7 +44,6 @@ impl Setting {
         Self {
             service: signal(None),
             status: signal(Status::Unavailable),
-            failed: signal(false),
             pending: stored(RefCell::new(None)),
         }
     }
@@ -56,7 +54,6 @@ impl Setting {
             // Do not adopt a read or write receipt from a replaced daemon.
             self.pending.with(|pending| pending.borrow_mut().take());
             self.service.set(service.clone());
-            self.failed.set(false);
             self.status.set(Status::Unavailable);
             if service.is_some() {
                 self.read(state, service.clone());
@@ -66,7 +63,10 @@ impl Setting {
             match receipt {
                 Ok(Ok(enabled)) => self.status.set(Status::Ready(enabled)),
                 _ if changing => {
-                    self.failed.set(true);
+                    state.notifications.try_publish_at(
+                        UiText::message(MessageId::NavigatorHostSecureListenerFailed),
+                        FeedbackLevel::Error,
+                    );
                     // An interrupted write may have succeeded. Reread; never replay it.
                     self.read(state, service);
                 }
@@ -117,12 +117,14 @@ impl Setting {
         };
         match handle.local_tls(service, Some(enabled)) {
             Ok(reply) => {
-                self.failed.set(false);
                 self.status.set(Status::Changing(current));
                 self.pending
                     .with(|pending| *pending.borrow_mut() = Some((reply, true)));
             }
-            Err(_) => self.failed.set(true),
+            Err(_) => state.notifications.try_publish_at(
+                UiText::message(MessageId::NavigatorHostSecureListenerFailed),
+                FeedbackLevel::Error,
+            ),
         }
     }
 
@@ -189,16 +191,6 @@ impl Setting {
                 move || {
                     text(move || tr(MessageId::NavigatorHostSecureListenerUnavailable))
                         .modern_secondary()
-                },
-            ))
-            .child(when(
-                move || self.failed.get(),
-                move || {
-                    dialog::notice(
-                        "alert-circle",
-                        move || tr(MessageId::NavigatorHostSecureListenerFailed),
-                        ColorRole::Danger,
-                    )
                 },
             ))
     }

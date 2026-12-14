@@ -6,7 +6,8 @@ use std::{
 };
 
 use nsh_core::prelude::*;
-use octarium_i18n::message::MessageId;
+use octarium_i18n::message::{MessageId, UiText};
+use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_surface::{
     frame::navigation_blocked,
     plugin::{GuardArbitrator, GuardKind, GuardLease},
@@ -20,7 +21,10 @@ use super::{
 };
 use crate::{
     daemon::{ProfileCatalog, ProfileDraft, ProfileEndpoint, ProfileRecord},
-    nsh::{app::Locale, shell::ShellState},
+    nsh::{
+        app::Locale,
+        shell::{ShellState, notifications::WindowNotifications},
+    },
     runtime::ProfileChange,
 };
 
@@ -51,6 +55,7 @@ pub(in crate::nsh) struct HostManager {
     pub(super) address: Signal<String>,
     pub(super) busy: Signal<bool>,
     pub(super) error: Signal<Option<String>>,
+    notifications: WindowNotifications,
     reply: Stored<RefCell<Option<(Reply, bool)>>>,
     host_reply: Stored<RefCell<Option<HostPageReply>>>,
     pub(super) secure_listener: secure_listener::Setting,
@@ -60,7 +65,7 @@ pub(in crate::nsh) struct HostManager {
 }
 
 impl HostManager {
-    pub(in crate::nsh) fn new() -> Self {
+    pub(in crate::nsh) fn new(notifications: WindowNotifications) -> Self {
         Self {
             open: signal(false),
             page: signal(Page::List),
@@ -69,6 +74,7 @@ impl HostManager {
             address: signal(String::new()),
             busy: signal(false),
             error: signal(None),
+            notifications,
             reply: stored(RefCell::new(None)),
             host_reply: stored(RefCell::new(None)),
             secure_listener: secure_listener::Setting::new(),
@@ -119,8 +125,19 @@ impl HostManager {
         }
     }
 
-    pub(super) fn show(self, page: Page) {
+    pub(super) fn fail(self, error: impl Into<String>) {
+        let error = error.into();
+        self.error.set(Some(error.clone()));
+        self.notifications
+            .try_publish_at(UiText::verbatim(error), FeedbackLevel::Error);
+    }
+
+    pub(super) fn clear_error(self) {
         self.error.set(None);
+    }
+
+    pub(super) fn show(self, page: Page) {
+        self.clear_error();
         if let Page::Edit(record) = &page {
             self.name.set(record.configuration.label.clone());
             self.address
@@ -158,9 +175,9 @@ impl HostManager {
             Ok(reply) => {
                 self.host_reply
                     .with(|slot| *slot.borrow_mut() = Some((reply, next)));
-                self.error.set(None);
+                self.clear_error();
             }
-            Err(error) => self.error.set(Some(error)),
+            Err(error) => self.fail(error),
         }
     }
 
@@ -170,9 +187,9 @@ impl HostManager {
                 self.reply
                     .with(|slot| *slot.borrow_mut() = Some((reply, return_to_list)));
                 self.busy.set(true);
-                self.error.set(None);
+                self.clear_error();
             }
-            Err(error) => self.error.set(Some(error)),
+            Err(error) => self.fail(error),
         }
     }
 
@@ -215,7 +232,7 @@ impl HostManager {
         };
         match change {
             Ok(change) => self.enqueue(connection.edit_daemon_profiles(revision, change), true),
-            Err(error) => self.error.set(Some(error.to_string())),
+            Err(error) => self.fail(error.to_string()),
         }
     }
 
@@ -228,7 +245,7 @@ impl HostManager {
                         self.show(page);
                     }
                 }
-                Err(error) => self.error.set(Some(error)),
+                Err(error) => self.fail(error),
             }
         }
         if let Some((result, return_to_list)) = self.reply.with(|slot| take_reply(slot)) {
@@ -240,7 +257,7 @@ impl HostManager {
                     }
                     self.catalog.set(Some(catalog));
                 }
-                Err(error) => self.error.set(Some(error)),
+                Err(error) => self.fail(error),
             }
         }
     }

@@ -4,7 +4,8 @@ use std::cell::RefCell;
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
-use octarium_i18n::message::{MessageId, UiValue};
+use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_kit::dialog::confirm_dialog;
 use octarium_ui_surface::plugin::{GuardKind, GuardLease};
 use octarium_ui_workspace::snapshot::RemoveProject;
@@ -196,7 +197,9 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                             })
                         });
                     if let Err(error) = result {
-                        submit.link.model.update(|m| m.error = Some(error));
+                        submit
+                            .notifications
+                            .try_publish_at(UiText::verbatim(error), FeedbackLevel::Error);
                     }
                 },
             )

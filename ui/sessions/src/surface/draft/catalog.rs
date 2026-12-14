@@ -197,12 +197,37 @@ impl Controls {
                 }
             });
         });
+        let notify = host.clone();
+        let copy = host.snapshot.locale;
+        let last_failure = RefCell::new(None::<String>);
+        effect(move || {
+            let next = match discovery.get() {
+                Discovery::Failed(reason) => Some(reason),
+                _ => None,
+            };
+            if *last_failure.borrow() != next {
+                if let Some(reason) = &next {
+                    let message = format!(
+                        "{} · {}",
+                        copy.with(|i| i
+                            .borrow_mut()
+                            .tr(MessageId::WorkspaceDraftDiscoveryUnavailable, &[],)),
+                        reason
+                    );
+                    notify.dispatch(HostCommand::ShowToast {
+                        message: UiText::verbatim(message),
+                        level: FeedbackLevel::Error,
+                    });
+                }
+                *last_failure.borrow_mut() = next;
+            }
+        });
         Self {
             origin,
             target,
             discovery,
             confirmed,
-            copy: host.snapshot.locale,
+            copy,
         }
     }
     pub fn initial(self, images: bool) -> Option<SessionInitialState> {
@@ -224,11 +249,7 @@ impl Controls {
     pub fn hint(self, images: Memo<bool>) -> impl IntoElement {
         let copy = self.copy;
         let note = computed(move || match self.discovery.get() {
-            Discovery::Failed(reason) => Some(format!(
-                "{} · {}",
-                tr(copy, MessageId::WorkspaceDraftDiscoveryUnavailable),
-                reason
-            )),
+            Discovery::Failed(_) => None,
             Discovery::Ready(_) if self.target.get().is_none() => {
                 Some(tr(copy, MessageId::WorkspaceDraftUnavailable))
             }

@@ -159,6 +159,8 @@ impl SessionNaming {
                 } else {
                     self.release_guard();
                     let _ = self.form.try_set(None);
+                }
+                if phase_changed || !was_visible {
                     form.host.dispatch(HostCommand::ShowToast {
                         message: UiText::verbatim(error),
                         level: FeedbackLevel::Error,
@@ -341,7 +343,11 @@ fn confirm(state: &Rc<SessionBinding>) {
             });
         }
         Err(error) => {
-            form.phase.set(Some(RenamePhase::Failed(error)));
+            form.phase.set(None);
+            form.host.dispatch(HostCommand::ShowToast {
+                message: UiText::verbatim(error),
+                level: FeedbackLevel::Error,
+            });
         }
     }
 }
@@ -486,7 +492,7 @@ pub(super) fn modal(state: Rc<SessionBinding>, host: HostBridge) -> AnyElement {
                                 (MessageId::NavigatorRenameUnavailable, ColorRole::Muted)
                             }
                             Some(RenamePhase::Failed(_)) => {
-                                (MessageId::NavigatorRenameFailed, ColorRole::Danger)
+                                return (String::new(), ColorRole::Muted);
                             }
                             _ if submitted_invalid_name.get() && !composing.get() => {
                                 let message = match validate_trimmed_title(value.get().trim()) {

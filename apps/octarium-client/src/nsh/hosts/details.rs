@@ -235,9 +235,13 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                     move || {
                                         if let Some(connection) = &connection {
                                             if connected {
-                                                manager.error.set(
-                                                    connection.disconnect_daemon(id.clone()).err(),
-                                                );
+                                                if let Some(error) =
+                                                    connection.disconnect_daemon(id.clone()).err()
+                                                {
+                                                    manager.fail(error);
+                                                } else {
+                                                    manager.clear_error();
+                                                }
                                             } else if startup {
                                                 let _ = connection.reconnect();
                                             } else {
@@ -351,7 +355,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                     blocked,
                     move || manager.busy.get(),
                     move || {
-                        manager.error.set(None);
+                        manager.clear_error();
                         manager.show_archived.set(!archived);
                     },
                 ))
@@ -390,7 +394,7 @@ impl<B: Fn() -> bool + Copy + 'static> Detail<'_, B> {
                                         }
                                     }
                                     Ok(None) => {}
-                                    Err(error) => manager.error.set(Some(error.to_string())),
+                                    Err(error) => manager.fail(error.to_string()),
                                 }
                             });
                         },

@@ -4,8 +4,9 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_domain::workspace::ProjectId;
-use octarium_i18n::message::MessageId;
+use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_kit::button::{ButtonSize, ButtonTone, icon_button, with_availability};
+use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_kit::style::ColorRole;
 use octarium_ui_surface::{
     frame::{NamingForm, naming_dialog},
@@ -372,7 +373,10 @@ fn confirm_name(state: &Workspace, naming_state: NamingState) {
             poll_ticket(state.clone(), naming_state);
         }
         Err(error) => {
-            naming.phase.set(Some(Phase::Failed(error)));
+            naming.phase.set(None);
+            state
+                .notifications
+                .try_publish_at(UiText::verbatim(error), FeedbackLevel::Error);
         }
     }
 }
@@ -404,8 +408,12 @@ fn poll_ticket(state: Workspace, naming_state: NamingState) {
                     let _ = naming.phase.try_set(Some(phase.clone()));
                 }
                 match phase {
-                    Phase::Failed(_) => {
+                    Phase::Failed(error) => {
                         let _ = naming.ticket.try_set(None);
+                        let _ = naming.phase.try_set(None);
+                        state
+                            .notifications
+                            .try_publish_at(UiText::verbatim(error), FeedbackLevel::Error);
                         break;
                     }
                     Phase::Completed => {
@@ -616,9 +624,7 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                             _ if !available.get() => {
                                 (MessageId::NavigatorRenameUnavailable, ColorRole::Muted)
                             }
-                            Some(Phase::Failed(_)) => {
-                                (MessageId::NavigatorRenameFailed, ColorRole::Danger)
-                            }
+                            Some(Phase::Failed(_)) => return (String::new(), ColorRole::Muted),
                             _ if submitted_invalid_name.get() && !composing.get() => {
                                 let message = match validation.get() {
                                     Ok(()) => return (String::new(), ColorRole::Muted),

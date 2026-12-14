@@ -370,22 +370,39 @@ pub(super) fn page(state: Rc<SessionBinding>, host: HostBridge, leaf: Option<u64
     let local = host.service::<local::LocalDraft>();
     let ready = local.as_ref().map(|s| s.ready);
     let sending = local.as_ref().map(|s| s.sending);
-    let feedback = local.as_ref().map(|s| s.feedback);
+    if let Some(local) = local.as_ref() {
+        let notify = host.clone();
+        let error = local.error;
+        let feedback = local.feedback;
+        let last = std::cell::RefCell::new((None::<String>, None::<String>));
+        effect(move || {
+            let next = (error.get(), feedback.get());
+            let (report_error, report_feedback) = {
+                let mut last = last.borrow_mut();
+                let changed = (*last != next).then_some((last.0 != next.0, last.1 != next.1));
+                *last = next.clone();
+                changed.unwrap_or((false, false))
+            };
+            let messages = [
+                report_error.then_some(next.0).flatten(),
+                report_feedback.then_some(next.1).flatten(),
+            ];
+            for message in messages.into_iter().flatten() {
+                if message.is_empty() {
+                    continue;
+                }
+                notify.dispatch(HostCommand::ShowToast {
+                    message: UiText::verbatim(message),
+                    level: FeedbackLevel::Error,
+                });
+            }
+        });
+    }
     let busy = computed(move || {
         if local_page.get() {
             sending.is_some_and(|s| s.get())
         } else {
             busy.get()
-        }
-    });
-    let error = local.as_ref().map(|s| s.error);
-    let issue = computed(move || {
-        if local_page.get() {
-            error
-                .and_then(|s| s.get())
-                .or_else(|| feedback.and_then(|s| s.get()))
-        } else {
-            None
         }
     });
     view()
@@ -399,14 +416,6 @@ pub(super) fn page(state: Rc<SessionBinding>, host: HostBridge, leaf: Option<u64
             move || {
                 octarium_ui_kit::surface::loading_state(move || {
                     copy.with(|i| i.borrow_mut().tr(MessageId::WorkspaceDraftSendPending, &[]))
-                })
-            },
-        ))
-        .child(when(
-            move || issue.get().is_some(),
-            move || {
-                octarium_ui_kit::surface::pane_notice(style::ColorRole::Warning, move || {
-                    issue.get().unwrap_or_default()
                 })
             },
         ))

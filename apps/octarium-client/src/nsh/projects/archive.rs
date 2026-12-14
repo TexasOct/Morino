@@ -4,7 +4,8 @@ use std::cell::RefCell;
 use nsh_core::{keymap::When, prelude::*};
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
-use octarium_i18n::message::{MessageId, UiValue};
+use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_kit::{
     badge::host_dot,
     button::{ButtonSize, ButtonTone, button, with_availability},
@@ -139,6 +140,9 @@ fn send(
         && let Some(workspace) = connection.feature::<WorkspaceHandle>()
         && let Err(error) = workspace.workspace_archive(request, service, change)
     {
+        state
+            .notifications
+            .try_publish_at(UiText::verbatim(error.clone()), FeedbackLevel::Error);
         state.link.model.update(|m| m.error = Some(error));
     }
 }
@@ -159,6 +163,19 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
         copy.with(|i| i.borrow_mut().tr(id, args))
     };
     let model = state.link.model;
+    let notifications = state.notifications;
+    let reported = RefCell::new(None::<String>);
+    effect(move || {
+        let next = model
+            .with(|m| m.archive.error.clone())
+            .filter(|e| !e.is_empty());
+        if *reported.borrow() != next {
+            if let Some(error) = &next {
+                notifications.try_publish_at(UiText::verbatim(error.clone()), FeedbackLevel::Error);
+            }
+            *reported.borrow_mut() = next;
+        }
+    });
     let archive = use_context::<ArchiveState>().expect("archive state");
     let opened = archive.open;
     let query = signal(String::new());
@@ -408,13 +425,6 @@ pub(in crate::nsh) fn modal(state: Workspace, copy: Locale) -> impl IntoElement 
                                                 .into_element();
                                         }
                                         let failed = projection.error.is_some();
-                                        if let Some(error) = projection.error.clone() {
-                                            content = content.child(notice(
-                                                "alert-circle",
-                                                move || error.clone(),
-                                                ColorRole::Danger,
-                                            ));
-                                        }
                                         let raw_query = query.get();
                                         let selected_host = host_filter.get();
                                         let filtered: Vec<ArchivedEntry> = projection

@@ -48,9 +48,10 @@ Workspace 一起持久化，不注册额外的 Project。已有记录不迁移�
 
 托管 checkout 只能由 daemon 分配：注册请求只带起点 commit（完整的 40/64 位 id），不带
 checkout 路径。worktree 建在 daemon 数据目录下的私有目录里，名字由 daemon 生成，数据
-目录落在源仓库内时拒绝分配。新 checkout 不能接管已有会话，起点项目必须已注册。注册在
-开写前就被拒（无效输入、冲突、找不到）时回滚刚建的 worktree；开写之后才出现的失败不
-假装回滚。
+目录落在源仓库内时拒绝分配。已有的 `worktrees/` 目录若归属于当前用户但权限过宽，会先收紧
+为 owner-only；符号链接或他人拥有的目录仍拒绝分配。新 checkout 不能接管已有会话，起点
+项目必须已注册。注册在开写前就被拒（无效输入、冲突、找不到）时回滚刚建的 worktree；开写
+之后才出现的失败不假装回滚。
 
 - **归档**：`registry.set_workspace_archived` 用 generation + revision 栅栏；归档后的工作区
   从快照与解析中消失（访问返回不可用），恢复只是撤销标记。归档前的预检是

@@ -352,6 +352,10 @@ impl PanelProvider for FileProvider {
 
     fn mount_shell_overlay(&self, host: HostBridge) -> Option<AnyElement> {
         let state = shared_state(&self.state);
+        let feedback_host = host.clone();
+        provide_context(FilesFeedback(Rc::new(move |message, level| {
+            feedback_host.dispatch(HostCommand::ShowToast { message, level });
+        })));
         let mutations = state.mutations.active();
 
         let modal_guard = Rc::new(RefCell::new(None::<GuardLease>));

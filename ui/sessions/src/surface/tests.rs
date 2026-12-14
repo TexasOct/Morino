@@ -710,6 +710,118 @@ mod local_draft {
     }
 
     #[component]
+    fn DraftErrorFixture() -> impl IntoElement {
+        use crate::surface::{DraftCatalog, DraftHost, DraftOrigin, LocalDraft};
+        use octarium_ui_surface::plugin::HostCommand;
+        let commands: Rc<RefCell<Vec<HostCommand>>> = Rc::new(RefCell::new(Vec::new()));
+        let recorded = commands.clone();
+        let host = HostBridge::new(
+            snapshot(),
+            HostDependencies::new(Rc::new(move |command| {
+                recorded.borrow_mut().push(command);
+            })),
+        );
+        let hosts = computed(|| {
+            let registry = octarium_api::ServiceId {
+                backend: key().workspace.backend,
+                epoch: 91,
+            };
+            let origin = DraftOrigin {
+                workspace: None,
+                request: 44,
+                registry: registry.clone(),
+                project: octarium_domain::workspace::ProjectId::from_persisted_path(
+                    std::path::Path::new("/project"),
+                )
+                .unwrap(),
+            };
+            vec![DraftHost {
+                registration: None,
+                label: "Host".into(),
+                registry,
+                projects: vec![("Project".into(), origin)],
+            }]
+        });
+        host.services().register(Rc::new(DraftCatalog {
+            origin: computed(|| None),
+            discover: Rc::new(|_, _| Err("offline settings".into())),
+            branches: Rc::new(|_| Err("no branches".into())),
+        }));
+        let local = LocalDraft::open(ROOT.with_borrow(Clone::clone), hosts);
+        host.services().register(local.clone());
+        DRAFT_ERRORS_COMMANDS.with(|slot| *slot.borrow_mut() = Some(commands));
+        let trigger = local.clone();
+        effect(move || {
+            if trigger.ready.get() && trigger.feedback.get().is_none() {
+                trigger
+                    .feedback
+                    .set(Some("daemon refused the worktree".into()));
+            }
+        });
+        let plugin = SessionsPlugin::new();
+        let mut registry = PluginRegistry::new();
+        registry.install(&plugin).unwrap();
+        registry
+            .provider(SESSION_KIND)
+            .unwrap()
+            .mount_empty(host, 0)
+            .unwrap()
+    }
+
+    thread_local! {
+        static DRAFT_ERRORS_COMMANDS: RefCell<Option<Rc<RefCell<Vec<octarium_ui_surface::plugin::HostCommand>>>>> = const { RefCell::new(None) };
+    }
+
+    #[tokio::test]
+    async fn draft_operation_errors_use_window_toast_without_inline_notice() {
+        use nsh_core::MountItem;
+        let root = tempfile::tempdir().unwrap();
+        ROOT.set(root.path().to_path_buf());
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(900.), Points(700.)),
+        );
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<DraftErrorFixture>(|| ()));
+        let mut texts = Vec::new();
+        for _ in 0..200 {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                for item in batch.items {
+                    if let MountItem::Text { text, .. } = item {
+                        texts.push(text.text.to_string());
+                    }
+                }
+            }
+            let has_toast = DRAFT_ERRORS_COMMANDS.with(|slot| {
+                slot.borrow().as_ref().is_some_and(|commands| {
+                    commands.borrow().iter().any(|command| {
+                        matches!(
+                            command,
+                            octarium_ui_surface::plugin::HostCommand::ShowToast { message, .. }
+                                if message
+                                    == &octarium_i18n::message::UiText::verbatim(
+                                        "daemon refused the worktree"
+                                    )
+                        )
+                    })
+                })
+            });
+            if has_toast {
+                assert!(
+                    !texts
+                        .iter()
+                        .any(|text| text.contains("daemon refused the worktree")),
+                    "draft failures must not render an inline error notice"
+                );
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("draft error toast did not publish");
+    }
+
+    #[component]
     fn HostManageFixture() -> impl IntoElement {
         use crate::surface::{
             DraftCatalog, DraftHost, DraftHostChoice, DraftHostManage, DraftOrigin, LocalDraft,

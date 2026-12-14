@@ -2,7 +2,8 @@
 use std::{cell::Cell, time::Instant};
 
 use octarium_api::BackendError;
-use octarium_i18n::message::{MessageId, UiValue};
+use octarium_i18n::message::{MessageId, UiText, UiValue};
+use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_kit::style::ColorRole;
 
 use super::FileCopy;
@@ -33,37 +34,49 @@ pub fn can_confirm(editable: bool, composing: bool, name: &str) -> bool {
     editable && !composing && valid_name(name)
 }
 
+pub(crate) fn create_feedback(
+    error: Option<&BackendError>,
+    finished: bool,
+    settlement: Option<Settlement<'_>>,
+) -> Option<(UiText, FeedbackLevel)> {
+    let failed = |reason: &str| {
+        (
+            UiText::message(MessageId::FileCreateFailed)
+                .with_arg("reason", UiValue::Text(reason.into())),
+            FeedbackLevel::Error,
+        )
+    };
+    if let Some(settlement) = settlement {
+        return match settlement {
+            Settlement::Succeeded => None,
+            Settlement::Refused(detail) => Some(failed(detail)),
+            Settlement::Unconfirmed => Some((
+                UiText::message(MessageId::FileCreateUnknown),
+                FeedbackLevel::Warning,
+            )),
+        };
+    }
+    if let Some(error) = error {
+        return Some(failed(&error.detail));
+    }
+    if finished {
+        return Some((
+            UiText::message(MessageId::FileCreateUnavailable),
+            FeedbackLevel::Warning,
+        ));
+    }
+    None
+}
+
 pub(crate) fn create_status(
     copy: FileCopy,
     editable: bool,
     name: &str,
-    error: Option<&BackendError>,
-    finished: bool,
-    settlement: Option<Settlement<'_>>,
+    _error: Option<&BackendError>,
+    _finished: bool,
+    _settlement: Option<Settlement<'_>>,
 ) -> (String, ColorRole) {
     let tr = |id| copy.with(|i| i.borrow_mut().tr(id, &[]));
-    let failed = |reason: &str| {
-        let text = copy.with(|i| {
-            i.borrow_mut().tr(
-                MessageId::FileCreateFailed,
-                &[("reason", UiValue::Text(reason.into()))],
-            )
-        });
-        (text, ColorRole::Danger)
-    };
-    if let Some(settlement) = settlement {
-        return match settlement {
-            Settlement::Succeeded => (String::new(), ColorRole::Muted),
-            Settlement::Refused(detail) => failed(detail),
-            Settlement::Unconfirmed => (tr(MessageId::FileCreateUnknown), ColorRole::Warning),
-        };
-    }
-    if let Some(error) = error {
-        return failed(&error.detail);
-    }
-    if finished {
-        return (tr(MessageId::FileCreateUnavailable), ColorRole::Warning);
-    }
     if editable && !name.is_empty() && !valid_name(name) {
         return (tr(MessageId::FileCreateInvalid), ColorRole::Danger);
     }

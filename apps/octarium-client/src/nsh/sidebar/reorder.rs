@@ -10,9 +10,11 @@ use std::{
 use nsh_core::prelude::*;
 use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistryVersion};
 use octarium_domain::workspace::ProjectId;
+use octarium_i18n::message::UiText;
 use octarium_ui_core::store::{
     Patch, ProjectKey, ProjectListOrderIntent, ProjectOrderIntent, Revision, Selector,
 };
+use octarium_ui_kit::design::FeedbackLevel;
 use octarium_ui_workspace::controller::{
     ProjectScope,
     order::{Grouping, MoveProject, MoveWithinProject, OrderView, ProjectListView},
@@ -1009,7 +1011,9 @@ impl Targets {
             }
             result => {
                 if let Err(error) = result {
-                    cx.state.link.model.update(|m| m.error = Some(error));
+                    cx.state
+                        .notifications
+                        .try_publish_at(UiText::verbatim(error), FeedbackLevel::Error);
                 }
                 self.schedule_return_settle(flight.scope, flight.row.target, true);
             }

@@ -159,29 +159,6 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                             )
                                         },
                                     ))
-                                    .child(when(
-                                        move || manager.error.get().is_some(),
-                                        move || {
-                                            view()
-                                                .flex_col()
-                                                .gap(px(space::SM))
-                                                .child(dialog::notice(
-                                                    "alert-circle",
-                                                    move || manager.error.get().unwrap_or_default(),
-                                                    ColorRole::Danger,
-                                                ))
-                                                .child(dialog::actions().child(action(
-                                                    copy,
-                                                    MessageId::NavigatorHostProfilesReload,
-                                                    move || manager.busy.get() || composing(),
-                                                    move || manager.busy.get(),
-                                                    {
-                                                        let reload = reload.clone();
-                                                        move || manager.reload(&reload)
-                                                    },
-                                                )))
-                                        },
-                                    ))
                                     .child(dynamic(move || {
                                         let page = manager.page.get();
                                         let body = view().flex_col().gap(px(space::MD)).w_full();
@@ -218,7 +195,16 @@ pub(in crate::nsh) fn modal(state: ShellState, copy: Locale) -> impl IntoElement
                                                         &form_state,
                                                     )
                                                 } else {
-                                                    body
+                                                    body.child(dialog::actions().child(action(
+                                                        copy,
+                                                        MessageId::NavigatorHostProfilesReload,
+                                                        move || manager.busy.get() || composing(),
+                                                        move || manager.busy.get(),
+                                                        {
+                                                            let reload = reload.clone();
+                                                            move || manager.reload(&reload)
+                                                        },
+                                                    )))
                                                 }
                                             }
                                             Page::Details(target) => {

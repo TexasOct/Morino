@@ -11,7 +11,7 @@ use crate::{
     view::{
         FileCopy,
         files::{CreateTarget, FileCreateKind, form::CreateFields},
-        new_file::{RefreshCreatedDirectory, can_edit, create_status},
+        new_file::{RefreshCreatedDirectory, can_edit, create_feedback, create_status},
     },
 };
 
@@ -236,6 +236,23 @@ impl Naming {
                     settlement,
                 )
             })
+        })
+    }
+
+    pub fn feedback(
+        &self,
+        _copy: FileCopy,
+    ) -> Option<(
+        octarium_i18n::message::UiText,
+        octarium_ui_kit::design::FeedbackLevel,
+    )> {
+        self.report.with(|report| {
+            let settlement = report.execution.as_ref().and_then(Progress::settlement);
+            create_feedback(
+                report.error.as_ref(),
+                report.phase == Some(PreparationPhase::Finished),
+                settlement,
+            )
         })
     }
 

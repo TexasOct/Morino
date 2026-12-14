@@ -887,7 +887,10 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
     thread_local! {
         static SEED: RefCell<Option<SeedState>> = const { RefCell::new(None) };
         static HOST: RefCell<Option<(HostBridge, Signal<bool>)>> = const { RefCell::new(None) };
+        static COMMANDS: RefCell<Vec<octarium_ui_surface::plugin::HostCommand>> =
+            const { RefCell::new(Vec::new()) };
     }
+    COMMANDS.with(|slot| slot.borrow_mut().clear());
     SEED.with(|slot| {
         *slot.borrow_mut() = Some((
             publications,
@@ -914,7 +917,12 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
         snap.connection_epoch = computed(|| 1);
         let ws_json = serde_json::to_string(&workspace).unwrap();
         snap.workspace_id = computed(move || Some(ws_json.clone()));
-        let host = HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {})));
+        let host = HostBridge::new(
+            snap,
+            HostDependencies::new(Rc::new(|command| {
+                COMMANDS.with(|slot| slot.borrow_mut().push(command));
+            })),
+        );
         let binding = FilesBinding::new(Some(Rc::new(MutationBackend {
             publications,
             calls,
@@ -1161,11 +1169,25 @@ fn files_drawer_rename_delete_and_file_tab_rename_wire_mutations_and_guards() {
     let delete_confirm = cap.ids["file-delete-confirm"];
     assert!(core.component_event(delete_confirm, EventKind::Press, &EventPayload::None));
     let deadline = Instant::now() + Duration::from_secs(2);
-    while !cap.texts.values().any(|t| t.contains("disk locked")) {
-        assert!(Instant::now() < deadline, "delete error did not appear");
+    while !COMMANDS.with(|slot| {
+        slot.borrow().iter().any(|command| {
+            matches!(
+                command,
+                octarium_ui_surface::plugin::HostCommand::ShowToast { .. }
+            )
+        })
+    }) {
+        assert!(
+            Instant::now() < deadline,
+            "delete error toast did not appear"
+        );
         rt.block_on(tokio::time::sleep(Duration::from_millis(5)));
         cap.drain(&mut core);
     }
+    assert!(
+        !cap.texts.values().any(|t| t.contains("disk locked")),
+        "operation failures use the window toast instead of an inline status"
+    );
     assert!(host.guards().is_active(GuardKind::ModalConfirm));
 
     *next_result.lock_or_recover() = Ok(());

@@ -26,17 +26,18 @@ pub struct FilesFeedback(
 
 /// Route retained failures through the host without mounting a notice row.
 fn observe_error(read: impl Fn() -> Option<String> + 'static) {
+    observe_error_text(move || read().map(octarium_i18n::message::UiText::verbatim));
+}
+
+fn observe_error_text(read: impl Fn() -> Option<octarium_i18n::message::UiText> + 'static) {
     use nsh_core::prelude::*;
     let notify = use_context::<FilesFeedback>();
     let last = std::cell::RefCell::new(None);
     effect(move || {
-        let next = read().filter(|error| !error.is_empty());
+        let next = read();
         if *last.borrow() != next {
             if let (Some(notify), Some(error)) = (&notify, &next) {
-                (notify.0)(
-                    octarium_i18n::message::UiText::verbatim(error),
-                    octarium_ui_kit::design::FeedbackLevel::Error,
-                );
+                (notify.0)(error.clone(), octarium_ui_kit::design::FeedbackLevel::Error);
             }
             *last.borrow_mut() = next;
         }

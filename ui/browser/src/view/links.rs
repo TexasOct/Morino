@@ -102,15 +102,15 @@ impl Links {
                     }
                     Err(_) => {
                         watched.error.set(true);
-                        if pending.write
-                            && let Some(feedback) = pending.feedback
-                        {
+                        if let Some(feedback) = pending.feedback {
                             feedback.with(|feedback| {
                                 if let Some(feedback) = feedback {
-                                    (feedback.0)(
-                                        UiText::message(M::BrowserLinksWriteFailed),
-                                        FeedbackLevel::Error,
-                                    );
+                                    let message = if pending.write {
+                                        M::BrowserLinksWriteFailed
+                                    } else {
+                                        M::BrowserLinksUnavailable
+                                    };
+                                    (feedback.0)(UiText::message(message), FeedbackLevel::Error);
                                 }
                             });
                         }
@@ -174,6 +174,16 @@ impl Links {
         let is_write = !matches!(action, Action::List);
         let Some(reply) = host.request_links(&scope.inner.workspace, action) else {
             self.error.set(true);
+            if let Some(feedback) = &feedback {
+                feedback.with(|feedback| {
+                    if let Some(feedback) = feedback {
+                        (feedback.0)(
+                            UiText::message(M::BrowserLinksUnavailable),
+                            FeedbackLevel::Error,
+                        );
+                    }
+                });
+            }
             return;
         };
         let generation = self.generation.get_untracked();
@@ -275,16 +285,6 @@ impl Links {
                                                 .on_press(move || self.close()),
                                         ),
                                 )
-                                .child(when(
-                                    move || self.error.get(),
-                                    move || {
-                                        dialog::notice(
-                                            "alert-circle",
-                                            move || tr(M::BrowserLinksUnavailable),
-                                            ColorRole::Danger,
-                                        )
-                                    },
-                                ))
                                 .child(when(
                                     move || !self.loaded.get() && self.pending.get(),
                                     move || {

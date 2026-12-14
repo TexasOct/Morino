@@ -579,6 +579,18 @@ fn create_form_view(
 ) -> impl IntoElement {
     use crate::view::files::form::{CreateForm, FormActions, NameFields, create_form};
     file.mount();
+    let observed = file.clone();
+    let feedback = use_context::<crate::view::FilesFeedback>();
+    let last = RefCell::new(None);
+    effect(move || {
+        let next = observed.feedback(copy);
+        if *last.borrow() != next {
+            if let (Some(feedback), Some((message, level))) = (&feedback, &next) {
+                (feedback.0)(message.clone(), *level);
+            }
+            *last.borrow_mut() = next;
+        }
+    });
     let token = file.token.clone();
     let current_state = state.clone();
     let confirm_state = state.clone();

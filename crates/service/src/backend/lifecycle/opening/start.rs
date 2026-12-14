@@ -505,7 +505,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .session_catalog(&key.session)
             .is_ok_and(|catalog| catalog.requires_runtime_history(&key.session));
-        if let Some(native) = native.filter(|_| !runtime_history) {
+        if !runtime_history && let Some(native) = native {
             let catalog = match self.state.services.runtime.session_catalog(&key.session) {
                 Ok(catalog) => catalog,
                 Err(error) => {
@@ -565,6 +565,49 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     self.opening_history_refused(key, session_error(key, error.code, error.detail));
                 }
             }
+        } else if runtime_history
+            && let Some(native) = native
+            && self
+                .state
+                .sessions
+                .sessions
+                .get(&key.session)
+                .is_some_and(|resource| resource.conversation().history_entries.is_empty())
+            && self
+                .state
+                .history
+                .runtime_cache
+                .exists(&key.session, &native)
+            && let Ok(catalog) = self.state.services.runtime.session_catalog(&key.session)
+            && let Ok(mut producer) = self.state.sessions.opening.producer()
+        {
+            let runtime_cache = self.state.history.runtime_cache.clone();
+            let tx = self.state.sessions.opening.tx.clone();
+            let job_key = key.clone();
+            self.state
+                .services
+                .runtime
+                .opening_workers()
+                .spawn(Box::new(move || {
+                    let outcome = match runtime_cache.load(&job_key.session, &native) {
+                        Ok(Some(cached)) if !cached.entries.is_empty() => {
+                            match catalog.retained_history(&cached.entries, cached.leaf_id) {
+                                Ok(batch) if !batch.entries.is_empty() => {
+                                    Outcome::CachedRuntimeHistory(job_key, native, Box::new(batch))
+                                }
+                                _ => Outcome::PageCleanup,
+                            }
+                        }
+                        _ => Outcome::PageCleanup,
+                    };
+                    producer.submitted = tx
+                        .send(OpeningResult {
+                            id: producer.id,
+                            outcome,
+                        })
+                        .is_ok();
+                    drop(producer);
+                }));
         }
         if let Err(error) = self.start_opening_catalog(key) {
             let resource = self

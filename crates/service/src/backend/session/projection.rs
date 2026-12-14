@@ -810,6 +810,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     resource.settings.finish_if_ready();
                 }
                 self.handoff_prompt_bootstrap_source(id, bootstrap_source, true);
+                self.schedule_runtime_history_cache_save(id);
             } else {
                 self.fail_history_projection(id, current, "Agent omitted history data");
             }

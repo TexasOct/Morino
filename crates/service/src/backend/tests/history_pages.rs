@@ -971,141 +971,270 @@ fn late_page_cannot_cross_incarnation_and_retirement() {
     }
 }
 
+struct RuntimeHistoryCatalog {
+    fake: octarium_agents::test_support::Fake,
+    runtime_history: bool,
+}
+
+impl octarium_agent_protocol::AgentCatalog for RuntimeHistoryCatalog {
+    fn validate_history_identity(
+        &self,
+        _: &octarium_agent_protocol::NativeSessionIdentity,
+    ) -> Result<(), octarium_agent_protocol::AgentCatalogError> {
+        Ok(())
+    }
+    fn requires_runtime_history(&self, _: &SessionId) -> bool {
+        self.runtime_history
+    }
+    fn read_captured(
+        &self,
+        _: &Path,
+        _: &SessionId,
+        _: &octarium_agent_protocol::NativeSessionRef,
+        _: &[u8],
+    ) -> Result<octarium_agent_protocol::CapturedHistory, octarium_agent_protocol::AgentCatalogError>
+    {
+        Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
+    }
+    fn storage_root(
+        &self,
+        workspace: &Path,
+    ) -> Result<PathBuf, octarium_agent_protocol::AgentCatalogError> {
+        self.fake.storage_root(workspace)
+    }
+    fn saved_sessions(
+        &self,
+        workspace: &Path,
+        storage: &Path,
+    ) -> Result<
+        Vec<octarium_agent_protocol::SavedSession>,
+        octarium_agent_protocol::AgentCatalogError,
+    > {
+        self.fake.saved_sessions(workspace, storage)
+    }
+    fn model_catalog(
+        &self,
+        workspace: &Path,
+    ) -> Result<octarium_agent_protocol::ModelCatalog, octarium_agent_protocol::AgentCatalogError>
+    {
+        self.fake.model_catalog(workspace)
+    }
+    fn open_saved(
+        &self,
+        workspace: &Path,
+        expected: &SessionId,
+        native: &octarium_agent_protocol::NativeSessionRef,
+    ) -> Result<octarium_agent_protocol::SavedOpening, octarium_agent_protocol::AgentCatalogError>
+    {
+        self.fake.open_saved(workspace, expected, native)
+    }
+    fn confirmed_identity(
+        &self,
+        local: &SessionId,
+    ) -> Option<octarium_agent_protocol::NativeSessionIdentity> {
+        Some(octarium_agent_protocol::NativeSessionIdentity::new(
+            local.clone(),
+            octarium_agent_protocol::NativeSessionRef::opaque("acp", &local.0),
+        ))
+    }
+    fn open_history_pages(
+        &self,
+        _: &Path,
+        _: &octarium_agent_protocol::NativeSessionIdentity,
+        _: octarium_agent_protocol::HistoryOpenLimits,
+    ) -> Result<
+        Box<dyn octarium_agent_protocol::HistoryPageSource>,
+        octarium_agent_protocol::HistoryPageError,
+    > {
+        Err(octarium_agent_protocol::AgentCatalogError::Unsupported.into())
+    }
+    fn retained_history(
+        &self,
+        entries: &[octarium_domain::session::history::EntryMeta],
+        leaf: Option<String>,
+    ) -> Result<
+        octarium_domain::session::history::HistoryBatch,
+        octarium_agent_protocol::AgentCatalogError,
+    > {
+        use octarium_domain::session::history::{SessionEntry, SessionEntryKind};
+        use octarium_domain::session::message::NormalizedMessage;
+
+        let entries = entries
+            .iter()
+            .map(|meta| {
+                let value = meta.raw.value();
+                let text = value["text"].as_str().unwrap_or_default().to_owned();
+                let mut message = NormalizedMessage::new(
+                    MessageRole::Assistant,
+                    vec![ContentBlock::Text(text)],
+                    serde_json::Value::Null,
+                );
+                message.source_entry_id = meta.id.clone();
+                SessionEntry {
+                    meta: meta.clone(),
+                    kind: SessionEntryKind::Message(message),
+                }
+            })
+            .collect();
+        Ok(octarium_domain::session::history::HistoryBatch {
+            entries,
+            leaf_id: leaf,
+            usage: None,
+            hooks: Vec::new(),
+            hook_retention: None,
+        })
+    }
+}
+
+fn make_runtime_entry(
+    id: &str,
+    parent: Option<&str>,
+    text: &str,
+) -> octarium_domain::session::history::SessionEntry {
+    use octarium_domain::session::history::{EntryMeta, SessionEntry, SessionEntryKind};
+    use octarium_domain::session::message::NormalizedMessage;
+
+    let mut message = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text(text.to_owned())],
+        serde_json::Value::Null,
+    );
+    message.source_entry_id = Some(id.to_owned());
+    SessionEntry {
+        meta: EntryMeta::new(
+            Some(id.to_owned()),
+            parent.map(str::to_owned),
+            None,
+            serde_json::json!({"text": text}),
+        ),
+        kind: SessionEntryKind::Message(message),
+    }
+}
+
+fn runtime_history_batch(count: usize) -> octarium_domain::session::history::HistoryBatch {
+    let mut entries = Vec::with_capacity(count);
+    for index in 0..count {
+        let id = format!("e-{index}");
+        let parent = index.checked_sub(1).map(|prev| format!("e-{prev}"));
+        entries.push(make_runtime_entry(
+            &id,
+            parent.as_deref(),
+            &format!("message-{index}"),
+        ));
+    }
+    octarium_domain::session::history::HistoryBatch {
+        entries,
+        leaf_id: count.checked_sub(1).map(|last| format!("e-{last}")),
+        usage: None,
+        hooks: Vec::new(),
+        hook_retention: None,
+    }
+}
+
+fn open_backend_at_dir(
+    root: &Path,
+    catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>,
+    generation_name: &str,
+) -> Harness {
+    let project_root = root.join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let session_root = root.join("sessions");
+    fs::create_dir_all(&session_root).unwrap();
+    let metadata_path = root.join("ui-metadata.json");
+    let metadata = UiMetadataStore::new(&metadata_path);
+    let drafts = DraftStore::for_metadata_path(&metadata_path);
+    let backend_id = BackendId::parse("local-test").unwrap();
+    let paths = crate::persistence::paths_for_metadata_store(&metadata);
+    let registry = if crate::persistence::load_activation(&paths)
+        .unwrap()
+        .is_some()
+    {
+        WorkspaceRegistryAdapter::open_published(paths, generation_name, backend_id.clone())
+            .unwrap()
+    } else {
+        WorkspaceRegistryAdapter::migrate_and_open(
+            &metadata,
+            &drafts,
+            generation_name,
+            backend_id.clone(),
+        )
+        .unwrap()
+    };
+    let workspace_id = WorkspaceId::parse("ws-main").unwrap();
+    if registry.snapshot().workspaces.is_empty() {
+        let octarium_api::commands::CommandResult::ProjectRegistered(project) = registry
+            .register_project(project_root.clone(), "Project".into(), None)
+            .unwrap()
+        else {
+            panic!("expected project");
+        };
+        registry
+            .register_workspace(WorkspaceDefinition {
+                id: workspace_id.clone(),
+                project_id: project.id,
+                checkout: None,
+                name: "Main".into(),
+                session_ids: vec![],
+            })
+            .unwrap();
+    }
+    let workspace = WorkspaceKey {
+        backend: backend_id,
+        workspace: workspace_id,
+    };
+    let service = crate::backend::allocate_service_id(workspace.backend.clone());
+    let jobs: JobQueue = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+    let trace = Arc::new(Mutex::new(RuntimeTrace::default()));
+    let runtime = RuntimeService::with_runtime(
+        service,
+        FakeRuntime {
+            trace: trace.clone(),
+            ..Default::default()
+        },
+        WorkerSpawner::queued(Arc::clone(&jobs)),
+        session_root,
+    )
+    .with_agent_catalog(catalog);
+    let project_id =
+        <octarium_domain::workspace::ProjectId as crate::workspaces::registry::ProjectIdExt>::from_canonical_root(&project_root).unwrap();
+    let files = FileServiceAdapter::new(
+        WorkspaceService::for_workspace(project_id.as_path(), workspace.workspace.clone()).unwrap(),
+        workspace.clone(),
+    );
+    let config = LocalBackendConfig {
+        backend_id: workspace.backend.clone(),
+        workspace: workspace.clone(),
+        offline_reader: Arc::new(|_| Ok(read_test_offline_settings())),
+        capabilities: octarium_api::Capabilities {
+            sessions: true,
+            settings: true,
+            extensions: true,
+            files: true,
+            file_save: true,
+            workspace_registry: true,
+            request_capacity: std::num::NonZeroUsize::new(REQUEST_CAPACITY).unwrap(),
+            subscription_capacity: std::num::NonZeroUsize::new(256).unwrap(),
+            lifetime: octarium_api::LocalLifetimePolicy::desktop(),
+        },
+    };
+    let (backend, worker) = LocalBackend::new(config, runtime, files, registry);
+    Harness {
+        _dir: tempdir().unwrap(),
+        backend,
+        worker: FixtureWorker {
+            inner: worker,
+            jobs: jobs.clone(),
+        },
+        workspace,
+        project_root,
+        jobs,
+        trace,
+    }
+}
+
 #[test]
 fn runtime_history_catalog_falls_back_to_daemon_retained_pages_and_bookmarks() {
-    use octarium_domain::session::{
-        conversation::HistoryApplyMode,
-        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
-        message::NormalizedMessage,
-    };
-
-    struct RuntimeHistoryCatalog {
-        fake: octarium_agents::test_support::Fake,
-        runtime_history: bool,
-    }
-    impl octarium_agent_protocol::AgentCatalog for RuntimeHistoryCatalog {
-        fn validate_history_identity(
-            &self,
-            _: &octarium_agent_protocol::NativeSessionIdentity,
-        ) -> Result<(), octarium_agent_protocol::AgentCatalogError> {
-            Ok(())
-        }
-        fn requires_runtime_history(&self, _: &SessionId) -> bool {
-            self.runtime_history
-        }
-        fn read_captured(
-            &self,
-            _: &Path,
-            _: &SessionId,
-            _: &octarium_agent_protocol::NativeSessionRef,
-            _: &[u8],
-        ) -> Result<
-            octarium_agent_protocol::CapturedHistory,
-            octarium_agent_protocol::AgentCatalogError,
-        > {
-            Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
-        }
-        fn storage_root(
-            &self,
-            workspace: &Path,
-        ) -> Result<PathBuf, octarium_agent_protocol::AgentCatalogError> {
-            self.fake.storage_root(workspace)
-        }
-        fn saved_sessions(
-            &self,
-            workspace: &Path,
-            storage: &Path,
-        ) -> Result<
-            Vec<octarium_agent_protocol::SavedSession>,
-            octarium_agent_protocol::AgentCatalogError,
-        > {
-            self.fake.saved_sessions(workspace, storage)
-        }
-        fn model_catalog(
-            &self,
-            workspace: &Path,
-        ) -> Result<octarium_agent_protocol::ModelCatalog, octarium_agent_protocol::AgentCatalogError>
-        {
-            self.fake.model_catalog(workspace)
-        }
-        fn open_saved(
-            &self,
-            workspace: &Path,
-            expected: &SessionId,
-            native: &octarium_agent_protocol::NativeSessionRef,
-        ) -> Result<octarium_agent_protocol::SavedOpening, octarium_agent_protocol::AgentCatalogError>
-        {
-            self.fake.open_saved(workspace, expected, native)
-        }
-        fn confirmed_identity(
-            &self,
-            local: &SessionId,
-        ) -> Option<octarium_agent_protocol::NativeSessionIdentity> {
-            Some(octarium_agent_protocol::NativeSessionIdentity::new(
-                local.clone(),
-                octarium_agent_protocol::NativeSessionRef::opaque("acp", &local.0),
-            ))
-        }
-        fn open_history_pages(
-            &self,
-            _: &Path,
-            _: &octarium_agent_protocol::NativeSessionIdentity,
-            _: octarium_agent_protocol::HistoryOpenLimits,
-        ) -> Result<
-            Box<dyn octarium_agent_protocol::HistoryPageSource>,
-            octarium_agent_protocol::HistoryPageError,
-        > {
-            Err(octarium_agent_protocol::AgentCatalogError::Unsupported.into())
-        }
-        fn retained_history(
-            &self,
-            entries: &[EntryMeta],
-            leaf: Option<String>,
-        ) -> Result<HistoryBatch, octarium_agent_protocol::AgentCatalogError> {
-            let entries = entries
-                .iter()
-                .map(|meta| {
-                    let value = meta.raw.value();
-                    let text = value["text"].as_str().unwrap_or_default().to_owned();
-                    let mut message = NormalizedMessage::new(
-                        MessageRole::Assistant,
-                        vec![ContentBlock::Text(text)],
-                        serde_json::Value::Null,
-                    );
-                    message.source_entry_id = meta.id.clone();
-                    SessionEntry {
-                        meta: meta.clone(),
-                        kind: SessionEntryKind::Message(message),
-                    }
-                })
-                .collect();
-            Ok(HistoryBatch {
-                entries,
-                leaf_id: leaf,
-                usage: None,
-                hooks: Vec::new(),
-                hook_retention: None,
-            })
-        }
-    }
-
-    let make_entry = |id: &str, parent: Option<&str>, text: &str| {
-        let mut message = NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text(text.to_owned())],
-            serde_json::Value::Null,
-        );
-        message.source_entry_id = Some(id.to_owned());
-        SessionEntry {
-            meta: EntryMeta::new(
-                Some(id.to_owned()),
-                parent.map(str::to_owned),
-                None,
-                serde_json::json!({"text": text}),
-            ),
-            kind: SessionEntryKind::Message(message),
-        }
-    };
+    use octarium_domain::session::{conversation::HistoryApplyMode, history::HistoryBatch};
 
     for runtime_history in [true, false] {
         let trace = Arc::new(octarium_agents::test_support::Trace::default());
@@ -1161,9 +1290,9 @@ fn runtime_history_catalog_falls_back_to_daemon_retained_pages_and_bookmarks() {
             .apply_history_batch(
                 HistoryBatch {
                     entries: vec![
-                        make_entry("e1", None, "first"),
-                        make_entry("e2", Some("e1"), "second"),
-                        make_entry("e3", Some("e2"), "third"),
+                        make_runtime_entry("e1", None, "first"),
+                        make_runtime_entry("e2", Some("e1"), "second"),
+                        make_runtime_entry("e3", Some("e2"), "third"),
                     ],
                     leaf_id: Some("e3".into()),
                     usage: None,
@@ -1249,4 +1378,334 @@ fn runtime_history_catalog_falls_back_to_daemon_retained_pages_and_bookmarks() {
             ));
         }
     }
+}
+
+#[test]
+fn runtime_history_persists_cache_and_hydrates_on_cold_reopen_before_runtime_attach() {
+    use octarium_agent_protocol::{
+        AgentEnvelope, AgentEvent, AgentObservation, AgentResponse, HistoryAnchor, ResponsePayload,
+        SessionIntent, SessionOperation,
+    };
+
+    let shared_dir = tempdir().unwrap();
+    let trace = Arc::new(octarium_agents::test_support::Trace::default());
+    let catalog = Arc::new(RuntimeHistoryCatalog {
+        fake: octarium_agents::test_support::Fake {
+            key: "acp",
+            saved: vec![SessionId::new("saved")],
+            trace,
+        },
+        runtime_history: true,
+    });
+    let locator = octarium_agent_protocol::NativeSessionRef::opaque("acp", "saved");
+    let key = {
+        let mut h = open_backend_at_dir(shared_dir.path(), catalog.clone(), "gen-one");
+        let key = h.session_key("saved");
+        h.worker
+            .state
+            .services
+            .registry
+            .admit_native_sessions(
+                &h.workspace.workspace,
+                vec![(
+                    key.session.clone(),
+                    octarium_agent_protocol::AgentKey::new("acp"),
+                    octarium_agent_protocol::NativeSessionIdentity::new(
+                        key.session.clone(),
+                        locator.clone(),
+                    ),
+                )],
+            )
+            .unwrap();
+        let open = h
+            .backend
+            .command(Command::OpenSession {
+                session: key.clone(),
+            })
+            .unwrap();
+        h.worker.run_once();
+        assert!(matches!(
+            open.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(_))
+        ));
+        let attach = h
+            .backend
+            .command(Command::EnsureSessionRuntime {
+                session: key.clone(),
+            })
+            .unwrap();
+        h.worker.run_once();
+        h.settle_start(&key.session);
+        assert!(matches!(
+            attach.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(_))
+        ));
+        let generation = h.worker.attached_generation(&key).unwrap();
+        let req = h
+            .worker
+            .send_history_read(
+                &key.session,
+                SessionIntent::ReadHistory {
+                    anchor: HistoryAnchor::Head,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        h.trace.lock().unwrap().neutral_events.push(AgentEnvelope {
+            session_id: key.session.clone(),
+            generation,
+            observation: AgentObservation::synthetic(),
+            kind: AgentEvent::Response(Box::new(AgentResponse {
+                id: Some(req),
+                command: Some(SessionOperation::ReadHistory),
+                success: true,
+                error: None,
+                payload: ResponsePayload::History(Some(runtime_history_batch(600))),
+                selection_metadata: None,
+                output: None,
+            })),
+        });
+        h.worker.state.services.runtime.request_poll();
+        run_jobs(&mut h);
+        h.worker
+            .state
+            .services
+            .runtime
+            .drain(Duration::from_secs(5));
+        h.worker.inner.pump();
+        assert_eq!(
+            h.worker.state.sessions.sessions[&key.session]
+                .conversation()
+                .history_entries
+                .len(),
+            600
+        );
+        h.worker.state.history.cache_writer.flush();
+        assert!(
+            h.worker
+                .state
+                .history
+                .runtime_cache
+                .exists(&key.session, &locator)
+        );
+        key
+    };
+
+    // Cold daemon reopen on the same store directory, before attaching runtime.
+    let mut h2 = open_backend_at_dir(shared_dir.path(), catalog, "gen-one");
+    let open = h2
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h2.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    run_jobs(&mut h2);
+    assert!(
+        h2.worker
+            .state
+            .services
+            .runtime
+            .generation(&key.session)
+            .is_none()
+    );
+    assert_eq!(
+        h2.worker.state.sessions.sessions[&key.session]
+            .conversation()
+            .history_entries
+            .len(),
+        600
+    );
+
+    let tail_req = h2
+        .backend
+        .query(Query::SessionHistoryPage {
+            session: key.clone(),
+            before: None,
+            anchor: None,
+            strict_anchor: false,
+        })
+        .unwrap();
+    h2.worker.inner.run_once();
+    run_jobs(&mut h2);
+    let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(tail))) =
+        tail_req.try_poll().unwrap()
+    else {
+        panic!("expected cached tail page before runtime attach");
+    };
+    assert!(!tail.entries.is_empty());
+    let older_cursor = tail
+        .next_older
+        .clone()
+        .expect("600 entries must produce an older page");
+    let older_req = h2
+        .backend
+        .query(Query::SessionHistoryPage {
+            session: key.clone(),
+            before: Some(older_cursor),
+            anchor: None,
+            strict_anchor: false,
+        })
+        .unwrap();
+    h2.worker.inner.run_once();
+    run_jobs(&mut h2);
+    let RequestPoll::Ready(Ok(QueryResult::SessionHistoryPage(older))) =
+        older_req.try_poll().unwrap()
+    else {
+        panic!("expected cached older page before runtime attach");
+    };
+    assert!(!older.entries.is_empty());
+
+    // Authoritative runtime attach reconciles and updates the persisted cache.
+    let attach = h2
+        .backend
+        .command(Command::EnsureSessionRuntime {
+            session: key.clone(),
+        })
+        .unwrap();
+    h2.worker.run_once();
+    h2.settle_start(&key.session);
+    assert!(matches!(
+        attach.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let generation = h2.worker.attached_generation(&key).unwrap();
+    let req = h2
+        .worker
+        .send_history_read(
+            &key.session,
+            SessionIntent::ReadHistory {
+                anchor: HistoryAnchor::Head,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    h2.trace.lock().unwrap().neutral_events.push(AgentEnvelope {
+        session_id: key.session.clone(),
+        generation,
+        observation: AgentObservation::synthetic(),
+        kind: AgentEvent::Response(Box::new(AgentResponse {
+            id: Some(req),
+            command: Some(SessionOperation::ReadHistory),
+            success: true,
+            error: None,
+            payload: ResponsePayload::History(Some(runtime_history_batch(602))),
+            selection_metadata: None,
+            output: None,
+        })),
+    });
+    h2.worker.state.services.runtime.request_poll();
+    run_jobs(&mut h2);
+    h2.worker
+        .state
+        .services
+        .runtime
+        .drain(Duration::from_secs(5));
+    h2.worker.inner.pump();
+    assert_eq!(
+        h2.worker.state.sessions.sessions[&key.session]
+            .conversation()
+            .history_entries
+            .len(),
+        602
+    );
+    h2.worker.state.history.cache_writer.flush();
+    let cached = h2
+        .worker
+        .state
+        .history
+        .runtime_cache
+        .load(&key.session, &locator)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cached.entries.len(), 602);
+}
+
+#[test]
+fn corrupt_runtime_history_cache_is_ignored_without_failing_open() {
+    let shared_dir = tempdir().unwrap();
+    let trace = Arc::new(octarium_agents::test_support::Trace::default());
+    let catalog = Arc::new(RuntimeHistoryCatalog {
+        fake: octarium_agents::test_support::Fake {
+            key: "acp",
+            saved: vec![SessionId::new("saved")],
+            trace,
+        },
+        runtime_history: true,
+    });
+    let mut h = open_backend_at_dir(shared_dir.path(), catalog, "gen-one");
+    let key = h.session_key("saved");
+    let locator = octarium_agent_protocol::NativeSessionRef::opaque("acp", "saved");
+    h.worker
+        .state
+        .services
+        .registry
+        .admit_native_sessions(
+            &h.workspace.workspace,
+            vec![(
+                key.session.clone(),
+                octarium_agent_protocol::AgentKey::new("acp"),
+                octarium_agent_protocol::NativeSessionIdentity::new(
+                    key.session.clone(),
+                    locator.clone(),
+                ),
+            )],
+        )
+        .unwrap();
+    let cache_path = h
+        .worker
+        .state
+        .history
+        .runtime_cache
+        .entry_path(&key.session, &locator)
+        .unwrap();
+    fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
+    fs::write(&cache_path, b"{corrupt-cache").unwrap();
+
+    let open = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    run_jobs(&mut h);
+    assert!(
+        h.worker
+            .state
+            .sessions
+            .opening
+            .sessions
+            .get(&key.session)
+            .is_some_and(|opening| opening.history_error.is_none())
+    );
+    assert!(
+        h.worker.state.sessions.sessions[&key.session]
+            .conversation()
+            .history_entries
+            .is_empty()
+    );
+    let page_req = h
+        .backend
+        .query(Query::SessionHistoryPage {
+            session: key,
+            before: None,
+            anchor: None,
+            strict_anchor: false,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    run_jobs(&mut h);
+    assert!(matches!(
+        page_req.try_poll().unwrap(),
+        RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Unsupported
+    ));
 }

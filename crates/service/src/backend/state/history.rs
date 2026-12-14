@@ -4,6 +4,10 @@ use super::*;
 /// history from a runtime.
 pub(in crate::backend) struct HistoryState {
     pub(in crate::backend) pages: crate::backend::history::pages::PageReaders,
+    pub(in crate::backend) runtime_cache: octarium_store::persistence::HistoryCacheStore,
+    pub(in crate::backend) cache_writer: crate::backend::history::cache::RuntimeHistoryCacheWriter,
+    pub(in crate::backend) last_cached_fingerprints:
+        HashMap<SessionId, crate::backend::history::cache::CacheFingerprint>,
     pub(in crate::backend) history_refresh: std::collections::HashSet<SessionId>,
     pub(in crate::backend) history_recovery: std::collections::HashSet<SessionId>,
     pub(in crate::backend) deferred_history_reads:

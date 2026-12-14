@@ -5289,7 +5289,6 @@ dependencies = [
  "octarium-host",
  "octarium-logging",
  "octarium-store",
- "rusqlite",
  "rustix",
  "serde",
  "serde_json",

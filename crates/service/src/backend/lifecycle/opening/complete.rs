@@ -100,6 +100,68 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             match outcome.outcome {
                 Outcome::PageCleanup => {}
+                Outcome::CachedRuntimeHistory(key, native, batch) => {
+                    let can_apply =
+                        self.state
+                            .sessions
+                            .sessions
+                            .get(&key.session)
+                            .is_some_and(|resource| {
+                                matches!(
+                                    resource.close_phase(),
+                                    octarium_domain::session::presentation::ClosePhase::Open
+                                ) && !resource.workspace_switch_prepared()
+                                    && resource.conversation().history_entries.is_empty()
+                                    && resource.conversation().timeline.is_empty()
+                            })
+                            && self.session_native_locator(&key.session).as_ref() == Some(&native)
+                            && !self.state.sessions.prompts.contains_key(&key.session);
+                    if can_apply {
+                        let resource = self
+                            .state
+                            .sessions
+                            .sessions
+                            .get_mut(&key.session)
+                            .expect("resource");
+                        let before_sources = resource.transcript_revision().sources;
+                        for entry in &batch.entries {
+                            if let crate::domain::session::history::SessionEntryKind::Message(
+                                message,
+                            ) = &entry.kind
+                            {
+                                resource.cache_first_message(message);
+                            }
+                        }
+                        for effect in
+                            resource.apply_labeled_history_batch(*batch, HistoryApplyMode::Full)
+                        {
+                            let HistoryEffect::SessionName(name) = effect;
+                            resource.set_observed_name(name);
+                        }
+                        let confirmed =
+                            crate::backend::history::retained::snapshot_confirmed_entries(
+                                resource.conversation(),
+                                crate::backend::history::pages::INDEX_RECORDS,
+                            );
+                        let leaf_id = resource.conversation().leaf_id.clone();
+                        let after_sources = resource.transcript_revision().sources;
+                        if !confirmed.is_empty() {
+                            self.state.history.last_cached_fingerprints.insert(
+                                key.session.clone(),
+                                crate::backend::history::cache::CacheFingerprint::from_entries(
+                                    leaf_id, &confirmed,
+                                ),
+                            );
+                        }
+                        if let Some(opening) =
+                            self.state.sessions.opening.sessions.get_mut(&key.session)
+                            && opening.source_revision == before_sources
+                        {
+                            opening.source_revision = after_sources;
+                        }
+                        changed.push(key.session);
+                    }
+                }
                 Outcome::Project(token, result) => {
                     if let Some(Pending::Project(completion)) =
                         self.state.sessions.opening.pending.remove(&token)

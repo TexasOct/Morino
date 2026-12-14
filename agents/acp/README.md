@@ -16,7 +16,7 @@ owning process shutdown and reaping.
 | `permissions/` | SDK responders, bounded pending decisions, deadlines, consumer cancellation |
 | `process.rs` | owned child/process-group termination and child wait |
 | `history.rs` | history mapping |
-| `storage.rs` | native storage references |
+| `storage.rs` | session-private memory-first bounded spill storage (no SQLite) |
 | `agent/runtime.rs` | per-session connection, load/history, launch selection and installed run state |
 | `agent/catalog.rs` | saved-session discovery and the session-free model catalog |
 | `agent/product.rs` | product key, native store and captured process authority |

@@ -2,6 +2,7 @@
 pub mod base;
 mod drafts;
 mod file_operations;
+mod history_cache;
 pub mod instrumentation;
 mod metadata;
 mod preferences;
@@ -17,6 +18,10 @@ pub use drafts::{
     prepare_client_draft_session_dir,
 };
 pub use file_operations::{FileOperationJournal, FileOperationLease};
+pub use history_cache::{
+    CachedRuntimeHistory, HISTORY_CACHE_VERSION, HistoryCacheStore, MAX_CACHE_ENTRIES,
+    MAX_CACHE_FILE_BYTES, MAX_CACHE_FILES, RUNTIME_HISTORY_CACHE_DIR_NAME,
+};
 pub use metadata::{
     MAX_METADATA_BYTES, METADATA_VERSION, MetadataLoadError, MetadataValidationError,
     RecoveryDiagnostic, RecoveryKind, SelectedWorkspaceRestore, UiMetadataStore, UiStateV3,

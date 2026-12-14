@@ -81,6 +81,11 @@ enum Pending {
 
 enum Outcome {
     PageCleanup,
+    CachedRuntimeHistory(
+        SessionKey,
+        octarium_agent_protocol::NativeSessionRef,
+        Box<octarium_domain::session::history::HistoryBatch>,
+    ),
     Preview(u64, Result<QueryResult, BackendError>),
     Project(u64, Result<QueryResult, BackendError>),
     Discovery(

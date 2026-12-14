@@ -1,5 +1,6 @@
 //! History preview and deferred read ownership.
 
+pub(in crate::backend) mod cache;
 mod catchup;
 pub(in crate::backend) mod pages;
 mod preview;

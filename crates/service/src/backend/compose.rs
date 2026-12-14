@@ -73,6 +73,9 @@ impl LocalBackend {
             query_completions: Mutex::default(),
             admission: Mutex::new(lifecycle::Admission::new(sequence.clone())),
         });
+        let runtime_cache = registry.history_cache();
+        let cache_writer =
+            crate::backend::history::cache::RuntimeHistoryCacheWriter::new(runtime_cache.clone());
         let state = BackendState {
             services: ServicesState {
                 workspace: config.workspace,
@@ -110,6 +113,9 @@ impl LocalBackend {
             },
             history: HistoryState {
                 pages: Default::default(),
+                runtime_cache,
+                cache_writer,
+                last_cached_fingerprints: HashMap::new(),
                 history_refresh: Default::default(),
                 history_recovery: Default::default(),
                 deferred_history_reads: HashMap::new(),

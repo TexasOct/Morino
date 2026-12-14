@@ -211,6 +211,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             },
         );
         let tx = self.state.sessions.opening.tx.clone();
+        let runtime_cache = self.state.history.runtime_cache.clone();
         self.state
             .services
             .runtime
@@ -222,15 +223,25 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             Err(octarium_agent_protocol::HistoryPageError::Catalog(
                                 octarium_agent_protocol::AgentCatalogError::Unsupported,
                             )) => {
-                                if let Some((entries, runtime_attached)) = retained_fallback
-                                    && (!entries.is_empty() || runtime_attached)
-                                {
-                                    return Ok(Box::new(
-                                        crate::backend::history::retained::RetainedHistoryPageSource::new(
-                                            entries,
-                                            catalog.clone(),
-                                        ),
-                                    ));
+                                if let Some((entries, runtime_attached)) = retained_fallback {
+                                    let entries = if !entries.is_empty() {
+                                        entries
+                                    } else if let Ok(Some(cached)) = runtime_cache
+                                        .load(&fence.key.session, &fence.native.locator)
+                                        && !cached.entries.is_empty()
+                                    {
+                                        cached.entries
+                                    } else {
+                                        entries
+                                    };
+                                    if !entries.is_empty() || runtime_attached {
+                                        return Ok(Box::new(
+                                            crate::backend::history::retained::RetainedHistoryPageSource::new(
+                                                entries,
+                                                catalog.clone(),
+                                            ),
+                                        ));
+                                    }
                                 }
                                 Err(octarium_agent_protocol::HistoryPageError::Catalog(
                                     octarium_agent_protocol::AgentCatalogError::Unsupported,

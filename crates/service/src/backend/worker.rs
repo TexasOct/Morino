@@ -240,6 +240,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let mut history_probes = 8;
         let mut history_scan = 64;
         let mut ended_history_checks: Vec<(SessionId, u64)> = Vec::new();
+        let mut cache_save_sessions: Vec<SessionId> = Vec::new();
         while let Some(event) =
             self.take_admitted_runtime_event(&mut history_probes, &mut history_scan)
         {
@@ -332,6 +333,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         let ended = matches!(&event.kind,
                             crate::runtime::RuntimeEventKind::Session(pi_event)
                                 if matches!(pi_event, octarium_domain::session::event::SessionEvent::MessageEnd { .. }));
+                        let history_updated = matches!(
+                            &event.kind,
+                            crate::runtime::RuntimeEventKind::HistoryEntryUpdated(_)
+                                | crate::runtime::RuntimeEventKind::HistoryBootstrapEntryUpdated(_)
+                        );
                         let editor_text = match &event.kind {
                             crate::runtime::RuntimeEventKind::Session(
                                 octarium_domain::session::event::SessionEvent::ExtensionEditorText {
@@ -384,6 +390,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                     && !ended_history_checks.contains(&(id.clone(), generation))
                                 {
                                     ended_history_checks.push((id.clone(), generation));
+                                }
+                                if (settled || history_updated)
+                                    && !cache_save_sessions.contains(&id)
+                                {
+                                    cache_save_sessions.push(id.clone());
                                 }
                             }
                             if extension_arrived
@@ -483,6 +494,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         for (id, generation) in ended_history_checks {
             self.observe_ended_history(&id, generation);
+        }
+        for id in cache_save_sessions {
+            self.schedule_runtime_history_cache_save(&id);
         }
         self.finish_queue_response_drains();
         if self.state.queue.queue_reconciliation.reclaim_withdrawn() {

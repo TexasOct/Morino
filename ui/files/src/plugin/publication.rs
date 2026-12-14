@@ -36,8 +36,23 @@ impl Publisher {
         self.slot.try_take()
     }
 
+    pub(super) fn try_take_for_scope(
+        &self,
+        scope: &ScopeStamp,
+    ) -> Option<Scoped<FilesPublication>> {
+        self.slot.try_take_if(|pending| pending.matches(scope))
+    }
+
     pub(super) fn snapshot(&self) -> Scoped<FilesPublication> {
         self.latest.lock_or_recover().clone()
+    }
+
+    pub(super) fn snapshot_for_scope(
+        &self,
+        scope: &ScopeStamp,
+    ) -> Option<Scoped<FilesPublication>> {
+        let latest = self.latest.lock_or_recover();
+        latest.scope.matches(scope).then(|| latest.clone())
     }
 
     pub(super) fn publish(&self, scope: ScopeStamp, next: FilesPublication) -> bool {

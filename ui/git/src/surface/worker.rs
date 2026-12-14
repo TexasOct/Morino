@@ -31,7 +31,7 @@ impl GitBinding {
         })
     }
 
-    fn poll(&self, scope: &ScopeStamp) {
+    pub(super) fn poll(&self, scope: &ScopeStamp) {
         let Some(handle) = &self.handle else { return };
         let publication = handle.try_take();
         let changed = self.scope.with_untracked(|old| !old.matches(scope));
@@ -39,11 +39,22 @@ impl GitBinding {
             if changed {
                 self.scope.set(scope.clone());
             }
+            let mut applied_view = false;
             if let Some(scoped) = publication {
                 let accept_view = scoped.scope.matches(scope);
+                if changed && !accept_view {
+                    self.state.clear_view();
+                }
                 self.state.apply_frame(scoped.value, accept_view);
+                applied_view = accept_view;
             } else if changed {
                 self.state.clear_view();
+            }
+            if changed
+                && !applied_view
+                && let Some(scoped) = handle.snapshot_for_scope(scope)
+            {
+                self.state.apply_frame(scoped.value, true);
             }
         });
     }

@@ -13,9 +13,7 @@ use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_domain::files::FileOperationError;
 #[cfg(any(test, feature = "test-support"))]
 use octarium_sync::PoisonExt;
-#[cfg(any(test, feature = "test-support"))]
-use octarium_ui_core::runtime::scope::ScopeStamp;
-use octarium_ui_core::runtime::scope::Scoped;
+use octarium_ui_core::runtime::scope::{ScopeStamp, Scoped};
 use octarium_ui_core::runtime::worker::RuntimeEnv;
 
 use super::publication::{FilesPublication, Publisher};
@@ -162,8 +160,16 @@ impl FilesPublications {
         self.publisher.try_take()
     }
 
+    pub fn try_take_for_scope(&self, scope: &ScopeStamp) -> Option<Scoped<FilesPublication>> {
+        self.publisher.try_take_for_scope(scope)
+    }
+
     pub fn snapshot(&self) -> Scoped<FilesPublication> {
         self.publisher.snapshot()
+    }
+
+    pub fn snapshot_for_scope(&self, scope: &ScopeStamp) -> Option<Scoped<FilesPublication>> {
+        self.publisher.snapshot_for_scope(scope)
     }
 
     /// One workspace's editor, when the registry is not held elsewhere.
@@ -185,8 +191,16 @@ impl<O: FilesWorkspaceOwner> FilesHandle<O> {
         self.publisher.try_take()
     }
 
+    pub fn try_take_for_scope(&self, scope: &ScopeStamp) -> Option<Scoped<FilesPublication>> {
+        self.publisher.try_take_for_scope(scope)
+    }
+
     pub fn snapshot(&self) -> Scoped<FilesPublication> {
         self.publisher.snapshot()
+    }
+
+    pub fn snapshot_for_scope(&self, scope: &ScopeStamp) -> Option<Scoped<FilesPublication>> {
+        self.publisher.snapshot_for_scope(scope)
     }
 
     pub fn install_preferences(&self, preferences: Arc<dyn FileTreePreferencesStore>) {

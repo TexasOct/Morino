@@ -291,3 +291,166 @@ fn git_worker_registers_state_and_tracks_overview_demand() {
     }
     env.stop.store(true, std::sync::atomic::Ordering::Release);
 }
+
+#[test]
+fn poll_rehydrates_view_from_snapshot_clears_stale_view_and_dedups_by_scope() {
+    use octarium_api::ServiceId;
+    use octarium_ui_core::runtime::{scope::ScopeStamp, worker::RuntimeEnv};
+    use std::{
+        collections::HashMap,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicU64},
+        },
+    };
+
+    use super::worker::GitBinding;
+    use crate::{
+        plugin::{GitHandle, GitPublication},
+        reader::{GitScope, GitView, WorkspaceGitSummary},
+    };
+
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
+
+    let env = RuntimeEnv {
+        request: Arc::new(AtomicU64::new(1)),
+        stop: Arc::new(AtomicBool::new(false)),
+        worker_notify: Arc::new(tokio::sync::Notify::new()),
+        ui_wake: Arc::new(tokio::sync::Notify::new()),
+        client_directory: std::env::temp_dir(),
+    };
+    let handle = GitHandle::for_test(env);
+    let binding = GitBinding::new(Some(handle.clone()), &nsh_core::prelude::Owner::current());
+
+    let backend_id = BackendId::parse("local").unwrap();
+    let service = ServiceId {
+        backend: backend_id.clone(),
+        epoch: 1,
+    };
+    let ws_a = WorkspaceKey {
+        backend: backend_id.clone(),
+        workspace: WorkspaceId::new(),
+    };
+    let ws_b = WorkspaceKey {
+        backend: backend_id.clone(),
+        workspace: WorkspaceId::new(),
+    };
+    let ws_c = WorkspaceKey {
+        backend: backend_id,
+        workspace: WorkspaceId::new(),
+    };
+    let scope_a = ScopeStamp {
+        request: 1,
+        service: Some(service.clone()),
+        workspace: Some(ws_a.clone()),
+    };
+    let scope_b = ScopeStamp {
+        request: 2,
+        service: Some(service.clone()),
+        workspace: Some(ws_b.clone()),
+    };
+    let scope_c = ScopeStamp {
+        request: 3,
+        service: Some(service),
+        workspace: Some(ws_c.clone()),
+    };
+
+    let pub_a = GitPublication {
+        view: GitView {
+            scope: Some(GitScope {
+                workspace: ws_a.clone(),
+                request: 1,
+                incarnation: 1,
+            }),
+            ..GitView::default()
+        },
+        summaries: HashMap::new(),
+    };
+    assert!(handle.publish_for_test(scope_a.clone(), pub_a));
+    binding.poll(&scope_a);
+    assert_eq!(
+        binding.state.view().scope.as_ref().map(|s| &s.workspace),
+        Some(&ws_a)
+    );
+
+    let summary_b = WorkspaceGitSummary {
+        branch: Some("feat/b".to_owned()),
+        worktree: std::path::PathBuf::from("/repo-b"),
+        linked_worktree: false,
+    };
+    let pub_b = GitPublication {
+        view: GitView {
+            scope: Some(GitScope {
+                workspace: ws_b.clone(),
+                request: 2,
+                incarnation: 1,
+            }),
+            ..GitView::default()
+        },
+        summaries: HashMap::from([(ws_b.clone(), summary_b)]),
+    };
+    assert!(handle.publish_for_test(scope_b.clone(), pub_b));
+
+    // Poll on scope A consumes B's publication for global summaries while keeping A's view.
+    binding.poll(&scope_a);
+    assert_eq!(
+        binding.state.view().scope.as_ref().map(|s| &s.workspace),
+        Some(&ws_a)
+    );
+    assert_eq!(
+        binding
+            .state
+            .summaries()
+            .get(&ws_b)
+            .and_then(|s| s.branch.as_deref()),
+        Some("feat/b")
+    );
+
+    // Switching UI to scope B re-hydrates B's view from Publisher::snapshot_for_scope.
+    binding.poll(&scope_b);
+    assert_eq!(
+        binding.state.view().scope.as_ref().map(|s| &s.workspace),
+        Some(&ws_b)
+    );
+
+    // Equal value published under a new ScopeStamp (C) must NOT be deduplicated away.
+    let empty_pub = GitPublication::default();
+    assert!(handle.publish_for_test(scope_b.clone(), empty_pub.clone()));
+    assert!(!handle.publish_for_test(scope_b.clone(), empty_pub.clone()));
+    assert!(handle.publish_for_test(scope_c.clone(), empty_pub));
+
+    // Re-publish B right before switching to C: polling C clears B's view instead of leaking it.
+    let stale_b = GitPublication {
+        view: GitView {
+            scope: Some(GitScope {
+                workspace: ws_b.clone(),
+                request: 2,
+                incarnation: 1,
+            }),
+            ..GitView::default()
+        },
+        summaries: HashMap::from([(
+            ws_c.clone(),
+            WorkspaceGitSummary {
+                branch: Some("main-c".to_owned()),
+                worktree: std::path::PathBuf::from("/repo-c"),
+                linked_worktree: false,
+            },
+        )]),
+    };
+    assert!(handle.publish_for_test(scope_b, stale_b));
+    binding.poll(&scope_c);
+    assert!(
+        binding.state.view().scope.is_none(),
+        "stale B view must be cleared when switching to C"
+    );
+    assert_eq!(
+        binding
+            .state
+            .summaries()
+            .get(&ws_c)
+            .and_then(|s| s.branch.as_deref()),
+        Some("main-c")
+    );
+}

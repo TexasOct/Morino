@@ -3,7 +3,10 @@
 use std::rc::Rc;
 
 use octarium_api::ServiceId;
-use octarium_ui_core::runtime::{scope::Scoped, worker::RuntimeEnv};
+use octarium_ui_core::runtime::{
+    scope::{ScopeStamp, Scoped},
+    worker::RuntimeEnv,
+};
 use tokio::sync::mpsc;
 
 use super::publication::{GitPublication, Publisher};
@@ -50,5 +53,24 @@ impl GitHandle {
 
     pub fn snapshot(&self) -> GitPublication {
         self.publisher.snapshot()
+    }
+
+    pub fn snapshot_for_scope(&self, scope: &ScopeStamp) -> Option<Scoped<GitPublication>> {
+        self.publisher.snapshot_for_scope(scope)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(env: RuntimeEnv) -> Self {
+        Self {
+            demand: OverviewDemand::default(),
+            intents: mpsc::channel(4).0,
+            publisher: Publisher::new(env.ui_wake.clone()),
+            env,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_for_test(&self, scope: ScopeStamp, publication: GitPublication) -> bool {
+        self.publisher.publish(scope, publication)
     }
 }

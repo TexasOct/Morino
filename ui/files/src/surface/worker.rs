@@ -183,10 +183,15 @@ impl FilesBinding {
         (self.create.accepts)(self.create_observation(), service, target)
     }
 
-    fn poll(&self, scope: &ScopeStamp) {
+    pub(super) fn poll(&self, scope: &ScopeStamp) {
         let Some(backend) = &self.backend else { return };
-        let publication = backend.publications().try_take();
+        let publications = backend.publications();
         let changed = self.scope.with_untracked(|old| !old.matches(scope));
+        let publication = publications.try_take_for_scope(scope).or_else(|| {
+            changed
+                .then(|| publications.snapshot_for_scope(scope))
+                .flatten()
+        });
         batch(|| {
             if changed {
                 backend.withdraw_file_create();
@@ -195,9 +200,7 @@ impl FilesBinding {
                 self.editor_error.set(None);
                 self.line_jump.set(None);
             }
-            if let Some(scoped) = publication
-                && scoped.scope.matches(scope)
-            {
+            if let Some(scoped) = publication {
                 self.view.set(scoped.value.view);
                 self.editor_error.set(scoped.value.editor_error);
             }

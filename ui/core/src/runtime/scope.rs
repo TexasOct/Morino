@@ -110,6 +110,15 @@ impl<T> PublicationSlot<T> {
         self.latest.try_lock().ok()?.take()
     }
 
+    pub fn try_take_if(&self, accept: impl FnOnce(&ScopeStamp) -> bool) -> Option<Scoped<T>> {
+        let mut guard = self.latest.try_lock().ok()?;
+        guard
+            .as_ref()
+            .is_some_and(|pending| accept(&pending.scope))
+            .then(|| guard.take())
+            .flatten()
+    }
+
     pub fn take(&self) -> Option<Scoped<T>> {
         self.latest.lock_or_recover().take()
     }
@@ -236,16 +245,27 @@ mod tests {
             assert_eq!(
                 taken,
                 Scoped {
-                    scope: scope_b,
+                    scope: scope_b.clone(),
                     value: "second",
                 }
             );
             assert!(slot.take().is_none());
             assert!(slot.try_take().is_none());
 
-            slot.publish(scope_a, "cleared");
+            slot.publish(scope_a.clone(), "cleared");
             slot.clear();
             assert!(slot.take().is_none());
+
+            slot.publish(scope_b.clone(), "scoped");
+            assert!(slot.try_take_if(|s| s.matches(&scope_a)).is_none());
+            assert_eq!(
+                slot.try_take_if(|s| s.matches(&scope_b)),
+                Some(Scoped {
+                    scope: scope_b,
+                    value: "scoped",
+                })
+            );
+            assert!(slot.try_take().is_none());
         });
     }
 }

@@ -559,6 +559,7 @@ pub struct FrameState {
     instances: BTreeMap<InstanceKey, Instance>,
     main_page: Option<InstanceKey>,
     drawer: DrawerState,
+    layout_generation: u64,
     close_queue: CloseQueue,
     close_errors: Vec<(InstanceKey, String)>,
     toasts: Vec<(UiText, FeedbackLevel)>,
@@ -591,6 +592,7 @@ impl FrameState {
             instances: BTreeMap::new(),
             main_page: None,
             drawer: DrawerState::default(),
+            layout_generation: 0,
             close_queue: CloseQueue::new(),
             close_errors: Vec::new(),
             toasts: Vec::new(),
@@ -675,6 +677,10 @@ impl FrameState {
 
     pub fn maximized_leaf(&self) -> Option<LeafId> {
         self.maximized
+    }
+
+    pub fn layout_generation(&self) -> u64 {
+        self.layout_generation
     }
 
     pub fn drawer(&self) -> &DrawerState {
@@ -1900,6 +1906,7 @@ impl FrameState {
         self.close_queue = CloseQueue::new();
         self.close_errors.clear();
         self.drawer = DrawerState::default();
+        self.layout_generation = self.layout_generation.wrapping_add(1);
         self.toasts.clear();
         self.modals.clear();
         self.pending_workspace = None;

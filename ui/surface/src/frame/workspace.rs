@@ -59,6 +59,14 @@ fn project(state: &FrameState, retained: &RetainedLayerHost) -> FrameLayers {
     }
 }
 
+fn active_drawer_instance(state: &FrameState) -> Option<InstanceKey> {
+    let id = state.drawer().active?;
+    state
+        .instances()
+        .find(|instance| instance.slot == SurfaceSlot::RightDrawer && instance.kind == id)
+        .map(|instance| instance.key.clone())
+}
+
 /// The engine a client mounts: state plus its one retained host.
 pub struct WorkspaceFrame {
     state: FrameState,
@@ -66,6 +74,8 @@ pub struct WorkspaceFrame {
     layers: FrameLayers,
     chrome_version: u64,
     drawer_version: u64,
+    last_layout_generation: u64,
+    last_drawer_instance: Option<InstanceKey>,
     last_main_page: Option<InstanceKey>,
     last_pending_close: usize,
 }
@@ -75,6 +85,8 @@ impl WorkspaceFrame {
         let mut retained = RetainedLayerHost::default();
         retained.sync(&state);
         let layers = project(&state, &retained);
+        let last_layout_generation = state.layout_generation();
+        let last_drawer_instance = active_drawer_instance(&state);
         let last_main_page = state.main_page().cloned();
         let last_pending_close = state.close_queue().pending();
         Self {
@@ -83,6 +95,8 @@ impl WorkspaceFrame {
             layers,
             chrome_version: 0,
             drawer_version: 0,
+            last_layout_generation,
+            last_drawer_instance,
             last_main_page,
             last_pending_close,
         }
@@ -92,11 +106,14 @@ impl WorkspaceFrame {
     pub fn sync(&mut self) {
         self.retained.sync(&self.state);
         let next = project(&self.state, &self.retained);
+        let layout_generation = self.state.layout_generation();
+        let drawer_instance = active_drawer_instance(&self.state);
         let main_page = self.state.main_page().cloned();
         let pending_close = self.state.close_queue().pending();
         let chrome_changed = self.layers.cards != next.cards
             || self.layers.maximized != next.maximized
             || self.layers.active_leaf != next.active_leaf
+            || self.last_layout_generation != layout_generation
             || self.last_main_page != main_page
             || self.last_pending_close != pending_close;
         if chrome_changed {
@@ -105,11 +122,15 @@ impl WorkspaceFrame {
         let drawer_changed = self.layers.drawer.mode != next.drawer.mode
             || self.layers.drawer.visible != next.drawer.visible
             || self.layers.drawer.segments != next.drawer.segments
+            || self.last_drawer_instance != drawer_instance
+            || self.last_layout_generation != layout_generation
             || self.last_main_page != main_page;
         if drawer_changed {
             self.drawer_version = self.drawer_version.wrapping_add(1);
         }
         self.layers = next;
+        self.last_layout_generation = layout_generation;
+        self.last_drawer_instance = drawer_instance;
         self.last_main_page = main_page;
         self.last_pending_close = pending_close;
     }

@@ -1987,3 +1987,202 @@ fn restore_drops_rejected_persisted_resources_and_collapses_empty_splits() {
         );
     });
 }
+
+#[test]
+fn switching_workspaces_with_same_active_drawer_remounts_drawer_with_live_visibility() {
+    type ProbeMounts = Rc<RefCell<Vec<(Option<String>, Memo<bool>)>>>;
+    type ProbeVisibility = Rc<RefCell<Vec<(Option<String>, bool)>>>;
+    type ProbeFrame = Rc<RefCell<crate::frame::WorkspaceFrame>>;
+
+    struct DrawerProbeProvider {
+        mounts: ProbeMounts,
+    }
+
+    struct DrawerProbeInstance {
+        host: HostBridge,
+        mounts: ProbeMounts,
+    }
+
+    impl PanelProvider for DrawerProbeProvider {
+        fn descriptor(&self) -> PanelDescriptor {
+            PanelDescriptor::new(
+                "mock.drawer.probe",
+                SurfaceSlot::RightDrawer,
+                MountMode::Inline,
+            )
+            .with_drawer(DrawerSpec::new(
+                "mock.drawer.probe",
+                octarium_i18n::message::MessageId::FilePanelHeading,
+                "files",
+                10,
+            ))
+        }
+
+        fn merge_key(&self, _resource: &ResourceKey) -> Option<String> {
+            Some("probe.drawer".to_owned())
+        }
+
+        fn instantiate(&self, _resource: ResourceKey, host: HostBridge) -> Box<dyn PanelInstance> {
+            Box::new(DrawerProbeInstance {
+                host,
+                mounts: self.mounts.clone(),
+            })
+        }
+    }
+
+    impl PanelInstance for DrawerProbeInstance {
+        fn mount(&self) -> AnyElement {
+            let scope = self.host.snapshot.workspace_id.get_untracked();
+            let visible = self.host.snapshot.visible;
+            self.mounts.borrow_mut().push((scope, visible));
+            view()
+                .test_id("probe-drawer-body")
+                .style_when(move || !visible.get(), |s| s.hidden())
+                .into_element()
+        }
+    }
+
+    thread_local! {
+        static PROBE_MOUNTS: RefCell<Option<ProbeMounts>> = const { RefCell::new(None) };
+        static PROBE_VISIBILITY: RefCell<Option<ProbeVisibility>> = const { RefCell::new(None) };
+        static PROBE_FRAME: RefCell<Option<ProbeFrame>> = const { RefCell::new(None) };
+    }
+
+    #[component]
+    fn DrawerSwitchHarness() -> impl IntoElement {
+        let workspace_id = signal(Some("ws-a".to_owned()));
+        let mut snap = test_snapshot();
+        snap.workspace_id = computed(move || workspace_id.get());
+        let mounts = Rc::new(RefCell::new(Vec::new()));
+        let visibility = Rc::new(RefCell::new(Vec::new()));
+        PROBE_MOUNTS.with(|cell| *cell.borrow_mut() = Some(mounts.clone()));
+        PROBE_VISIBILITY.with(|cell| *cell.borrow_mut() = Some(visibility.clone()));
+
+        let mut registry = PluginRegistry::new();
+        registry
+            .register_provider(Rc::new(DrawerProbeProvider {
+                mounts: mounts.clone(),
+            }))
+            .unwrap();
+        let mut state = FrameState::new(
+            registry,
+            snap,
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        state.show_drawer("mock.drawer.probe").unwrap();
+        let doc_b = {
+            let mut doc = FrameLayoutDocument::capture(&state);
+            doc.workspace_scope = Some("ws-b".to_owned());
+            doc
+        };
+
+        let frame = Rc::new(RefCell::new(crate::frame::WorkspaceFrame::new(state)));
+        PROBE_FRAME.with(|cell| *cell.borrow_mut() = Some(frame.clone()));
+        let revision = signal(0_u64);
+        let switch_frame = frame.clone();
+        view()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Switch to ws-b")
+                    .on_press(move || {
+                        workspace_id.set(Some("ws-b".to_owned()));
+                        switch_frame.borrow_mut().restore_layout(&doc_b).unwrap();
+                        revision.update(|r| *r = r.wrapping_add(1));
+                    }),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Verify visibility")
+                    .on_press(move || {
+                        *visibility.borrow_mut() = mounts
+                            .borrow()
+                            .iter()
+                            .map(|(scope, visible)| (scope.clone(), visible.get_untracked()))
+                            .collect();
+                    }),
+            )
+            .child(crate::frame::WorkspaceFrame::mount(
+                frame,
+                revision.read_only(),
+            ))
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(1200.0), Points(800.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<DrawerSwitchHarness>(|| ()));
+    core.run_component_tasks();
+
+    let mut switch_id = None;
+    let mut verify_id = None;
+    for item in core.commit().unwrap().items {
+        if let MountItem::ViewProps { id, props } = item {
+            if props.accessibility.label.as_deref() == Some("Switch to ws-b") {
+                switch_id = Some(id);
+            } else if props.accessibility.label.as_deref() == Some("Verify visibility") {
+                verify_id = Some(id);
+            }
+        }
+    }
+    let mounts = PROBE_MOUNTS.with(|cell| cell.borrow_mut().take().unwrap());
+    let visibility = PROBE_VISIBILITY.with(|cell| cell.borrow_mut().take().unwrap());
+    let frame = PROBE_FRAME.with(|cell| cell.borrow_mut().take().unwrap());
+    let version_before = frame.borrow().drawer_version();
+
+    let verify = verify_id.expect("verify button mounted");
+    assert!(core.component_event(
+        verify,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    core.run_component_tasks();
+    let _ = core.commit();
+    assert_eq!(*visibility.borrow(), vec![(Some("ws-a".to_owned()), true)]);
+
+    let switch = switch_id.expect("switch button mounted");
+    assert!(core.component_event(
+        switch,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    core.run_component_tasks();
+    core.commit().unwrap();
+
+    assert!(
+        frame.borrow().drawer_version() > version_before,
+        "drawer_version must advance when switching workspaces with same active drawer"
+    );
+    assert_eq!(
+        mounts.borrow().len(),
+        2,
+        "drawer must remount when workspace instance changes"
+    );
+
+    assert!(core.component_event(
+        verify,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    core.run_component_tasks();
+    let _ = core.commit();
+    assert_eq!(
+        *visibility.borrow(),
+        vec![
+            (Some("ws-a".to_owned()), false),
+            (Some("ws-b".to_owned()), true),
+        ],
+        "retired ws-a drawer visible memo must drop to false and new ws-b drawer visible memo must be true"
+    );
+
+    let active_drawer_key = frame
+        .borrow()
+        .state()
+        .instances()
+        .find(|i| i.slot == SurfaceSlot::RightDrawer)
+        .map(|i| i.key.clone())
+        .unwrap();
+    assert_eq!(active_drawer_key.workspace_scope.as_deref(), Some("ws-b"));
+}

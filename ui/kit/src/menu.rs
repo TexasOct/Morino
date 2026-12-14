@@ -70,6 +70,19 @@ fn menu_item_content(icon_name: Option<&str>, label_el: impl IntoElement) -> Vie
     menu_item_leading_content(leading, label_el)
 }
 
+/// Reactive menu item whose leading artwork follows the same state as its label.
+pub fn reactive_menu_item_with_leading(
+    leading: impl Fn() -> AnyElement + 'static,
+    label: impl Fn() -> String + Copy + 'static,
+) -> MenuItemElement {
+    menu_item_shell()
+        .accessibility_label(move || Some(label().into()))
+        .child(menu_item_leading_content(
+            Some(dynamic(leading)),
+            text(label).flex_1().min_w(px(0.0)).truncate(),
+        ))
+}
+
 /// Menu item accepting arbitrary leading artwork/icon element while preserving uniform check alignment.
 pub fn menu_item_with_leading(
     leading: impl IntoElement,

@@ -919,6 +919,9 @@ pub mod dimension {
     pub const COMPOSER_POPUP_INSET: f32 = 5.25;
     pub const MENU_ICON: f32 = 14.0;
     pub const MENU_MIN_WIDTH: f32 = 216.0;
+    /// Session chooser width: enough for a readable title without letting a
+    /// long prompt expand the popup across the window.
+    pub const SESSION_CHOOSER_POPUP: f32 = 360.0;
     /// The smallest window extent that can bound a popup or dialog at all.
     ///
     /// A host that draws the app inside a window of its own reports *that*

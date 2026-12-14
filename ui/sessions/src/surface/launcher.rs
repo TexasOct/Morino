@@ -1,12 +1,12 @@
-//! Session selection and creation remain available in an empty workspace.
+//! Session selection remains available in an empty workspace.
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText};
-use octarium_ui_kit::menu::reactive_menu_item;
+use octarium_ui_kit::menu::{fit_menu_body, fit_menu_popup_style, reactive_menu_item_with_leading};
 use octarium_ui_kit::{
     design::FeedbackLevel,
-    style::{self, ModernStyled, space},
+    style::{self, StatusLight, dimension, space},
 };
 use octarium_ui_surface::{
     frame::navigation_blocked,
@@ -100,24 +100,22 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
                 .collect::<Vec<_>>()
         })
     });
-    let handle = state.handle.clone();
-    let available = handle.is_some();
-    let sending = state.drafts.busy;
-    let unavailable = computed(move || {
-        !available
-            || sending.get()
-            || awaiting.get().is_some()
-            || scope.with(|s| s.workspace.is_none() || s.service.is_none())
-            || store.with(|s| s.creating.is_some())
-    });
-    let disabled = move || blocked.get() || unavailable.get();
+    let menu_height = signal(None::<f32>);
+    let status_state = state.clone();
     view()
         .flex_row()
         .items_center()
         .gap(px(space::XS))
         .child(
             octarium_ui_kit::occlusion::menu()
-                .popup_style(|s| s.modern_menu_card())
+                .popup_style(move |s| {
+                    fit_menu_popup_style(
+                        s,
+                        menu_height,
+                        dimension::MENU_MIN_WIDTH,
+                        dimension::SESSION_CHOOSER_POPUP,
+                    )
+                })
                 .trigger(
                     style::disclosure_action("chevron-down")
                         .label(move || tr(MessageId::ShellChooseSession))
@@ -128,12 +126,47 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
                         })
                         .disabled(move || blocked.get() || choices.with(Vec::is_empty)),
                 )
-                .child(each(
+                .child(fit_menu_body(menu_height).child(each(
                     move || choices.get(),
                     |key| key.clone(),
                     move |key, _| {
                         let open = open.clone();
-                        reactive_menu_item(Some("message-square"), move || {
+                        let session_key = key.get_untracked();
+                        let status = status_state.tab_status(Some(session_key.clone()));
+                        let leading = move || {
+                            let tab = {
+                                let facts = store.with(|s| s.tab_facts(&session_key, None));
+                                SessionTab {
+                                    facts,
+                                    state: None,
+                                    copy: Some(copy),
+                                }
+                            };
+                            let status_light = when(
+                                move || status.get() != StatusLight::Normal,
+                                move || {
+                                    view()
+                                        .flex_none()
+                                        .accessible(true)
+                                        .label(move || -> SharedString {
+                                            copy.with(|i| {
+                                                i.borrow_mut().tr(status_message(status.get()), &[])
+                                            })
+                                            .into()
+                                        })
+                                        .child(style::status_light(status))
+                                },
+                            );
+                            view()
+                                .flex_row()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(dimension::TAB_STATUS_GAP))
+                                .child(status_light)
+                                .child(tab.decoration())
+                                .into_element()
+                        };
+                        reactive_menu_item_with_leading(leading, move || {
                             store.with(|s| {
                                 SessionTab {
                                     facts: s.tab_facts(&key.get(), None),
@@ -145,34 +178,16 @@ pub(super) fn controls(state: Rc<SessionBinding>, host: HostBridge) -> AnyElemen
                         })
                         .on_select(move || open(&key.get_untracked(), None))
                     },
-                )),
-        )
-        .child(
-            style::disclosure_action("plus")
-                .label(move || tr(MessageId::ShellCreateSession))
-                .disabled_style(move |s| {
-                    s.opacity(move || style::availability_opacity(unavailable.get(), 1.0))
-                })
-                .disabled(disabled)
-                .on_press(move || {
-                    if disabled() {
-                        return;
-                    }
-                    let (Some(handle), Some(workspace)) =
-                        (&handle, scope.get_untracked().workspace)
-                    else {
-                        return;
-                    };
-                    awaiting_leaf.set(None);
-                    if let Err(error) =
-                        crate::window::create_session(handle, workspace, awaiting, None, |_, _| {})
-                    {
-                        host.dispatch(HostCommand::ShowToast {
-                            message: UiText::verbatim(error),
-                            level: FeedbackLevel::Error,
-                        });
-                    }
-                }),
+                ))),
         )
         .into_element()
+}
+
+fn status_message(status: StatusLight) -> MessageId {
+    match status {
+        StatusLight::Error => MessageId::NavigatorStatusError,
+        StatusLight::Running => MessageId::NavigatorStatusRunning,
+        StatusLight::Done => MessageId::NavigatorStatusDone,
+        StatusLight::Normal => MessageId::NavigatorStatusNormal,
+    }
 }

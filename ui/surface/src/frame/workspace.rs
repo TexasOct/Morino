@@ -248,22 +248,33 @@ impl WorkspaceFrame {
             move |slot, _| {
                 let key = slot.get_untracked().key;
                 let frame = frame.borrow();
-                let slot_body = frame
-                    .retained
-                    .slot(&key)
-                    .and_then(|entry| entry.element.take());
-                let body = if let Some((owner, body)) = slot_body {
-                    cleanup(move || owner.dispose());
-                    body
-                } else {
-                    frame.retained.record_mount(&key);
-                    frame
-                        .state
-                        .instance(&key)
-                        .expect("projected instance")
-                        .instance
-                        .mount()
-                };
+                let sink = frame.state.command_sink();
+                let guards = frame.state.guards().clone();
+                let focus_slot = slot;
+                let body = crate::frame::focus::boundary(
+                    key.resource.clone(),
+                    sink,
+                    guards,
+                    move || focus_slot.get_untracked().visible,
+                    move || {
+                        let slot_body = frame
+                            .retained
+                            .slot(&key)
+                            .and_then(|entry| entry.element.take());
+                        if let Some((owner, body)) = slot_body {
+                            cleanup(move || owner.dispose());
+                            body
+                        } else {
+                            frame.retained.record_mount(&key);
+                            frame
+                                .state
+                                .instance(&key)
+                                .expect("projected instance")
+                                .instance
+                                .mount()
+                        }
+                    },
+                );
                 crate::frame::retained_tile_body_with_header(
                     &element_ref(),
                     move || slot.with(|p| p.rect.unwrap_or_default()),
@@ -780,6 +791,7 @@ impl WorkspaceFrame {
         let locale = self.state.snapshot().locale;
         let compact = self.state.snapshot().compact;
         let guards = self.state.guards().clone();
+        let focus_guards = guards.clone();
         let changes = guards.snapshot();
         let closing = self.state.close_queue().pending() > 0;
         let blocked = computed(move || {
@@ -787,6 +799,8 @@ impl WorkspaceFrame {
             closing || super::navigation_blocked(&guards)
         });
         let is_active_leaf = self.layers.active_leaf == card.leaf;
+        let window_foreground = self.state.snapshot().window_foreground;
+        let active_tab = move || is_active_leaf && window_foreground.get();
         let tab_count = card.tabs.len();
         let mut strip = view()
             .gap(px(dimension::TABS_GAP))
@@ -822,16 +836,18 @@ impl WorkspaceFrame {
             let fallback = tab.title.clone();
             let name = fallback.clone();
             let close_fallback = fallback.clone();
+            let tab_active = active_tab;
             let mut select = style::tab()
                 .flex_shrink(1.0)
                 .selected(tab_selected)
                 .selected_style(move |s| {
-                    s.bg(AdaptiveColor::TRANSPARENT)
-                        .text_color(style::color(if is_active_leaf {
+                    s.bg(AdaptiveColor::TRANSPARENT).text_color(move || {
+                        style::color(if tab_active() {
                             ColorRole::TabActive
                         } else {
                             ColorRole::TabInactive
-                        }))
+                        })
+                    })
                 })
                 .accessibility_label(move || {
                     let base = label.map_or_else(|| name.clone(), |label| label.get());
@@ -1089,17 +1105,22 @@ impl WorkspaceFrame {
                 .border_color(AdaptiveColor::TRANSPARENT)
                 .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
                 .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
-                .style_when(tab_selected, |s| {
-                    s.bg(style::neutral(if is_active_leaf {
-                        style::surface::ACTIVE_TAB
-                    } else {
-                        style::surface::TAB_INACTIVE_FILL
-                    }))
-                    .border_color(style::neutral(if is_active_leaf {
-                        style::surface::TAB_EDGE
-                    } else {
-                        style::surface::TAB_INACTIVE_EDGE
-                    }))
+                .style_when(tab_selected, move |s| {
+                    let active = active_tab;
+                    s.bg(move || {
+                        style::neutral(if active() {
+                            style::surface::ACTIVE_TAB
+                        } else {
+                            style::surface::TAB_INACTIVE_FILL
+                        })
+                    })
+                    .border_color(move || {
+                        style::neutral(if active() {
+                            style::surface::TAB_EDGE
+                        } else {
+                            style::surface::TAB_INACTIVE_EDGE
+                        })
+                    })
                 })
                 .style_when(
                     move || hovered.get() && !tab_selected,
@@ -1519,7 +1540,13 @@ impl WorkspaceFrame {
         if let Some(resource) = &card.inline
             && let Some(instance) = self.state.instance_for_resource(resource)
         {
-            body = body.child(instance.instance.mount());
+            body = body.child(crate::frame::focus::boundary(
+                resource.clone(),
+                sink,
+                focus_guards,
+                || true,
+                || instance.instance.mount(),
+            ));
         }
         view()
             .absolute()

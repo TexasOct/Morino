@@ -54,6 +54,9 @@ pub enum HostCommand {
         payload: serde_json::Value,
     },
     FocusPanel(ResourceKey),
+    /// Content inside the pane gained focus; the frame's generic boundary
+    /// asks the optional window focus hook before activating the leaf.
+    ContentFocus(ResourceKey),
     ClosePanel(ResourceKey),
     SplitLeaf {
         leaf: LeafId,

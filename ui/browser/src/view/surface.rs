@@ -83,7 +83,7 @@ impl Surface {
         loaded: impl Fn(&WebNavigation) + 'static,
     ) -> AnyElement {
         if self.chromium {
-            return native(super::CHROMIUM_COMPONENT)
+            let native = native(super::CHROMIUM_COMPONENT)
                 .prop("initialUrl", serde_json::json!(source))
                 .flex_1()
                 .min_h(px(0.0))
@@ -110,8 +110,22 @@ impl Surface {
                         }
                         _ => {}
                     }
-                })
-                .into_element();
+                });
+            return octarium_ui_kit::native::present(
+                native,
+                view()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .min_w(px(0.0))
+                    .style_when(covered, |style| style.hidden()),
+                |native| {
+                    native
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .min_w(px(0.0))
+                        .style_when(covered, |style| style.hidden())
+                },
+            );
         }
         web_view(source)
             .flex_1()

@@ -131,6 +131,8 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
     let copy = context.host.snapshot.locale;
     let bounds = context.host.snapshot.bounds;
     let focused = context.host.snapshot.focused;
+    let window_foreground = context.host.snapshot.window_foreground;
+    let pane_active = computed(move || focused.get() && window_foreground.get());
     let inset = computed(move || dimension::pane_inset(bounds.get().map_or(0.0, |r| r[2])));
     let short = computed(move || {
         bounds
@@ -538,7 +540,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
             let card_ref = element_ref();
             provide_context(ComposerCardRef(card_ref));
 
-            provide_context(crate::composer::view::ComposerPaneActive(focused));
+            provide_context(crate::composer::view::ComposerPaneActive(pane_active));
             view()
                 .flex_none()
                 .min_w(px(0.0))

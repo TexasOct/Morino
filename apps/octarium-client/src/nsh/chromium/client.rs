@@ -23,6 +23,7 @@ pub(super) struct Mount {
     events: Events,
     initial_url: RefCell<Option<String>>,
     id: Cell<Option<i32>>,
+    reported_focus: Cell<bool>,
 }
 
 pub(in crate::nsh) fn native_host(emit: impl Fn(&str, Value) + 'static) -> Box<dyn NativeView> {
@@ -33,6 +34,7 @@ pub(in crate::nsh) fn native_host(emit: impl Fn(&str, Value) + 'static) -> Box<d
         events: Events::default(),
         initial_url: RefCell::default(),
         id: Cell::default(),
+        reported_focus: Cell::new(false),
     });
     Box::new(Component(mount))
 }
@@ -117,6 +119,21 @@ impl Mount {
                     self.create(&url, bounds);
                 }
             }
+        }
+        let focused = self
+            .view
+            .window()
+            .and_then(|window| window.firstResponder())
+            .is_some_and(|responder| {
+                responder
+                    .downcast::<NSView>()
+                    .ok()
+                    .is_some_and(|view| view.isDescendantOf(&self.view))
+            });
+        if focused && !self.reported_focus.replace(true) {
+            (self.emit)("focused", Value::Null);
+        } else if !focused {
+            self.reported_focus.set(false);
         }
         let events = std::mem::take(&mut *self.events.lock().expect("CEF mount events"));
         for (name, value) in events {

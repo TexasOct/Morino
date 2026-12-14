@@ -85,6 +85,32 @@ pub enum LifecycleEvent {
     Disposed,
 }
 
+/// A content focus target the frame detected inside a pane.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ContentFocus {
+    pub leaf: LeafId,
+    pub resource: ResourceKey,
+}
+
+/// Optional hook for a window that keeps its own focus state.
+///
+/// The frame already activates the pane when focus enters a panel body. A
+/// window that needs its own focus-awareness or focus switching can install
+/// this hook through [`crate::frame::FrameState::set_window_focus_hook`].
+/// Every method has a default, so a window may implement only what it needs
+/// — or nothing at all and keep the generic behavior.
+pub trait WindowFocusHook {
+    /// Called before content focus activates `target` through the frame.
+    /// Return `true` to let the frame perform the default activation, or
+    /// `false` when the window handled the focus switch itself.
+    fn begin_content_focus(&self, _target: &ContentFocus) -> bool {
+        true
+    }
+
+    /// Called after the frame accepted a content-focus switch to `target`.
+    fn content_focused(&self, _target: &ContentFocus) {}
+}
+
 /// One mounted panel body.
 ///
 /// Object safe on purpose: the frame stores `Box<dyn PanelInstance>` and

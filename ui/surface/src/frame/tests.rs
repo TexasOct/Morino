@@ -26,9 +26,10 @@ use crate::{
     },
     plugin::ResourceKey,
     plugin::{
-        DrawerSpec, DrawerWidthRange, GuardKind, HostBridge, HostCommand, InstanceKey,
-        LifecycleEvent, MountMode, PanelDescriptor, PanelInstance, PanelProvider, PlacementHint,
-        PluginRegistry, SurfaceSlot, TabPresentation, test_snapshot, test_snapshot_with_compact,
+        ContentFocus, DrawerSpec, DrawerWidthRange, GuardKind, HostBridge, HostCommand,
+        InstanceKey, LifecycleEvent, MountMode, PanelDescriptor, PanelInstance, PanelProvider,
+        PlacementHint, PluginRegistry, SurfaceSlot, TabPresentation, WindowFocusHook,
+        test_snapshot, test_snapshot_with_compact,
     },
 };
 
@@ -1232,6 +1233,106 @@ fn ime_composition_disables_tabs_without_dimming_or_hiding_drawer_indicator() {
         );
         assert_eq!(opacity_by_id[&indicator], 1.0);
     }
+}
+
+#[test]
+fn focusing_an_already_active_panel_is_idempotent() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let first = open(&mut frame, "mock.inline", "i1", PlacementHint::ActivePane);
+        let second = open(&mut frame, "mock.inline", "i2", PlacementHint::SplitRight);
+        assert_eq!(frame.active_leaf(), 1);
+        let lifecycle_before = recorder.lifecycle.borrow().len();
+
+        frame.focus_instance(&second);
+        frame.focus_leaf(1).unwrap();
+        frame.focus_resource(&second.resource).unwrap();
+        assert_eq!(frame.active_leaf(), 1);
+        assert_eq!(
+            recorder.lifecycle.borrow().len(),
+            lifecycle_before,
+            "refocusing the active panel must not churn instance lifecycle"
+        );
+
+        frame.focus_resource(&first.resource).unwrap();
+        assert_eq!(frame.active_leaf(), 0);
+        frame.focus_resource(&second.resource).unwrap();
+        assert_eq!(frame.active_leaf(), 1);
+    });
+}
+
+#[test]
+fn a_window_focus_hook_can_observe_or_handle_content_focus() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let first = open(&mut frame, "mock.inline", "i1", PlacementHint::ActivePane);
+        let second = open(&mut frame, "mock.inline", "i2", PlacementHint::SplitRight);
+        assert_eq!(frame.active_leaf(), 1);
+        frame.focus_resource(&first.resource).unwrap();
+        assert_eq!(frame.active_leaf(), 0);
+
+        struct Hook {
+            allow: Cell<bool>,
+            begins: RefCell<Vec<ContentFocus>>,
+            observed: RefCell<Vec<ContentFocus>>,
+        }
+        impl WindowFocusHook for Hook {
+            fn begin_content_focus(&self, target: &ContentFocus) -> bool {
+                self.begins.borrow_mut().push(target.clone());
+                self.allow.get()
+            }
+            fn content_focused(&self, target: &ContentFocus) {
+                self.observed.borrow_mut().push(target.clone());
+            }
+        }
+        let hook = Rc::new(Hook {
+            allow: Cell::new(true),
+            begins: RefCell::new(Vec::new()),
+            observed: RefCell::new(Vec::new()),
+        });
+        frame.set_window_focus_hook(Some(hook.clone()));
+
+        frame.content_focus(&second.resource).unwrap();
+        assert_eq!(frame.active_leaf(), 1, "the default accepts the switch");
+        assert_eq!(
+            hook.begins.borrow().as_slice(),
+            &[ContentFocus {
+                leaf: 1,
+                resource: second.resource.clone(),
+            }]
+        );
+        assert_eq!(hook.observed.borrow().len(), 1);
+
+        hook.allow.set(false);
+        frame.content_focus(&first.resource).unwrap();
+        assert_eq!(
+            frame.active_leaf(),
+            1,
+            "a handled switch does not activate again"
+        );
+        assert_eq!(hook.begins.borrow().len(), 2);
+        assert_eq!(
+            hook.observed.borrow().len(),
+            1,
+            "handled switches are not observed as accepted"
+        );
+    });
 }
 
 #[test]

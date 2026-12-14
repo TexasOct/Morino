@@ -9,6 +9,7 @@ mod closing;
 pub mod dialog;
 mod drag;
 mod drawer;
+mod focus;
 mod naming;
 mod native;
 mod persistence;

@@ -23,9 +23,10 @@ use crate::{
     },
     plugin::ResourceKey,
     plugin::{
-        AddMenuEntry, DemandLedger, DragPolicy, EventBus, GuardArbitrator, HostBridge, HostCommand,
-        HostDependencies, HostSnapshot, InstanceKey, LifecycleEvent, ModalRequest, PanelDescriptor,
-        PanelInstance, PlacementHint, PluginRegistry, ServiceContainer, SurfaceSlot,
+        AddMenuEntry, ContentFocus, DemandLedger, DragPolicy, EventBus, GuardArbitrator,
+        HostBridge, HostCommand, HostDependencies, HostSnapshot, InstanceKey, LifecycleEvent,
+        ModalRequest, PanelDescriptor, PanelInstance, PlacementHint, PluginRegistry,
+        ServiceContainer, SurfaceSlot, WindowFocusHook,
     },
 };
 
@@ -574,6 +575,7 @@ pub struct FrameState {
     modals: Vec<ModalRequest>,
     pending_workspace: Option<String>,
     drag: crate::frame::drag::DragCoordinator,
+    focus_hook: Option<Rc<dyn WindowFocusHook>>,
 }
 
 impl FrameState {
@@ -607,6 +609,7 @@ impl FrameState {
             modals: Vec::new(),
             pending_workspace: None,
             drag: crate::frame::drag::DragCoordinator::default(),
+            focus_hook: None,
         };
         let host = frame.host_bridge();
         frame.registry.notify_frame_ready(host);
@@ -1311,6 +1314,14 @@ impl FrameState {
         };
         let leaf = instance.leaf;
         let resource = instance.key.resource.clone();
+        let already_active = self.active_leaf == leaf
+            && self
+                .panes
+                .get(&leaf)
+                .is_some_and(|pane| pane.selected.as_ref() == Some(&resource));
+        if already_active {
+            return;
+        }
         if let Some(pane) = self.panes.get_mut(&leaf) {
             pane.select(&resource);
         }
@@ -1327,9 +1338,43 @@ impl FrameState {
         Ok(())
     }
 
+    /// Install an optional window-owned focus hook. `None` (the default)
+    /// keeps the frame's generic content-focus activation.
+    pub fn set_window_focus_hook(&mut self, hook: Option<Rc<dyn WindowFocusHook>>) {
+        self.focus_hook = hook;
+    }
+
+    /// Focus entering a panel body: ask the optional window hook first, then
+    /// activate the instance through the same idempotent path as tab focus.
+    pub fn content_focus(&mut self, resource: &ResourceKey) -> Result<(), FrameError> {
+        let (key, leaf) = {
+            let instance = self
+                .instance_for_resource(resource)
+                .ok_or_else(|| FrameError::UnknownPanel(resource.clone()))?;
+            (instance.key.clone(), instance.leaf)
+        };
+        let target = ContentFocus {
+            leaf,
+            resource: resource.clone(),
+        };
+        if let Some(hook) = self.focus_hook.clone()
+            && !hook.begin_content_focus(&target)
+        {
+            return Ok(());
+        }
+        self.focus_instance(&key);
+        if let Some(hook) = self.focus_hook.clone() {
+            hook.content_focused(&target);
+        }
+        Ok(())
+    }
+
     pub fn focus_leaf(&mut self, leaf: LeafId) -> Result<(), FrameError> {
         if !self.panes.contains_key(&leaf) {
             return Err(FrameError::UnknownLeaf(leaf));
+        }
+        if self.active_leaf == leaf {
+            return Ok(());
         }
         self.active_leaf = leaf;
         self.sync_facts();
@@ -1817,6 +1862,7 @@ impl FrameState {
                 Ok(())
             }
             HostCommand::FocusPanel(resource) => self.focus_resource(&resource),
+            HostCommand::ContentFocus(resource) => self.content_focus(&resource),
             HostCommand::ClosePanel(resource) => self.request_close_resource(&resource),
             HostCommand::SplitLeaf { leaf, axis } => self.split_leaf(leaf, axis).map(|_| ()),
             HostCommand::ToggleMaximizeLeaf(leaf) => {

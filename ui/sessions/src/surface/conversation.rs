@@ -9,9 +9,9 @@ use crate::{
         history::{HistoryDemand as SessionHistoryDemand, HistoryLoad as SessionHistoryLoad},
         history_feedback::history_feedback,
         transcript::{
-            HistoryDirection, HistoryLoad, HistoryPaging, HistoryReadStatus, MessageNavigation,
-            ReadingState, TranscriptContext, admitted_source, captured_reading, jump_latest,
-            scroll_to_latest, transcript_with_handoff_autofill,
+            DORMANT_GRACE, HistoryDirection, HistoryLoad, HistoryPaging, HistoryReadStatus,
+            MessageNavigation, ReadingState, TranscriptContext, admitted_source_with_dormancy,
+            captured_reading, jump_latest, scroll_to_latest, transcript_with_handoff_autofill,
         },
     },
 };
@@ -40,7 +40,36 @@ impl ConversationContext {
         let published = signal(HostModel::default());
         let hosts = window.hosts;
         let host = self.host.clone();
+        let visible = self.host.snapshot.visible;
+        let marked_visible = std::rc::Rc::new(std::cell::Cell::new(false));
+        {
+            let visible_window = window.clone();
+            let visible_key = key.clone();
+            let marked = marked_visible.clone();
+            effect(move || {
+                let now_visible = visible.get();
+                let was_visible = marked.get();
+                if now_visible && !was_visible {
+                    visible_window.mark_session_visible(&visible_key);
+                    marked.set(true);
+                } else if !now_visible && was_visible {
+                    visible_window.unmark_session_visible(&visible_key);
+                    marked.set(false);
+                }
+            });
+        }
+        {
+            let cleanup_window = window.clone();
+            let cleanup_key = key.clone();
+            let cleanup_marked = marked_visible;
+            cleanup(move || {
+                if cleanup_marked.replace(false) {
+                    cleanup_window.unmark_session_visible(&cleanup_key);
+                }
+            });
+        }
         effect(move || {
+            let is_visible = visible.get();
             let scope = scope.get();
             let model = store.with(|store| HostModel {
                 request: scope.request,
@@ -53,44 +82,51 @@ impl ConversationContext {
             });
             let incarnation = model.sessions.first().map(|row| row.incarnation);
             published.set(model);
-            window.ensure_composer(
-                &key,
-                incarnation,
-                || {},
-                |_| true,
-                || {
-                    let feedback = host.clone();
-                    ComposerHostContext {
-                        owner,
-                        published,
-                        project: Rc::new(|model, id, retired| {
-                            HostModel::project(
-                                model.request,
-                                model.connected,
-                                model.workspace.as_ref(),
-                                model.service.as_ref(),
-                                model.permission_submission,
-                                model.error.as_deref(),
-                                &model.sessions,
-                                id,
-                                retired,
-                            )
-                        }),
-                        publish_error: Rc::new(move |message| {
-                            feedback.dispatch(
-                                octarium_ui_surface::plugin::HostCommand::ShowToast {
-                                    message: octarium_i18n::message::UiText::verbatim(message),
-                                    level: octarium_ui_kit::design::FeedbackLevel::Error,
-                                },
-                            );
-                        }),
-                        composition_ended: Rc::new(|_| {}),
-                        render: Some(Rc::new(move |text| {
-                            copy.with(|i| i.borrow_mut().render(text))
-                        })),
-                    }
-                },
-            );
+            let should_ensure = is_visible
+                || (!window.has_composer(&key, incarnation)
+                    && window.composer_count() < crate::window::HOST_SOFT_LIMIT);
+            if should_ensure {
+                let required_key = key.clone();
+                let required_window = window.clone();
+                window.ensure_composer(
+                    &key,
+                    incarnation,
+                    || {},
+                    move |id| id.key == required_key || required_window.is_session_visible(&id.key),
+                    || {
+                        let feedback = host.clone();
+                        ComposerHostContext {
+                            owner,
+                            published,
+                            project: Rc::new(|model, id, retired| {
+                                HostModel::project(
+                                    model.request,
+                                    model.connected,
+                                    model.workspace.as_ref(),
+                                    model.service.as_ref(),
+                                    model.permission_submission,
+                                    model.error.as_deref(),
+                                    &model.sessions,
+                                    id,
+                                    retired,
+                                )
+                            }),
+                            publish_error: Rc::new(move |message| {
+                                feedback.dispatch(
+                                    octarium_ui_surface::plugin::HostCommand::ShowToast {
+                                        message: octarium_i18n::message::UiText::verbatim(message),
+                                        level: octarium_ui_kit::design::FeedbackLevel::Error,
+                                    },
+                                );
+                            }),
+                            composition_ended: Rc::new(|_| {}),
+                            render: Some(Rc::new(move |text| {
+                                copy.with(|i| i.borrow_mut().render(text))
+                            })),
+                        }
+                    },
+                );
+            }
         });
         let key = self.key.clone();
         computed(move || {
@@ -247,7 +283,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                     })
                 }))
     });
-    let admitted = admitted_source(source, reading_active);
+    let admitted = admitted_source_with_dormancy(source, reading_active, DORMANT_GRACE);
     let waiting_for_detail = computed(move || {
         live && reading_visible.get() && session.get().is_some() && admitted.get().is_none()
     });
@@ -421,7 +457,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                 |source| source.clone(),
                 move |captured, _| {
                     let captured = captured.get_untracked();
-                    let handoff = shown
+                    let preview_handoff = shown
                         .get_untracked()
                         .filter(|_| !preview_moved.get_untracked())
                         .and_then(|(key, since)| {
@@ -433,6 +469,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
                                 && Some(handoff.anchor.row.namespace()) == captured.2)
                                 .then_some(handoff.anchor)
                         });
+                    let handoff = preview_handoff.or_else(|| reading.take_dormant_anchor(&captured));
                     shown.set(None);
                     view().flex_col().flex_1().min_h(px(0.0)).child(
                         transcript_with_handoff_autofill(

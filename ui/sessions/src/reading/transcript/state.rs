@@ -1,6 +1,11 @@
 //! Reading-local disclosure retirement and follow intents. Neither owns source
 //! data, native composer custody or scroll geometry restoration.
-use std::collections::HashMap;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    time::Duration,
+};
 
 use nsh_core::prelude::*;
 
@@ -17,7 +22,7 @@ pub fn admitted_source(
     source: Memo<Option<ReadingSource>>,
     visible: Memo<bool>,
 ) -> Memo<Option<ReadingSource>> {
-    let admitted = std::cell::RefCell::new(None);
+    let admitted = RefCell::new(None);
     computed(move || {
         let current = source.get();
         let mut previous = admitted.borrow_mut();
@@ -26,6 +31,90 @@ pub fn admitted_source(
         }
         if visible.get() {
             *previous = current;
+        }
+        previous.clone()
+    })
+}
+
+/// How long a hidden reading stays mounted before offloading its transcript
+/// view tree to dormant state.
+pub const DORMANT_GRACE: Duration = Duration::from_secs(5);
+
+/// Admit a selected reading while visible, keep it warm across brief tab
+/// switches (`grace`), and offload to dormant (`None`) once continuously hidden
+/// past `grace` while a source change while hidden clears immediately.
+pub fn admitted_source_with_dormancy(
+    source: Memo<Option<ReadingSource>>,
+    visible: Memo<bool>,
+    grace: Duration,
+) -> Memo<Option<ReadingSource>> {
+    let admitted: Rc<RefCell<Option<ReadingSource>>> = Rc::new(RefCell::new(None));
+    let last_source: Rc<RefCell<Option<ReadingSource>>> = Rc::new(RefCell::new(None));
+    let dormant = signal(false);
+    let ever_admitted = Rc::new(Cell::new(false));
+    let timer: Rc<RefCell<Option<nsh_core::element::Spawned<()>>>> = Rc::new(RefCell::new(None));
+
+    let cleanup_timer = timer.clone();
+    cleanup(move || {
+        if let Some(handle) = cleanup_timer.borrow_mut().take() {
+            handle.cancel();
+        }
+    });
+
+    let effect_ever = ever_admitted;
+    let effect_timer = timer;
+    let effect_last = last_source;
+    effect(move || {
+        let current = source.get();
+        let is_visible = visible.get();
+
+        if let Some(handle) = effect_timer.borrow_mut().take() {
+            handle.cancel();
+        }
+        {
+            let mut prev_src = effect_last.borrow_mut();
+            if *prev_src != current {
+                *prev_src = current.clone();
+                effect_ever.set(false);
+            }
+        }
+
+        if current.is_none() || is_visible {
+            if is_visible && current.is_some() {
+                effect_ever.set(true);
+            } else if current.is_none() {
+                effect_ever.set(false);
+            }
+            dormant.set(false);
+        } else if effect_ever.get() {
+            if grace.is_zero() {
+                dormant.set(true);
+            } else {
+                dormant.set(false);
+                let timer_slot = effect_timer.clone();
+                let handle = set_timeout(grace, move || {
+                    *timer_slot.borrow_mut() = None;
+                    if !visible.get_untracked() {
+                        dormant.set(true);
+                    }
+                });
+                *effect_timer.borrow_mut() = Some(handle);
+            }
+        }
+    });
+
+    computed(move || {
+        let current = source.get();
+        let is_visible = visible.get();
+        let is_dormant = dormant.get();
+        let mut previous = admitted.borrow_mut();
+        if *previous != current {
+            *previous = None;
+        }
+        if is_visible {
+            *previous = current;
+        } else if is_dormant || grace.is_zero() {
+            *previous = None;
         }
         previous.clone()
     })

@@ -2995,7 +2995,7 @@ fn tab_menu_entries_render_respect_disabled_and_invoke_on_select() {
 }
 
 #[test]
-fn switching_drawer_tabs_keeps_instances_mounted_until_closed() {
+fn switching_drawer_tabs_mounts_only_active_drawer_and_disposes_on_close() {
     use nsh_core::{Core, MountItem, Points, Size};
 
     type Counts = Rc<RefCell<HashMap<&'static str, usize>>>;
@@ -3149,26 +3149,41 @@ fn switching_drawer_tabs_keeps_instances_mounted_until_closed() {
     assert_eq!(mounts.borrow().get("mock.keep.b").copied(), None);
     assert_eq!(frame.borrow().state().instance_count(), 1);
 
-    // Switch A -> B -> A: neither drawer is remounted after its first mount.
+    // Switch A -> B: A's drawer view nodes are unmounted while B mounts cleanly.
     assert!(core.component_event(
         open_b.unwrap(),
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None
     ));
     core.run_component_tasks();
-    core.commit().unwrap();
+    let switch_to_b = core.commit().unwrap();
+    assert!(
+        switch_to_b
+            .items
+            .iter()
+            .any(|item| matches!(item, MountItem::Delete { .. })),
+        "switching drawer tabs should dispose inactive drawer nodes"
+    );
     assert_eq!(mounts.borrow().get("mock.keep.a").copied(), Some(1));
     assert_eq!(mounts.borrow().get("mock.keep.b").copied(), Some(1));
     assert_eq!(frame.borrow().state().instance_count(), 2);
 
+    // Switch B -> A: B's drawer view nodes are unmounted and A remounts.
     assert!(core.component_event(
         open_a.unwrap(),
         nsh_core::EventKind::Press,
         &nsh_core::EventPayload::None
     ));
     core.run_component_tasks();
-    core.commit().unwrap();
-    assert_eq!(mounts.borrow().get("mock.keep.a").copied(), Some(1));
+    let switch_to_a = core.commit().unwrap();
+    assert!(
+        switch_to_a
+            .items
+            .iter()
+            .any(|item| matches!(item, MountItem::Delete { .. })),
+        "switching drawer tabs should dispose previous active drawer nodes"
+    );
+    assert_eq!(mounts.borrow().get("mock.keep.a").copied(), Some(2));
     assert_eq!(mounts.borrow().get("mock.keep.b").copied(), Some(1));
     assert_eq!(frame.borrow().state().instance_count(), 2);
 

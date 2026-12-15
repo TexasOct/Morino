@@ -219,3 +219,87 @@ impl SessionsWindowState {
             .flatten()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use nsh_core::element::reactive::{Runtime, create_root};
+    use octarium_api::{BackendId, WorkspaceKey};
+    use octarium_domain::{SessionId, workspace::WorkspaceId};
+
+    use super::*;
+    use crate::window::HOST_SOFT_LIMIT;
+
+    #[test]
+    fn composer_soft_limit_reclaims_oldest_hidden_non_composing_hosts() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let backend = BackendId::parse("composer-cap").unwrap();
+        let workspace = WorkspaceKey {
+            backend,
+            workspace: WorkspaceId::parse("workspace").unwrap(),
+        };
+        let key = |name: &str| SessionKey {
+            workspace: workspace.clone(),
+            session: SessionId::new(name),
+        };
+        let (owner, ()) = create_root(move || {
+            let window = SessionsWindowState::new(None);
+            let ctx_owner = Owner::current();
+            let make_context = || ComposerHostContext {
+                owner: ctx_owner,
+                published: signal(ComposerModel::default()),
+                project: Rc::new(|model, _, _| model.clone()),
+                publish_error: Rc::new(|_| {}),
+                composition_ended: Rc::new(|_| {}),
+                render: None,
+            };
+
+            // Mark s0 visible and make s1 composing so both must survive soft-limit eviction.
+            let keys: Vec<_> = (0..(HOST_SOFT_LIMIT + 3))
+                .map(|i| key(&format!("s{i}")))
+                .collect();
+            window.mark_session_visible(&keys[0]);
+
+            for (idx, session_key) in keys.iter().enumerate() {
+                let required_window = window.clone();
+                let active_key = session_key.clone();
+                assert!(window.ensure_composer(
+                    session_key,
+                    Some(Some(1)),
+                    || {},
+                    move |id| id.key == active_key || required_window.is_session_visible(&id.key),
+                    make_context,
+                ));
+                if idx == 1 {
+                    let hosts = window.hosts.get_untracked();
+                    let s1 = hosts.iter().find(|h| h.id.key == keys[1]).unwrap();
+                    s1.composer.composing().set(true);
+                }
+            }
+
+            assert_eq!(window.composer_count(), HOST_SOFT_LIMIT);
+            assert!(
+                window.has_composer(&keys[0], Some(Some(1))),
+                "visible session must not be reclaimed"
+            );
+            assert!(
+                window.has_composer(&keys[1], Some(Some(1))),
+                "composing session must not be reclaimed"
+            );
+            // Oldest hidden non-composing hosts (s2, s3, s4) were reclaimed.
+            for evicted in &keys[2..5] {
+                assert!(
+                    !window.has_composer(evicted, Some(Some(1))),
+                    "cold hidden session {} should have been reclaimed",
+                    evicted.session.0
+                );
+            }
+            // Most recently ensured hosts remain mounted.
+            for kept in &keys[5..] {
+                assert!(window.has_composer(kept, Some(Some(1))));
+            }
+            window.cleanup_composers();
+        });
+        owner.dispose();
+    }
+}

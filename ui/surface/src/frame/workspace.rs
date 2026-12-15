@@ -1839,11 +1839,15 @@ impl WorkspaceFrame {
             move || {
                 revision.get();
                 let frame = body_key.borrow();
+                let active = frame.state.drawer().active;
                 let generation = frame.state.layout_generation();
                 let mut keys: Vec<(u64, InstanceKey)> = frame
                     .state
                     .instances()
-                    .filter(|instance| instance.slot == crate::plugin::SurfaceSlot::RightDrawer)
+                    .filter(|instance| {
+                        instance.slot == crate::plugin::SurfaceSlot::RightDrawer
+                            && active == Some(instance.kind)
+                    })
                     .map(|instance| (generation, instance.key.clone()))
                     .collect();
                 keys.sort_by(|left, right| left.1.cmp(&right.1));
@@ -1856,21 +1860,12 @@ impl WorkspaceFrame {
                 let Some(instance) = frame.state.instances().find(|i| i.key == instance_key) else {
                     return view().hidden().into_element();
                 };
-                let kind = instance.kind;
-                let active_frame = body_frame.clone();
                 view()
                     .flex_col()
                     .flex_1()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
                     .overflow_hidden()
-                    .style_when(
-                        move || {
-                            revision.get();
-                            active_frame.borrow().state.drawer().active != Some(kind)
-                        },
-                        |s| s.hidden(),
-                    )
                     .child(instance.instance.mount())
                     .into_element()
             },

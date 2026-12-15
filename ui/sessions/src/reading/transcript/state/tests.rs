@@ -190,3 +190,167 @@ fn follow_intents_notify_only_on_first_insert_and_threshold_crossings() {
     });
     owner.dispose();
 }
+
+#[test]
+fn dormant_zero_grace_unmounts_on_hide_and_restores_on_show() {
+    use std::time::Duration;
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = create_root(|| {
+        let a = source("a");
+        let b = source("b");
+        let current = signal(Some(a.clone()));
+        let visible = signal(false);
+        let admitted = admitted_source_with_dormancy(
+            computed(move || current.get()),
+            computed(move || visible.get()),
+            Duration::ZERO,
+        );
+        assert_eq!(admitted.get_untracked(), None);
+        visible.set(true);
+        assert_eq!(admitted.get_untracked(), Some(a.clone()));
+        visible.set(false);
+        assert_eq!(
+            admitted.get_untracked(),
+            None,
+            "zero grace should immediately offload when hidden"
+        );
+        visible.set(true);
+        assert_eq!(admitted.get_untracked(), Some(a));
+        visible.set(false);
+        current.set(Some(b.clone()));
+        assert_eq!(admitted.get_untracked(), None);
+        visible.set(true);
+        assert_eq!(admitted.get_untracked(), Some(b));
+    });
+    owner.dispose();
+}
+
+#[test]
+fn dormant_nonzero_grace_keeps_mounted_before_deadline_and_cancels_on_reshow() {
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use nsh_core::{ApproxTextEngine, Core, MountItem, Size, element::Root, prelude::*};
+
+    thread_local! {
+        static HARNESS_ADMITTED: RefCell<Option<Rc<RefCell<Option<ReadingSource>>>>> =
+            const { RefCell::new(None) };
+    }
+
+    #[component]
+    fn DormancyHarness() -> impl IntoElement {
+        let src = source("dormant-timer");
+        let current = signal(Some(src));
+        let visible = signal(false);
+        let admitted = admitted_source_with_dormancy(
+            computed(move || current.get()),
+            computed(move || visible.get()),
+            Duration::from_millis(30),
+        );
+        let observed: Rc<RefCell<Option<ReadingSource>>> = Rc::new(RefCell::new(None));
+        let record = observed.clone();
+        effect(move || {
+            *record.borrow_mut() = admitted.get();
+        });
+        HARNESS_ADMITTED.with(|slot| *slot.borrow_mut() = Some(observed));
+        view()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Show reading")
+                    .on_press(move || visible.set(true)),
+            )
+            .child(
+                nsh_base::button()
+                    .accessibility_label("Hide reading")
+                    .on_press(move || visible.set(false)),
+            )
+    }
+
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(400.0), Points(300.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<DormancyHarness>(|| ()));
+    core.run_component_tasks();
+
+    let mut show_btn = None;
+    let mut hide_btn = None;
+    for item in core.commit().unwrap().items {
+        if let MountItem::ViewProps { id, props } = item {
+            match props.accessibility.label.as_deref() {
+                Some("Show reading") => show_btn = Some(id),
+                Some("Hide reading") => hide_btn = Some(id),
+                _ => {}
+            }
+        }
+    }
+    let observed = HARNESS_ADMITTED.with(|slot| slot.borrow_mut().take().unwrap());
+    let expected = source("dormant-timer");
+
+    assert_eq!(*observed.borrow(), None);
+    assert!(core.component_event(
+        show_btn.unwrap(),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    core.run_component_tasks();
+    let _ = core.commit();
+    assert_eq!(*observed.borrow(), Some(expected.clone()));
+
+    // Hide briefly, then re-show before deadline: timer cancels and reading stays mounted.
+    assert!(core.component_event(
+        hide_btn.unwrap(),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    core.run_component_tasks();
+    let _ = core.commit();
+    assert_eq!(
+        *observed.borrow(),
+        Some(expected.clone()),
+        "reading stays warm during grace window"
+    );
+    assert!(core.component_event(
+        show_btn.unwrap(),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    core.run_component_tasks();
+    let _ = core.commit();
+    std::thread::sleep(Duration::from_millis(50));
+    core.run_component_tasks();
+    let _ = core.commit();
+    assert_eq!(
+        *observed.borrow(),
+        Some(expected.clone()),
+        "cancelled timer must not drop visible reading"
+    );
+
+    // Hide past grace deadline: offloads to None, then restores when visible again.
+    assert!(core.component_event(
+        hide_btn.unwrap(),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    core.run_component_tasks();
+    let _ = core.commit();
+    assert_eq!(*observed.borrow(), Some(expected.clone()));
+    std::thread::sleep(Duration::from_millis(60));
+    core.run_component_tasks();
+    let _ = core.commit();
+    assert_eq!(
+        *observed.borrow(),
+        None,
+        "expired grace must offload hidden reading"
+    );
+    assert!(core.component_event(
+        show_btn.unwrap(),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    ));
+    core.run_component_tasks();
+    let _ = core.commit();
+    assert_eq!(*observed.borrow(), Some(expected));
+}

@@ -2,6 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -71,6 +72,7 @@ pub struct SessionsWindowState {
     pub workspace_creation: Signal<Option<WorkspaceCreation>>,
     pub first_send: Signal<Option<FirstSend>>,
     pub sequencer: ComposerSequencer,
+    visible_sessions: Rc<RefCell<HashMap<SessionKey, usize>>>,
 }
 
 impl SessionsWindowState {
@@ -103,7 +105,49 @@ impl SessionsWindowState {
             workspace_creation: signal_with(None, SignalEquals::Never),
             first_send: signal_with(None, SignalEquals::Never),
             sequencer: ComposerSequencer::default(),
+            visible_sessions: Rc::default(),
         }
+    }
+
+    pub fn mark_session_visible(&self, key: &SessionKey) {
+        let mut counts = self.visible_sessions.borrow_mut();
+        *counts.entry(key.clone()).or_insert(0) += 1;
+    }
+
+    pub fn unmark_session_visible(&self, key: &SessionKey) {
+        let mut counts = self.visible_sessions.borrow_mut();
+        if let Some(count) = counts.get_mut(key) {
+            if *count <= 1 {
+                counts.remove(key);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+
+    pub fn is_session_visible(&self, key: &SessionKey) -> bool {
+        self.visible_sessions
+            .borrow()
+            .get(key)
+            .is_some_and(|count| *count > 0)
+    }
+
+    pub fn composer_count(&self) -> usize {
+        self.hosts.with_untracked(Vec::len)
+    }
+
+    pub fn has_composer(&self, key: &SessionKey, incarnation: Option<Option<u64>>) -> bool {
+        let Some(incarnation) = incarnation else {
+            return false;
+        };
+        self.hosts.with_untracked(|hosts| {
+            hosts.iter().any(|host| {
+                host.live()
+                    && !host.retired.get_untracked()
+                    && host.id.key == *key
+                    && host.id.incarnation == incarnation
+            })
+        })
     }
 
     pub fn port(&self) -> Option<Rc<dyn SessionPort>> {

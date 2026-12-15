@@ -23,7 +23,7 @@ use octarium_ui_message::{
 };
 
 use self::scroll::{ScrollCommand, ScrollController, ScrollEnv};
-pub use self::state::admitted_source;
+pub use self::state::{DORMANT_GRACE, admitted_source, admitted_source_with_dormancy};
 use self::state::{retire_disclosures, set_follow};
 
 type CommandSink = Rc<dyn Fn(&[ScrollCommand])>;
@@ -135,6 +135,7 @@ pub struct ReadingState {
     disclosures: Disclosures,
     namespaces: Signal<HashMap<SessionKey, u64>>,
     intents: Signal<HashMap<ReadingSource, bool>>,
+    dormant_anchors: Signal<HashMap<ReadingSource, ViewportAnchor>>,
     at_latest: Signal<bool>,
     follow_request: Signal<u64>,
     list_ref: ElementRef,
@@ -146,10 +147,43 @@ impl ReadingState {
             disclosures: signal(HashMap::new()),
             namespaces: signal(HashMap::new()),
             intents: signal(HashMap::new()),
+            dormant_anchors: signal(HashMap::new()),
             at_latest: signal(true),
             follow_request: signal(0),
             list_ref: transcript_ref,
         }
+    }
+
+    pub fn set_dormant_anchor(self, source: ReadingSource, anchor: ViewportAnchor) {
+        self.dormant_anchors.update(|anchors| {
+            anchors.insert(source, anchor);
+        });
+    }
+
+    pub fn clear_dormant_anchor(self, source: &ReadingSource) {
+        if self
+            .dormant_anchors
+            .with_untracked(|anchors| anchors.contains_key(source))
+        {
+            self.dormant_anchors.update(|anchors| {
+                anchors.remove(source);
+            });
+        }
+    }
+
+    pub fn has_dormant_anchor(self, source: &ReadingSource) -> bool {
+        self.dormant_anchors
+            .with_untracked(|anchors| anchors.contains_key(source))
+    }
+
+    pub fn take_dormant_anchor(self, source: &ReadingSource) -> Option<ViewportAnchor> {
+        let mut taken = None;
+        if self.has_dormant_anchor(source) {
+            self.dormant_anchors.update(|anchors| {
+                taken = anchors.remove(source);
+            });
+        }
+        taken
     }
 
     pub fn retire_disclosures(self, key: &SessionKey, namespace: u64, rows: &[TranscriptRow]) {
@@ -242,6 +276,7 @@ fn transcript_inner<Feedback: IntoElement>(
         copy,
     } = context;
     let active = active.unwrap_or_else(|| computed(|| true));
+    let reading_state = reading;
     let ReadingState {
         disclosures,
         intents,
@@ -337,6 +372,9 @@ fn transcript_inner<Feedback: IntoElement>(
         let source = captured.clone();
         Rc::new(move |following| {
             set_follow(intents, source.clone(), following);
+            if following {
+                reading_state.clear_dormant_anchor(&source);
+            }
             if let Some(navigation) = &navigation {
                 (navigation.send)(Navigation::Follow(following));
             }
@@ -443,6 +481,17 @@ fn transcript_inner<Feedback: IntoElement>(
                     report_controller
                         .borrow_mut()
                         .observe_anchor(anchor, Instant::now());
+                    if following {
+                        reading_state.clear_dormant_anchor(&report_source);
+                    } else {
+                        reading_state.set_dormant_anchor(
+                            report_source.clone(),
+                            ViewportAnchor {
+                                row,
+                                intra: position.offset.0,
+                            },
+                        );
+                    }
                     if visible.len() <= MAX_VIEWPORT_ROWS {
                         (report_navigation.send)(Navigation::Viewport {
                             sample: ViewportSample {
@@ -468,6 +517,29 @@ fn transcript_inner<Feedback: IntoElement>(
         effect(move || {
             if active.get() && projection.get().is_some() && viewable.get().is_some() {
                 report();
+            }
+        });
+    }
+
+    // Fallback: if a scrolled reading becomes inactive before the debounced
+    // viewport report settles, capture the top visible row id while alive.
+    {
+        let fallback_source = captured.clone();
+        let was_active = std::cell::Cell::new(active.get_untracked());
+        effect(move || {
+            let now_active = active.get();
+            if was_active.replace(now_active) && !now_active {
+                if follow.get_untracked() {
+                    reading_state.clear_dormant_anchor(&fallback_source);
+                } else if !reading_state.has_dormant_anchor(&fallback_source)
+                    && let Some((start, _)) = viewable.get_untracked()
+                    && let Some(row) = rows.with_untracked(|rows| rows.get(start).map(|r| r.id))
+                {
+                    reading_state.set_dormant_anchor(
+                        fallback_source.clone(),
+                        ViewportAnchor { row, intra: 0.0 },
+                    );
+                }
             }
         });
     }
@@ -1820,6 +1892,7 @@ pub fn scroll_to_latest(
     navigation
         .local_jump
         .update(|epoch| *epoch = epoch.wrapping_add(1));
+    reading.clear_dormant_anchor(&source);
     set_follow(reading.intents, source, true);
     if detached {
         (navigation.send)(Navigation::JumpLatest);

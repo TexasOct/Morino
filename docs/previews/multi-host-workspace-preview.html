@@ -188,9 +188,9 @@ code,pre,.mono{font-family:var(--font-mono)}
 .ws-meta .when{margin-left:auto;flex:none}
 .hchip{display:inline-flex;align-items:center;gap:4px;flex:none;color:var(--muted)}
 .offtag{margin-left:auto;flex:none;color:var(--warning)}
-.dr-foot{display:flex;gap:6px;padding:8px 10px 26px;border-top:1px solid var(--soft-border)}
-.foot-btn{flex:1;height:36px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:12.5px;color:var(--body);background:var(--inset)}
-.foot-btn:hover{background:var(--hover)}
+.dr-foot{display:flex;align-items:center;justify-content:flex-start;gap:4px;padding:8px 10px 26px;border-top:1px solid var(--soft-border)}
+.foot-btn{flex:none;width:36px;height:36px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;padding:0;color:var(--muted);background:transparent}
+.foot-btn:hover,.foot-btn[aria-pressed="true"]{background:var(--hover);color:var(--text)}
 .count{font:500 10.5px/1 var(--font-mono);color:var(--quiet);padding:2px 5px;border-radius:5px;background:var(--pane)}
 .empty{padding:28px 10px;text-align:center;color:var(--quiet);font-size:12px}
 
@@ -273,7 +273,7 @@ code,pre,.mono{font-family:var(--font-mono)}
 .d-side .dr-list{padding:0 8px}
 .d-side .ws-row{padding:6px 8px}
 .d-side .dr-foot{padding:8px;border-top:1px solid var(--soft-border)}
-.d-side .foot-btn{height:30px;font-size:12px}
+.d-side .foot-btn{width:30px;height:30px}
 .d-main{flex:1;min-width:0;background:var(--pane);border:1px solid var(--soft-border);border-radius:10px;display:flex;flex-direction:column;overflow:hidden}
 .d-page{flex:1;display:flex;flex-direction:column;min-height:0}
 .d-page[hidden]{display:none}
@@ -344,7 +344,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
   .view{display:block;padding:0}.view>.rail{display:none!important}
   .phone{width:100%;height:calc(100dvh - 80px);min-height:440px;zoom:1;border:0;border-radius:0;box-shadow:none}
   .sbar{display:none}.screen{inset:0}#phone .drawer{padding-top:0}.dr-foot{padding-bottom:12px}
-  .dview{padding:4px}.win{min-height:560px}.d-side{width:34%;min-width:108px}.d-side .dr-head{flex-wrap:wrap;padding-left:6px}.d-side .dr-head .ttl{flex-basis:100%}.d-side .ws-meta{padding-left:0}.d-side .dr-foot{flex-direction:column}.d-stream,.d-draft{padding:10px}.d-composer{width:calc(100% - 16px)}.d-tabs .d-crumb{display:none}
+  .dview{padding:4px}.win{min-height:560px}.d-side{width:34%;min-width:108px}.d-side .dr-head{flex-wrap:wrap;padding-left:6px}.d-side .dr-head .ttl{flex-basis:100%}.d-side .ws-meta{padding-left:0}.d-side .dr-foot{flex-direction:row}.d-stream,.d-draft{padding:10px}.d-composer{width:calc(100% - 16px)}.d-tabs .d-crumb{display:none}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 /* Native reference: one titlebar, then navigation / conversation / inspector. */
@@ -535,6 +535,7 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
   <symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37c1 .608 2.296.07 2.572-1.065"/><path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0-6 0"/></symbol>
   <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M12 20h.01M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.7M19 12.9a10 10 0 0 0-2-1.5M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8A15 15 0 0 0 11.7 5M3 3l18 18"/></symbol>
   <symbol id="i-qr" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2M20 14v.01M14 20h2M18 17v3h2"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/></symbol>
@@ -707,8 +708,8 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
         <div class="nav-actions"><div class="nav-modes" data-nav-modes></div></div>
         <div class="dr-list" data-ws-list></div>
         <div class="dr-foot">
-          <button class="foot-btn" type="button" data-m-go="archive"><svg class="ico"><use href="#i-archive"/></svg>归档<span class="count" data-bind="arch-count">7</span></button>
-          <button class="foot-btn" type="button" data-m-go="settings"><svg class="ico"><use href="#i-settings"/></svg>设置</button>
+          <button class="foot-btn" type="button" data-m-go="settings" aria-label="设置" title="设置"><svg class="ico"><use href="#i-gear"/></svg></button>
+          <button class="foot-btn" type="button" data-m-go="archive" aria-label="归档" title="归档"><svg class="ico"><use href="#i-archive"/></svg></button>
         </div>
       </aside>
       <div class="popover" id="m-hostmenu" data-hostmenu hidden></div>
@@ -765,8 +766,8 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
         <button class="nav-new" type="button" data-d-page="newws"><svg class="ico"><use href="#i-plus"/></svg>新建工作区</button>
         <div class="dr-list" data-ws-list></div>
         <div class="dr-foot">
-          <button class="foot-btn" type="button" data-d-modal="archive"><svg class="ico"><use href="#i-archive"/></svg>归档<span class="count" data-bind="arch-count">7</span></button>
-          <button class="foot-btn" type="button" data-d-modal="settings"><svg class="ico"><use href="#i-settings"/></svg>设置</button>
+          <button class="foot-btn" type="button" data-d-modal="settings" aria-label="设置" title="设置"><svg class="ico"><use href="#i-gear"/></svg></button>
+          <button class="foot-btn" type="button" data-d-modal="archive" aria-label="归档" title="归档"><svg class="ico"><use href="#i-archive"/></svg></button>
         </div>
       </aside>
 
@@ -882,7 +883,7 @@ button.pj-head{width:100%;text-align:left}.pj-head .pj-count{margin-left:auto;co
     <div class="spec"><h3>侧栏（多主机）</h3><table>
       <tr><td>列表</td><td>与移动端同一数据模型：项目分组 → 跨主机工作区，行内主机色点 + 主机名</td></tr>
       <tr><td>主机按钮</td><td>筛选列表或直达「主机管理」，不改变当前对话发送目标，也不堆叠重试按钮。</td></tr>
-      <tr><td>页脚</td><td>只保留 “归档” 与 “设置” 两个按钮；Daemon Archives 折叠抽屉移除</td></tr>
+      <tr><td>页脚</td><td>只保留靠左排列的两个图标按钮：设置（齿轮）在左、归档在右，均带提示与无障碍名称；Daemon Archives 折叠抽屉移除</td></tr>
     </table></div>
     <div class="spec"><h3>主机管理与重连策略</h3><table>
       <tr><td>重试收口</td><td>退避进度（<code>N/8</code>）、倒计时、立即重连、停止重试与自动重连上限全部集中在主机管理<span class="tag">新增</span></td></tr>

@@ -487,14 +487,12 @@ pub fn glass_icon(name: &str) -> nsh_base::ButtonElement {
         .child(icon(name))
 }
 
+/// Quiet icon-only footer command. The caller supplies the tooltip,
+/// accessibility name, state and press target.
 pub fn sidebar_footer_button(name: &str) -> nsh_base::ButtonElement {
-    glass_control(neutral(surface::BADGE_FILL), neutral(surface::BADGE_EDGE))
-        .min_w(px(0.0))
+    ghost_icon(name)
+        .w(px(dimension::SIDEBAR_FOOTER_BUTTON))
         .h(px(dimension::SIDEBAR_FOOTER_BUTTON))
-        .gap(px(space::XS))
-        .modern_type(typography::SIDEBAR_FOOTER)
-        .hover(|s| s.border_color(neutral(surface::FOOTER_HOVER_EDGE)))
-        .child(icon(name).size(px(dimension::COMPACT_ICON)))
 }
 
 fn glass_control(fill: AdaptiveColor, edge: AdaptiveColor) -> nsh_base::ButtonElement {

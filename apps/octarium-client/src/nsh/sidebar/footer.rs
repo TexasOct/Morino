@@ -6,7 +6,6 @@ use octarium_ui_kit::style::{
     self, ModernStyled, SurfaceRole, dimension, shape, space, typography,
 };
 use octarium_ui_kit::{
-    badge::count_badge,
     button::{ButtonSize, ButtonTone, button as ui_button, with_availability},
     control::segmented_track,
     menu::tooltip,
@@ -16,7 +15,7 @@ use super::{model::Mode, tr};
 use crate::nsh::{app::Locale, projects::archive, shell::ShellState};
 
 fn footer_action(icon: &str) -> nsh_base::ButtonElement {
-    style::sidebar_footer_button(icon).w_full().flex_none()
+    style::sidebar_footer_button(icon).flex_none()
 }
 
 pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
@@ -47,8 +46,8 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
     let archive_disabled = computed(move || archive_state.blocked() || archive_unavailable.get());
     let open_archive = state.clone();
     let archive_button = view()
-        .flex_1()
-        .min_w(px(0.0))
+        .test_id("sidebar-footer-archive")
+        .flex_none()
         .tooltip(tooltip(move || {
             tr(copy, MessageId::NavigatorDaemonArchives)
         }))
@@ -57,7 +56,10 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                 footer_action("inbox")
                     .style_when(
                         move || compact.get(),
-                        |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+                        |s| {
+                            s.w(px(dimension::MOBILE_TOUCH))
+                                .h(px(dimension::MOBILE_TOUCH))
+                        },
                     )
                     .disabled(move || archive_disabled.get()),
                 archive_unavailable,
@@ -70,31 +72,26 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                 } else {
                     archive_modal.open_modal(&open_archive);
                 }
-            })
-            .child(text(move || tr(copy, MessageId::NavigatorDaemonArchives)).truncate())
-            .child(when(
-                move || {
-                    model.with(|m| m.archive.scope == scope.get() && !m.archive.rows.is_empty())
-                },
-                move || count_badge(move || model.with(|m| m.archive.rows.len().to_string())),
-            )),
+            }),
         );
     let settings_button = view()
-        .flex_1()
-        .min_w(px(0.0))
+        .test_id("sidebar-footer-settings")
+        .flex_none()
         .tooltip(tooltip(move || tr(copy, MessageId::SettingsTitle)))
         .child(
-            footer_action("settings-2")
+            footer_action("settings")
                 .style_when(
                     move || compact.get(),
-                    |s| s.min_h(px(dimension::MOBILE_TOUCH)),
+                    |s| {
+                        s.w(px(dimension::MOBILE_TOUCH))
+                            .h(px(dimension::MOBILE_TOUCH))
+                    },
                 )
                 .disabled_style(|s| s.opacity(1.0))
                 .selected(move || settings_active.get())
                 .accessibility_label(move || Some(tr(copy, MessageId::SettingsTitle).into()))
                 .disabled(move || settings_blocked.blocked())
-                .on_press(move || settings.settings())
-                .child(text(move || tr(copy, MessageId::SettingsTitle)).truncate()),
+                .on_press(move || settings.settings()),
         );
     view()
         .flex_col()
@@ -134,11 +131,13 @@ pub(super) fn footer(state: ShellState, copy: Locale) -> impl IntoElement {
                 ))
                 .child(
                     view()
+                        .test_id("sidebar-footer-actions")
                         .flex_row()
                         .items_center()
-                        .gap(px(space::SM))
-                        .child(archive_button)
-                        .child(settings_button),
+                        .justify_start()
+                        .gap(px(space::XS))
+                        .child(settings_button)
+                        .child(archive_button),
                 ),
         )
 }

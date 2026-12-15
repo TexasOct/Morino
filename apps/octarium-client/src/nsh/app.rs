@@ -204,6 +204,7 @@ fn surface_shell_view(state: ShellState, copy: Locale) -> View {
                         .rounded(move || px(if compact.get() { 0.0 } else { shape::PANE }))
                         .overflow_hidden()
                         .bg(style::surface_fill(SurfaceRole::Canvas))
+                        .shadow_md()
                         .child(state.mount())
                         .child(when(
                             move || {
@@ -577,6 +578,17 @@ mod tests {
         y
     }
 
+    fn abs_x(app: &Harness, mut id: nsh_core::NodeId) -> f32 {
+        let mut x = app.frames[&id].origin.x.0;
+        while let Some(&parent) = app.parents.get(&id) {
+            if let Some(frame) = app.frames.get(&parent) {
+                x += frame.origin.x.0;
+            }
+            id = parent;
+        }
+        x
+    }
+
     fn connected_fixture() -> (
         crate::runtime::Snapshot,
         octarium_api::ServiceId,
@@ -770,6 +782,26 @@ mod tests {
         app.escape();
         assert!(!app.has_test_id("archive-dialog"));
         assert!(app.texts.values().any(|t| t == "state:unblocked"));
+    }
+
+    #[test]
+    fn sidebar_footer_actions_are_icon_only_and_left_aligned_with_settings_first() {
+        let app = mount_seeded();
+        let actions = app.ids["sidebar-footer-actions"];
+        let settings = app.ids["sidebar-footer-settings"];
+        let archive = app.ids["sidebar-footer-archive"];
+
+        assert!(abs_x(&app, settings) < abs_x(&app, archive));
+        assert!(abs_x(&app, settings) >= abs_x(&app, actions));
+        let settings_width = app.frames[&settings].size.width.0;
+        let archive_width = app.frames[&archive].size.width.0;
+        assert!((settings_width - dimension::SIDEBAR_FOOTER_BUTTON).abs() < 0.5);
+        assert!((archive_width - dimension::SIDEBAR_FOOTER_BUTTON).abs() < 0.5);
+        assert!(
+            !app.texts
+                .values()
+                .any(|t| t == &en(T::SettingsTitle) || t == &en(T::NavigatorDaemonArchives))
+        );
     }
 
     #[test]

@@ -88,6 +88,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         );
         self.invalidate_workspace_opening(&workspace);
         for id in self.state.sessions.sessions.keys() {
+            self.state.services.runtime.cancel_recovery(id);
             self.state.services.runtime.withdraw_reserved_prompt(id);
         }
         let ids: Vec<_> = self.state.sessions.prompts.keys().cloned().collect();

@@ -825,12 +825,54 @@ impl AcpStream {
         })
     }
 
+    pub(crate) fn connect_classified(
+        config: AcpAgentConfig,
+        options: SessionOptions,
+        scope: String,
+    ) -> Result<Self, (StreamError, crate::driver::StartupFailureKind)> {
+        Self::connect_with_classified(config, options, scope, |config, options| {
+            AcpConnection::connect_on_classified(
+                config,
+                options,
+                crate::connection::standalone_runtime(),
+            )
+        })
+    }
+
+    pub(crate) fn connect_on_classified(
+        config: AcpAgentConfig,
+        options: SessionOptions,
+        scope: String,
+        runtime: &tokio::runtime::Handle,
+    ) -> Result<Self, (StreamError, crate::driver::StartupFailureKind)> {
+        Self::connect_with_classified(config, options, scope, |config, options| {
+            AcpConnection::connect_on_classified(config, options, runtime)
+        })
+    }
+
     fn connect_with(
         config: AcpAgentConfig,
         options: SessionOptions,
         scope: String,
         open: impl FnOnce(AcpAgentConfig, SessionOptions) -> Result<AcpConnection, ConnectionError>,
     ) -> Result<Self, StreamError> {
+        Self::connect_with_classified(config, options, scope, |config, options| {
+            open(config, options)
+                .map_err(|error| (error, crate::driver::StartupFailureKind::Transport))
+        })
+        .map_err(|(error, _)| error)
+    }
+
+    fn connect_with_classified(
+        config: AcpAgentConfig,
+        options: SessionOptions,
+        scope: String,
+        open: impl FnOnce(
+            AcpAgentConfig,
+            SessionOptions,
+        )
+            -> Result<AcpConnection, (ConnectionError, crate::driver::StartupFailureKind)>,
+    ) -> Result<Self, (StreamError, crate::driver::StartupFailureKind)> {
         use sha2::{Digest, Sha256};
         let history_scope = options.history_scope.clone().unwrap_or_else(|| {
             format!(
@@ -844,10 +886,12 @@ impl AcpStream {
                 .collect::<String>()
             )
         });
-        let connection = open(config, options)?;
+        let connection = open(config, options)
+            .map_err(|(error, kind)| (StreamError::Connection(error), kind))?;
         let mut projection = StreamProjection::new(connection.session_id().clone(), scope);
-        let (history, replay_events) =
-            projection.replay(connection.take_startup_history(), history_scope)?;
+        let (history, replay_events) = projection
+            .replay(connection.take_startup_history(), history_scope)
+            .map_err(|error| (error, crate::driver::StartupFailureKind::ResumeFailed))?;
         Ok(Self {
             connection,
             projection,
@@ -860,6 +904,13 @@ impl AcpStream {
             completion: None,
             history,
         })
+    }
+
+    pub(crate) fn supports_load_session(&self) -> bool {
+        self.connection
+            .initialized()
+            .agent_capabilities
+            .load_session
     }
 
     pub fn session_id(&self) -> &acp::SessionId {

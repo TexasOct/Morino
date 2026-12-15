@@ -128,6 +128,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.finish_runtime_completion(RuntimeCompletion::Command(completion), Err(error));
             return;
         }
+        self.state
+            .services
+            .runtime
+            .reset_recovery_budget(&key.session);
         self.admit_runtime_continuation(key, completion, RuntimeContinuation::Connect);
     }
 

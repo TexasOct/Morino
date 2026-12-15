@@ -901,13 +901,66 @@ impl SessionHost {
                 })?;
         let scope = format!("acp-{}", producer.owner_key());
         let mut stream = match &self.runtime {
-            Some(runtime) => AcpStream::connect_on(config, options, scope, runtime),
-            None => AcpStream::connect(config, options, scope),
+            Some(runtime) => AcpStream::connect_on_classified(config, options, scope, runtime),
+            None => AcpStream::connect_classified(config, options, scope),
         }
-        .map_err(|error| AgentStartError::Transport {
-            detail: error.to_string(),
-            phase: "acp_initialize",
-            reason: "connection_failed",
+        .map_err(|(error, kind)| {
+            use crate::driver::StartupFailureKind;
+            match kind {
+                StartupFailureKind::ResumeUnsupported | StartupFailureKind::ResumeFailed => {
+                    return AgentStartError::InvalidResume {
+                        detail: error.to_string(),
+                    };
+                }
+                StartupFailureKind::AuthenticationRequired => {
+                    return AgentStartError::Transport {
+                        detail: error.to_string(),
+                        phase: "acp_initialize",
+                        reason: "auth_required",
+                    };
+                }
+                StartupFailureKind::TransportClosed => {
+                    return AgentStartError::Transport {
+                        detail: error.to_string(),
+                        phase: "acp_initialize",
+                        reason: "transport_closed",
+                    };
+                }
+                _ => {}
+            }
+            match error {
+                crate::StreamError::Connection(ConnectionError::InvalidWorkspace) => {
+                    AgentStartError::InvalidResume {
+                        detail: ConnectionError::InvalidWorkspace.to_string(),
+                    }
+                }
+                crate::StreamError::Connection(ConnectionError::StartupTimeout) => {
+                    AgentStartError::Transport {
+                        detail: ConnectionError::StartupTimeout.to_string(),
+                        phase: "acp_initialize",
+                        reason: "timeout",
+                    }
+                }
+                crate::StreamError::Connection(ConnectionError::Backpressure) => {
+                    AgentStartError::Transport {
+                        detail: ConnectionError::Backpressure.to_string(),
+                        phase: "acp_initialize",
+                        reason: "backpressure",
+                    }
+                }
+                crate::StreamError::Connection(ConnectionError::Closed) => {
+                    AgentStartError::Transport {
+                        detail: ConnectionError::Closed.to_string(),
+                        phase: "acp_initialize",
+                        reason: "transport_closed",
+                    }
+                }
+                other => AgentStartError::Transport {
+                    detail: other.to_string(),
+                    phase: "acp_initialize",
+                    reason: "connection_failed",
+                },
+            }
         })?;
         let remote = stream.session_id().to_string();
         let native = self
@@ -1026,11 +1079,20 @@ impl SessionHost {
         run.stream.set_event_ready_wake(self.wake.clone());
         run.inputs.set_wake(self.wake.clone());
         let native = run.native.clone();
+        let load_supported = run.stream.supports_load_session();
         self.retained_native = Some((request.session, native.clone()));
         self.retired = None;
         self.run = Some(run);
         self.announce();
-        Ok(AgentStartResult::new(generation, native))
+        Ok(
+            AgentStartResult::new(generation, native).with_negotiated_recovery(
+                SessionRecoverySupport {
+                    exact_native_load: load_supported,
+                    history_replay: load_supported,
+                    live_reattach: false,
+                },
+            ),
+        )
     }
 }
 

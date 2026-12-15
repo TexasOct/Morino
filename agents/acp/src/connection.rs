@@ -17,7 +17,7 @@ use agent_client_protocol::{
     },
 };
 
-use crate::driver::{self, Command, Shared};
+use crate::driver::{self, Command, Shared, StartupFailureKind};
 
 pub(crate) const EVENT_CAPACITY: usize = 128;
 pub(crate) const EVENT_BYTES: usize = 8 * 1024 * 1024;
@@ -187,7 +187,7 @@ impl AsyncTaskHandle {
     }
 }
 
-fn standalone_runtime() -> &'static tokio::runtime::Handle {
+pub(crate) fn standalone_runtime() -> &'static tokio::runtime::Handle {
     static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {
@@ -214,8 +214,19 @@ impl AcpConnection {
         options: SessionOptions,
         runtime: &tokio::runtime::Handle,
     ) -> Result<Self, ConnectionError> {
+        Self::connect_on_classified(config, options, runtime).map_err(|(error, _)| error)
+    }
+
+    pub(crate) fn connect_on_classified(
+        config: AcpAgentConfig,
+        options: SessionOptions,
+        runtime: &tokio::runtime::Handle,
+    ) -> Result<Self, (ConnectionError, StartupFailureKind)> {
         if !options.workspace.is_absolute() || !options.workspace.is_dir() {
-            return Err(ConnectionError::InvalidWorkspace);
+            return Err((
+                ConnectionError::InvalidWorkspace,
+                StartupFailureKind::ResumeFailed,
+            ));
         }
         let (commands, requests) = async_channel::bounded(16);
         let (cancel, cancelling) = async_channel::bounded(1);
@@ -348,9 +359,14 @@ impl AcpConnection {
                     worker.join();
                 }
                 match outcome {
-                    Ok(Err(error)) => Err(ConnectionError::Transport(error)),
-                    Err(mpsc::RecvTimeoutError::Timeout) => Err(ConnectionError::StartupTimeout),
-                    _ => Err(ConnectionError::Closed),
+                    Ok(Err(failure)) => {
+                        Err((ConnectionError::Transport(failure.message), failure.kind))
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => Err((
+                        ConnectionError::StartupTimeout,
+                        StartupFailureKind::Transport,
+                    )),
+                    _ => Err((ConnectionError::Closed, StartupFailureKind::TransportClosed)),
                 }
             }
         }

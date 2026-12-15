@@ -127,9 +127,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// release is suppressed while it holds.
     pub fn set_active_work(&mut self, id: &SessionId, active: bool) {
         if let Some(owned) = self.sessions.get_mut(id) {
+            let was_active = owned.has_active_work;
             owned.has_active_work = active;
             if active {
                 owned.host.idle_since = None;
+            } else if was_active && owned.generation.is_some() {
+                owned.recovery_attempts = 0;
+                owned.recovery_exhausted = false;
             }
         }
     }

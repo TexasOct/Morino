@@ -94,6 +94,9 @@ pub struct ConversationState {
     applied_history_entry_ids: HashSet<String>,
     /// Observations not yet covered by a correlated, ordered history response.
     pending_appended_entries: Vec<SessionEntry>,
+    /// Provisional entries emitted on a prior generation, retired once the newly
+    /// attached generation delivers an authoritative `Full` history batch.
+    pre_attach_pending_count: usize,
     /// Existing-ID observations awaiting an identical correlated history read.
     pending_history_updates: Vec<SessionEntry>,
     /// Local observations whose end did not carry the full preview body.
@@ -379,6 +382,7 @@ impl ConversationState {
             hidden_live_messages,
             applied_history_entry_ids,
             pending_appended_entries,
+            pre_attach_pending_count: 0,
             pending_history_updates,
             awaiting_preview_history: HashSet::new(),
             settled_preview_ends: std::collections::VecDeque::new(),
@@ -487,7 +491,15 @@ impl ConversationState {
         }
         self.applied_history_entry_ids.clear();
         self.pending_appended_entries.clear();
+        self.pre_attach_pending_count = 0;
         self.pending_history_updates.clear();
+    }
+
+    /// Marks currently pending `EntryAppended` observations as belonging to a
+    /// previous runtime generation so the next authoritative `Full` history
+    /// batch replaces them without duplicating entries across scopes.
+    pub fn mark_runtime_attached_for_history_reconciliation(&mut self) {
+        self.pre_attach_pending_count = self.pending_appended_entries.len();
     }
 
     pub fn apply_history_batch(
@@ -522,7 +534,12 @@ impl ConversationState {
             .collect::<Vec<_>>();
         // Append observations may skip ordinary messages. Re-register their
         // metadata in response order, retaining timeline positions as anchors.
-        let pending = self.take_appended_entries();
+        let mut pending = self.take_appended_entries();
+        let pre_attach = std::mem::take(&mut self.pre_attach_pending_count);
+        if mode == HistoryApplyMode::Full && pre_attach > 0 && !batch.entries.is_empty() {
+            let drain = pre_attach.min(pending.len());
+            pending.drain(..drain);
+        }
         // A response that carries both an exact row and a stale decoration of
         // the same ID is ambiguous for that ID. Keep the original observation
         // pending rather than letting an earlier exact row retire it.

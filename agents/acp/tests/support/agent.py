@@ -93,6 +93,9 @@ for line in sys.stdin:
     if method == "initialize":
         if mode == "startup-hang":
             continue
+        if mode == "auth-required":
+            send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32000, "message": "authentication required"}})
+            continue
         assert frame["params"]["clientCapabilities"]["session"]["configOptions"]["boolean"] == {}
         result(request_id, {"protocolVersion": 1, "agentCapabilities": {
             "loadSession": mode not in ("no-load", "history-no-load"),
@@ -161,6 +164,9 @@ for line in sys.stdin:
             result(request_id, {"sessionId": session})
     elif method == "session/load":
         assert mode != "history-no-load", "load must respect native capability"
+        if mode == "load-missing":
+            send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32002, "message": "native session does not exist"}})
+            continue
         requested_session = frame["params"]["sessionId"]
         if isolated:
             # A restored native session keeps its old ID even though its

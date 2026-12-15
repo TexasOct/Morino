@@ -74,6 +74,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             // A duplicate request during startup must not spawn a second process.
             return Ok(ExecutionReady::Starting);
         }
+        if owned.native.is_some() && !self.explicit_resume_allowed(id) {
+            return Err(ExecutionFeedback::Unsupported {
+                capability: octarium_agent_protocol::Capability::SavedHistory,
+            });
+        }
         // Exhaustion cannot reuse an earlier worker's token or touch an unsent
         // selection/runtime while deciding whether another start can be owned.
         let token = self.next_start_token.checked_add(1).ok_or_else(|| {
@@ -307,6 +312,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                                         "protocol" => {
                                             octarium_agent_protocol::ExitReason::ProtocolFailure
                                         }
+                                        "transport_closed" => {
+                                            octarium_agent_protocol::ExitReason::TransportClosed
+                                        }
                                         "backpressure" => {
                                             octarium_agent_protocol::ExitReason::BackpressureExceeded
                                         }
@@ -422,8 +430,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         owned.generation = Some(generation);
         owned.last_exit_reason = None;
         owned.pending_exit_reason = None;
-        owned.recovery_attempts = 0;
         owned.recovery_exhausted = false;
+        owned.recovery_next_at = None;
+        owned.had_work_at_exit = false;
+        owned.attached_at = Some(Instant::now());
         if let Some(attempt) = &mut owned.start_attempt
             && attempt.terminal.is_none()
         {
@@ -543,6 +553,31 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     pub(super) fn fail_start(&mut self, id: &SessionId, message: String) {
+        let Some(owned) = self.sessions.get_mut(id) else {
+            return;
+        };
+        let exit_reason = owned
+            .pending_exit_reason
+            .take()
+            .unwrap_or(octarium_agent_protocol::ExitReason::StartupFailed);
+        let had_work = owned.had_work_at_exit
+            || owned.host.pending_prompt.is_some()
+            || owned.host.pending_settings.is_some();
+        owned.last_exit_reason = Some(exit_reason);
+        owned.host.last_feedback = Some(ExecutionFeedback::StartFailed(message.clone()));
+        owned.host.start_retry = None;
+        owned.generation = None;
+        let scheduled_recovery = self.schedule_recovery_after_failure(id, exit_reason, had_work);
+        if scheduled_recovery {
+            if let Some(attempt) = self
+                .sessions
+                .get_mut(id)
+                .and_then(|owned| owned.start_attempt.as_mut())
+            {
+                attempt.worker_token = None;
+            }
+            return;
+        }
         self.revoke_reserved_prompt(id);
         if let Some(owned) = self.sessions.get_mut(id) {
             if let Some(attempt) = &mut owned.start_attempt
@@ -553,25 +588,82 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             if let Some(pending) = &owned.host.pending_prompt {
                 owned.prompt_failure = Some((
                     pending.version,
-                    PromptFailure::Feedback(ExecutionFeedback::StartFailed(message.clone())),
+                    PromptFailure::Feedback(ExecutionFeedback::StartFailed(message)),
                 ));
             }
-            owned.host.last_feedback = Some(ExecutionFeedback::StartFailed(message));
-            owned.last_exit_reason = Some(
-                owned
-                    .pending_exit_reason
-                    .take()
-                    .unwrap_or(octarium_agent_protocol::ExitReason::StartupFailed),
-            );
             owned.host.pending_prompt = None;
             owned.host.pending_settings = None;
             owned.host.pending_settings_deadline = None;
-            owned.host.start_retry = None;
             owned.startup_selection = None;
             if let Some((_, gate)) = owned.queue_dispatch_gate.take() {
                 gate.set_authority(None, false);
             }
-            owned.generation = None;
+        }
+    }
+
+    fn explicit_resume_allowed(&self, id: &SessionId) -> bool {
+        let Some(owned) = self.sessions.get(id) else {
+            return false;
+        };
+        if let Some(negotiated) = owned.negotiated_recovery {
+            return negotiated.supports_exact_recovery();
+        }
+        if owned.last_exit_reason.is_some()
+            && let Some(profile) = self.session_profile(id)
+        {
+            return profile.recovery_support().supports_exact_recovery();
+        }
+        true
+    }
+
+    /// Drives scheduled automatic recovery attempts bounded by [`super::MAX_RECOVERY_ATTEMPTS`].
+    pub fn tick_recoveries(
+        &mut self,
+        now: Instant,
+        mut allow_selection: impl FnMut(&SessionId) -> Option<RecordedSelection>,
+    ) {
+        if self.retiring {
+            return;
+        }
+        let due: Vec<_> = self
+            .sessions
+            .iter()
+            .filter_map(|(id, owned)| {
+                (owned.close_open
+                    && owned.generation.is_none()
+                    && owned.host.start_token.is_none()
+                    && !owned.recovery_exhausted
+                    && !self.retiring_starts.contains_key(id)
+                    && owned.recovery_next_at.is_some_and(|due| now >= due))
+                .then_some(id.clone())
+            })
+            .collect();
+        for id in due {
+            let Some(selection) = allow_selection(&id) else {
+                self.cancel_recovery(&id);
+                continue;
+            };
+            let Some(owned) = self.sessions.get_mut(&id) else {
+                continue;
+            };
+            if owned.recovery_attempts >= super::MAX_RECOVERY_ATTEMPTS {
+                owned.recovery_exhausted = true;
+                owned.recovery_next_at = None;
+                owned.had_work_at_exit = false;
+                continue;
+            }
+            owned.recovery_attempts += 1;
+            owned.recovery_next_at = None;
+            if let Err(error) = self.ensure_runtime(&id, selection)
+                && matches!(
+                    error,
+                    ExecutionFeedback::NotOpen
+                        | ExecutionFeedback::Stopping
+                        | ExecutionFeedback::Unsupported { .. }
+                )
+            {
+                self.cancel_recovery(&id);
+            }
         }
     }
 

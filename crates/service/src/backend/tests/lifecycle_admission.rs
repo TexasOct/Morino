@@ -88,7 +88,22 @@ fn p1_operation_admission_matrix_covers_all_operations_and_lifecycle_phases() {
         AdmissionPolicyDecision::RequireExactGeneration { generation: g1 }
     );
 
-    // Move runtime into Draining window (unrouted Exited).
+    // Settle initial open_and_attach prompt so G1 is idle before disconnecting,
+    // then move runtime into Draining window (unrouted Exited).
+    let prompt_id = h.issued("prompt");
+    h.reply(&attached, g1, &prompt_id, true, None);
+    h.trace.lock().unwrap().neutral_events.push(AgentEnvelope {
+        observation: AgentObservation::synthetic(),
+        session_id: attached.session.clone(),
+        generation: g1,
+        kind: AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled),
+    });
+    h.drain_runtime();
+    h.worker
+        .state
+        .services
+        .runtime
+        .set_active_work(&attached.session, false);
     h.worker
         .state
         .services

@@ -136,6 +136,7 @@ mod rename_activity;
 mod request_producer;
 mod runtime_intent;
 mod saved_history;
+mod session_recovery;
 mod snapshot_projection;
 mod source_opening;
 mod startup_projection;
@@ -269,6 +270,7 @@ struct FakeRuntime {
     stop_calls: Vec<(SessionId, u64)>,
     send_error: Option<RuntimeCommandError>,
     start_error: Option<String>,
+    start_error_reason: Option<&'static str>,
     stop_outcomes: HashMap<SessionId, RuntimeStopOutcome>,
     event_ready_wake: Option<EventReadyWake>,
     trace: Arc<Mutex<RuntimeTrace>>,
@@ -438,7 +440,7 @@ impl RuntimeAdapter for FakeRuntime {
             |error| octarium_agent_protocol::AgentStartError::Transport {
                 detail: error.to_string(),
                 phase: "unknown",
-                reason: "unknown",
+                reason: self.start_error_reason.unwrap_or("unknown"),
             },
         )
     }

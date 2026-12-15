@@ -95,6 +95,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state
             .services
             .runtime
+            .cancel_recovery(&session.session);
+        self.state
+            .services
+            .runtime
             .withdraw_reserved_prompt(&session.session);
         self.reject_prompt(
             &session.session,

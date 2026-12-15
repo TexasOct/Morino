@@ -19,6 +19,9 @@ impl AgentProfile for ResumeProfile {
             .capabilities()
             .with(octarium_agent_protocol::Capability::QueueResume)
     }
+    fn recovery_support(&self) -> octarium_agent_protocol::SessionRecoverySupport {
+        octarium_pi::test_support::FixtureProfile.recovery_support()
+    }
 }
 fn emit(h: &mut Harness, lease: &RuntimeLease, kind: AgentEvent) {
     h.trace.lock().unwrap().neutral_events.push(AgentEnvelope {

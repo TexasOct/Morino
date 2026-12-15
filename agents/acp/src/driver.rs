@@ -332,6 +332,22 @@ fn configuration_error(error: acp::Error) -> ConfigurationError {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartupFailureKind {
+    ResumeUnsupported,
+    ResumeFailed,
+    AuthenticationRequired,
+    TransportClosed,
+    SpawnFailed,
+    Transport,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct StartupFailure {
+    pub kind: StartupFailureKind,
+    pub message: String,
+}
+
 type StartupResponse = (
     InitializeResponse,
     NewSessionResponse,
@@ -343,7 +359,7 @@ pub(crate) struct DriverChannels {
     pub cancelling: async_channel::Receiver<()>,
     pub stopping: async_channel::Receiver<()>,
     pub fatal: async_channel::Receiver<String>,
-    pub ready: mpsc::SyncSender<Result<StartupResponse, String>>,
+    pub ready: mpsc::SyncSender<Result<StartupResponse, StartupFailure>>,
     pub shared: Shared,
 }
 
@@ -381,8 +397,20 @@ pub(crate) async fn run(
     let expected = permission_session.clone();
     let observed = expected.clone();
     let startup = ready.clone();
-    let (mut process, stdin, stdout, mut stderr) =
-        crate::process::Process::spawn(&config).map_err(|error| error.to_string())?;
+    let startup_kind = Arc::new(Mutex::new(None::<StartupFailureKind>));
+    let startup_kind_driver = startup_kind.clone();
+    let startup_kind_load = startup_kind.clone();
+    let (mut process, stdin, stdout, mut stderr) = match crate::process::Process::spawn(&config) {
+        Ok(spawned) => spawned,
+        Err(error) => {
+            let message = error.to_string();
+            let _ = startup.try_send(Err(StartupFailure {
+                kind: StartupFailureKind::SpawnFailed,
+                message: message.clone(),
+            }));
+            return Err(message);
+        }
+    };
     let physical_exit = shared.physical_exit.clone();
     let driver = acp::Client
         .v1()
@@ -520,33 +548,58 @@ pub(crate) async fn run(
                     ),
                 )
                 .block_task()
-                .await?;
+                .await
+                .map_err(|error| {
+                    if error.code == acp::ErrorCode::AUTH_REQUIRED {
+                        *startup_kind_driver
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) =
+                            Some(StartupFailureKind::AuthenticationRequired);
+                    }
+                    error
+                })?;
             // Register before publication: block_task continuations are not a
             // receive-order barrier against notifications following the reply.
             let (session_tx, session_rx) = async_channel::bounded(1);
             let started = shared.clone();
             if let Some(session) = options.resume {
                 if !initialized.agent_capabilities.load_session {
+                    *startup_kind_driver
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) =
+                        Some(StartupFailureKind::ResumeUnsupported);
                     return Err(acp::Error::internal_error()
                         .data("ACP agent does not support session/load"));
                 }
                 cx.prepare_request(LoadSessionRequest::new(session.clone(), options.workspace))
                     .on_receiving_result(move |result| async move {
-                        let result = result.and_then(|loaded| {
-                            let response = NewSessionResponse::new(session)
-                                .modes(loaded.modes)
-                                .config_options(loaded.config_options)
-                                .meta(loaded.meta);
-                            *expected.lock().unwrap_or_else(|e| e.into_inner()) =
-                                Some(response.session_id.clone());
-                            let history = replay_complete
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .take()
-                                .unwrap_or_default();
-                            started.emit(Event::SessionStarted(Box::new(response.clone())), 0)?;
-                            Ok((response, history))
-                        });
+                        let result = result
+                            .map_err(|error| {
+                                let kind = if error.code == acp::ErrorCode::AUTH_REQUIRED {
+                                    StartupFailureKind::AuthenticationRequired
+                                } else {
+                                    StartupFailureKind::ResumeFailed
+                                };
+                                *startup_kind_load.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(kind);
+                                error
+                            })
+                            .and_then(|loaded| {
+                                let response = NewSessionResponse::new(session)
+                                    .modes(loaded.modes)
+                                    .config_options(loaded.config_options)
+                                    .meta(loaded.meta);
+                                *expected.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(response.session_id.clone());
+                                let history = replay_complete
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .take()
+                                    .unwrap_or_default();
+                                started
+                                    .emit(Event::SessionStarted(Box::new(response.clone())), 0)?;
+                                Ok((response, history))
+                            });
                         session_tx
                             .try_send(result)
                             .map_err(acp::Error::into_internal_error)
@@ -731,7 +784,14 @@ pub(crate) async fn run(
         }
     });
     if let Err(error) = &result {
-        let _ = startup.try_send(Err(error.clone()));
+        let kind = startup_kind
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or(StartupFailureKind::TransportClosed);
+        let _ = startup.try_send(Err(StartupFailure {
+            kind,
+            message: error.clone(),
+        }));
     }
     result
 }

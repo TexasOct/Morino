@@ -355,6 +355,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             );
         }
         let opening = self.prompt_opening_guard(&key.session);
+        self.state
+            .services
+            .runtime
+            .reset_recovery_budget(&key.session);
         let retirement = self
             .state
             .services

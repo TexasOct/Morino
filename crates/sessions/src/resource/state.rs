@@ -312,6 +312,8 @@ impl SessionResource {
         self.conversation.subagents = None;
         self.settings.invalidate_runtime();
         self.conversation.retire_previews();
+        self.conversation
+            .mark_runtime_attached_for_history_reconciliation();
         self.transcript_revision.retire();
         let before = crate::instrumentation::state(&self.summary.runtime_state);
         self.summary.runtime_state = RuntimeState::Starting;

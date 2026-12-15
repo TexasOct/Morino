@@ -132,6 +132,14 @@ pub const EVENT_QUOTA: usize = 64;
 pub const LIFECYCLE_QUOTA: usize = 2;
 /// Retry only unsent work. The shell's idle tick is 80 ms.
 pub const MAX_START_RETRIES: u8 = 120;
+/// Maximum automatic recovery attempts for an interrupted session with active/pending work.
+pub const MAX_RECOVERY_ATTEMPTS: u32 = 3;
+/// Initial automatic recovery delays (`[1s, 3s, 10s]`, bounded jitter applied above 500ms).
+pub const DEFAULT_RECOVERY_BACKOFF: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(10),
+];
 
 /// Why a session execution request was refused.
 ///
@@ -322,6 +330,9 @@ struct OwnedSession {
     negotiated_recovery: Option<octarium_agent_protocol::SessionRecoverySupport>,
     recovery_attempts: u32,
     recovery_exhausted: bool,
+    recovery_next_at: Option<Instant>,
+    had_work_at_exit: bool,
+    attached_at: Option<Instant>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -549,6 +560,7 @@ pub struct RuntimeService<A> {
     next_start_token: u64,
     next_start_attempt: u64,
     retiring_starts: HashMap<SessionId, RetiringStart>,
+    recovery_backoff: [Duration; 3],
     workers: WorkerSpawner,
     poll_executor: WorkerSpawner,
     opening_executor: WorkerSpawner,
@@ -658,6 +670,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             next_start_token: 0,
             next_start_attempt: 0,
             retiring_starts: HashMap::new(),
+            recovery_backoff: DEFAULT_RECOVERY_BACKOFF,
             poll_executor: workers.clone(),
             opening_executor: workers.clone(),
             history_preview_policy: HistoryPreviewPolicy::default(),

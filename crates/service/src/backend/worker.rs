@@ -36,10 +36,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .reading
             .last_refresh
             .map(|last| last + session::reading::READ_REFRESH_INTERVAL);
-        match (probe, refresh) {
-            (Some(probe), Some(refresh)) => Some(probe.min(refresh)),
-            (probe, refresh) => probe.or(refresh),
-        }
+        let recovery = self.state.services.runtime.next_recovery_deadline();
+        [probe, refresh, recovery].into_iter().flatten().min()
     }
 
     pub(super) fn log_command_result(
@@ -197,10 +195,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.advance_queue_controls(std::time::Instant::now());
         self.state.services.runtime.pause_prompt_delivery(true);
         self.check_prompt_ownership();
-        self.state
-            .services
-            .runtime
-            .tick_startups(std::time::Instant::now());
+        let now = std::time::Instant::now();
+        self.state.services.runtime.tick_startups(now);
+        self.tick_session_recoveries(now);
         let drain = self.state.services.runtime.drain(budget);
         self.collect_prompt_delivery();
         let mut changed = self.sync_session_runtimes();
@@ -600,6 +597,37 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.tick_settled_idle(self.settled_now());
         }
         processed
+    }
+
+    fn tick_session_recoveries(&mut self, now: std::time::Instant) {
+        let candidates: Vec<SessionId> = self
+            .state
+            .sessions
+            .sessions
+            .iter()
+            .filter_map(|(id, resource)| {
+                (!resource.has_runtime() && self.state.services.runtime.recovery_due(id, now))
+                    .then_some(id.clone())
+            })
+            .collect();
+        let mut selections = std::collections::HashMap::new();
+        for id in candidates {
+            let key = SessionKey {
+                workspace: self.state.services.workspace.clone(),
+                session: id.clone(),
+            };
+            if self.prompt_prepared(&key) || !self.is_open(&id) {
+                continue;
+            }
+            if matches!(self.prepare_cold_runtime(&key), Ok(false) | Err(_)) {
+                continue;
+            }
+            selections.insert(id.clone(), self.startup_selection(&id));
+        }
+        self.state
+            .services
+            .runtime
+            .tick_recoveries(now, |id| selections.get(id).cloned());
     }
 
     /// Takes the FIFO front only after the resource-local borrowed admission

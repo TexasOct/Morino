@@ -18,6 +18,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             let _ = job.owner.revoke();
         }
         for owned in self.sessions.values_mut() {
+            owned.recovery_next_at = None;
+            owned.had_work_at_exit = false;
             if owned.generation.is_some() {
                 owned.pending_exit_reason =
                     Some(octarium_agent_protocol::ExitReason::DaemonShutdown);
@@ -216,6 +218,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             negotiated_recovery: None,
             recovery_attempts: 0,
             recovery_exhausted: false,
+            recovery_next_at: None,
+            had_work_at_exit: false,
+            attached_at: None,
         });
     }
 
@@ -328,6 +333,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             return;
         };
         owned.close_open = false;
+        owned.recovery_next_at = None;
+        owned.had_work_at_exit = false;
         owned.pending_exit_reason = Some(octarium_agent_protocol::ExitReason::SessionClosed);
         if let Some(token) = owned.host.start_token {
             // A start is still in flight; retain the reservation keyed by token

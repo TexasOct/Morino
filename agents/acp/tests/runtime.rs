@@ -1085,3 +1085,98 @@ fn acp_physical_exit_retains_stopping_status_and_cleanup_until_exited_is_polled(
     assert!(!host.has_pending_cleanup());
     assert!(!host.has_pending_exit(&local, started.generation));
 }
+
+#[test]
+fn acp_resume_classifies_load_unsupported_load_missing_auth_and_valid_negotiation() {
+    let dir = tempfile::tempdir().unwrap();
+    let method_log = dir.path().join("methods.jsonl");
+
+    let run_cfg = |mode: &str| {
+        config(mode).env(
+            "OCTARIUM_ACP_FIXTURE_METHOD_LOG",
+            method_log.to_str().unwrap(),
+        )
+    };
+    let local = SessionId::new("acp-p2-recovery");
+
+    // 1. Valid connection negotiates load_session=true and preserves exact native locator across generation change
+    let mut host = agent::registration(config("complete")).factory.host();
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let g1 = host
+        .start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .unwrap();
+    assert_eq!(
+        g1.negotiated_recovery,
+        Some(SessionRecoverySupport {
+            exact_native_load: true,
+            history_replay: true,
+            live_reattach: false,
+        })
+    );
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+    let _ = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Exited { .. }))
+    });
+    let expected_locator = g1.native.locator.clone();
+    let g2 = host
+        .start(
+            AgentLaunchRequest::new(local.clone(), dir.path()).resuming(expected_locator.clone()),
+        )
+        .unwrap();
+    assert!(g2.generation > g1.generation);
+    assert_eq!(g2.native.locator, expected_locator);
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+    let _ = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Exited { .. }))
+    });
+
+    // 2. loadSession=false refuses with InvalidResume and never falls back to session/new
+    let mut no_load = agent::registration(run_cfg("no-load")).factory.host();
+    let err = no_load
+        .start(
+            AgentLaunchRequest::new(local.clone(), dir.path()).resuming(expected_locator.clone()),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, AgentStartError::InvalidResume { .. }),
+        "expected InvalidResume for loadSession=false, got {err:?}"
+    );
+
+    // 3. session/load JSON-RPC error refuses with InvalidResume and never falls back to session/new
+    let mut load_missing = agent::registration(run_cfg("load-missing")).factory.host();
+    let err = load_missing
+        .start(AgentLaunchRequest::new(local.clone(), dir.path()).resuming(expected_locator))
+        .unwrap_err();
+    assert!(
+        matches!(err, AgentStartError::InvalidResume { .. }),
+        "expected InvalidResume for session/load error, got {err:?}"
+    );
+    let logged = std::fs::read_to_string(&method_log).unwrap_or_default();
+    assert!(
+        !logged.contains("\"method\": \"session/new\""),
+        "failed resume must never fall back to session/new: {logged}"
+    );
+
+    // 4. AUTH_REQUIRED surfaces structured auth_required reason
+    let mut auth_host = agent::registration(run_cfg("auth-required")).factory.host();
+    let err = auth_host
+        .start(AgentLaunchRequest::new(local, dir.path()))
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AgentStartError::Transport {
+                reason: "auth_required",
+                ..
+            }
+        ),
+        "expected Transport(auth_required), got {err:?}"
+    );
+}

@@ -128,6 +128,116 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.sessions.get(id)?.negotiated_recovery
     }
 
+    pub fn session_recovery_support(
+        &self,
+        id: &SessionId,
+    ) -> Option<octarium_agent_protocol::SessionRecoverySupport> {
+        self.sessions
+            .get(id)
+            .and_then(|owned| owned.negotiated_recovery)
+            .or_else(|| {
+                self.session_profile(id)
+                    .map(|profile| profile.recovery_support())
+            })
+    }
+
+    pub fn supports_exact_recovery(&self, id: &SessionId) -> bool {
+        let Some(owned) = self.sessions.get(id) else {
+            return false;
+        };
+        owned.native.is_some()
+            && self
+                .session_recovery_support(id)
+                .is_some_and(|support| support.supports_exact_recovery())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_recovery_backoff(&mut self, backoff: [Duration; 3]) {
+        self.recovery_backoff = backoff;
+    }
+
+    pub fn recovery_due(&self, id: &SessionId, now: Instant) -> bool {
+        self.sessions.get(id).is_some_and(|owned| {
+            owned.close_open
+                && !self.retiring
+                && owned.generation.is_none()
+                && owned.host.start_token.is_none()
+                && !owned.recovery_exhausted
+                && owned.recovery_next_at.is_some_and(|due| now >= due)
+        })
+    }
+
+    pub fn next_recovery_deadline(&self) -> Option<Instant> {
+        if self.retiring {
+            return None;
+        }
+        self.sessions
+            .values()
+            .filter(|owned| {
+                owned.close_open
+                    && owned.generation.is_none()
+                    && owned.host.start_token.is_none()
+                    && !owned.recovery_exhausted
+            })
+            .filter_map(|owned| owned.recovery_next_at)
+            .min()
+    }
+
+    pub fn cancel_recovery(&mut self, id: &SessionId) {
+        if let Some(owned) = self.sessions.get_mut(id) {
+            owned.recovery_next_at = None;
+            owned.had_work_at_exit = false;
+        }
+    }
+
+    pub fn reset_recovery_budget(&mut self, id: &SessionId) {
+        if let Some(owned) = self.sessions.get_mut(id) {
+            owned.recovery_attempts = 0;
+            owned.recovery_exhausted = false;
+            owned.recovery_next_at = None;
+        }
+    }
+
+    pub(super) fn schedule_recovery_after_failure(
+        &mut self,
+        id: &SessionId,
+        reason: octarium_agent_protocol::ExitReason,
+        had_work: bool,
+    ) -> bool {
+        let supports_exact = self.supports_exact_recovery(id);
+        let release_in_flight = self.release_in_flight(id);
+        let retiring_start = self.retiring_starts.contains_key(id);
+        let retiring = self.retiring;
+        let backoff = self.recovery_backoff;
+        let Some(owned) = self.sessions.get_mut(id) else {
+            return false;
+        };
+        let eligible = !retiring
+            && !release_in_flight
+            && !retiring_start
+            && owned.close_open
+            && owned.host.quarantined.is_none()
+            && had_work
+            && supports_exact
+            && reason.allows_automatic_recovery();
+        if !eligible {
+            owned.recovery_next_at = None;
+            owned.had_work_at_exit = false;
+            return false;
+        }
+        if owned.recovery_attempts >= super::MAX_RECOVERY_ATTEMPTS {
+            owned.recovery_exhausted = true;
+            owned.recovery_next_at = None;
+            owned.had_work_at_exit = false;
+            return false;
+        }
+        let base = backoff[owned.recovery_attempts as usize];
+        let delay = recovery_delay_with_jitter(base, &id.0, owned.recovery_attempts);
+        owned.had_work_at_exit = true;
+        owned.recovery_next_at = Some(Instant::now() + delay);
+        true
+    }
+
     /// Derived connection lifecycle for one open session without duplicating
     /// mutex/supervisor state across modules.
     pub fn connection_lifecycle(
@@ -166,9 +276,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 ConnectionLifecycle::Failed(octarium_agent_protocol::ExitReason::ProtocolFailure)
             }
             RuntimeOwnership::Detached => {
-                if owned.recovery_attempts > 0 && !owned.recovery_exhausted {
+                if (owned.recovery_attempts > 0 || owned.recovery_next_at.is_some())
+                    && !owned.recovery_exhausted
+                {
                     ConnectionLifecycle::Recovering {
-                        attempt: owned.recovery_attempts,
+                        attempt: owned.recovery_attempts.max(1),
                     }
                 } else if owned.host.start_token.is_some() {
                     ConnectionLifecycle::Connecting
@@ -429,19 +541,32 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if let Some((_, gate)) = owned.queue_dispatch_gate.take() {
             gate.set_authority(None, false);
         }
+        let exit_reason = owned
+            .pending_exit_reason
+            .take()
+            .unwrap_or(octarium_agent_protocol::ExitReason::ProcessExited);
+        let had_work = owned.has_active_work
+            || owned.had_work_at_exit
+            || owned.recovery_attempts > 0
+            || owned.host.pending_prompt.is_some()
+            || owned.host.pending_settings.is_some()
+            || !owned.host.pending.is_empty();
         owned.generation = None;
         owned.has_active_work = false;
-        owned.last_exit_reason = Some(
-            owned
-                .pending_exit_reason
-                .take()
-                .unwrap_or(octarium_agent_protocol::ExitReason::ProcessExited),
-        );
+        if owned
+            .attached_at
+            .take()
+            .is_some_and(|attached| attached.elapsed() >= Duration::from_secs(30))
+        {
+            owned.recovery_attempts = 0;
+        }
+        owned.last_exit_reason = Some(exit_reason);
         owned.host.idle_since = None;
         owned.host.pending.clear();
         owned.host.idle_release_generation = None;
         owned.host.abort_after_clear = None;
         owned.host.recovering_history = false;
+        self.schedule_recovery_after_failure(id, exit_reason, had_work);
         true
     }
 
@@ -765,6 +890,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 }
                 owned.generation = None;
                 owned.has_active_work = false;
+                owned.attached_at = None;
+                owned.recovery_attempts = 0;
+                owned.recovery_exhausted = false;
+                owned.recovery_next_at = None;
+                owned.had_work_at_exit = false;
                 owned.last_exit_reason = Some(
                     owned
                         .pending_exit_reason
@@ -793,4 +923,18 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             RuntimeStopOutcome::NotRunning { .. } => false,
         }
     }
+}
+
+fn recovery_delay_with_jitter(base: Duration, session_id: &str, attempt: u32) -> Duration {
+    if base < Duration::from_millis(500) {
+        return base;
+    }
+    let tenth_ms = (base.as_millis() / 10).max(1) as u64;
+    let mut hash = 0xcbf29ce484222325u64 ^ (attempt as u64);
+    for &b in session_id.as_bytes() {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    let jitter_ms = hash % tenth_ms;
+    base + Duration::from_millis(jitter_ms)
 }

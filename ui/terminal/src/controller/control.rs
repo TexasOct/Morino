@@ -67,6 +67,11 @@ impl Worker {
                 request,
                 generation,
             } => self.close(request, generation),
+            Command::Snapshot => {
+                if let Some(runtime) = &self.runtime {
+                    runtime.wake_observation();
+                }
+            }
             Command::Dispose => {}
         }
     }

@@ -145,6 +145,35 @@ fn synchronized_credit_and_deadline_survive_a_saturated_control_fifo() {
     ));
 }
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[test]
+fn snapshot_request_compacts_the_live_replay_journal() {
+    let shared = Arc::new(Shared::default());
+    let stream = Arc::new(crate::termini::Stream::default());
+    let runtime = Runtime::observe_with(
+        Box::new(EventPty(shared.clone())),
+        octarium_domain::workspace::WorkspaceTerminalId::new(),
+        Arc::new(crate::images::Store::default()),
+        Some(stream.clone()),
+    )
+    .unwrap();
+    let bytes = b"old line one\r\nold line two";
+    shared.push(bytes, 100 + bytes.len() as u64, PtyStatus::Running, false);
+    until(|| {
+        let (_, snapshot, len) = stream.marker();
+        !snapshot && len >= bytes.len()
+    });
+    stream.request_snapshot();
+    runtime.wake_observation();
+    until(|| stream.marker().1);
+    let read = stream.read(0, 0, false);
+    assert!(read.snapshot);
+    let text = String::from_utf8_lossy(&read.bytes);
+    assert!(text.starts_with("\x1bc"));
+    assert!(text.contains("old line one"));
+    assert!(text.contains("old line two"));
+}
+
 #[test]
 fn gap_discards_old_sync_bytes_without_acknowledging_them_as_parsed() {
     let shared = Arc::new(Shared::default());

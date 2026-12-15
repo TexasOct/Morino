@@ -35,6 +35,8 @@ pub mod plugin;
 pub mod pty;
 pub mod runtime;
 pub mod settlement;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod snapshot;
 pub mod surface;
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]

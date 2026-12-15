@@ -441,6 +441,11 @@ impl Runtime {
         self.state.dirty.store(true, Ordering::Release);
     }
 
+    /// Wake the parser/observer thread so it can service a pending snapshot.
+    pub(super) fn wake_observation(&self) {
+        let _ = self.input.wake.notify();
+    }
+
     pub(super) fn clear_applied(&self, completion: Completion) {
         match self.clear.try_send(completion) {
             Ok(()) => {

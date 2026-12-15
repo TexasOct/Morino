@@ -482,6 +482,19 @@ impl Worker {
         Ok(())
     }
 
+    /// The terminal size the controller last observed from its PTY. A fresh
+    /// grid can compare against it before resending an identical resize, which
+    /// would make a full-screen TUI repaint its entire transcript.
+    pub(super) fn known_size(&self) -> Option<(u16, u16, u16, u16)> {
+        let view = self.controller.latest()?;
+        let size = view.size;
+        Some((size.rows, size.columns, size.cell_width, size.cell_height))
+    }
+
+    pub(super) fn request_snapshot(&self) {
+        self.controller.request_snapshot();
+    }
+
     pub(super) fn set_display_active(&self, active: bool) {
         if active {
             self.mailbox.set_display_active(true);

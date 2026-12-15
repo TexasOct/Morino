@@ -49,6 +49,8 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
     let mut fresh_parser = true;
     let mut eof = None;
     let mut barrier_sent = false;
+    let mut snapshot_since: Option<Instant> = None;
+    let mut last_output: Option<Instant> = None;
     loop {
         if crate::memory::enabled() {
             state
@@ -78,6 +80,15 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             *state.close_receipt.lock_or_recover() = Some(receipt);
             state.dirty.store(true, Ordering::Release);
             return Ok(());
+        }
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if let Some(stream) = &state.termini {
+            if stream.snapshot_requested() {
+                snapshot_since.get_or_insert_with(Instant::now);
+            } else {
+                snapshot_since = None;
+                last_output = None;
+            }
         }
         for _ in 0..INPUT_QUEUE {
             let Some(receive) = &mut receive else {
@@ -168,8 +179,35 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             }
         }
         let Some(mut output) = remote.try_pull(cursor)? else {
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            let snapshot_waiting = if let Some(since) = snapshot_since {
+                let now = Instant::now();
+                let debounce = last_output.is_none_or(|at| {
+                    now.saturating_duration_since(at) >= Duration::from_millis(40)
+                });
+                let ready = if fresh_parser {
+                    now.saturating_duration_since(since) >= Duration::from_millis(400)
+                } else {
+                    debounce && now.saturating_duration_since(since) >= Duration::from_millis(40)
+                        || now.saturating_duration_since(since) >= Duration::from_millis(400)
+                };
+                if ready {
+                    publish_snapshot(state, term);
+                    snapshot_since = None;
+                    last_output = None;
+                    false
+                } else {
+                    true
+                }
+            } else {
+                false
+            };
             let deadline = if remote.event_driven() {
-                sync_deadline(&parser)
+                if snapshot_waiting {
+                    Some(Instant::now() + TURN)
+                } else {
+                    sync_deadline(&parser)
+                }
             } else {
                 Some(Instant::now() + TURN)
             };
@@ -323,6 +361,18 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             PtyStatus::Failed { detail } => return Err(bounded(detail)),
         }
         parsed(remote, cursor, &parser)?;
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if !output.bytes.is_empty() {
+            last_output = Some(Instant::now());
+        }
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if let Some(since) = snapshot_since
+            && Instant::now().saturating_duration_since(since) >= Duration::from_millis(400)
+        {
+            publish_snapshot(state, term);
+            snapshot_since = None;
+            last_output = None;
+        }
         if !remote.event_driven() && output.bytes.len() < READ_LIMIT {
             // The next turn is the sooner of the poll interval and the
             // synchronized-update deadline, so continuous output stays fair.
@@ -347,6 +397,18 @@ fn segments(bytes: &[u8]) -> Vec<&[u8]> {
         segments.push(&bytes[start..]);
     }
     segments
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn publish_snapshot(state: &Arc<State>, term: &Arc<Mutex<Term<TerminalEvents>>>) {
+    let Some(stream) = &state.termini else {
+        return;
+    };
+    if !stream.snapshot_requested() {
+        return;
+    }
+    let bytes = crate::snapshot::encode(&*term.lock_or_recover());
+    stream.replace_snapshot(&bytes);
 }
 
 fn parsed(remote: &dyn Pty, cursor: u64, parser: &Processor) -> Result<(), String> {

@@ -187,6 +187,7 @@ enum Command {
         request: u64,
         generation: u64,
     },
+    Snapshot,
     Dispose,
 }
 
@@ -557,6 +558,12 @@ impl TerminalController {
             request,
             generation,
         })
+    }
+
+    /// Best-effort wake so the emulator owner compacts its replay journal to
+    /// a current-screen snapshot. Ignored when observation is already stopped.
+    pub fn request_snapshot(&self) {
+        let _ = self.inner.commands.try_send(Command::Snapshot);
     }
 
     /// Release the observation only: the daemon process keeps running.

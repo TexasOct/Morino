@@ -12,6 +12,7 @@ use std::{
     cell::Cell,
     rc::Rc,
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 use alacritty_terminal::term::TermMode;
@@ -27,6 +28,12 @@ use super::{
     TerminalFocus, TerminalFont, mailbox,
     protocol::{self, Command, Frame},
 };
+
+/// How long a fresh grid waits for a compact snapshot before replaying raw
+/// journal bytes (for example when the emulator owner is already gone).
+const SNAPSHOT_WAIT: std::time::Duration = std::time::Duration::from_millis(750);
+/// Upper bound for one replay turn; the journal itself is capped at 8 MiB.
+const CATCH_UP_BYTES: usize = 8 * 1024 * 1024;
 
 /// Cell metrics the component's font gives the grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -179,6 +186,10 @@ pub(super) struct Grid {
     node: Cell<Option<NodeId>>,
     /// The pane's visibility at the last tick, for focus-on-return.
     was_active: Cell<bool>,
+    /// Waiting for a compact snapshot epoch: (epoch before the request, time).
+    awaiting_snapshot: Cell<Option<(u64, Instant)>>,
+    /// A raw epoch permitted to replay when no snapshot owner is available.
+    replay_fallback: Cell<Option<u64>>,
     /// A modified Enter was sent as a key; a matching text commit from the
     /// hidden input within a few ticks is its echo, not a second newline.
     suppress_enter: Cell<u8>,
@@ -224,6 +235,8 @@ impl Grid {
             captured: Cell::new(false),
             node: Cell::new(None),
             was_active: Cell::new(false),
+            awaiting_snapshot: Cell::new(None),
+            replay_fallback: Cell::new(None),
             suppress_enter: Cell::new(0),
             shell: Arc::default(),
             finished_serial: Cell::new(0),
@@ -289,9 +302,9 @@ impl Grid {
         let Some(stream) = self.stream.as_ref() else {
             return;
         };
-        // A remounted component owns a fresh emulator: replay the current
-        // epoch from its start, or the pane comes back showing only the bytes
-        // that arrived after the switch.
+        // A remounted component owns a fresh emulator. Start from the current
+        // screen snapshot instead of replaying the raw history journal frame
+        // by frame; agents paint their whole transcript again otherwise.
         let node = self.terminal.node();
         if node.is_some() {
             let previous = self.node.replace(node);
@@ -305,42 +318,91 @@ impl Grid {
                     self.sent.set(None);
                     self.deferred.set(None);
                     debug_line("nsh-terminal remount replay");
-                    // The fresh component starts blank; a same-size resize makes a
-                    // full-screen program redraw instead of waiting for the next byte.
                     self.resend_resize();
                 }
+                let (epoch, snapshot, len) = stream.marker();
+                if !snapshot && (epoch != 0 || len != 0) {
+                    stream.request_snapshot();
+                    self.worker.request_snapshot();
+                    self.awaiting_snapshot.set(Some((epoch, Instant::now())));
+                    self.replay_fallback.set(None);
+                    return;
+                }
+                self.awaiting_snapshot.set(None);
+                self.replay_fallback.set(None);
             }
         }
-        let read = stream.read(
-            self.epoch.get(),
-            self.offset.get(),
-            self.consumed_clear.get(),
-        );
-        let epoch = read.epoch;
-        if epoch != self.epoch.get() || read.missed {
-            self.epoch.set(epoch);
-            self.consumed_clear.set(false);
-            self.sent.set(None);
-            self.deferred.set(None);
-            debug_line(format_args!("nsh-terminal replay epoch {epoch}"));
-            api.reset();
+        if let Some((before, since)) = self.awaiting_snapshot.get() {
+            let (epoch, snapshot, _) = stream.marker();
+            if snapshot && epoch != before {
+                self.awaiting_snapshot.set(None);
+                self.replay_fallback.set(None);
+            } else if since.elapsed() >= SNAPSHOT_WAIT {
+                self.awaiting_snapshot.set(None);
+                self.replay_fallback.set(Some(epoch));
+            } else {
+                return;
+            }
         }
-        if !read.bytes.is_empty() {
-            debug_line(format_args!(
-                "nsh-terminal pump epoch={epoch} bytes={}",
-                read.bytes.len()
-            ));
-            api.write_bytes(&read.bytes);
-            self.consumed_clear.set(false);
-        }
-        self.offset.set(read.offset);
-        if read.clear_after {
-            // The upstream API has no local-mutation entry point. An empty
-            // local write invalidates the view; the adapter sees this flag
-            // synchronously without feeding anything to its VT parser.
-            self.local_clear.set(true);
-            api.write_bytes(&[]);
-            self.consumed_clear.set(true);
+        let mut total = 0usize;
+        let mut replaying = false;
+        loop {
+            let read = stream.read(
+                self.epoch.get(),
+                self.offset.get(),
+                self.consumed_clear.get(),
+            );
+            let epoch = read.epoch;
+            let reset = epoch != self.epoch.get() || read.missed;
+            if reset {
+                let allowed = read.snapshot || self.replay_fallback.get() == Some(epoch);
+                if !allowed {
+                    // A fresh parser epoch is raw history again: request a
+                    // compact snapshot and wait instead of painting history.
+                    stream.request_snapshot();
+                    self.worker.request_snapshot();
+                    self.awaiting_snapshot.set(Some((epoch, Instant::now())));
+                    self.replay_fallback.set(None);
+                    return;
+                }
+                self.replay_fallback.set(None);
+                replaying = true;
+                self.epoch.set(epoch);
+                self.consumed_clear.set(false);
+                self.sent.set(None);
+                self.deferred.set(None);
+                debug_line(format_args!("nsh-terminal replay epoch {epoch}"));
+                api.reset();
+            }
+            if !read.bytes.is_empty() {
+                if total == 0 {
+                    debug_line(format_args!(
+                        "nsh-terminal pump epoch={epoch} bytes={}",
+                        read.bytes.len()
+                    ));
+                }
+                api.write_bytes(&read.bytes);
+                self.consumed_clear.set(false);
+                total = total.saturating_add(read.bytes.len());
+            }
+            self.offset.set(read.offset);
+            if read.clear_after {
+                // The upstream API has no local-mutation entry point. An empty
+                // local write invalidates the view; the adapter sees this flag
+                // synchronously without feeding anything to its VT parser.
+                self.local_clear.set(true);
+                api.write_bytes(&[]);
+                self.consumed_clear.set(true);
+            }
+            // Live reads stay one bounded turn; replay epochs (snapshots and
+            // rare fallbacks) are drained before returning so the component
+            // paints the final screen once instead of animating every chunk.
+            if !replaying || read.bytes.is_empty() || total >= CATCH_UP_BYTES {
+                break;
+            }
+            if stream.marker().0 != epoch {
+                break;
+            }
         }
     }
 
@@ -386,6 +448,11 @@ impl Grid {
     /// the child process must receive the same geometry immediately rather than
     /// lagging behind an already-reflowed display grid.
     fn apply_resize(&self, size: Size) {
+        if self.worker.known_size() == Some(size) {
+            self.deferred.set(None);
+            self.sent.set(Some(size));
+            return;
+        }
         if self.frame().is_none() {
             self.deferred.set(Some(size));
             return;

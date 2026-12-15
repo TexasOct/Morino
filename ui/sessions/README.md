@@ -25,6 +25,7 @@ scroll/paging/follow view, and the composer's UI-thread protocol.
 | `plugin/invalidations.rs` | coalesced row invalidations and scope resets across window publications |
 | `plugin/tests.rs` | plugin installation, stop gate, coalescing slot, and window state tests |
 | `reading/` | session reading: `row` read model, `history` paging and projection, `transcript` window/scroll/follow, `viewport_cache`, `history_feedback`, and `context_usage` |
+| `reading/transcript/scroll.rs` | single-stream `ScrollController`: follow intent feedback, user gesture/programmatic fencing, tail pinning, reading anchors across splices, disclosure hold/reveal, and reader-side message-window demand latch. Page chain/parked custody stays in `controller/history.rs` |
 | `window/` | `SessionsWindowState`, composer hosts, placement, close helpers, `agent_selection`, `draft`, and `first_prompt` |
 | `window/tab/` | session tab presentation, host selection/restore/drag identity, activity facts, close checks, and saved layout. `saved` decides restoration and retirement using the observed scope, durable draft state, and pending native edits. |
 | `window/first_prompt/` | first-prompt handoff authority, creation follow, and reading readiness |

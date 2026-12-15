@@ -678,6 +678,22 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             )
         };
         if let RuntimeEventKind::Exited { code } = event.kind {
+            let expected = self.generation(&event.session_id);
+            let reason = self
+                .sessions
+                .get(&event.session_id)
+                .and_then(|owned| owned.pending_exit_reason)
+                .or(Some(octarium_agent_protocol::ExitReason::ProcessExited));
+            self.emit_runtime_lifecycle(
+                &crate::instrumentation::RUNTIME_EXIT_OBSERVED,
+                &event.session_id,
+                expected,
+                Some(event.generation),
+                "not_running",
+                Self::exit_reason_label(reason),
+                "observed",
+                None,
+            );
             if self.note_exited(&event.session_id, event.generation) {
                 return RoutedExecutionEvent::Released {
                     observation: event.observation,
@@ -720,6 +736,18 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     .is_some_and(octarium_agent_protocol::ExitReason::is_intentional_shutdown)
             {
                 owned.pending_exit_reason = Some(reason);
+            }
+            if diagnosed == Some(octarium_agent_protocol::ExitReason::BackpressureExceeded) {
+                self.emit_runtime_lifecycle(
+                    &crate::instrumentation::RUNTIME_BACKPRESSURE_EXCEEDED,
+                    &event.session_id,
+                    Some(event.generation),
+                    Some(event.generation),
+                    "draining",
+                    "backpressure_exceeded",
+                    "exceeded",
+                    None,
+                );
             }
         }
         RoutedExecutionEvent::Delivered(Box::new(event))

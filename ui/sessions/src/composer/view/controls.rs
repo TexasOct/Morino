@@ -10,8 +10,15 @@ pub(super) fn controls(state: Composer, copy: Translations) -> impl IntoElement 
     let current = state.current();
     let feedback = selectors::settings_feedback(state.clone());
     super::observe_feedback(move || {
-        (
-            current.get().map(|row| row.key.clone()),
+        let suppressed = current.get().is_some_and(|row| {
+            matches!(
+                row.state,
+                octarium_domain::RuntimeState::Retrying | octarium_domain::RuntimeState::Starting
+            )
+        });
+        let notices = if suppressed {
+            Vec::new()
+        } else {
             vec![(octarium_i18n::message::UiText::verbatim(feedback.get()), {
                 use octarium_ui_kit::design::FeedbackLevel;
                 current.get().map_or(FeedbackLevel::Info, |row| {
@@ -30,8 +37,9 @@ pub(super) fn controls(state: Composer, copy: Translations) -> impl IntoElement 
                         FeedbackLevel::Info
                     }
                 })
-            })],
-        )
+            })]
+        };
+        (current.get().map(|row| row.key.clone()), notices)
     });
     view()
         .flex_col()

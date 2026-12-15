@@ -729,6 +729,195 @@ pub static HISTORY_PAGE_READ: EventSpec = EventSpec::new(
         FieldSpec::new("scanned_bytes", FieldKind::Unsigned),
     ],
 );
+pub fn agent_key_label(key: &str) -> &'static str {
+    match key {
+        "pi" => "pi",
+        "codex" => "codex",
+        "claude" => "claude",
+        "antigravity" | "antigravity-acp" | "antigravity_acp" | "agy" => "antigravity_acp",
+        other if other.contains("acp") => "acp",
+        _ => "other",
+    }
+}
+const LIFECYCLE_EVENT_FIELDS: &[FieldSpec] = &[
+    FieldSpec::new(
+        "agent_key",
+        FieldKind::Label(&["pi", "codex", "claude", "antigravity_acp", "acp", "other"]),
+    ),
+    FieldSpec::new("runtime_owner_ref", FieldKind::Reference),
+    FieldSpec::new("expected_generation", FieldKind::Unsigned),
+    FieldSpec::new("observed_generation", FieldKind::Unsigned),
+    FieldSpec::new(
+        "runtime_status",
+        FieldKind::Label(&[
+            "dormant",
+            "connecting",
+            "ready",
+            "draining",
+            "disconnected",
+            "recovering",
+            "failed",
+            "running",
+            "stopping",
+            "not_running",
+            "unknown",
+        ]),
+    ),
+    FieldSpec::new("operation", FieldKind::Label(OPERATIONS)),
+    FieldSpec::new("recovery_attempt", FieldKind::Unsigned),
+    FieldSpec::new(
+        "reason",
+        FieldKind::Label(&[
+            "none",
+            "explicit_stop",
+            "session_closed",
+            "idle_retirement",
+            "workspace_release",
+            "daemon_shutdown",
+            "process_exited",
+            "transport_closed",
+            "protocol_failure",
+            "backpressure_exceeded",
+            "startup_failed",
+            "startup_timeout",
+            "auth_required",
+            "permission_lost",
+            "worker_failed",
+            "unknown_outcome",
+            "ownership_replaced",
+            "ownership_reconciled",
+            "exit_before_route",
+            "unknown",
+        ]),
+    ),
+    FieldSpec::new(
+        "result",
+        FieldKind::Label(&[
+            "started",
+            "ready",
+            "lost",
+            "observed",
+            "projected",
+            "reconciled",
+            "replaced",
+            "completed",
+            "timeout",
+            "failed",
+            "exceeded",
+            "unknown_outcome",
+            "rejected",
+            "skipped",
+        ]),
+    ),
+    FieldSpec::new("duration_ms", FieldKind::Unsigned),
+    FieldSpec::new("queued_events", FieldKind::Unsigned),
+    FieldSpec::new("queued_bytes", FieldKind::Unsigned),
+];
+pub static RUNTIME_CONNECTION_STARTED: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Info,
+    "runtime.connection.started",
+    "Runtime connection startup initiated",
+    LIFECYCLE_EVENT_FIELDS,
+);
+pub static RUNTIME_CONNECTION_READY: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Info,
+    "runtime.connection.ready",
+    "Runtime connection attached and ready",
+    LIFECYCLE_EVENT_FIELDS,
+);
+pub static RUNTIME_CONNECTION_LOST: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Warn,
+    "runtime.connection.lost",
+    "Runtime connection lost or terminated",
+    LIFECYCLE_EVENT_FIELDS,
+);
+pub static RUNTIME_EXIT_OBSERVED: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Info,
+    "runtime.exit.observed",
+    "Runtime adapter exit observed in service intake",
+    LIFECYCLE_EVENT_FIELDS,
+);
+pub static RUNTIME_EXIT_PROJECTED: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Info,
+    "runtime.exit.projected",
+    "Runtime exit projected to session ownership",
+    LIFECYCLE_EVENT_FIELDS,
+);
+pub static RUNTIME_DRAIN_STARTED: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Debug,
+    "runtime.drain.started",
+    "Runtime exit drain reconciliation started",
+    LIFECYCLE_EVENT_FIELDS,
+);
+pub static RUNTIME_DRAIN_COMPLETED: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Debug,
+    "runtime.drain.completed",
+    "Runtime exit drain completed",
+    LIFECYCLE_EVENT_FIELDS,
+);
+pub static RUNTIME_DRAIN_TIMEOUT: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Warn,
+    "runtime.drain.timeout",
+    "Runtime exit drain timed out",
+    LIFECYCLE_EVENT_FIELDS,
+);
+pub static RUNTIME_OWNERSHIP_RECONCILED: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Info,
+    "runtime.ownership.reconciled",
+    "Retained runtime ownership reconciled with adapter state",
+    LIFECYCLE_EVENT_FIELDS,
+);
+pub static RUNTIME_OWNERSHIP_REPLACED: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Warn,
+    "runtime.ownership.replaced",
+    "Retained runtime generation replaced by another generation",
+    LIFECYCLE_EVENT_FIELDS,
+);
+pub static RUNTIME_RECOVERY_STARTED: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Info,
+    "runtime.recovery.started",
+    "Bounded session runtime recovery started",
+    LIFECYCLE_EVENT_FIELDS,
+);
+pub static RUNTIME_RECOVERY_COMPLETED: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Info,
+    "runtime.recovery.completed",
+    "Session runtime recovery completed",
+    LIFECYCLE_EVENT_FIELDS,
+);
+pub static RUNTIME_RECOVERY_FAILED: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Error,
+    "runtime.recovery.failed",
+    "Session runtime recovery failed",
+    LIFECYCLE_EVENT_FIELDS,
+);
+pub static RUNTIME_BACKPRESSURE_EXCEEDED: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Warn,
+    "runtime.backpressure.exceeded",
+    "Runtime adapter closed after exceeding event backpressure budget",
+    LIFECYCLE_EVENT_FIELDS,
+);
+pub static RUNTIME_OPERATION_UNKNOWN_OUTCOME: EventSpec = EventSpec::new(
+    "octarium::runtime",
+    Level::Warn,
+    "runtime.operation.unknown_outcome",
+    "Session operation ended with unconfirmed side-effect outcome",
+    LIFECYCLE_EVENT_FIELDS,
+);
 pub static INVENTORY: &[&EventSpec] = &[
     &HISTORY_PAGE_READ,
     &SESSION_OWNER_SNAPSHOT,
@@ -756,6 +945,21 @@ pub static INVENTORY: &[&EventSpec] = &[
     &START_FAILED,
     &STOP_COMPLETED,
     &STOP_FAILED,
+    &RUNTIME_CONNECTION_STARTED,
+    &RUNTIME_CONNECTION_READY,
+    &RUNTIME_CONNECTION_LOST,
+    &RUNTIME_EXIT_OBSERVED,
+    &RUNTIME_EXIT_PROJECTED,
+    &RUNTIME_DRAIN_STARTED,
+    &RUNTIME_DRAIN_COMPLETED,
+    &RUNTIME_DRAIN_TIMEOUT,
+    &RUNTIME_OWNERSHIP_RECONCILED,
+    &RUNTIME_OWNERSHIP_REPLACED,
+    &RUNTIME_RECOVERY_STARTED,
+    &RUNTIME_RECOVERY_COMPLETED,
+    &RUNTIME_RECOVERY_FAILED,
+    &RUNTIME_BACKPRESSURE_EXCEEDED,
+    &RUNTIME_OPERATION_UNKNOWN_OUTCOME,
 ];
 #[cfg(test)]
 mod inventory_tests {

@@ -111,6 +111,23 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     },
                 );
             }
+            let attempt_before = owned.recovery_attempts;
+            if !self.retiring {
+                self.emit_runtime_lifecycle(
+                    &crate::instrumentation::RUNTIME_CONNECTION_STARTED,
+                    id,
+                    None,
+                    None,
+                    if attempt_before > 0 {
+                        "recovering"
+                    } else {
+                        "connecting"
+                    },
+                    "none",
+                    "started",
+                    (attempt_before > 0).then_some(attempt_before),
+                );
+            }
             let owned = self.sessions.get_mut(id).expect("open session");
             owned.start_attempt = Some(StartAttemptObservation {
                 started: Instant::now(),
@@ -389,6 +406,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         generation: u64,
     ) -> Result<(), ExecutionFeedback> {
         self.revoke_reserved_prompt(id);
+        let prior_recovery_attempts = self.sessions.get(id).map_or(0, |o| o.recovery_attempts);
         let Some(owned) = self.sessions.get_mut(id) else {
             return Err(ExecutionFeedback::NotOpen);
         };
@@ -438,6 +456,28 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             && attempt.terminal.is_none()
         {
             attempt.terminal = Some(Ok(generation));
+        }
+        self.emit_runtime_lifecycle(
+            &crate::instrumentation::RUNTIME_CONNECTION_READY,
+            id,
+            None,
+            Some(generation),
+            "ready",
+            "none",
+            "ready",
+            (prior_recovery_attempts > 0).then_some(prior_recovery_attempts),
+        );
+        if prior_recovery_attempts > 0 {
+            self.emit_runtime_lifecycle(
+                &crate::instrumentation::RUNTIME_RECOVERY_COMPLETED,
+                id,
+                None,
+                Some(generation),
+                "ready",
+                "none",
+                "completed",
+                Some(prior_recovery_attempts),
+            );
         }
         // A first prompt (or rename intent) held while the start was in flight is
         // delivered exactly once now that a generation is attached. Delivery is
@@ -568,6 +608,40 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         owned.host.start_retry = None;
         owned.generation = None;
         let scheduled_recovery = self.schedule_recovery_after_failure(id, exit_reason, had_work);
+        let exhausted = self
+            .sessions
+            .get(id)
+            .is_some_and(|owned| owned.recovery_exhausted);
+        let attempts = self
+            .sessions
+            .get(id)
+            .map_or(0, |owned| owned.recovery_attempts);
+        self.emit_runtime_lifecycle(
+            &crate::instrumentation::RUNTIME_CONNECTION_LOST,
+            id,
+            None,
+            None,
+            if scheduled_recovery {
+                "recovering"
+            } else {
+                "failed"
+            },
+            Self::exit_reason_label(Some(exit_reason)),
+            "lost",
+            (attempts > 0).then_some(attempts),
+        );
+        if exhausted {
+            self.emit_runtime_lifecycle(
+                &crate::instrumentation::RUNTIME_RECOVERY_FAILED,
+                id,
+                None,
+                None,
+                "failed",
+                Self::exit_reason_label(Some(exit_reason)),
+                "failed",
+                Some(attempts),
+            );
+        }
         if scheduled_recovery {
             if let Some(attempt) = self
                 .sessions

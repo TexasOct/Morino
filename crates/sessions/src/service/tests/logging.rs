@@ -389,3 +389,72 @@ fn original_start_completed_and_retired_disposition_log_actual_attempt_context()
         );
     }
 }
+
+#[test]
+fn logging_runtime_lifecycle_events_remain_privacy_safe_and_structurally_distinct() {
+    let logs = tempfile::tempdir().unwrap();
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_filter("debug")
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    let mut h = Harness::new();
+    h.service.set_test_logger(logger.clone());
+    h.open("PRIVATE_LIFECYCLE_SESSION");
+    let id = SessionId::new("PRIVATE_LIFECYCLE_SESSION");
+    let g1 = h.run_start(&id);
+
+    // Trigger exit window reconcile log, then route Exited to project loss.
+    {
+        let mut rt = h.service.runtime_for_test().lock().unwrap();
+        rt.running.remove(&id);
+        rt.queue_poll(vec![exited(&id, g1)]);
+    }
+    assert!(matches!(
+        h.service.try_release_capture(&id),
+        Err(crate::sessions::service::CaptureAttemptError::Draining { .. })
+    ));
+    let _ = h.service.request_poll();
+    h.run_jobs();
+    h.service.drain(Duration::from_millis(10));
+    for event in h.service.take_events() {
+        h.service.route_event(event);
+    }
+
+    assert_eq!(logger.health().invalid_fields(), 0);
+    assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+    let mut event_names = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        if entry.path().extension().is_some_and(|e| e == "jsonl") {
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            assert!(!text.contains("PRIVATE_"));
+            for line in text.lines() {
+                let record: serde_json::Value = serde_json::from_str(line).unwrap();
+                if let Some(name) = record["event"].as_str() {
+                    event_names.push(name.to_owned());
+                }
+            }
+        }
+    }
+    for required in [
+        "runtime.connection.started",
+        "runtime.connection.ready",
+        "runtime.ownership.reconciled",
+        "runtime.drain.started",
+        "runtime.exit.observed",
+        "runtime.drain.completed",
+        "runtime.exit.projected",
+        "runtime.connection.lost",
+    ] {
+        assert!(
+            event_names.iter().any(|name| name == required),
+            "expected structured telemetry event {required}, got {event_names:?}"
+        );
+    }
+}

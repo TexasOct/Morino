@@ -80,7 +80,7 @@ impl Creations {
             backend
                 .command(command)
                 .map(|handle| (handle, backend.clone()))
-                .map_err(|error| error.to_string())
+                .map_err(|error| crate::controller::error_copy::user_facing_error_summary(&error))
         } else {
             Err("This workspace is not observed yet".to_owned())
         };
@@ -134,13 +134,17 @@ impl Creations {
         let result = match creation.handle.try_poll() {
             Ok(RequestPoll::Pending) => return None,
             Err(error) if error.code == ErrorCode::Busy => return None,
-            Err(error) => Err(format!("its outcome could not be observed ({error})")),
+            Err(error) => Err(crate::controller::error_copy::user_facing_error_summary(
+                &error,
+            )),
             Ok(RequestPoll::Ready(Ok(CommandResult::SessionCreated(session))))
                 if session.workspace == creation.workspace =>
             {
                 Ok(session)
             }
-            Ok(RequestPoll::Ready(Err(error))) => Err(error.to_string()),
+            Ok(RequestPoll::Ready(Err(error))) => Err(
+                crate::controller::error_copy::user_facing_error_summary(&error),
+            ),
             Ok(RequestPoll::Ready(Ok(_))) => Err("the daemon returned an unexpected result".into()),
         };
         let creation = self.creation.take()?;
@@ -196,7 +200,10 @@ impl Creations {
             Err(error) => {
                 *first.receipt.lock_or_recover() = Some(false);
                 if published_request == request {
-                    return Some(format!("Could not send the first message: {error}"));
+                    return Some(format!(
+                        "Could not send the first message: {}",
+                        crate::controller::error_copy::user_facing_error_summary(&error)
+                    ));
                 }
             }
         }
@@ -210,7 +217,9 @@ impl Creations {
                 Ok(RequestPoll::Pending) => return true,
                 Err(error) if error.code == ErrorCode::Busy => return true,
                 Ok(RequestPoll::Ready(Ok(CommandResult::Delivered(_)))) => None,
-                Ok(RequestPoll::Ready(Err(error))) | Err(error) => Some(error.to_string()),
+                Ok(RequestPoll::Ready(Err(error))) | Err(error) => Some(
+                    crate::controller::error_copy::user_facing_error_summary(&error),
+                ),
                 Ok(RequestPoll::Ready(Ok(_))) => Some("unexpected prompt result".into()),
             };
             *receipt.lock_or_recover() = Some(error.is_none());

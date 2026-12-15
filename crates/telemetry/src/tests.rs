@@ -95,3 +95,34 @@ fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebindin
     assert!(unbound.context(&logger, session, 7).session_ref().is_some());
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
 }
+
+#[test]
+fn lifecycle_telemetry_inventory_registers_all_diagnostic_specs_and_agent_labels() {
+    assert_eq!(crate::agent_key_label("pi"), "pi");
+    assert_eq!(crate::agent_key_label("codex"), "codex");
+    assert_eq!(crate::agent_key_label("claude"), "claude");
+    assert_eq!(crate::agent_key_label("agy"), "antigravity_acp");
+    assert_eq!(crate::agent_key_label("custom-acp"), "acp");
+    for expected in [
+        "runtime.connection.started",
+        "runtime.connection.ready",
+        "runtime.connection.lost",
+        "runtime.exit.observed",
+        "runtime.exit.projected",
+        "runtime.drain.started",
+        "runtime.drain.completed",
+        "runtime.drain.timeout",
+        "runtime.ownership.reconciled",
+        "runtime.ownership.replaced",
+        "runtime.recovery.started",
+        "runtime.recovery.completed",
+        "runtime.recovery.failed",
+        "runtime.backpressure.exceeded",
+        "runtime.operation.unknown_outcome",
+    ] {
+        assert!(
+            crate::INVENTORY.iter().any(|spec| spec.name() == expected),
+            "missing telemetry spec: {expected}"
+        );
+    }
+}

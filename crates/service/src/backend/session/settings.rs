@@ -82,7 +82,7 @@ pub fn project_settings_controls(
             action,
             !loading,
             loading,
-            settings.failure.as_ref().map(|error| error.detail.clone()),
+            settings.failure.as_ref().map(user_facing_setting_failure),
         ));
         settings.controls = controls;
         return;
@@ -321,11 +321,40 @@ pub fn project_settings_controls(
             settings
                 .failure
                 .as_ref()
-                .map(|error| error.detail.clone())
+                .map(user_facing_setting_failure)
                 .or_else(|| settings.catalog_error.clone()),
         ));
     }
     settings.controls = controls;
+}
+
+fn user_facing_setting_failure(failure: &octarium_api::BackendError) -> String {
+    let lower = failure.detail.to_ascii_lowercase();
+    if lower.contains("auth_required") || lower.contains("authentication") {
+        return "Sign in to the agent again and retry.".into();
+    }
+    if matches!(
+        failure.code,
+        ErrorCode::StaleGeneration | ErrorCode::StaleRevision | ErrorCode::NotRunning
+    ) || lower.contains("stalegeneration")
+        || lower.contains("runtimelease")
+        || lower.contains("generation mismatch")
+        || lower.contains("runtime ownership")
+        || lower.contains("incarnation mismatch")
+        || lower.contains("queue custody")
+        || lower.contains("internal transport error")
+    {
+        return match failure.code {
+            ErrorCode::UnknownOutcome => {
+                "Could not confirm whether settings were applied. Refresh and verify before continuing.".into()
+            }
+            ErrorCode::SynchronizationFailed => {
+                "Session state changed while syncing settings. Refresh to reconnect.".into()
+            }
+            _ => "Session state changed. Please retry.".into(),
+        };
+    }
+    failure.detail.clone()
 }
 
 #[cfg(test)]

@@ -94,6 +94,11 @@ pub fn panel<R: IntoElement>(
         let previous = std::cell::RefCell::new(None);
         effect(move || {
             let next = status.current().get().and_then(|row| {
+                // Suppress transient disconnect/settings notices while automatic recovery
+                // is actively reconnecting this session.
+                if matches!(row.state, octarium_domain::RuntimeState::Retrying) {
+                    return None;
+                }
                 status
                     .editor_failure()
                     .map(octarium_i18n::message::UiText::verbatim)

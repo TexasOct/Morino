@@ -247,7 +247,7 @@ impl SessionSettings {
         // Immediate Busy is pre-admission. Once admitted, the original is never replayed.
         let handle = backend
             .command(command)
-            .map_err(|error| format!("Settings not admitted: {error}"))?;
+            .map_err(|error| crate::controller::error_copy::user_facing_error_summary(&error))?;
         self.originals.push(Original {
             intent,
             handle,
@@ -272,8 +272,10 @@ impl SessionSettings {
                 Ok(RequestPoll::Pending) => continue,
                 Err(error) if error.code == ErrorCode::Busy => continue,
                 Err(error) => {
-                    let status =
-                        format!("Original settings outcome unreadable: {error}. No replay.");
+                    let status = format!(
+                        "Could not read settings result: {} No replay.",
+                        crate::controller::error_copy::user_facing_error_summary(&error)
+                    );
                     changed |= original.status != status;
                     original.status = status;
                     continue;
@@ -343,9 +345,9 @@ impl SessionSettings {
                 }
                 Ok(CommandResult::RuntimeAttached { .. }) if runtime_attached => String::new(),
                 Err(error) if correlated => {
-                    format!("Original settings request failed: {error}. No replay.")
+                    crate::controller::error_copy::user_facing_error_summary(&error)
                 }
-                _ => "Original settings outcome unknown or malformed. No replay.".into(),
+                _ => "Could not confirm whether settings changed. Refresh before retrying.".into(),
             };
         }
         changed

@@ -147,7 +147,7 @@ impl AgentPicker {
             workspace: snapshot.key.workspace.clone(),
             agent: agent.clone(),
         })
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| crate::controller::error_copy::user_facing_error_summary(&error))?;
         self.originals.push(Original {
             intent,
             handle,
@@ -169,7 +169,10 @@ impl AgentPicker {
                 Ok(RequestPoll::Pending) => continue,
                 Err(error) if error.code == ErrorCode::Busy => continue,
                 Err(error) => {
-                    let status = format!("Cannot observe original creation: {error}. No replay.");
+                    let status = format!(
+                        "{} No replay.",
+                        crate::controller::error_copy::user_facing_error_summary(&error)
+                    );
                     changed |= original.status != status;
                     original.status = status;
                     continue;
@@ -207,8 +210,10 @@ impl AgentPicker {
                         ) =>
                 {
                     original.retryable = true;
-                    original.status =
-                        format!("Creation refused: {error}. Select a choice to retry explicitly.");
+                    original.status = format!(
+                        "{} Select a choice to retry.",
+                        crate::controller::error_copy::user_facing_error_summary(&error)
+                    );
                 }
                 _ => {
                     original.status =

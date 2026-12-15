@@ -295,7 +295,7 @@ impl Closes {
                 admission_deadline: Instant::now()
                     + octarium_api::requests::PREPARATION_ADMISSION_BUDGET,
             })
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| crate::controller::error_copy::user_facing_error_summary(&e))?;
         self.closing_sessions.push(SessionClose {
             backend,
             _workspace: owner.owner.clone(),
@@ -346,9 +346,12 @@ impl Closes {
                 Ok(RequestPoll::Pending) => return true,
                 // Observer contention is not an operation result.
                 Err(error) if error.code == ErrorCode::Busy => return true,
-                Err(error) => Err((error.to_string(), true)),
+                Err(error) => Err((
+                    crate::controller::error_copy::user_facing_error_summary(&error),
+                    true,
+                )),
                 Ok(RequestPoll::Ready(Err(error))) => Err((
-                    error.to_string(),
+                    crate::controller::error_copy::user_facing_error_summary(&error),
                     terminal_ambiguous(&close.phase, close.handle.settled_without_effect(), &error),
                 )),
                 Ok(RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared {
@@ -385,7 +388,10 @@ impl Closes {
                             close.handle = handle;
                             return true;
                         }
-                        Err(error) => Err((error.to_string(), ambiguous(error.code))),
+                        Err(error) => Err((
+                            crate::controller::error_copy::user_facing_error_summary(&error),
+                            ambiguous(error.code),
+                        )),
                     }
                 }
                 Ok(RequestPoll::Ready(Ok(CommandResult::Applied { revision: 0 })))

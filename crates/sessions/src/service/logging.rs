@@ -186,4 +186,75 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
         }
     }
+
+    pub(super) fn agent_key_label(&self, id: &crate::domain::SessionId) -> &'static str {
+        self.session_profile(id)
+            .map(|profile| crate::instrumentation::agent_key_label(profile.identity().key.as_str()))
+            .unwrap_or("other")
+    }
+
+    pub(super) fn exit_reason_label(
+        reason: Option<octarium_agent_protocol::ExitReason>,
+    ) -> &'static str {
+        use octarium_agent_protocol::ExitReason;
+        match reason {
+            None => "none",
+            Some(ExitReason::ExplicitStop) => "explicit_stop",
+            Some(ExitReason::SessionClosed) => "session_closed",
+            Some(ExitReason::IdleRetirement) => "idle_retirement",
+            Some(ExitReason::WorkspaceRelease) => "workspace_release",
+            Some(ExitReason::DaemonShutdown) => "daemon_shutdown",
+            Some(ExitReason::ProcessExited) => "process_exited",
+            Some(ExitReason::TransportClosed) => "transport_closed",
+            Some(ExitReason::ProtocolFailure) => "protocol_failure",
+            Some(ExitReason::BackpressureExceeded) => "backpressure_exceeded",
+            Some(ExitReason::StartupFailed) => "startup_failed",
+            Some(ExitReason::StartupTimeout) => "startup_timeout",
+            Some(ExitReason::AuthenticationRequired) => "auth_required",
+            Some(ExitReason::PermissionLost) => "permission_lost",
+            Some(ExitReason::WorkerFailed) => "worker_failed",
+            Some(ExitReason::UnknownOutcome) => "unknown_outcome",
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_runtime_lifecycle(
+        &self,
+        spec: &'static octarium_logging::EventSpec,
+        id: &crate::domain::SessionId,
+        expected_generation: Option<u64>,
+        observed_generation: Option<u64>,
+        runtime_status: &'static str,
+        reason: &'static str,
+        result: &'static str,
+        recovery_attempt: Option<u32>,
+    ) {
+        let Some(logger) = &self.logger else {
+            return;
+        };
+        let agent_key = self.agent_key_label(id);
+        let workspace = self.sessions.get(id).map(|owned| &owned.workspace);
+        let mut context =
+            crate::instrumentation::service_context(logger, &self.service, workspace, Some(&id.0));
+        if let Some(gen_id) = observed_generation.or(expected_generation) {
+            context = context.with_generation(gen_id);
+        }
+        let queued_events = self.queued_events() as u64;
+        logger.emit(spec, &context, |f| {
+            f.label("agent_key", agent_key);
+            if let Some(expected) = expected_generation {
+                f.unsigned("expected_generation", expected);
+            }
+            if let Some(observed) = observed_generation {
+                f.unsigned("observed_generation", observed);
+            }
+            f.label("runtime_status", runtime_status);
+            if let Some(attempt) = recovery_attempt {
+                f.unsigned("recovery_attempt", u64::from(attempt));
+            }
+            f.label("reason", reason);
+            f.label("result", result);
+            f.unsigned("queued_events", queued_events);
+        });
+    }
 }

@@ -114,7 +114,7 @@ impl Stops {
             .command(Command::StopWork {
                 lease: intent.target.lease.clone(),
             })
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| crate::controller::error_copy::user_facing_error_summary(&error))?;
         let valid = valid_request(handle.id(), &intent.target.lease.service);
         self.originals.push(Original {
             target: intent.target,
@@ -147,9 +147,10 @@ impl Stops {
                 Ok(RequestPoll::Pending) => continue,
                 Err(error) if error.code == ErrorCode::Busy => continue,
                 Err(error) => {
+                    let reason = crate::controller::error_copy::user_facing_error_summary(&error);
                     let feedback = Some((
                         UiText::verbatim(format!(
-                            "Cannot read the original Stop receipt: {error}. No replay."
+                            "Cannot read the original Stop receipt: {reason}. No replay."
                         )),
                         FeedbackLevel::Warning,
                     ));
@@ -233,21 +234,14 @@ impl Stops {
                 }
                 Err(error) => {
                     original.blocked = !correlated || uncertain(error.code);
-                    original.feedback = Some(if original.blocked {
-                        (
-                            UiText::verbatim(format!(
-                                "Stop outcome unknown: {error}. No automatic replay."
-                            )),
-                            FeedbackLevel::Warning,
-                        )
-                    } else {
-                        (
-                            UiText::verbatim(format!(
-                                "Stop refused: {error}. No automatic replay."
-                            )),
-                            FeedbackLevel::Error,
-                        )
-                    });
+                    original.feedback = Some((
+                        crate::controller::error_copy::user_facing_error_ui_text(&error),
+                        if original.blocked {
+                            FeedbackLevel::Warning
+                        } else {
+                            FeedbackLevel::Error
+                        },
+                    ));
                 }
             }
         }
@@ -329,7 +323,9 @@ fn phase_feedback(
     let mut failures = Vec::new();
     for (phase, error) in [("Clear", clear), ("Abort", abort)] {
         if let Some(error) = error {
-            failures.push(format!("{phase} failed: {error}."));
+            let reason =
+                crate::controller::error_copy::sanitize_error_detail(error.code, &error.detail);
+            failures.push(format!("{phase} failed: {reason}."));
         }
     }
     if failures.is_empty() {

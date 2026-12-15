@@ -172,6 +172,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     },
                 );
             });
+            if failure.is_some_and(|err| err.code == ErrorCode::UnknownOutcome) {
+                octarium_logging::event!(
+                    &log::RUNTIME_OPERATION_UNKNOWN_OUTCOME,
+                    |f: &mut octarium_logging::EventFields| {
+                        f.label("operation", operation);
+                        f.label("reason", "unknown_outcome");
+                        f.label("result", "unknown_outcome");
+                    }
+                );
+            }
         });
     }
     /// Application-owned scopes retain healthy processes through quiet turns.

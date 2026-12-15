@@ -561,7 +561,8 @@ impl Composers {
         backend: &BackendHandle,
         key: &SessionKey,
     ) -> Result<(), String> {
-        self.observe(key).map_err(|error| error.to_string())?;
+        self.observe(key)
+            .map_err(|error| crate::controller::error_copy::user_facing_error_summary(&error))?;
         let state = self.states.get_mut(key).expect("observed draft");
         let service = backend.identity();
         state.focus_service = Some(service.clone());
@@ -574,7 +575,7 @@ impl Composers {
             .command(Command::OpenSession {
                 session: key.clone(),
             })
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| crate::controller::error_copy::user_facing_error_summary(&error))?;
         state.opening.push((service, handle));
         Ok(())
     }
@@ -1201,10 +1202,13 @@ impl DraftState {
                     self.feedback = Some(UiText::message(MessageId::ComposerOpeningUnexpected))
                 }
                 Err(error) => {
-                    self.feedback = Some(
-                        UiText::message(MessageId::ComposerOpeningRefused)
-                            .with_arg("reason", UiValue::Text(error.to_string())),
-                    )
+                    self.feedback =
+                        Some(UiText::message(MessageId::ComposerOpeningRefused).with_arg(
+                            "reason",
+                            UiValue::Text(
+                                crate::controller::error_copy::user_facing_error_summary(&error),
+                            ),
+                        ))
                 }
             }
         }
@@ -1258,8 +1262,12 @@ impl DraftState {
             Err(error) if error.code == ErrorCode::Busy => return false,
             Ok(RequestPoll::Ready(result)) => result,
             Err(error) => {
-                let message = UiText::message(MessageId::ComposerReceiptUnreadable)
-                    .with_arg("reason", UiValue::Text(error.to_string()));
+                let message = UiText::message(MessageId::ComposerReceiptUnreadable).with_arg(
+                    "reason",
+                    UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
+                        &error,
+                    )),
+                );
                 let changed = !self.uncertain || self.feedback.as_ref() != Some(&message);
                 self.uncertain = true;
                 self.feedback = Some(message);
@@ -1308,11 +1316,19 @@ impl DraftState {
                         | ErrorCode::WorkerFailed
                 );
                 self.feedback = Some(if self.uncertain {
-                    UiText::message(MessageId::ComposerDeliveryUnknown)
-                        .with_arg("reason", UiValue::Text(error.to_string()))
+                    UiText::message(MessageId::ComposerDeliveryUnknown).with_arg(
+                        "reason",
+                        UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
+                            &error,
+                        )),
+                    )
                 } else {
-                    UiText::message(MessageId::ComposerDeliveryRefused)
-                        .with_arg("reason", UiValue::Text(error.to_string()))
+                    UiText::message(MessageId::ComposerDeliveryRefused).with_arg(
+                        "reason",
+                        UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
+                            &error,
+                        )),
+                    )
                 });
                 if self.uncertain {
                     pending.terminal = true;
@@ -1332,7 +1348,12 @@ impl DraftState {
                 Ok(RequestPoll::Ready(result)) => result,
                 Err(error) => {
                     let message = UiText::message(MessageId::ComposerDraftReceiptUnreadable)
-                        .with_arg("reason", UiValue::Text(error.to_string()));
+                        .with_arg(
+                            "reason",
+                            UiValue::Text(
+                                crate::controller::error_copy::user_facing_error_summary(&error),
+                            ),
+                        );
                     let changed = self.disk_error.as_ref() != Some(&message);
                     self.disk_error = Some(message);
                     return changed;
@@ -1469,10 +1490,12 @@ impl DraftState {
         );
         self.failures = self.failures.saturating_add(1);
         self.retry = now + Duration::from_millis(100 << self.failures.min(5));
-        self.disk_error = Some(
-            UiText::message(MessageId::ComposerSaveBlocked)
-                .with_arg("reason", UiValue::Text(error.to_string())),
-        );
+        self.disk_error = Some(UiText::message(MessageId::ComposerSaveBlocked).with_arg(
+            "reason",
+            UiValue::Text(crate::controller::error_copy::user_facing_error_summary(
+                &error,
+            )),
+        ));
         // Keep the exact immutable transaction across an uncertain write error.
     }
 }

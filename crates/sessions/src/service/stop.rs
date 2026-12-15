@@ -231,10 +231,21 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             owned.had_work_at_exit = false;
             return false;
         }
+        let attempt = owned.recovery_attempts + 1;
         let base = backoff[owned.recovery_attempts as usize];
         let delay = recovery_delay_with_jitter(base, &id.0, owned.recovery_attempts);
         owned.had_work_at_exit = true;
         owned.recovery_next_at = Some(Instant::now() + delay);
+        self.emit_runtime_lifecycle(
+            &crate::instrumentation::RUNTIME_RECOVERY_STARTED,
+            id,
+            None,
+            None,
+            "recovering",
+            Self::exit_reason_label(Some(reason)),
+            "started",
+            Some(attempt),
+        );
         true
     }
 
@@ -325,16 +336,56 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         match ownership {
             RuntimeOwnership::Attached(_) | RuntimeOwnership::Detached => {}
             RuntimeOwnership::Draining(generation) => {
+                self.emit_runtime_lifecycle(
+                    &crate::instrumentation::RUNTIME_OWNERSHIP_RECONCILED,
+                    id,
+                    Some(generation),
+                    None,
+                    "draining",
+                    "ownership_reconciled",
+                    "reconciled",
+                    None,
+                );
+                self.emit_runtime_lifecycle(
+                    &crate::instrumentation::RUNTIME_DRAIN_STARTED,
+                    id,
+                    Some(generation),
+                    None,
+                    "draining",
+                    "exit_before_route",
+                    "started",
+                    None,
+                );
                 return Err(CaptureAttemptError::Draining { generation, status });
             }
-            RuntimeOwnership::Replaced { .. } => {
+            RuntimeOwnership::Replaced { expected, actual } => {
+                self.emit_runtime_lifecycle(
+                    &crate::instrumentation::RUNTIME_OWNERSHIP_REPLACED,
+                    id,
+                    Some(expected),
+                    Some(actual),
+                    "running",
+                    "ownership_replaced",
+                    "replaced",
+                    None,
+                );
                 return Err(BackendError::new(
                     ErrorCode::StaleGeneration,
                     "retained generation no longer matches actual runtime ownership",
                 )
                 .into());
             }
-            RuntimeOwnership::Uncertain(_) => {
+            RuntimeOwnership::Uncertain(expected) => {
+                self.emit_runtime_lifecycle(
+                    &crate::instrumentation::RUNTIME_DRAIN_TIMEOUT,
+                    id,
+                    Some(expected),
+                    None,
+                    "not_running",
+                    "unknown_outcome",
+                    "timeout",
+                    None,
+                );
                 return Err(BackendError::new(
                     ErrorCode::NotRunning,
                     "retained runtime disappeared without terminal exit evidence",
@@ -566,7 +617,67 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         owned.host.idle_release_generation = None;
         owned.host.abort_after_clear = None;
         owned.host.recovering_history = false;
-        self.schedule_recovery_after_failure(id, exit_reason, had_work);
+        let reason_label = Self::exit_reason_label(Some(exit_reason));
+        let recovery_attempt = owned.recovery_attempts;
+        let scheduled = self.schedule_recovery_after_failure(id, exit_reason, had_work);
+        let exhausted = self
+            .sessions
+            .get(id)
+            .is_some_and(|owned| owned.recovery_exhausted);
+        self.emit_runtime_lifecycle(
+            &crate::instrumentation::RUNTIME_DRAIN_COMPLETED,
+            id,
+            Some(generation),
+            Some(generation),
+            "not_running",
+            reason_label,
+            "completed",
+            None,
+        );
+        self.emit_runtime_lifecycle(
+            &crate::instrumentation::RUNTIME_EXIT_PROJECTED,
+            id,
+            Some(generation),
+            Some(generation),
+            if scheduled {
+                "recovering"
+            } else {
+                "disconnected"
+            },
+            reason_label,
+            "projected",
+            (recovery_attempt > 0).then_some(recovery_attempt),
+        );
+        if !exit_reason.is_intentional_shutdown() {
+            self.emit_runtime_lifecycle(
+                &crate::instrumentation::RUNTIME_CONNECTION_LOST,
+                id,
+                Some(generation),
+                Some(generation),
+                if scheduled {
+                    "recovering"
+                } else if exhausted || !exit_reason.allows_automatic_recovery() {
+                    "failed"
+                } else {
+                    "disconnected"
+                },
+                reason_label,
+                "lost",
+                (recovery_attempt > 0).then_some(recovery_attempt),
+            );
+        }
+        if exhausted {
+            self.emit_runtime_lifecycle(
+                &crate::instrumentation::RUNTIME_RECOVERY_FAILED,
+                id,
+                Some(generation),
+                None,
+                "failed",
+                reason_label,
+                "failed",
+                Some(recovery_attempt),
+            );
+        }
         true
     }
 

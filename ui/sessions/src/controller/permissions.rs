@@ -157,7 +157,8 @@ impl PermissionDecisions {
                 {
                     decision.handle = None;
                     decision.status = format!(
-                        "Response refused: {error}. Review the current request before choosing again."
+                        "{} Review the current request before choosing again.",
+                        crate::controller::error_copy::user_facing_error_summary(&error)
                     );
                     decision.blocked = false;
                 }
@@ -218,7 +219,7 @@ impl PermissionDecisions {
                 request: target.request.clone(),
                 decision: intent.decision,
             })
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| crate::controller::error_copy::user_facing_error_summary(&error))?;
         let correlated = handle.id().service == target.service && handle.id().sequence != 0;
         self.decisions
             .retain(|decision| !decision.target.same_request(target));

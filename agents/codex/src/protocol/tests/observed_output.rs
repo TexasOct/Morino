@@ -97,3 +97,52 @@ fn observed_output_is_bounded_and_never_substitutes_for_native_completion() {
     assert!(p.hydrate_saved_record(&native, None).is_err());
     assert!(p.history(None).unwrap().entries.is_empty());
 }
+
+#[test]
+fn completion_capacity_refusal_keeps_pending_file_output_for_exact_retry() {
+    let mut p = projection();
+    p.notification(
+        "turn/started",
+        &json!({"threadId":"thread","turn":{"id":"turn","status":"inProgress"}}),
+    )
+    .unwrap();
+    p.notification(
+        "item/fileChange/outputDelta",
+        &json!({
+            "threadId":"thread",
+            "turnId":"turn",
+            "itemId":"patch",
+            "delta":"pending output"
+        }),
+    )
+    .unwrap();
+    let item = json!({
+        "id":"patch",
+        "type":"fileChange",
+        "status":"completed",
+        "changes":[{"path":"fixture","diff":"+terminal"}]
+    });
+    let native_record = json!({"turnId":"turn","item":item});
+    p.history_bytes = MAX_HISTORY - serde_json::to_vec(&native_record).unwrap().len();
+    let before_active = p.active_bytes;
+    let completion = json!({"threadId":"thread","turnId":"turn","item":item});
+    assert_eq!(
+        p.notification("item/completed", &completion).unwrap_err(),
+        "Codex observed history capacity exceeded"
+    );
+    assert_eq!(p.pending_tool_progress_count, 1);
+    assert_eq!(p.active_bytes, before_active);
+    assert!(p.records.is_empty());
+    assert!(p.history(None).unwrap().entries.is_empty());
+
+    p.history_bytes = 0;
+    let events = p.notification("item/completed", &completion).unwrap();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        SessionEvent::ToolEnd { result, .. }
+            if result["content"][0]["text"] == "pending output"
+    )));
+    assert_eq!(p.active_bytes, 0);
+    assert_eq!(p.pending_tool_progress_count, 0);
+    assert_eq!(p.records.len(), 1);
+}

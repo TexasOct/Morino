@@ -1,6 +1,8 @@
 //! Native Codex product identity and launch selection.
 use std::sync::Arc;
 
+use super::follow_up;
+
 use octarium_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
     AgentRuntimeHost, AgentVersion, Capability, SessionRecoverySupport,
@@ -24,7 +26,7 @@ impl AgentProfile for Profile {
         })
     }
     fn capabilities(&self) -> AgentCapabilities {
-        AgentCapabilities::none()
+        follow_up::capabilities(AgentCapabilities::none())
             .with(Capability::StreamingDeltas)
             .with(Capability::UsageReporting)
             .with(Capability::SavedHistory)
@@ -33,6 +35,8 @@ impl AgentProfile for Profile {
             .with(Capability::ThinkingLevels)
             .with(Capability::SessionRename)
             .with(Capability::OfflineModelCatalog)
+            .with(Capability::Approvals)
+            .with(Capability::SessionOptions)
             .with(Capability::ExtensionUi)
     }
     fn recovery_support(&self) -> SessionRecoverySupport {
@@ -47,10 +51,13 @@ struct Factory(CodexConfig, Option<tokio::runtime::Handle>);
 impl AgentFactory for Factory {
     fn host(&self) -> Box<dyn AgentRuntimeHost> {
         let host = CodexHost::new(self.0.clone());
-        match &self.1 {
-            Some(runtime) => Box::new(host.with_runtime(runtime.clone())),
-            None => Box::new(host),
-        }
+        let host = match &self.1 {
+            Some(runtime) => host.with_runtime(runtime.clone()),
+            None => host,
+        };
+        follow_up::wrap(host, CodexHost::validate_prompt, |turn| {
+            turn["turn"]["status"] == "failed"
+        })
     }
 }
 pub(crate) fn registration_on(

@@ -176,55 +176,314 @@ impl Projection {
         Ok(())
     }
 
-    pub(super) fn tool_progress(
+    pub(super) fn tool_progress_notification(
         &mut self,
         method: &str,
         params: &Value,
-    ) -> Result<SessionEvent, String> {
+    ) -> Result<Vec<SessionEvent>, String> {
+        let (key, bytes) = self.validate_tool_progress(method, params)?;
+        if self.committed.contains(&key) {
+            return Ok(vec![]);
+        }
+        if let Some(item) = self.items.get(&key) {
+            let expected = tool_progress_kind(method)?;
+            if item["type"] != expected {
+                return Err("tool progress kind does not match its item".into());
+            }
+            // Items remain in `self.items` only for the active turn or
+            // retained background commands that outlive a completed turn.
+            let update = self.apply_tool_progress(method, params, &key)?;
+            return Ok(tool_progress_events(update));
+        }
+        // A completed turn no longer owns this item. Its late progress must not
+        // reopen the turn, touch a newer assistant stream or bind by item ID.
+        if self.completed_turns.contains(&key.0) {
+            return Ok(vec![]);
+        }
+        if (self.turn.is_some() && self.turn.as_deref() != Some(key.0.as_str()))
+            || (self.turn.is_none() && !self.completed_turns.is_empty())
+        {
+            return Err("stale tool update".into());
+        }
+        self.queue_tool_progress(method, params, key, bytes)?;
+        Ok(vec![])
+    }
+
+    fn validate_tool_progress(
+        &self,
+        method: &str,
+        params: &Value,
+    ) -> Result<((String, String), usize), String> {
+        tool_progress_kind(method)?;
         if params["threadId"].as_str() != Some(&self.thread) {
             return Err("foreign or missing tool thread".into());
         }
         let turn = token(&params["turnId"]).ok_or("missing tool turn")?;
         let id = token(&params["itemId"]).ok_or("missing tool item")?;
+        let bytes = serialized_len(params)?;
+        if bytes > MAX_FRAME {
+            return Err("Codex tool progress frame exceeds bound".into());
+        }
+        match method {
+            "item/commandExecution/outputDelta" => {
+                params["delta"]
+                    .as_str()
+                    .ok_or("invalid command output delta")?;
+            }
+            "item/fileChange/outputDelta" => {
+                params["delta"]
+                    .as_str()
+                    .ok_or("invalid file output delta")?;
+            }
+            "item/fileChange/patchUpdated" => {
+                params["changes"].as_array().ok_or("invalid patch update")?;
+            }
+            "item/mcpToolCall/progress" => {
+                params["message"]
+                    .as_str()
+                    .ok_or("invalid tool progress text")?;
+            }
+            _ => return Err("unknown tool progress method".into()),
+        }
+        Ok(((turn.into(), id.into()), bytes))
+    }
+
+    fn queue_tool_progress(
+        &mut self,
+        method: &str,
+        params: &Value,
+        key: (String, String),
+        bytes: usize,
+    ) -> Result<(), String> {
+        if self.pending_tool_progress_count >= MAX_PENDING_TOOL_PROGRESS
+            || self.active_bytes.saturating_add(bytes) > MAX_HISTORY
+        {
+            return Err("Codex pending tool progress capacity exceeded".into());
+        }
+        self.pending_tool_progress
+            .entry(key)
+            .or_default()
+            .push_back(PendingToolProgress {
+                method: method.into(),
+                params: params.clone(),
+                bytes,
+            });
+        self.pending_tool_progress_count += 1;
+        self.active_bytes += bytes;
+        Ok(())
+    }
+
+    pub(super) fn validate_pending_tool_progress_for_start(
+        &self,
+        key: &(String, String),
+        item: &Value,
+    ) -> Result<(), String> {
+        let Some(frames) = self.pending_tool_progress.get(key) else {
+            return Ok(());
+        };
+        self.validate_pending_tool_progress_kind(key, item)?;
+        crate::tools::facts(item).ok_or("unrecognized tool progress item")?;
+        let start_bytes = serialized_len(item)?;
+        let pending_bytes: usize = frames.iter().map(|frame| frame.bytes).sum();
+        let base_active = self.active_bytes.saturating_sub(pending_bytes);
+        let initial = base_active.saturating_add(start_bytes.saturating_mul(2));
+        if initial > MAX_HISTORY {
+            return Err("Codex active item byte capacity exceeded".into());
+        }
+        match item["type"].as_str() {
+            Some("commandExecution") => {
+                let mut next = item.clone();
+                for frame in frames {
+                    let delta = frame.params["delta"]
+                        .as_str()
+                        .ok_or("invalid command output delta")?;
+                    next = command_next_item(&next, delta)?;
+                    let bytes = serialized_len(&next)?;
+                    if bytes > MAX_FRAME
+                        || base_active
+                            .saturating_add(start_bytes)
+                            .saturating_add(bytes)
+                            > MAX_HISTORY
+                    {
+                        return Err("Codex active tool byte capacity exceeded".into());
+                    }
+                }
+            }
+            Some("fileChange") => {
+                let mut progress = self.tool_progress.get(key).cloned();
+                for frame in frames {
+                    progress = Some(file_progress(
+                        progress.as_ref(),
+                        &frame.method,
+                        &frame.params,
+                    )?);
+                    let bytes = serialized_len(progress.as_ref().expect("file progress value"))?;
+                    if bytes > MAX_FRAME || initial.saturating_add(bytes) > MAX_HISTORY {
+                        return Err("Codex active tool progress exceeds bound".into());
+                    }
+                }
+            }
+            Some("mcpToolCall") => {
+                for frame in frames {
+                    let progress = mcp_progress(&frame.params)?;
+                    let bytes = serialized_len(&progress)?;
+                    if bytes > MAX_FRAME || initial.saturating_add(bytes) > MAX_HISTORY {
+                        return Err("Codex active tool progress exceeds bound".into());
+                    }
+                }
+            }
+            _ => return Err("tool progress kind does not match its item".into()),
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_pending_tool_progress_kind(
+        &self,
+        key: &(String, String),
+        item: &Value,
+    ) -> Result<(), String> {
+        let Some(frames) = self.pending_tool_progress.get(key) else {
+            return Ok(());
+        };
+        let item_type = item["type"]
+            .as_str()
+            .ok_or("unrecognized tool progress item")?;
+        for frame in frames {
+            if tool_progress_kind(&frame.method)? != item_type {
+                return Err("tool progress kind does not match its item".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn pending_tool_progress_bytes(&self, key: &(String, String)) -> usize {
+        self.pending_tool_progress
+            .get(key)
+            .map(|frames| frames.iter().map(|frame| frame.bytes).sum())
+            .unwrap_or(0)
+    }
+
+    pub(super) fn take_pending_tool_progress(
+        &mut self,
+        key: &(String, String),
+    ) -> VecDeque<PendingToolProgress> {
+        let Some(frames) = self.pending_tool_progress.remove(key) else {
+            return VecDeque::new();
+        };
+        let bytes: usize = frames.iter().map(|frame| frame.bytes).sum();
+        self.pending_tool_progress_count = self
+            .pending_tool_progress_count
+            .saturating_sub(frames.len());
+        self.active_bytes = self.active_bytes.saturating_sub(bytes);
+        frames
+    }
+
+    pub(super) fn replay_pending_tool_progress(
+        &mut self,
+        key: &(String, String),
+        events: &mut Vec<SessionEvent>,
+    ) -> Result<(), String> {
+        for pending in self.take_pending_tool_progress(key) {
+            let progress = self.apply_tool_progress(&pending.method, &pending.params, key)?;
+            events.extend(tool_progress_events(progress));
+        }
+        Ok(())
+    }
+
+    pub(super) fn retain_pending_tool_progress(&mut self, turn: &str) {
+        let mut dropped = 0usize;
+        let mut bytes = 0usize;
+        self.pending_tool_progress.retain(|(owner, _), frames| {
+            if owner == turn {
+                true
+            } else {
+                dropped += frames.len();
+                bytes += frames.iter().map(|frame| frame.bytes).sum::<usize>();
+                false
+            }
+        });
+        self.pending_tool_progress_count = self.pending_tool_progress_count.saturating_sub(dropped);
+        self.active_bytes = self.active_bytes.saturating_sub(bytes);
+    }
+
+    pub(super) fn retain_pending_tool_progress_for_items(&mut self) {
+        let items = &self.items;
+        let mut dropped = 0usize;
+        let mut bytes = 0usize;
+        self.pending_tool_progress.retain(|key, frames| {
+            if items.contains_key(key) {
+                true
+            } else {
+                dropped += frames.len();
+                bytes += frames.iter().map(|frame| frame.bytes).sum::<usize>();
+                false
+            }
+        });
+        self.pending_tool_progress_count = self.pending_tool_progress_count.saturating_sub(dropped);
+        self.active_bytes = self.active_bytes.saturating_sub(bytes);
+    }
+
+    pub(super) fn recompute_active_bytes(&mut self) -> Result<(), String> {
+        let mut bytes = 0usize;
+        for value in self
+            .items
+            .values()
+            .chain(self.tool_progress.values())
+            .chain(self.terminals.values())
+            .chain(self.item_starts.iter().map(|(_, item)| item))
+        {
+            bytes = bytes.saturating_add(serialized_len(value)?);
+        }
+        for frames in self.pending_tool_progress.values() {
+            for frame in frames {
+                bytes = bytes.saturating_add(frame.bytes);
+            }
+        }
+        self.active_bytes = bytes;
+        Ok(())
+    }
+
+    pub(super) fn file_observed_output(&self, key: &(String, String)) -> Option<String> {
+        let mut output = self
+            .tool_progress
+            .get(key)
+            .and_then(|progress| progress["output"].as_str())
+            .map(str::to_owned);
+        if let Some(frames) = self.pending_tool_progress.get(key) {
+            for frame in frames {
+                if frame.method == "item/fileChange/outputDelta"
+                    && let Some(delta) = frame.params["delta"].as_str()
+                {
+                    output.get_or_insert_with(String::new).push_str(delta);
+                }
+            }
+        }
+        output
+    }
+
+    fn apply_tool_progress(
+        &mut self,
+        method: &str,
+        params: &Value,
+        key: &(String, String),
+    ) -> Result<SessionEvent, String> {
+        let expected = tool_progress_kind(method)?;
         let item = self
             .items
-            .get(&(turn.into(), id.into()))
+            .get(key)
             .ok_or("tool update without matching item start")?;
-        if self.turn.as_deref() != Some(turn)
-            && !(self.completed_turns.contains(turn) && item["type"] == "commandExecution")
-        {
-            return Err("stale tool update".into());
-        }
-        let expected = match method {
-            "item/commandExecution/outputDelta" => "commandExecution",
-            "item/mcpToolCall/progress" => "mcpToolCall",
-            _ => "fileChange",
-        };
         if item["type"] != expected {
             return Err("tool progress kind does not match its item".into());
         }
         let (tool_name, _, _, _) =
             crate::tools::facts(item).ok_or("unrecognized tool progress item")?;
-        let partial_result = if method == "item/commandExecution/outputDelta" {
+        let partial_result = if expected == "commandExecution" {
             let delta = params["delta"]
                 .as_str()
                 .ok_or("invalid command output delta")?;
-            let previous = match &item["aggregatedOutput"] {
-                Value::Null => "",
-                Value::String(text) => text,
-                _ => return Err("invalid accumulated command output".into()),
-            };
-            if previous.len().saturating_add(delta.len()) > MAX_FRAME {
-                return Err("Codex accumulated command output exceeds bound".into());
-            }
-            let old_bytes = serde_json::to_vec(item)
-                .map_err(|error| error.to_string())?
-                .len();
-            let mut next = item.clone();
-            next["aggregatedOutput"] = json!(format!("{previous}{delta}"));
-            let new_bytes = serde_json::to_vec(&next)
-                .map_err(|error| error.to_string())?
-                .len();
+            let old_bytes = serialized_len(item)?;
+            let next = command_next_item(item, delta)?;
+            let new_bytes = serialized_len(&next)?;
             let active_bytes = self
                 .active_bytes
                 .saturating_sub(old_bytes)
@@ -235,60 +494,22 @@ impl Projection {
             let result = crate::tools::facts(&next)
                 .ok_or("invalid command progress")?
                 .2;
-            self.items.insert((turn.into(), id.into()), next);
+            self.items.insert(key.clone(), next);
             self.active_bytes = active_bytes;
             result
-        } else if expected == "fileChange" {
-            // Text is incremental; patches are absolute snapshots. Keep both
-            // channels so an interleaved patch never erases observed output.
-            let mut progress = self
-                .tool_progress
-                .get(&(turn.into(), id.into()))
-                .cloned()
-                .unwrap_or_else(|| json!({}));
-            if method == "item/fileChange/patchUpdated" {
-                let changes = params["changes"].as_array().ok_or("invalid patch update")?;
-                progress["changes"] = json!(changes);
-            } else {
-                let delta = params["delta"]
-                    .as_str()
-                    .ok_or("invalid file output delta")?;
-                let output = progress["output"].as_str().unwrap_or_default();
-                if output.len().saturating_add(delta.len()) > MAX_FRAME {
-                    return Err("Codex accumulated file output exceeds bound".into());
-                }
-                progress["output"] = json!(format!("{output}{delta}"));
-            }
-            let mut content = Vec::new();
-            if let Some(output) = progress["output"].as_str() {
-                content.push(json!({"type":"text","text":output}));
-            }
-            if let Some(changes) = progress["changes"].as_array() {
-                content.push(json!({"type":"text","text":changes.iter().filter_map(|change| change["diff"].as_str()).collect::<Vec<_>>().join("\n")}));
-            }
-            progress["content"] = json!(content);
-            progress
         } else {
-            let field = if method == "item/mcpToolCall/progress" {
-                "message"
+            let partial_result = if expected == "fileChange" {
+                file_progress(self.tool_progress.get(key), method, params)?
             } else {
-                "delta"
+                mcp_progress(params)?
             };
-            let text = params[field].as_str().ok_or("invalid tool progress text")?;
-            json!({"content":[{"type":"text","text":text}]})
-        };
-        if method != "item/commandExecution/outputDelta" {
-            let key = (turn.into(), id.into());
             let old_bytes = self
                 .tool_progress
-                .get(&key)
-                .map(serde_json::to_vec)
-                .transpose()
-                .map_err(|error| error.to_string())?
-                .map_or(0, |bytes| bytes.len());
-            let new_bytes = serde_json::to_vec(&partial_result)
-                .map_err(|error| error.to_string())?
-                .len();
+                .get(key)
+                .map(serialized_len)
+                .transpose()?
+                .unwrap_or(0);
+            let new_bytes = serialized_len(&partial_result)?;
             let active_bytes = self
                 .active_bytes
                 .saturating_sub(old_bytes)
@@ -296,13 +517,97 @@ impl Projection {
             if new_bytes > MAX_FRAME || active_bytes > MAX_HISTORY {
                 return Err("Codex active tool progress exceeds bound".into());
             }
-            self.tool_progress.insert(key, partial_result.clone());
+            self.tool_progress
+                .insert(key.clone(), partial_result.clone());
             self.active_bytes = active_bytes;
-        }
+            partial_result
+        };
         Ok(SessionEvent::ToolUpdate {
-            tool_call_id: crate::tools::key(&self.thread, turn, id),
+            tool_call_id: crate::tools::key(&self.thread, &key.0, &key.1),
             tool_name,
             partial_result,
         })
     }
+}
+
+fn tool_progress_kind(method: &str) -> Result<&'static str, String> {
+    match method {
+        "item/commandExecution/outputDelta" => Ok("commandExecution"),
+        "item/fileChange/outputDelta" | "item/fileChange/patchUpdated" => Ok("fileChange"),
+        "item/mcpToolCall/progress" => Ok("mcpToolCall"),
+        _ => Err("unknown tool progress method".into()),
+    }
+}
+
+fn serialized_len(value: &Value) -> Result<usize, String> {
+    serde_json::to_vec(value)
+        .map(|bytes| bytes.len())
+        .map_err(|error| error.to_string())
+}
+
+fn command_next_item(item: &Value, delta: &str) -> Result<Value, String> {
+    let previous = match &item["aggregatedOutput"] {
+        Value::Null => "",
+        Value::String(text) => text,
+        _ => return Err("invalid accumulated command output".into()),
+    };
+    if previous.len().saturating_add(delta.len()) > MAX_FRAME {
+        return Err("Codex accumulated command output exceeds bound".into());
+    }
+    let mut next = item.clone();
+    next["aggregatedOutput"] = json!(format!("{previous}{delta}"));
+    Ok(next)
+}
+
+fn file_progress(previous: Option<&Value>, method: &str, params: &Value) -> Result<Value, String> {
+    // Text is incremental; patches are absolute snapshots. Keep both channels
+    // so an interleaved patch never erases observed output.
+    let mut progress = previous.cloned().unwrap_or_else(|| json!({}));
+    if method == "item/fileChange/patchUpdated" {
+        let changes = params["changes"].as_array().ok_or("invalid patch update")?;
+        progress["changes"] = json!(changes);
+    } else {
+        let delta = params["delta"]
+            .as_str()
+            .ok_or("invalid file output delta")?;
+        let output = progress["output"].as_str().unwrap_or_default();
+        if output.len().saturating_add(delta.len()) > MAX_FRAME {
+            return Err("Codex accumulated file output exceeds bound".into());
+        }
+        progress["output"] = json!(format!("{output}{delta}"));
+    }
+    let mut content = Vec::new();
+    if let Some(output) = progress["output"].as_str() {
+        content.push(json!({"type":"text","text":output}));
+    }
+    if let Some(changes) = progress["changes"].as_array() {
+        content.push(json!({"type":"text","text":changes.iter().filter_map(|change| change["diff"].as_str()).collect::<Vec<_>>().join("\n")}));
+    }
+    progress["content"] = json!(content);
+    Ok(progress)
+}
+
+fn mcp_progress(params: &Value) -> Result<Value, String> {
+    let text = params["message"]
+        .as_str()
+        .ok_or("invalid tool progress text")?;
+    Ok(json!({"content":[{"type":"text","text":text}]}))
+}
+
+pub(super) fn tool_progress_events(progress: SessionEvent) -> Vec<SessionEvent> {
+    let SessionEvent::ToolUpdate {
+        tool_call_id,
+        tool_name,
+        partial_result,
+    } = &progress
+    else {
+        return vec![progress];
+    };
+    let output = SessionEvent::ToolOutputUpdated {
+        tool_call_id: tool_call_id.clone(),
+        tool_name: tool_name.clone(),
+        blocks: crate::tools::output(partial_result),
+        final_output: false,
+    };
+    vec![progress, output]
 }

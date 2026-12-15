@@ -44,7 +44,13 @@ fn host(mode: &str) -> (tempfile::TempDir, CodexHost, SessionId, mpsc::Receiver<
     )
     .unwrap();
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let mut config = CodexConfig::new(launcher).with_startup_timeout(Duration::from_secs(2));
+    // Keep the bounded-startup test on its own short deadline.
+    let timeout = if matches!(mode, "silent" | "unsafe-read-only") {
+        2
+    } else {
+        8
+    };
+    let mut config = CodexConfig::new(launcher).with_startup_timeout(Duration::from_secs(timeout));
     if mode.contains("read-only") {
         config = config.with_read_only();
     }
@@ -105,6 +111,12 @@ fn public_host_correlates_receipts_streams_history_and_wakes_without_poll_timer(
     );
     let receipt = host.send(&session, prompt()).unwrap();
     let events = wait(&mut host, &wake, settled);
+    let accepted = events.iter().position(|event| matches!(&event.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(receipt.as_str()) && r.success)).unwrap();
+    let stream_start = events
+        .iter()
+        .position(|event| matches!(event.kind, AgentEvent::Session(SessionEvent::AgentStart)))
+        .unwrap();
+    assert!(accepted < stream_start);
     assert!(
         events
             .iter()
@@ -370,4 +382,145 @@ fn injected_runtime_drives_codex_worker_task_and_stops_cleanly() {
         matches!(outcome, AgentStopOutcome::Stopped { .. }),
         "{outcome:?}"
     );
+}
+
+#[test]
+fn rejected_first_send_does_not_start_a_stream_or_leak_into_retry() {
+    let (root, mut host, session, wake) = host("reject-first");
+    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+        .unwrap();
+    let receipt = host.send(&session, prompt()).unwrap();
+    let events = wait(&mut host, &wake, |events| {
+        events.iter().any(|event| matches!(&event.kind,
+        AgentEvent::Response(response) if response.id.as_deref()==Some(receipt.as_str()) && !response.success))
+    });
+    assert!(!events.iter().any(|event| matches!(
+        event.kind,
+        AgentEvent::Session(SessionEvent::AgentStart | SessionEvent::EntryAppended { .. })
+    )));
+    host.send(&session, prompt()).unwrap();
+    let events = wait(&mut host, &wake, settled);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e.kind, AgentEvent::Session(SessionEvent::AgentStart)))
+            .count(),
+        1
+    );
+    assert!(!format!("{events:?}").contains("not accepted"));
+    assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
+}
+
+#[test]
+fn out_of_order_tool_progress_is_buffered_without_transport_failure() {
+    let transport_advisory = |events: &[AgentEnvelope]| {
+        events.iter().any(|event| {
+            matches!(
+                &event.kind,
+                AgentEvent::Diagnostic(AgentDiagnostic::Advisory { code, .. })
+                    if code == "codex_transport"
+            )
+        })
+    };
+    let (root, mut host, session, wake) = host("out-of-order-tools");
+    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+        .unwrap();
+    let first = host.send(&session, prompt()).unwrap();
+    let first_events = wait(&mut host, &wake, settled);
+    assert!(
+        first_events.iter().any(|event| matches!(
+            &event.kind,
+            AgentEvent::Response(response)
+                if response.id.as_deref() == Some(first.as_str()) && response.success
+        )),
+        "first prompt must be accepted: {first_events:?}"
+    );
+    assert!(!transport_advisory(&first_events), "{first_events:?}");
+    assert!(first_events.iter().any(|event| matches!(
+        &event.kind,
+        AgentEvent::Session(SessionEvent::MessageEnd { message })
+            if message.plain_text() == "Codex ordered fixture reply"
+    )));
+
+    let command_updates: Vec<_> = first_events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            AgentEvent::Session(SessionEvent::ToolUpdate {
+                tool_call_id,
+                partial_result,
+                ..
+            }) if tool_call_id.contains("early-shell") => partial_result["content"][0]["text"]
+                .as_str()
+                .map(str::to_owned),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        command_updates,
+        [
+            "early command\n",
+            "early command\nearly command 2\n",
+            "early command\nearly command 2\nlive command\n"
+        ]
+    );
+    let patch_end = first_events
+        .iter()
+        .find_map(|event| match &event.kind {
+            AgentEvent::Session(SessionEvent::ToolEnd {
+                tool_call_id,
+                result,
+                ..
+            }) if tool_call_id.contains("early-patch") => Some(result),
+            _ => None,
+        })
+        .expect("file tool completion");
+    assert_eq!(patch_end["content"][0]["text"], "early patch\n");
+    assert_eq!(patch_end["content"][1]["text"], "+terminal patch");
+
+    // Drain the late post-settlement progress through a correlated round-trip
+    // before starting a second turn.
+    let read = host.send(&session, SessionIntent::ReadModels).unwrap();
+    let drained = wait(&mut host, &wake, |events| {
+        events.iter().any(|event| {
+            matches!(
+                &event.kind,
+                AgentEvent::Response(response) if response.id.as_deref() == Some(read.as_str())
+            )
+        })
+    });
+    assert!(!transport_advisory(&drained), "{drained:?}");
+    assert!(!format!("{drained:?}").contains("late after completed turn"));
+
+    let second = host.send(&session, prompt()).unwrap();
+    let second_events = wait(&mut host, &wake, settled);
+    assert!(
+        second_events.iter().any(|event| matches!(
+            &event.kind,
+            AgentEvent::Response(response)
+                if response.id.as_deref() == Some(second.as_str()) && response.success
+        )),
+        "second prompt must be accepted: {second_events:?}"
+    );
+    assert!(!transport_advisory(&second_events), "{second_events:?}");
+    assert!(second_events.iter().any(|event| matches!(
+        &event.kind,
+        AgentEvent::Session(SessionEvent::MessageEnd { message })
+            if message.plain_text() == "Codex ordered fixture reply"
+    )));
+    let second_command_updates = second_events
+        .iter()
+        .filter(|event| {
+            matches!(
+                &event.kind,
+                AgentEvent::Session(SessionEvent::ToolUpdate { tool_call_id, .. })
+                    if tool_call_id.contains("turn-2") && tool_call_id.contains("early-shell")
+            )
+        })
+        .count();
+    assert_eq!(second_command_updates, 3);
+    assert!(
+        !format!("{first_events:?}{drained:?}{second_events:?}").contains("late prior turn output")
+    );
+    assert!(host.status(&session).is_running());
+    assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
 }

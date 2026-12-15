@@ -94,6 +94,8 @@ fn native_compaction_has_one_source_row_without_a_fabricated_summary() {
         state.apply(event);
     }
     assert!(state.timeline.iter().any(|row| matches!(row, TimelineItem::Compaction(item) if item.state==ActivityState::Running && item.summary.is_none())));
+    assert_eq!(state.phase, ConversationPhase::Compacting);
+    assert_eq!(projection.selection.is_compacting, Some(true));
     // The deprecated uncorrelated signal is not the operation completion receipt.
     assert!(
         projection
@@ -119,6 +121,9 @@ fn native_compaction_has_one_source_row_without_a_fabricated_summary() {
         })
         .collect();
     assert_eq!(rows.len(), 1);
+    assert_eq!(state.phase, ConversationPhase::Streaming);
+    assert_eq!(projection.selection.is_compacting, Some(false));
+    assert_eq!(projection.selection.is_streaming, Some(true));
     let local_id = rows[0].id;
     assert_eq!(rows[0].state, ActivityState::Succeeded);
     assert!(rows[0].summary.is_none());
@@ -165,9 +170,48 @@ fn interrupted_compaction_is_not_committed_as_successful_history() {
     {
         state.apply(event);
     }
+    assert_eq!(state.phase, ConversationPhase::Settled);
+    assert_eq!(projection.selection.is_compacting, Some(false));
+    assert!(state.timeline.iter().any(|row| matches!(row, TimelineItem::Diagnostic {message, ..} if message.contains("interrupted"))));
     assert!(state.timeline.iter().any(
         |row| matches!(row,TimelineItem::Compaction(item) if item.state==ActivityState::Interrupted)
     ));
+    assert!(projection.history(None).unwrap().entries.is_empty());
+    assert!(
+        state
+            .activities
+            .values()
+            .all(|activity| activity.state != ActivityState::Running)
+    );
+}
+
+#[test]
+fn completed_turn_settles_uncompleted_compaction_without_fabricating_history() {
+    let mut projection = projection();
+    let mut state = ConversationState::default();
+    for event in projection
+        .notification(
+            "item/started",
+            &json!({"threadId":"thread","turnId":"turn","item":{"id":"compact","type":"contextCompaction"}}),
+        )
+        .unwrap()
+    {
+        state.apply(event);
+    }
+    for event in projection
+        .notification(
+            "turn/completed",
+            &json!({"threadId":"thread","turn":{"id":"turn","status":"completed"}}),
+        )
+        .unwrap()
+    {
+        state.apply(event);
+    }
+    assert_eq!(state.phase, ConversationPhase::Settled);
+    assert_eq!(projection.selection.is_compacting, Some(false));
+    assert!(state.timeline.iter().any(|row| {
+        matches!(row, TimelineItem::Compaction(item) if item.state == ActivityState::Succeeded)
+    }));
     assert!(projection.history(None).unwrap().entries.is_empty());
     assert!(
         state

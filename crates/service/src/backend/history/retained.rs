@@ -11,8 +11,8 @@ use octarium_domain::{
     session::history::{CanonicalEntryKind, EntryMeta, HistoryPageContinuity, SessionEntryKind},
 };
 
-/// Captures an immutable snapshot of confirmed `history_entries` for bounded
-/// page reads, excluding `Unknown` records and any ID still pending confirmation.
+/// Captures an immutable snapshot of confirmed message entries for bounded page
+/// reads. Control records and entries without a pagination body stay out.
 pub(in crate::backend) fn snapshot_confirmed_entries(
     conversation: &ConversationState,
     max_records: usize,
@@ -22,7 +22,7 @@ pub(in crate::backend) fn snapshot_confirmed_entries(
         .history_entries
         .iter()
         .filter(|entry| {
-            entry.canonical_kind != CanonicalEntryKind::Unknown
+            entry.canonical_kind == CanonicalEntryKind::Message
                 && !entry.id.as_deref().is_some_and(|id| pending.contains(id))
         })
         .cloned()

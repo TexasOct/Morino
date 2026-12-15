@@ -214,6 +214,12 @@ pub(crate) fn record_entries(
             message.context_tokens = context_tokens(&raw["message"]["usage"]);
             message.stop_reason = token(&raw["message"]["stop_reason"]).map(str::to_owned);
             message.state = Some(ActivityState::Succeeded);
+            // The CLI assigns transcript metadata after accepting the input.
+            // Reconcile each ordinary prompt with its live, pre-UUID frame.
+            if message.role == MessageRole::User && !sidechain {
+                message.history_reconciliation =
+                    octarium_domain::session::message::HistoryReconciliation::NormalizedContent;
+            }
             message.annotation = sidechain;
             message.tool_presentations = presentations;
             SessionEntryKind::Message(message)

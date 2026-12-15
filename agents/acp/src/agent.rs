@@ -4,7 +4,7 @@ mod catalog;
 mod controls;
 mod host;
 mod product;
-mod queue;
+use octarium_agent_protocol::custody::inputs as queue;
 mod runtime;
 
 pub use catalog::Catalog;

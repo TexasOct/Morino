@@ -13,7 +13,7 @@ use octarium_domain::{
     session::{
         activity::ActivityState,
         event::SessionEvent,
-        message::MessageDelta,
+        message::{MessageDelta, MessageRole},
         permission::{PermissionConsumer, PermissionDecision},
     },
 };
@@ -181,7 +181,7 @@ fn startup_publishes_native_identity_commands_and_models() {
 }
 
 #[test]
-fn a_prompt_streams_one_message_and_one_terminal_turn() {
+fn a_prompt_publishes_one_user_message_and_streams_one_reply() {
     let fixture = Fixture::new("rich");
     let mut host = start(&fixture);
     let receipt = host
@@ -205,11 +205,18 @@ fn a_prompt_streams_one_message_and_one_terminal_turn() {
             delta: MessageDelta::Text { delta, .. }
         }) if delta == "hel"
     )));
-    assert!(events.iter().any(|event| matches!(
-        event,
-        AgentEvent::Session(SessionEvent::MessageEnd { message })
-            if message.plain_text() == "hello"
-    )));
+    let rows: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Session(SessionEvent::MessageEnd { message })
+                if message.plain_text() == "hello" =>
+            {
+                Some(message.role.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows, [MessageRole::User, MessageRole::Assistant]);
     assert!(events.iter().any(|event| matches!(
         event,
         AgentEvent::Session(SessionEvent::UsageUpdated(snapshot))
@@ -872,4 +879,25 @@ fn a_child_that_finishes_before_a_boundary_refuses_the_message() {
             && receipt.reason.as_deref().is_some_and(|reason| reason.contains("boundary"))
     )));
     assert!(!fixture.home.path().join("steer.log").exists());
+}
+
+#[test]
+fn interactive_permission_mode_can_be_restored_after_plan() {
+    use octarium_domain::session::settings::SessionOptionChange;
+    let mut host = start(&Fixture::new("permission"));
+    for target in ["plan", "manual", "acceptEdits", "dontAsk", "default"] {
+        let ResponsePayload::Selection(Ok(selection)) =
+            setting_response(&mut host, SessionIntent::ReadSelection).payload
+        else {
+            panic!("missing selection")
+        };
+        assert!(selection.settings.unwrap().options[0].accepts(target));
+        assert!(
+            setting_response(
+                &mut host,
+                SessionIntent::SetOption(SessionOptionChange::new("permissionMode", target))
+            )
+            .success
+        );
+    }
 }

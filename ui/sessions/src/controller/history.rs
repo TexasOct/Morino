@@ -1825,61 +1825,9 @@ fn published_entries(snapshot: &SessionSnapshot) -> Vec<SessionEntry> {
 }
 
 fn tail_available(snapshot: &SessionSnapshot) -> bool {
-    snapshot.reading_window.is_some_and(|window| {
-        if window.timeline_start == 0 {
-            if let Some(boundary) = oldest_native_boundary(snapshot)
-                && reaches_root_in_snapshot(snapshot, boundary)
-            {
-                return false;
-            }
-            // In an unclipped timeline, a live-only message before any
-            // committed history item (or a timeline with no committed history
-            // items at all) has no saved history before the visible window.
-            let starts_with_live_only =
-                snapshot
-                    .conversation
-                    .timeline
-                    .iter()
-                    .find_map(|item| match item {
-                        octarium_domain::TimelineItem::Message(message) => {
-                            Some(message.source_entry_id.is_none())
-                        }
-                        octarium_domain::TimelineItem::HistoryMessage(_)
-                        | octarium_domain::TimelineItem::Compaction(_) => Some(false),
-                        _ => None,
-                    });
-            if matches!(starts_with_live_only, None | Some(true)) {
-                return false;
-            }
-        }
-        // The timeline can be clipped even without native metadata (e.g. an
-        // unsupported adapter); that is not proof that it is complete.
-        window.timeline_start > 0 || window.omitted_entries > 0
-    })
-}
-
-fn reaches_root_in_snapshot(
-    snapshot: &SessionSnapshot,
-    boundary: &octarium_domain::session::history::EntryMeta,
-) -> bool {
-    let mut visited = HashSet::new();
-    let mut current = Some(boundary);
-    while let Some(meta) = current {
-        let Some(parent) = meta.parent_id.as_deref() else {
-            return true;
-        };
-        if let Some(id) = meta.id.as_deref()
-            && !visited.insert(id)
-        {
-            return false;
-        }
-        current = snapshot
-            .conversation
-            .history_entries
-            .iter()
-            .find(|entry| entry.id.as_deref() == Some(parent));
-    }
-    false
+    snapshot
+        .reading_window
+        .is_some_and(|window| window.timeline_start > 0)
 }
 
 fn oldest_native_boundary(

@@ -1,5 +1,5 @@
 //! Codex-owned normalization. Raw evidence never selects a generic projection.
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use octarium_agent_protocol::{AvailableModel, SessionSelection};
 use octarium_domain::session::{
@@ -12,6 +12,7 @@ use streaming::streamable;
 
 pub(crate) const MAX_FRAME: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_HISTORY: usize = 8 * 1024 * 1024;
+const MAX_PENDING_TOOL_PROGRESS: usize = 1024;
 /// Octarium evidence beside a native record, never a field of the native item.
 const OBSERVED_FILE_OUTPUT: &str = "octariumObservedFileOutput";
 const OBSERVED_TERMINAL: &str = "octariumObservedTerminal";
@@ -34,6 +35,13 @@ pub(crate) fn model(value: &Value) -> Result<AvailableModel, String> {
             .is_some_and(|v| !v.is_empty()),
         metadata: value.as_object().cloned().unwrap_or_default(),
     })
+}
+
+#[derive(Clone)]
+struct PendingToolProgress {
+    method: String,
+    params: Value,
+    bytes: usize,
 }
 
 pub(crate) struct Projection {
@@ -60,6 +68,10 @@ pub(crate) struct Projection {
     /// Latest non-command progress is not a native completion receipt. Its
     /// serialized bytes share the active-item budget and its exact item owner.
     tool_progress: HashMap<(String, String), Value>,
+    /// A tool progress notification can arrive before its item/started frame.
+    /// Keep bounded, exact-owner evidence until start admission or settlement.
+    pending_tool_progress: HashMap<(String, String), VecDeque<PendingToolProgress>>,
+    pending_tool_progress_count: usize,
     /// Last exact terminal notification, separate from native items and output.
     terminals: HashMap<(String, String), Value>,
     /// A model tool invocation can return while its command process survives.
@@ -128,6 +140,8 @@ impl Projection {
             items: HashMap::new(),
             item_starts: vec![],
             tool_progress: HashMap::new(),
+            pending_tool_progress: HashMap::new(),
+            pending_tool_progress_count: 0,
             terminals: HashMap::new(),
             returned_commands: HashSet::new(),
             control: HashMap::new(),
@@ -260,6 +274,10 @@ impl Projection {
             turn.into(),
             self.selection.model.as_ref().map(AvailableModel::identity),
         );
+        // A progress frame observed before the active turn was established may
+        // belong to this turn. Evidence for any other turn is stale and cannot
+        // become an orphaned budget or bind when a matching item ID appears.
+        self.retain_pending_tool_progress(turn);
         self.turn = Some(turn.into());
         self.selection.is_streaming = Some(true);
         events.extend([SessionEvent::AgentStart, SessionEvent::TurnStart]);
@@ -344,28 +362,7 @@ impl Projection {
             | "item/fileChange/outputDelta"
             | "item/fileChange/patchUpdated"
             | "item/mcpToolCall/progress" => {
-                let key = (
-                    token(&params["turnId"]).ok_or("missing tool turn")?.into(),
-                    token(&params["itemId"]).ok_or("missing tool item")?.into(),
-                );
-                if !self.committed.contains(&key) {
-                    let progress = self.tool_progress(method, params)?;
-                    if let SessionEvent::ToolUpdate {
-                        tool_call_id,
-                        tool_name,
-                        partial_result,
-                    } = &progress
-                    {
-                        let output = SessionEvent::ToolOutputUpdated {
-                            tool_call_id: tool_call_id.clone(),
-                            tool_name: tool_name.clone(),
-                            blocks: crate::tools::output(partial_result),
-                            final_output: false,
-                        };
-                        events.push(progress);
-                        events.push(output);
-                    }
-                }
+                events.extend(self.tool_progress_notification(method, params)?);
             }
             "warning" | "guardianWarning" | "configWarning" => {
                 let field = if method == "configWarning" {
@@ -417,6 +414,11 @@ impl Projection {
                     || item["type"] == "functionCallOutput"
                     || (item.get("status").is_some()
                         && crate::tools::completed_presentation(item).is_some());
+                if completed {
+                    self.validate_pending_tool_progress_kind(&key, item)?;
+                } else {
+                    self.validate_pending_tool_progress_for_start(&key, item)?;
+                }
                 // Replay admission precedes turn checks: a retained background
                 // command may receive an identical start after its parent settled.
                 if !completed
@@ -449,7 +451,13 @@ impl Projection {
                     let bytes = serde_json::to_vec(item)
                         .map_err(|error| error.to_string())?
                         .len();
-                    if self.active_bytes.saturating_add(bytes.saturating_mul(2)) > MAX_HISTORY {
+                    let pending_bytes = self.pending_tool_progress_bytes(&key);
+                    if self
+                        .active_bytes
+                        .saturating_sub(pending_bytes)
+                        .saturating_add(bytes.saturating_mul(2))
+                        > MAX_HISTORY
+                    {
                         return Err("Codex active item byte capacity exceeded".into());
                     }
                     if self.items.len() >= 1024 {
@@ -470,6 +478,7 @@ impl Projection {
                     self.item_starts.push((key.clone(), item.clone()));
                     self.items.insert(key.clone(), item.clone());
                     if item["type"] == "contextCompaction" {
+                        self.selection.is_compacting = Some(true);
                         events.push(SessionEvent::CompactionObserved {
                             source_id: self.compaction_id(&turn, &id),
                             state: octarium_domain::session::activity::ActivityState::Running,
@@ -479,6 +488,7 @@ impl Projection {
                     if streamable(item) {
                         self.show_stream(&key, &mut events);
                     }
+                    self.replay_pending_tool_progress(&key, &mut events)?;
                 } else {
                     if self
                         .items
@@ -493,10 +503,7 @@ impl Projection {
                     // item's diff supersedes earlier patch snapshots.
                     let mut record = json!({"turnId":turn,"item":item});
                     if item["type"] == "fileChange"
-                        && let Some(output) = self
-                            .tool_progress
-                            .get(&key)
-                            .and_then(|progress| progress["output"].as_str())
+                        && let Some(output) = self.file_observed_output(&key)
                     {
                         record[OBSERVED_FILE_OUTPUT] =
                             json!({"threadId":self.thread,"text":output});
@@ -549,6 +556,7 @@ impl Projection {
                                 .len(),
                         );
                     }
+                    let _ = self.take_pending_tool_progress(&key);
                     let closes_stream = streamable(item) && previous.is_some();
                     let resume = closes_stream
                         .then(|| {
@@ -607,6 +615,11 @@ impl Projection {
                         events.push(event);
                     }
                     if item["type"] == "contextCompaction" {
+                        self.selection.is_compacting = Some(
+                            self.items
+                                .values()
+                                .any(|active| active["type"] == "contextCompaction"),
+                        );
                         events.push(SessionEvent::CompactionObserved {
                             source_id: self.compaction_id(&turn, &id),
                             state: octarium_domain::session::activity::ActivityState::Succeeded,
@@ -689,9 +702,16 @@ impl Projection {
                         // the partial live, never commit or invent its outcome.
                         events.push(SessionEvent::MessageEnd { message });
                     } else if partial["type"] == "contextCompaction" {
+                        let state = match status {
+                            "failed" => octarium_domain::session::activity::ActivityState::Failed,
+                            "interrupted" => {
+                                octarium_domain::session::activity::ActivityState::Interrupted
+                            }
+                            _ => octarium_domain::session::activity::ActivityState::Succeeded,
+                        };
                         events.push(SessionEvent::CompactionObserved {
                             source_id: self.compaction_id(&key.0, &key.1),
-                            state: octarium_domain::session::activity::ActivityState::Interrupted,
+                            state,
                             raw: params.clone(),
                         });
                     } else if let Some((tool_name, _, result, _)) = crate::tools::facts(partial) {
@@ -733,7 +753,10 @@ impl Projection {
                     message.error_message = Some(error.unwrap_or("Codex turn failed").into());
                     events.push(SessionEvent::MessageEnd { message });
                 }
-                if let Some(error) = params["turn"]["error"]["message"].as_str() {
+                if let Some(error) = params["turn"]["error"]["message"].as_str().or_else(|| {
+                    (status == "interrupted" && !had_stream && error.is_none())
+                        .then_some("Codex turn interrupted")
+                }) {
                     events.push(SessionEvent::Diagnostic {
                         message: error.into(),
                         origin: octarium_domain::DiagnosticOrigin::Unspecified,
@@ -756,20 +779,15 @@ impl Projection {
                 self.item_starts
                     .retain(|(key, _)| self.items.contains_key(key));
                 self.terminals.retain(|key, _| self.items.contains_key(key));
+                self.retain_pending_tool_progress_for_items();
                 self.turn_error = None;
-                self.active_bytes = self
-                    .items
-                    .values()
-                    .chain(self.tool_progress.values())
-                    .chain(self.terminals.values())
-                    .chain(self.item_starts.iter().map(|(_, item)| item))
-                    .map(serde_json::to_vec)
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|error| error.to_string())?
-                    .iter()
-                    .map(Vec::len)
-                    .sum();
+                self.recompute_active_bytes()?;
                 self.selection.is_streaming = Some(false);
+                self.selection.is_compacting = Some(
+                    self.items
+                        .values()
+                        .any(|item| item["type"] == "contextCompaction"),
+                );
                 events.extend([
                     SessionEvent::TurnEnd {
                         raw: params.clone(),

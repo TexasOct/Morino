@@ -1,6 +1,8 @@
 //! Native Claude Code product identity and launch selection.
 use std::sync::Arc;
 
+use super::follow_up;
+
 use octarium_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
     AgentRuntimeHost, AgentVersion, SessionRecoverySupport, SettingsDiscovery,
@@ -18,7 +20,7 @@ impl AgentProfile for Profile {
         }
     }
     fn capabilities(&self) -> AgentCapabilities {
-        octarium_claude::capabilities()
+        follow_up::capabilities(octarium_claude::capabilities())
     }
     fn settings_discovery(&self) -> SettingsDiscovery {
         // Model discovery is one bounded handshake with the installed CLI; no
@@ -70,7 +72,11 @@ impl AgentProfile for Profile {
 struct Factory(ClaudeConfig);
 impl AgentFactory for Factory {
     fn host(&self) -> Box<dyn AgentRuntimeHost> {
-        Box::new(ClaudeHost::new(self.0.clone()))
+        follow_up::wrap(
+            ClaudeHost::new(self.0.clone()),
+            ClaudeHost::validate_prompt,
+            octarium_claude::turn_failed,
+        )
     }
 }
 pub(crate) fn registration_on(config: ClaudeConfig) -> AgentRegistration {

@@ -26,6 +26,8 @@ impl AgentProfile for Profile {
             Capability::ThinkingLevels,
             Capability::SessionRename,
             Capability::OfflineModelCatalog,
+            Capability::Approvals,
+            Capability::SessionOptions,
             Capability::ExtensionUi,
         ]
         .into_iter()

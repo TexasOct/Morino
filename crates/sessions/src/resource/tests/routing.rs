@@ -483,3 +483,31 @@ fn backward_or_reused_attach_generations_are_rejected() {
     );
     assert!(resource.attach_runtime(3).is_ok());
 }
+
+#[test]
+fn observed_compaction_preserves_the_parent_until_settlement() {
+    use octarium_domain::{ActivityState, session::event::SessionEvent};
+    let mut r = resource("compact");
+    r.attach_runtime(1).unwrap();
+    let observed = |state| SessionEvent::CompactionObserved {
+        source_id: "source".into(),
+        state,
+        raw: json!({}),
+    };
+    for (event, expected) in [
+        (SessionEvent::AgentStart, RuntimeState::Running),
+        (observed(ActivityState::Running), RuntimeState::Compacting),
+        (observed(ActivityState::Succeeded), RuntimeState::Running),
+        (observed(ActivityState::Running), RuntimeState::Running),
+        (SessionEvent::AgentSettled, RuntimeState::Idle),
+        (observed(ActivityState::Succeeded), RuntimeState::Idle),
+    ] {
+        r.route_runtime_event(octarium_agent_protocol::AgentEnvelope {
+            session_id: r.session_id().clone(),
+            generation: 1,
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            kind: octarium_agent_protocol::AgentEvent::Session(event),
+        });
+        assert_eq!(r.runtime_state(), &expected);
+    }
+}

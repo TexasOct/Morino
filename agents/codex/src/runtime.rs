@@ -404,6 +404,7 @@ impl Handle {
 
 /// Native Codex host. Construction/identity reads perform no subprocess work.
 pub struct CodexHost {
+    permission_consumer: Option<octarium_domain::session::permission::PermissionConsumer>,
     config: CodexConfig,
     runtime: Option<tokio::runtime::Handle>,
     handles: HashMap<SessionId, Handle>,
@@ -414,8 +415,35 @@ pub struct CodexHost {
     receipt: u64,
 }
 impl CodexHost {
+    /// Check the same payload bounds before immediate or queued admission.
+    pub fn validate_prompt(intent: &SessionIntent) -> Result<(), AgentCommandError> {
+        if matches!(intent, SessionIntent::Prompt { text, .. } if text.len() > MAX_PROMPT_BYTES) {
+            return Err(AgentCommandError::Rejected {
+                code: Some("input_too_large".into()),
+                message: "Codex prompt exceeds the 64 KiB input bound".into(),
+            });
+        }
+        if let SessionIntent::Prompt { images, .. } = intent
+            && (images.len() > 8
+                || images.iter().any(|image| {
+                    !matches!(
+                        image.mime_type.as_str(),
+                        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+                    ) || image.data.len() > 2 * 1024 * 1024
+                })
+                || images.iter().map(|image| image.data.len()).sum::<usize>() > 3 * 1024 * 1024)
+        {
+            return Err(AgentCommandError::Rejected {
+                code: Some("invalid_images".into()),
+                message: "Codex images exceed supported MIME/count/byte bounds".into(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn new(config: CodexConfig) -> Self {
         Self {
+            permission_consumer: None,
             config,
             runtime: None,
             handles: HashMap::new(),
@@ -452,8 +480,14 @@ impl CodexHost {
             generation: 1,
             producer: Default::default(),
         };
-        let (handle, startup) = worker::spawn(&self.config, request, emitter, self.task_runtime())
-            .map_err(|error| error.to_string())?;
+        let (handle, startup) = worker::spawn(
+            &self.config,
+            request,
+            emitter,
+            self.task_runtime(),
+            self.permission_consumer.clone(),
+        )
+        .map_err(|error| error.to_string())?;
         self.handles.insert(session.clone(), handle);
         match startup.recv_timeout(self.config.startup_timeout) {
             Ok(Ok(ready)) => Ok(ready.home),
@@ -483,6 +517,12 @@ impl CodexHost {
     }
 }
 impl AgentRuntimeHost for CodexHost {
+    fn set_permission_consumer(
+        &mut self,
+        consumer: octarium_domain::session::permission::PermissionConsumer,
+    ) {
+        self.permission_consumer = Some(consumer);
+    }
     fn bind_session_identity(
         &mut self,
         session: &SessionId,
@@ -605,8 +645,13 @@ impl AgentRuntimeHost for CodexHost {
         }
         #[cfg(unix)]
         {
-            let (handle, startup) =
-                worker::spawn(&self.config, request, emitter, self.task_runtime())?;
+            let (handle, startup) = worker::spawn(
+                &self.config,
+                request,
+                emitter,
+                self.task_runtime(),
+                self.permission_consumer.clone(),
+            )?;
             // Retain physical ownership before waiting for initialization. A
             // failed start with unfinished cleanup still blocks replacement.
             self.handles.insert(
@@ -675,27 +720,7 @@ impl AgentRuntimeHost for CodexHost {
         {
             return Err(AgentCommandError::Unsupported { capability });
         }
-        if matches!(&intent, SessionIntent::Prompt { text, .. } if text.len() > MAX_PROMPT_BYTES) {
-            return Err(AgentCommandError::Rejected {
-                code: Some("input_too_large".into()),
-                message: "Codex prompt exceeds the 64 KiB input bound".into(),
-            });
-        }
-        if let SessionIntent::Prompt { images, .. } = &intent
-            && (images.len() > 8
-                || images.iter().any(|image| {
-                    !matches!(
-                        image.mime_type.as_str(),
-                        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
-                    ) || image.data.len() > 2 * 1024 * 1024
-                })
-                || images.iter().map(|image| image.data.len()).sum::<usize>() > 3 * 1024 * 1024)
-        {
-            return Err(AgentCommandError::Rejected {
-                code: Some("invalid_images".into()),
-                message: "Codex images exceed supported MIME/count/byte bounds".into(),
-            });
-        }
+        Self::validate_prompt(&intent)?;
         self.receipt = self
             .receipt
             .checked_add(1)

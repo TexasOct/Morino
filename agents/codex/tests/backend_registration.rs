@@ -37,7 +37,7 @@ fn actual_backend_stop_retains_codex_interrupt_rejection() {
 }
 
 #[test]
-fn startup_stderr_cannot_reject_codex_first_send_as_stale_revision() {
+fn startup_logs_stay_out_of_codex_first_send() {
     assert_backend_first_send("rich-startup-warning");
 }
 
@@ -310,8 +310,10 @@ fn assert_backend_first_send(mode: &str) {
                     })
             {
                 if mode == "rich-startup-warning" {
-                    assert!(snapshot.conversation.timeline.iter().any(|row| matches!(row,
-                        octarium_domain::TimelineItem::Diagnostic { message, .. } if message.contains("fixture startup warning"))), "startup stderr must remain visible");
+                    assert!(
+                        !format!("{:?}", snapshot.conversation.timeline)
+                            .contains("fixture startup warning")
+                    );
                 }
                 assert!(
                     snapshot

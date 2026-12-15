@@ -13,7 +13,7 @@ use std::{
 };
 
 use octarium_agent_protocol::{intent::ExtensionAnswer, *};
-use octarium_domain::session::event::SessionEvent;
+use octarium_domain::session::{event::SessionEvent, permission::PermissionConsumer};
 use octarium_sync::PoisonExt;
 use serde_json::{Value, json};
 use tokio::{
@@ -32,6 +32,7 @@ use crate::{
     storage,
 };
 
+mod permissions;
 mod policy;
 mod settings;
 #[cfg(test)]
@@ -272,6 +273,7 @@ pub(super) fn spawn(
     request: AgentLaunchRequest,
     emitter: Emitter,
     runtime: &tokio::runtime::Handle,
+    permission_consumer: Option<PermissionConsumer>,
 ) -> Result<(Handle, StartupReceiver), AgentStartError> {
     let catalog_only = config.catalog_only;
     let resume = request
@@ -363,6 +365,7 @@ pub(super) fn spawn(
         catalog_pending: HashMap::new(),
         replies: receive_replies,
         workspace_write,
+        permission_consumer,
         approval: None,
         emitter,
         physical: worker_physical.clone(),
@@ -376,6 +379,7 @@ pub(super) fn spawn(
         write_offset: 0,
         write_bytes: 0,
         stdout_buffer: vec![],
+        first_prompt_accepted: false,
         stderr_buffer: vec![],
         output_eof: false,
         error_eof: false,
@@ -386,8 +390,8 @@ pub(super) fn spawn(
         hydrate_seen: std::collections::HashSet::new(),
         native_claim,
         catalog_only,
-        hydration_notifications: VecDeque::new(),
-        hydration_bytes: 0,
+        deferred_frames: VecDeque::new(),
+        deferred_bytes: 0,
         initialized: false,
         pending: HashMap::new(),
         next: 2,
@@ -429,6 +433,7 @@ struct Pending {
     settings_acked: bool,
     effective_settings: Option<Value>,
     settings_readback: Option<Value>,
+    settings_baseline_before: Option<Value>,
     settings_model: Option<String>,
 }
 enum ApprovalKind {
@@ -436,6 +441,7 @@ enum ApprovalKind {
     Permissions { permissions: Value, scope: String },
 }
 struct Approval {
+    epoch: Option<u64>,
     token: String,
     server_id: Value,
     turn: String,
@@ -476,6 +482,7 @@ struct Worker {
     replies: mpsc::Receiver<ExtensionReply>,
     workspace_write: bool,
     approval: Option<Approval>,
+    permission_consumer: Option<PermissionConsumer>,
     emitter: Emitter,
     physical: Arc<Physical>,
     startup: Option<mpsc::SyncSender<Result<Ready, AgentStartError>>>,
@@ -490,6 +497,7 @@ struct Worker {
     write_offset: usize,
     write_bytes: usize,
     stdout_buffer: Vec<u8>,
+    first_prompt_accepted: bool,
     stderr_buffer: Vec<u8>,
     output_eof: bool,
     error_eof: bool,
@@ -500,8 +508,8 @@ struct Worker {
     codex_home: Option<String>,
     hydrate_seen: std::collections::HashSet<String>,
     catalog_only: bool,
-    hydration_notifications: VecDeque<Value>,
-    hydration_bytes: usize,
+    deferred_frames: VecDeque<Value>,
+    deferred_bytes: usize,
     initialized: bool,
     pending: HashMap<String, Pending>,
     next: u64,
@@ -566,7 +574,18 @@ impl Worker {
         }
     }
     async fn drive_async(&mut self, mut sigchld: Option<&mut Signal>) -> Result<(), String> {
-        self.queue(json!({"id":"initialize","method":"initialize","params":{"clientInfo":{"name":"octarium","title":"Octarium","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":!self.catalog_only}}}))?;
+        self.queue(json!({
+            "id": "initialize",
+            "method": "initialize",
+            "params": {
+                "clientInfo": {
+                    "name": "codex-tui",
+                    "title": "Codex",
+                    "version": env!("CARGO_PKG_VERSION")
+                },
+                "capabilities": {"experimentalApi": !self.catalog_only}
+            }
+        }))?;
         loop {
             self.poll_exit()?;
             let now = Instant::now();
@@ -601,7 +620,8 @@ impl Worker {
                     .as_ref()
                     .is_some_and(|approval| Instant::now() >= approval.deadline)
                 {
-                    self.cancel_approval()?;
+                    // Expiry denies this operation. "cancel" aborts the entire turn.
+                    self.close_approval(true)?;
                 }
             }
             let _ = self.poll_exit()?;
@@ -651,15 +671,16 @@ impl Worker {
             if self.pending.values().any(|pending| now >= pending.deadline) {
                 return Err("Codex request deadline exceeded; delivery is uncertain".into());
             }
-            let stdout_drained = if self.output_eof {
-                true
-            } else {
-                self.read_stdout()?
-            };
+            // Drain already-readable startup logs before stdout can open the stream.
             let stderr_drained = if self.error_eof {
                 true
             } else {
                 self.read_stderr()?
+            };
+            let stdout_drained = if self.output_eof {
+                true
+            } else {
+                self.read_stdout()?
             };
             if self.output_eof {
                 self.close_transport();
@@ -697,7 +718,16 @@ impl Worker {
                 .chain(self.transport_closed)
                 .chain(self.approval.as_ref().map(|approval| approval.deadline))
                 .min();
+            let consumer = self.permission_consumer.clone();
+            let epoch = self.approval.as_ref().and_then(|approval| approval.epoch);
             tokio::select! {
+                () = async {
+                    if let (Some(consumer), Some(epoch)) = (consumer, epoch) {
+                        consumer.revoked(epoch).await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => self.close_approval(false)?,
                 () = self.wake.notified() => {}
                 res = wait_readable(&self.stdout), if !self.output_eof => {
                     if let Ok(mut guard) = res {
@@ -788,6 +818,7 @@ impl Worker {
                     self.error_eof = true;
                     return Ok(true);
                 }
+                Ok(_) if !self.first_prompt_accepted => continue,
                 Ok(count) => self.stderr_buffer.extend_from_slice(&bytes[..count]),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(true),
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -803,8 +834,48 @@ impl Worker {
         }
         Ok(false)
     }
+    fn defer_frame(&mut self, frame: Value) -> Result<(), String> {
+        let size = serde_json::to_vec(&frame)
+            .map_err(|error| error.to_string())?
+            .len();
+        if self.deferred_frames.len() >= 256 || self.deferred_bytes + size > protocol::MAX_HISTORY {
+            return Err("Codex deferred notification capacity exceeded".into());
+        }
+        self.deferred_bytes += size;
+        self.deferred_frames.push_back(frame);
+        Ok(())
+    }
     fn frame(&mut self, frame: Value) -> Result<(), String> {
         if let Some(method) = frame["method"].as_str() {
+            if !self.first_prompt_accepted
+                && frame.get("id").is_none()
+                && matches!(
+                    method,
+                    "warning" | "configWarning" | "log" | "log/message" | "notifications/message"
+                )
+            {
+                return Ok(());
+            }
+            // The peer can send turn events before the turn/start response.
+            // Keep them in wire order, without projecting a rejected first send.
+            if !self.first_prompt_accepted
+                && self.startup.is_none()
+                && (method.starts_with("turn/")
+                    || method.starts_with("item/")
+                    || method == "serverRequest/resolved"
+                    || protocol::token(&frame["params"]["turnId"]).is_some())
+            {
+                if self
+                    .pending
+                    .values()
+                    .any(|request| request.completion.operation == SessionOperation::Prompt)
+                {
+                    return self.defer_frame(frame);
+                }
+                if self.resume.is_none() && frame.get("id").is_none() && method != "error" {
+                    return Ok(());
+                }
+            }
             if frame.get("id").is_some() {
                 if self.workspace_write
                     && !self.catalog_only
@@ -871,7 +942,7 @@ impl Worker {
                         _ => unreachable!(),
                     };
                     let summary = format!(
-                        "Codex approval\n{}\nWorking directory: {}\nReason: {}",
+                        "{}\nWorking directory: {}\nReason: {}",
                         action,
                         params["cwd"].as_str().unwrap_or("not supplied"),
                         params["reason"].as_str().unwrap_or("not supplied")
@@ -879,13 +950,25 @@ impl Worker {
                     if summary.len() > 16 * 1024 {
                         return Err("Codex approval display exceeds bound".into());
                     }
+                    let epoch = self
+                        .permission_consumer
+                        .as_ref()
+                        .and_then(PermissionConsumer::current);
                     self.approval = Some(Approval {
+                        epoch,
                         token: token.clone(),
                         server_id: frame["id"].clone(),
                         turn: turn.into(),
                         deadline: Instant::now() + Duration::from_secs(120),
                         kind,
                     });
+                    if self.permission_consumer.is_some() {
+                        if epoch.is_none() {
+                            return self.close_approval(false);
+                        }
+                        return self.publish_permission(token, method, summary);
+                    }
+                    // Standalone hosts without a registered permission channel use the legacy dialog.
                     *self.physical.approval.lock_or_recover() = Some(token.clone());
                     self.session_events(vec![SessionEvent::ExtensionRequest(
                         octarium_domain::session::message::ExtensionRequest {
@@ -904,7 +987,9 @@ impl Worker {
                 }
                 let result = match method {
                     "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
-                        Some(json!({"decision":"cancel"}))
+                        Some(
+                            json!({"decision": if self.workspace_write { "decline" } else { "cancel" }}),
+                        )
                     }
                     "item/permissions/requestApproval" => {
                         Some(json!({"permissions":{},"scope":"turn"}))
@@ -929,17 +1014,7 @@ impl Worker {
             // Thread/start can notify before its correlated response. Buffer
             // from the first frame, then validate against the confirmed owner.
             if self.startup.is_some() && !self.catalog_only {
-                let size = serde_json::to_vec(&frame)
-                    .map_err(|error| error.to_string())?
-                    .len();
-                if self.hydration_notifications.len() >= 256
-                    || self.hydration_bytes + size > protocol::MAX_HISTORY
-                {
-                    return Err("Codex hydration notification capacity exceeded".into());
-                }
-                self.hydration_bytes += size;
-                self.hydration_notifications.push_back(frame);
-                return Ok(());
+                return self.defer_frame(frame);
             }
             if method == "serverRequest/resolved" {
                 let params = &frame["params"];
@@ -966,9 +1041,7 @@ impl Worker {
                         {
                             let approval = self.approval.take().unwrap();
                             *self.physical.approval.lock_or_recover() = None;
-                            self.session_events(vec![SessionEvent::ExtensionRequestResolved {
-                                id: approval.token,
-                            }])?;
+                            self.resolve_approval(approval.token, false)?;
                         }
                     }
                     return Ok(());
@@ -984,7 +1057,7 @@ impl Worker {
                         frame["params"]["turn"]["id"].as_str() == Some(&approval.turn)
                     });
                 if completed_approval {
-                    self.cancel_approval()?;
+                    self.close_approval(false)?;
                 }
                 self.session_events(events)?;
                 if method == "thread/settings/updated"
@@ -1200,11 +1273,19 @@ impl Worker {
         };
         if matches!(
             pending.completion.operation,
-            SessionOperation::SetModel | SessionOperation::SetThinking
+            SessionOperation::SetModel
+                | SessionOperation::SetThinking
+                | SessionOperation::SetOption
         ) {
             return self.settings_response(id, pending, &frame);
         }
         let result = if let Some(error) = frame.get("error") {
+            if pending.completion.operation == SessionOperation::Prompt
+                && !self.first_prompt_accepted
+            {
+                self.deferred_frames.clear();
+                self.deferred_bytes = 0;
+            }
             Err(error["message"]
                 .as_str()
                 .unwrap_or("Codex request refused")
@@ -1212,13 +1293,23 @@ impl Worker {
         } else {
             match pending.completion.operation {
                 SessionOperation::Prompt => {
+                    protocol::token(&frame["result"]["turn"]["id"])
+                        .ok_or("missing accepted Codex turn ID")?;
+                    // The correlated receipt must precede every visible first-turn event.
+                    pending
+                        .completion
+                        .finish(Ok(ResponsePayload::Prompt { queued: false }));
+                    self.first_prompt_accepted = true;
+                    while let Some(notification) = self.deferred_frames.pop_front() {
+                        self.frame(notification)?;
+                    }
+                    self.deferred_bytes = 0;
                     let events = self
                         .projection
                         .as_mut()
                         .ok_or("Codex is not initialized")?
                         .accepted_turn(&frame["result"])?;
-                    self.session_events(events)?;
-                    Ok(ResponsePayload::Prompt { queued: false })
+                    return self.session_events(events);
                 }
                 SessionOperation::Abort => Ok(ResponsePayload::Ack),
                 SessionOperation::RenameSession => {
@@ -1261,12 +1352,27 @@ impl Worker {
                         .collect();
                     Ok(ResponsePayload::ThinkingLevels(levels))
                 }
-                SessionOperation::ReadModels => {
+                SessionOperation::ReadSelection | SessionOperation::ReadModels => {
                     let data = frame["result"]["data"]
                         .as_array()
-                        .ok_or("Codex model list is malformed")?;
+                        .ok_or("invalid Codex model list")?;
                     if data.len() > 512 || frame["result"]["nextCursor"].as_str().is_some() {
                         Err("Codex model list exceeds this adapter's bounded first page".into())
+                    } else if pending.completion.operation == SessionOperation::ReadSelection {
+                        let _ = self.update_options(
+                            Some(
+                                data.iter()
+                                    .map(protocol::model)
+                                    .collect::<Result<Vec<_>, _>>()?,
+                            ),
+                            false,
+                        )?;
+                        Ok(ResponsePayload::Selection(Ok(self
+                            .projection
+                            .as_ref()
+                            .ok_or("missing Codex thread")?
+                            .selection
+                            .clone())))
                     } else {
                         Ok(ResponsePayload::Models(
                             data.iter().map(protocol::model).collect::<Result<_, _>>(),
@@ -1284,7 +1390,7 @@ impl Worker {
     fn finish_startup(&mut self) -> Result<(), String> {
         let startup = self.startup.take();
         let result = (|| {
-            while let Some(notification) = self.hydration_notifications.pop_front() {
+            while let Some(notification) = self.deferred_frames.pop_front() {
                 if self
                     .projection
                     .as_ref()
@@ -1294,7 +1400,7 @@ impl Worker {
                 }
                 self.frame(notification)?;
             }
-            self.hydration_bytes = 0;
+            self.deferred_bytes = 0;
             storage::identity(
                 std::path::Path::new(
                     self.codex_home
@@ -1321,17 +1427,22 @@ impl Worker {
         }
         result.map(|_| ())
     }
-    fn cancel_approval(&mut self) -> Result<(), String> {
+    fn close_approval(&mut self, timed_out: bool) -> Result<(), String> {
         if let Some(approval) = self.approval.take() {
             *self.physical.approval.lock_or_recover() = None;
+            let decision = if timed_out || self.permission_consumer.is_some() {
+                "decline"
+            } else {
+                "cancel"
+            };
             let result = match approval.kind {
-                ApprovalKind::Decision => json!({"decision": "cancel"}),
+                ApprovalKind::Decision => json!({"decision": decision}),
                 ApprovalKind::Permissions { .. } => json!({"permissions": {}, "scope": "turn"}),
             };
             self.queue(json!({"id": approval.server_id, "result": result}))?;
-            self.session_events(vec![SessionEvent::ExtensionRequestResolved {
-                id: approval.token,
-            }])?;
+            if approval.epoch.is_some() || self.permission_consumer.is_none() {
+                self.resolve_approval(approval.token, timed_out)?;
+            }
         }
         Ok(())
     }
@@ -1358,7 +1469,7 @@ impl Worker {
                         _ => "cancel",
                     }
                 } else {
-                    "cancel"
+                    "decline"
                 };
                 json!({"decision": decision})
             }
@@ -1384,6 +1495,7 @@ impl Worker {
                 settings_acked: false,
                 effective_settings: None,
                 settings_readback: None,
+                settings_baseline_before: None,
                 settings_model: None,
             };
             if !matches!(command.intent, SessionIntent::ReadModels) {
@@ -1400,6 +1512,9 @@ impl Worker {
             self.pending.insert(id, pending);
             return Ok(());
         }
+        if let SessionIntent::DecidePermission { request, decision } = command.intent {
+            return self.decide_permission(request, decision, command.completion);
+        }
         let projection = self.projection.as_ref().ok_or("Codex is not initialized")?;
         let pending = Pending {
             completion: command.completion,
@@ -1407,6 +1522,7 @@ impl Worker {
             requested: Some(command.intent.clone()),
             settings_acked: false,
             effective_settings: None,
+            settings_baseline_before: self.settings_baseline.clone(),
             settings_model: projection.selection.model.as_ref().map(|m| m.id.clone()),
             settings_readback: match &command.intent {
                 SessionIntent::SetModel { model }
@@ -1431,12 +1547,15 @@ impl Worker {
         let settings_pending = self.pending.values().any(|p| {
             matches!(
                 p.completion.operation,
-                SessionOperation::SetModel | SessionOperation::SetThinking
+                SessionOperation::SetModel
+                    | SessionOperation::SetThinking
+                    | SessionOperation::SetOption
             )
         });
         let immediate = match &command.intent {
             SessionIntent::SetModel { .. }
             | SessionIntent::SetThinking { .. }
+            | SessionIntent::SetOption(_)
             | SessionIntent::Prompt { .. }
                 if settings_pending =>
             {
@@ -1447,7 +1566,9 @@ impl Worker {
             SessionIntent::SetModel { model } if model.provider != "codex" => Some(Err(
                 "Codex cannot select a model owned by another agent".into(),
             )),
-            SessionIntent::SetModel { .. } | SessionIntent::SetThinking { .. }
+            SessionIntent::SetModel { .. }
+            | SessionIntent::SetThinking { .. }
+            | SessionIntent::SetOption(_)
                 if self
                     .pending
                     .values()
@@ -1457,14 +1578,37 @@ impl Worker {
             }
             SessionIntent::SetModel { .. }
             | SessionIntent::SetThinking { .. }
+            | SessionIntent::SetOption(_)
             | SessionIntent::RenameSession { .. }
                 if projection.turn.is_some() =>
             {
-                Some(Err("Codex settings require a settled turn".into()))
+                matches!(command.intent, SessionIntent::RenameSession { .. })
+                    .then_some(Err("Codex rename requires a settled turn".into()))
             }
-            SessionIntent::ReadSelection => Some(Ok(ResponsePayload::Selection(Ok(projection
-                .selection
-                .clone())))),
+            SessionIntent::SetOption(change)
+                if !self.workspace_write
+                    || change.id != policy::MODE
+                    || !self.settings_baseline.as_ref().is_some_and(|baseline| {
+                        policy::option(baseline).accepts(&change.value)
+                    }) =>
+            {
+                Some(Err("Unsupported Codex permission mode".into()))
+            }
+            SessionIntent::SetOption(change)
+                if self
+                    .settings_baseline
+                    .as_ref()
+                    .is_some_and(|settings| policy::mode(settings) == change.value) =>
+            {
+                Some(Ok(ResponsePayload::Ack))
+            }
+            SessionIntent::ReadSelection
+                if projection.selection.settings.is_some() || !self.workspace_write =>
+            {
+                Some(Ok(ResponsePayload::Selection(Ok(projection
+                    .selection
+                    .clone()))))
+            }
             SessionIntent::ReadHistory { anchor } => Some(
                 projection
                     .history(match anchor {
@@ -1525,7 +1669,9 @@ impl Worker {
                 "turn/interrupt",
                 json!({"threadId":projection.thread,"turnId":projection.turn}),
             ),
-            SessionIntent::ReadModels | SessionIntent::ReadThinkingLevels => {
+            SessionIntent::ReadSelection
+            | SessionIntent::ReadModels
+            | SessionIntent::ReadThinkingLevels => {
                 ("model/list", json!({"limit":512,"includeHidden":false}))
             }
             SessionIntent::SetModel { model } => (
@@ -1535,6 +1681,10 @@ impl Worker {
             SessionIntent::SetThinking { level } => (
                 "thread/settings/update",
                 json!({"threadId":projection.thread,"effort":level}),
+            ),
+            SessionIntent::SetOption(change) => (
+                "thread/settings/update",
+                policy::update(&projection.thread, &change.value),
             ),
             SessionIntent::RenameSession { name } => (
                 "thread/name/set",

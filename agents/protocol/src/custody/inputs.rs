@@ -7,39 +7,54 @@ use std::{
     },
 };
 
-use octarium_agent_protocol::{
-    AgentCommandError, AgentWake, QueueDispatchGate, QueueDispatchHold, Receipt,
-};
+use crate::{AgentCommandError, AgentWake, QueueDispatchGate, QueueDispatchHold, Receipt};
 use octarium_domain::{
     SessionId,
     session::{PromptImage, queue::QueuePauseReason},
 };
 
-pub(super) const INPUTS: usize = 16;
+pub const INPUTS: usize = 16;
 const BYTES: usize = 8 * 1024 * 1024;
 
-pub(super) struct Pending {
+pub struct Pending<R = u64> {
     pub receipt: Receipt,
     pub text: String,
     pub images: Vec<PromptImage>,
-    pub revision: u64,
-    pub bytes: usize,
+    pub revision: R,
+    bytes: usize,
+}
+
+impl<R> Pending<R> {
+    pub fn new(receipt: Receipt, text: String, images: Vec<PromptImage>, revision: R) -> Self {
+        let bytes = images.iter().fold(text.len(), |n, image| {
+            n.saturating_add(image.data.len())
+                .saturating_add(image.mime_type.len())
+                .saturating_add(image.display_name.as_ref().map_or(0, String::len))
+        });
+        Self {
+            receipt,
+            text,
+            images,
+            revision,
+            bytes,
+        }
+    }
 }
 
 /// A cleared occurrence retains bounded payload identity and provenance while
 /// Backend rebuilds the queue; it must identify the exact original receipt.
-struct Cleared {
+struct Cleared<R> {
     receipt: Receipt,
-    revision: u64,
+    revision: R,
     text: String,
     images: Vec<PromptImage>,
     bytes: usize,
 }
 
 #[derive(Default)]
-pub(super) struct Inputs {
-    pending: VecDeque<Pending>,
-    cleared: Vec<Cleared>,
+pub struct Inputs<R = u64> {
+    pending: VecDeque<Pending<R>>,
+    cleared: Vec<Cleared<R>>,
     cleared_epoch: u64,
     epoch: Arc<AtomicU64>,
     bytes: usize,
@@ -49,7 +64,7 @@ pub(super) struct Inputs {
     pub pause: Option<QueuePauseReason>,
 }
 
-impl Inputs {
+impl<R: Copy> Inputs<R> {
     pub fn set_wake(&mut self, wake: Option<AgentWake>) {
         self.gate.set_wake(wake.clone());
         self.wake = wake;
@@ -83,10 +98,10 @@ impl Inputs {
     pub fn is_empty(&self) -> bool {
         self.pending.is_empty()
     }
-    pub fn head(&self) -> Option<&Pending> {
+    pub fn head(&self) -> Option<&Pending<R>> {
         self.pending.front()
     }
-    pub fn entries(&self) -> impl Iterator<Item = &Pending> {
+    pub fn entries(&self) -> impl Iterator<Item = &Pending<R>> {
         self.pending.iter()
     }
     pub fn captions(&self) -> Vec<String> {
@@ -95,7 +110,7 @@ impl Inputs {
 
     pub fn push(
         &mut self,
-        pending: Pending,
+        pending: Pending<R>,
         original: Option<&Receipt>,
         session: &SessionId,
     ) -> Result<(), AgentCommandError> {
@@ -122,7 +137,7 @@ impl Inputs {
     }
 
     /// Only an accepted dispatch may remove the head. Refusal retains all bytes.
-    pub fn dispatched(&mut self) -> Pending {
+    pub fn dispatched(&mut self) -> Pending<R> {
         let pending = self.pending.pop_front().expect("committed queue head");
         self.bytes -= pending.bytes;
         pending
@@ -152,7 +167,7 @@ impl Inputs {
         receipt: &Receipt,
         text: &str,
         images: &[PromptImage],
-    ) -> Option<u64> {
+    ) -> Option<R> {
         if self.cleared_epoch != self.epoch.load(Ordering::Acquire) {
             return None;
         }
@@ -164,7 +179,7 @@ impl Inputs {
 
     /// Explicit resume is the only operation allowed to rebind known-unsent
     /// items to a newly confirmed selection. It never retries an active prompt.
-    pub fn resume(&mut self, revision: u64) {
+    pub fn resume(&mut self, revision: R) {
         for pending in &mut self.pending {
             pending.revision = revision;
         }

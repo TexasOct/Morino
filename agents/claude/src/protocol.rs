@@ -36,6 +36,18 @@ pub(crate) fn decode_line(line: &str) -> Result<Value, String> {
     Ok(value)
 }
 
+pub(crate) fn turn_interrupted(result: &Value) -> bool {
+    result["subtype"].as_str() == Some("error_during_execution")
+        && result["is_error"].as_bool() == Some(true)
+        && result["result"]
+            .as_str()
+            .is_some_and(|message| message.to_ascii_lowercase().contains("interrupted"))
+}
+
+pub(crate) fn turn_failed(result: &Value) -> bool {
+    result["is_error"].as_bool() == Some(true) && !turn_interrupted(result)
+}
+
 fn frame(kind: &str, body: Value) -> Value {
     let mut object = Map::new();
     object.insert("type".into(), json!(kind));
@@ -155,8 +167,10 @@ pub(crate) fn effort_frame(request_id: &str, level: &ThinkingLevel) -> Value {
 pub(crate) const MODE_OPTION: &str = "permissionMode";
 const MODES: &[(&str, &str)] = &[
     ("default", "Default"),
+    ("manual", "Manual"),
     ("acceptEdits", "Accept Edits"),
     ("plan", "Plan"),
+    ("dontAsk", "Deny Unapproved Tools"),
 ];
 
 pub(crate) fn mode_frame(request_id: &str, mode: &str) -> Value {
@@ -588,6 +602,7 @@ pub(crate) struct Projection {
     session: String,
     model: Option<String>,
     permission_mode: Option<String>,
+    manual_mode: bool,
     effort: Option<ThinkingLevel>,
     settings_observed: bool,
     settings_revision: u64,
@@ -617,6 +632,7 @@ impl Projection {
             session,
             model: None,
             permission_mode: None,
+            manual_mode: false,
             effort: None,
             settings_observed: false,
             settings_revision: 0,
@@ -663,11 +679,16 @@ impl Projection {
         }
     }
 
-    pub(crate) fn prompt_accepted(&mut self) -> Vec<AgentEvent> {
+    pub(crate) fn prompt_accepted(&mut self, frame: &Value) -> Vec<AgentEvent> {
         self.streaming = true;
+        // The CLI does not echo ordinary user prompts on the output stream.
+        // Publish only after the input frame has been written successfully.
+        let mut message = self.message(MessageRole::User, &frame["message"]["content"], frame);
+        message.state = Some(ActivityState::Succeeded);
         vec![
             AgentEvent::Session(SessionEvent::AgentStart),
             AgentEvent::Session(SessionEvent::TurnStart),
+            AgentEvent::Session(SessionEvent::MessageEnd { message }),
         ]
     }
 
@@ -934,8 +955,7 @@ impl Projection {
             ));
             events.push(AgentEvent::Session(SessionEvent::UsageUpdated(snapshot)));
         }
-        let is_error = raw["is_error"].as_bool().unwrap_or(false);
-        if is_error && !self.aborted {
+        if turn_failed(raw) && !self.aborted {
             let message = raw["result"]
                 .as_str()
                 .filter(|text| !text.is_empty())
@@ -1001,6 +1021,11 @@ impl Projection {
         if let Some(mode) = token(mode)
             && self.permission_mode.as_deref() != Some(mode)
         {
+            // CLI generations call the interactive mode "manual" or "default".
+            // Remember the observed spelling across plan and edit mode changes.
+            if matches!(mode, "manual" | "default") {
+                self.manual_mode = mode == "manual";
+            }
             self.permission_mode = Some(mode.to_owned());
             self.settings_revision = self.settings_revision.saturating_add(1);
             return true;
@@ -1008,13 +1033,20 @@ impl Projection {
         false
     }
 
-    pub(crate) fn observe_settings(&mut self, settings: &Value) {
-        if let Some(model) = token(&settings["applied"]["model"]) {
+    pub(crate) fn observe_settings(&mut self, settings: &Value) -> bool {
+        let model = token(&settings["applied"]["model"]);
+        let effort = applied_effort(settings);
+        let changed = model != self.model.as_deref() || effort != self.effort;
+        if let Some(model) = model {
             self.model = Some(model.to_owned());
         }
-        self.effort = applied_effort(settings);
+        self.effort = effort;
+        let was_observed = self.settings_observed;
         self.settings_observed = true;
-        self.settings_revision = self.settings_revision.saturating_add(1);
+        if changed {
+            self.settings_revision = self.settings_revision.saturating_add(1);
+        }
+        changed || !was_observed
     }
 
     pub(crate) fn initialize(&mut self, response: &Value, steer: bool) -> Vec<AgentEvent> {
@@ -1122,7 +1154,7 @@ impl Projection {
         self.effort.as_ref()
     }
 
-    fn selected_model(&self) -> Option<AvailableModel> {
+    pub(crate) fn selected_model(&self) -> Option<AvailableModel> {
         let id = self.model.as_deref()?;
         let family = ["sonnet", "opus", "haiku"]
             .into_iter()
@@ -1152,6 +1184,7 @@ impl Projection {
         // Report the actual mode, but only offer the supported setters.
         let choices = MODES
             .iter()
+            .filter(|(id, _)| self.can_set_mode(id))
             .map(|(id, label)| SessionOptionChoice::new(*id, *label))
             .collect();
         Some(
@@ -1161,7 +1194,12 @@ impl Projection {
     }
 
     pub(crate) fn can_set_mode(&self, mode: &str) -> bool {
-        self.permission_mode.is_some() && MODES.iter().any(|(id, _)| *id == mode)
+        self.permission_mode.is_some()
+            && match mode {
+                "manual" => self.manual_mode,
+                "default" => !self.manual_mode,
+                _ => MODES.iter().any(|(id, _)| *id == mode),
+            }
     }
 
     pub(crate) fn selection(&self) -> SessionSelection {
@@ -1193,6 +1231,10 @@ impl Projection {
             is_compacting: Some(self.compacting),
             settings: Some(settings),
         }
+    }
+
+    pub(crate) fn forget_permission(&mut self, request: &str) {
+        self.pending_permissions.retain(|_, id| id != request);
     }
 
     /// Permission settlement observed from the agent side, before any host answer.

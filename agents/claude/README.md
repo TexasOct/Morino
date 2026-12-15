@@ -25,8 +25,9 @@ normalization, native `projects/` transcript references and subprocess lifetime.
 - Emits the same `SessionEvent` vocabulary as Pi, Codex and ACP; no product branch above.
 - Capabilities are declared only where the adapter implements them: streaming deltas,
   tool events, usage, saved history, model and effort selection, live permission modes,
-  session rename, offline model catalog, approvals and subagent observation. Queue
-  steering, queued follow-up, compaction, extension UI and bash remain unsupported.
+  session rename, offline model catalog, approvals and subagent observation. The daemon
+  registration adds host-managed follow-ups. Queue steering, compaction, extension UI
+  and bash remain unsupported.
 - [Agent SDK streaming](https://code.claude.com/docs/en/agent-sdk/streaming-output) and
   the [Claude ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/src/v2/stream.ts)
   distinguish partial previews from complete assistant blocks. Claude Code 2.1.330 was
@@ -39,8 +40,10 @@ normalization, native `projects/` transcript references and subprocess lifetime.
 - Effort choices come from `supportedEffortLevels`, not `supportsEffort` alone.
   A draft with a supported selection launches with `--effort`; a live change sends
   `apply_flag_settings` and verifies `get_settings.applied.effort`. The mode picker
-  sends `set_permission_mode` for `default`, `acceptEdits`, or `plan` against a live
-  session and checks the returned mode. It does not offer policy-dependent modes.
+  sends `set_permission_mode` for the observed interactive mode (`default` or `manual`),
+  `acceptEdits`, `plan` or `dontAsk` against a live session. It verifies the returned
+  mode and accepts the CLI's canonical interactive spelling. The composer dismisses
+  each permission request after a successful response write or native settlement.
 - Subagent observation is native, not inferred: `system/task_started|task_progress|
   task_updated|task_notification` carry the run identity, and each child keeps its own
   transcript under `<session>/subagents/agent-<task_id>.jsonl`. `refresh` re-reads those

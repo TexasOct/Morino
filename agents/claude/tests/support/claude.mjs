@@ -2,6 +2,7 @@
 // Minimal Claude Code stream-json fixture: same frame vocabulary as the real
 // CLI, no model. It also writes a native transcript so history paths are real.
 import fs from "node:fs";
+import assert from "node:assert/strict";
 import path from "node:path";
 import readline from "node:readline";
 
@@ -19,7 +20,7 @@ let turn = 0;
 let lastTool = null;
 let pendingPermission = null;
 let pendingHook = null;
-let permissionMode = "default";
+let permissionMode = mode === "permission" ? "manual" : "default";
 let selectedModel = args.includes("--model") ? args[args.indexOf("--model") + 1] : "default";
 let effort = args.includes("--effort") ? args[args.indexOf("--effort") + 1] : "medium";
 
@@ -41,8 +42,9 @@ function record(entry) {
     }) + "\n",
   );
 }
+let sequence = 0;
 function uuid(name) {
-  return `${name}-0000-4000-8000-00000000000${Math.floor(Math.random() * 9)}`;
+  return `${name}-0000-4000-8000-${String(++sequence).padStart(12, "0")}`;
 }
 
 emit({
@@ -123,14 +125,14 @@ function assistantText(text, id) {
   });
 }
 
-function runTurn(text) {
+function runTurn(text, content) {
   turn += 1;
   const id = `msg_${turn}`;
   record({
     type: "user",
     uuid: uuid("user"),
     parentUuid: null,
-    message: { role: "user", content: [{ type: "text", text }] },
+    message: { role: "user", content },
   });
   emit({ type: "system", subtype: "status", status: "requesting", session_id: session, uuid: uuid("status") });
   emit({
@@ -222,6 +224,17 @@ function runTurn(text) {
       return;
     }
     toolResult(toolId, false, "hi");
+    return;
+  }
+  if (mode === "follow-up" && turn === 1) {
+    const deadline = Date.now() + 15000;
+    const timer = setInterval(() => {
+      assert.ok(Date.now() < deadline, "Backend must release the first turn");
+      if (!fs.existsSync("continue-turn-1")) return;
+      clearInterval(timer);
+      assert.equal(turn, 1);
+      resultFrame("success", false, "hello");
+    }, 10);
     return;
   }
   if (mode === "wait") {
@@ -372,7 +385,7 @@ rl.on("line", (line) => {
       .map((block) => block.text)
       .join(" ");
     if (text.includes("abort")) return;
-    runTurn(text);
+    runTurn(text, frame.message.content);
     return;
   }
   if (frame.type === "control_response") {
@@ -433,9 +446,9 @@ rl.on("line", (line) => {
       break;
     }
     case "set_permission_mode":
-      if (!["default", "acceptEdits", "plan"].includes(frame.request.mode)) failure("invalid mode");
+      if (!["default", "manual", "acceptEdits", "plan", "dontAsk"].includes(frame.request.mode)) failure("invalid mode");
       else {
-        permissionMode = frame.request.mode;
+        permissionMode = frame.request.mode === "manual" ? "default" : frame.request.mode;
         success({ mode: permissionMode });
         emit({ type: "system", subtype: "status", status: null, permissionMode, session_id: session });
       }

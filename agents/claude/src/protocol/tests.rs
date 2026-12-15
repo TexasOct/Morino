@@ -245,7 +245,7 @@ fn a_block_stop_does_not_confirm_a_message_or_execute_a_tool() {
 #[test]
 fn native_per_block_assistant_frames_keep_thinking_text_and_tool_in_order() {
     let mut projection = Projection::new("session".into());
-    projection.prompt_accepted();
+    projection.prompt_accepted(&prompt_frame("hello", &[], "session"));
     let stream = |event: Value| {
         frame(
             "stream_event",
@@ -412,7 +412,7 @@ fn a_turn_result_carries_absolute_usage_and_terminal_events() {
 fn an_interrupted_turn_is_not_reported_as_a_failure() {
     let mut projection = Projection::new("3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b".into());
     init(&mut projection);
-    projection.prompt_accepted();
+    projection.prompt_accepted(&prompt_frame("hello", &[], "session"));
     projection.set_aborted();
     let decoded = projection.frame(frame(
         "result",

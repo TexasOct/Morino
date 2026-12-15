@@ -22,7 +22,13 @@ references and subprocess lifetime.
 - Emits the same `SessionEvent` vocabulary as Pi and ACP; no product branch above.
 - Default (`CodexConfig::with_workspace_write`) preserves Codex's own `config.toml` and
   native defaults (`sandbox`, `approvalPolicy`, `approvalsReviewer`, `sandbox_workspace_write.*`)
-  and surfaces command, file-change, and permission approval requests via `ExtensionRequest`.
+  until a live permission mode change is confirmed. Composer receives command, file-change
+  and extra permission requests via `PermissionRequested`. Only the current responder can
+  answer. Expiry declines the operation and publishes `PermissionSettled`. Standalone
+  hosts without a permission consumer retain the legacy extension dialog.
+- The live mode picker uses `thread/settings/update` and the effective policy event.
+  It offers Read Only, Workspace Write and Full Access. Startup logs stay out of the
+  transcript and fresh turn events wait for the first successful prompt receipt.
 - Explicit read-only (`CodexConfig::with_read_only`) enforces `sandbox: "read-only"`,
   `approvalPolicy: "never"`, and `approvalsReviewer: "user"` on start, resume, and settings updates.
 - Native identity is opaque and stable across process restarts; resume uses public

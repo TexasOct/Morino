@@ -490,3 +490,46 @@ fn installed_codex_initializes_both_explicit_read_only_and_default_write_policy(
         );
     }
 }
+
+#[test]
+fn revoked_composer_cannot_authorize_an_old_codex_command() {
+    use octarium_domain::session::permission::{PermissionConsumer, PermissionDecision};
+    let (root, mut host, session, wake) = host("approval");
+    let consumer = PermissionConsumer::default();
+    host.set_permission_consumer(consumer.clone());
+    let guard = consumer.acquire();
+    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+        .unwrap();
+    host.send(&session, prompt()).unwrap();
+    let events = wait(&mut host, &wake, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::PermissionRequested(_)))
+    });
+    let request = events
+        .into_iter()
+        .find_map(|e| match e.kind {
+            AgentEvent::PermissionRequested(r) => Some(r),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(request.tool, "shell");
+    assert!(request.title.contains("echo fixture"));
+    drop(guard);
+    let _next = consumer.acquire();
+    let events = wait(&mut host, &wake, settled);
+    assert!(events.iter().any(|e| matches!(&e.kind, AgentEvent::PermissionSettled {request: id, timed_out:false} if id == &request.id)));
+    let receipt = host
+        .send(
+            &session,
+            SessionIntent::DecidePermission {
+                request: request.id,
+                decision: PermissionDecision::Select("allow".into()),
+            },
+        )
+        .unwrap();
+    wait(&mut host, &wake, |events| {
+        events.iter().any(|e| matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref()==Some(receipt.as_str()) && !r.success))
+    });
+    assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
+}

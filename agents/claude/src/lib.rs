@@ -22,6 +22,16 @@ pub const KEY: &str = "claude";
 /// Exact raw UTF-8 prompt ceiling, shared by native dispatch and product preflight.
 pub const MAX_PROMPT_BYTES: usize = 64 * 1024;
 
+/// Whether this result is a genuine failed turn rather than a user interruption.
+pub fn turn_failed(result: &serde_json::Value) -> bool {
+    protocol::turn_failed(result)
+}
+
+/// Whether this result records a user-requested interruption.
+pub fn turn_interrupted(result: &serde_json::Value) -> bool {
+    protocol::turn_interrupted(result)
+}
+
 /// Captured launch policy. Construction never probes or starts the executable.
 #[derive(Clone, Debug)]
 pub struct ClaudeConfig {

@@ -127,7 +127,7 @@ fn large_retained_payloads_are_not_byte_truncated_and_metadata_stays_scoped() {
         view.reading_window,
         Some(ReadingWindow {
             timeline_start: 0,
-            omitted_entries: 1
+            omitted_entries: 0
         })
     );
     assert_eq!(view.conversation.timeline, source.conversation.timeline);
@@ -586,7 +586,7 @@ fn unclipped_window_preserves_non_timeline_ancestry_metadata_without_raw() {
         .try_into()
         .unwrap();
     assert_eq!(view.reading_window.unwrap().timeline_start, 0);
-    assert_eq!(view.reading_window.unwrap().omitted_entries, 2);
+    assert_eq!(view.reading_window.unwrap().omitted_entries, 0);
     let ids: Vec<_> = view
         .conversation
         .history_entries

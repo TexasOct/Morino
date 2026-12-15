@@ -55,6 +55,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         generation: u64,
         context: u64,
     ) {
+        let source = self.state.sessions.get(id).map(|resource| {
+            (
+                resource.prompt_history_revision(),
+                resource.queue_source_revision(),
+            )
+        });
+        let Some((prompt_source, queue_source)) = source else {
+            return;
+        };
         let Some(slot) = self.state.sessions.prompts.get_mut(id) else {
             return;
         };
@@ -64,6 +73,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         {
             bootstrap.attached = Some((generation, context));
             slot.generation = Some(generation);
+            slot.source = Some(prompt_source);
+            slot.queue_source = Some(queue_source);
         }
     }
 

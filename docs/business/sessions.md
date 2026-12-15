@@ -91,6 +91,9 @@ Prompt / PromptWithImages { text, mode }
 - **有界恢复策略**：后台空闲会话退出后进入 `Disconnected`，仅在用户新操作时按需恢复；有活跃工作、待发提示或待决设置的可恢复会话按单任务 `tick_recoveries` 最多自动尝试 3 次（初始退避 1s / 3s / 10s 含抖动，附着超过 30 秒或完成一轮回合后重置预算）。当 `loadSession = false`、`SourceMissing` 或重试预算耗尽时转入不可恢复状态，绝不静默调用 `session/new` 创建替代会话，保留历史并由用户显式触发重连、重试或新建会话。
 - **错误表达隔离**：控制器通过 `ui/sessions/src/controller/error_copy.rs` 将内部 `BackendError` 映射为本地化 `MessageId` / 清晰文案，`StaleGeneration`、`RuntimeLease`、`Incarnation mismatch`、`Queue custody` 等内部术语不直接展示给普通用户；自动恢复期间（`Retrying` / `Starting`）抑制短暂过渡期的错误 Toast 弹框。
 
+四个内置会话 Agent 都支持在当前回合运行时发送追问。客户端收到交付回执后清除本次提交的文字与附件，待发内容显示在队列中，实际发出后才进入消息历史。
+Pi 使用原生队列，ACP、Codex 和 Claude Code 由宿主管理待发内容。宿主按会话和运行时世代隔离队列，上一轮结束且设置已同步后按顺序投递。取消、失败或设置变化时暂停后续自动投递。
+
 队列由 daemon 拥有，客户端只提交意图：
 
 - `ClearQueue` 清空未发送条目。
@@ -165,7 +168,7 @@ agent 请求权限
 | 会话选项 | `Settings { intent: Option }` | 只在 fenced 状态下合法 |
 | 草稿会话换 agent | `SwitchDraftAgent` | 仅限尚未启动的保留会话，带 `incarnation` 与 `membership_epoch` |
 | 压缩 | `CompactSession { lease, custom_instructions }` | 结果为 `Compaction` timeline item |
-| 停止 | `StopWork { lease }` | 停止当前执行；队列是独立状态，不由这个命令清空（清空用 `ClearQueue`） |
+| 停止 | `StopWork { lease }` | 对支持队列的会话先清理未发送条目，再请求中断当前执行 |
 | 斜杠命令 | `DiscoverSessionCommands` → `SessionCommands`/`SessionCommandCatalog` | 目录由 agent 声明，客户端只展示 |
 
 ## 归档、关闭与释放

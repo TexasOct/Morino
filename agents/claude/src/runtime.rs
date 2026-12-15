@@ -128,6 +128,7 @@ impl Emitter {
 enum ControlCheck {
     None,
     Selection,
+    ModelSelection,
     SetEffort(ThinkingLevel),
     VerifyEffort(ThinkingLevel),
     Mode(String),
@@ -268,6 +269,7 @@ struct Worker {
     receipt: u64,
     _claim: Option<storage::Claim>,
     expected_resume: Option<String>,
+    awaiting_first_transcript: bool,
     subagents: subagents::Tracker,
     subagent_dir: Option<subagents::SessionDir>,
     subagent_revision: Arc<AtomicU64>,
@@ -322,13 +324,33 @@ impl Worker {
             }
         };
         let mut subagents_changed = self.subagents.on_frame(&raw);
-        if raw["type"] == "result"
-            && let Some(dir) = self.subagent_dir.clone()
-        {
-            subagents_changed |= self.subagents.adopt_disk(&dir);
+        if raw["type"] == "result" {
+            self.awaiting_first_transcript = false;
+            if let Some(dir) = self.subagent_dir.clone() {
+                subagents_changed |= self.subagents.adopt_disk(&dir);
+            }
         }
         let decoded = self.projection.frame(raw);
         for event in decoded.events {
+            if let AgentEvent::PermissionSettled { request, .. } = &event
+                && self
+                    .permission
+                    .as_ref()
+                    .is_some_and(|p| p.request_id == *request)
+            {
+                self.permission = None;
+                self.gate.clear();
+            }
+            if matches!(event, AgentEvent::Session(SessionEvent::AgentSettled))
+                && let Some(pending) = self.permission.take()
+            {
+                self.gate.clear();
+                self.projection.forget_permission(&pending.request_id);
+                self.emit(AgentEvent::PermissionSettled {
+                    request: pending.request_id,
+                    timed_out: false,
+                });
+            }
             self.emit(event);
         }
         for reply in decoded.replies {
@@ -404,8 +426,26 @@ impl Worker {
         };
         match check {
             ControlCheck::Selection => {
-                self.projection.observe_settings(&value);
+                if self.projection.observe_settings(&value) {
+                    self.emit(AgentEvent::SelectionChanged(Box::new(
+                        self.projection.selection(),
+                    )));
+                }
                 self.finish_selection(completion);
+            }
+            ControlCheck::ModelSelection => {
+                let changed = self.projection.observe_settings(&value);
+                if self.projection.selected_model().is_none() {
+                    completion.fail("Claude Code did not confirm the requested model".into());
+                    return;
+                }
+                let selected = self.projection.selection();
+                if changed {
+                    self.emit(AgentEvent::SelectionChanged(Box::new(selected.clone())));
+                }
+                completion.finish(ResponsePayload::Model(Ok(selected
+                    .model
+                    .expect("confirmed selected model"))));
             }
             ControlCheck::SetEffort(level) => {
                 let id = self.next_request_id();
@@ -413,16 +453,32 @@ impl Worker {
                 self.checked_control(id, frame, completion, ControlCheck::VerifyEffort(level));
             }
             ControlCheck::VerifyEffort(level) => {
-                self.projection.observe_settings(&value);
+                let changed = self.projection.observe_settings(&value);
                 if self.projection.raw_effort() == Some(&level) {
+                    if changed {
+                        self.emit(AgentEvent::SelectionChanged(Box::new(
+                            self.projection.selection(),
+                        )));
+                    }
                     completion.finish(ResponsePayload::Ack);
                 } else {
                     completion.fail("Claude Code did not apply the requested effort".into());
                 }
             }
             ControlCheck::Mode(mode) => {
-                self.projection.observe_mode(&value["mode"]);
-                if value["mode"] == mode {
+                let changed = self.projection.observe_mode(&value["mode"]);
+                // The CLI canonicalizes the "manual" flag to "default" on the wire.
+                if value["mode"] == mode
+                    || matches!(
+                        (mode.as_str(), value["mode"].as_str()),
+                        ("manual", Some("default")) | ("default", Some("manual"))
+                    )
+                {
+                    if changed {
+                        self.emit(AgentEvent::SelectionChanged(Box::new(
+                            self.projection.selection(),
+                        )));
+                    }
                     completion.finish(ResponsePayload::Ack);
                 } else {
                     completion
@@ -678,6 +734,7 @@ impl Worker {
                     wire.input.clone(),
                 );
                 let _ = self.write(&reply);
+                self.projection.forget_permission(&wire.request_id);
                 self.emit(AgentEvent::PermissionSettled {
                     request: wire.request_id,
                     timed_out: false,
@@ -732,7 +789,7 @@ impl Worker {
                 let frame = protocol::prompt_frame(&text, &images, self.projection.session());
                 match self.write(&frame) {
                     Ok(()) => {
-                        let events = self.projection.prompt_accepted();
+                        let events = self.projection.prompt_accepted(&frame);
                         self.emit_all(events);
                         completion.finish(ResponsePayload::Prompt { queued: false });
                     }
@@ -742,7 +799,7 @@ impl Worker {
             SessionIntent::SetModel { model } => {
                 let id = self.next_request_id();
                 let frame = protocol::set_model_frame(&id, &model.id);
-                self.control(id, SessionOperation::SetModel, frame, completion);
+                self.checked_control(id, frame, completion, ControlCheck::ModelSelection);
             }
             SessionIntent::RenameSession { name } => match name {
                 Some(title) if !title.trim().is_empty() => {
@@ -821,7 +878,20 @@ impl Worker {
         }
         let path = storage::session_path(&self.home, &self.workspace, &session);
         let batch = match history::read_batch(&path, None) {
-            Ok(batch) => batch,
+            Ok(batch) => {
+                self.awaiting_first_transcript = false;
+                batch
+            }
+            // A new CLI session can answer the bootstrap history read before
+            // its first transcript write. Never mask a missing resumed file.
+            Err(octarium_agent_protocol::AgentCatalogError::SourceMissing { .. })
+                if self.awaiting_first_transcript && matches!(anchor, HistoryAnchor::Head) =>
+            {
+                completion.finish(ResponsePayload::History(Some(
+                    history::decode(&[], None).expect("empty transcript"),
+                )));
+                return;
+            }
             Err(error) => {
                 completion.fail(error.to_string());
                 return;
@@ -881,7 +951,12 @@ impl Worker {
         match self.write(&reply) {
             Ok(()) => {
                 self.gate.clear();
-                completion.finish(ResponsePayload::Ack)
+                self.projection.forget_permission(&pending.request_id);
+                completion.finish(ResponsePayload::Ack);
+                self.emit(AgentEvent::PermissionSettled {
+                    request: pending.request_id,
+                    timed_out: false,
+                });
             }
             Err(error) => {
                 self.permission = Some(pending);
@@ -977,6 +1052,25 @@ impl Worker {
             while let Ok(command) = self.owned.commands.try_recv() {
                 self.command(command);
                 progressed = true;
+            }
+            if self
+                .permission
+                .as_ref()
+                .is_some_and(|p| !self.gate.current(p.epoch))
+                && let Some(pending) = self.permission.take()
+            {
+                self.gate.clear();
+                self.projection.forget_permission(&pending.request_id);
+                let _ = self.write(&protocol::permission_response(
+                    &pending.request_id,
+                    false,
+                    "Permission responder disconnected",
+                    pending.input,
+                ));
+                self.emit(AgentEvent::PermissionSettled {
+                    request: pending.request_id,
+                    timed_out: false,
+                });
             }
             self.steer_deadline();
             if stopping.is_none() && self.owned.channel.stopping() {
@@ -1150,6 +1244,7 @@ fn spawn(
         receipt: 0,
         _claim: claim,
         expected_resume,
+        awaiting_first_transcript: !resuming,
         subagents: subagents::Tracker::new(session.clone(), generation),
         subagent_dir: None,
         subagent_revision: Arc::clone(&subagent_revision),
@@ -1450,6 +1545,29 @@ pub struct ClaudeHost {
 }
 
 impl ClaudeHost {
+    /// Check the same payload bounds before immediate or queued admission.
+    pub fn validate_prompt(intent: &SessionIntent) -> Result<(), AgentCommandError> {
+        if matches!(intent, SessionIntent::Prompt { text, .. } if text.len() > MAX_PROMPT_BYTES) {
+            return Err(AgentCommandError::Rejected {
+                code: Some("input_too_large".into()),
+                message: "Claude Code prompt exceeds the 64 KiB input bound".into(),
+            });
+        }
+        if let SessionIntent::Prompt { images, .. } = intent
+            && (images.len() > 8
+                || images
+                    .iter()
+                    .any(|image| !tools::valid_image(&image.mime_type, image.data.len()))
+                || images.iter().map(|image| image.data.len()).sum::<usize>() > 3 * 1024 * 1024)
+        {
+            return Err(AgentCommandError::Rejected {
+                code: Some("invalid_images".into()),
+                message: "Claude Code images exceed supported MIME/count/byte bounds".into(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn new(config: ClaudeConfig) -> Self {
         Self {
             config,
@@ -1649,29 +1767,12 @@ impl AgentRuntimeHost for ClaudeHost {
                 message: "Claude Code cannot clear a session title".into(),
             });
         }
-        if matches!(&intent, SessionIntent::Prompt { text, .. } if text.len() > MAX_PROMPT_BYTES) {
-            return Err(AgentCommandError::Rejected {
-                code: Some("input_too_large".into()),
-                message: "Claude Code prompt exceeds the 64 KiB input bound".into(),
-            });
-        }
         if let SessionIntent::DecidePermission { request, decision } = &intent
             && !self.gate.accepts(request, decision)
         {
             return Err(AgentCommandError::InvalidCommand);
         }
-        if let SessionIntent::Prompt { images, .. } = &intent
-            && (images.len() > 8
-                || images
-                    .iter()
-                    .any(|image| !tools::valid_image(&image.mime_type, image.data.len()))
-                || images.iter().map(|image| image.data.len()).sum::<usize>() > 3 * 1024 * 1024)
-        {
-            return Err(AgentCommandError::Rejected {
-                code: Some("invalid_images".into()),
-                message: "Claude Code images exceed supported MIME/count/byte bounds".into(),
-            });
-        }
+        Self::validate_prompt(&intent)?;
         self.receipt = self
             .receipt
             .checked_add(1)

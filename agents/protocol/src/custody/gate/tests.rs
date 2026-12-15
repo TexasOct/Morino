@@ -69,3 +69,14 @@ fn panicking_commit_poison_never_grants_later_dispatch() {
     gate.set_authority(Some(2), true);
     assert_eq!(gate.with_ready(2, || true), None);
 }
+
+#[test]
+fn unversioned_selection_still_requires_synchronized_authority() {
+    let gate = QueueDispatchGate::default();
+    assert_eq!(gate.with_selection(None, || true), None);
+    gate.set_authority(None, true);
+    assert_eq!(gate.with_selection(None, || true), Some(true));
+    assert_eq!(gate.with_ready(0, || true), None);
+    gate.set_authority(Some(0), true);
+    assert_eq!(gate.with_selection(None, || true), None);
+}

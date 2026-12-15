@@ -262,13 +262,15 @@ fn background_command_receipts_after_turn_completion_do_not_reopen_the_turn() {
         assert!(notify(&mut p, &mut state, "item/started", "one", started.clone()).is_empty());
         assert_eq!(p.turn, active_turn);
         assert_eq!(state.phase, phase);
+        let before_bytes = p.active_bytes;
         assert!(
             p.notification(
                 "item/commandExecution/outputDelta",
-                &json!({"threadId":"thread","turnId":"other","itemId":"background","delta":"bad"})
+                &json!({"threadId":"thread","turnId":"other","itemId":"background","delta":"late prior turn"}),
             )
             .is_err()
         );
+        assert_eq!(p.active_bytes, before_bytes);
         assert!(
             p.notification(
                 "item/fileChange/outputDelta",

@@ -684,23 +684,10 @@ impl Run {
         }
         // Validate before taking custody, without starting projection/history.
         self.prompt_content(&text, &images)?;
-        let bytes = text
-            .len()
-            .saturating_add(images.iter().fold(0usize, |size, image| {
-                size.saturating_add(image.mime_type.len())
-                    .saturating_add(image.data.len())
-                    .saturating_add(image.display_name.as_ref().map_or(0, String::len))
-            }));
         self.receipt += 1;
         let receipt = Receipt::new(format!("acp-{}-{}", self.generation, self.receipt));
         self.inputs.push(
-            super::queue::Pending {
-                receipt: receipt.clone(),
-                text,
-                images,
-                revision,
-                bytes,
-            },
+            super::queue::Pending::new(receipt.clone(), text, images, revision),
             original,
             &self.local,
         )?;
@@ -715,6 +702,9 @@ impl Run {
     }
 
     fn pause_inputs(&mut self, reason: QueuePauseReason) {
+        if self.inputs.pause.is_some_and(|current| current != reason) {
+            return;
+        }
         self.inputs.pause = Some(reason);
         self.publish_queue_state();
     }
@@ -1493,11 +1483,14 @@ impl AgentRuntimeHost for SessionHost {
                             run.pending_auto_approve = Some(id);
                             return Ok(receipt);
                         }
+                        let changed = !run.controls.auto_approve_active();
                         run.stream
                             .set_auto_approve(true)
                             .map_err(|error| command_error(error, session))?;
                         run.controls.set_auto_approve(true);
-                        run.emit(AgentEvent::SelectionChanged(Box::new(run.selection())));
+                        if changed {
+                            run.emit(AgentEvent::SelectionChanged(Box::new(run.selection())));
+                        }
                         ResponsePayload::Ack
                     }
                     OptionChange::ExitAutoApprove {
@@ -1509,9 +1502,12 @@ impl AgentRuntimeHost for SessionHost {
                         }
                         // Fail-safe toward prompting immediately even if the
                         // downstream remote mode transition fails.
+                        let changed = run.controls.auto_approve_active();
                         let _ = run.stream.set_auto_approve(false);
                         run.controls.set_auto_approve(false);
-                        run.emit(AgentEvent::SelectionChanged(Box::new(run.selection())));
+                        if changed {
+                            run.emit(AgentEvent::SelectionChanged(Box::new(run.selection())));
+                        }
                         if !already_at_remote && let Some(remote) = remote {
                             let (result, mode_after) = issue_remote(run, remote);
                             let id = match result {

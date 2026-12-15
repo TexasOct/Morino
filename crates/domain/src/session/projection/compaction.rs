@@ -173,6 +173,21 @@ impl ConversationState {
                 Some(raw),
             ),
         );
+        // Replay and late observations must never restart a settled parent.
+        if matches!(
+            self.phase,
+            ConversationPhase::Streaming | ConversationPhase::Compacting
+        ) {
+            let active = self.activities.values().any(|activity| {
+                activity.kind == ActivityKind::Compaction
+                    && activity.state == ActivityState::Running
+            });
+            self.phase = if active {
+                ConversationPhase::Compacting
+            } else {
+                ConversationPhase::Streaming
+            };
+        }
     }
 
     pub(super) fn project_compaction_marker(&mut self, source_id: String, raw: Value) {

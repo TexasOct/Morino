@@ -18,6 +18,7 @@ PTY over the protocol.
 | `backend/files/`, `backend/git/`, `backend/pty/` | backend-facing adapters |
 | `backend/provisioning.rs` | workspace draft reservations |
 | `agents/` | built-in agent products (Pi, Codex, Claude Code, Codex ACP, Antigravity ACP) and fixtures |
+| `agents/products/follow_up.rs` | Per-generation follow-up queue for native Codex and Claude Code, including dispatch holds, pause and resume |
 | `metadata.rs` | best-effort host display metadata (never backend identity) |
 | `logging.rs` | daemon logging instance |
 

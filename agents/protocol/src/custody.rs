@@ -13,6 +13,7 @@ use crate::Generation;
 
 mod dispatch;
 mod gate;
+pub mod inputs;
 pub use dispatch::QueueDispatchHold;
 pub use gate::QueueDispatchGate;
 

@@ -44,8 +44,18 @@ impl QueueDispatchGate {
     /// Execute only a bounded, nonblocking dispatch commitment. Never wait for
     /// transport, poll a runtime, or call Backend while holding this guard.
     pub fn with_ready<T>(&self, revision: u64, commit: impl FnOnce() -> T) -> Option<T> {
+        self.with_selection(Some(revision), commit)
+    }
+
+    /// Some hosts have synchronized selection but no revisioned settings.
+    /// Absence must match exactly and never bypass the readiness check.
+    pub fn with_selection<T>(
+        &self,
+        revision: Option<u64>,
+        commit: impl FnOnce() -> T,
+    ) -> Option<T> {
         let state = self.0.lock().ok()?;
-        if !state.ready || state.revision != Some(revision) {
+        if !state.ready || state.revision != revision {
             return None;
         }
         Some(commit())

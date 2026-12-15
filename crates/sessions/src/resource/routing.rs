@@ -469,6 +469,7 @@ impl SessionResource {
             }
             _ => None,
         };
+        let observed_compaction = matches!(pi_event, SessionEvent::CompactionObserved { .. });
         let previous_phase = self.conversation.phase.clone();
         let compaction_end = matches!(pi_event, SessionEvent::CompactionEnd { .. });
         let resolved_request = matches!(&pi_event, SessionEvent::ExtensionRequestResolved { id }
@@ -523,6 +524,17 @@ impl SessionResource {
         // history normally; changing the toolbar must not retransmit history.
         if !matches!(&pi_event, SessionEvent::ThinkingLevelChanged { .. }) {
             self.conversation.apply(pi_event);
+        }
+        if observed_compaction && self.conversation.phase != previous_phase {
+            match (&self.summary.runtime_state, &self.conversation.phase) {
+                (RuntimeState::Running, ConversationPhase::Compacting) => {
+                    self.summary.runtime_state = RuntimeState::Compacting
+                }
+                (RuntimeState::Compacting, ConversationPhase::Streaming) => {
+                    self.summary.runtime_state = RuntimeState::Running
+                }
+                _ => {}
+            }
         }
         if compaction_end && self.conversation.phase != previous_phase {
             self.summary.runtime_state = next_state;

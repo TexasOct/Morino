@@ -79,5 +79,7 @@ pub(crate) fn capabilities() -> AgentCapabilities {
         .with(Capability::ThinkingLevels)
         .with(Capability::SessionRename)
         .with(Capability::OfflineModelCatalog)
+        .with(Capability::Approvals)
+        .with(Capability::SessionOptions)
         .with(Capability::ExtensionUi)
 }

@@ -22,6 +22,10 @@ for await (const line of read) {
   if (mode.startsWith("catalog-") || mode === "history-pages") fs.appendFileSync(`${process.cwd()}/catalog-requests.jsonl`, JSON.stringify(request) + "\n");
   if (mode.startsWith("settings-")) fs.appendFileSync(`${process.cwd()}/settings-requests.jsonl`, JSON.stringify(request) + "\n");
   if (request.method === "initialize") {
+    assert.equal(request.params.clientInfo.name, "codex-tui");
+    assert.equal(request.params.clientInfo.title, "Codex");
+    assert.equal(typeof request.params.clientInfo.version, "string");
+    assert.ok(request.params.clientInfo.version.length > 0);
     if (mode === "silent") continue;
     reply(request, { userAgent: "fixture/0.165.0", codexHome: process.cwd(), platformFamily: "unix", platformOs: "fixture" });
   } else if (request.method === "initialized") {
@@ -30,6 +34,7 @@ for await (const line of read) {
     assert.ok(initialized);
     if (startupWarning) {
       process.stderr.write("fixture startup warning\n");
+      send({ method: "configWarning", params: { summary: "fixture startup warning" } });
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     if (readOnly) {
@@ -63,12 +68,17 @@ for await (const line of read) {
     assert.equal(request.params.threadId, "native-thread");
     if (mode === "settings-refused") { send({ id: request.id, error: { code: -32600, message: "fixture selection refused" } }); continue; }
     const settingsMode = mode.replace(/-read-only$/, "");
-    const same = (request.params.model === undefined || request.params.model === selectedModel) && (request.params.effort === undefined || request.params.effort === effort);
+    if (request.params.sandboxPolicy) {
+      assert.equal(request.params.approvalsReviewer, "user");
+      assert.equal(request.params.approvalPolicy, request.params.sandboxPolicy.type === "workspaceWrite" ? "on-request" : "never");
+      if (settingsMode !== "settings-mismatch") effectiveSandbox = request.params.sandboxPolicy;
+    }
+    const same = !request.params.sandboxPolicy && (request.params.model === undefined || request.params.model === selectedModel) && (request.params.effort === undefined || request.params.effort === effort);
     if (settingsMode !== "settings-mismatch") { selectedModel = request.params.model ?? selectedModel; effort = request.params.effort ?? effort; }
     if (settingsMode === "settings-model-no-effort" && request.params.model !== undefined) effort = null;
     const params = { threadId: mode === "settings-foreign" ? "foreign" : "native-thread", threadSettings: {
       model: mode === "settings-model-drift" ? "unexpected-model" : selectedModel, effort: mode === "settings-null-effort" ? null : effort, modelProvider: mode === "settings-provider" ? "foreign" : "fixture",
-      cwd: mode === "settings-cwd" ? "/" : process.cwd(), approvalPolicy: settingsMode === "settings-policy-update" ? "untrusted" : readOnly ? "never" : "on-request", approvalsReviewer: settingsMode === "settings-policy-update" ? "auto_review" : "user",
+      cwd: mode === "settings-cwd" ? "/" : process.cwd(), approvalPolicy: request.params.sandboxPolicy && settingsMode !== "settings-mismatch" ? request.params.approvalPolicy : settingsMode === "settings-policy-update" ? "untrusted" : readOnly ? "never" : "on-request", approvalsReviewer: settingsMode === "settings-policy-update" ? "auto_review" : "user",
       sandboxPolicy: ["settings-unsafe", "settings-policy-update"].includes(settingsMode) ? { type: "dangerFullAccess" } : structuredClone(effectiveSandbox),
       collaborationMode: { mode: "default", settings: { model: selectedModel, reasoning_effort: effort } }
     } };
@@ -127,9 +137,58 @@ for await (const line of read) {
     }
     const notify = (method, params) => send({ method, params: { threadId: "native-thread", ...params } });
     notify("turn/started", { turn: { id: turn, status: "inProgress", items: [] } });
+    if (mode === "reject-first" && turnCount === 1) {
+      notify("item/completed", { turnId: turn, item: { id: "noise", type: "agentMessage", text: "not accepted" } });
+      send({ id: request.id, error: { code: -32600, message: "first prompt refused" } });
+      continue;
+    }
+    if (mode === "out-of-order-tools") {
+      // These progress frames intentionally precede their item/started frames.
+      notify("item/commandExecution/outputDelta", { turnId: turn, itemId: "early-shell", delta: "early command\n" });
+      notify("item/commandExecution/outputDelta", { turnId: turn, itemId: "early-shell", delta: "early command 2\n" });
+      notify("item/fileChange/outputDelta", { turnId: turn, itemId: "early-patch", delta: "early patch\n" });
+      notify("item/mcpToolCall/progress", { turnId: turn, itemId: "early-mcp", message: "early MCP progress" });
+      if (turnCount > 1) {
+        notify("item/commandExecution/outputDelta", { turnId: "turn-1", itemId: "late-ghost", delta: "late prior turn output" });
+      }
+    }
     reply(request, { turn: { id: turn, status: "inProgress", items: [] } });
     const user = { id: "user", type: "userMessage", content: request.params.input };
     remember(turn,user); notify("item/completed", { turnId: turn, item: user, completedAtMs: 1 });
+    if (mode === "out-of-order-tools") {
+      const command = { id: "early-shell", type: "commandExecution", command: "fixture-early-command", cwd: process.cwd(), status: "inProgress" };
+      notify("item/started", { turnId: turn, item: command });
+      notify("item/commandExecution/outputDelta", { turnId: turn, itemId: "early-shell", delta: "live command\n" });
+      const completedCommand = { ...command, status: "completed", aggregatedOutput: "early command\nearly command 2\nlive command\nterminal command\n", exitCode: 0 };
+      remember(turn, completedCommand);
+      notify("item/completed", { turnId: turn, item: completedCommand });
+
+      const patch = { id: "early-patch", type: "fileChange", status: "inProgress", changes: [] };
+      notify("item/started", { turnId: turn, item: patch });
+      const completedPatch = { ...patch, status: "completed", changes: [{ path: "fixture", kind: { type: "update", move_path: null }, diff: "+terminal patch" }] };
+      remember(turn, completedPatch);
+      notify("item/completed", { turnId: turn, item: completedPatch });
+
+      const mcp = { id: "early-mcp", type: "mcpToolCall", tool: "fixture", server: "local", status: "inProgress" };
+      notify("item/started", { turnId: turn, item: mcp });
+      notify("item/mcpToolCall/progress", { turnId: turn, itemId: "early-mcp", message: "live MCP progress" });
+      const completedMcp = { ...mcp, status: "completed", result: { content: [{ type: "text", text: "MCP result" }] } };
+      remember(turn, completedMcp);
+      notify("item/completed", { turnId: turn, item: completedMcp });
+
+      notify("item/started", { turnId: turn, item: { id: "answer", type: "agentMessage", text: "" }, startedAtMs: 2 });
+      notify("item/agentMessage/delta", { turnId: turn, itemId: "answer", delta: "Codex ordered fixture reply" });
+      const answer = { id: "answer", type: "agentMessage", text: "Codex ordered fixture reply" };
+      remember(turn, answer);
+      notify("item/completed", { turnId: turn, item: answer, completedAtMs: 3 });
+      notify("turn/completed", { turn: { id: turn, status: "completed", items: [] } });
+      // Late updates for both an unknown item and committed items must be
+      // ignored without reopening or failing the settled turn.
+      notify("item/commandExecution/outputDelta", { turnId: turn, itemId: "late-ghost", delta: "late after completed turn" });
+      notify("item/commandExecution/outputDelta", { turnId: turn, itemId: "early-shell", delta: "late after committed item" });
+      notify("item/mcpToolCall/progress", { turnId: turn, itemId: "early-mcp", message: "late committed MCP" });
+      continue;
+    }
     if (mode === "rich") {
       const complete = item => { remember(turn,item); notify("item/completed", { turnId: turn, item }); };
       notify("item/started", { turnId: turn, item: { id: "reason", type: "reasoning", summary: [], content: [] } });
@@ -199,7 +258,7 @@ for await (const line of read) {
       if (mode.startsWith("permissions-")) {
         send({ id, method: "item/permissions/requestApproval", params: { threadId: "native-thread", turnId: turn, itemId: "perm", cwd: process.cwd(), reason: "Need network access", permissions: { network: { enabled: true } }, startedAtMs: 1 } });
       } else {
-        send({ id, method: "item/commandExecution/requestApproval", params: { threadId: "native-thread", turnId: turn, itemId: "command", startedAtMs: 1 } });
+        send({ id, method: "item/commandExecution/requestApproval", params: { threadId: "native-thread", turnId: turn, itemId: "command", command: "echo fixture", startedAtMs: 1 } });
       }
       if (mode.startsWith("resolved-")) {
         // Neither a different native ID type nor a foreign thread owns this dialog.
@@ -222,6 +281,20 @@ for await (const line of read) {
     }
     if (["active", "active-held", "active-refused"].includes(mode)) continue;
     if (mode === "rich") usage();
+    if (mode.startsWith("follow-up") && turnCount === 1) {
+      // Keep serving model/list while the first turn remains active.
+      const first = turn;
+      const deadline = Date.now() + 15000;
+      const timer = setInterval(() => {
+        assert.ok(Date.now() < deadline, "Backend must release the first turn");
+        if (!fs.existsSync("continue-turn-1")) return;
+        clearInterval(timer);
+        assert.equal(turn, first);
+        const status = mode === "follow-up-failed" ? "failed" : "completed";
+        notify("turn/completed", { turn: { id: first, status, items: [] } });
+      }, 10);
+      continue;
+    }
     if (mode === "rich" && turnCount === 1) {
       const deadline = Date.now() + 10000;
       while (!fs.existsSync(`${process.cwd()}/continue-turn-1`)) {

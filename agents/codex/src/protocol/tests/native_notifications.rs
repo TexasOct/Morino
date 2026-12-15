@@ -277,7 +277,19 @@ fn tool_progress_is_scoped_and_results_keep_error_and_image_semantics() {
     assert!(
         matches!(&response.blocks[1], ContentBlock::Image { mime_type: Some(mime), data: Some(data) } if mime=="image/png" && data=="aW1hZ2U=")
     );
-    assert!(projection.notification("item/mcpToolCall/progress", &json!({"threadId":"thread","turnId":"turn","itemId":"missing","message":"must not bind"})).is_err());
+    let events = projection
+        .notification(
+            "item/mcpToolCall/progress",
+            &json!({"threadId":"thread","turnId":"turn","itemId":"missing","message":"must not bind"}),
+        )
+        .unwrap();
+    assert!(events.is_empty());
+    assert_eq!(projection.pending_tool_progress_count, 1);
+    assert!(
+        !projection
+            .items
+            .contains_key(&("turn".into(), "missing".into()))
+    );
 }
 
 #[test]

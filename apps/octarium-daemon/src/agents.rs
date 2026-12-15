@@ -85,6 +85,17 @@ mod tests {
         ] {
             let key = AgentKey::new(key);
             assert!(registry.contains(&key), "{} is registered", key.as_str());
+            let profile = &registry.registration(&key).unwrap().profile;
+            for capability in [
+                octarium_agent_protocol::Capability::QueueFollowUp,
+                octarium_agent_protocol::Capability::QueueControl,
+            ] {
+                assert!(
+                    profile.capabilities().supports(capability),
+                    "{} must support {capability:?}",
+                    key.as_str()
+                );
+            }
             assert!(
                 registry.registration(&key).is_ok(),
                 "{} has a profile, factory and catalog",

@@ -47,3 +47,47 @@ impl Worker {
         Ok(())
     }
 }
+
+use octarium_domain::session::settings::{SessionOption, SessionOptionChoice};
+
+pub(super) const MODE: &str = "permissionMode";
+
+pub(super) fn mode(settings: &Value) -> &'static str {
+    if settings["approvalsReviewer"] != "user" {
+        return "Custom";
+    }
+    let sandbox = &settings["sandboxPolicy"];
+    match (
+        sandbox["type"].as_str(),
+        settings["approvalPolicy"].as_str(),
+    ) {
+        (Some("readOnly"), Some("never")) if sandbox["networkAccess"] != true => "readOnly",
+        (Some("workspaceWrite"), Some("on-request")) if sandbox["networkAccess"] != true => {
+            "workspaceWrite"
+        }
+        (Some("dangerFullAccess"), Some("never")) => "dangerFullAccess",
+        _ => "Custom",
+    }
+}
+
+pub(super) fn option(settings: &Value) -> SessionOption {
+    SessionOption::new(
+        MODE,
+        "Permission Mode",
+        mode(settings),
+        vec![
+            SessionOptionChoice::new("readOnly", "Read Only"),
+            SessionOptionChoice::new("workspaceWrite", "Workspace Write"),
+            SessionOptionChoice::new("dangerFullAccess", "Full Access").with_details(
+                Some("Run commands without sandbox restrictions or approval prompts".into()),
+                None,
+            ),
+        ],
+    )
+    .with_details(None, Some("mode".into()))
+}
+
+pub(super) fn update(thread: &str, value: &str) -> Value {
+    json!({"threadId":thread, "sandboxPolicy":{"type":value}, "approvalsReviewer":"user",
+        "approvalPolicy": if value == "workspaceWrite" { "on-request" } else { "never" }})
+}

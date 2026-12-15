@@ -308,11 +308,31 @@ impl SessionSnapshot {
             .filter(|(id, _)| body.activities.contains_key(*id))
             .map(|(id, timing)| (id.clone(), timing.clone()))
             .collect();
-        let omitted = source
-            .history_entries
-            .len()
-            .saturating_sub(body.history_entries.len())
-            .saturating_add(source.hidden_history_entries.len());
+        let omitted = if start == 0 {
+            let returned_ids: std::collections::HashSet<_> = body
+                .history_entries
+                .iter()
+                .filter_map(|entry| entry.id.as_deref())
+                .collect();
+            source
+                .history_entries
+                .iter()
+                .filter(|entry| {
+                    entry.canonical_kind
+                        == octarium_domain::session::history::CanonicalEntryKind::Message
+                        && entry
+                            .id
+                            .as_deref()
+                            .is_some_and(|id| !returned_ids.contains(id))
+                })
+                .count()
+        } else {
+            source
+                .history_entries
+                .len()
+                .saturating_sub(body.history_entries.len())
+                .saturating_add(source.hidden_history_entries.len())
+        };
         // Narrowing a saved-file window again for transport must not advertise
         // it as a complete source or rebase it to the start of the transcript.
         let upstream = self.reading_window.unwrap_or(ReadingWindow {

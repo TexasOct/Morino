@@ -45,6 +45,11 @@ impl Projection {
             Self::enrich_terminal(&mut presentation, terminal);
         }
         self.returned_commands.insert(key);
+        self.pending_tool_progress
+            .retain(|(owner, _), _| owner != turn);
+        self.pending_tool_progress_count =
+            self.pending_tool_progress.values().map(VecDeque::len).sum();
+        self.recompute_active_bytes()?;
         // Finish the observed invocation clock, but retain the process owner,
         // output buffer and native history admission for the eventual exit.
         // Neither output prose nor turn completion determines an exit status.

@@ -483,6 +483,28 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
 }
 
 #[test]
+fn unclipped_snapshot_with_unlinked_parent_reports_no_earlier_history() {
+    let (service, key) = identity();
+    for omitted_entries in [0, 1] {
+        let mut pager = HistoryPager::default();
+        let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+        snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
+            timeline_start: 0,
+            omitted_entries,
+        });
+        let first = entry("first-msg", Some("hidden-control"));
+        let SessionEntryKind::Message(message) = first.kind else {
+            unreachable!();
+        };
+        snapshot.conversation.timeline =
+            vec![octarium_domain::TimelineItem::HistoryMessage(message)];
+        snapshot.conversation.history_entries = vec![first.meta];
+        pager.project(&key, &service, &snapshot).unwrap();
+        assert!(!pager.view(&key).unwrap().has_older);
+    }
+}
+
+#[test]
 fn strict_tail_anchored_at_first_retained_entry_accepts_empty_eof_page() {
     let (service, key) = identity();
     let mut lane = lane(&key, &service);

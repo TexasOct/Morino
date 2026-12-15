@@ -267,7 +267,22 @@ fn installed_codex_switches_effective_model_and_effort_on_the_same_live_thread()
             )
             .unwrap();
         assert_success(&response(&mut host, &wake, same.as_str()), same.as_str());
+        let change = octarium_domain::session::settings::SessionOptionChange::new(
+            "permissionMode",
+            "readOnly",
+        );
+        let receipt = host
+            .send(&session, SessionIntent::SetOption(change))
+            .unwrap();
+        assert_success(
+            &response(&mut host, &wake, receipt.as_str()),
+            receipt.as_str(),
+        );
         let after = selection(&mut host, &wake, &session);
+        assert_eq!(
+            after.settings.as_ref().unwrap().options[0].current,
+            "readOnly"
+        );
         assert_eq!(after.model.unwrap().id, "gpt-5.3-codex");
         assert_eq!(after.thinking_level, Some(ThinkingLevel::High));
         assert_eq!(after.session_file, before.session_file);
@@ -522,4 +537,59 @@ fn normal_mode_accepts_legitimate_policy_updates_during_settings_change() {
         .unwrap();
     assert_success(&response(&mut host, &wake, model.as_str()), model.as_str());
     assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
+}
+
+#[test]
+fn permission_modes_require_matching_native_policy_and_preserve_model_choices() {
+    use octarium_domain::session::settings::SessionOptionChange;
+    for mode in [
+        "settings-ack-first",
+        "settings-mismatch",
+        "settings-ack-first-read-only",
+    ] {
+        let (root, mut host, session, wake) = host(mode);
+        host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+            .unwrap();
+        let mut before = selection(&mut host, &wake, &session);
+        for target in ["readOnly", "dangerFullAccess", "workspaceWrite"] {
+            let id = host
+                .send(
+                    &session,
+                    SessionIntent::SetOption(SessionOptionChange::new("permissionMode", target)),
+                )
+                .unwrap();
+            let events = response(&mut host, &wake, id.as_str());
+            let after = selection(&mut host, &wake, &session);
+            if mode != "settings-ack-first" {
+                assert!(events.iter().any(|event|matches!(&event.kind,AgentEvent::Response(r) if r.id.as_deref()==Some(id.as_str()) && !r.success)));
+                assert_eq!(
+                    after
+                        .settings
+                        .as_ref()
+                        .and_then(|s| s.options.first())
+                        .map(|o| &o.current),
+                    before
+                        .settings
+                        .as_ref()
+                        .and_then(|s| s.options.first())
+                        .map(|o| &o.current)
+                );
+                break;
+            }
+            assert_success(&events, id.as_str());
+            let facts = after.settings.as_ref().unwrap();
+            assert!(facts.revision > before.settings.as_ref().unwrap().revision);
+            assert_eq!(facts.options[0].current, target);
+            assert_eq!(facts.models.len(), 2);
+            assert_eq!(facts.thinking_levels.len(), 2);
+            assert!(
+                events
+                    .iter()
+                    .any(|event| matches!(&event.kind, AgentEvent::SelectionChanged(_))),
+                "a real mode change must publish exactly one selection event"
+            );
+            before = after;
+        }
+        assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
+    }
 }

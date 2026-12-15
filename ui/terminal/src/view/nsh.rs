@@ -184,6 +184,12 @@ pub(super) struct Grid {
     /// The component instance the journal was replayed into; a remount (a
     /// workspace switch) starts a fresh emulator that needs the journal again.
     node: Cell<Option<NodeId>>,
+    /// Whether the journal replay for the mounted component is still waiting
+    /// on its settled geometry. Cleared after the first usable size agrees with
+    /// the controller grid; later collapses of a running grid never pause it.
+    pending_replay: Cell<bool>,
+    /// The component node whose resize event produced `settled_cells`.
+    settled_node: Cell<Option<NodeId>>,
     /// The pane's visibility at the last tick, for focus-on-return.
     was_active: Cell<bool>,
     /// Waiting for a compact snapshot epoch: (epoch before the request, time).
@@ -234,6 +240,8 @@ impl Grid {
             sequence: Cell::new(0),
             captured: Cell::new(false),
             node: Cell::new(None),
+            pending_replay: Cell::new(false),
+            settled_node: Cell::new(None),
             was_active: Cell::new(false),
             awaiting_snapshot: Cell::new(None),
             replay_fallback: Cell::new(None),
@@ -306,18 +314,44 @@ impl Grid {
         // screen snapshot instead of replaying the raw history journal frame
         // by frame; agents paint their whole transcript again otherwise.
         let node = self.terminal.node();
-        if node.is_some() {
-            let previous = self.node.replace(node);
-            if previous != node {
+        if let Some(node) = node {
+            let previous = self.node.replace(Some(node));
+            if previous != Some(node) {
                 self.epoch.set(0);
                 self.offset.set(0);
                 self.consumed_clear.set(false);
                 self.focus_attempts.set(0);
                 self.focused_once.set(false);
+                self.awaiting_snapshot.set(None);
+                self.replay_fallback.set(None);
+                self.pending_replay.set(true);
                 if previous.is_some() {
                     self.sent.set(None);
                     self.deferred.set(None);
                     debug_line("nsh-terminal remount replay");
+                }
+            }
+            // A fresh component's emulator starts at the default 80x24 grid, and
+            // a collapsed first layout leaves that default in place (the
+            // Alacritty adapter ignores unusable sizes). Replaying a snapshot
+            // encoded for the real columns into that grid wraps and loses
+            // alternate-screen rows before layout settles the size, and an
+            // identical PTY resize is not resent to make the program redraw.
+            // Hold the journal until this component settles a usable geometry
+            // and the controller grid has taken that same size.
+            if self.pending_replay.get() {
+                if replay_geometry(
+                    node,
+                    self.settled_node.get(),
+                    self.settled_cells.get(),
+                    self.worker.known_size(),
+                )
+                .is_none()
+                {
+                    return;
+                }
+                self.pending_replay.set(false);
+                if previous.is_some() {
                     self.resend_resize();
                 }
                 let (epoch, snapshot, len) = stream.marker();
@@ -837,6 +871,7 @@ impl Grid {
                 }
                 TerminalEvent::Resize(columns, rows) => {
                     grid.settled_cells.set(Some((*columns, *rows)));
+                    grid.settled_node.set(grid.terminal.node());
                     grid.resize_from(*columns, *rows);
                 }
                 TerminalEvent::TitleChange(_) | TerminalEvent::Bell => {}
@@ -1034,6 +1069,29 @@ fn cell_at_position(
 
 /// A pane's PTY geometry: rows, columns, cell width, cell height.
 type Size = (u16, u16, u16, u16);
+
+/// The grid geometry a fresh component may replay into: its own settled size,
+/// usable (not the collapsed 1-cell viewport), and already matched by the
+/// controller grid so a snapshot encoded there fits without wrapping.
+fn replay_geometry(
+    node: NodeId,
+    settled_node: Option<NodeId>,
+    settled_cells: Option<(u32, u32)>,
+    known_size: Option<Size>,
+) -> Option<(u32, u32)> {
+    if settled_node != Some(node) {
+        return None;
+    }
+    let (columns, rows) = settled_cells?;
+    if columns < 2 || rows < 2 {
+        return None;
+    }
+    let (known_rows, known_columns, _, _) = known_size?;
+    if u32::from(known_rows) != rows || u32::from(known_columns) != columns {
+        return None;
+    }
+    Some((columns, rows))
+}
 
 /// Fractional space left below the grid's whole rows, floored to the device
 /// pixel grid so rounding never steals a pixel from the terminal rows above.
@@ -1235,6 +1293,40 @@ mod tests {
         assert_eq!(
             cell_at_position(point(px(3.0), px(4.0)), zero, 80, 24),
             (0, 0)
+        );
+    }
+
+    #[test]
+    fn a_fresh_grid_replays_only_after_its_geometry_matches_the_controller() {
+        let node = 7;
+        // The new component has not reported any layout yet.
+        assert_eq!(
+            replay_geometry(node, None, None, Some((24, 80, 8, 18))),
+            None
+        );
+        // A resize event from the previous node cannot unlock the new one.
+        assert_eq!(
+            replay_geometry(node, Some(6), Some((100, 30)), Some((30, 100, 8, 18))),
+            None
+        );
+        // A collapsed viewport keeps the emulator at its default 80x24.
+        assert_eq!(
+            replay_geometry(node, Some(node), Some((1, 1)), Some((30, 100, 8, 18))),
+            None
+        );
+        // The new grid settled, but the controller still holds the old size.
+        assert_eq!(
+            replay_geometry(node, Some(node), Some((100, 30)), Some((24, 80, 8, 18))),
+            None
+        );
+        assert_eq!(
+            replay_geometry(node, Some(node), Some((100, 30)), Some((30, 100, 8, 18))),
+            Some((100, 30))
+        );
+        // Without a published controller size the fresh grid must wait too.
+        assert_eq!(
+            replay_geometry(node, Some(node), Some((100, 30)), None),
+            None
         );
     }
 }

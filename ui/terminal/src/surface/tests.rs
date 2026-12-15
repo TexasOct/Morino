@@ -179,6 +179,11 @@ fn the_terminal_plugin_owns_guard_presentation_and_close_custody() {
     let presentation = instance.tab_presentation().expect("terminal tab");
     assert!(!presentation.title.get().is_empty());
     assert!(matches!(instance.close_kind(), CloseKind::Confirm(_)));
+    let provider = registry.provider(TERMINAL_KIND).unwrap();
+    let summary = provider
+        .close_summary(&[&*instance])
+        .expect("running terminal summary");
+    assert_eq!(summary.weight, 20);
 
     let job = instance.begin_close().unwrap().expect("backend close job");
     assert_eq!(job.poll(), CloseProgress::Pending);

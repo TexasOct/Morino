@@ -20,7 +20,7 @@ use octarium_ui_kit::{
 use octarium_ui_surface::{
     frame::{
         LeafId, RetainedContent,
-        close::{CloseJob, CloseKind},
+        close::{CloseJob, CloseKind, ClosePromptItem},
     },
     plugin::{
         AddMenuEntry, AddMenuIcon, AddMenuSection, GuardKind, GuardLease, HostBridge, HostCommand,
@@ -33,7 +33,7 @@ use worker::{SharedState, TerminalBinding, shared_state};
 
 use crate::view::{
     FocusRestore, KIND, RetainedTerminalHost, TerminalDock, TerminalFocus, TerminalFont,
-    TerminalLeaf, TerminalTab, agent_product_name, close_kind,
+    TerminalLeaf, TerminalTab, agent_product_name, close_kind, close_summary_for_count,
 };
 
 /// The panel kind.
@@ -229,6 +229,14 @@ impl PanelProvider for TerminalProvider {
             reading_guard,
             _guard: lease,
         })
+    }
+
+    fn close_summary(&self, targets: &[&dyn PanelInstance]) -> Option<ClosePromptItem> {
+        let count = targets
+            .iter()
+            .filter(|panel| !matches!(panel.close_kind(), CloseKind::Direct))
+            .count();
+        close_summary_for_count(count)
     }
 
     fn workspace_statuses(&self) -> HashMap<WorkspaceKey, StatusLight> {

@@ -614,7 +614,7 @@ workspace-close-count-files = { $count } 个未保存的文件
 ## Window
 
 window-confirm-close-title = 关闭 Octarium 窗口？
-window-confirm-close-detail = 关闭窗口会断开本窗口视图并结束本地终端进程，未保存的文件更改可能会丢失。
+window-confirm-close-detail = 关闭窗口后托盘和本地服务继续运行，终端进程不会停止；未保存的文件更改可能会丢失。
 window-confirm-close-action = 关闭窗口
 window-confirm-quit-title = 退出客户端？
 window-confirm-quit-detail = 退出只关闭客户端，本地服务与其中的终端继续运行；未保存的文件更改可能会丢失。

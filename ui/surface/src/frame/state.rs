@@ -14,7 +14,7 @@ use octarium_ui_kit::{design::FeedbackLevel, style::StatusLight};
 
 use crate::{
     frame::activity::{WorkspaceStatusRollup, combine_status},
-    frame::close::{CloseKind, ClosePromptItem},
+    frame::close::{CloseKind, ClosePrompt, ClosePromptItem},
     frame::{
         arbitration::{EscapeAction, EscapeSignals, escape, navigation_blocked},
         closing::{CloseOutcome, CloseQueue},
@@ -1744,6 +1744,88 @@ impl FrameState {
         Ok(())
     }
 
+    /// Build the confirmation for closing the window or quitting the app.
+    ///
+    /// Window-level confirmation summarizes the same running/dirty work as a
+    /// pane close, but it never removes panels from the frame or layout. Jobs
+    /// that only wrap a running process are released unused; only jobs that
+    /// own a file save/discard decision are kept so the dialog can resolve
+    /// them before the app proceeds.
+    pub fn request_window_close_many(
+        &mut self,
+        keys: &[InstanceKey],
+        prompt: ClosePrompt,
+    ) -> Result<(), FrameError> {
+        let mut unique: Vec<InstanceKey> = Vec::new();
+        for key in keys {
+            if !unique.contains(key) {
+                unique.push(key.clone());
+            }
+        }
+        let mut pending = Vec::new();
+        for key in &unique {
+            let instance = self
+                .instances
+                .get(key)
+                .ok_or_else(|| FrameError::UnknownPanel(key.resource.clone()))?;
+            pending.push((
+                key.clone(),
+                instance.kind,
+                instance.close_weight,
+                instance.instance.close_kind(),
+                instance.instance.begin_close(),
+            ));
+        }
+
+        let mut summaries: BTreeMap<&'static str, Option<ClosePromptItem>> = BTreeMap::new();
+        let mut attached: std::collections::BTreeSet<&'static str> = Default::default();
+        for kind in pending
+            .iter()
+            .map(|entry| entry.1)
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            let targets: Vec<&dyn PanelInstance> = pending
+                .iter()
+                .filter(|entry| entry.1 == kind)
+                .filter_map(|entry| self.instances.get(&entry.0))
+                .map(|instance| &*instance.instance)
+                .collect();
+            let summary = self
+                .registry
+                .provider(kind)
+                .and_then(|provider| provider.close_summary(&targets));
+            summaries.insert(kind, summary);
+        }
+
+        for (key, kind, weight, close_kind, begin) in pending {
+            if matches!(close_kind, CloseKind::Direct) {
+                drop(begin);
+                continue;
+            }
+            let mut entry_prompt = prompt.clone();
+            if attached.insert(kind)
+                && let Some(item) = summaries.get(&kind).cloned().flatten()
+            {
+                entry_prompt.items.push(item);
+            }
+            match begin {
+                Err(error) => {
+                    self.close_errors.push((key.clone(), error));
+                    self.close_queue
+                        .push_preserving_panel(key, weight, Some(entry_prompt), None);
+                }
+                Ok(job) => {
+                    let keep_job = matches!(close_kind, CloseKind::Decide(_))
+                        || job.as_ref().is_some_and(|job| job.needs_decision());
+                    let job = if keep_job { job } else { None };
+                    self.close_queue
+                        .push_preserving_panel(key, weight, Some(entry_prompt), job);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn request_close_resource(&mut self, resource: &ResourceKey) -> Result<(), FrameError> {
         let key = self
             .instance_for_resource(resource)
@@ -1769,21 +1851,22 @@ impl FrameState {
         self.poll_close();
     }
 
-    /// Poll running close jobs; settled targets leave the frame.
+    /// Poll running close jobs; settled targets leave the frame unless this
+    /// queue entry was a window-level confirmation preserving the panel.
     pub fn poll_close(&mut self) -> Vec<CloseOutcome> {
-        let outcomes = self.close_queue.poll();
-        for outcome in &outcomes {
-            match outcome {
-                CloseOutcome::Closed(key) => {
+        let detailed = self.close_queue.poll_detailed();
+        let mut outcomes = Vec::with_capacity(detailed.len());
+        for (outcome, remove_panel) in detailed {
+            match &outcome {
+                CloseOutcome::Closed(key) if remove_panel => {
                     self.remove_instance(key);
                 }
-                CloseOutcome::Cancelled(_) => {
-                    // The close was abandoned: the panel stays exactly as it was.
-                }
+                CloseOutcome::Closed(_) | CloseOutcome::Cancelled(_) => {}
                 CloseOutcome::Failed(key, error) => {
                     self.close_errors.push((key.clone(), error.clone()));
                 }
             }
+            outcomes.push(outcome);
         }
         outcomes
     }

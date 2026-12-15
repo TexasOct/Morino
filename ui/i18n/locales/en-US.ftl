@@ -671,7 +671,7 @@ workspace-close-count-files = { $count } unsaved file(s)
 ## Window
 
 window-confirm-close-title = Close Octarium window?
-window-confirm-close-detail = Closing this window disconnects its view and stops local terminal processes. Unsaved file edits may be lost.
+window-confirm-close-detail = Closing this window keeps the menu bar item, local service and running terminals active. Unsaved file edits may be lost.
 window-confirm-close-action = Close window
 window-confirm-quit-title = Quit the client?
 window-confirm-quit-detail = Quitting closes only the client; the local service and its terminals keep running. Unsaved file edits may be lost.

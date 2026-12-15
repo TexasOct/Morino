@@ -763,6 +763,49 @@ fn close_jobs_confirm_cancel_and_fail() {
 }
 
 #[test]
+fn window_close_confirmation_keeps_panels_and_avoids_process_jobs() {
+    in_owner(|| {
+        let recorder = Rc::new(Recorder::default());
+        let outcome = Rc::new(RefCell::new(CloseProgress::Pending));
+        let registry = mock_registry(&recorder, &outcome);
+        let mut frame = FrameState::new(
+            registry,
+            test_snapshot(),
+            FrameServices::default(),
+            [0.0, 0.0, 1200.0, 800.0],
+        );
+        let first = open(&mut frame, "mock.close.a", "c1", PlacementHint::ActivePane);
+        let second = open(&mut frame, "mock.close.b", "c2", PlacementHint::SplitRight);
+        let before = FrameLayoutDocument::capture(&frame);
+        let prompt = ClosePrompt::new(
+            UiText::verbatim("Quit"),
+            UiText::verbatim("Quit"),
+            UiText::verbatim("Cancel"),
+        );
+
+        frame
+            .request_window_close_many(&[first.clone(), second.clone()], prompt)
+            .unwrap();
+        assert_eq!(frame.close_queue().pending(), 2);
+        let summary = frame.close_queue().summary().expect("window dialog");
+        assert_eq!(summary.title, UiText::verbatim("Quit"));
+        assert!(!summary.items.is_empty(), "running work is summarized");
+
+        frame.confirm_close();
+        assert_eq!(frame.close_queue().pending(), 0);
+        assert!(
+            frame.instance(&first).is_some(),
+            "window close keeps the tab"
+        );
+        assert!(
+            frame.instance(&second).is_some(),
+            "window close keeps every tab"
+        );
+        assert_eq!(FrameLayoutDocument::capture(&frame), before);
+    });
+}
+
+#[test]
 fn a_multi_target_close_asks_its_provider_once() {
     in_owner(|| {
         let recorder = Rc::new(Recorder::default());

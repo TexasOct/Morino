@@ -6,10 +6,46 @@ use nsh_core::prelude::*;
 use octarium_i18n::message::{MessageId, UiText};
 use octarium_ui_surface::frame::{
     CloseOutcome, ClosePhase,
-    close::{CloseDecision, CloseKind},
+    close::{CloseDecision, CloseKind, ClosePrompt},
 };
 
 use super::ShellState;
+
+/// Which window-level close confirmation copy applies to this exit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::nsh) enum WindowClosePrompt {
+    CloseWindow,
+    QuitClient,
+    QuitService,
+}
+
+impl WindowClosePrompt {
+    fn prompt(self) -> ClosePrompt {
+        let (title, detail, confirm) = match self {
+            Self::CloseWindow => (
+                MessageId::WindowConfirmCloseTitle,
+                MessageId::WindowConfirmCloseDetail,
+                MessageId::WindowConfirmCloseAction,
+            ),
+            Self::QuitClient => (
+                MessageId::WindowConfirmQuitTitle,
+                MessageId::WindowConfirmQuitDetail,
+                MessageId::WindowConfirmQuitAction,
+            ),
+            Self::QuitService => (
+                MessageId::WindowConfirmQuitServiceTitle,
+                MessageId::WindowConfirmQuitServiceDetail,
+                MessageId::WindowConfirmQuitServiceAction,
+            ),
+        };
+        ClosePrompt::new(
+            UiText::message(title),
+            UiText::message(confirm),
+            UiText::message(MessageId::WindowCloseCancel),
+        )
+        .with_detail(UiText::message(detail))
+    }
+}
 
 pub(super) fn install_poller(shell: &ShellState) {
     let current = shell.clone();
@@ -62,7 +98,16 @@ impl ShellState {
     }
 
     /// Coordinate window close or quit across any panels that need confirmation or async shutdown.
-    pub fn request_window_close(&self, on_proceed: Rc<dyn Fn()>, on_cancel: Rc<dyn Fn()>) {
+    ///
+    /// Window-level close confirms work loss but never removes panels: the tab
+    /// layout stays intact so reopening the window or app restores it. Only
+    /// file save/discard decisions run as jobs before proceeding.
+    pub fn request_window_close(
+        &self,
+        kind: WindowClosePrompt,
+        on_proceed: Rc<dyn Fn()>,
+        on_cancel: Rc<dyn Fn()>,
+    ) {
         if self.has_pending_window_close() || self.close_pending() {
             return;
         }
@@ -78,8 +123,12 @@ impl ShellState {
         }
         self.window_close_cancelled.set(false);
         *self.pending_window_close.borrow_mut() = Some((on_proceed, on_cancel));
+        let prompt = kind.prompt();
         self.mutate(|f| {
-            if f.state_mut().request_close_many(&confirmable).is_err() {
+            if f.state_mut()
+                .request_window_close_many(&confirmable, prompt)
+                .is_err()
+            {
                 self.window_close_cancelled.set(true);
             }
         });

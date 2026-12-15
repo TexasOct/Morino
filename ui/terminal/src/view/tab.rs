@@ -156,6 +156,11 @@ pub fn close_summary(snapshot: &CloseSnapshot) -> Option<ClosePromptItem> {
                     })
             })
             .count();
+    close_summary_for_count(count)
+}
+
+/// One summary row for `count` running terminals.
+pub fn close_summary_for_count(count: usize) -> Option<ClosePromptItem> {
     (count > 0).then(|| {
         ClosePromptItem::new(
             UiText::message(MessageId::WorkspaceCloseCountTerminals)

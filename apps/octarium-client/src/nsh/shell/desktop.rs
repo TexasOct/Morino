@@ -26,7 +26,7 @@ use octarium_ui_surface::{
     plugin::{GuardKind, GuardLease},
 };
 
-use super::ShellState;
+use super::{ShellState, closing::WindowClosePrompt};
 use crate::{
     nsh::{
         app::Locale,
@@ -281,6 +281,7 @@ impl Desktop {
         let desktop = self.clone();
         let cancelled = self.clone();
         self.state.request_window_close(
+            WindowClosePrompt::CloseWindow,
             Rc::new(move || desktop.close_client()),
             Rc::new(move || cancelled.restore_presentation(origin)),
         );
@@ -332,6 +333,7 @@ impl Desktop {
         #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
         let install = std::cell::RefCell::new(install);
         self.state.request_window_close(
+            WindowClosePrompt::QuitClient,
             Rc::new(move || {
                 desktop.finish_install_exit(
                     #[cfg(all(target_arch = "aarch64", not(feature = "ota-preview")))]
@@ -391,6 +393,7 @@ impl Desktop {
         let desktop = self.clone();
         let cancelled = self.clone();
         self.state.request_window_close(
+            WindowClosePrompt::QuitService,
             Rc::new(move || desktop.stop_service_and_quit()),
             Rc::new(move || cancelled.cancel_quit()),
         );

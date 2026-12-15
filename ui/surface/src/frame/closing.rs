@@ -30,6 +30,9 @@ pub struct CloseEntry {
     pub prompt: Option<ClosePrompt>,
     pub job: Option<Box<dyn CloseJob>>,
     pub phase: ClosePhase,
+    /// Whether a closed target also leaves the frame layout. Window-level
+    /// close confirmations keep every tab in place.
+    remove_panel: bool,
 }
 
 impl CloseEntry {
@@ -65,6 +68,29 @@ impl CloseQueue {
         prompt: Option<ClosePrompt>,
         job: Option<Box<dyn CloseJob>>,
     ) -> u64 {
+        self.push_with_policy(target, weight, prompt, job, true)
+    }
+
+    /// Ask about a target for a window-level close without removing its panel
+    /// when the close settles or the window proceeds.
+    pub fn push_preserving_panel(
+        &mut self,
+        target: InstanceKey,
+        weight: i32,
+        prompt: Option<ClosePrompt>,
+        job: Option<Box<dyn CloseJob>>,
+    ) -> u64 {
+        self.push_with_policy(target, weight, prompt, job, false)
+    }
+
+    fn push_with_policy(
+        &mut self,
+        target: InstanceKey,
+        weight: i32,
+        prompt: Option<ClosePrompt>,
+        job: Option<Box<dyn CloseJob>>,
+        remove_panel: bool,
+    ) -> u64 {
         self.next += 1;
         let id = self.next;
         let phase = if prompt.is_some() {
@@ -79,6 +105,7 @@ impl CloseQueue {
             prompt,
             job,
             phase,
+            remove_panel,
         });
         id
     }
@@ -196,6 +223,14 @@ impl CloseQueue {
 
     /// Poll running jobs and settle finished ones.
     pub fn poll(&mut self) -> Vec<CloseOutcome> {
+        self.poll_detailed()
+            .into_iter()
+            .map(|(outcome, _)| outcome)
+            .collect()
+    }
+
+    /// Poll and also report whether each settled target should leave the frame.
+    pub fn poll_detailed(&mut self) -> Vec<(CloseOutcome, bool)> {
         for entry in &mut self.entries {
             if entry.phase != ClosePhase::Running {
                 continue;
@@ -213,20 +248,26 @@ impl CloseQueue {
         }
 
         let mut settled = Vec::new();
-        self.entries.retain(|entry| match &entry.phase {
-            ClosePhase::Closed => {
-                settled.push(CloseOutcome::Closed(entry.target.clone()));
-                false
+        self.entries.retain(|entry| {
+            let remove_panel = entry.remove_panel;
+            match &entry.phase {
+                ClosePhase::Closed => {
+                    settled.push((CloseOutcome::Closed(entry.target.clone()), remove_panel));
+                    false
+                }
+                ClosePhase::Cancelled => {
+                    settled.push((CloseOutcome::Cancelled(entry.target.clone()), remove_panel));
+                    false
+                }
+                ClosePhase::Failed(error) => {
+                    settled.push((
+                        CloseOutcome::Failed(entry.target.clone(), error.clone()),
+                        remove_panel,
+                    ));
+                    false
+                }
+                ClosePhase::AwaitingConfirmation | ClosePhase::Running => true,
             }
-            ClosePhase::Cancelled => {
-                settled.push(CloseOutcome::Cancelled(entry.target.clone()));
-                false
-            }
-            ClosePhase::Failed(error) => {
-                settled.push(CloseOutcome::Failed(entry.target.clone(), error.clone()));
-                false
-            }
-            ClosePhase::AwaitingConfirmation | ClosePhase::Running => true,
         });
         settled
     }
@@ -287,6 +328,37 @@ mod tests {
 
     fn target() -> InstanceKey {
         InstanceKey::new(Some("workspace".to_owned()), ResourceKey::new("mock", "a"))
+    }
+
+    #[test]
+    fn preserving_entries_settle_without_removing_panels_or_running_process_jobs() {
+        let mut queue = CloseQueue::new();
+        queue.push_preserving_panel(target(), 10, Some(prompt()), None);
+        let jobs = Rc::new(RefCell::new(Vec::new()));
+        let progress = Rc::new(RefCell::new(CloseProgress::Pending));
+        queue.push_preserving_panel(
+            target(),
+            20,
+            Some(prompt()),
+            Some(Box::new(DecisionJob {
+                decisions: jobs.clone(),
+                progress: progress.clone(),
+            })),
+        );
+        queue.confirm();
+        let prompt_settled = queue.poll_detailed();
+        assert_eq!(prompt_settled.len(), 1, "prompt-only entry closed at once");
+        assert!(
+            !prompt_settled[0].1,
+            "prompt-only entry preserves the panel"
+        );
+        queue.decide(CloseDecision::Save);
+        assert_eq!(*jobs.borrow(), [CloseDecision::Save]);
+        *progress.borrow_mut() = CloseProgress::Closed;
+        let settled = queue.poll_detailed();
+        assert_eq!(settled.len(), 1);
+        assert!(matches!(settled[0].0, super::CloseOutcome::Closed(_)));
+        assert!(!settled[0].1, "window-level close preserves the panel");
     }
 
     #[test]

@@ -22,7 +22,17 @@ Dormant → Starting → Running ⇄ Retrying / Compacting
 ```
 
 事件到状态的映射只有一个来源：`sessions/resource/routing.rs::runtime_state_after`。
-它也是会话列表徐标的唯一依据；不要从消息流自身推断“在跑”。
+它也是会话列表角标的唯一依据；不要从消息流自身推断“在跑”。
+
+**内部连接生命周期**（`sessions::service::ConnectionLifecycle`）独立于 `RuntimeState` 与 `ConversationPhase`，用于服务层准入与恢复判定：
+`Dormant`（未启动） / `Connecting`（启动中） / `Ready(generation)`（已连接可受理） / `Draining(generation)`（已停止受理并排空终态） / `Disconnected(ExitReason)`（非故意断连，按需恢复） / `Recovering { attempt }`（有界自动重连中） / `Failed(ExitReason)`（不可恢复或耗尽重试预算，保留历史并等待显式操作）。
+
+**四层边界**：
+
+- **Session**：长期业务对象，可在无存活进程、无活动连接、无打开标签的情况下存在；断连或进程退出不清空 Transcript、草稿、已确认历史或恢复凭据。
+- **Runtime**：可替换的世代执行实例（`Generation`）；旧世代的事件、权限请求、队列项、停止与取消请求绝不能跨代生效。
+- **Connection**：适配器内部通信资源（ACP stdio / JSONL / Native SDK），断连可重建；通用业务层不得感知协议方法名或 CLI 参数。
+- **Turn**：独立执行单元，明确区分未发送、本地发送中、Agent 已接收、正在执行、已请求取消、已确认取消、回合结束及 `UnknownOutcome`。
 
 **对话阶段**（`domain::session::conversation::ConversationPhase`）描述这一轮对话：
 
@@ -72,6 +82,14 @@ Prompt / PromptWithImages { text, mode }
 | `Prompt` | 新的一轮输入 |
 | `Steer` | 插话到正在进行的这一轮 |
 | `FollowUp` | 排在这一轮之后 |
+
+**交付状态、操作准入与恢复**：
+
+- 集中式操作准入（`SessionOperationKind` / `AdmissionPolicyDecision`）按操作区分立即执行、等待已有启动/恢复、先校准退出窗口、离线/无运行时完成、仅限原 `Generation`、或明确拒绝。
+- **未发送 `PendingPrompt`**：若尚未进入下游发送流程且原 `Generation` 因可恢复原因意外退出（非关闭准备、非设置不确定、非真正跨代替换），可重绑到恢复后的 `G2` 仅发送一次（保留原文、图片和模式）。
+- **已发送或 `UnknownOutcome`**：Agent 已受理或发送状态不确定的消息绝不自动重发；由用户检查历史后决定下一步。
+- **有界恢复策略**：后台空闲会话退出后进入 `Disconnected`，仅在用户新操作时按需恢复；有活跃工作、待发提示或待决设置的可恢复会话按单任务 `tick_recoveries` 最多自动尝试 3 次（初始退避 1s / 3s / 10s 含抖动，附着超过 30 秒或完成一轮回合后重置预算）。当 `loadSession = false`、`SourceMissing` 或重试预算耗尽时转入不可恢复状态，绝不静默调用 `session/new` 创建替代会话，保留历史并由用户显式触发重连、重试或新建会话。
+- **错误表达隔离**：控制器通过 `ui/sessions/src/controller/error_copy.rs` 将内部 `BackendError` 映射为本地化 `MessageId` / 清晰文案，`StaleGeneration`、`RuntimeLease`、`Incarnation mismatch`、`Queue custody` 等内部术语不直接展示给普通用户；自动恢复期间（`Retrying` / `Starting`）抑制短暂过渡期的错误 Toast 弹框。
 
 队列由 daemon 拥有，客户端只提交意图：
 

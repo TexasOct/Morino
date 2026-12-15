@@ -134,10 +134,12 @@ daemon 宣告 `workspace.observation.shared.v1` 时，桌面客户端在同一�
   和刷新策略由 [`ui/files`](../../ui/files/src/create.rs) 持有；运行时票据仍负责在原租约上最终准入。
 - 客户端"获取工作区"得到一组租约（`RuntimeLease`：service + session + generation）。
   租约是内存对象，不写进持久化文档；重新连接会重新获取。
+- **所有权分类与退出窗口收尾**（`crates/sessions/src/service/stop.rs`）：`RuntimeService::classify_ownership` 将“保留旧世代 `G1` + 底层返回 `NotRunning`”拆分为两条明确路径——若 `RuntimeService` 队列或适配器 `has_pending_exit(session, G1)` 仍有待处理退出证据，则归类为 `RuntimeOwnership::Draining(G1)`，驱动事件排空与状态校准后再完成 `StopWork`、`PrepareSessionClose`、`PrepareWorkspaceRelease` 或 `ReleaseSession`，不再向正常用户暴露误报的 `StaleGeneration`；若已被真实 `G2` 接管则返回 `Replaced { expected, actual }` 严格拒绝；无退出证据则进入有界收尾并最终判定 `Uncertain`。
+- **ACP 传输背压、因果合并与 panic 清理**（`agents/acp/`）：普通事件通道采用有界容量（128 条 / 8 MiB / 单条 1 MiB）并在 `poll_with_bytes()` 仅合并同一会话、同一非空 `message_id` 且相邻的文本/思考分片；超限触发 `acp_backpressure_exceeded` 诊断优先于 `Exited` 上报为 `ExitReason::BackpressureExceeded`；`driver::run` 在 `reap()` 错误以及 `DriverCleanup::drop` 在工作线程 panic 时必填充 `physical_exit = Some(None)` 并发送 wake，避免宿主永久卡在待退出态。
+- **单恢复任务与生命周期遥测**：`RuntimeService::tick_recoveries` 与 `ensure_runtime` 确保同一会话最多一个活跃启动/恢复任务；关键转换通过 `octarium-telemetry` 中 `INVENTORY` 登记的 15 个 `runtime.*` 事件发出隐私安全的结构化日志（不包含 prompt 正文、输出文本、token 或未脱敏 stderr）。
 - 业务失败不会自动重放。`Busy` 在 admission 阶段是明确的"未被接受"，可以安全重试；
   一旦拿到 `RequestHandle`，后续的终态 `Busy` 属于该操作，不能当作新变更重放。
-- 会话运行时会话（runtime）由 daemon 侧 `EnsureSessionRuntime` 建立；客户端断开不等于
-  停止执行。
+- 会话运行时会话（runtime）由 daemon 侧 `EnsureSessionRuntime` 建立；默认随客户端显式关闭或生命周期策略释放（桌面默认配置见下文），客户端订阅断开不会自动终止正在运行的执行。
 
 ## 关闭
 

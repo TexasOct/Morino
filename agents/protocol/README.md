@@ -25,14 +25,14 @@ gates.
 | `identity.rs` | `AgentKey`, identity/version, opaque `NativeSessionRef` |
 | `capability.rs` | capability bitset, availability and refusal reasons |
 | `approval.rs` | host-enforced auto-approve mode descriptor and option selection |
-| `profile.rs` | `AgentProfile`, settings discovery, launch input policy |
+| `profile.rs` | `AgentProfile`, `SessionRecoverySupport`, settings discovery, launch input policy |
 | `model.rs` | model identity, thinking levels, `ModelCatalog` |
 | `intent.rs` | shared `SessionIntent`, operation identity, delivery modes, receipts |
 | `event.rs` / `response.rs` / `observation.rs` | normalized events, typed results, producer logging identity |
 | `launch.rs` | `AgentLaunchRequest` |
 | `catalog.rs` | saved sessions, history sources, offline model catalog |
 | `history.rs` | bounded tail/older page sources and budgets |
-| `runtime.rs` | `AgentRuntimeHost` and cleanup responsibility |
+| `runtime.rs` | `AgentRuntimeHost`, `ExitReason`, `has_pending_exit` and `has_pending_cleanup` responsibility |
 | `custody.rs` / `subagents.rs` | optional custody and observer ports |
 | `registry.rs` | `AgentRegistry` / `AgentFactory` |
 | `error.rs` | product-level refusals |

@@ -31,7 +31,11 @@ owning process shutdown and reaping.
   authority is captured against, and model/command provenance. Registration
   profiles (display name, capabilities, launch command) stay with the product.
 - Terminal custody is reserved and bounded; a late reply never revives a cancelled
-  prompt.
+  prompt, and turn cancellation tracks `TurnCancelState` separately from local Abort
+  acceptance while `DriverCleanup::drop` ensures `physical_exit` completion on worker panic.
+- Adjacent updates with the same non-empty `message_id` coalesce cleanly within
+  `MAX_UPDATE_BYTES` in causal FIFO order; capacity exhaustion marks `backpressure_exceeded`
+  and emits `acp_backpressure_exceeded` before `Exited`.
 - Neither the ACP server nor the underlying agent is installed by this crate.
 - Codex ACP: `codex-acp` on `PATH` or `OCTARIUM_CODEX_ACP_PATH`.
 - Antigravity: `agy` on `PATH` or `OCTARIUM_AGY_PATH`, launched as `agy acp` and
@@ -70,4 +74,8 @@ Overview: [Agent](../../docs/business/agents.md).
 
 ```sh
 cargo nextest run -p octarium-acp --lib
+cargo nextest run -p octarium-acp --test connection
+cargo test -p octarium-acp --test runtime -- --test-threads=1
+cargo nextest run -p octarium-acp --test stream
+cargo test -p octarium-acp --test backend_registration -- --test-threads=1
 ```

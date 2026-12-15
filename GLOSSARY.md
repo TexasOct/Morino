@@ -36,7 +36,13 @@ _避免_：把「会话」「会话标签」「Agent 进程」互称。
 
 **会话运行时（Session runtime）**：为一个会话实际运行并与 Agent 交互的执行实例。「运行时状态」描述执行实例，「对话阶段」描述对话，两者不可互推。
 
-**回合（Turn）**：会话中的一次对话工作单元，可能包含多条消息和工具活动。回合结束不等于 Agent 已完成收尾，更不等于进程退出。
+**连接生命期（Connection lifecycle）**：服务层（`ConnectionLifecycle`）对当前会话运行时执行连接的内部阶段描述（`Dormant`、`Connecting`、`Ready`、`Draining`、`Disconnected`、`Recovering`、`Failed`），与 `RuntimeState` 及 `ConversationPhase` 正交，用于操作准入与恢复决策。
+
+**运行时所有权（Runtime ownership）**：`RuntimeService` 持有的世代与底层 `AgentRuntimeHost` 实际状态之间的一致性关系（`Detached`、`Starting`、`Attached`、`Draining`、`Replaced`、`Uncertain`），区分“退出事件尚在排空”与“已被新世代接管”。
+
+**退出原因（Exit reason）**：Agent 中立的运行时终止分类（`ExitReason`，如主动停止、进程退出、传输断开、协议失败、背压超限、需要认证等），独立于展现给用户的提示文案与操作结果。
+
+**回合（Turn）**：会话中的一次对话工作单元，可能包含多条消息和工具活动。回合结束不等于 Agent 已完成收尾，更不等于进程退出；取消请求已发送（`CancelDispatched`）也不等于回合已确认取消（`TurnCancelled`）。
 
 **会话记录（Transcript）**：由历史与实时会话条目组成的统一时间线。它不是厂商原生历史文件，也不是终端屏幕缓冲区。
 

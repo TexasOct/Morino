@@ -14,9 +14,9 @@ Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品�
 
 | 端口 | 必需 | 调用方 | 职责 |
 | --- | --- | --- | --- |
-| `AgentProfile` | 是 | 目录、设置 | 静态事实、能力位、可用性、工具展示分类 |
+| `AgentProfile` | 是 | 目录、设置 | 静态事实、能力位、可用性、工具展示分类、静态恢复能力（`recovery_support`，默认由 `Capability::SavedHistory` 推导 `exact_native_load`） |
 | `AgentCatalog` | 是 | 发现、打开、模型选择 | 只读：已保存会话、历史来源、离线模型目录 |
-| `AgentRuntimeHost` | 是 | 会话运行时 | `start(AgentLaunchRequest)`、`send(SessionIntent)`、`stop`、`poll` |
+| `AgentRuntimeHost` | 是 | 会话运行时 | `start`、`send`、`stop`、`poll`、`has_pending_exit`、`has_pending_cleanup`；`AgentStartResult.negotiated_recovery` 动态上报会话恢复能力 |
 | `BoundedPoll` / `AccountedPoll` | 否 | 会话运行时 | 可选的部分排空，后者带精确统计 |
 | `QueueCustody` | 否 | 队列控制 | 队列响应凭据；缺失时保守阻断 |
 | `SubagentObserver` | 否 | 子代理观察 | 发现、检查、刷新、steer |
@@ -39,7 +39,7 @@ Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品�
 2. 某次持久会话由哪个 agent 拥有（不可变绑定）；
 3. 某个所在范围的设置可以读哪些值（项目默认 / 会话）。
 
-- 注册由组合根注入：daemon 组装 Pi、Codex、Claude Code、Codex ACP 与 Antigravity，业务库只看得到描述符。
+- 注册由组合根注入：daemon 当前在 [`products.rs`](../../apps/octarium-daemon/src/agents/products.rs) 组装 **Pi、Native Codex、Claude Code 与 Antigravity ACP（`agy acp`）**，业务库只看得到描述符。
 - 宿主（host）按会话创建，不跨会话共享。
 - 原生身份采纳在 `native`，候选选择与持久绑定在 `binding`，分页历史目录在 `catalog`，
   运行时宿主适配在 `host`。
@@ -71,6 +71,16 @@ Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品�
 
 四者都把已接受的更新映射到同一套 `octarium_domain::session::event::SessionEvent`，
 因此会话运行时、投影和 UI 不为产品分支。
+
+### 会话恢复能力矩阵（代码声明与夹具现状）
+
+| 适配器 / 产品 | 精确原生恢复 (`exact_native_load`) | 历史回放 (`history_replay`) | 存活重附着 (`live_reattach`) | 取消语义与降级策略 |
+| --- | --- | --- | --- | --- |
+| Pi (`octarium-pi`) | 是（原生 session locator） | 否（磁盘只读目录与分页） | 否 | 原生 `abort`；文件缺失或校验失败拒绝加载，不新建替代会话 |
+| Native Codex (`octarium-codex`) | 是（原生 thread/store locator） | 否（只读目录与分页） | 是（协议声明） | 原生中断；不支持跨身份重连 |
+| Claude Code (`octarium-claude`) | 是（`<home>/projects/...` 原生 JSONL） | 否（只读目录与分页） | 是（协议声明） | `control_request` 中断；`--test installed` 另有实装控制测试 |
+| Antigravity ACP (`agy acp`) | 是（静态声明，以每次 `initialize` 的 `loadSession` 为准） | 是（`session/load` 回放与保留历史快照） | 否 | `session/cancel` 通知 + `PromptFinished` 确认回合终态；`loadSession=false` 时拒绝 `InvalidResume`（`agent_text` / UI 提示只读历史，绝不回退 `session/new`）；**真实 `agy` 登录与桌面恢复尚未实装验证** |
+| 通用 ACP (`octarium-acp`) | 动态协商（依赖对端 `agent_capabilities.load_session`） | 视 `loadSession` 能力而定 | 否 | 协议未支持或身份不匹配时保留历史并明确失败 |
 
 Claude Code 的模型目录来自一次有界握手：启动 `--print` 子进程、只发送 `initialize`
 控制请求、读到应答即回收，不会开始或恢复任何会话。会话历史由 agent 自己写入

@@ -22,6 +22,8 @@
 | 会话与回合 | 在指定工作区激活独立运行时，验证新建、发送、完成、中断各自的结果；仅启动进程不算回合可用。 |
 | 设置与模型发现 | 记录模型目录来源，以及 `SettingsDiscovery::Offline`（无须激活会话）或 `Session`（需要活动会话）。图片输入按模型和显式证据判定，不能由目录可读或文本可发送推导。 |
 | 精确加载 | 按绑定的产品、工作区和原生会话身份加载已有会话；身份不符或加载失败时拒绝，不得改建新会话。能读历史不代表能激活该会话。 |
+| 退出证明与清理 | 实现 `has_pending_exit(session, generation)` 与 `has_pending_cleanup()`；工作线程 panic 或 `reap` 失败时仍需记录终态并触发 wake，不可把状态隐式卡在退出前。 |
+| 取消与回合终态 | 将“取消命令已被底层信道受理”与“当前回合收到终态确认（已完成/已取消/结果未知）”分离；收到取消后继续排空在途输出和权限清理，禁止取消泄漏到下一轮。 |
 
 下表与协议的 [`Capability::ALL`](../agents/protocol/src/capability.rs) 对应；每个能力位独立报，不得用同类能力替代。
 
@@ -49,7 +51,7 @@
 | `CommandTargets` | 按当前清单验证显式 Agent 命令目标，并在记录与恢复中保留原始别名。 |
 | `AutoApproveMode` | 由宿主执行的自动批准模式，作为会话模式选项暴露；声明能力不等于已启用。 |
 
-如果本次交付声明了可选运行时接口，还须分开报：`BoundedPoll`（有界事件抽取）、`AccountedPoll`（抽取时提供工作计量）、`QueueCustody`（交接时报告运行时持有的待发送内容）、`SubagentObserver`（独立投影子 Agent 活动）。这些不能由能力位推导，也不能代替相关能力位的行为验证。
+如果本次交付声明了可选运行时接口，还须分开报：`BoundedPoll`（有界事件抽取）、`AccountedPoll`（抽取时提供工作计量）、`QueueCustody`（交接时报告运行时持有的待发送内容）、`SubagentObserver`（独立投影子 Agent 活动）。同时需明确静态 `AgentProfile::recovery_support()`（默认按 `Capability::SavedHistory` 决定 `exact_native_load`）与动态 `AgentStartResult.negotiated_recovery`、`StartupFailureKind`、`ExitReason`（见 `octarium_agent_protocol::runtime`）的映射关系。这些不能由能力位推导，也不能代替相关能力位的行为验证。
 
 ## Terminal Agent 能力定义
 

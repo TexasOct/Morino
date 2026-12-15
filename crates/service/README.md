@@ -12,7 +12,7 @@ single local owner behind `octarium_api::Backend`.
 | `backend/compose.rs` | assembling the local backend from its adapters |
 | `backend/dispatch.rs`, `worker.rs`, `handle.rs` | admission, one worker thread, request handles |
 | `backend/state/`, `snapshot.rs` | authoritative mutable state and revision-barrier snapshots |
-| `backend/session/`, `runtime.rs`, `lifecycle.rs` | session bookkeeping and close preparation |
+| `backend/session/`, `runtime.rs`, `lifecycle.rs` | session bookkeeping, operation admission (`policy.rs`), recovery wiring, and close preparation |
 | `backend/queue/` | input queue and recovery claims |
 | `backend/history/`, `preview/` | history reads and read-only saved-file previews |
 | `backend/subagents/` | observation inspection and steering |
@@ -36,5 +36,5 @@ single local owner behind `octarium_api::Backend`.
 ## Verify
 
 ```sh
-cargo nextest run -p octarium-service --lib
+cargo test -p octarium-service --lib -- --test-threads=1
 ```

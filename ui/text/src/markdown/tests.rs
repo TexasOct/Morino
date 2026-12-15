@@ -417,3 +417,15 @@ fn image_source_host_deduplicates_fetches_and_isolates_scopes() {
     ));
     let _ = core.commit();
 }
+
+#[test]
+fn plain_markdown_without_mapped_blocks_omits_source_offsets_table() {
+    let source = "Just a **bold** paragraph.\n\n```rust\nfn main() {}\n```\n";
+    let prepared = prepare(source.into());
+    assert!(!prepared.has_offsets());
+    assert_eq!(prepared.mapped_source_range(0, 0..4), None);
+
+    let mapped = prepare("<b>raw</b>".into());
+    assert!(mapped.has_offsets());
+    assert_eq!(mapped.mapped_source_range(0, 0..3), Some(0..3));
+}

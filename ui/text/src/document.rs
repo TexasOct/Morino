@@ -144,6 +144,14 @@ impl TextDocument {
     pub fn streaming_stats(&self) -> Option<markdown::StreamingStats> {
         self.0.streaming.as_ref().map(|streaming| streaming.stats())
     }
+    pub fn is_streaming(&self) -> bool {
+        self.0.streaming.is_some()
+    }
+    pub fn settle(&self) {
+        if let Some(streaming) = &self.0.streaming {
+            streaming.settle();
+        }
+    }
 }
 
 #[cfg(test)]

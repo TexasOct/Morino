@@ -268,3 +268,23 @@ fn streaming_keeps_compensated_source_maps_for_reused_and_changed_blocks() {
         }
     }
 }
+
+#[test]
+fn settle_releases_retained_markdown_while_preserving_prepared_document() {
+    let first = "说明\n\n```rust\nlet a = 1;\n";
+    let second = format!("{first}```\n\n尾部");
+    let owner = StreamingMarkdown::new(first.into());
+    owner.prepared_markdown();
+    let next = owner.update(second.clone().into());
+    next.prepared_markdown();
+    assert!(next.retained.borrow().is_some());
+    assert!(next.previous.borrow().is_none());
+
+    next.settle();
+    assert!(next.retained.borrow().is_none());
+    assert!(next.previous.borrow().is_none());
+    assert_eq!(
+        next.prepared_markdown().document(),
+        prepare(second.into()).document()
+    );
+}

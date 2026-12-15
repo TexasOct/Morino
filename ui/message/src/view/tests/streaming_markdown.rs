@@ -15,7 +15,9 @@ thread_local! {
 #[component]
 fn StreamingMarkdownSection() -> impl IntoElement {
     let first = SOURCES.with_borrow(|sources| sources[0].clone());
-    let section = signal(row(812, 1, &first).sections[0].clone());
+    let mut initial = row(812, 1, &first).sections[0].clone();
+    initial.streaming = true;
+    let section = signal(initial);
     let document = section_document(section.read_only(), computed(|| true));
     effect(move || {
         let document = document.get();

@@ -16,6 +16,7 @@ use crate::image::{ImageRequest, MAX_ENCODED_BYTES, native::NativeRaster};
 /// Bounded per-host encoded-byte cache so streaming redraws never refetch images.
 const MAX_HOST_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_HOST_RASTERS: usize = 24;
+const MAX_HOST_RASTER_BYTES: usize = 32 * 1024 * 1024;
 
 pub type ImageLoadFuture = Pin<Box<dyn Future<Output = Result<ImageRequest, String>>>>;
 pub type ImageLoadSink = Rc<dyn Fn(&str, &str) -> ImageLoadFuture>;
@@ -80,15 +81,7 @@ impl ImageSourceHost {
     pub(crate) fn cache_raster(&self, src: &str, raster: Arc<NativeRaster>) {
         let cache_key = self.cache_key(src);
         let mut cache = self.cache.borrow_mut();
-        if !cache.rasters.contains_key(&cache_key) {
-            cache.raster_order.push_back(cache_key.clone());
-        }
-        cache.rasters.insert(cache_key, raster);
-        while cache.raster_order.len() > MAX_HOST_RASTERS {
-            if let Some(oldest) = cache.raster_order.pop_front() {
-                cache.rasters.remove(&oldest);
-            }
-        }
+        cache.insert_raster_within(cache_key, raster, MAX_HOST_RASTERS, MAX_HOST_RASTER_BYTES);
     }
 
     /// Resolve a non-`data:` target once per `(host, scope, src)`, deduplicating in-flight fetches.
@@ -160,6 +153,7 @@ struct ImageCache {
     total_bytes: usize,
     rasters: HashMap<String, Arc<NativeRaster>>,
     raster_order: VecDeque<String>,
+    raster_bytes: usize,
 }
 
 impl ImageCache {
@@ -174,6 +168,31 @@ impl ImageCache {
             {
                 self.requests.remove(&evict);
                 self.total_bytes = self.total_bytes.saturating_sub(evict_weight);
+            }
+        }
+    }
+
+    fn insert_raster_within(
+        &mut self,
+        cache_key: String,
+        raster: Arc<NativeRaster>,
+        max_count: usize,
+        max_bytes: usize,
+    ) {
+        let weight = raster.encoded_bytes();
+        if let Some(previous) = self.rasters.insert(cache_key.clone(), raster) {
+            self.raster_bytes = self.raster_bytes.saturating_sub(previous.encoded_bytes());
+        } else {
+            self.raster_order.push_back(cache_key);
+        }
+        self.raster_bytes = self.raster_bytes.saturating_add(weight);
+        while (self.raster_order.len() > max_count || self.raster_bytes > max_bytes)
+            && self.raster_order.len() > 1
+        {
+            if let Some(oldest) = self.raster_order.pop_front()
+                && let Some(removed) = self.rasters.remove(&oldest)
+            {
+                self.raster_bytes = self.raster_bytes.saturating_sub(removed.encoded_bytes());
             }
         }
     }
@@ -219,4 +238,26 @@ pub fn decode_data_image_uri(src: &str, alt: &str) -> Option<Result<ImageRequest
         mime.to_ascii_lowercase(),
         alt,
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_raster_cache_evicts_oldest_entries_beyond_byte_budget() {
+        let mut cache = ImageCache::default();
+        let make = |len: usize| Arc::new(NativeRaster::test_stub(len));
+        cache.insert_raster_within("first".into(), make(60), 10, 100);
+        cache.insert_raster_within("second".into(), make(50), 10, 100);
+        assert!(!cache.rasters.contains_key("first"));
+        assert!(cache.rasters.contains_key("second"));
+        assert_eq!(cache.raster_bytes, 50);
+
+        // A single raster exceeding budget still remains cached instead of thrashing.
+        cache.insert_raster_within("huge".into(), make(150), 10, 100);
+        assert!(!cache.rasters.contains_key("second"));
+        assert!(cache.rasters.contains_key("huge"));
+        assert_eq!(cache.raster_bytes, 150);
+    }
 }

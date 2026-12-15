@@ -92,7 +92,7 @@ pub(super) fn visual_icon(visual: ActivityVisual, open: bool, hovered: bool) -> 
 pub(super) fn header(
     row: ReadSignal<TranscriptRow>,
     disclosures: Disclosures,
-    current: Memo<Vec<TranscriptRow>>,
+    current: Memo<std::sync::Arc<Vec<TranscriptRow>>>,
     open: Memo<bool>,
     disclosable: Memo<bool>,
     grouped: Memo<bool>,

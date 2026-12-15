@@ -142,7 +142,7 @@ pub(super) fn has_copy(
 
 pub(super) fn copy_action(
     row: ReadSignal<TranscriptRow>,
-    current: Memo<Vec<TranscriptRow>>,
+    current: Memo<std::sync::Arc<Vec<TranscriptRow>>>,
     replies: Memo<std::collections::HashMap<RowId, Reply>>,
     copy: ViewCopy,
     footer: bool,

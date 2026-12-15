@@ -4,7 +4,7 @@
 //! come from Presentation/ActivityGroups, never UI matching. The view owns
 //! disclosure, focus and native geometry only.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use nsh_core::{
     element::{LayoutTransition, Spring},
@@ -91,7 +91,7 @@ pub struct TranscriptScrollAnchor {
 /// the row `each`: reply ownership is projected once, not searched per action.
 #[derive(Clone, Copy)]
 pub struct Reading {
-    current: Memo<Vec<TranscriptRow>>,
+    current: Memo<Arc<Vec<TranscriptRow>>>,
     replies: Memo<HashMap<RowId, reply::Reply>>,
     tail: ReadSignal<Rc<RefCell<TailTracker>>>,
     turn_breaks: Memo<std::collections::HashSet<RowId>>,
@@ -107,6 +107,10 @@ struct TailTracker {
 
 impl Reading {
     pub fn new(current: Memo<Vec<TranscriptRow>>) -> Self {
+        Self::from_arc(computed(move || Arc::new(current.get())))
+    }
+
+    pub fn from_arc(current: Memo<Arc<Vec<TranscriptRow>>>) -> Self {
         let flight = use_context::<SendFlightHost>();
         let expecting_fresh = flight.is_some_and(|host| host.expecting_fresh_user.get_untracked());
         let initial_rows = current.with_untracked(|rows| {
@@ -214,7 +218,7 @@ pub fn message_row(
 fn row_in_context(
     row: ReadSignal<TranscriptRow>,
     disclosures: Disclosures,
-    current: Memo<Vec<TranscriptRow>>,
+    current: Memo<Arc<Vec<TranscriptRow>>>,
     replies: Memo<HashMap<RowId, reply::Reply>>,
     tail: ReadSignal<Rc<RefCell<TailTracker>>>,
     style_kind: RowStyle,
@@ -244,7 +248,7 @@ fn row_in_context(
 fn standard_message(
     row: ReadSignal<TranscriptRow>,
     disclosures: Disclosures,
-    current: Memo<Vec<TranscriptRow>>,
+    current: Memo<Arc<Vec<TranscriptRow>>>,
     replies: Memo<HashMap<RowId, reply::Reply>>,
     tail: ReadSignal<Rc<RefCell<TailTracker>>>,
     style_kind: RowStyle,
@@ -749,10 +753,9 @@ fn standard_message(
                                             )
                                         },
                                     )
-                                    .keys(move || {
-                                        children_rows.with(|rows| {
-                                            rows.iter().map(|child| child.id).collect::<Vec<_>>()
-                                        })
+                                    .key_at(move |index| {
+                                        children_rows
+                                            .with(|rows| rows.get(index).map(|child| child.id))
                                     })
                                     .viewport(ListViewport::Parent)
                                     .estimated_item_size(px(26.0))
@@ -941,7 +944,7 @@ fn sync_tail(rows: &[TranscriptRow], tail: &RefCell<TailTracker>, expecting_fres
 
 fn user_message(
     row: ReadSignal<TranscriptRow>,
-    current: Memo<Vec<TranscriptRow>>,
+    current: Memo<Arc<Vec<TranscriptRow>>>,
     disclosures: Disclosures,
     tail: ReadSignal<Rc<RefCell<TailTracker>>>,
     style_kind: RowStyle,
@@ -1177,7 +1180,7 @@ fn user_copy_sources(row: &TranscriptRow) -> Vec<(crate::rows::SectionKey, std::
 fn section_body(
     section: ReadSignal<Section>,
     row: ReadSignal<TranscriptRow>,
-    current: Memo<Vec<TranscriptRow>>,
+    current: Memo<Arc<Vec<TranscriptRow>>>,
     style_kind: RowStyle,
     copy: ViewCopy,
     payload: Memo<bool>,
@@ -1188,16 +1191,21 @@ fn section_body(
     let key = section.get_untracked().key;
     let wrap = signal(true);
     let formatted = signal(false);
+    let formatted_text = computed(move || {
+        section.with(|s| {
+            s.formatted_display()
+                .map(|formatted| Arc::<str>::from(formatted.as_ref()))
+        })
+    });
     let json_switch = computed(move || {
         payload.get()
-            && section.with(|s| {
-                matches!(&s.kind, ReadingKind::Code(Some(lang)) if lang == "json")
-                    && s.formatted.is_some()
-            })
+            && section.with(|s| matches!(&s.kind, ReadingKind::Code(Some(lang)) if lang == "json"))
+            && formatted_text.with(Option::is_some)
     });
-    let document = section_document(
+    let document = section_document_with_formatted(
         section,
         computed(move || !json_switch.get() || formatted.get()),
+        Some(formatted_text),
     );
     let kind = computed(move || section.with(|section| section.kind.clone()));
     let file_host = use_context::<FileOpenHost>();
@@ -1406,7 +1414,7 @@ fn payload_toggle(
 fn section_copy(
     section: ReadSignal<Section>,
     row: ReadSignal<TranscriptRow>,
-    current: Memo<Vec<TranscriptRow>>,
+    current: Memo<Arc<Vec<TranscriptRow>>>,
     style_kind: RowStyle,
     copy: ViewCopy,
     visible: impl Fn() -> bool + 'static,
@@ -1481,10 +1489,24 @@ fn section_copy(
 /// Labels, tool state, image occurrences and layout kinds remain reactive in
 /// their own branches without replacing the immutable text request. NSH 0.5.1
 /// computed equality is the boundary; this is owner-local, not a global cache.
+#[cfg_attr(not(test), allow(dead_code))]
 fn section_document(section: ReadSignal<Section>, formatted: Memo<bool>) -> Memo<TextDocument> {
+    section_document_with_formatted(section, formatted, None)
+}
+
+fn section_document_with_formatted(
+    section: ReadSignal<Section>,
+    formatted: Memo<bool>,
+    formatted_text: Option<Memo<Option<Arc<str>>>>,
+) -> Memo<TextDocument> {
     let key = section.get_untracked().key;
     let display_key = format!("section-{key:?}");
     let source = computed(move || {
+        if formatted.get()
+            && let Some(cached) = formatted_text.and_then(|cached| cached.get())
+        {
+            return cached;
+        }
         section.with(|section| {
             if formatted.get() {
                 section.formatted.as_ref().unwrap_or(&section.text).clone()
@@ -1493,6 +1515,7 @@ fn section_document(section: ReadSignal<Section>, formatted: Memo<bool>) -> Memo
             }
         })
     });
+    let is_streaming = computed(move || section.with(|section| section.streaming));
     let context = computed(move || section.with(|section| section.markdown_context.clone()));
     let context_key = format!("{display_key}-context");
     let context = computed(move || {
@@ -1505,16 +1528,25 @@ fn section_document(section: ReadSignal<Section>, formatted: Memo<bool>) -> Memo
     let retained = std::cell::RefCell::new(None::<TextDocument>);
     computed(move || {
         let source = source.get().into();
+        let streaming = is_streaming.get();
         context.with(|context| {
             if let Some(context) = context {
                 *retained.borrow_mut() = None;
                 TextDocument::new_fragment(display_key.clone(), source, context)
-            } else {
+            } else if streaming {
                 let previous = retained.borrow().clone();
                 let document =
                     TextDocument::new_streaming(display_key.clone(), source, previous.as_ref());
                 *retained.borrow_mut() = Some(document.clone());
                 document
+            } else {
+                if let Some(previous) = retained.borrow_mut().take()
+                    && previous.source() == &source
+                {
+                    previous.settle();
+                    return previous;
+                }
+                TextDocument::new(display_key.clone(), source)
             }
         })
     })

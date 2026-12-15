@@ -24,7 +24,7 @@ pub fn image_decodes() -> usize {
     IMAGE_DECODES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-mod json;
+pub(crate) mod json;
 #[cfg(test)]
 mod tests;
 
@@ -86,15 +86,10 @@ impl Content {
     fn new(kind: ContentKind, text: SharedString) -> Self {
         let markdown =
             kind == ContentKind::Text && octarium_ui_text::prose::has_markdown_structure(&text);
-        let formatted = (kind == ContentKind::Json)
-            .then(|| json::formatted(&text))
-            .flatten()
-            .filter(|formatted| formatted.as_str() != text.as_ref())
-            .map(SharedString::from);
         Self {
             kind,
             text,
-            formatted,
+            formatted: None,
             language: matches!(kind, ContentKind::Json | ContentKind::IncompleteJson)
                 .then(|| SharedString::from("json")),
             markdown,

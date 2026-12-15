@@ -4,7 +4,7 @@
 //! every step. What is retained is the native conversion of closed top-level
 //! blocks whose source prefix and AST are proven unchanged.
 use std::{
-    cell::{Cell, OnceCell},
+    cell::{Cell, OnceCell, RefCell},
     rc::Rc,
     sync::Arc,
 };
@@ -31,9 +31,10 @@ pub struct StreamingStats {
 /// source and prepared document.
 pub struct StreamingMarkdown {
     source: SharedString,
-    previous: Option<Arc<native::RetainedMarkdown>>,
+    previous: RefCell<Option<Arc<native::RetainedMarkdown>>>,
     prepared: OnceCell<Arc<PreparedMarkdown>>,
-    retained: OnceCell<Option<Arc<native::RetainedMarkdown>>>,
+    retained: RefCell<Option<Arc<native::RetainedMarkdown>>>,
+    settled: Cell<bool>,
     stats: Rc<Cell<StreamingStats>>,
 }
 
@@ -41,9 +42,10 @@ impl StreamingMarkdown {
     pub fn new(source: SharedString) -> Rc<Self> {
         Rc::new(Self {
             source,
-            previous: None,
+            previous: RefCell::new(None),
             prepared: OnceCell::new(),
-            retained: OnceCell::new(),
+            retained: RefCell::new(None),
+            settled: Cell::new(false),
             stats: Rc::new(Cell::new(StreamingStats::default())),
         })
     }
@@ -54,7 +56,7 @@ impl StreamingMarkdown {
     pub fn update(&self, source: SharedString) -> Rc<Self> {
         let appended =
             source.len() >= self.source.len() && source.as_str().starts_with(self.source.as_str());
-        let retained = self.retained.get().and_then(Option::as_ref).cloned();
+        let retained = self.retained.borrow().clone();
         let previous = match (&retained, appended) {
             (Some(retained), true) => Some(retained.clone()),
             (Some(_), false) => {
@@ -67,11 +69,19 @@ impl StreamingMarkdown {
         };
         Rc::new(Self {
             source,
-            previous,
+            previous: RefCell::new(previous),
             prepared: OnceCell::new(),
-            retained: OnceCell::new(),
+            retained: RefCell::new(None),
+            settled: Cell::new(false),
             stats: self.stats.clone(),
         })
+    }
+
+    /// Release retained AST/block caches once the owning section has settled.
+    pub fn settle(&self) {
+        self.settled.set(true);
+        *self.previous.borrow_mut() = None;
+        *self.retained.borrow_mut() = None;
     }
 
     pub fn source(&self) -> &SharedString {
@@ -82,8 +92,17 @@ impl StreamingMarkdown {
     pub fn prepared_markdown(&self) -> &PreparedMarkdown {
         self.prepared
             .get_or_init(|| {
+                let previous = self.previous.borrow_mut().take();
+                if self.settled.get() {
+                    let prepared = native::prepare(self.source.clone());
+                    let mut stats = self.stats.get();
+                    stats.preparations += 1;
+                    stats.prepared_blocks += prepared.document().blocks.len() as u64;
+                    self.stats.set(stats);
+                    return Arc::new(prepared);
+                }
                 let (prepared, retained, report) =
-                    native::prepare_streaming(self.source.clone(), self.previous.as_deref());
+                    native::prepare_streaming(self.source.clone(), previous.as_deref());
                 let mut stats = self.stats.get();
                 stats.preparations += 1;
                 stats.reused_blocks += report.reused_blocks as u64;
@@ -92,12 +111,7 @@ impl StreamingMarkdown {
                     stats.invalidations += 1;
                 }
                 self.stats.set(stats);
-                // Store outside `debug_assert!`: release builds must retain too.
-                let retained = self.retained.set(retained.map(Arc::new));
-                debug_assert!(
-                    retained.is_ok(),
-                    "streaming preparation stores its retention once"
-                );
+                *self.retained.borrow_mut() = retained.map(Arc::new);
                 Arc::new(prepared)
             })
             .as_ref()

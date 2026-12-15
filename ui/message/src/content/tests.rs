@@ -219,3 +219,28 @@ fn image_payload_prepares_bytes_and_keeps_the_placeholder_when_unusable() {
     }
     assert_eq!(absent[0].kind, ContentKind::Text);
 }
+
+#[test]
+fn json_content_defers_formatted_copy_until_section_display_request() {
+    let raw = r#"{"b":2,"a":1}"#;
+    let content = Content::arguments(&json!({"b": 2, "a": 1}), raw);
+    assert_eq!(content.kind, ContentKind::Json);
+    assert!(content.formatted().is_none());
+
+    let section = crate::rows::Section {
+        key: (crate::rows::RowId::new(1, crate::presentation::DisplayKey(1)), None, 0, 0),
+        presentation: crate::rows::SectionPresentation::Code,
+        streaming: false,
+        label: String::new(),
+        text: content.text.clone(),
+        kind: octarium_ui_text::native::ReadingKind::Code(Some("json".into())),
+        formatted: content.formatted().map(std::sync::Arc::from),
+        markdown_context: None,
+        image: None,
+        file: None,
+    };
+    assert_eq!(
+        section.formatted_display().as_deref(),
+        Some("{\n  \"b\": 2,\n  \"a\": 1\n}")
+    );
+}

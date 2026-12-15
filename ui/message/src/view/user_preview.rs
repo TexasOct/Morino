@@ -12,7 +12,7 @@ const PREVIEW_HEIGHT: f32 = dimension::USER_PREVIEW_LINES as f32 * typography::B
 pub(super) fn body(
     row: ReadSignal<TranscriptRow>,
     disclosures: Disclosures,
-    current: Memo<Vec<TranscriptRow>>,
+    current: Memo<std::sync::Arc<Vec<TranscriptRow>>>,
     copy: ViewCopy,
     content: impl IntoElement,
 ) -> View {

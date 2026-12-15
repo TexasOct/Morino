@@ -46,6 +46,24 @@ struct SourceOffsets {
     original: Vec<usize>,
 }
 impl SourceOffsets {
+    fn normalize_text(source: &str) -> std::borrow::Cow<'_, str> {
+        if !source.contains('\r') {
+            return std::borrow::Cow::Borrowed(source);
+        }
+        let mut normalized = String::with_capacity(source.len());
+        let mut chars = source.char_indices().peekable();
+        while let Some((_, ch)) = chars.next() {
+            if ch == '\r' {
+                if chars.peek().is_some_and(|(_, next)| *next == '\n') {
+                    chars.next();
+                }
+                normalized.push('\n');
+            } else {
+                normalized.push(ch);
+            }
+        }
+        std::borrow::Cow::Owned(normalized)
+    }
     fn normalize(source: &str) -> (String, Self) {
         let mut normalized = String::with_capacity(source.len());
         let mut original = vec![0];
@@ -239,7 +257,7 @@ pub struct PreparedMarkdown {
     source: SharedString,
     document: Document,
     mapped: Arc<Vec<MappedEntry>>,
-    offsets: Arc<SourceOffsets>,
+    offsets: Option<Arc<SourceOffsets>>,
 }
 impl PreparedMarkdown {
     pub fn source(&self) -> &SharedString {
@@ -247,6 +265,10 @@ impl PreparedMarkdown {
     }
     pub fn document(&self) -> &Document {
         &self.document
+    }
+    #[cfg(test)]
+    pub(super) fn has_offsets(&self) -> bool {
+        self.offsets.is_some()
     }
     /// Map a UTF-8 display range in an HTML/reference-compensated block back to
     /// the document's original source. Native selection does not provide these
@@ -256,10 +278,11 @@ impl PreparedMarkdown {
         block_start: usize,
         selected: std::ops::Range<usize>,
     ) -> Option<std::ops::Range<usize>> {
+        let offsets = self.offsets.as_ref()?;
         let entry = self
             .mapped
             .iter()
-            .find(|entry| self.offsets.original.get(entry.range.start) == Some(&block_start))?;
+            .find(|entry| offsets.original.get(entry.range.start) == Some(&block_start))?;
         // Alert entries expose exactly the marker-free projection rendered by
         // NSH, but all returned bytes still address the immutable source.
         let block = entry
@@ -267,8 +290,7 @@ impl PreparedMarkdown {
             .as_ref()
             .map_or(&entry.block, |(_, block)| block);
         let range = block.source_range(selected)?;
-        self.offsets
-            .range(entry.range.start + range.start..entry.range.start + range.end)
+        offsets.range(entry.range.start + range.start..entry.range.start + range.end)
     }
     pub fn render(&self, key: &str, file_host: Option<FileOpenHost>) -> TextViewElement {
         text_view()
@@ -405,11 +427,20 @@ fn prepare_input(
     previous: Option<&RetainedMarkdown>,
     retain: bool,
 ) -> (PreparedMarkdown, Option<RetainedMarkdown>, PrepareReport) {
-    // Parse exactly NSH's normalized input; retain original fragment boundaries
-    // separately so appended definitions cannot become source-copy coordinates.
-    let (normalized, _) = SourceOffsets::normalize(&parser_source);
-    let (_, offsets) = SourceOffsets::normalize(&source);
-    let definitions = definitions.unwrap_or_else(|| super::definitions(&normalized));
+    // Parse exactly NSH's normalized input once; only materialize the byte-map
+    // table when compensated blocks actually exist.
+    let normalized = SourceOffsets::normalize_text(&parser_source);
+    let mut options = ::markdown::ParseOptions::gfm();
+    options.constructs.math_text = true;
+    options.constructs.math_flow = true;
+    let root = ::markdown::to_mdast(&normalized, &options).ok();
+    let definitions = definitions.unwrap_or_else(|| {
+        std::sync::Arc::new(std::sync::Mutex::new(
+            root.as_ref()
+                .map(|root| super::definitions_from_root(root, &normalized))
+                .unwrap_or_default(),
+        ))
+    });
     // Link definitions resolve globally and can change earlier visible blocks;
     // compare the complete definitions snapshot before retaining anything.
     let definitions_now =
@@ -456,13 +487,10 @@ fn prepare_input(
             }
         }
     }
-    let mut options = ::markdown::ParseOptions::gfm();
-    options.constructs.math_text = true;
-    options.constructs.math_flow = true;
-    let root = ::markdown::to_mdast(&normalized, &options).ok();
     if let Some(root) = &root {
         collect(root, &normalized, &definitions, &mut mapped, false);
     }
+    let offsets = (!mapped.is_empty()).then(|| Arc::new(SourceOffsets::normalize(&source).1));
     let source_text: &str = &source;
     let footnotes = root.as_ref().is_some_and(has_footnotes);
     let mut retained = HashMap::new();
@@ -532,7 +560,7 @@ fn prepare_input(
             source,
             document,
             mapped: Arc::new(mapped),
-            offsets: Arc::new(offsets),
+            offsets,
         },
         next,
         report,

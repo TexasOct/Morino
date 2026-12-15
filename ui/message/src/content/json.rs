@@ -4,7 +4,7 @@
 //! intact. Invalid/partial input has no derived view and remains original text.
 use serde_json::Value;
 
-pub(super) fn formatted(source: &str) -> Option<String> {
+pub(crate) fn formatted(source: &str) -> Option<String> {
     serde_json::from_str::<Value>(source).ok()?;
     Some(format_valid(source))
 }

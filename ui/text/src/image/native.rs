@@ -28,6 +28,23 @@ pub(crate) struct NativeRaster {
     _reservation: super::Reservation,
 }
 
+impl NativeRaster {
+    pub(crate) fn encoded_bytes(&self) -> usize {
+        self.uri.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_stub(encoded_len: usize) -> Self {
+        Self {
+            uri: "a".repeat(encoded_len).into(),
+            width: 1,
+            height: 1,
+            metadata: String::new(),
+            _reservation: super::test_empty_reservation(),
+        }
+    }
+}
+
 // Fail explicitly rather than allowing PNG or base64 transport to grow without
 // bound. This is separate from the original 32 MiB source-admission limit.
 const MAX_NATIVE_PNG_BYTES: usize = 80 * 1024 * 1024;

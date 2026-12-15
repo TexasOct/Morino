@@ -24,6 +24,7 @@ pub use crate::prose::has_markdown_structure;
 
 type Definitions = std::sync::Arc<std::sync::Mutex<references::DocumentDefinitions>>;
 
+#[cfg(test)]
 fn definitions(source: &str) -> Definitions {
     std::sync::Arc::new(std::sync::Mutex::new(definition_sources(source)))
 }
@@ -70,12 +71,8 @@ fn chunk_ranges(source_len: usize, boundaries: &[usize]) -> Vec<std::ops::Range<
 
 /// Parse once per source change: definitions plus the top-level block
 /// boundaries the chunk plan is built from.
-fn document_plan(source: &str) -> (references::DocumentDefinitions, Vec<std::ops::Range<usize>>) {
-    let mut options = ::markdown::ParseOptions::gfm();
-    options.constructs.math_text = true;
-    options.constructs.math_flow = true;
+fn definitions_from_root(root: &Node, source: &str) -> references::DocumentDefinitions {
     let mut definitions = references::DocumentDefinitions::default();
-    let mut boundaries = Vec::new();
     fn collect(node: &Node, source: &str, out: &mut references::DocumentDefinitions) {
         if let Node::Definition(definition) = node {
             if let Some(position) = node.position()
@@ -89,8 +86,18 @@ fn document_plan(source: &str) -> (references::DocumentDefinitions, Vec<std::ops
             }
         }
     }
+    collect(root, source, &mut definitions);
+    definitions
+}
+
+fn document_plan(source: &str) -> (references::DocumentDefinitions, Vec<std::ops::Range<usize>>) {
+    let mut options = ::markdown::ParseOptions::gfm();
+    options.constructs.math_text = true;
+    options.constructs.math_flow = true;
+    let mut definitions = references::DocumentDefinitions::default();
+    let mut boundaries = Vec::new();
     if let Ok(root) = ::markdown::to_mdast(source, &options) {
-        collect(&root, source, &mut definitions);
+        definitions = definitions_from_root(&root, source);
         if let Some(children) = root.children() {
             for child in children {
                 if let Some(position) = child.position() {
@@ -102,6 +109,7 @@ fn document_plan(source: &str) -> (references::DocumentDefinitions, Vec<std::ops
     (definitions, chunk_ranges(source.len(), &boundaries))
 }
 
+#[cfg(test)]
 fn definition_sources(source: &str) -> references::DocumentDefinitions {
     document_plan(source).0
 }

@@ -150,7 +150,7 @@ pub(super) fn conversation(context: ConversationContext) -> AnyElement {
     let rows = computed(move || {
         session
             .get()
-            .map(|row| row.transcript.as_ref().clone())
+            .map(|row| row.transcript.clone())
             .unwrap_or_default()
     });
     let transcript_ref = element_ref();

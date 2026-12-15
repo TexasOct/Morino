@@ -387,9 +387,10 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
                     && t.text.as_str() == raw_input.text.as_ref())
             );
             press(&mut core, &mut m, format);
+            let formatted_input = raw_input.formatted_display().unwrap();
             assert!(m.texts.iter().any(|(&id, t)| !m.retired.contains(&id)
                 && m.within(id, input_region)
-                && Some(t.text.as_str()) == raw_input.formatted.as_deref()));
+                && t.text.as_str() == formatted_input.as_ref()));
             assert!(
                 !m.styles[&surface].overflow_hidden,
                 "outer focus not clipped"
@@ -443,10 +444,10 @@ fn mounted_tool_payloads_have_distinct_regions_and_exact_literal_text_copy_and_r
             m.collect(&mut core);
             assert!(!m.retired.contains(&literal) && !m.retired.contains(&header));
             assert!(m.origin(surface).0 + m.frames[&surface].size.width.0 <= resized + 0.2);
-            let formatted_text = raw_input.formatted.as_deref().unwrap();
+            let formatted_text = raw_input.formatted_display().unwrap();
             assert!(m.texts.iter().any(|(&id, t)| !m.retired.contains(&id)
                 && m.within(id, input_region)
-                && t.text.as_str() == formatted_text));
+                && t.text.as_str() == formatted_text.as_ref()));
             press(&mut core, &mut m, output_wrap);
             let unwrapped = *m
                 .texts

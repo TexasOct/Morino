@@ -92,7 +92,7 @@ impl Budget {
     }
 }
 
-struct Reservation {
+pub(crate) struct Reservation {
     budget: Arc<Budget>,
     bytes: usize,
 }
@@ -110,6 +110,17 @@ impl Reservation {
 impl Drop for Reservation {
     fn drop(&mut self) {
         self.budget.bytes.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_empty_reservation() -> Reservation {
+    Reservation {
+        budget: Arc::new(Budget {
+            bytes: AtomicUsize::new(0),
+            limit: 0,
+        }),
+        bytes: 0,
     }
 }
 

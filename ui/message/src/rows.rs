@@ -81,6 +81,18 @@ impl Section {
     pub(crate) fn is_attachment(&self) -> bool {
         self.image.is_some() || self.file.is_some()
     }
+
+    pub fn formatted_display(&self) -> Option<std::borrow::Cow<'_, str>> {
+        if let Some(formatted) = &self.formatted {
+            return Some(std::borrow::Cow::Borrowed(formatted.as_ref()));
+        }
+        if matches!(&self.kind, ReadingKind::Code(Some(lang)) if lang == "json") {
+            return crate::content::json::formatted(&self.text)
+                .filter(|formatted| formatted.as_str() != self.text.as_ref())
+                .map(std::borrow::Cow::Owned);
+        }
+        None
+    }
 }
 
 impl PartialEq for Section {

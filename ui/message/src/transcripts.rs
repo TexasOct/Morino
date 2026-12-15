@@ -21,6 +21,12 @@ use crate::{
     rows::{self, TranscriptRow},
 };
 
+struct CommittedCache {
+    entries: Vec<octarium_domain::session::history::SessionEntry>,
+    conversation: octarium_domain::ConversationState,
+    committed_ids: std::collections::HashSet<String>,
+}
+
 struct Projector {
     scope: (ServiceId, Option<u64>),
     namespace: u64,
@@ -35,6 +41,7 @@ struct Projector {
     prose: viewport::ProseIndex,
     committed_entries: viewport::CommittedEntries,
     prose_revision: Option<StoredRevision>,
+    committed_cache: Option<Arc<CommittedCache>>,
 }
 
 impl Projector {
@@ -52,6 +59,7 @@ impl Projector {
             prose: viewport::ProseIndex::default(),
             committed_entries: viewport::CommittedEntries::default(),
             prose_revision: None,
+            committed_cache: None,
         }
     }
 }
@@ -122,6 +130,7 @@ impl Transcripts {
         let identity = snapshot.opening.as_ref().map(|opening| opening.incarnation);
         let projector = self.projector(service, snapshot, identity);
         projector.trail = history::Trail::default();
+        projector.committed_cache = None;
         self.project_read(
             service,
             snapshot,
@@ -210,62 +219,95 @@ impl Transcripts {
         identity: u64,
     ) -> (Arc<Vec<TranscriptRow>>, HistoryJoin) {
         let (pages, _reader) = revisions;
-        let projector = self.projector(service, snapshot, Some(identity));
         let join = if committed.is_empty() {
             HistoryJoin::NoBoundary
         } else {
             HistoryJoin::Joined { missing: false }
         };
-        let mut conversation = octarium_domain::ConversationState::default();
-        let _ = conversation.apply_history_batch(
-            octarium_domain::session::history::HistoryBatch {
+        let capture_viewports = self.capture_viewports;
+        let projector = self.projector(service, snapshot, Some(identity));
+        let cache_hit = projector
+            .committed_cache
+            .as_ref()
+            .is_some_and(|cache| cache.entries.as_slice() == committed);
+        if !cache_hit {
+            let mut conversation = octarium_domain::ConversationState::default();
+            let _ = conversation.apply_history_batch(
+                octarium_domain::session::history::HistoryBatch {
+                    entries: committed.to_vec(),
+                    leaf_id: committed.last().and_then(|entry| entry.meta.id.clone()),
+                    usage: None,
+                    hooks: Vec::new(),
+                    hook_retention: None,
+                },
+                octarium_domain::session::conversation::HistoryApplyMode::Full,
+            );
+            let committed_ids: std::collections::HashSet<String> = committed
+                .iter()
+                .filter_map(|entry| entry.meta.id.clone())
+                .collect();
+            projector.committed_cache = Some(Arc::new(CommittedCache {
                 entries: committed.to_vec(),
-                leaf_id: committed.last().and_then(|entry| entry.meta.id.clone()),
-                usage: None,
-                hooks: Vec::new(),
-                hook_retention: None,
-            },
-            octarium_domain::session::conversation::HistoryApplyMode::Full,
+                conversation,
+                committed_ids,
+            }));
+        }
+        let cache = Arc::clone(
+            projector
+                .committed_cache
+                .as_ref()
+                .expect("committed cache initialized"),
         );
         // The published window is a moving suffix: append only what the client
         // has not committed yet, by native id. Messages already owned keep their
         // position, so a sliding window can never repeat, reorder or unload rows.
-        let committed_ids: std::collections::HashSet<&str> = committed
-            .iter()
-            .filter_map(|entry| entry.meta.id.as_deref())
-            .collect();
         let (timeline, sequences, completed) = merge_committed_timeline(
-            &conversation.timeline,
+            &cache.conversation.timeline,
             &snapshot.conversation.timeline,
             &snapshot.conversation.timeline_sequences,
             &snapshot.transcript.completed,
         );
-        let mut history_entries = conversation.history_entries.clone();
-        history_entries.extend(
-            snapshot
-                .conversation
-                .history_entries
-                .iter()
-                .filter(|meta| {
-                    meta.id
-                        .as_deref()
-                        .is_none_or(|id| !committed_ids.contains(id))
-                })
-                .cloned(),
-        );
-        let mut activities = conversation.activities.clone();
-        activities.extend(
-            snapshot
-                .conversation
-                .activities
-                .iter()
-                .map(|(key, item)| (key.clone(), item.clone())),
-        );
+        let has_extra_history = snapshot.conversation.history_entries.iter().any(|meta| {
+            meta.id
+                .as_deref()
+                .is_none_or(|id| !cache.committed_ids.contains(id))
+        });
+        let extra_history = has_extra_history.then(|| {
+            let mut history_entries = cache.conversation.history_entries.clone();
+            history_entries.extend(
+                snapshot
+                    .conversation
+                    .history_entries
+                    .iter()
+                    .filter(|meta| {
+                        meta.id
+                            .as_deref()
+                            .is_none_or(|id| !cache.committed_ids.contains(id))
+                    })
+                    .cloned(),
+            );
+            history_entries
+        });
+        let extra_activities = (!snapshot.conversation.activities.is_empty()).then(|| {
+            let mut activities = cache.conversation.activities.clone();
+            activities.extend(
+                snapshot
+                    .conversation
+                    .activities
+                    .iter()
+                    .map(|(key, item)| (key.clone(), item.clone())),
+            );
+            activities
+        });
         let mut read = TranscriptRead::from_snapshot(snapshot);
         read.timeline = &timeline;
-        read.history_entries = &history_entries;
+        read.history_entries = extra_history
+            .as_deref()
+            .unwrap_or(&cache.conversation.history_entries);
         read.timeline_sequences = &sequences;
-        read.activities = &activities;
+        read.activities = extra_activities
+            .as_ref()
+            .unwrap_or(&cache.conversation.activities);
         read.completed = &completed;
         read.sources = TranscriptRevision::Paged {
             revision: snapshot.transcript.sources,
@@ -274,9 +316,8 @@ impl Transcripts {
                 .map_or(0, |window| window.timeline_start),
             pages,
         };
-        let _ = projector;
         (
-            self.project_read(service, snapshot, read, Some(identity)),
+            project_projector_read(capture_viewports, projector, snapshot, read),
             join,
         )
     }
@@ -334,6 +375,7 @@ impl Transcripts {
             projector.prose = viewport::ProseIndex::default();
             projector.committed_entries.clear();
             projector.prose_revision = None;
+            projector.committed_cache = None;
             projector.dirty = true;
         }
     }
@@ -362,6 +404,7 @@ impl Transcripts {
             projector.prose = viewport::ProseIndex::default();
             projector.committed_entries.clear();
             projector.prose_revision = None;
+            projector.committed_cache = None;
             projector.dirty = true;
         }
     }
@@ -436,6 +479,16 @@ impl Transcripts {
     ) -> Arc<Vec<TranscriptRow>> {
         let capture_viewports = self.capture_viewports;
         let projector = self.projector(service, snapshot, identity);
+        project_projector_read(capture_viewports, projector, snapshot, read)
+    }
+}
+
+fn project_projector_read(
+    capture_viewports: bool,
+    projector: &mut Projector,
+    snapshot: &SessionSnapshot,
+    read: TranscriptRead<'_>,
+) -> Arc<Vec<TranscriptRow>> {
         let observed = projector.presentation.update_read(read, |_, _| true);
         let rebuild = observed || projector.dirty;
         let old_rows = (capture_viewports && rebuild).then(|| projector.rows.clone());
@@ -528,7 +581,6 @@ impl Transcripts {
             }
         }
         projector.rows.clone()
-    }
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -625,18 +677,23 @@ fn merge_committed_timeline(
                 if let (
                     octarium_domain::TimelineItem::HistoryMessage(committed_msg),
                     octarium_domain::TimelineItem::HistoryMessage(snap_msg),
-                ) = (&mut merged_item, snap_item)
+                ) = (&merged_item, snap_item)
                 {
-                    if committed_msg.observation_sequence.is_none()
-                        && snap_msg.observation_sequence.is_some()
-                    {
-                        committed_msg.observation_sequence = snap_msg.observation_sequence;
-                    }
-                    if committed_msg.block_sequences.is_empty()
+                    let need_obs = committed_msg.observation_sequence.is_none()
+                        && snap_msg.observation_sequence.is_some();
+                    let need_blocks = committed_msg.block_sequences.is_empty()
                         && !snap_msg.block_sequences.is_empty()
-                        && committed_msg.blocks.len() == snap_msg.blocks.len()
+                        && committed_msg.blocks.len() == snap_msg.blocks.len();
+                    if (need_obs || need_blocks)
+                        && let octarium_domain::TimelineItem::HistoryMessage(committed_mut) =
+                            &mut merged_item
                     {
-                        committed_msg.block_sequences = snap_msg.block_sequences.clone();
+                        if need_obs {
+                            committed_mut.observation_sequence = snap_msg.observation_sequence;
+                        }
+                        if need_blocks {
+                            committed_mut.block_sequences = snap_msg.block_sequences.clone();
+                        }
                     }
                 }
                 let merged_idx = timeline.len();

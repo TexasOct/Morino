@@ -7,7 +7,7 @@ mod tests;
 pub use preview::captured_reading;
 mod state;
 
-use std::{collections::HashMap, rc::Rc, time::Instant};
+use std::{collections::HashMap, rc::Rc, sync::Arc, time::Instant};
 
 use nsh_core::prelude::*;
 use octarium_api::{ErrorCode, SessionKey};
@@ -183,7 +183,7 @@ pub struct ReadingViewportReady(pub std::rc::Rc<dyn Fn()>);
 
 pub struct TranscriptContext {
     pub source: Memo<Option<ReadingSource>>,
-    pub rows: Memo<Vec<TranscriptRow>>,
+    pub rows: Memo<Arc<Vec<TranscriptRow>>>,
     pub reading: ReadingState,
     /// Pause automatic scroll and paging while a mounted reading is parked.
     pub active: Option<Memo<bool>>,
@@ -253,7 +253,7 @@ fn transcript_inner<Feedback: IntoElement>(
     // A replacement source starts at its own reading position; the first scroll
     // event corrects this before it can hide a needed jump control.
     at_latest.set(true);
-    let reading = Reading::new(rows);
+    let reading = Reading::from_arc(rows);
     let last_geometry = signal(None::<paging::ScrollGeometry>);
     let viewable = signal(None::<(usize, usize)>);
     let at_start = signal(true);
@@ -1260,7 +1260,8 @@ fn transcript_inner<Feedback: IntoElement>(
 
     // Row mutations mark layout activity and request at most one tail pin while
     // following. A follow request from composer/jump resets the anchor first.
-    let last_rows: std::cell::RefCell<Option<Vec<TranscriptRow>>> = std::cell::RefCell::new(None);
+    let last_rows: std::cell::RefCell<Option<Arc<Vec<TranscriptRow>>>> =
+        std::cell::RefCell::new(None);
     let last_follow_request = std::cell::Cell::new(follow_request.get_untracked());
     let active_follow_was = std::cell::Cell::new(false);
     let mutation_controller = controller.clone();
@@ -1274,19 +1275,19 @@ fn transcript_inner<Feedback: IntoElement>(
         let source_now = source.get();
         // Any row replacement or growth changes transcript extent, including a
         // first assistant body above the live work footer. Keeping the previous
-        // immutable rows alive makes this a cheap identity comparison and
-        // avoids pointer-reuse aliasing in a hash.
+        // immutable rows Arc avoids copying the Vec while still comparing row identity.
         let mutated = rows.with(|current| {
             let mut previous = last_rows.borrow_mut();
             let changed = previous.as_ref().is_none_or(|old| {
-                old.len() != current.len()
-                    || old
-                        .iter()
-                        .zip(current.iter())
-                        .any(|(old, new)| !old.same_record(new))
+                !Arc::ptr_eq(old, current)
+                    && (old.len() != current.len()
+                        || old
+                            .iter()
+                            .zip(current.iter())
+                            .any(|(old, new)| !old.same_record(new)))
             });
             if changed {
-                *previous = Some(current.clone());
+                *previous = Some(Arc::clone(current));
             }
             changed
         });
@@ -1467,7 +1468,7 @@ fn transcript_inner<Feedback: IntoElement>(
     let wheel_restored = restored.clone();
 
     let stream = list(
-        move || rows.with(Vec::len),
+        move || rows.with(|rows| rows.len()),
         move |position| {
             let bound = computed(move || rows.with(|rows| rows.get(position.index()).cloned()));
             // Each cell spans the full scroll viewport width so the scrollbar
@@ -1494,7 +1495,7 @@ fn transcript_inner<Feedback: IntoElement>(
     .scrollbar(true)
     .focusable(true)
     .element_ref(&list_ref)
-    .keys(move || rows.with(|rows| rows.iter().map(|row| row.id).collect::<Vec<_>>()))
+    .key_at(move |index| rows.with(|rows| rows.get(index).map(|row| row.id)))
     .content_padding_top(px(space::LG))
     .row_gap(px(dimension::REPLY_GAP))
     .estimated_item_size(px(180.0))
@@ -1720,7 +1721,7 @@ fn transcript_inner<Feedback: IntoElement>(
 async fn settle_anchor(
     list_ref: ElementRef,
     controller: Rc<std::cell::RefCell<ScrollController>>,
-    rows: Memo<Vec<TranscriptRow>>,
+    rows: Memo<Arc<Vec<TranscriptRow>>>,
     active: Memo<bool>,
     follow: Memo<bool>,
     source: Memo<Option<ReadingSource>>,
@@ -1778,7 +1779,7 @@ async fn settle_anchor(
 /// The composer places this action under its own retained host.
 pub fn jump_latest(
     source: Memo<Option<ReadingSource>>,
-    rows: Memo<Vec<TranscriptRow>>,
+    rows: Memo<Arc<Vec<TranscriptRow>>>,
     reading: ReadingState,
     navigation: MessageNavigation,
     detached: Memo<bool>,
@@ -1793,7 +1794,7 @@ pub fn jump_latest(
         "arrow-down",
     )
     .style_when(
-        move || !detached.get() && (reading.at_latest.get() || rows.get().is_empty()),
+        move || !detached.get() && (reading.at_latest.get() || rows.with(|rows| rows.is_empty())),
         |s| s.hidden(),
     )
     .accessibility_label(move || Some(copy.with(|i18n| i18n.borrow_mut().tr(label(), &[])).into()))

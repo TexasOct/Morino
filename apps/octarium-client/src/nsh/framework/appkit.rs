@@ -13,6 +13,8 @@ use serde_json::Value;
 use super::native::{NativeView, composer, terminal};
 use super::{Host, startup};
 
+const DECODED_IMAGE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+
 /// Runs the app on NSH's AppKit host until its event loop returns.
 pub(crate) fn run() -> ExitCode {
     use std::process::Termination;
@@ -28,6 +30,8 @@ pub(crate) fn run() -> ExitCode {
     ) {
         eprintln!("Chromium unavailable: {error}");
     }
+    let image_budget = nsh_core::image::budget();
+    image_budget.set_limit(image_budget.limit().min(DECODED_IMAGE_BUDGET_BYTES));
     platform::set_components(register_components);
     let code = platform::run_app(
         platform::AppSource::Rust(

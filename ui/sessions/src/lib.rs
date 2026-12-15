@@ -9,11 +9,13 @@
 //! session owner.
 pub mod composer;
 pub mod controller;
+mod panel_kind;
 pub mod plugin;
 pub mod reading;
 pub mod runtime;
 pub mod store;
 pub mod subagents;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod surface;
 pub mod window;
 

@@ -9,8 +9,11 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use std::time::Duration;
 
 use alacritty_terminal::{Term, term::Config, vte::ansi::Processor};
 use octarium_sync::PoisonExt;
@@ -69,7 +72,9 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
     let mut fresh_parser = true;
     let mut eof = None;
     let mut barrier_sent = false;
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     let mut snapshot_since: Option<Instant> = None;
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     let mut last_output: Option<Instant> = None;
     loop {
         if crate::memory::enabled() {
@@ -222,6 +227,8 @@ pub(super) fn run(remote: &dyn Pty, parts: Parts<'_>) -> Result<(), String> {
             } else {
                 false
             };
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+            let snapshot_waiting = false;
             let deadline = if remote.event_driven() {
                 if snapshot_waiting {
                     Some(Instant::now() + TURN)

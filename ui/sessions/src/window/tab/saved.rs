@@ -277,7 +277,7 @@ mod tests {
         let saved = crate::window::identity::resource(&session("one"));
         let foreign = PanelResource::new("git", saved.key);
         assert!(crate::window::identity::session(&foreign).is_none());
-        let malformed = PanelResource::new(crate::surface::SESSION_KIND, "{}");
+        let malformed = PanelResource::new(crate::panel_kind::SESSION_KIND, "{}");
         assert!(crate::window::identity::session(&malformed).is_none());
     }
 }

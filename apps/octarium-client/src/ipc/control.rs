@@ -109,7 +109,6 @@ impl ClientControl {
         )?)
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(crate) async fn client_import_async(
         &self,
         backend: &octarium_api::BackendId,

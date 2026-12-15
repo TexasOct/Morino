@@ -5,13 +5,19 @@
 //! private runtime state behind it are wrapped instead of widened.
 #![doc(hidden)]
 #![allow(clippy::needless_pass_by_value)]
+use std::sync::Arc;
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 use std::{
     path::PathBuf,
-    sync::{Arc, atomic::AtomicBool, mpsc::Receiver},
+    sync::{atomic::AtomicBool, mpsc::Receiver},
 };
 
-use octarium_api::{ServiceId, WorkspaceKey, snapshots::RegistrySnapshot};
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use octarium_api::snapshots::RegistrySnapshot;
+use octarium_api::{ServiceId, WorkspaceKey};
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 use crate::ClientControl;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use crate::ipc::fixtures::scripted_registry_daemon;
@@ -21,9 +27,11 @@ pub use crate::persistence::preferences::{
     ClientDraftPersistenceHost, LocalFileTreePreferences, load_local_preferences,
     open_profile_preferences, open_remote_preferences,
 };
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use crate::runtime::{ClientInstaller, Feature, FeatureOwner};
 
 /// A backend-owner failure, kept public without widening the runtime's `Failure`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[derive(Debug)]
 pub struct OwnerFailure {
     /// The diagnostic text the runtime records for this stage.
@@ -31,8 +39,10 @@ pub struct OwnerFailure {
 }
 
 /// The verified daemon link and member-activity stream behind one workspace backend.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub struct BackendOwner(crate::runtime::workspace::backend::BackendOwner);
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 impl BackendOwner {
     /// Own one daemon profile's link and client directory.
     pub fn new(profile: crate::management::LocalProfile, client_directory: PathBuf) -> Self {
@@ -78,9 +88,11 @@ impl BackendOwner {
 }
 
 /// The client runtime connection, restricted to the operations a service case drives.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub struct Connection(crate::runtime::Connection);
 
 /// One daemon-profile edit, mirrored from the runtime's crate-private enum.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub enum ProfileChange {
     /// Add a registered profile.
     Add(crate::daemon::ProfileDraft),
@@ -90,6 +102,7 @@ pub enum ProfileChange {
     Remove(crate::daemon::ProfileId),
 }
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 impl ProfileChange {
     fn into_runtime(self) -> crate::runtime::ProfileChange {
         match self {
@@ -105,6 +118,7 @@ pub fn is_dead_link(health: Option<crate::LinkHealthSnapshot>) -> bool {
     crate::daemon::is_dead_link(health)
 }
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 impl Connection {
     /// Start an isolated connection to an already running daemon socket.
     pub fn start_isolated(socket: PathBuf, client_directory: PathBuf) -> std::io::Result<Self> {

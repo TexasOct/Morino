@@ -37,14 +37,7 @@ use std::{
 };
 use worker::{SessionBinding, SharedState, shared_state};
 
-/// The drawer id and panel kind.
-pub const SUBAGENTS_DRAWER_KIND: &str = "octarium.subagents";
-
-/// The kind of the main Session panel.
-pub const SESSION_KIND: &str = "session";
-
-/// Window-owned first prompt, independent of the currently observed workspace.
-pub const LOCAL_DRAFT_KIND: &str = "octarium.workspace-draft";
+pub use crate::panel_kind::{LOCAL_DRAFT_KIND, SESSION_KIND, SUBAGENTS_DRAWER_KIND};
 
 /// Observed agent brand marks for the active workspace, published to the shell sidebar.
 pub struct WorkspaceAgents(

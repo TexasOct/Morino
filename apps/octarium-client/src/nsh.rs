@@ -4,24 +4,37 @@
 //! sequence live in [`framework`]; process-wide state lives in [`process`].
 //! Everything else here is the app itself.
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod app;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod app_host;
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "cef-browser"))]
 mod chromium;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod hosts;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod preferences;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod projects;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod shell;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod sidebar;
 // Unconditional: `framework::run` also answers on targets without a desktop
 // host, so the binary always has one entry.
 pub mod framework;
 /// Retained native components shared by both desktop hosts and their probes.
+#[cfg(target_os = "macos")]
 pub use framework::native;
+#[cfg(target_os = "macos")]
 mod install_exit;
+#[cfg(any(target_os = "macos", test))]
 mod launch;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod process;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod updates;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use app::App;
 
 /// Runs the desktop client on the host selected by the crate features.

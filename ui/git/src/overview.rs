@@ -90,16 +90,36 @@ impl Prewarm {
 }
 
 #[derive(Default)]
-pub struct OverviewCache(VecDeque<(OverviewKey, Arc<GitOverview>)>);
+pub struct OverviewCache(VecDeque<(OverviewKey, Arc<GitOverview>, usize)>);
+
+fn status_entries(overview: &GitOverview) -> usize {
+    overview.status().map_or(1, |status| status.paths.len().max(1))
+}
 
 impl OverviewCache {
     fn replace(&mut self, key: OverviewKey, value: Option<Arc<GitOverview>>) {
         const MAX_WORKSPACES: usize = 16;
-        self.0.retain(|(saved, _)| saved != &key);
+        const MAX_TOTAL_STATUS_ENTRIES: usize = 50_000;
+        self.replace_within(key, value, MAX_WORKSPACES, MAX_TOTAL_STATUS_ENTRIES);
+    }
+
+    fn replace_within(
+        &mut self,
+        key: OverviewKey,
+        value: Option<Arc<GitOverview>>,
+        max_workspaces: usize,
+        max_total_entries: usize,
+    ) {
+        self.0.retain(|(saved, _, _)| saved != &key);
         if let Some(value) = value {
-            self.0.push_back((key, value));
-            if self.0.len() > MAX_WORKSPACES {
-                self.0.pop_front();
+            let entries = status_entries(&value);
+            self.0.push_back((key, value, entries));
+            let mut total: usize = self.0.iter().map(|(_, _, n)| *n).sum();
+            while (self.0.len() > max_workspaces || total > max_total_entries) && self.0.len() > 1
+            {
+                if let Some((_, _, removed)) = self.0.pop_front() {
+                    total = total.saturating_sub(removed);
+                }
             }
         }
     }
@@ -108,8 +128,8 @@ impl OverviewCache {
         reader.view.cached_overview = self
             .0
             .iter()
-            .find(|(saved, _)| saved == key)
-            .map(|(_, value)| value.clone());
+            .find(|(saved, _, _)| saved == key)
+            .map(|(_, value, _)| value.clone());
         reader.view.overview_pending = reader.view.cached_overview.is_some();
     }
 }
@@ -246,5 +266,72 @@ mod tests {
         assert!(!observation.admits(&demand, 17, &service));
         assert_ne!(reader.view.presence, GitPresence::Failed);
         assert!(reader.view.diagnostic.is_none());
+    }
+
+    #[test]
+    fn overview_cache_replace_within_evicts_oldest_entries_beyond_status_budget() {
+        use octarium_api::git::{
+            GitChange, GitHead, GitPath, GitPathStatus, GitRepository, GitStatus,
+        };
+
+        let backend = BackendId::parse("git-cache").unwrap();
+        let service = ServiceId {
+            backend: backend.clone(),
+            epoch: 1,
+        };
+        let key_for = |name: &str| OverviewKey {
+            service: service.clone(),
+            workspace: WorkspaceKey {
+                backend: backend.clone(),
+                workspace: WorkspaceId::parse(name).unwrap(),
+            },
+            root: PathBuf::from(format!("/{name}")),
+        };
+        let make_overview = |name: &str, count: usize| {
+            let paths = (0..count)
+                .map(|i| GitPathStatus {
+                    path: GitPath::new(format!("src/file_{i}.rs").into_bytes()).unwrap(),
+                    original_path: None,
+                    index: GitChange::Modified,
+                    worktree: GitChange::Unchanged,
+                    conflicted: false,
+                    submodule: None,
+                    index_lines: None,
+                    worktree_lines: None,
+                })
+                .collect();
+            Arc::new(GitOverview::Repository {
+                repository: GitRepository {
+                    common_directory: PathBuf::from(format!("/{name}/.git")),
+                    git_directory: PathBuf::from(format!("/{name}/.git")),
+                    worktree_root: PathBuf::from(format!("/{name}")),
+                    workspace_root: PathBuf::from(format!("/{name}")),
+                },
+                status: GitStatus {
+                    head: GitHead::default(),
+                    paths,
+                },
+            })
+        };
+
+        let mut cache = OverviewCache::default();
+        let w1 = key_for("w1");
+        let w2 = key_for("w2");
+        let w3 = key_for("w3");
+        let w4 = key_for("w4");
+
+        cache.replace_within(key_for("w1"), Some(make_overview("w1", 6)), 16, 10);
+        cache.replace_within(key_for("w2"), Some(make_overview("w2", 4)), 16, 10);
+        assert_eq!(cache.0.len(), 2);
+
+        cache.replace_within(key_for("w3"), Some(make_overview("w3", 5)), 16, 10);
+        assert_eq!(cache.0.len(), 2);
+        assert!(!cache.0.iter().any(|(k, _, _)| k == &w1));
+        assert!(cache.0.iter().any(|(k, _, _)| k == &w2));
+        assert!(cache.0.iter().any(|(k, _, _)| k == &w3));
+
+        cache.replace_within(key_for("w4"), Some(make_overview("w4", 25)), 16, 10);
+        assert_eq!(cache.0.len(), 1);
+        assert!(cache.0.iter().any(|(k, _, _)| k == &w4));
     }
 }

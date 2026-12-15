@@ -88,7 +88,27 @@ const VERIFY_BUDGET: Duration = Duration::from_millis(80);
 const PREVIEW_MOUNT_BUDGET: Duration = Duration::from_millis(160);
 const PREVIEW_LIFETIME: Duration = Duration::from_secs(1);
 const MAX_WARM_READINGS: usize = 32;
+const WARM_READINGS_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 pub const INITIAL_DETAIL_TIMELINE_LIMIT: u64 = 120;
+
+pub(crate) fn estimate_snapshot_bytes(snapshot: &SessionSnapshot) -> usize {
+    use octarium_domain::TimelineItem;
+    let message_bytes: usize = snapshot
+        .conversation
+        .timeline
+        .iter()
+        .map(|item| match item {
+            TimelineItem::Message(msg) | TimelineItem::HistoryMessage(msg) => {
+                msg.payload_bytes().saturating_add(256)
+            }
+            _ => 192,
+        })
+        .sum();
+    message_bytes
+        .saturating_add(snapshot.conversation.history_entries.len().saturating_mul(192))
+        .saturating_add(snapshot.conversation.activities.len().saturating_mul(256))
+        .saturating_add(512)
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Demand {
@@ -228,13 +248,40 @@ impl<'a> MountedDemand<'a> {
 struct WarmReading {
     detail: Arc<SessionSnapshot>,
     source: octarium_api::snapshots::ViewportSource,
+    bytes: usize,
     last_used: Instant,
+    last_used_seq: u64,
 }
 
-#[derive(Default)]
-pub struct WarmReadings(HashMap<(ServiceId, SessionKey), WarmReading>);
+pub struct WarmReadings {
+    entries: HashMap<(ServiceId, SessionKey), WarmReading>,
+    total_bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
+    seq: u64,
+}
+
+impl Default for WarmReadings {
+    fn default() -> Self {
+        Self::with_budget(MAX_WARM_READINGS, WARM_READINGS_BUDGET_BYTES)
+    }
+}
 
 impl WarmReadings {
+    pub fn with_budget(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            total_bytes: 0,
+            max_entries: max_entries.max(1),
+            max_bytes,
+            seq: 0,
+        }
+    }
+
+    pub fn total_bytes(&self) -> usize {
+        self.total_bytes
+    }
+
     pub fn remember(
         &mut self,
         service: ServiceId,
@@ -244,38 +291,59 @@ impl WarmReadings {
         now: Instant,
     ) {
         let entry_key = (service, key);
-        if !self.0.contains_key(&entry_key)
-            && self.0.len() >= MAX_WARM_READINGS
-            && let Some(oldest) = self
-                .0
-                .iter()
-                .min_by_key(|(_, value)| value.last_used)
-                .map(|(key, _)| key.clone())
-        {
-            self.0.remove(&oldest);
+        let bytes = estimate_snapshot_bytes(&detail);
+        if let Some(previous) = self.entries.remove(&entry_key) {
+            self.total_bytes = self.total_bytes.saturating_sub(previous.bytes);
         }
-        self.0.insert(
-            entry_key,
+        self.seq = self.seq.saturating_add(1);
+        let seq = self.seq;
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        self.entries.insert(
+            entry_key.clone(),
             WarmReading {
                 detail,
                 source,
+                bytes,
                 last_used: now,
+                last_used_seq: seq,
             },
         );
+        while (self.entries.len() > self.max_entries || self.total_bytes > self.max_bytes)
+            && self.entries.len() > 1
+        {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .filter(|(k, _)| *k != &entry_key)
+                .min_by_key(|(_, value)| (value.last_used, value.last_used_seq))
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+            }
+        }
     }
 
     fn get(&mut self, service: &ServiceId, key: &SessionKey, now: Instant) -> Option<WarmReading> {
-        let reading = self.0.get_mut(&(service.clone(), key.clone()))?;
+        self.seq = self.seq.saturating_add(1);
+        let seq = self.seq;
+        let reading = self.entries.get_mut(&(service.clone(), key.clone()))?;
         reading.last_used = now;
+        reading.last_used_seq = seq;
         Some(reading.clone())
     }
 
     pub fn remove(&mut self, service: &ServiceId, key: &SessionKey) {
-        self.0.remove(&(service.clone(), key.clone()));
+        if let Some(removed) = self.entries.remove(&(service.clone(), key.clone())) {
+            self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+        }
     }
 
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.entries.clear();
+        self.total_bytes = 0;
     }
 
     fn start_verification(
@@ -532,6 +600,18 @@ impl Details {
 }
 
 impl Details {
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        self.0
+            .values()
+            .filter_map(|lane| {
+                lane.stream
+                    .as_ref()
+                    .and_then(SessionDetail::snapshot_arc)
+                    .map(|snap| estimate_snapshot_bytes(snap))
+            })
+            .sum()
+    }
+
     pub fn cache_prewarmed_details(
         &self,
         snapshot: Option<&BackendSnapshot>,

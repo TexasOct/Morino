@@ -39,6 +39,9 @@ struct PrewarmedScope<O> {
     readers: PrewarmDetails,
 }
 
+const PREWARM_MAX_ENTRIES: usize = 2;
+const PREWARM_MAX_BYTES: usize = 24 * 1024 * 1024;
+
 impl<O: SessionsWorkspaceOwner> PrewarmEntry for PrewarmedScope<O> {
     fn is_settled(&self) -> bool {
         if self.owner.is_invalidated() {
@@ -50,6 +53,15 @@ impl<O: SessionsWorkspaceOwner> PrewarmEntry for PrewarmedScope<O> {
 
     fn cancel(&mut self) {
         self.sessions.withdraw_workspace_observation();
+    }
+
+    fn estimated_bytes(&self) -> usize {
+        let snapshot_bytes = self
+            .sessions
+            .workspace_observation()
+            .snapshot
+            .map_or(0, |snap| snap.sessions.len().saturating_mul(512));
+        snapshot_bytes.saturating_add(self.details.estimated_bytes())
     }
 }
 
@@ -66,7 +78,7 @@ pub(super) struct SessionsPrewarms<O> {
 impl<O: SessionsWorkspaceOwner> Default for SessionsPrewarms<O> {
     fn default() -> Self {
         Self {
-            entries: Prewarms::default(),
+            entries: Prewarms::with_limits(PREWARM_MAX_ENTRIES, PREWARM_MAX_BYTES),
             warm_readings: Default::default(),
         }
     }

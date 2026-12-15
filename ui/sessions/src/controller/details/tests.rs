@@ -87,3 +87,97 @@ fn lane_retry_starts_at_25ms_and_caps_at_800ms() {
         );
     }
 }
+
+#[test]
+fn warm_readings_evicts_lru_on_byte_budget_and_retains_single_oversized_entry() {
+    use octarium_api::snapshots::ViewportSource;
+    use octarium_domain::{
+        TimelineItem,
+        session::message::{ContentBlock, MessageRole, NormalizedMessage},
+    };
+    use serde_json::json;
+
+    let service = ServiceId {
+        backend: BackendId::parse("warm-budget").unwrap(),
+        epoch: 1,
+    };
+    let workspace = WorkspaceKey {
+        backend: service.backend.clone(),
+        workspace: WorkspaceId::parse("workspace").unwrap(),
+    };
+    let make_snapshot = |name: &str, payload_len: usize| -> (SessionKey, Arc<SessionSnapshot>) {
+        let key = SessionKey {
+            workspace: workspace.clone(),
+            session: SessionId::new(name),
+        };
+        let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+        let msg = NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text("x".repeat(payload_len))],
+            json!({}),
+        );
+        snapshot.conversation.timeline = vec![TimelineItem::Message(msg)];
+        (key, Arc::new(snapshot))
+    };
+
+    let (ka, sa) = make_snapshot("a", 1_024);
+    let (kb, sb) = make_snapshot("b", 1_024);
+    let (kc, sc) = make_snapshot("c", 1_024);
+    let (kd, sd) = make_snapshot("d", 1_024);
+    let (ke, se) = make_snapshot("e", 10_240);
+
+    let one_bytes = estimate_snapshot_bytes(&sa);
+    let budget = one_bytes * 3 + 128;
+    let source = ViewportSource {
+        service: service.clone(),
+        publication: std::num::NonZeroU64::new(1).unwrap(),
+    };
+    let now = Instant::now();
+    let mut warm = WarmReadings::with_budget(8, budget);
+
+    warm.remember(service.clone(), ka.clone(), sa, source.clone(), now);
+    warm.remember(
+        service.clone(),
+        kb.clone(),
+        sb,
+        source.clone(),
+        now + Duration::from_millis(1),
+    );
+    warm.remember(
+        service.clone(),
+        kc.clone(),
+        sc,
+        source.clone(),
+        now + Duration::from_millis(2),
+    );
+    assert!(warm.total_bytes() <= budget);
+
+    // Refresh A so B becomes the coldest entry before inserting D.
+    assert!(
+        warm.get(&service, &ka, now + Duration::from_millis(3))
+            .is_some()
+    );
+    warm.remember(
+        service.clone(),
+        kd.clone(),
+        sd,
+        source.clone(),
+        now + Duration::from_millis(4),
+    );
+
+    assert!(warm.get(&service, &kb, now + Duration::from_millis(5)).is_none());
+    assert!(warm.get(&service, &ka, now + Duration::from_millis(5)).is_some());
+    assert!(warm.get(&service, &kd, now + Duration::from_millis(5)).is_some());
+    assert!(warm.total_bytes() <= budget);
+
+    // Single oversized entry evicts all prior entries yet remains retained itself.
+    warm.remember(
+        service.clone(),
+        ke.clone(),
+        se,
+        source,
+        now + Duration::from_millis(6),
+    );
+    assert_eq!(warm.entries.len(), 1);
+    assert!(warm.get(&service, &ke, now + Duration::from_millis(7)).is_some());
+}

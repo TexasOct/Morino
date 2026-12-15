@@ -15,7 +15,7 @@ use crate::selection::{Opening, SelectionRequest};
 use crate::workers::WorkspaceWorkers;
 
 const CONCURRENT: usize = 2;
-const RETAINED: usize = 4;
+const RETAINED: usize = 2;
 pub const PREWARM_SETTLE_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct PrewarmResources {
@@ -244,27 +244,31 @@ impl<O> Prewarm<O> {
         });
     }
 
-    /// Poll the host's feature warmups with their original observation. A `None`
-    /// result drops it. Settled observations are evicted by activity, oldest first.
+    /// Poll the host's feature warmups with their original observation. Stale,
+    /// closed (`None`), and overflow settled observations are all returned in
+    /// `evicted` so the caller can broadcast `WorkerEvent::PrewarmCancel`.
     pub fn poll_ready(
         &mut self,
         current: impl Fn(&WorkspaceKey, &ServiceId) -> bool,
         mut poll: impl FnMut(&mut O) -> Option<bool>,
         running: impl Fn(&WorkspaceKey) -> bool,
     ) -> Vec<O> {
-        self.ready.retain_mut(|ready| {
+        let mut evicted = Vec::new();
+        let previous = std::mem::take(&mut self.ready);
+        for mut ready in previous {
             if !current(&ready.key, &ready.daemon) {
-                return false;
+                evicted.push(ready.observation);
+                continue;
             }
             let Some(settled) = poll(&mut ready.observation) else {
-                return false;
+                evicted.push(ready.observation);
+                continue;
             };
             ready.settled = settled;
-            true
-        });
+            self.ready.push_back(ready);
+        }
         self.attempted
             .retain(|key, daemon| self.acquiring.contains_key(key) || current(key, daemon));
-        let mut evicted = Vec::new();
         while self.ready.iter().filter(|ready| ready.settled).count() > RETAINED {
             let (index, _) = self
                 .ready

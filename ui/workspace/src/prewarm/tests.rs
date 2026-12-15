@@ -253,3 +253,33 @@ fn prewarm_resources_settles_and_cancels_at_deadline() {
     assert!(resources.poll(&key, &daemon, &mut workers, &mut host));
     assert!(resources.settled());
 }
+
+#[test]
+fn poll_ready_returns_invalidated_and_closed_entries_in_evicted_and_caps_settled() {
+    let backend = octarium_api::BackendId::parse("prewarm-evict").unwrap();
+    let ws = |name: &str| WorkspaceKey {
+        backend: backend.clone(),
+        workspace: octarium_domain::workspace::WorkspaceId::parse(name).unwrap(),
+    };
+    let service = ServiceId {
+        backend: backend.clone(),
+        epoch: 1,
+    };
+    let mut prewarm = Prewarm::<&'static str>::default();
+    for (name, tag) in [
+        ("ws-invalid", "invalid"),
+        ("ws-closed", "closed"),
+        ("ws-1", "s1"),
+        ("ws-2", "s2"),
+        ("ws-3", "s3"),
+    ] {
+        prewarm.retain(ws(name), service.clone(), tag);
+    }
+
+    let evicted = prewarm.poll_ready(
+        |key, _| key.workspace.as_str() != "ws-invalid",
+        |obs| if *obs == "closed" { None } else { Some(true) },
+        |_| false,
+    );
+    assert_eq!(evicted, vec!["invalid", "closed", "s1"]);
+}

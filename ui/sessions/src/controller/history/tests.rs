@@ -215,7 +215,7 @@ fn projection_joins_the_paged_prefix_to_the_snapshot() {
         omitted_entries: 2,
     });
     snapshot.conversation.leaf_id = Some("two".into());
-    let mut pager = HistoryPager::default();
+    let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
     let mut lane = lane(&key, &service);
     // A paused reader keeps its paged window; following would release it.
     lane.navigation.following = false;
@@ -238,7 +238,7 @@ fn projection_joins_the_paged_prefix_to_the_snapshot() {
 #[test]
 fn retain_discards_removed_sessions() {
     let (service, key) = identity();
-    let mut pager = HistoryPager::default();
+    let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
     pager.sessions.insert(key.clone(), lane(&key, &service));
 
     pager.retain(&HashSet::new());
@@ -250,7 +250,7 @@ fn retain_discards_removed_sessions() {
 fn live_projection_creates_a_lane_before_any_page() {
     let (service, key) = identity();
     let snapshot = crate::controller::drafts::composer::test_snapshot(&key);
-    let mut pager = HistoryPager::default();
+    let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
 
     let (rows, namespace) = pager.project(&key, &service, &snapshot).unwrap();
 
@@ -329,7 +329,7 @@ fn a_changed_source_view_preserves_the_prefix_until_a_connected_tail_arrives() {
 #[test]
 fn parking_and_opening_epoch_changes_keep_the_reading_but_drop_pending_io() {
     let (service, key) = identity();
-    let mut pager = HistoryPager::default();
+    let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
     let mut snapshot = paging_snapshot(&key);
     snapshot.summary.session_file = Some("first.jsonl".into());
     let (_, namespace) = pager.project(&key, &service, &snapshot).unwrap();
@@ -369,7 +369,7 @@ fn parking_and_opening_epoch_changes_keep_the_reading_but_drop_pending_io() {
 
 #[test]
 fn locale_reaches_the_saved_history_projector() {
-    let mut pager = HistoryPager::default();
+    let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
     let locale = octarium_domain::settings::locale::SupportedLocale::ZhCn;
 
     assert!(pager.set_locale(locale));
@@ -379,7 +379,7 @@ fn locale_reaches_the_saved_history_projector() {
 #[test]
 fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_history() {
     let (service, key) = identity();
-    let mut pager = HistoryPager::default();
+    let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
 
     // Case 1: Brand-new session on first live message before canonical commit.
     let mut live_only = crate::controller::drafts::composer::test_snapshot(&key);
@@ -486,7 +486,7 @@ fn new_session_first_message_with_omitted_headers_or_markers_has_no_earlier_hist
 fn unclipped_snapshot_with_unlinked_parent_reports_no_earlier_history() {
     let (service, key) = identity();
     for omitted_entries in [0, 1] {
-        let mut pager = HistoryPager::default();
+        let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
         let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
         snapshot.reading_window = Some(octarium_api::snapshots::ReadingWindow {
             timeline_start: 0,
@@ -561,7 +561,7 @@ fn an_anchored_tail_reopen_merges_a_seeded_window_instead_of_resetting() {
 #[test]
 fn parked_paged_lanes_survive_a_workspace_switch() {
     let (service, key) = identity();
-    let mut pager = HistoryPager::default();
+    let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
     let mut paged = lane(&key, &service);
     paged
         .apply_page(page(
@@ -594,7 +594,7 @@ fn parked_paged_lanes_survive_a_workspace_switch() {
 #[test]
 fn reaching_the_live_tail_keeps_the_paged_window() {
     let (service, key) = identity();
-    let mut pager = HistoryPager::default();
+    let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
     let mut lane = lane(&key, &service);
     lane.navigation.following = false;
     lane.apply_page(page(
@@ -659,7 +659,7 @@ fn reaching_the_live_tail_keeps_the_paged_window() {
 #[test]
 fn jump_latest_preserves_committed_entries_when_pages_are_unsupported_and_unpaged() {
     let (service, key) = identity();
-    let mut pager = HistoryPager::default();
+    let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
     let mut lane = lane(&key, &service);
     lane.navigation.following = false;
     lane.entries = vec![entry("e-1", None), entry("e-2", Some("e-1"))];
@@ -805,7 +805,7 @@ fn committed_projection_keeps_work_durations_at_their_segment_boundaries() {
     snapshot.conversation = ConversationSnapshot::from(&state);
     snapshot.transcript.sources = 1;
 
-    let mut pager = HistoryPager::default();
+    let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
     let (rows, _) = pager.project(&key, &service, &snapshot).unwrap();
 
     let summary: Vec<String> = rows
@@ -944,7 +944,7 @@ fn committed_projection_does_not_misalign_work_duration_sequence_ahead_of_operat
     snapshot.conversation = ConversationSnapshot::from(&state);
     snapshot.transcript.sources = 1;
 
-    let mut pager = HistoryPager::default();
+    let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
     let (rows, _) = pager.project(&key, &service, &snapshot).unwrap();
     let summary: Vec<String> = rows
         .iter()
@@ -973,4 +973,152 @@ fn committed_projection_does_not_misalign_work_duration_sequence_ahead_of_operat
             "Worked for 8m 5s",
         ]
     );
+}
+
+#[test]
+fn window_byte_trimmers_preserve_min_keep_and_order() {
+    let sized_entry = |id: &str, payload: usize| -> SessionEntry {
+        let mut msg = NormalizedMessage::new(
+            MessageRole::User,
+            vec![ContentBlock::Text("x".repeat(payload))],
+            json!({"id": id}),
+        );
+        msg.source_entry_id = Some(id.into());
+        SessionEntry {
+            meta: EntryMeta::new(Some(id.into()), None, None, json!({"id": id})),
+            kind: SessionEntryKind::Message(msg),
+        }
+    };
+
+    // Absorb trimmer: drops parked front first, preserving parked back (followed tail).
+    let mut entries = vec![sized_entry("e1", 1_000), sized_entry("e2", 1_000)];
+    let mut parked = VecDeque::from([
+        sized_entry("p1", 1_000),
+        sized_entry("p2", 1_000),
+        sized_entry("p3", 1_000),
+    ]);
+    let one = estimate_entry_bytes(&entries[0]);
+    window::trim_absorb_bytes(&mut entries, &mut parked, 2, one * 3 + 64, estimate_entry_bytes);
+    let remaining_absorb: Vec<&str> = entries
+        .iter()
+        .chain(parked.iter())
+        .map(|e| e.meta.id.as_deref().unwrap())
+        .collect();
+    assert_eq!(remaining_absorb, vec!["e1", "e2", "p3"]);
+
+    // When parked empties, entries front is trimmed down to min_keep.
+    window::trim_absorb_bytes(&mut entries, &mut parked, 1, one + 64, estimate_entry_bytes);
+    let remaining_absorb_entries: Vec<&str> = entries
+        .iter()
+        .chain(parked.iter())
+        .map(|e| e.meta.id.as_deref().unwrap())
+        .collect();
+    assert_eq!(remaining_absorb_entries, vec!["e2"]);
+
+    // Prepend trimmer: drops parked back first, then entries back, returning detached count.
+    let mut entries = vec![
+        sized_entry("e1", 1_000),
+        sized_entry("e2", 1_000),
+        sized_entry("e3", 1_000),
+    ];
+    let mut parked = VecDeque::from([sized_entry("p1", 1_000), sized_entry("p2", 1_000)]);
+    let detached = window::trim_prepend_bytes(
+        &mut entries,
+        &mut parked,
+        2,
+        one * 2 + 64,
+        estimate_entry_bytes,
+    );
+    assert_eq!(detached, 3);
+    let remaining_prepend: Vec<&str> = entries
+        .iter()
+        .chain(parked.iter())
+        .map(|e| e.meta.id.as_deref().unwrap())
+        .collect();
+    assert_eq!(remaining_prepend, vec!["e1", "e2"]);
+}
+
+#[test]
+fn history_pager_retain_two_tier_mru_eviction_sheds_projector_then_evicts_coldest() {
+    use octarium_domain::{ConversationSnapshot, ConversationState, session::conversation::HistoryApplyMode};
+
+    let (service, base_key) = identity();
+    let make_session = |name: &str| {
+        let key = SessionKey {
+            session: SessionId(name.into()),
+            ..base_key.clone()
+        };
+        let mut snapshot = crate::controller::drafts::composer::test_snapshot(&key);
+        let mut state = ConversationState::default();
+        let mut msg = NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text("y".repeat(4_096))],
+            json!({"id": name}),
+        );
+        msg.source_entry_id = Some(format!("m-{name}"));
+        let saved = SessionEntry {
+            meta: EntryMeta::new(Some(format!("m-{name}")), None, None, json!({})),
+            kind: SessionEntryKind::Message(msg),
+        };
+        state.apply_history_batch(
+            octarium_domain::session::history::HistoryBatch {
+                entries: vec![saved],
+                leaf_id: Some(format!("m-{name}")),
+                usage: None,
+                hooks: vec![],
+                hook_retention: None,
+            },
+            HistoryApplyMode::Full,
+        );
+        snapshot.conversation = ConversationSnapshot::from(&state);
+        snapshot.transcript.sources = 1;
+        (key, snapshot)
+    };
+
+    let (ka, sa) = make_session("a");
+    let (kb, sb) = make_session("b");
+    let (kc, sc) = make_session("c");
+
+    let mut pager = HistoryPager::default().with_parked_budget(32, usize::MAX);
+    let (_, ns_a) = pager.project(&ka, &service, &sa).unwrap();
+    assert_ne!(ns_a, 0);
+    pager.project(&kb, &service, &sb).unwrap();
+    pager.project(&kc, &service, &sc).unwrap();
+
+    // Give A a small entry window without inflating last_accessed past B/C.
+    let before_a_projector = pager.transcripts.estimated_bytes(&ka);
+    assert!(before_a_projector > 0);
+    let a_entries_only = pager.sessions[&ka].estimated_bytes();
+    let b_total = pager.sessions[&kb].estimated_bytes() + pager.transcripts.estimated_bytes(&kb);
+    let a_total = pager.sessions[&ka].estimated_bytes() + before_a_projector;
+
+    // Tier 1: budget sits below (a_total + b_total) but above (a_entries_only + b_total),
+    // so only coldest parked lane A sheds heavy projector caches while keeping namespace.
+    pager.parked_budget_bytes = a_entries_only + b_total + 64;
+    pager.max_parked_lanes = 32;
+    assert!(pager.parked_budget_bytes < a_total + b_total);
+
+    let live = HashSet::from([kc.clone()]);
+    pager.retain(&live);
+    assert!(pager.sessions.contains_key(&ka));
+    assert!(pager.sessions.contains_key(&kb));
+    assert!(pager.sessions.contains_key(&kc));
+    assert_eq!(pager.sessions[&ka].namespace, ns_a);
+    assert!(pager.sessions[&ka].rows.is_empty());
+    assert!(pager.transcripts.estimated_bytes(&ka) < before_a_projector);
+
+    // Re-projecting A restores its rows and preserves the disclosure namespace.
+    let (restored_rows, restored_ns) = pager.project(&ka, &service, &sa).unwrap();
+    assert_eq!(restored_ns, ns_a);
+    assert!(!restored_rows.is_empty());
+
+    // Make A coldest again, then force Tier 2 eviction of A while B fits under budget.
+    pager.sessions.get_mut(&ka).unwrap().last_accessed = 0;
+    pager.parked_budget_bytes = b_total + 1024;
+    pager.max_parked_lanes = 1;
+    pager.retain(&live);
+    assert!(!pager.sessions.contains_key(&ka));
+    assert_eq!(pager.transcripts.estimated_bytes(&ka), 0);
+    assert!(pager.sessions.contains_key(&kb));
+    assert!(pager.sessions.contains_key(&kc));
 }

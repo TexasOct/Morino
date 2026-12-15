@@ -98,6 +98,74 @@ impl Transcripts {
         self.projectors.remove(key);
     }
 
+    pub fn estimated_bytes(&self, key: &SessionKey) -> usize {
+        let Some(projector) = self.projectors.get(key) else {
+            return 0;
+        };
+        let row_bytes = |row: &TranscriptRow| -> usize {
+            row.title.len()
+                + row.summary.len()
+                + row.status.len()
+                + row
+                    .sections
+                    .iter()
+                    .map(|s| {
+                        s.label.len()
+                            + s.text.len()
+                            + s.formatted.as_ref().map_or(0, |f| f.len())
+                            + s.markdown_context.as_ref().map_or(0, |c| c.len())
+                            + s.image.as_ref().map_or(0, |img| img.bytes().len())
+                            + 128
+                    })
+                    .sum::<usize>()
+                + 256
+        };
+        let rows_total: usize = projector
+            .rows
+            .iter()
+            .map(|r| row_bytes(r) + r.children.iter().map(row_bytes).sum::<usize>())
+            .sum();
+        let entry_id_bytes: usize = projector
+            .entry_ids
+            .values()
+            .map(|ids| ids.iter().map(|id| id.len() + 24).sum::<usize>() + 48)
+            .sum();
+        let committed_cache_bytes = projector.committed_cache.as_ref().map_or(0, |cache| {
+            cache.entries.len().saturating_mul(256)
+                + cache.conversation.history_entries.len().saturating_mul(192)
+                + cache.committed_ids.len().saturating_mul(48)
+        });
+        let prose_bytes = projector
+            .committed_entries
+            .len()
+            .saturating_mul(96)
+            .saturating_add(projector.presentation.rows.len().saturating_mul(128))
+            .saturating_add(projector.groups.rows.len().saturating_mul(128));
+        rows_total
+            .saturating_add(entry_id_bytes)
+            .saturating_add(committed_cache_bytes)
+            .saturating_add(prose_bytes)
+    }
+
+    /// Release heavyweight derived projection caches for a cold parked session
+    /// while keeping `scope`, `namespace`, and verified history `trail` intact
+    /// so re-entering the session reuses the same `Disclosures` namespace.
+    pub fn shed_heavy_caches(&mut self, key: &SessionKey) {
+        if let Some(projector) = self.projectors.get_mut(key) {
+            projector.committed_cache = None;
+            projector.presentation = Presentation::default();
+            projector.groups = ActivityGroups::default();
+            projector.rows = Arc::default();
+            projector.entry_ids.clear();
+            projector.entry_ids.shrink_to_fit();
+            projector.prose = viewport::ProseIndex::default();
+            projector.committed_entries.clear();
+            projector.committed_entries.shrink_to_fit();
+            projector.prose_revision = None;
+            projector.dirty = true;
+        }
+    }
+
     /// Retained rows are projected strings, so a locale switch reprojects every
     /// reading instead of waiting for the next observation to rebuild it.
     pub fn set_locale(&mut self, locale: SupportedLocale) -> bool {

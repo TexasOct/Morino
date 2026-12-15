@@ -109,6 +109,7 @@ struct PagedSession {
     incarnation: u64,
     source_file: Option<std::path::PathBuf>,
     identity: u64,
+    last_accessed: u64,
     entries: Vec<SessionEntry>,
     /// Newer entries an older page pushed past the window's newer edge. The
     /// window slides instead of dropping the page just read, so a reader can
@@ -405,6 +406,7 @@ impl PagedSession {
             incarnation,
             source_file: None,
             identity,
+            last_accessed: identity,
             entries: Vec::new(),
             parked: VecDeque::new(),
             tail_detached: false,
@@ -476,9 +478,17 @@ impl PagedSession {
     }
 
     /// The projector reads one contiguous history: the displayed window, then
-    /// the parked newer entries behind it. Rebuilt only when the chain changed,
-    /// so a streaming publication does not copy the retained list.
+    /// the parked newer entries behind it. When `parked` is empty, callers
+    /// borrow `entries` directly without duplicating the `Vec<SessionEntry>`.
     fn sync_display(&mut self) {
+        if self.parked.is_empty() {
+            if !self.display.is_empty() || self.display.capacity() > 0 {
+                self.display.clear();
+                self.display.shrink_to_fit();
+            }
+            self.display_chain = self.chain;
+            return;
+        }
         if self.display_chain == self.chain {
             return;
         }
@@ -486,6 +496,27 @@ impl PagedSession {
         self.display.extend(self.entries.iter().cloned());
         self.display.extend(self.parked.iter().cloned());
         self.display_chain = self.chain;
+    }
+
+    fn committed_slice(&self) -> &[SessionEntry] {
+        if self.parked.is_empty() {
+            &self.entries
+        } else {
+            &self.display
+        }
+    }
+
+    fn estimated_bytes(&self) -> usize {
+        let entries_bytes: usize = self.entries.iter().map(estimate_entry_bytes).sum();
+        let parked_bytes: usize = self.parked.iter().map(estimate_entry_bytes).sum();
+        let display_bytes = if self.display.is_empty() {
+            0
+        } else {
+            self.display.len().saturating_mul(std::mem::size_of::<SessionEntry>())
+        };
+        entries_bytes
+            .saturating_add(parked_bytes)
+            .saturating_add(display_bytes)
     }
 
     fn update_tail(&mut self, snapshot: &SessionSnapshot) {
@@ -610,6 +641,13 @@ impl PagedSession {
             incoming[..prepend].to_vec(),
             MAX_WINDOW_ENTRIES,
         );
+        let byte_detached = window::trim_prepend_bytes(
+            &mut next_entries,
+            &mut next_parked,
+            MIN_WINDOW_ENTRIES,
+            MAX_WINDOW_BYTES,
+            estimate_entry_bytes,
+        );
         protect_anchor(
             (&self.entries, &self.parked),
             (&next_entries, &next_parked),
@@ -618,7 +656,7 @@ impl PagedSession {
         self.entries = next_entries;
         self.parked = next_parked;
         self.chain = self.chain.saturating_add(1);
-        self.tail_detached |= slide.detached > 0;
+        self.tail_detached |= slide.detached > 0 || byte_detached > 0;
         self.view = Some(page.view);
         self.pages = self.pages.saturating_add(1);
         self.revision = self.revision.saturating_add(1);
@@ -682,11 +720,28 @@ pub struct PagingView {
     pub revision: u64,
 }
 
+const DEFAULT_MAX_PARKED_LANES: usize = 32;
+const DEFAULT_PARKED_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+const MAX_WINDOW_BYTES: usize = 24 * 1024 * 1024;
+const MIN_WINDOW_ENTRIES: usize = 64;
+
+fn estimate_entry_bytes(entry: &SessionEntry) -> usize {
+    use octarium_domain::session::history::SessionEntryKind;
+    let kind_bytes = match &entry.kind {
+        SessionEntryKind::Message(msg) => msg.payload_bytes().saturating_add(128),
+        _ => 192,
+    };
+    kind_bytes.saturating_add(192)
+}
+
 /// Controller-owned paging state, one lane per observed session.
 pub(super) struct HistoryPager {
     sessions: HashMap<SessionKey, PagedSession>,
     transcripts: Transcripts,
     next_identity: u64,
+    access_clock: u64,
+    parked_budget_bytes: usize,
+    max_parked_lanes: usize,
     logger: Option<Logger>,
     wake: Option<Wake>,
     clock: Clock,
@@ -698,6 +753,9 @@ impl Default for HistoryPager {
             sessions: HashMap::new(),
             transcripts: Transcripts::with_viewport_capture(),
             next_identity: 0,
+            access_clock: 0,
+            parked_budget_bytes: DEFAULT_PARKED_BUDGET_BYTES,
+            max_parked_lanes: DEFAULT_MAX_PARKED_LANES,
             logger: None,
             wake: None,
             clock: Clock::default(),
@@ -706,6 +764,17 @@ impl Default for HistoryPager {
 }
 
 impl HistoryPager {
+    fn next_access(&mut self) -> u64 {
+        self.access_clock = self.access_clock.saturating_add(1);
+        self.access_clock
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_parked_budget(mut self, max_lanes: usize, max_bytes: usize) -> Self {
+        self.max_parked_lanes = max_lanes.max(1);
+        self.parked_budget_bytes = max_bytes;
+        self
+    }
     pub(super) fn with_logger(mut self, logger: Option<Logger>) -> Self {
         self.logger = logger;
         self
@@ -1497,38 +1566,70 @@ impl HistoryPager {
     }
 
     /// Drop lanes and projected rows for sessions the caller no longer keeps.
-    /// Keep parked lanes that own a paged window: switching workspaces away and
-    /// back must not throw away the committed list (nor its scroll proof). A
-    /// bounded number of such lanes is retained; the rest are dropped oldest
-    /// first by lane identity.
+    /// Keep parked lanes that own a paged window under a bounded byte + MRU
+    /// budget: tier-1 sheds heavyweight projector caches while preserving
+    /// `entries` + `namespace`; tier-2 evicts the coldest parked lanes outright.
     pub(super) fn retain(&mut self, live: &HashSet<SessionKey>) {
-        const MAX_PARKED: usize = 32;
-        let mut parked: Vec<(u64, SessionKey)> = self
+        let non_keep: Vec<SessionKey> = self
+            .sessions
+            .keys()
+            .filter(|key| !live.contains(*key) && !self.keep_parked(key))
+            .cloned()
+            .collect();
+        for key in non_keep {
+            self.sessions.remove(&key);
+            self.transcripts.remove(&key);
+        }
+
+        let mut parked: Vec<(u64, u64, SessionKey, usize)> = self
             .sessions
             .iter()
             .filter(|(key, session)| {
                 !live.contains(*key) && (session.has_paged_window() || session.namespace != 0)
             })
-            .map(|(key, session)| (session.identity, key.clone()))
-            .collect();
-        let excess = parked.len().saturating_sub(MAX_PARKED);
-        parked.sort_by_key(|(identity, _)| *identity);
-        let dropped: HashSet<SessionKey> = parked
-            .into_iter()
-            .take(excess)
-            .map(|(_, key)| key)
-            .collect();
-        let removed = self
-            .sessions
-            .keys()
-            .filter(|key| {
-                !live.contains(*key) && (!self.keep_parked(key) || dropped.contains(*key))
+            .map(|(key, session)| {
+                let bytes = session
+                    .estimated_bytes()
+                    .saturating_add(self.transcripts.estimated_bytes(key));
+                (session.last_accessed, session.identity, key.clone(), bytes)
             })
-            .cloned()
-            .collect::<Vec<_>>();
-        for key in removed {
+            .collect();
+        parked.sort_by_key(|(last_accessed, identity, _, _)| (*last_accessed, *identity));
+
+        let mut total_bytes: usize = parked.iter().map(|(_, _, _, b)| *b).sum();
+        if total_bytes > self.parked_budget_bytes {
+            // Tier 1: shed projector/display/rows on the coldest parked lanes while keeping
+            // committed entries and reading namespace intact.
+            for (_, _, key, lane_bytes) in &mut parked {
+                if total_bytes <= self.parked_budget_bytes {
+                    break;
+                }
+                if let Some(session) = self.sessions.get_mut(key) {
+                    session.display.clear();
+                    session.display.shrink_to_fit();
+                    session.display_chain = 0;
+                    session.rows = Arc::default();
+                }
+                self.transcripts.shed_heavy_caches(key);
+                let new_bytes = self
+                    .sessions
+                    .get(key)
+                    .map_or(0, PagedSession::estimated_bytes)
+                    .saturating_add(self.transcripts.estimated_bytes(key));
+                total_bytes = total_bytes.saturating_sub(lane_bytes.saturating_sub(new_bytes));
+                *lane_bytes = new_bytes;
+            }
+        }
+
+        let mut remaining = parked.len();
+        for (_, _, key, lane_bytes) in parked {
+            if remaining <= self.max_parked_lanes && total_bytes <= self.parked_budget_bytes {
+                break;
+            }
             self.sessions.remove(&key);
             self.transcripts.remove(&key);
+            total_bytes = total_bytes.saturating_sub(lane_bytes);
+            remaining = remaining.saturating_sub(1);
         }
     }
 
@@ -1651,7 +1752,9 @@ impl HistoryPager {
             );
             logging::lane_opened(self.logger.as_ref(), service, key, incarnation, identity);
         }
+        let touched = self.next_access();
         let session = self.sessions.get_mut(key)?;
+        session.last_accessed = touched;
         if session.service != *service {
             return None;
         }
@@ -1669,22 +1772,32 @@ impl HistoryPager {
                 .latest
                 .as_ref()
                 .is_some_and(|latest| !session.same_recovery_source(latest));
-        let absorption = if changed_source {
-            session.recovery = Recovery::Unavailable;
-            window::Absorption::Detached
-        } else if session.tail_detached {
-            // The window slid away from the followed tail, so a live
-            // publication describes a leaf this reading no longer holds. It is
-            // not a gap the reader can act on: a tail read reopens it.
-            window::Absorption::NoEvidence
-        } else {
-            window::absorb(
-                &mut session.entries,
-                &mut session.parked,
-                published,
-                MAX_WINDOW_ENTRIES,
-            )
-        };
+            let absorption = if changed_source {
+                session.recovery = Recovery::Unavailable;
+                window::Absorption::Detached
+            } else if session.tail_detached {
+                // The window slid away from the followed tail, so a live
+                // publication describes a leaf this reading no longer holds. It is
+                // not a gap the reader can act on: a tail read reopens it.
+                window::Absorption::NoEvidence
+            } else {
+                let absorbed = window::absorb(
+                    &mut session.entries,
+                    &mut session.parked,
+                    published,
+                    MAX_WINDOW_ENTRIES,
+                );
+                if absorbed == window::Absorption::Joined {
+                    window::trim_absorb_bytes(
+                        &mut session.entries,
+                        &mut session.parked,
+                        MIN_WINDOW_ENTRIES,
+                        MAX_WINDOW_BYTES,
+                        estimate_entry_bytes,
+                    );
+                }
+                absorbed
+            };
         if absorption == window::Absorption::Joined {
             session.chain = session.chain.saturating_add(1);
             session.recovery = Recovery::Idle;
@@ -1702,10 +1815,11 @@ impl HistoryPager {
             session.identity.saturating_add(1)
         };
         session.sync_display();
+        let committed = session.committed_slice();
         let (candidate, join) = self.transcripts.project_committed(
             service,
             snapshot,
-            &session.display,
+            committed,
             (session.revision, reader),
             session.identity,
         );

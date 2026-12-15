@@ -66,14 +66,18 @@ pub struct TreeCacheKey {
 }
 
 #[derive(Default)]
-struct TreeCache(VecDeque<(TreeCacheKey, Arc<TreeProjectionItem>)>);
+struct TreeCache(VecDeque<(TreeCacheKey, Arc<TreeProjectionItem>, usize)>);
+
+fn count_tree_nodes(item: &TreeProjectionItem) -> usize {
+    1 + item.children.iter().map(count_tree_nodes).sum::<usize>()
+}
 
 impl TreeCache {
     pub fn restore(&self, key: &TreeCacheKey) -> Option<Arc<TreeProjectionItem>> {
         self.0
             .iter()
-            .find(|(saved, _)| saved == key)
-            .map(|(_, tree)| tree.clone())
+            .find(|(saved, _, _)| saved == key)
+            .map(|(_, tree, _)| tree.clone())
     }
 
     pub fn withdraw(&mut self, key: TreeCacheKey, view: &mut FilesView) {
@@ -91,10 +95,26 @@ impl TreeCache {
 
     fn remember(&mut self, key: TreeCacheKey, tree: TreeProjectionItem) {
         const MAX_WORKSPACES: usize = 16;
-        self.0.retain(|(saved, _)| saved != &key);
-        self.0.push_back((key, Arc::new(tree)));
-        if self.0.len() > MAX_WORKSPACES {
-            self.0.pop_front();
+        const MAX_TOTAL_NODES: usize = 100_000;
+        self.remember_within(key, tree, MAX_WORKSPACES, MAX_TOTAL_NODES);
+    }
+
+    fn remember_within(
+        &mut self,
+        key: TreeCacheKey,
+        tree: TreeProjectionItem,
+        max_workspaces: usize,
+        max_total_nodes: usize,
+    ) {
+        self.0.retain(|(saved, _, _)| saved != &key);
+        let nodes = count_tree_nodes(&tree);
+        self.0.push_back((key, Arc::new(tree), nodes));
+        let mut total_nodes: usize = self.0.iter().map(|(_, _, n)| *n).sum();
+        while (self.0.len() > max_workspaces || total_nodes > max_total_nodes) && self.0.len() > 1
+        {
+            if let Some((_, _, removed)) = self.0.pop_front() {
+                total_nodes = total_nodes.saturating_sub(removed);
+            }
         }
     }
 }
@@ -337,4 +357,77 @@ fn project_view(
         view.error = Some(error.clone());
     }
     view != previous
+}
+
+#[cfg(test)]
+mod tests {
+    use octarium_api::BackendId;
+    use octarium_domain::workspace::WorkspaceId;
+
+    use super::*;
+    use crate::TreeProjectionKind;
+
+    fn make_tree(child_files: usize) -> TreeProjectionItem {
+        let children = (0..child_files)
+            .map(|i| {
+                let path = FilesTreePath::entry(format!("f-{i}.rs")).unwrap();
+                TreeProjectionItem {
+                    key: TreeProjectionKey::Node(path.clone()),
+                    path,
+                    name: format!("f-{i}.rs"),
+                    kind: TreeProjectionKind::File,
+                    is_symlink: false,
+                    expanded: false,
+                    children: Vec::new(),
+                }
+            })
+            .collect();
+        TreeProjectionItem {
+            key: TreeProjectionKey::Node(FilesTreePath::Root),
+            path: FilesTreePath::Root,
+            name: "root".into(),
+            kind: TreeProjectionKind::Directory,
+            is_symlink: false,
+            expanded: true,
+            children,
+        }
+    }
+
+    fn key_for(name: &str) -> TreeCacheKey {
+        let backend = BackendId::parse("files-cache").unwrap();
+        TreeCacheKey {
+            service: ServiceId {
+                backend: backend.clone(),
+                epoch: 1,
+            },
+            workspace: WorkspaceKey {
+                backend,
+                workspace: WorkspaceId::parse(name).unwrap(),
+            },
+            root: PathBuf::from(format!("/{name}")),
+        }
+    }
+
+    #[test]
+    fn tree_cache_remember_within_evicts_oldest_entries_beyond_node_budget() {
+        let mut cache = TreeCache::default();
+
+        // 5 nodes each (1 root + 4 children) -> total 10 <= budget 10.
+        cache.remember_within(key_for("w1"), make_tree(4), 16, 10);
+        cache.remember_within(key_for("w2"), make_tree(4), 16, 10);
+        assert!(cache.restore(&key_for("w1")).is_some());
+        assert!(cache.restore(&key_for("w2")).is_some());
+
+        // Adding W3 (4 nodes) pushes total to 14 -> W1 evicted, W2 + W3 fit (9 <= 10).
+        cache.remember_within(key_for("w3"), make_tree(3), 16, 10);
+        assert!(cache.restore(&key_for("w1")).is_none());
+        assert!(cache.restore(&key_for("w2")).is_some());
+        assert!(cache.restore(&key_for("w3")).is_some());
+
+        // Adding oversized W4 (20 nodes > 10) evicts W2 and W3 yet retains W4 alone.
+        cache.remember_within(key_for("w4"), make_tree(19), 16, 10);
+        assert!(cache.restore(&key_for("w2")).is_none());
+        assert!(cache.restore(&key_for("w3")).is_none());
+        assert!(cache.restore(&key_for("w4")).is_some());
+    }
 }

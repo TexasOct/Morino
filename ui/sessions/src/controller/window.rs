@@ -199,6 +199,53 @@ pub fn prepend(
     }
 }
 
+/// Trim oldest consumed entries from an `absorb` chain when its estimated byte
+/// footprint exceeds `max_bytes`, always keeping at least `min_keep` entries.
+pub fn trim_absorb_bytes(
+    entries: &mut Vec<SessionEntry>,
+    parked: &mut VecDeque<SessionEntry>,
+    min_keep: usize,
+    max_bytes: usize,
+    entry_bytes: impl Fn(&SessionEntry) -> usize,
+) {
+    let mut total: usize = entries.iter().chain(parked.iter()).map(&entry_bytes).sum();
+    let min_keep = min_keep.max(1);
+    while total > max_bytes && entries.len().saturating_add(parked.len()) > min_keep {
+        if let Some(removed) = parked.pop_front() {
+            total = total.saturating_sub(entry_bytes(&removed));
+        } else if !entries.is_empty() {
+            let removed = entries.remove(0);
+            total = total.saturating_sub(entry_bytes(&removed));
+        } else {
+            break;
+        }
+    }
+}
+
+/// Trim newest detached tail entries after `prepend` when the chain's
+/// estimated byte footprint exceeds `max_bytes`, preserving `min_keep` entries.
+/// Returns the number of dropped entries so callers can record `tail_detached`.
+pub fn trim_prepend_bytes(
+    entries: &mut Vec<SessionEntry>,
+    parked: &mut VecDeque<SessionEntry>,
+    min_keep: usize,
+    max_bytes: usize,
+    entry_bytes: impl Fn(&SessionEntry) -> usize,
+) -> usize {
+    let mut total: usize = entries.iter().chain(parked.iter()).map(&entry_bytes).sum();
+    let min_keep = min_keep.max(1);
+    let mut detached = 0usize;
+    while total > max_bytes && entries.len().saturating_add(parked.len()) > min_keep {
+        if let Some(removed) = parked.pop_back().or_else(|| entries.pop()) {
+            total = total.saturating_sub(entry_bytes(&removed));
+            detached += 1;
+        } else {
+            break;
+        }
+    }
+    detached
+}
+
 #[cfg(test)]
 mod tests {
     use octarium_domain::session::{

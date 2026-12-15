@@ -16,7 +16,6 @@ TEMPLATES = Path(__file__).resolve().parent / "daemon"
 TARGETS = {
     ("Linux", "x86_64"): ("linux-amd64", "x86_64-unknown-linux-gnu", "ELF 64-bit", "x86-64"),
     ("Linux", "aarch64"): ("linux-arm64", "aarch64-unknown-linux-gnu", "ELF 64-bit", "ARM aarch64"),
-    ("Darwin", "x86_64"): ("macos-amd64", "x86_64-apple-darwin", "Mach-O 64-bit", "x86_64"),
     ("Darwin", "arm64"): ("macos-arm64", "aarch64-apple-darwin", "Mach-O 64-bit", "arm64"),
 }
 

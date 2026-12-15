@@ -16,7 +16,7 @@ from macos_nightly import (
     openssl, require, run, sha, signed_keys, verify_draft, verify_manifest,
 )
 
-DAEMON_TARGETS = ("linux-amd64", "linux-arm64", "macos-amd64", "macos-arm64")
+DAEMON_TARGETS = ("linux-amd64", "linux-arm64", "macos-arm64")
 
 
 def checksums(directory):

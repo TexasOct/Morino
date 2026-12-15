@@ -1266,3 +1266,59 @@ fn acp_cancel_preserves_trailing_turn_updates_coalesces_duplicates_and_never_can
     assert!(response_for(&second_events, &p2).success);
     assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
 }
+
+#[test]
+fn acp_backpressure_failure_emits_structured_advisory_before_exited() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(config("byte-flood")).factory.host();
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let local = SessionId::new("acp-p4-backpressure-advisory");
+    host.start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .unwrap();
+    host.send(
+        &local,
+        SessionIntent::Prompt {
+            text: "trigger flood".into(),
+            images: Vec::new(),
+            delivery: PromptDelivery::Now,
+        },
+    )
+    .unwrap();
+    // Wait until driver closes the child without polling rapidly so byte capacity saturates.
+    // While physical exit exists before poll() drains Exited, status() reports Stopping.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !host.has_pending_exit(&local, 1) {
+        assert!(
+            Instant::now() < deadline,
+            "byte-flood did not close runtime"
+        );
+        let _ = rx.recv_timeout(Duration::from_millis(10));
+    }
+    assert!(matches!(
+        host.status(&local),
+        AgentStatus::Stopping { generation: 1 }
+    ));
+    let events = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Exited { .. }))
+    });
+    let advisory_pos = events.iter().position(|e| {
+        matches!(
+            &e.kind,
+            AgentEvent::Diagnostic(AgentDiagnostic::Advisory { code, .. })
+                if code == "acp_backpressure_exceeded"
+        )
+    });
+    let exited_pos = events
+        .iter()
+        .position(|e| matches!(e.kind, AgentEvent::Exited { .. }));
+    assert!(
+        matches!((advisory_pos, exited_pos), (Some(a), Some(x)) if a < x),
+        "expected acp_backpressure_exceeded advisory before Exited: {events:?}"
+    );
+    assert!(!host.has_pending_cleanup());
+}

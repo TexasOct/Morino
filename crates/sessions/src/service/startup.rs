@@ -608,8 +608,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if let Some(negotiated) = owned.negotiated_recovery {
             return negotiated.supports_exact_recovery();
         }
-        if owned.last_exit_reason.is_some()
-            && let Some(profile) = self.session_profile(id)
+        if owned.last_exit_reason.is_some_and(|reason| {
+            !matches!(
+                reason,
+                octarium_agent_protocol::ExitReason::StartupFailed
+                    | octarium_agent_protocol::ExitReason::StartupTimeout
+            )
+        }) && let Some(profile) = self.session_profile(id)
         {
             return profile.recovery_support().supports_exact_recovery();
         }

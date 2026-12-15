@@ -925,6 +925,10 @@ impl AcpStream {
         self.connection.physical_exit()
     }
 
+    pub fn backpressure_exceeded(&self) -> bool {
+        self.connection.backpressure_exceeded()
+    }
+
     /// Configuration changes retire occupancy without inventing attribution.
     /// Preserve the same source and advance its ordering so old history cannot
     /// restore the retired context before a fresh usage observation arrives.

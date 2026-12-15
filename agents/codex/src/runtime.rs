@@ -510,6 +510,14 @@ impl AgentRuntimeHost for CodexHost {
                     && matches!(env.kind, AgentEvent::Exited { .. })
             })
     }
+    fn has_pending_cleanup(&self) -> bool {
+        !self.sink.queue.lock_or_recover().events.is_empty()
+            || self.handles.values().any(|handle| {
+                !*handle.physical.admission.lock_or_recover()
+                    || !handle.physical.running.load(Ordering::Acquire)
+                    || handle.physical.stop.lock_or_recover().is_some()
+            })
+    }
     fn status(&self, session: &SessionId) -> AgentStatus {
         match self.handles.get(session) {
             Some(handle) if handle.physical.running.load(Ordering::Acquire) => {

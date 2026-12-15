@@ -11,9 +11,9 @@ use std::{
 use agent_client_protocol::{
     AcpAgentConfig,
     v1::schema::{
-        ContentBlock, InitializeResponse, NewSessionResponse, PromptResponse, SessionConfigId,
-        SessionConfigOptionValue, SessionId, SessionModeId, SessionNotification,
-        SetSessionConfigOptionResponse,
+        ContentBlock, ContentChunk, InitializeResponse, NewSessionResponse, PromptResponse,
+        SessionConfigId, SessionConfigOptionValue, SessionId, SessionModeId, SessionNotification,
+        SessionUpdate, SetSessionConfigOptionResponse,
     },
 };
 
@@ -168,6 +168,7 @@ pub struct AcpConnection {
     finished: mpsc::Receiver<()>,
     worker: Option<AsyncTaskHandle>,
     physical_exit: Arc<Mutex<Option<Option<i32>>>>,
+    backpressure_exceeded: Arc<AtomicBool>,
 }
 
 struct AsyncTaskHandle {
@@ -242,6 +243,7 @@ impl AcpConnection {
         let configuration = Arc::new(AtomicU64::new(0));
         let wake = Arc::new(Mutex::new(None));
         let physical_exit = Arc::new(Mutex::new(None));
+        let backpressure_exceeded = Arc::new(AtomicBool::new(false));
         let permission_terminal = Arc::new(Mutex::new(Vec::new()));
         let permission_slots = Arc::new(AtomicUsize::new(0));
         let decision_slots = Arc::new(AtomicUsize::new(0));
@@ -256,6 +258,7 @@ impl AcpConnection {
             wake: wake.clone(),
             fatal: fatal_tx,
             failed: Arc::new(AtomicBool::new(false)),
+            backpressure_exceeded: backpressure_exceeded.clone(),
             auto_approve: auto_approve.clone(),
             physical_exit: physical_exit.clone(),
             permission_terminal: permission_terminal.clone(),
@@ -271,37 +274,7 @@ impl AcpConnection {
         let done = Arc::new((Mutex::new(false), Condvar::new()));
         let task_done = Arc::clone(&done);
         let handle = runtime.spawn(async move {
-            struct Cleanup {
-                terminal: Arc<Mutex<Option<Terminal>>>,
-                exiting: Shared,
-                finished_tx: Option<mpsc::SyncSender<()>>,
-                done: Arc<(Mutex<bool>, Condvar)>,
-                result: Option<Result<(), String>>,
-            }
-            impl Drop for Cleanup {
-                fn drop(&mut self) {
-                    let result = self
-                        .result
-                        .take()
-                        .unwrap_or_else(|| Err("ACP connection worker panicked".into()));
-                    let pending = self.exiting.pending.swap(0, Ordering::AcqRel);
-                    let configuration = self.exiting.configuration.swap(0, Ordering::AcqRel);
-                    *self.terminal.lock().unwrap_or_else(|e| e.into_inner()) = Some(Terminal {
-                        result,
-                        pending,
-                        configuration,
-                    });
-                    // A wake must make both terminal evidence and the zero-time
-                    // join observable; otherwise custody can wait without a wake.
-                    if let Some(tx) = self.finished_tx.take() {
-                        let _ = tx.send(());
-                    }
-                    self.exiting.signal();
-                    *self.done.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
-                    self.done.1.notify_all();
-                }
-            }
-            let mut cleanup = Cleanup {
+            let mut cleanup = DriverCleanup {
                 terminal,
                 exiting: exiting.clone(),
                 finished_tx: Some(finished_tx),
@@ -352,6 +325,7 @@ impl AcpConnection {
                 finished,
                 worker: Some(worker),
                 physical_exit,
+                backpressure_exceeded,
             }),
             outcome => {
                 let _ = stop.try_send(());
@@ -523,6 +497,11 @@ impl AcpConnection {
         *self.physical_exit.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// True if the transport closed due to bounded event/update backpressure.
+    pub fn backpressure_exceeded(&self) -> bool {
+        self.backpressure_exceeded.load(Ordering::Acquire)
+    }
+
     pub(crate) fn producers_joined(&self) -> bool {
         self.worker.is_none()
     }
@@ -653,14 +632,22 @@ impl AcpConnection {
                 _ => {}
             }
             let bytes = queued.bytes;
-            match &queued.event {
+            match queued.event {
                 Event::Update(update) if update.session_id != self.session_id => result.push((
                     Event::ForeignSession {
-                        session: update.session_id.clone(),
+                        session: update.session_id,
                     },
                     bytes,
                 )),
-                _ => result.push((queued.event, bytes)),
+                Event::Update(next) => {
+                    if let Some((Event::Update(prev), prev_bytes)) = result.last_mut()
+                        && try_coalesce_update(prev, prev_bytes, &next, bytes)
+                    {
+                        continue;
+                    }
+                    result.push((Event::Update(next), bytes));
+                }
+                event => result.push((event, bytes)),
             }
         }
         if let Some(terminal) = terminal {
@@ -718,6 +705,48 @@ impl AcpConnection {
     }
 }
 
+struct DriverCleanup {
+    terminal: Arc<Mutex<Option<Terminal>>>,
+    exiting: Shared,
+    finished_tx: Option<mpsc::SyncSender<()>>,
+    done: Arc<(Mutex<bool>, Condvar)>,
+    result: Option<Result<(), String>>,
+}
+
+impl Drop for DriverCleanup {
+    fn drop(&mut self) {
+        {
+            let mut physical_exit = self
+                .exiting
+                .physical_exit
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if physical_exit.is_none() {
+                *physical_exit = Some(None);
+            }
+        }
+        let result = self
+            .result
+            .take()
+            .unwrap_or_else(|| Err("ACP connection worker panicked".into()));
+        let pending = self.exiting.pending.swap(0, Ordering::AcqRel);
+        let configuration = self.exiting.configuration.swap(0, Ordering::AcqRel);
+        *self.terminal.lock().unwrap_or_else(|e| e.into_inner()) = Some(Terminal {
+            result,
+            pending,
+            configuration,
+        });
+        // A wake must make both terminal evidence and the zero-time
+        // join observable; otherwise custody can wait without a wake.
+        if let Some(tx) = self.finished_tx.take() {
+            let _ = tx.send(());
+        }
+        self.exiting.signal();
+        *self.done.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.done.1.notify_all();
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -725,4 +754,49 @@ impl Drop for AcpConnection {
     fn drop(&mut self) {
         let _ = self.shutdown(Duration::from_secs(2));
     }
+}
+
+fn try_coalesce_text_chunk(prev: &mut ContentChunk, next: &ContentChunk) -> bool {
+    if prev.message_id.is_none() || prev.message_id != next.message_id || prev.meta != next.meta {
+        return false;
+    }
+    match (&mut prev.content, &next.content) {
+        (ContentBlock::Text(prev_text), ContentBlock::Text(next_text))
+            if prev_text.annotations == next_text.annotations
+                && prev_text.meta == next_text.meta =>
+        {
+            prev_text.text.push_str(&next_text.text);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Coalesces strictly adjacent text chunks belonging to the same explicit
+/// `message_id` within `MAX_UPDATE_BYTES` without crossing turns or tool boundaries.
+fn try_coalesce_update(
+    prev: &mut SessionNotification,
+    prev_bytes: &mut usize,
+    next: &SessionNotification,
+    next_bytes: usize,
+) -> bool {
+    if prev.session_id != next.session_id
+        || prev.meta != next.meta
+        || prev_bytes.saturating_add(next_bytes) > MAX_UPDATE_BYTES
+    {
+        return false;
+    }
+    let merged = match (&mut prev.update, &next.update) {
+        (SessionUpdate::AgentMessageChunk(p), SessionUpdate::AgentMessageChunk(n)) => {
+            try_coalesce_text_chunk(p, n)
+        }
+        (SessionUpdate::AgentThoughtChunk(p), SessionUpdate::AgentThoughtChunk(n)) => {
+            try_coalesce_text_chunk(p, n)
+        }
+        _ => false,
+    };
+    if merged {
+        *prev_bytes += next_bytes;
+    }
+    merged
 }

@@ -112,7 +112,13 @@ pub trait AgentProfile: Send + Sync {
     /// Static recovery support declared by the adapter/product before session
     /// capability negotiation. Dynamic transports refine this in [`crate::AgentStartResult`].
     fn recovery_support(&self) -> SessionRecoverySupport {
-        SessionRecoverySupport::none()
+        SessionRecoverySupport {
+            exact_native_load: self
+                .capabilities()
+                .supports(crate::Capability::SavedHistory),
+            history_replay: false,
+            live_reattach: false,
+        }
     }
 
     /// Whether unmatched recorded offline selections fall back to the catalog

@@ -588,7 +588,14 @@ impl Run {
                             detail: "ACP connection closed before turn cancellation settled".into(),
                         }));
                     }
-                    if let Err(detail) = result {
+                    if self.stream.backpressure_exceeded() {
+                        self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                            code: "acp_backpressure_exceeded".into(),
+                            detail:
+                                "ACP connection closed after exceeding bounded event backpressure"
+                                    .into(),
+                        }));
+                    } else if let Err(detail) = result {
                         self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
                             code: "acp_connection_closed".into(),
                             detail,

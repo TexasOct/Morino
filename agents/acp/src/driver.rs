@@ -42,6 +42,7 @@ pub(crate) struct Shared {
     pub wake: Arc<Mutex<Option<EventWake>>>,
     pub fatal: async_channel::Sender<String>,
     pub failed: Arc<AtomicBool>,
+    pub backpressure_exceeded: Arc<AtomicBool>,
     pub auto_approve: Arc<AtomicBool>,
     pub physical_exit: Arc<Mutex<Option<Option<i32>>>>,
     pub permission_terminal: Arc<Mutex<Vec<Queued>>>,
@@ -52,7 +53,15 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    fn fail(&self, message: &str) -> acp::Error {
+    pub(crate) fn fail(&self, message: &str) -> acp::Error {
+        if matches!(
+            message,
+            "ACP event queue is unavailable"
+                | "ACP event bytes exceed capacity"
+                | "ACP update exceeds capacity"
+        ) {
+            self.backpressure_exceeded.store(true, Ordering::Release);
+        }
         if !self.failed.swap(true, Ordering::AcqRel) {
             let _ = self.fatal.try_send(message.into());
         }
@@ -771,7 +780,10 @@ pub(crate) async fn run(
         Ok(status) => {
             *physical_exit.lock().unwrap_or_else(|e| e.into_inner()) = Some(status.code())
         }
-        Err(error) => result = Err(format!("ACP child wait failed: {error}")),
+        Err(error) => {
+            *physical_exit.lock().unwrap_or_else(|e| e.into_inner()) = Some(None);
+            result = Err(format!("ACP child wait failed: {error}"));
+        }
     }
     if let Ok(error) = fatal.try_recv() {
         result = Err(error);

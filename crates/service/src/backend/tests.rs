@@ -140,6 +140,7 @@ mod saved_history;
 mod session_recovery;
 mod snapshot_projection;
 mod source_opening;
+mod stability_stress;
 mod startup_projection;
 mod workspace_prepare;
 

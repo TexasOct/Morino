@@ -658,11 +658,9 @@ impl super::worker::TerminalBackend for RestoreBackend {
         _observation_service: &octarium_api::ServiceId,
         _saved: crate::binding::SavedTerminal,
     ) -> Result<Option<crate::binding::BindingView>, String> {
-        self.calls.borrow_mut().push((
-            binding_request,
-            authority_request,
-            workspace.clone(),
-        ));
+        self.calls
+            .borrow_mut()
+            .push((binding_request, authority_request, workspace.clone()));
         let controller = crate::controller::TerminalController::start().unwrap();
         Ok(Some(crate::binding::BindingView {
             request: binding_request,
@@ -720,13 +718,14 @@ fn RestoreHarness() -> impl IntoElement {
     let (workspace, service, calls) = RESTORE_CASE
         .with(|slot| slot.borrow_mut().take())
         .expect("restore case");
-    let label = super::encode_saved_terminal(
-        &workspace,
-        crate::binding::SavedTerminal::Shell(
-            octarium_domain::workspace::WorkspaceTerminalId::new(),
-        ),
-    )
-    .unwrap();
+    let label =
+        super::encode_saved_terminal(
+            &workspace,
+            crate::binding::SavedTerminal::Shell(
+                octarium_domain::workspace::WorkspaceTerminalId::new(),
+            ),
+        )
+        .unwrap();
     let plugin = TerminalPlugin::new();
     let binding = super::worker::TerminalBinding::new(Some(Rc::new(RestoreBackend {
         calls: calls.clone(),
@@ -742,8 +741,8 @@ fn RestoreHarness() -> impl IntoElement {
     let mut snap = snapshot();
     let workspace_json = serde_json::to_string(&workspace).unwrap();
     snap.workspace_id = computed(move || Some(workspace_json.clone()));
-    let host = HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {})))
-        .with_saved_label(Some(label));
+    let host =
+        HostBridge::new(snap, HostDependencies::new(Rc::new(|_| {}))).with_saved_label(Some(label));
     registry
         .provider(TERMINAL_KIND)
         .unwrap()

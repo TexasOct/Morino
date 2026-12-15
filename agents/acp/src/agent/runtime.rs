@@ -1137,6 +1137,8 @@ impl SessionHost {
         run.inputs.set_wake(self.wake.clone());
         let native = run.native.clone();
         let load_supported = run.stream.supports_load_session();
+        let resume_supported = run.stream.supports_resume_session();
+        let history_replay = load_supported && !run.stream.resumed_without_replay();
         self.retained_native = Some((request.session, native.clone()));
         self.retired = None;
         self.run = Some(run);
@@ -1144,8 +1146,8 @@ impl SessionHost {
         Ok(
             AgentStartResult::new(generation, native).with_negotiated_recovery(
                 SessionRecoverySupport {
-                    exact_native_load: load_supported,
-                    history_replay: load_supported,
+                    exact_native_load: load_supported || resume_supported,
+                    history_replay,
                     live_reattach: false,
                 },
             ),

@@ -77,10 +77,10 @@ Octarium 不实现 agent，它通过一个中性端口驱动外部 agent 产品�
 | 适配器 / 产品 | 精确原生恢复 (`exact_native_load`) | 历史回放 (`history_replay`) | 存活重附着 (`live_reattach`) | 取消语义与降级策略 |
 | --- | --- | --- | --- | --- |
 | Pi (`octarium-pi`) | 是（原生 session locator） | 否（磁盘只读目录与分页） | 否 | 原生 `abort`；文件缺失或校验失败拒绝加载，不新建替代会话 |
-| Native Codex (`octarium-codex`) | 是（原生 thread/store locator） | 否（只读目录与分页） | 是（协议声明） | 原生中断；不支持跨身份重连 |
-| Claude Code (`octarium-claude`) | 是（`<home>/projects/...` 原生 JSONL） | 否（只读目录与分页） | 是（协议声明） | `control_request` 中断；`--test installed` 另有实装控制测试 |
-| Antigravity ACP (`agy acp`) | 是（静态声明，以每次 `initialize` 的 `loadSession` 为准） | 是（`session/load` 回放与保留历史快照） | 否 | `session/cancel` 通知 + `PromptFinished` 确认回合终态；`loadSession=false` 时拒绝 `InvalidResume`（`agent_text` / UI 提示只读历史，绝不回退 `session/new`）；**真实 `agy` 登录与桌面恢复尚未实装验证** |
-| 通用 ACP (`octarium-acp`) | 动态协商（依赖对端 `agent_capabilities.load_session`） | 视 `loadSession` 能力而定 | 否 | 协议未支持或身份不匹配时保留历史并明确失败 |
+| Native Codex (`octarium-codex`) | 是（原生 thread/store locator） | 否（只读目录与分页） | 否（重启子进程按原生 locator 恢复） | 原生中断；不支持跨身份重连 |
+| Claude Code (`octarium-claude`) | 是（`<home>/projects/...` 原生 JSONL） | 否（只读目录与分页） | 否（重启子进程按原生 locator 恢复） | `control_request` 中断；`--test installed` 另有实装控制测试 |
+| Antigravity ACP (`agy acp`) | 是（静态声明，以每次 `initialize` 的 `loadSession` 或 `sessionCapabilities.resume` 为准） | 是（支持 `session/load` 回放；若仅协商 `session/resume` 则无回放并保留本地已确认历史） | 否 | `session/cancel` 通知 + `PromptFinished` 确认回合终态；支持 `sessionCapabilities.close` 时在受控停止时发送有界 `session/close`；`loadSession=false` 且无 `sessionCapabilities.resume` 时拒绝 `InvalidResume`（`agent_text` / UI 提示只读历史，绝不回退 `session/new`）；**真实 `agy` 登录与桌面恢复尚未实装验证** |
+| 通用 ACP (`octarium-acp`) | 动态协商（`loadSession` 或 `sessionCapabilities.resume`） | 仅当 `loadSession=true` 且未回落 `session/resume` 时回放；否则保留本地历史 | 否 | `initialize`/`session/new`/`session/load`/`session/resume` 统一分类 `AUTH_REQUIRED`；不支持恢复或身份不匹配时保留历史并明确失败 |
 
 Claude Code 的模型目录来自一次有界握手：启动 `--print` 子进程、只发送 `initialize`
 控制请求、读到应答即回收，不会开始或恢复任何会话。会话历史由 agent 自己写入

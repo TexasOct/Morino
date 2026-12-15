@@ -794,34 +794,72 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         )
                     })
                     .flatten();
-                if let Some(resource) = self.state.sessions.get_mut(id) {
-                    for entry in &batch.entries {
-                        if let crate::domain::session::history::SessionEntryKind::Message(message) =
-                            &entry.kind
+                let preserve_without_replay = current
+                    && !recovering
+                    && !refresh_pending
+                    && !receipt.cursor
+                    && batch.entries.is_empty()
+                    && batch.leaf_id.is_none()
+                    && self.state.services.runtime.native_session_id(id).is_some()
+                    && self
+                        .state
+                        .services
+                        .runtime
+                        .negotiated_recovery(id)
+                        .is_some_and(|r| r.exact_native_load && !r.history_replay)
+                    && self.state.sessions.get(id).is_some_and(|resource| {
+                        resource
+                            .settings
+                            .operation
+                            .as_ref()
+                            .is_some_and(|op| !op.history_done)
+                            && (!resource.conversation().history_entries.is_empty()
+                                || !resource.conversation().timeline.is_empty())
+                    });
+                if preserve_without_replay {
+                    if let Some(resource) = self.state.sessions.get_mut(id) {
+                        if current
+                            && !refresh_pending
+                            && let Some(op) = resource.settings.operation.as_mut()
                         {
-                            resource.cache_first_message(message);
+                            op.history_done = true;
                         }
+                        resource.settings.finish_if_ready();
                     }
-                    let mode = if recovering || !receipt.cursor {
-                        HistoryApplyMode::Full
-                    } else {
-                        HistoryApplyMode::Incremental
-                    };
-                    for effect in resource.apply_labeled_history_batch(batch, mode) {
-                        match effect {
-                            HistoryEffect::SessionName(name) => resource.set_observed_name(name),
+                    self.handoff_prompt_bootstrap_source(id, bootstrap_source, true);
+                } else {
+                    if let Some(resource) = self.state.sessions.get_mut(id) {
+                        for entry in &batch.entries {
+                            if let crate::domain::session::history::SessionEntryKind::Message(
+                                message,
+                            ) = &entry.kind
+                            {
+                                resource.cache_first_message(message);
+                            }
                         }
+                        let mode = if recovering || !receipt.cursor {
+                            HistoryApplyMode::Full
+                        } else {
+                            HistoryApplyMode::Incremental
+                        };
+                        for effect in resource.apply_labeled_history_batch(batch, mode) {
+                            match effect {
+                                HistoryEffect::SessionName(name) => {
+                                    resource.set_observed_name(name)
+                                }
+                            }
+                        }
+                        if current
+                            && !refresh_pending
+                            && let Some(op) = resource.settings.operation.as_mut()
+                        {
+                            op.history_done = true;
+                        }
+                        resource.settings.finish_if_ready();
                     }
-                    if current
-                        && !refresh_pending
-                        && let Some(op) = resource.settings.operation.as_mut()
-                    {
-                        op.history_done = true;
-                    }
-                    resource.settings.finish_if_ready();
+                    self.handoff_prompt_bootstrap_source(id, bootstrap_source, true);
+                    self.schedule_runtime_history_cache_save(id);
                 }
-                self.handoff_prompt_bootstrap_source(id, bootstrap_source, true);
-                self.schedule_runtime_history_cache_save(id);
             } else {
                 self.fail_history_projection(id, current, "Agent omitted history data");
             }

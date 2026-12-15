@@ -30,6 +30,7 @@ owning process shutdown and reaping.
   facts the neutral port needs: opaque locator namespace, the store that process
   authority is captured against, and model/command provenance. Registration
   profiles (display name, capabilities, launch command) stay with the product.
+- Exact recovery negotiates `loadSession` (`session/load` with history replay) and falls back cleanly to `agentCapabilities.sessionCapabilities.resume` (`session/resume` without history replay, preserving local history); graceful shutdown issues bounded `session/close` when `sessionCapabilities.close` is advertised; setup RPCs (`initialize`, `session/new`, `session/load`, `session/resume`) classify `AUTH_REQUIRED` uniformly as `StartupFailureKind::AuthenticationRequired`.
 - Terminal custody is reserved and bounded; a late reply never revives a cancelled
   prompt, and turn cancellation tracks `TurnCancelState` separately from local Abort
   acceptance while `DriverCleanup::drop` ensures `physical_exit` completion on worker panic.

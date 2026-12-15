@@ -658,3 +658,127 @@ fn p2_unsupported_recovery_agent_preserves_history_and_refuses_replacement_start
         1
     );
 }
+
+struct ResumeNoReplayProfile;
+impl AgentProfile for ResumeNoReplayProfile {
+    fn identity(&self) -> AgentIdentity {
+        AgentIdentity {
+            key: AgentKey::new("resume-no-replay-fixture"),
+            display_name: "Resume Without Replay Fixture".into(),
+            version: Default::default(),
+        }
+    }
+    fn capabilities(&self) -> AgentCapabilities {
+        AgentCapabilities::none()
+            .with(Capability::SavedHistory)
+            .with(Capability::StreamingDeltas)
+            .with(Capability::ModelSwitch)
+            .with(Capability::ThinkingLevels)
+    }
+    fn recovery_support(&self) -> SessionRecoverySupport {
+        SessionRecoverySupport {
+            exact_native_load: true,
+            history_replay: false,
+            live_reattach: false,
+        }
+    }
+}
+
+#[test]
+fn p2_resume_without_history_replay_preserves_confirmed_local_history() {
+    let mut h = harness_with_agent_policy(None, None, None, None, Arc::new(ResumeNoReplayProfile));
+    h.worker
+        .state
+        .services
+        .runtime
+        .test_runtime()
+        .lock()
+        .unwrap()
+        .negotiated_recovery = Some(SessionRecoverySupport {
+        exact_native_load: true,
+        history_replay: false,
+        live_reattach: false,
+    });
+    h.worker
+        .state
+        .services
+        .runtime
+        .set_recovery_backoff([Duration::ZERO; 3]);
+    let key = open_and_attach(&mut h, "resume-no-replay");
+    let g1 = h.worker.attached_generation(&key).unwrap();
+
+    // Seed confirmed local history before crash.
+    {
+        let resource = h.worker.state.sessions.get_mut(&key.session).unwrap();
+        let mut msg = NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text("confirmed local reply".into())],
+            serde_json::json!({"role":"assistant"}),
+        );
+        msg.source_entry_id = Some("local-entry-1".into());
+        resource.conversation_mut().apply_history_batch(
+            HistoryBatch {
+                entries: vec![SessionEntry {
+                    meta: EntryMeta::new(
+                        Some("local-entry-1".into()),
+                        None,
+                        None,
+                        serde_json::json!({}),
+                    ),
+                    kind: SessionEntryKind::Message(msg),
+                }],
+                leaf_id: Some("local-entry-1".into()),
+                usage: None,
+                hooks: Vec::new(),
+                hook_retention: None,
+            },
+            crate::domain::HistoryApplyMode::Full,
+        );
+    }
+
+    h.worker
+        .state
+        .services
+        .runtime
+        .set_active_work(&key.session, true);
+    crash_generation(&mut h, &key, g1);
+
+    std::thread::sleep(Duration::from_millis(5));
+    h.worker.inner.pump();
+    h.settle_start(&key.session);
+    let g2 = h.worker.attached_generation(&key).expect("recovered G2");
+    assert!(g2 > g1);
+
+    // Respond with an empty ReadHistory batch simulating ACP session/resume (no replay).
+    let state = h.issued("get_state");
+    h.reply(&key, g2, &state, true, Some(effective_state(&key, "low")));
+    let levels = h.issued("get_available_thinking_levels");
+    h.reply(
+        &key,
+        g2,
+        &levels,
+        true,
+        Some(serde_json::json!({"levels":["off","low","high"]})),
+    );
+    let history = h.issued("get_entries");
+    h.reply(
+        &key,
+        g2,
+        &history,
+        true,
+        Some(serde_json::json!({"entries":[],"leafId":null})),
+    );
+
+    let resource = h.worker.state.sessions.sessions.get(&key.session).unwrap();
+    assert!(resource.settings.synchronized);
+    assert_eq!(
+        resource
+            .conversation()
+            .timeline
+            .iter()
+            .filter(|item| matches!(item, crate::domain::TimelineItem::HistoryMessage(_)))
+            .count(),
+        1,
+        "confirmed local history must not be wiped when session/resume omits replay"
+    );
+}

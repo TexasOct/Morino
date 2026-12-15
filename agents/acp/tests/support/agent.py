@@ -96,12 +96,18 @@ for line in sys.stdin:
         if mode == "auth-required":
             send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32000, "message": "authentication required"}})
             continue
+        session_caps = {"list": {}} if mode.startswith("history") else {}
+        if mode in ("resume-only", "load-fallback-resume"):
+            session_caps["resume"] = {}
+        if mode == "close-capable":
+            session_caps["close"] = {}
+        auth_methods = [{"id": "oauth", "name": "OAuth"}] if mode == "new-auth-required" else []
         assert frame["params"]["clientCapabilities"]["session"]["configOptions"]["boolean"] == {}
         result(request_id, {"protocolVersion": 1, "agentCapabilities": {
-            "loadSession": mode not in ("no-load", "history-no-load"),
-            "sessionCapabilities": {"list": {}} if mode.startswith("history") else {},
+            "loadSession": mode not in ("no-load", "history-no-load", "resume-only"),
+            "sessionCapabilities": session_caps,
             "promptCapabilities": {"image": mode in ("images", "command-targets")},
-        }, "authMethods": [], "agentInfo": {"name": "fixture", "version": "1"}})
+        }, "authMethods": auth_methods, "agentInfo": {"name": "fixture", "version": "1"}})
     elif method == "session/list":
         assert mode.startswith("history")
         cwd = frame["params"]["cwd"]
@@ -114,6 +120,9 @@ for line in sys.stdin:
             result(request_id, {"sessions": [{"sessionId": "fixture-other", "cwd": cwd,
                    "title": "Other historical fixture", "updatedAt": "2026-10-31T01:02:03Z"}]})
     elif method == "session/new":
+        if mode == "new-auth-required":
+            send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32000, "message": "authentication required"}})
+            continue
         if mode.startswith("history"):
             raise RuntimeError("historical activation must never replace the native session")
         if mode == "no-load":
@@ -164,6 +173,9 @@ for line in sys.stdin:
             result(request_id, {"sessionId": session})
     elif method == "session/load":
         assert mode != "history-no-load", "load must respect native capability"
+        if mode in ("resume-only", "load-fallback-resume"):
+            send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "session/load method not found"}})
+            continue
         if mode == "load-missing":
             send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32002, "message": "native session does not exist"}})
             continue
@@ -203,6 +215,19 @@ for line in sys.stdin:
                     "content": {"type": "text", "text": " after load"}})
         else:
             result(request_id, {})
+    elif method == "session/resume":
+        requested_session = frame["params"]["sessionId"]
+        if isolated:
+            prefix = "fixture-session-"
+            assert requested_session.startswith(prefix)
+            assert requested_session.removeprefix(prefix).isdigit()
+            session = requested_session
+        else:
+            assert requested_session == session
+        result(request_id, {"configOptions": configuration()})
+    elif method == "session/close":
+        assert frame["params"]["sessionId"] == session
+        result(request_id, {})
     elif method == "session/set_mode":
         assert frame["params"]["sessionId"] == session
         assert frame["params"]["modeId"] in ("safe", "auto")

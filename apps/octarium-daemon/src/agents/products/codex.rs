@@ -39,7 +39,7 @@ impl AgentProfile for Profile {
         SessionRecoverySupport {
             exact_native_load: true,
             history_replay: false,
-            live_reattach: true,
+            live_reattach: false,
         }
     }
 }

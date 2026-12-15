@@ -145,6 +145,7 @@ pub struct AcpConnection {
     session_id: SessionId,
     initialized: InitializeResponse,
     session_response: NewSessionResponse,
+    resumed_without_replay: bool,
     startup_history: Mutex<crate::storage::ReplayCapture>,
     commands: async_channel::Sender<Command>,
     cancel: async_channel::Sender<()>,
@@ -298,10 +299,11 @@ impl AcpConnection {
         });
         let worker = AsyncTaskHandle { handle, done };
         match ready_rx.recv_timeout(timeout) {
-            Ok(Ok((initialized, session_response, history))) => Ok(Self {
+            Ok(Ok((initialized, session_response, history, resumed_without_replay))) => Ok(Self {
                 session_id: session_response.session_id.clone(),
                 initialized,
                 session_response,
+                resumed_without_replay,
                 startup_history: Mutex::new(history),
                 commands,
                 cancel,
@@ -404,6 +406,10 @@ impl AcpConnection {
 
     pub fn initialized(&self) -> &InitializeResponse {
         &self.initialized
+    }
+
+    pub(crate) fn resumed_without_replay(&self) -> bool {
+        self.resumed_without_replay
     }
 
     /// Budget for the adapter's simple text/image content array, not the RPC
@@ -687,8 +693,8 @@ impl AcpConnection {
     /// Close transport, terminate the owned process group, and await the worker.
     /// Physical completion is independently available through physical_exit().
     pub fn shutdown(&mut self, timeout: Duration) -> Result<(), ConnectionError> {
-        self.commands.close();
         let _ = self.stop.try_send(());
+        self.commands.close();
         self.space_notify.notify_waiters();
         if self.worker.is_none() {
             return Ok(());

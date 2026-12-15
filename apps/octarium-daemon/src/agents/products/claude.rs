@@ -29,7 +29,7 @@ impl AgentProfile for Profile {
         SessionRecoverySupport {
             exact_native_load: true,
             history_replay: false,
-            live_reattach: true,
+            live_reattach: false,
         }
     }
     fn offline_unmatched_model_falls_back_to_default(&self) -> bool {

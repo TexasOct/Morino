@@ -913,6 +913,19 @@ impl AcpStream {
             .load_session
     }
 
+    pub(crate) fn supports_resume_session(&self) -> bool {
+        self.connection
+            .initialized()
+            .agent_capabilities
+            .session_capabilities
+            .resume
+            .is_some()
+    }
+
+    pub(crate) fn resumed_without_replay(&self) -> bool {
+        self.connection.resumed_without_replay()
+    }
+
     pub fn session_id(&self) -> &acp::SessionId {
         self.connection.session_id()
     }

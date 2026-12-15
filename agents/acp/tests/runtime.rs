@@ -1322,3 +1322,162 @@ fn acp_backpressure_failure_emits_structured_advisory_before_exited() {
     );
     assert!(!host.has_pending_cleanup());
 }
+
+#[test]
+fn acp_resume_only_agent_negotiates_exact_recovery_without_history_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let method_log = dir.path().join("methods.jsonl");
+    let cfg = config("resume-only").env(
+        "OCTARIUM_ACP_FIXTURE_METHOD_LOG",
+        method_log.to_str().unwrap(),
+    );
+    let mut host = agent::registration(cfg).factory.host();
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let local = SessionId::new("acp-resume-only");
+    let g1 = host
+        .start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .unwrap();
+    assert_eq!(
+        g1.negotiated_recovery,
+        Some(SessionRecoverySupport {
+            exact_native_load: true,
+            history_replay: false,
+            live_reattach: false,
+        })
+    );
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+    let _ = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Exited { .. }))
+    });
+    let g2 = host
+        .start(
+            AgentLaunchRequest::new(local.clone(), dir.path()).resuming(g1.native.locator.clone()),
+        )
+        .unwrap();
+    assert!(g2.generation > g1.generation);
+    assert_eq!(g2.native.locator, g1.native.locator);
+    assert_eq!(
+        g2.negotiated_recovery,
+        Some(SessionRecoverySupport {
+            exact_native_load: true,
+            history_replay: false,
+            live_reattach: false,
+        })
+    );
+    let logged = std::fs::read_to_string(&method_log).unwrap();
+    assert!(
+        logged.contains("\"method\": \"session/resume\""),
+        "expected session/resume call: {logged}"
+    );
+    assert!(
+        !logged.contains("\"method\": \"session/load\""),
+        "loadSession=false must not call session/load: {logged}"
+    );
+    let prompt = host
+        .send(
+            &local,
+            SessionIntent::Prompt {
+                text: "after resume-only".into(),
+                images: Vec::new(),
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|e| matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(prompt.0.as_str())))
+    });
+    assert!(response_for(&events, &prompt).success);
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+}
+
+#[test]
+fn acp_load_method_not_found_falls_back_to_session_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let method_log = dir.path().join("methods.jsonl");
+    let cfg = config("load-fallback-resume").env(
+        "OCTARIUM_ACP_FIXTURE_METHOD_LOG",
+        method_log.to_str().unwrap(),
+    );
+    let mut host = agent::registration(cfg).factory.host();
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let local = SessionId::new("acp-load-fallback-resume");
+    let g1 = host
+        .start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .unwrap();
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+    let _ = pump(host.as_mut(), &rx, |events| {
+        events
+            .iter()
+            .any(|e| matches!(e.kind, AgentEvent::Exited { .. }))
+    });
+    let g2 = host
+        .start(
+            AgentLaunchRequest::new(local.clone(), dir.path()).resuming(g1.native.locator.clone()),
+        )
+        .unwrap();
+    assert_eq!(g2.native.locator, g1.native.locator);
+    assert_eq!(
+        g2.negotiated_recovery,
+        Some(SessionRecoverySupport {
+            exact_native_load: true,
+            history_replay: false,
+            live_reattach: false,
+        })
+    );
+    let logged = std::fs::read_to_string(&method_log).unwrap();
+    assert!(logged.contains("\"method\": \"session/load\""));
+    assert!(logged.contains("\"method\": \"session/resume\""));
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+}
+
+#[test]
+fn acp_session_close_is_sent_on_graceful_shutdown_when_advertised() {
+    let dir = tempfile::tempdir().unwrap();
+    let method_log = dir.path().join("methods.jsonl");
+    let cfg = config("close-capable").env(
+        "OCTARIUM_ACP_FIXTURE_METHOD_LOG",
+        method_log.to_str().unwrap(),
+    );
+    let mut host = agent::registration(cfg).factory.host();
+    let local = SessionId::new("acp-close-capable");
+    host.start(AgentLaunchRequest::new(local.clone(), dir.path()))
+        .unwrap();
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+    let logged = std::fs::read_to_string(&method_log).unwrap();
+    assert!(
+        logged.contains("\"method\": \"session/close\""),
+        "expected graceful session/close request when capability advertised: {logged}"
+    );
+}
+
+#[test]
+fn acp_session_new_auth_required_is_classified_as_auth_required() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(config("new-auth-required"))
+        .factory
+        .host();
+    let local = SessionId::new("acp-new-auth-required");
+    let err = host
+        .start(AgentLaunchRequest::new(local, dir.path()))
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AgentStartError::Transport {
+                reason: "auth_required",
+                ..
+            }
+        ),
+        "expected Transport(auth_required) on session/new AUTH_REQUIRED, got {err:?}"
+    );
+}

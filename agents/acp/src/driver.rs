@@ -341,6 +341,18 @@ fn configuration_error(error: acp::Error) -> ConfigurationError {
     }
 }
 
+fn classify_startup_error(error: &acp::Error, resuming: bool) -> StartupFailureKind {
+    if error.code == acp::ErrorCode::AUTH_REQUIRED {
+        StartupFailureKind::AuthenticationRequired
+    } else if resuming && error.code == acp::ErrorCode::METHOD_NOT_FOUND {
+        StartupFailureKind::ResumeUnsupported
+    } else if resuming {
+        StartupFailureKind::ResumeFailed
+    } else {
+        StartupFailureKind::Transport
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StartupFailureKind {
     ResumeUnsupported,
@@ -361,6 +373,7 @@ type StartupResponse = (
     InitializeResponse,
     NewSessionResponse,
     crate::storage::ReplayCapture,
+    bool,
 );
 
 pub(crate) struct DriverChannels {
@@ -409,6 +422,9 @@ pub(crate) async fn run(
     let startup_kind = Arc::new(Mutex::new(None::<StartupFailureKind>));
     let startup_kind_driver = startup_kind.clone();
     let startup_kind_load = startup_kind.clone();
+    let startup_kind_resume = startup_kind.clone();
+    let startup_kind_new = startup_kind.clone();
+    let (graceful_tx, graceful_rx) = async_channel::bounded::<()>(1);
     let (mut process, stdin, stdout, mut stderr) = match crate::process::Process::spawn(&config) {
         Ok(spawned) => spawned,
         Err(error) => {
@@ -545,95 +561,213 @@ pub(crate) async fn run(
         )
         .on_close(async |_cx| Err(acp::Error::internal_error().data("ACP agent closed its output")))
         .connect_with(acp::ByteStreams::new(stdin, stdout), async move |cx| {
-            let initialized = cx
-                .send_request(
-                    InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
-                        ClientCapabilities::new().session(
-                            ClientSessionCapabilities::new().config_options(
-                                SessionConfigOptionsCapabilities::new()
-                                    .boolean(BooleanConfigOptionCapabilities::new()),
+            let initialized = futures_lite::future::race(
+                async {
+                    cx.send_request(
+                        InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
+                            ClientCapabilities::new().session(
+                                ClientSessionCapabilities::new().config_options(
+                                    SessionConfigOptionsCapabilities::new()
+                                        .boolean(BooleanConfigOptionCapabilities::new()),
+                                ),
                             ),
                         ),
-                    ),
-                )
-                .block_task()
-                .await
-                .map_err(|error| {
-                    if error.code == acp::ErrorCode::AUTH_REQUIRED {
+                    )
+                    .block_task()
+                    .await
+                    .map_err(|error| {
                         *startup_kind_driver
                             .lock()
                             .unwrap_or_else(|e| e.into_inner()) =
-                            Some(StartupFailureKind::AuthenticationRequired);
-                    }
-                    error
-                })?;
+                            Some(classify_startup_error(&error, false));
+                        error
+                    })
+                },
+                async {
+                    let _ = graceful_rx.recv().await;
+                    Err(acp::Error::internal_error().data("ACP connection stopped during startup"))
+                },
+            )
+            .await?;
             // Register before publication: block_task continuations are not a
             // receive-order barrier against notifications following the reply.
-            let (session_tx, session_rx) = async_channel::bounded(1);
-            let started = shared.clone();
-            if let Some(session) = options.resume {
-                if !initialized.agent_capabilities.load_session {
-                    *startup_kind_driver
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner()) =
-                        Some(StartupFailureKind::ResumeUnsupported);
-                    return Err(acp::Error::internal_error()
-                        .data("ACP agent does not support session/load"));
-                }
-                cx.prepare_request(LoadSessionRequest::new(session.clone(), options.workspace))
-                    .on_receiving_result(move |result| async move {
-                        let result = result
-                            .map_err(|error| {
-                                let kind = if error.code == acp::ErrorCode::AUTH_REQUIRED {
-                                    StartupFailureKind::AuthenticationRequired
-                                } else {
-                                    StartupFailureKind::ResumeFailed
-                                };
-                                *startup_kind_load.lock().unwrap_or_else(|e| e.into_inner()) =
-                                    Some(kind);
-                                error
-                            })
-                            .and_then(|loaded| {
-                                let response = NewSessionResponse::new(session)
+            let (response, history, resumed_without_replay) =
+                if let Some(session) = options.resume {
+                    let load_supported = initialized.agent_capabilities.load_session;
+                    let resume_supported = initialized
+                        .agent_capabilities
+                        .session_capabilities
+                        .resume
+                        .is_some();
+                    if !load_supported && !resume_supported {
+                        *startup_kind_driver
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) =
+                            Some(StartupFailureKind::ResumeUnsupported);
+                        return Err(acp::Error::internal_error()
+                            .data("ACP agent supports neither session/load nor session/resume"));
+                    }
+                    let mut load_outcome = if load_supported {
+                        let (load_tx, load_rx) = async_channel::bounded(1);
+                        let started = shared.clone();
+                        let load_expected = expected.clone();
+                        let load_session_id = session.clone();
+                        let load_replay = replay_complete.clone();
+                        let load_kind = startup_kind_load.clone();
+                        cx.prepare_request(LoadSessionRequest::new(
+                            session.clone(),
+                            options.workspace.clone(),
+                        ))
+                        .on_receiving_result(move |result| async move {
+                            let result = result.and_then(|loaded| {
+                                let response = NewSessionResponse::new(load_session_id)
                                     .modes(loaded.modes)
                                     .config_options(loaded.config_options)
                                     .meta(loaded.meta);
-                                *expected.lock().unwrap_or_else(|e| e.into_inner()) =
+                                *load_expected.lock().unwrap_or_else(|e| e.into_inner()) =
                                     Some(response.session_id.clone());
-                                let history = replay_complete
+                                let history = load_replay
                                     .lock()
                                     .unwrap_or_else(|e| e.into_inner())
                                     .take()
                                     .unwrap_or_default();
                                 started
                                     .emit(Event::SessionStarted(Box::new(response.clone())), 0)?;
-                                Ok((response, history))
+                                Ok((response, history, false))
                             });
-                        session_tx
-                            .try_send(result)
-                            .map_err(acp::Error::into_internal_error)
-                    })?;
-            } else {
-                cx.prepare_request(NewSessionRequest::new(options.workspace))
-                    .on_receiving_result(move |result| async move {
-                        let result = result.and_then(|response| {
-                            *expected.lock().unwrap_or_else(|e| e.into_inner()) =
-                                Some(response.session_id.clone());
-                            started.emit(Event::SessionStarted(Box::new(response.clone())), 0)?;
-                            Ok((response, crate::storage::ReplayCapture::default()))
-                        });
-                        session_tx
-                            .try_send(result)
-                            .map_err(acp::Error::into_internal_error)
-                    })?;
-            }
-            let (response, history) = session_rx
-                .recv()
-                .await
-                .map_err(acp::Error::into_internal_error)??;
+                            if let Err(ref error) = result {
+                                *load_kind.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(classify_startup_error(error, true));
+                            }
+                            load_tx
+                                .try_send(result)
+                                .map_err(acp::Error::into_internal_error)
+                        })?;
+                        Some(
+                            futures_lite::future::race(
+                                async {
+                                    load_rx
+                                        .recv()
+                                        .await
+                                        .map_err(acp::Error::into_internal_error)
+                                },
+                                async {
+                                    let _ = graceful_rx.recv().await;
+                                    Err(acp::Error::internal_error()
+                                        .data("ACP connection stopped during startup"))
+                                },
+                            )
+                            .await?,
+                        )
+                    } else {
+                        None
+                    };
+                    let should_resume_fallback = matches!(
+                        &load_outcome,
+                        Some(Err(err)) if resume_supported && err.code == acp::ErrorCode::METHOD_NOT_FOUND
+                    );
+                    if load_outcome.is_none() || should_resume_fallback {
+                        if should_resume_fallback {
+                            *replay_complete.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        }
+                        let (resume_tx, resume_rx) = async_channel::bounded(1);
+                        let started = shared.clone();
+                        let resume_expected = expected.clone();
+                        let resume_session_id = session.clone();
+                        let resume_kind = startup_kind_resume.clone();
+                        let resume_replay = replay_complete.clone();
+                        *resume_replay.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        cx.prepare_request(ResumeSessionRequest::new(
+                            session.clone(),
+                            options.workspace.clone(),
+                        ))
+                        .on_receiving_result(move |result| async move {
+                            let result = result.and_then(|resumed| {
+                                let response = NewSessionResponse::new(resume_session_id)
+                                    .modes(resumed.modes)
+                                    .config_options(resumed.config_options)
+                                    .meta(resumed.meta);
+                                *resume_expected.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(response.session_id.clone());
+                                started
+                                    .emit(Event::SessionStarted(Box::new(response.clone())), 0)?;
+                                Ok((response, crate::storage::ReplayCapture::default(), true))
+                            });
+                            if let Err(ref error) = result {
+                                *resume_kind.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(classify_startup_error(error, true));
+                            }
+                            resume_tx
+                                .try_send(result)
+                                .map_err(acp::Error::into_internal_error)
+                        })?;
+                        load_outcome = Some(
+                            futures_lite::future::race(
+                                async {
+                                    resume_rx
+                                        .recv()
+                                        .await
+                                        .map_err(acp::Error::into_internal_error)
+                                },
+                                async {
+                                    let _ = graceful_rx.recv().await;
+                                    Err(acp::Error::internal_error()
+                                        .data("ACP connection stopped during startup"))
+                                },
+                            )
+                            .await?,
+                        );
+                    }
+                    load_outcome.expect("resume or load outcome")?
+                } else {
+                    let (session_tx, session_rx) = async_channel::bounded(1);
+                    let started = shared.clone();
+                    let new_kind = startup_kind_new.clone();
+                    cx.prepare_request(NewSessionRequest::new(options.workspace))
+                        .on_receiving_result(move |result| async move {
+                            let result = result.and_then(|response| {
+                                *expected.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(response.session_id.clone());
+                                started
+                                    .emit(Event::SessionStarted(Box::new(response.clone())), 0)?;
+                                Ok((response, crate::storage::ReplayCapture::default(), false))
+                            });
+                            if let Err(ref error) = result {
+                                *new_kind.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(classify_startup_error(error, false));
+                            }
+                            session_tx
+                                .try_send(result)
+                                .map_err(acp::Error::into_internal_error)
+                        })?;
+                    futures_lite::future::race(
+                        async {
+                            session_rx
+                                .recv()
+                                .await
+                                .map_err(acp::Error::into_internal_error)
+                        },
+                        async {
+                            let _ = graceful_rx.recv().await;
+                            Err(acp::Error::internal_error()
+                                .data("ACP connection stopped during startup"))
+                        },
+                    )
+                    .await??
+                };
             let session_id = response.session_id.clone();
+            let supports_close = initialized
+                .agent_capabilities
+                .session_capabilities
+                .close
+                .is_some();
             ready
-                .send(Ok((initialized, response, history)))
+                .send(Ok((
+                    initialized,
+                    response,
+                    history,
+                    resumed_without_replay,
+                )))
                 .map_err(acp::Error::into_internal_error)?;
             let mut cancellations = Cancellations::default();
             loop {
@@ -647,29 +781,101 @@ pub(crate) async fn run(
                         cx.send_notification(CancelNotification::new(session_id.clone()))?;
                     }
                 }
+                if graceful_rx.try_recv().is_ok() {
+                    permissions.cancel_all(&shared);
+                    if supports_close {
+                        let _ = futures_lite::future::race(
+                            async {
+                                let _ = cx
+                                    .send_request(CloseSessionRequest::new(session_id.clone()))
+                                    .block_task()
+                                    .await;
+                            },
+                            async {
+                                async_io::Timer::after(std::time::Duration::from_millis(500)).await;
+                            },
+                        )
+                        .await;
+                    }
+                    break;
+                }
                 // One priority wake cannot starve an accepted prompt, even if
                 // another thread continuously refills the cancellation lane.
-                let command = if let Ok(command) = requests.try_recv() {
-                    Some(Some(command))
+                enum LoopInput {
+                    Request(Option<Command>),
+                    Cancel,
+                    Stop,
+                }
+                let input = if graceful_rx.try_recv().is_ok() {
+                    LoopInput::Stop
+                } else if let Ok(command) = requests.try_recv() {
+                    LoopInput::Request(Some(command))
                 } else {
                     futures_lite::future::yield_now().await;
                     futures_lite::future::race(
-                        async { requests.recv().await.ok().map(Some) },
-                        async { cancelling.recv().await.ok().map(|_| None) },
+                        async {
+                            let _ = graceful_rx.recv().await;
+                            LoopInput::Stop
+                        },
+                        futures_lite::future::race(
+                            async { LoopInput::Request(requests.recv().await.ok()) },
+                            async {
+                                let _ = cancelling.recv().await;
+                                LoopInput::Cancel
+                            },
+                        ),
                     )
                     .await
                 };
-                let Some(command) = command else {
-                    break;
-                };
-                let Some(command) = command else {
-                    let target = shared.cancel_requested.swap(0, Ordering::AcqRel);
-                    if cancellations.request(target, shared.pending.load(Ordering::Acquire)) {
+                let command = match input {
+                    LoopInput::Stop => {
                         permissions.cancel_all(&shared);
-                        cx.send_notification(CancelNotification::new(session_id.clone()))?;
+                        if supports_close && !shared.failed.load(Ordering::Acquire) {
+                            let _ = futures_lite::future::race(
+                                async {
+                                    let _ = cx
+                                        .send_request(CloseSessionRequest::new(session_id.clone()))
+                                        .block_task()
+                                        .await;
+                                },
+                                async {
+                                    async_io::Timer::after(std::time::Duration::from_millis(500))
+                                        .await;
+                                },
+                            )
+                            .await;
+                        }
+                        break;
                     }
-                    futures_lite::future::yield_now().await;
-                    continue;
+                    LoopInput::Request(None) => {
+                        if supports_close && !shared.failed.load(Ordering::Acquire) {
+                            permissions.cancel_all(&shared);
+                            let _ = futures_lite::future::race(
+                                async {
+                                    let _ = cx
+                                        .send_request(CloseSessionRequest::new(session_id.clone()))
+                                        .block_task()
+                                        .await;
+                                },
+                                async {
+                                    async_io::Timer::after(std::time::Duration::from_millis(500))
+                                        .await;
+                                },
+                            )
+                            .await;
+                        }
+                        break;
+                    }
+                    LoopInput::Cancel => {
+                        let target = shared.cancel_requested.swap(0, Ordering::AcqRel);
+                        if cancellations.request(target, shared.pending.load(Ordering::Acquire)) {
+                            permissions.cancel_all(&shared);
+                            cx.send_notification(CancelNotification::new(session_id.clone()))?;
+                        }
+                        futures_lite::future::yield_now().await;
+                        continue;
+                    }
+                    LoopInput::Request(Some(command)) => command,
                 };
                 match command {
                     Command::Prompt { id, content } => {
@@ -764,6 +970,8 @@ pub(crate) async fn run(
             async {
                 let _ = stopping.recv().await;
                 closing_permissions.cancel_all(&closing_events);
+                let _ = graceful_tx.try_send(());
+                async_io::Timer::after(std::time::Duration::from_millis(650)).await;
                 Ok(())
             },
         ),

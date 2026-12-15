@@ -278,6 +278,7 @@ struct FakeRuntime {
     trace: Arc<Mutex<RuntimeTrace>>,
     extension_status_delay: Duration,
     subagents_unavailable: bool,
+    negotiated_recovery: Option<octarium_agent_protocol::SessionRecoverySupport>,
 }
 
 impl octarium_agent_protocol::QueueCustody for FakeRuntime {
@@ -437,7 +438,13 @@ impl RuntimeAdapter for FakeRuntime {
             self.running.insert(session_id, self.next_generation);
             Ok(self.next_generation)
         })()
-        .map(|generation| octarium_agent_protocol::AgentStartResult::new(generation, native))
+        .map(|generation| {
+            let result = octarium_agent_protocol::AgentStartResult::new(generation, native);
+            match self.negotiated_recovery {
+                Some(support) => result.with_negotiated_recovery(support),
+                None => result,
+            }
+        })
         .map_err(
             |error| octarium_agent_protocol::AgentStartError::Transport {
                 detail: error.to_string(),
